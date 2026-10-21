@@ -10428,4 +10428,16 @@
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>採珠中</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>揮螯中</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>浮出水面中</value></data>
+  <data name="ConnectionPage_ProxyBearerToken.Header" xml:space="preserve">
+    <value>Proxy Bearer 權杖（選用）</value>
+  </data>
+  <data name="ConnectionPage_ProxyBearerToken.PlaceholderText" xml:space="preserve">
+    <value>貼上獨立的 Proxy 權杖</value>
+  </data>
+  <data name="ConnectionPage_ClearProxyBearerToken.Content" xml:space="preserve">
+    <value>移除已儲存的 Proxy 權杖</value>
+  </data>
+  <data name="ConnectionPage_ProxyLoginRedirect" xml:space="preserve">
+    <value>閘道重新導向至 Proxy 登入頁面。請設定 Proxy Bearer 權杖。</value>
+  </data>
 </root>

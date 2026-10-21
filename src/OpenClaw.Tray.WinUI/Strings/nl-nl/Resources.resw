@@ -10429,4 +10429,16 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Parels duiken</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Knippen</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Bovenkomen</value></data>
+  <data name="ConnectionPage_ProxyBearerToken.Header" xml:space="preserve">
+    <value>Proxy-Bearer-token (optioneel)</value>
+  </data>
+  <data name="ConnectionPage_ProxyBearerToken.PlaceholderText" xml:space="preserve">
+    <value>Plak een afzonderlijk proxytoken</value>
+  </data>
+  <data name="ConnectionPage_ClearProxyBearerToken.Content" xml:space="preserve">
+    <value>Opgeslagen proxytoken verwijderen</value>
+  </data>
+  <data name="ConnectionPage_ProxyLoginRedirect" xml:space="preserve">
+    <value>Gateway verwijst door naar de proxy-aanmelding. Configureer een Proxy-Bearer-token.</value>
+  </data>
 </root>

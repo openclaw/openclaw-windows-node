@@ -10481,4 +10481,16 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Formando pérolas</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Estalando</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Emergindo</value></data>
+  <data name="ConnectionPage_ProxyBearerToken.Header" xml:space="preserve">
+    <value>Token Bearer do proxy (opcional)</value>
+  </data>
+  <data name="ConnectionPage_ProxyBearerToken.PlaceholderText" xml:space="preserve">
+    <value>Cole um token de proxy separado</value>
+  </data>
+  <data name="ConnectionPage_ClearProxyBearerToken.Content" xml:space="preserve">
+    <value>Remover token de proxy salvo</value>
+  </data>
+  <data name="ConnectionPage_ProxyLoginRedirect" xml:space="preserve">
+    <value>O gateway redireciona para o login do proxy. Configure um token Bearer do proxy.</value>
+  </data>
 </root>
