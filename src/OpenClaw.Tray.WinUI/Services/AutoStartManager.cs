@@ -224,6 +224,7 @@ public static class AutoStartManager
         // Outside the legacy best-effort catch so fixture refusals cannot look successful.
         ThrowIfFixtureMutation();
 
+        AutoStartRefusedException? refusal = null;
         try
         {
             if (enable)
@@ -249,8 +250,18 @@ public static class AutoStartManager
             else
             {
                 DeleteRunKey();
-                WindowsStartupTaskRegistration.Unregister(AppIdentity.StartupTaskName);
-                Logger.Info("Auto-start disabled");
+                var taskName = AppIdentity.StartupTaskName;
+                if (WindowsStartupTaskRegistration.Exists(taskName))
+                    WindowsStartupTaskRegistration.Unregister(taskName);
+                if (UnpackagedRunValueRemains() || WindowsStartupTaskRegistration.Exists(taskName))
+                {
+                    refusal = new AutoStartRefusedException(
+                        "Windows did not remove the startup Run value or the logon task. Retry the startup preference.");
+                }
+                else
+                {
+                    Logger.Info("Auto-start disabled");
+                }
             }
         }
         catch (Exception ex)
@@ -260,8 +271,12 @@ public static class AutoStartManager
 
         // Outside the best-effort catch: a shortcut that remains still launches the app, so
         // the failure reaches the caller, which keeps Off; later saves and launches retry it.
+        // A task or Run value that remains is reported after that removal, so one failure
+        // does not skip the other.
         if (!enable)
             InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName);
+        if (refusal is not null)
+            throw refusal;
     }
 
     private static bool IsPackagedAutoStartEnabled()
@@ -335,6 +350,20 @@ public static class AutoStartManager
                 _ => $"Windows did not enable the packaged startup task (state: {state})."
             },
             state is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy);
+    }
+
+    private static bool UnpackagedRunValueRemains()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RegistryKey, writable: false);
+            return key?.GetValue(AppName) != null;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Failed to read the auto-start Run value: {ex.Message}");
+            return true;
+        }
     }
 
     private static void DeleteRunKey()

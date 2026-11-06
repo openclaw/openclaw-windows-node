@@ -106,6 +106,25 @@ public sealed class GatewayFixtureIsolationContractTests
     }
 
     [Fact]
+    public void UnpackagedDisable_DoesNotClaimSuccessWhileTheLogonTaskRemains()
+    {
+        var body = BodyAfter(ReadTraySource("Services", "AutoStartManager.cs"),
+            "private static void SetUnpackagedAutoStart(bool enable)");
+        var disable = body[body.IndexOf("DeleteRunKey();", StringComparison.Ordinal)..];
+
+        Assert.Contains("WindowsStartupTaskRegistration.Exists(taskName)", disable);
+        Assert.Contains("WindowsStartupTaskRegistration.Unregister(taskName)", disable);
+        Assert.Contains("refusal = new AutoStartRefusedException(", disable);
+        var success = disable.IndexOf("Auto-start disabled", StringComparison.Ordinal);
+        var refusal = disable.IndexOf("refusal = new AutoStartRefusedException(", StringComparison.Ordinal);
+        Assert.True(refusal >= 0 && success > refusal, "Success is logged only after the task and Run value are gone.");
+        var remove = body.IndexOf("InstallerStartupShortcut.Remove(", StringComparison.Ordinal);
+        var report = body.IndexOf("throw refusal;", StringComparison.Ordinal);
+        Assert.True(remove >= 0 && report > remove, "Shortcut removal still runs before the refusal is reported.");
+        Assert.DoesNotContain("catch (AutoStartRefusedException)", body);
+    }
+
+    [Fact]
     public void AutoStart_FixtureRollbackAvoidsInstalledRegistrationReads()
     {
         var body = BodyAfter(ReadTraySource("Services", "AutoStartManager.cs"),
