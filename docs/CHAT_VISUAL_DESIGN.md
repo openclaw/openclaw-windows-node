@@ -215,8 +215,14 @@ use the card fill above that content layer.
 
 Suggested tasks use one floating native card, right-aligned in the chat gutter
 immediately above the retained composer, at most 450 DIPs wide with 16-DIP
-corners, a subtle native frame and ThemeShadow elevation. The card uses
-`ChatTaskCardBrush`, a native elevated layer, not the web accent palette.
+corners under the Windows default look, a subtle native frame and ThemeShadow
+elevation. Under a Gateway theme, task surfaces follow the same live
+`ChatVisuals.ThemedCorner` scale as the surrounding chat without remounting
+controls or clearing unsent input. The card uses
+`ChatTaskCardBrush`, a native elevated layer, not the web accent palette. Gateway
+themes project the card, path and prompt brushes to their card, surface and content
+colors; Windows default and High Contrast keep their native resource dictionaries.
+The path/prompt reader follows the active chat code font across theme changes.
 The non-interactive elevation silhouette and backing layer are stable siblings
 outside the whole-card clipping viewport. An eight-DIP bottom decoration allowance
 is reserved inside the total task budget (and subtracted from the content budget),
@@ -1579,7 +1585,8 @@ Assistant links follow the web chat's anchor policy: Markdown links, bare
 accent color without an underline, and open in the default browser. Inline
 code keeps its monospace run. A text highlighter uses the
 `ControlFillColorSecondary` color for the chat element's theme, even when it
-differs from the app theme. High Contrast keeps system styling.
+differs from the app theme; a Gateway theme paints that chip with its `InlineCode`
+color for the chat's own mode. High Contrast keeps system styling.
 A rounded, bordered chip like the web needs a Reactor inline-code hook. Only
 absolute http/https destinations survive sanitization (Reactor additionally
 admits only http/https/mailto); any other scheme, relative path or image stays

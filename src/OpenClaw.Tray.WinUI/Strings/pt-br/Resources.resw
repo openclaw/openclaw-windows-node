@@ -4547,6 +4547,48 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
   <data name="SettingsRow_AppTheme_Description.Text" xml:space="preserve">
     <value>Escolha claro, escuro, ou use a configuração do Windows.</value>
   </data>
+  <data name="SettingsRow_GatewayTheme_Header.Text" xml:space="preserve">
+    <value>Tema do Gateway</value>
+  </data>
+  <data name="SettingsRow_GatewayTheme_Description.Text" xml:space="preserve">
+    <value>Use as cores e as fontes de um tema do painel do OpenClaw. O Alto Contraste do Windows sempre tem prioridade.</value>
+  </data>
+  <data name="SettingsPage_GatewayTheme_Default" xml:space="preserve">
+    <value>Padrão do Windows</value>
+  </data>
+  <data name="SettingsRow_UseMica_Header.Text" xml:space="preserve">
+    <value>Plano de fundo Mica</value>
+  </data>
+  <data name="SettingsRow_UseMica_Description.Text" xml:space="preserve">
+    <value>Com o tema padrão do Windows, deixe a área de trabalho aparecer através do fundo das janelas. Os temas do Gateway sempre usam cores sólidas.</value>
+  </data>
+  <data name="SettingsRow_BackgroundArtwork_Header.Text" xml:space="preserve">
+    <value>Arte de fundo</value>
+  </data>
+  <data name="SettingsRow_BackgroundArtwork_Description.Text" xml:space="preserve">
+    <value>Arte do tema atrás de novos chats e conversas. Ao seguir o tema do Gateway, sua escolha no painel é usada.</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle.PlaceholderText" xml:space="preserve">
+    <value>Padrão do painel</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_None.Content" xml:space="preserve">
+    <value>Nenhuma</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_Faded.Content" xml:space="preserve">
+    <value>Esmaecida</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_FullBleed.Content" xml:space="preserve">
+    <value>Tela cheia</value>
+  </data>
+  <data name="SettingsPage_BackgroundVisibility.Header" xml:space="preserve">
+    <value>Intensidade da arte</value>
+  </data>
+  <data name="SettingsRow_FollowGatewayTheme_Header.Text" xml:space="preserve">
+    <value>Seguir o tema do Gateway</value>
+  </data>
+  <data name="SettingsRow_FollowGatewayTheme_Description.Text" xml:space="preserve">
+    <value>Use o tema selecionado no painel do OpenClaw e atualize quando ele mudar lá.</value>
+  </data>
   <data name="SettingsPage_AppTheme_System.Content" xml:space="preserve">
     <value>Sistema</value>
   </data>
@@ -6292,6 +6334,8 @@ Abrir Canais no painel web.</value>
   <data name="LocalAiPage_Engine_Managed" xml:space="preserve"><value>Gerenciado pelo OpenClaw</value></data>
   <data name="LocalAiPage_Engine_NotInstalled" xml:space="preserve"><value>Não instalado</value></data>
   <data name="LocalAiPage_Model_NotInstalled" xml:space="preserve"><value>Não instalado</value></data>
+  <data name="LocalAiPage_UnmanagedGateway_Title" xml:space="preserve"><value>A IA local precisa de um Gateway deste aplicativo</value></data>
+  <data name="LocalAiPage_UnmanagedGateway_Message" xml:space="preserve"><value>A IA local só funciona com um Gateway que este aplicativo instala neste PC. O Gateway ativo não foi instalado por este aplicativo, então a configuração da IA local não pode usá-lo. Para usar a IA local, instale um Gateway local em Conexão.</value></data>
   <data name="LocalAiPage_Model_Unknown" xml:space="preserve"><value>Desconhecido</value></data>
   <data name="LocalAiPage_Model_Verified" xml:space="preserve"><value>Baixado e verificado</value></data>
   <data name="LocalAiPage_Model_Loaded" xml:space="preserve"><value>Carregado na GPU</value></data>

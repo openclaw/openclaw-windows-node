@@ -98,7 +98,7 @@ internal sealed class ReactorTaskSuggestionPanel : Component<ReactorTaskSuggesti
                 HyperlinkButton(L("Refresh", "Refresh tasks"), null, () => _ = props.Coordinator.RefreshAsync())
                     .Padding(4, 2).MinHeight(32).Set(ReactorTaskSuggestionCard.KeepFocusInside).AutomationName(L("Refresh", "Refresh tasks"))
                     .HAlign(HorizontalAlignment.Left).IsEnabled(snapshot.Connected)))
-                .Padding(16).CornerRadius(ChatVisuals.TaskCardRadius).BorderThickness(1).Set(ReactorTaskSuggestionCard.StyleCard);
+                .Padding(16).ThemedCorner(ChatVisuals.TaskCardRadius).BorderThickness(1).Set(ReactorTaskSuggestionCard.StyleCard);
         else
         {
             var index = Array.FindIndex(cards, card => card.Suggestion.Id == activeId);
@@ -134,12 +134,12 @@ internal sealed class ReactorTaskSuggestionPanel : Component<ReactorTaskSuggesti
         // Decoration is a stable non-interactive sibling, never a descendant of
         // the clipping viewport. Its eight-DIP extent is included in the budget.
         return Grid([GridSize.Star()], [GridSize.Auto],
-                Border(null).Margin(0, 0, 0, decorationHeight).CornerRadius(ChatVisuals.TaskCardRadius)
+                Border(null).Margin(0, 0, 0, decorationHeight).ThemedCorner(ChatVisuals.TaskCardRadius)
                     .Set(ReactorTaskSuggestionCard.StyleCard).IsHitTestVisible(false).AccessibilityHidden()
                     .Set(border => { border.Shadow = new ThemeShadow(); border.Translation = new Vector3(0, 0, 24); })
                     .AutomationId("ChatTaskElevation"),
                 Border(null).Height(18).Margin(14, 0, 14, 0).VAlign(VerticalAlignment.Bottom)
-                    .CornerRadius(0, 0, ChatVisuals.TaskCardRadius, ChatVisuals.TaskCardRadius).BorderThickness(1)
+                    .ThemedCorner(() => new CornerRadius(0, 0, ChatVisuals.Corner(ChatVisuals.TaskCardRadius), ChatVisuals.Corner(ChatVisuals.TaskCardRadius))).BorderThickness(1)
                     .Set(ReactorTaskSuggestionCard.StyleCard).IsHitTestVisible(false).AccessibilityHidden().IsVisible(stacked)
                     .AutomationId("ChatTaskStack"),
                 content).MaxHeight(maximumHeight)
@@ -410,7 +410,7 @@ internal sealed class ReactorTaskSuggestionCard : Component<ReactorTaskSuggestio
                     .Set(text => text.Style = (Style)Application.Current.Resources["ChatTaskEyebrowStyle"])
                     .TextTrimming(TextTrimming.CharacterEllipsis).MaxWidth(Math.Max(48, props.Width - (props.Count > 1 ? 240 : 148))),
                 Border(TextBlock($"{props.Index + 1} / {props.Count}").FontSize(11).Set(ChatVisuals.StyleSecondaryText))
-                    .Padding(6, 2).CornerRadius(4).Background(Theme.Ref("ChatTaskPathBrush")).IsVisible(props.Count > 1).AutomationId("ChatTaskPosition"))
+                    .Padding(6, 2).ThemedCorner(4).Background(Theme.Ref("ChatTaskPathBrush")).IsVisible(props.Count > 1).AutomationId("ChatTaskPosition"))
                 .ToolTip(task.Cwd).VAlign(VerticalAlignment.Center),
             HStack(0, headerActions.ToArray()).Grid(column: 1));
         // Title stays anchored. Summary has an independent bounded scroll viewport, so even
@@ -439,21 +439,21 @@ internal sealed class ReactorTaskSuggestionCard : Component<ReactorTaskSuggestio
         var disclosure = ToggleButton(HStack(6, Glyph(instructions ? FluentIconCatalog.ChevronDown : FluentIconCatalog.ChevronR, 12),
                     TextBlock(instructionLabel).FontSize(12).FontWeight(Microsoft.UI.Text.FontWeights.Normal)), instructions, setInstructions)
                 .AutomationId("ChatTaskInstructions").AutomationName(instructions ? L("HideInstructions", "Hide instructions") : L("Instructions", "Show instructions"))
-                .Set(control => { control.Style = (Style)Application.Current.Resources["ChatTaskDisclosureStyle"]; KeepFocusInside(control); SizeDisclosure(control, instructionLabel); })
+                .Set(control => { control.Style = (Style)Application.Current.Resources["ChatTaskDisclosureStyle"]; KeepFocusInside(control); SizeDisclosure(control, instructionLabel); }).ThemedCorner(4)
                 .HAlign(HorizontalAlignment.Left).WithKey("task-instructions-toggle");
         var body = new List<Element>
         {
-            Border(ScrollViewer(TextBlock(task.Cwd).FontFamily("Cascadia Mono").FontSize(11).FontWeight(Microsoft.UI.Text.FontWeights.Normal).IsTextSelectionEnabled(true).TextWrapping(TextWrapping.NoWrap)
+            Border(ScrollViewer(TextBlock(task.Cwd).FontFamily(ChatVisuals.CodeFontFamily).Set(ChatVisuals.ApplyCodeFont).FollowCodeFont().FontSize(11).FontWeight(Microsoft.UI.Text.FontWeights.Normal).IsTextSelectionEnabled(true).TextWrapping(TextWrapping.NoWrap)
                     .Set(ChatVisuals.StylePrimaryText).Padding(10, 7))
                 .Set(scroll => { scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto; scroll.HorizontalScrollMode = ScrollMode.Enabled; scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled; }))
-                .CornerRadius(9, 9, 0, 0).Background(Theme.Ref("ChatTaskPathBrush")).IsVisible(instructions).AutomationId("ChatTaskInstructionPath"),
-            Border(ScrollViewer(TextBlock(task.Prompt).Set(ChatVisuals.StylePrimaryText).FontFamily("Cascadia Mono").FontSize(11).FontWeight(Microsoft.UI.Text.FontWeights.Normal)
+                .ThemedCorner(() => new CornerRadius(ChatVisuals.Corner(9), ChatVisuals.Corner(9), 0, 0)).Background(Theme.Ref("ChatTaskPathBrush")).IsVisible(instructions).AutomationId("ChatTaskInstructionPath"),
+            Border(ScrollViewer(TextBlock(task.Prompt).Set(ChatVisuals.StylePrimaryText).FontFamily(ChatVisuals.CodeFontFamily).Set(ChatVisuals.ApplyCodeFont).FollowCodeFont().FontSize(11).FontWeight(Microsoft.UI.Text.FontWeights.Normal)
                     .TextWrapping(TextWrapping.Wrap).IsTextSelectionEnabled(true).IsVisible(instructions).Padding(12))
                 .MaxHeight(144).Set(scroll => scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled))
-                .CornerRadius(8).Background(Theme.Ref("ChatTaskPromptBrush")).Margin(0, -4, 0, 0).IsVisible(instructions)
+                .ThemedCorner(8).Background(Theme.Ref("ChatTaskPromptBrush")).Margin(0, -4, 0, 0).IsVisible(instructions)
         };
         void Alert(string text) => body.Add(Border(TextBlock(text).Set(ChatVisuals.StylePrimaryText).TextWrapping(TextWrapping.Wrap)
-            .LiveRegion(AutomationLiveSetting.Assertive)).Padding(8).CornerRadius(8).Background(Theme.Ref("InfoBarErrorSeverityBackgroundBrush")));
+            .LiveRegion(AutomationLiveSetting.Assertive)).Padding(8).ThemedCorner(8).Background(Theme.Ref("InfoBarErrorSeverityBackgroundBrush")));
         if (copyFailed) Alert(L("CopyFailed", "Instructions could not be copied."));
         if (card.DismissFailed) Alert(L("DismissFailed", "The task could not be dismissed. Try again."));
         if (card.CloudProfileRequired && !cloudOpen) Alert(L("CloudProfileRequired", "Choose a configured cloud profile. The task has not started."));
@@ -502,10 +502,10 @@ internal sealed class ReactorTaskSuggestionCard : Component<ReactorTaskSuggestio
                 : L("Compatibility", "Update the Gateway or use web chat to launch this task.");
             if (!props.CanAccept) body.Add(TextBlock(reason).Set(ChatVisuals.StyleSecondaryText).TextWrapping(TextWrapping.Wrap));
             var primary = Primary(L("Local", "Start in a new session"),
-                () => _ = props.Coordinator.AcceptAsync(new(task.Id, "local")), play: true, accent: props.Enabled && props.CanAccept).CornerRadius(10, 0, 0, 10)
+                () => _ = props.Coordinator.AcceptAsync(new(task.Id, "local")), play: true, accent: props.Enabled && props.CanAccept).ThemedCorner(() => new CornerRadius(ChatVisuals.Corner(10), 0, 0, ChatVisuals.Corner(10)))
                 .IsEnabled(props.Enabled && props.CanAccept).Set(button => SetLaunchTooltip(button, props.CanAccept, reason));
             var options = PrimaryGlyph(FluentIconCatalog.ChevronDown, L("Options", "Choose where to start the task"), "ChatTaskLaunchOptions", props.Enabled && props.CanAccept)
-                .CornerRadius(0, 10, 10, 0).Width(32).IsEnabled(props.Enabled && props.CanAccept)
+                .ThemedCorner(() => new CornerRadius(0, ChatVisuals.Corner(10), ChatVisuals.Corner(10), 0)).Width(32).IsEnabled(props.Enabled && props.CanAccept)
                 .Set(button => button.Flyout = menu).Set(button => SetLaunchTooltip(button, props.CanAccept, reason))
                 .OnMountAdd(control => anchor.Current = (Button)control);
             actions = HStack(0, primary, options);
@@ -523,7 +523,7 @@ internal sealed class ReactorTaskSuggestionCard : Component<ReactorTaskSuggestio
                 disclosure.Grid(row: 2),
                 bodyViewport.Margin(0, 2, 0, 6).AutomationId("ChatTaskBody").Grid(row: 3),
                 actions.HAlign(HorizontalAlignment.Right).Grid(row: 4)).MaxHeight(props.WholeCardScroll ? double.PositiveInfinity : Math.Max(80, props.MaximumHeight - 30)))
-            .Padding(16, 14, 16, 14).CornerRadius(ChatVisuals.TaskCardRadius).BorderThickness(1)
+            .Padding(16, 14, 16, 14).ThemedCorner(ChatVisuals.TaskCardRadius).BorderThickness(1)
             .Set(StyleCard)
             .AutomationId("ChatTaskSuggestion_" + task.Id);
     }
@@ -552,7 +552,7 @@ internal sealed class ReactorTaskSuggestionCard : Component<ReactorTaskSuggestio
     private static Element Glyph(string glyph, double size = ChatVisuals.ActionIconSize) => TextBlock(glyph)
         .FontFamily(FluentIconCatalog.SymbolThemeFontFamily).FontSize(size).AccessibilityHidden();
     private static ButtonElement IconButton(string glyph, string label, string id, Action click) => Button(Glyph(glyph), click)
-        .SubtleButton().Width(32).Height(32).Padding(0).CornerRadius(8).AutomationId(id).AutomationName(label)
+        .SubtleButton().Width(32).Height(32).Padding(0).ThemedCorner(8).AutomationId(id).AutomationName(label)
         .Set(KeepFocusInside).ToolTip(label);
     private static ButtonElement Primary(string label, Action click, bool play = false, bool accent = true) => Button(play ? HStack(5, Glyph(FluentIconCatalog.TaskStart, 12), TextBlock(label)) : TextBlock(label), click)
         .AutomationName(label).MinHeight(34).Padding(12, 0).Set(button => StylePrimary(button, accent)).Set(KeepFocusInside);

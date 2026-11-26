@@ -327,7 +327,7 @@ public sealed partial class ReactorChatLayoutProofTests
         await ui.RunOnUIAsync(() => OnboardingNativeProof.NextCompositionAsync());
     }
 
-    private async Task WithTaskReviewPanelAsync(ChatTaskSuggestionCoordinator owner, int width, int height, Func<Border, TextBox, nint, Task> run, bool turkishFormat = false, double reservedHeight = 76, bool effectiveLanguageOverride = false, TaskBudgetProof? budget = null)
+    private async Task WithTaskReviewPanelAsync(ChatTaskSuggestionCoordinator owner, int width, int height, Func<Border, TextBox, nint, Task> run, bool turkishFormat = false, double reservedHeight = 76, bool effectiveLanguageOverride = false, TaskBudgetProof? budget = null, string themeName = "Dark")
     {
         var priorDefaultFormat = System.Globalization.CultureInfo.DefaultThreadCurrentCulture;
         var priorDefaultUi = System.Globalization.CultureInfo.DefaultThreadCurrentUICulture;
@@ -341,7 +341,7 @@ public sealed partial class ReactorChatLayoutProofTests
             {
                 if (turkishFormat) { priorFormat = System.Globalization.CultureInfo.CurrentCulture; priorUi = System.Globalization.CultureInfo.CurrentUICulture; System.Globalization.CultureInfo.CurrentCulture = new("tr-TR"); System.Globalization.CultureInfo.CurrentUICulture = new("en-US"); }
                 if (effectiveLanguageOverride) { priorUi = System.Globalization.CultureInfo.CurrentUICulture; System.Globalization.CultureInfo.CurrentUICulture = new("tr-TR"); OpenClawTray.Helpers.LocalizationHelper.SetLanguageOverride("en-US"); }
-                theme = new ChatThemeProofScope("Dark");
+                theme = new ChatThemeProofScope(themeName);
                 host = new ReactorHostControl { RequestedTheme = theme.ElementTheme };
                 host.Mount(_ => Component<ReviewSizedPanel, ReviewSizeProps>(new(owner, width, height, reservedHeight, budget)));
                 var grid = new Microsoft.UI.Xaml.Controls.Grid();
