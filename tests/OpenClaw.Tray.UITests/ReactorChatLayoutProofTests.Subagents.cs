@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -16,6 +17,313 @@ public sealed partial class ReactorChatLayoutProofTests
 {
     // Covers the TabView item entrance fade before a proof capture; RenderTargetBitmap would otherwise record an empty header.
     private static readonly TimeSpan TabEntranceCaptureDelay = TimeSpan.FromMilliseconds(600);
+
+    [Theory]
+    [Trait("Category", "Accessibility")]
+    [InlineData(480)]
+    [InlineData(1100)]
+    public async Task SubagentWait_NamesCurrentWorkAndAttentionInlineWithoutTokenNoise(int width)
+    {
+        await WithChatAsync(width, async (surface, rootHost, _, _) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var parent = new ChatThread
+            {
+                Id = "parent", Title = "Parent", LastRunId = "parent-run", WaitingForSubagents = true,
+                CreatedAt = now.AddMinutes(-5), EndedAt = now.AddMinutes(-2).ToUnixTimeMilliseconds(),
+            };
+            ChatThread Child(string id, string title, ChatActivity activity, string? outcome = null) => new()
+            {
+                Id = id, Title = title, ParentSessionKey = "parent", IsSubagent = true,
+                Activity = activity, RunStatus = outcome, EndedAt = now.ToUnixTimeMilliseconds(),
+            };
+            ChatThread[] children =
+            [
+                Child("proof", "Prove suggested tasks on Crabbox with a deliberately long task title",
+                    ChatActivity.Working),
+                Child("question", "Choose the review scope", ChatActivity.Working) with
+                    { AgentId = "question-agent", LastRunId = "question-run" },
+                Child("review", "Review the native design", ChatActivity.Idle, "done"),
+                Child("older", "Unrelated older task", ChatActivity.Idle, "done") with
+                    { EndedAt = now.AddHours(-1).ToUnixTimeMilliseconds() },
+            ];
+            var state = ChatTimelineState.Initial() with
+            {
+                HistoryLoaded = true,
+                TurnActive = true,
+                Entries = [new("yield", ChatTimelineItemKind.ToolCall, "", ToolName: "sessions_yield",
+                    ToolCallId: "yield-call", ToolRunId: "parent-run", ToolResult: ChatToolCallStatus.Success,
+                    HandoffInput: new("sessions_yield", false), HandoffReceipt: new("sessions_yield", "Waiting."))],
+                RunUsage = new("parent-run", 4729),
+            };
+            var questions = new ChatQuestionSnapshot(
+                [new(new GatewayQuestionRequest("question-id", "question", "question-agent", "question-run",
+                    now.ToUnixTimeMilliseconds(), now.AddMinutes(5).ToUnixTimeMilliseconds(), "pending", []))],
+                true, null);
+            var metadata = new Dictionary<string, ChatEntryMetadata>
+            {
+                ["yield"] = new(now.AddMinutes(-4), null)
+                {
+                    HandoffStartTimestampMs = now.AddMinutes(-3).ToUnixTimeMilliseconds(),
+                    HandoffStartFromProducer = true,
+                },
+            };
+            var wait = ChatSubagentPresentation.ProjectWait(parent, state, children, metadata, questions)!;
+            var opened = new List<string>();
+            var canOpen = true;
+            var context = new ChatTimelinePresentationContext(parent.Id, state.Entries, false, null,
+                EntryMetadata: metadata,
+                RunProgress: ChatRunProgressProjection.Project(state, awaitingSubagents: true, subagentWait: wait),
+                CanOpenHandoffSession: key => canOpen && key != "review", OnOpenSession: opened.Add);
+            ReactorHostControl? host = null;
+            try
+            {
+                await ui.RunOnUIAsync(() =>
+                {
+                    host = new ReactorHostControl();
+                    host.Mount(_ => Microsoft.UI.Reactor.Factories.Component<ReactorChatTimeline, ReactorChatTimelineProps>(
+                        new(ReactorChatTimelineMode.Timeline, context)));
+                    surface.Child = host;
+                });
+                await UntilAsync(() => FindOptional<Button>(surface, "ChatSubagentWaitLink_question") is { IsLoaded: true } &&
+                    FindOptional<Grid>(surface, "ChatSubagentWaitRow_review") is { IsLoaded: true },
+                    "inline current handoff rows");
+                await ui.RunOnUIAsync(() =>
+                {
+                    var inline = FindControl<StackPanel>(surface, "ChatSubagentWait");
+                    var labels = FindDescendants<TextBlock>(inline).Select(text => text.Text).ToArray();
+                    Assert.Contains("Waiting for your answer", labels);
+                    Assert.Contains("Running", labels);
+                    Assert.Contains("Done", labels);
+                    Assert.DoesNotContain(labels, text => text.Contains("output tokens", StringComparison.Ordinal));
+                    Assert.DoesNotContain("Unrelated older task", labels);
+                    Assert.Null(FindOptional<Button>(surface, "ChatSubagentWaitLink_review"));
+                    Assert.Equal(children.Single(child => child.Id == "review").Title,
+                        FindControl<TextBlock>(surface, "ChatSubagentWaitName_review").Text);
+                    Assert.Empty(opened);
+                    var question = FindControl<Button>(surface, "ChatSubagentWaitLink_question");
+                    Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(question));
+                    Invoke(question);
+                    Assert.Equal(["question"], opened);
+                    foreach (var id in new[] { "proof", "question", "review" })
+                    {
+                        var row = FindControl<Grid>(inline, $"ChatSubagentWaitRow_{id}");
+                        var bounds = Bounds(row, surface);
+                        Assert.True(bounds.Width > 0);
+                        Assert.InRange(bounds.Left, 0, width);
+                        Assert.InRange(bounds.Right, 0, width);
+                        var title = FindDescendants<TextBlock>(row).First(text => text.Text == children.Single(child => child.Id == id).Title);
+                        Assert.Equal(TextWrapping.Wrap, title.TextWrapping);
+                    }
+                });
+                await CaptureAsync(surface, $"SubagentWait-{width}");
+            }
+            finally
+            {
+                if (host is not null)
+                    await ui.RunOnUIAsync(() => { surface.Child = rootHost; host.Dispose(); });
+            }
+        });
+    }
+
+    [Fact]
+    [Trait("Category", "Accessibility")]
+    public async Task SubagentWait_StatusChangesKeepTheFocusedActionStable()
+    {
+        await WithChatAsync(480, async (surface, rootHost, _, _) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var parent = new ChatThread
+            {
+                Id = "parent", Title = "Parent", LastRunId = "parent-run", WaitingForSubagents = true,
+                CreatedAt = now.AddMinutes(-5), EndedAt = now.AddMinutes(-2).ToUnixTimeMilliseconds(),
+            };
+            ChatThread Child(string id, ChatActivity activity) => new()
+            {
+                Id = id, Title = id, ParentSessionKey = "parent", IsSubagent = true,
+                Activity = activity, CreatedAt = id == "question" ? now.AddMinutes(-4) : now.AddMinutes(-3),
+                EndedAt = now.ToUnixTimeMilliseconds(),
+            };
+            var state = ChatTimelineState.Initial() with
+            {
+                HistoryLoaded = true,
+                Entries = [new("yield", ChatTimelineItemKind.ToolCall, "", ToolName: "sessions_yield",
+                    ToolCallId: "yield-call", ToolRunId: "parent-run", ToolResult: ChatToolCallStatus.Success,
+                    HandoffInput: new("sessions_yield", false), HandoffReceipt: new("sessions_yield", "Waiting."))],
+                RunUsage = new("parent-run"),
+            };
+            var metadata = new Dictionary<string, ChatEntryMetadata>
+            {
+                ["yield"] = new(now.AddMinutes(-4), null)
+                {
+                    HandoffStartTimestampMs = now.AddMinutes(-3).ToUnixTimeMilliseconds(),
+                    HandoffStartFromProducer = true,
+                },
+            };
+            ChatThread[] children = [Child("question", ChatActivity.AwaitingInput), Child("worker", ChatActivity.Working)];
+            var canOpen = true;
+            var opened = new List<string>();
+            ReactorHostControl? host = null;
+            ChatRunProgressPresentation Progress() => ChatRunProgressProjection.Project(
+                state, awaitingSubagents: true,
+                subagentWait: ChatSubagentPresentation.ProjectWait(parent, state, children, metadata))!;
+            Microsoft.UI.Reactor.Core.Element Render() =>
+                Microsoft.UI.Reactor.Factories.Component<ReactorChatSubagentWait, ReactorChatSubagentWaitProps>(
+                    new(Progress(), _ => canOpen, opened.Add));
+
+            try
+            {
+                await ui.RunOnUIAsync(() =>
+                {
+                    host = new ReactorHostControl();
+                    host.Mount(_ => Render());
+                    surface.Child = host;
+                });
+                await UntilAsync(() => FindOptional<Button>(surface, "ChatSubagentWaitLink_worker") is { IsLoaded: true },
+                    "focused worker action");
+                Button? worker = null;
+                await ui.RunOnUIAsync(() =>
+                {
+                    worker = FindControl<Button>(surface, "ChatSubagentWaitLink_worker");
+                    var inline = FindControl<StackPanel>(surface, "ChatSubagentWait");
+                    Assert.True(Bounds(FindControl<Grid>(inline, "ChatSubagentWaitRow_question"), surface).Top <
+                        Bounds(FindControl<Grid>(inline, "ChatSubagentWaitRow_worker"), surface).Top);
+                    Assert.Equal("Waiting for your answer",
+                        AutomationProperties.GetItemStatus(FindControl<Button>(surface, "ChatSubagentWaitLink_question")));
+                    Assert.Equal("Running", AutomationProperties.GetItemStatus(worker));
+                    Assert.True(worker.Focus(FocusState.Keyboard));
+                    Assert.Same(worker, FocusManager.GetFocusedElement(surface.XamlRoot));
+                });
+
+                children = [Child("worker", ChatActivity.AwaitingInput), Child("question", ChatActivity.Working)];
+                await ui.RunOnUIAsync(() => host!.Mount(_ => Render()));
+                await UntilAsync(() => FindOptional<Button>(surface, "ChatSubagentWaitLink_worker") is { IsLoaded: true } current &&
+                    ReferenceEquals(current, worker), "action instance retained after snapshot reorder");
+                await ui.RunOnUIAsync(() =>
+                {
+                    Assert.Equal(FocusState.Keyboard, worker!.FocusState);
+                    var inline = FindControl<StackPanel>(surface, "ChatSubagentWait");
+                    Assert.True(Bounds(FindControl<Grid>(inline, "ChatSubagentWaitRow_question"), surface).Top <
+                        Bounds(FindControl<Grid>(inline, "ChatSubagentWaitRow_worker"), surface).Top);
+                    Assert.Equal("Running",
+                        AutomationProperties.GetItemStatus(FindControl<Button>(surface, "ChatSubagentWaitLink_question")));
+                    Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(worker));
+                    Assert.Same(worker, FocusManager.GetFocusedElement(surface.XamlRoot));
+                });
+                await ui.RunOnUIAsync(() => Invoke(worker!));
+                Assert.Equal(["worker"], opened);
+            }
+            finally
+            {
+                if (host is not null)
+                    await ui.RunOnUIAsync(() => { surface.Child = rootHost; host.Dispose(); });
+            }
+        });
+    }
+
+    [Fact]
+    [Trait("Category", "Accessibility")]
+    public async Task ProductionRoot_ProjectsProviderHistoryAndChildQuestionIntoInlineWait()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var handoffStart = now.AddMinutes(-1).ToUnixTimeMilliseconds();
+        const string childKey = "worker";
+        var history = new ChatHistoryInfo
+        {
+            SessionKey = "parent",
+            SessionId = "parent-instance",
+            Messages =
+            [
+                new ChatMessageInfo
+                {
+                    SessionKey = "parent",
+                    Role = "assistant",
+                    Ts = handoffStart,
+                    Presentation = new(RunId: "parent-run"),
+                    ToolContent =
+                    [
+                        new ChatToolContentInfo
+                        {
+                            Kind = ChatToolContentKind.Call,
+                            CallId = "yield-call",
+                            ToolName = "sessions_yield",
+                            HandoffInput = new("sessions_yield", false),
+                        },
+                    ],
+                },
+                new ChatMessageInfo
+                {
+                    SessionKey = "parent",
+                    Role = "toolResult",
+                    Ts = handoffStart + 1,
+                    Presentation = new(RunId: "parent-run"),
+                    ToolContent =
+                    [
+                        new ChatToolContentInfo
+                        {
+                            Kind = ChatToolContentKind.Result,
+                            CallId = "yield-call",
+                            ToolName = "sessions_yield",
+                            Text = "Waiting for the worker.",
+                            HandoffReceipt = new("sessions_yield", "Waiting for the worker."),
+                        },
+                    ],
+                },
+            ],
+        };
+        var parent = new SessionInfo
+        {
+            Key = "parent",
+            IsMain = true,
+            Label = "Parent",
+            HasActiveSubagentRun = true,
+            HasActiveRun = false,
+            Status = "done",
+            StartedAt = now.AddMinutes(-3).UtcDateTime,
+            EndedAt = handoffStart + 2,
+        };
+        var child = new SessionInfo
+        {
+            Key = childKey,
+            ParentSessionKey = "parent",
+            Classification = "subagent",
+            AgentId = "worker-agent",
+            DisplayName = "Worker",
+            HasActiveRun = true,
+            Status = "running",
+            CreatedAt = now.AddMinutes(-2).ToUnixTimeMilliseconds(),
+            StartedAt = now.AddMinutes(-1).UtcDateTime,
+        };
+        var request = new GatewayQuestionRequest(
+            "worker-question", childKey, "worker-agent", "worker-run",
+            handoffStart, now.AddMinutes(5).ToUnixTimeMilliseconds(), "pending", []);
+        using var directory = new TempDirectory();
+        using var bridge = new ConversationQuestionBridge(history, parent)
+        {
+            Children = [child],
+            Questions = new(true, [request]),
+        };
+        await using var source = new OpenClawChatDataProvider(bridge, null,
+            directory.Combine("tools.json"), directory.Combine("attachments.json"), directory.Combine("last-state.json"));
+        var selectedSession = string.Empty;
+
+        await WithChatAsync(480, async (surface, _, _, _) =>
+        {
+            await UntilAsync(() => FindOptional<Button>(surface, $"ChatSubagentWaitLink_{childKey}") is { IsLoaded: true } button &&
+                    AutomationProperties.GetItemStatus(button) == "Waiting for your answer",
+                "production-root child question status");
+            await ui.RunOnUIAsync(() =>
+            {
+                var status = FindControl<TextBlock>(surface, "ChatRunProgressStatus");
+                Assert.Equal("Waiting for subagents", status.Text);
+                var childLink = FindControl<Button>(surface, $"ChatSubagentWaitLink_{childKey}");
+                Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(childLink));
+                Invoke(childLink);
+            });
+            Assert.Equal(childKey, selectedSession);
+            await CaptureAsync(surface, "SubagentWait-production-root");
+        }, initialThreadId: "parent", onSessionSelected: key => selectedSession = key, renderProvider: source);
+    }
 
     [Theory]
     [InlineData(480, SubagentsOnly)]

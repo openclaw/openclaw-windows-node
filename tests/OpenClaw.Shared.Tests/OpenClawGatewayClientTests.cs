@@ -900,6 +900,39 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void SessionSubagentRunState_SparseUpdatesPreserveAndFullListOmissionClears()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        var session = new SessionInfo();
+        var populate = typeof(OpenClawGatewayClient).GetMethod("PopulateSessionFromObject",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        void Apply(string json, bool fullList = false)
+        {
+            using var document = JsonDocument.Parse(json);
+            populate.Invoke(client, [session, document.RootElement, fullList]);
+        }
+
+        Apply("""{"subagentRunState":"paused","backgroundProcessCount":2}""");
+        Apply("""{"status":"done"}""");
+        Assert.Equal("paused", session.SubagentRunState);
+        Assert.Equal(2, session.BackgroundProcessCount);
+
+        Apply("""{"subagentRunState":"interrupted","backgroundProcessCount":1}""");
+        Assert.Equal("interrupted", session.SubagentRunState);
+        Assert.Equal(1, session.BackgroundProcessCount);
+
+        Apply("""{"backgroundProcessCount":0,"subagentRunState":null}""");
+        Assert.Null(session.SubagentRunState);
+        Assert.Null(session.BackgroundProcessCount);
+
+        Apply("""{"subagentRunState":"paused","backgroundProcessCount":2}""");
+        Apply("""{"status":"done"}""", fullList: true);
+        Assert.Null(session.SubagentRunState);
+        Assert.Null(session.BackgroundProcessCount);
+    }
+
+    [Fact]
     public void HandoffHistory_ExtractsTypedReceiptBeforeOutputTruncationAndDropsPrivateInput()
     {
         var helper = new GatewayClientTestHelper();

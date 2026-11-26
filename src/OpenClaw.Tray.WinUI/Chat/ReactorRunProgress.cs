@@ -40,7 +40,10 @@ internal sealed class ReactorRunProgress : Component<ReactorRunProgressProps>
                 return static () => { };
             var timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             timer.Interval = TimeSpan.FromSeconds(1);
-            TypedEventHandler<DispatcherQueueTimer, object> tick = (_, _) => setNow(DateTimeOffset.UtcNow);
+            TypedEventHandler<DispatcherQueueTimer, object> tick = (_, _) =>
+            {
+                setNow(DateTimeOffset.UtcNow);
+            };
             timer.Tick += tick;
             timer.Start();
             return () => { timer.Stop(); timer.Tick -= tick; };
@@ -151,7 +154,10 @@ internal sealed class ReactorRunProgress : Component<ReactorRunProgressProps>
                 return Border(null).Size(0, 0).Grid(column: 0).AccessibilityView(AccessibilityView.Raw);
             default:
                 glyph = NativeWorkingClawElement.NativeWorkingClaw()
-                    .Set(claw => claw.Update(progress.IsInProgress, progress.Waiting, progress.StartedAt?.ToString("O") ?? "idle"))
+                    .Set(claw => claw.Update(progress.IsInProgress, progress.Waiting,
+                        progress.SubagentWait is { } wait
+                            ? $"handoff:{wait.RunId}:{wait.HandoffStartTimestampMs}"
+                            : progress.StartedAt?.ToString("O") ?? "idle"))
                     .Size(18, 18).Opacity(1);
                 automationId = "ChatRunProgressClaw";
                 break;

@@ -8115,6 +8115,8 @@
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>当前会话列表中没有子代理。</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>子代理：{0} 个运行中，{1} 个已完成</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>运行中</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>后台运行</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>排队中</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>已完成</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>已停止</value></data>

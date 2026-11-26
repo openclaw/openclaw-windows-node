@@ -112,4 +112,31 @@ public sealed record ChatEntryMetadata(
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool UsageSnapshotIsAuthoritative { get; init; }
+
+    // Live execution timing is provisional; a matching transcript timestamp is authoritative.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long? HandoffStartTimestampMs { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HandoffStartFromProducer { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HandoffStartFromTranscript { get; init; }
+
+    internal ChatEntryMetadata MergeHandoffTimingFrom(ChatEntryMetadata incoming)
+    {
+        var currentPriority = HandoffStartFromTranscript ? 2 : HandoffStartFromProducer ? 1 : 0;
+        var incomingPriority = incoming.HandoffStartFromTranscript ? 2 : incoming.HandoffStartFromProducer ? 1 : 0;
+        var timestamp = incomingPriority > currentPriority
+            ? incoming.HandoffStartTimestampMs
+            : currentPriority > incomingPriority
+                ? HandoffStartTimestampMs
+                : HandoffStartTimestampMs ?? incoming.HandoffStartTimestampMs;
+        return this with
+        {
+            HandoffStartTimestampMs = timestamp,
+            HandoffStartFromProducer = HandoffStartFromProducer || incoming.HandoffStartFromProducer,
+            HandoffStartFromTranscript = HandoffStartFromTranscript || incoming.HandoffStartFromTranscript,
+        };
+    }
 }

@@ -143,6 +143,8 @@ public record ChatThread
     public long ContextTokens { get; init; }
     public int? HistoryCursor { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
+    /// <summary>Write-once Gateway session creation time, in Unix milliseconds.</summary>
+    public long? SessionCreatedAtMs { get; init; }
     public DateTimeOffset? UpdatedAt { get; init; }
 
     public string DisplayTitle => Title;
@@ -150,6 +152,8 @@ public record ChatThread
     public string? RunStatus { get; init; }
     /// <summary>The latest run was stopped or aborted, even when its recorded status reads as done.</summary>
     public bool LastRunStopped { get; init; }
+    public string? SubagentRunState { get; init; }
+    public int? BackgroundProcessCount { get; init; }
     public double? RuntimeMs { get; init; }
     public long? EndedAt { get; init; }
 }
@@ -345,7 +349,9 @@ public record ChatToolStartEvent(
     ChatToolFeedback? Feedback = null,
     // Recorded wrapping call (Gateway parentToolCallId), distinct from ChatToolPresentationEvent.ParentToolCallId.
     string? ParentCallId = null,
-    bool ActivatesTurn = true) : ChatEvent;
+    bool ActivatesTurn = true,
+    bool IsExecutionStart = false,
+    long? ProducerStartedAtMs = null) : ChatEvent;
 public record ChatToolPresentationEvent(
     string ParentToolCallId,
     string ToolName,

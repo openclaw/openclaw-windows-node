@@ -1,0 +1,74 @@
+// Inline status for a confirmed parent handoff, not another child-discovery or panel owner.
+// Usage: mount with the run projection and the timeline's existing guarded session navigation.
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using OpenClaw.Chat;
+using static Microsoft.UI.Reactor.Factories;
+
+namespace OpenClawTray.Chat;
+
+internal sealed record ReactorChatSubagentWaitProps(
+    ChatRunProgressPresentation Progress, Func<string, bool>? CanOpenHandoffSession,
+    Action<string>? OnOpenSession);
+
+/// <summary>Names the known children involved in this wait beside their current status.</summary>
+internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWaitProps>
+{
+    public override Element Render()
+    {
+        var wait = Props.Progress.SubagentWait;
+
+        return VStack(ChatVisuals.CompactGap,
+            Component<ReactorRunProgress, ReactorRunProgressProps>(new(Props.Progress)),
+            wait is { Sessions.Count: > 0 }
+                ? Border(VStack(ChatVisuals.CompactGap, wait.Sessions.Select(Row).ToArray()))
+                .BorderBrush(Theme.Ref("ChatStrokeBrush")).BorderThickness(1, 0, 0, 0)
+                .Padding(ChatVisuals.BlockGap, 0, 0, 0)
+                .Margin(ChatVisuals.ToolRowTitleInset, 0, 0, ChatVisuals.CompactGap)
+                : Empty())
+            .AutomationId(Props.Progress.SubagentWait is { Sessions.Count: > 0 }
+                ? "ChatSubagentWait" : "ChatRunProgressGroup");
+    }
+
+    private Element Row(ChatThread child)
+    {
+        var status = ChatSubagentPresentation.ClassifyHandoffChild(child);
+        var label = status is ChatSubagentStatus.Queued or ChatSubagentStatus.Working
+            ? ReactorQuestionPanel.L("Chat_Subagents_Running", "Running")
+            : ReactorChatSubagents.StatusText(status);
+        var canOpen = Props.OnOpenSession is not null &&
+            Props.CanOpenHandoffSession?.Invoke(child.Id) == true;
+        var title = TextBlock(child.Title).FontSize(ChatVisuals.ToolRowFontSize)
+            .TextWrapping(TextWrapping.Wrap)
+            .Foreground(Theme.Ref(canOpen ? "AccentTextFillColorPrimaryBrush" : "ChatTextBrush"));
+        Element name = canOpen
+            ? Button(title, () =>
+                {
+                    if (Props.CanOpenHandoffSession?.Invoke(child.Id) == true)
+                        Props.OnOpenSession?.Invoke(child.Id);
+                })
+                .SubtleButton().Padding(0).MinHeight(0).MinWidth(0)
+                .HAlign(HorizontalAlignment.Left)
+                .IsEnabled(canOpen)
+                .AutomationName(child.Title).ItemStatus(label)
+                .AutomationId($"ChatSubagentWaitLink_{child.Id}")
+            : title.AutomationId($"ChatSubagentWaitName_{child.Id}").ItemStatus(label);
+        return Grid([GridSize.Star(), GridSize.Auto], [GridSize.Auto],
+                name.Grid(column: 0).VAlign(VerticalAlignment.Center),
+                Border(TextBlock(label).FontSize(ChatVisuals.ActivityTextFontSize)
+                        .TextWrapping(TextWrapping.Wrap)
+                        .Foreground(Theme.Ref(status == ChatSubagentStatus.Failed
+                            ? "SystemFillColorCriticalBrush" : "ChatSecondaryTextBrush")))
+                    .BorderBrush(Theme.Ref("ChatStrokeBrush")).BorderThickness(1)
+                    .CornerRadius(ChatVisuals.SurfaceRadius)
+                    .Padding(ChatVisuals.CompactGap, 0)
+                    .MaxWidth(ChatVisuals.ToolRowDetailMaxWidth)
+                    .Margin(ChatVisuals.BlockGap, 0, 0, 0)
+                    .VAlign(VerticalAlignment.Center).Grid(column: 1))
+            .AutomationId($"ChatSubagentWaitRow_{child.Id}")
+            .ItemStatus(label)
+            .WithKey(child.Id);
+    }
+}

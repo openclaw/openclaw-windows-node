@@ -283,7 +283,61 @@ review, for example on disconnect, also forgets an open dialog so a returning
 review never reopens it. The card fades in over 140 ms when it appears. The native card never acknowledges or resumes the run;
 continuation remains a web-chat action.
 
-Child-agent status instead opens through the **Subagents** pill above the
+While the parent waits after a confirmed `sessions_yield`, the inline run status
+names the known direct child sessions involved in that handoff, including
+non-subagent children, with status badges and links where navigation is
+available. It follows the pinned
+[web subagent-wait projection](https://github.com/openclaw/openclaw/blob/9607124398c5b900b6fffe96d8ca3a08b7a53974/ui/src/pages/chat/chat-subagent-wait.ts)
+for attention, paused, background, running and settled states when the Gateway
+supplies those facts. A pending question is projected as **Waiting for your
+answer** only when its request names that child's exact session and any
+supplied agent ID matches. Questions are session-scoped and can outlive a
+transcript turn, so their optional run ID is not compared with the child's
+latest-run identity. Windows keeps rows in
+session-created order using the Gateway's write-once session creation time,
+then the run start time for older rows, with session ID as the final fallback.
+Unlike the web's attention-first ordering, this stable launch order prevents
+status changes or snapshot reorderings from moving a focused native action. A
+handoff session link is rendered only while the latest selection and snapshot
+still identify the same unarchived direct child. Existing tool-row links remain
+limited to direct subagents.
+
+The handoff uses the timestamp on the assistant transcript message containing
+the matching yield call, matching the pinned web projection. A matching live
+producer `start` timestamp is provisional until that transcript timestamp is
+available; duplicate live starts cannot move it, and a later start cannot
+replace transcript timing. Neither path uses a preparatory tool-input timestamp
+or local fallback. The roster includes queued or unfinished
+direct children and children paused on a yield, including runs that start after
+the parent's persisted `EndedAt`; current waits have no upper bound from that
+parent timestamp. Other settled children appear only when their `EndedAt` is at
+or after the handoff start. This uses the
+current Gateway session snapshot, not an exhaustive child query, so the wait
+does not advertise a total count. The parent's active-subagent flag establishes
+the wait; when it is false, only original direct-child lifecycle facts
+classified as yielded or background can establish it, not merely an active or
+queued child. Pending question and approval labels do not erase that lifecycle
+evidence. A later user message, assistant response or different parent run supersedes the yield even
+when the session snapshot still reports waiting. Pending approvals are read from
+each child's own timeline and shown in that child's handoff status.
+Missing or unmatched run identity, receipt or usable handoff timestamp leaves
+the generic waiting message
+rather than guessing which children are involved. An inactive timeline ignores
+stale usage from a previous run; an active timeline still requires a matching
+run identity before naming children.
+
+Elapsed time starts at the parent's persisted `EndedAt`, like the web. The clock
+remains visible even if every listed yielded child is paused without background
+work because the Windows session snapshot is not exhaustive and cannot prove
+that no other child is working. Settled rows alone do not keep a wait visible
+after the parent's active-subagent flag clears. This is display guidance, not a
+deadline, and Gateway/client clock skew can affect the duration. The parent's
+output-token count is not shown while waiting on children. Question and
+approval prompts take precedence, and resuming the parent or disconnecting
+removes the inline child roster. When a generic wait has no verified child
+projection, its elapsed indicator keeps the parent turn's start time.
+
+The broader child-agent status list opens through the **Subagents** pill above the
 composer. The pill appears while any of the selected chat's non-archived direct
 subagents in the Gateway's current session snapshot is running, waiting, or
 queued, and stays while the Subagents tab is open. Once every subagent has

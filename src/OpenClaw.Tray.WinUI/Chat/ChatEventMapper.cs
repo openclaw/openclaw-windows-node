@@ -346,7 +346,9 @@ internal static class ChatEventMapper
                     evt.Data.TryGetProperty("args", out var args) ? args : null),
                 InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, identity.Name),
                 ParentCallId: NativeToolProjector.GetStringProperty(evt.Data, "parentToolCallId") is { Length: > 0 } parent
-                    ? parent : null),
+                    ? parent : null,
+                IsExecutionStart: true,
+                ProducerStartedAtMs: ProducerTimestampMs(evt.Ts)),
             "result" when NativeToolProjector.IsToolResultError(evt.Data) =>
                 new ChatToolErrorEvent(
                     NativeToolProjector.ExtractToolResultErrorText(evt.Data),
@@ -534,7 +536,9 @@ internal static class ChatEventMapper
                 ToolCallId: itemId,
                 IdentityStrength: identity.Strength,
                 RunId: evt.RunId,
-                InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, identity.Name)),
+                InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, identity.Name),
+                IsExecutionStart: true,
+                ProducerStartedAtMs: ProducerTimestampMs(evt.Ts)),
             "end" when IsErrorLikeToolStatus(status) => new ChatToolErrorEvent(
                 NativeToolProjector.ExtractToolErrorText(
                     evt.Data,
@@ -552,6 +556,12 @@ internal static class ChatEventMapper
             _ => null,
         };
     }
+
+    internal static long? ProducerTimestampMs(double timestamp) =>
+        double.IsFinite(timestamp) && timestamp > 0 &&
+        timestamp <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? (long)timestamp
+            : null;
 
     private static ChatEvent? MapCommandOutput(AgentEventInfo evt)
     {

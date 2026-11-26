@@ -5959,6 +5959,18 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         else if (authoritativeSessionList)
             // The Gateway omits this field once no children are active. Sparse events still preserve it.
             session.HasActiveSubagentRun = null;
+        if (item.TryGetProperty("subagentRunState", out var subagentRunState))
+            session.SubagentRunState = subagentRunState.ValueKind == JsonValueKind.String
+                ? subagentRunState.GetString() : null;
+        else if (authoritativeSessionList)
+            session.SubagentRunState = null;
+        if (item.TryGetProperty("backgroundProcessCount", out var backgroundProcessCount))
+            session.BackgroundProcessCount =
+                backgroundProcessCount.ValueKind == JsonValueKind.Number &&
+                backgroundProcessCount.TryGetInt32(out var processCount) && processCount > 0
+                    ? processCount : null;
+        else if (authoritativeSessionList)
+            session.BackgroundProcessCount = null;
         if (item.TryGetProperty("providerReview", out var review))
             session.ProviderReview = ParseProviderReview(review);
         else if (authoritativeSessionList)

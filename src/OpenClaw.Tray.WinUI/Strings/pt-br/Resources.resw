@@ -8168,6 +8168,8 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>Nenhum subagente na lista de sessões atual.</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>Subagentes: {0} em execução, {1} concluídos</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>Em execução</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>Pausado</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>Em segundo plano</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>Na fila</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>Concluído</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>Interrompido</value></data>

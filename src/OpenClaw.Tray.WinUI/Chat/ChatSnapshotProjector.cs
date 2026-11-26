@@ -173,9 +173,12 @@ internal static class ChatSnapshotProjector
             LastRunId = session.LastRunId,
             RunStatus = session.Status,
             LastRunStopped = SessionRunState.HasStoppedLastRun(session),
+            SubagentRunState = session.SubagentRunState,
+            BackgroundProcessCount = session.BackgroundProcessCount,
             RuntimeMs = session.RuntimeMs,
             EndedAt = session.EndedAt,
             CreatedAt = session.StartedAt is { } started ? ToOffset(started) : null,
+            SessionCreatedAtMs = session.CreatedAt,
             UpdatedAt = session.UpdatedAt is { } updated ? ToOffset(updated) : null,
         };
     }

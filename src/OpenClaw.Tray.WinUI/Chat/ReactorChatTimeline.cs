@@ -744,7 +744,8 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
     private static Element BuildThinking(ReactorTimelineRow row)
     {
         if (row.Props.Timeline.RunProgress is { } progress)
-            return Component<ReactorRunProgress, ReactorRunProgressProps>(new(progress));
+            return Component<ReactorChatSubagentWait, ReactorChatSubagentWaitProps>(
+                new(progress, row.Props.Timeline.CanOpenHandoffSession, row.Props.Timeline.OnOpenSession));
         var format = LocalizedOrDefault("Chat_Timeline_AssistantThinkingFormat", "{0} is thinking…");
         return ChatMotion.Host(Text(
                 string.Format(format, row.Props.Timeline.AssistantSenderLabel),

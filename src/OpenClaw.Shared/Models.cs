@@ -307,6 +307,10 @@ public class SessionInfo
     public bool? HasActiveRun { get; set; }
     /// <summary>Supplied child-run liveness. Omitted on older Gateways.</summary>
     public bool? HasActiveSubagentRun { get; set; }
+    /// <summary>Gateway's latest child run state, when available (for example, <c>paused</c>).</summary>
+    public string? SubagentRunState { get; set; }
+    /// <summary>Current background exec count, omitted when none are running or by older Gateways.</summary>
+    public int? BackgroundProcessCount { get; set; }
     public SessionProviderReviewInfo? ProviderReview { get; set; }
     public bool Pinned { get; set; }
     public long? PinnedAt { get; set; }
