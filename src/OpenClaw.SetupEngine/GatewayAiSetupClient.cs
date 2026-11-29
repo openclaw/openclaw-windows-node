@@ -20,6 +20,8 @@ public sealed class GatewayAiSetupClient(
     private GatewayAiSetupDetection? _before;
     private string? _expectedModel;
     private bool _hasActivationReceipt;
+    // The owned wizard settled with a Gateway error that carried no activation receipt or rejection.
+    private bool _settledWithoutReceipt;
     private readonly SetupCompletionIntent _configuredCompletionIntent = configuredCompletionIntent;
     private SetupCompletionIntent _completionIntent = configuredCompletionIntent;
     private bool _requiresManagedLocalAi;
@@ -230,6 +232,7 @@ public sealed class GatewayAiSetupClient(
         _expectedModel = choice.ModelRef;
         _attemptGeneration = transport.Generation;
         _hasActivationReceipt = false;
+        _settledWithoutReceipt = false;
         GatewayRestartRequired = false;
         Wizard = null;
         Phase = GatewayAiSetupPhase.Uncertain;
@@ -255,6 +258,13 @@ public sealed class GatewayAiSetupClient(
             throw new InvalidOperationException("There is no owned setup session to refresh.");
         if (Phase is not (GatewayAiSetupPhase.Running or GatewayAiSetupPhase.Uncertain))
             throw new InvalidOperationException("The setup session is already settled.");
+        if (_settledWithoutReceipt)
+        {
+            if (await ReleaseSettledErrorAsync(ct) is not { } unconfirmed)
+                return;
+            if (_expectedModel is null || transport.Generation == _attemptGeneration)
+                throw new InvalidOperationException(unconfirmed);
+        }
         if (transport.Generation != _attemptGeneration && _expectedModel is not null)
         {
             Phase = GatewayAiSetupPhase.Uncertain;
@@ -288,6 +298,12 @@ public sealed class GatewayAiSetupClient(
         EnsureAuthorized();
         if (SessionId is null)
             throw new InvalidOperationException("The activation outcome must be reconciled; it has no cancellable wizard.");
+        if (_settledWithoutReceipt)
+        {
+            if (await ReleaseSettledErrorAsync(ct) is { } unconfirmed)
+                throw new InvalidOperationException(unconfirmed);
+            return;
+        }
         EnsureMethod("wizard.cancel");
         var generation = transport.Generation;
         var operation = ++_operation;
@@ -303,6 +319,37 @@ public sealed class GatewayAiSetupClient(
             SessionId = null;
             Wizard = null;
         }
+    }
+
+    private const string SavedSetupChanged =
+        "The saved AI setup changed during this attempt. Do not start another setup operation.";
+    private const string SavedSetupCannotConfirm =
+        "A model was already configured before this attempt, so the saved AI setup cannot confirm its outcome. " +
+        "Do not start another setup operation.";
+
+    /// <summary>
+    /// Settles an attempt whose wizard ended with an unclassified Gateway error. The Gateway returns a
+    /// terminal result only after its runner stopped and the session was purged, so neither wizard.next
+    /// nor wizard.cancel can reach it again. The saved setup is then the authoritative outcome. The
+    /// attempt is released as rejected only when setup was incomplete before it and still is: no route
+    /// was promoted. As with an explicit rejection, this claims nothing about saved credentials. An
+    /// attempt made while a route was already configured stays uncertain, because an unchanged model
+    /// name cannot show whether that route was rewritten.
+    /// </summary>
+    /// <returns>Null when the attempt was released; otherwise why it stays uncertain.</returns>
+    private async Task<string?> ReleaseSettledErrorAsync(CancellationToken ct)
+    {
+        var after = await ExecuteAsync<GatewayAiSetupDetection>("openclaw.setup.detect", RouteParams(), 40_000, ct);
+        ValidateDetection(after);
+        if (_before is null || after.SetupComplete != _before.SetupComplete ||
+            after.ConfiguredModel != _before.ConfiguredModel)
+            return SavedSetupChanged;
+        if (_before.SetupComplete)
+            return SavedSetupCannotConfirm;
+        _settledWithoutReceipt = false;
+        Phase = GatewayAiSetupPhase.Rejected;
+        SessionId = null;
+        return null;
     }
 
     /// <summary>Explicitly verifies an already selected configured route, without activation.</summary>
@@ -373,6 +420,7 @@ public sealed class GatewayAiSetupClient(
     {
         Phase = GatewayAiSetupPhase.Uncertain;
         Wizard = result;
+        _settledWithoutReceipt = false;
         if (!result.Done)
         {
             if (result.Status is not (null or "running") || result.ModelActivation is not null ||
@@ -416,7 +464,10 @@ public sealed class GatewayAiSetupClient(
         }
         Phase = GatewayAiSetupPhase.Uncertain;
         // A settled error without an accepted rejection can follow committed writes, so the attempt
-        // stays uncertain. Its Gateway-reported cause is still the only actionable diagnostic.
+        // stays uncertain until the saved route is read back. Its Gateway-reported cause is still the
+        // only actionable diagnostic.
+        _settledWithoutReceipt = result is { Status: "error", ModelActivation: null, PreparedModelRef: null,
+            ActivationRejection: null };
         throw new InvalidDataException(result.Status == "error" && !string.IsNullOrWhiteSpace(result.Error)
             ? result.Error : "Setup ended without an authoritative activation outcome.");
     }

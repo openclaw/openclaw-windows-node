@@ -232,6 +232,92 @@ public sealed class GatewayAiSetupClientTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettledErrorWithUnchangedSavedSetup_IsReleasedWithoutReachingThePurgedSession(bool refresh)
+    {
+        var (client, transport) = await SettleWithUnclassifiedErrorAsync();
+        transport.Replies.Enqueue(Json(Detection));
+        if (refresh) await client.RefreshAsync();
+        else await client.CancelAsync();
+        Assert.Equal(GatewayAiSetupPhase.Rejected, client.Phase);
+        Assert.Null(client.SessionId);
+        Assert.Equal(SettledCause, client.Wizard!.Error);
+        Assert.Equal("openclaw.setup.detect", transport.Calls.Last().Method);
+        Assert.DoesNotContain(transport.Calls, c => c.Method == "wizard.cancel");
+        Assert.Single(transport.Calls, c => c.Method == "wizard.next");
+        client.SelectAuthOption("demo-login");
+        await client.StartSelectedAsync();
+        Assert.Equal(2, transport.Calls.Count(c => c.Method.EndsWith(".start")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettledErrorWithChangedSavedSetup_StaysUncertainAndIsNeverReplayed(bool refresh)
+    {
+        var (client, transport) = await SettleWithUnclassifiedErrorAsync();
+        transport.Replies.Enqueue(Json(Persisted));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => refresh ? client.RefreshAsync() : client.CancelAsync());
+        Assert.Contains("changed", error.Message);
+        Assert.Equal(GatewayAiSetupPhase.Uncertain, client.Phase);
+        Assert.NotNull(client.SessionId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.DetectAsync());
+        Assert.Single(transport.Calls, c => c.Method.EndsWith(".start"));
+    }
+
+    [Fact]
+    public async Task SettledErrorWhileARouteWasAlreadyConfigured_StaysUncertainEvenWhenTheModelNameIsUnchanged()
+    {
+        const string configured = """
+            {"candidates":[],"manualProviders":[],"authOptions":[{"id":"demo-login","label":"Sign in"}],
+             "workspace":"/home/test","setupComplete":true,"configuredModel":"demo/model"}
+            """;
+        var transport = new FakeTransport();
+        transport.Replies.Enqueue(Json(configured));
+        var client = new GatewayAiSetupClient(transport);
+        await client.DetectAsync();
+        client.SelectAuthOption("demo-login");
+        await client.StartSelectedAsync();
+        transport.Replies.Enqueue(Json($$"""{"done":true,"status":"error","error":"{{SettledCause}}"}"""));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.RefreshAsync());
+        transport.Replies.Enqueue(Json(configured));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.RefreshAsync());
+        // Nothing changed, so the reason must not claim that the saved setup did.
+        Assert.DoesNotContain("changed", error.Message);
+        Assert.Contains("already configured", error.Message);
+        Assert.Equal(GatewayAiSetupPhase.Uncertain, client.Phase);
+        Assert.NotNull(client.SessionId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.DetectAsync());
+    }
+
+    [Fact]
+    public async Task SettledErrorWhoseSavedSetupCannotBeRead_StaysUncertain()
+    {
+        var (client, transport) = await SettleWithUnclassifiedErrorAsync();
+        transport.Failure = new TimeoutException();
+        await Assert.ThrowsAsync<TimeoutException>(() => client.RefreshAsync());
+        Assert.Equal(GatewayAiSetupPhase.Uncertain, client.Phase);
+        Assert.NotNull(client.SessionId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.DetectAsync());
+    }
+
+    [Theory]
+    [InlineData("""{"done":true,"status":"done"}""")]
+    [InlineData("""{"done":true,"status":"error","activationRejection":{"disposition":"unknown","status":"auth"}}""")]
+    public async Task OtherAmbiguousTerminals_AreNotReleasedByAnUnchangedSavedSetup(string payload)
+    {
+        var (client, transport) = await StartAsync();
+        transport.Replies.Enqueue(Json(payload));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.RefreshAsync());
+        await client.RefreshAsync();
+        Assert.Equal("wizard.next", transport.Calls.Last().Method);
+        Assert.NotEqual(GatewayAiSetupPhase.Rejected, client.Phase);
+        Assert.NotNull(client.SessionId);
+    }
+
+    [Theory]
     [InlineData("""{"done":true,"status":"error"}""")]
     [InlineData("""{"done":true,"status":"error","error":"   "}""")]
     public async Task SettledErrorWithoutACause_StillReportsADiagnostic(string payload)
@@ -852,6 +938,19 @@ public sealed class GatewayAiSetupClientTests
         var (client, transport) = await CreateAsync();
         client.SelectCandidate("provider-auto:demo", "demo/model");
         await client.StartSelectedAsync();
+        return (client, transport);
+    }
+
+    private const string SettledCause = "Claude CLI was not found on PATH.";
+
+    /// <summary>A provider sign-in whose wizard settled with a Gateway error and no rejection receipt.</summary>
+    private static async Task<(GatewayAiSetupClient, FakeTransport)> SettleWithUnclassifiedErrorAsync()
+    {
+        var (client, transport) = await CreateAsync();
+        client.SelectAuthOption("demo-login");
+        await client.StartSelectedAsync();
+        transport.Replies.Enqueue(Json($$"""{"done":true,"status":"error","error":"{{SettledCause}}"}"""));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.RefreshAsync());
         return (client, transport);
     }
 
