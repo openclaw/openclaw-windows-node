@@ -28,12 +28,12 @@ public sealed class ClaudeCliAgentBridgeTests : IDisposable
     [Theory]
     [InlineData(GatewayAiSetupChoiceKind.Auth, "anthropic-cli", true)]
     [InlineData(GatewayAiSetupChoiceKind.Auth, "claude-cli", true)]
-    [InlineData(GatewayAiSetupChoiceKind.Candidate, "claude-cli", true)]
+    [InlineData(GatewayAiSetupChoiceKind.Candidate, "claude-cli", false)]
     [InlineData(GatewayAiSetupChoiceKind.Candidate, "anthropic-cli", false)]
     [InlineData(GatewayAiSetupChoiceKind.Auth, "setup-token", false)]
     [InlineData(GatewayAiSetupChoiceKind.ManualProvider, "claude-cli", false)]
     [InlineData(GatewayAiSetupChoiceKind.Prepare, "claude-cli", false)]
-    public void Applies_OnlyToTheGatewaysClaudeCliRoutes(GatewayAiSetupChoiceKind kind, string id, bool expected) =>
+    public void Applies_OnlyToTheSignInChoiceAndNeverToADetectedCandidate(GatewayAiSetupChoiceKind kind, string id, bool expected) =>
         Assert.Equal(expected, ClaudeCliAgentBridge.Applies(kind, id));
 
     [Fact]
@@ -47,13 +47,25 @@ public sealed class ClaudeCliAgentBridgeTests : IDisposable
     }
 
     [Fact]
-    public async Task LaterShare_RefreshesOnlyTheSignInWhenTheAgentAlreadyHasThisProgram()
+    public async Task AgentThatAlreadyHasThisProgram_ReceivesOnlyTheSignIn()
     {
-        InstallForUser(program: "program-bytes", credentials: "newer-sign-in");
+        InstallForUser(program: "program-bytes", credentials: "sign-in-bytes");
         _agent.ProgramSize = "program-bytes".Length;
         Assert.Equal(ClaudeCliShareResult.Shared, await Bridge().ShareAsync(CancellationToken.None));
         Assert.Null(_agent.StagedProgram);
-        Assert.Equal("newer-sign-in", _agent.StagedCredentials);
+        Assert.Equal("sign-in-bytes", _agent.StagedCredentials);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_shared));
+    }
+
+    [Fact]
+    public async Task AgentWithItsOwnSignIn_KeepsItAndNothingIsStaged()
+    {
+        InstallForUser(program: "program-bytes", credentials: "another-account");
+        _agent.SignedIn = true;
+        Assert.Equal(ClaudeCliShareResult.AgentAlreadySignedIn, await Bridge().ShareAsync(CancellationToken.None));
+        // Only the status read and the probe ran: no agent step could have replaced the sign-in.
+        Assert.Equal(2, _agent.Calls.Count);
+        Assert.False(_agent.SawStagedCredentials);
         Assert.Empty(Directory.EnumerateFileSystemEntries(_shared));
     }
 
@@ -173,12 +185,21 @@ public sealed class ClaudeCliAgentBridgeTests : IDisposable
             return result.Stdout;
         }
 
-        Assert.Contains("openclaw-claude-size=3", await RunAsync(ClaudeCliAgentBridge.ProbeScript));
+        var before = await RunAsync(ClaudeCliAgentBridge.ProbeScript);
+        Assert.Contains("openclaw-claude-size=3", before);
+        Assert.Contains("openclaw-claude-signin=no", before);
         Assert.Contains("openclaw-claude-restart=no", await RunAsync(ClaudeCliAgentBridge.ApplyScript(staging)));
         Assert.Equal("new-program", File.ReadAllText(Path.Combine(windowsApps, "claude.exe")));
         Assert.False(File.Exists(Path.Combine(windowsApps, "claude.exe.new")));
         Assert.Equal("sign-in-bytes", File.ReadAllText(Path.Combine(agentProfile, ".claude", ".credentials.json")));
-        Assert.Contains("openclaw-claude-size=11", await RunAsync(ClaudeCliAgentBridge.ProbeScript));
+        var after = await RunAsync(ClaudeCliAgentBridge.ProbeScript);
+        Assert.Contains("openclaw-claude-size=11", after);
+        Assert.Contains("openclaw-claude-signin=yes", after);
+
+        // A sign-in that is already in the agent account is never replaced by a later agent step.
+        File.WriteAllText(Path.Combine(staging, ".credentials.json"), "another-account");
+        await RunAsync(ClaudeCliAgentBridge.ApplyScript(staging));
+        Assert.Equal("sign-in-bytes", File.ReadAllText(Path.Combine(agentProfile, ".claude", ".credentials.json")));
     }
 
     private ClaudeCliAgentBridge Bridge() => new(_agent.RunAsync, _profile, _ => null);
@@ -192,7 +213,7 @@ public sealed class ClaudeCliAgentBridgeTests : IDisposable
     }
 
     /// <summary>
-    /// Stands in for <c>clawctl</c>: reports the shared folder, answers the program-size probe, and records
+    /// Stands in for <c>clawctl</c>: reports the shared folder, answers the program and sign-in probe, and records
     /// what the one-time shared folder held when the agent step ran. It does not interpret the scripts;
     /// <see cref="AgentScripts_PlaceProgramAndSignInWhereARunningGatewayFindsThem"/> runs them for real.
     /// </summary>
@@ -201,6 +222,7 @@ public sealed class ClaudeCliAgentBridgeTests : IDisposable
         public List<string[]> Calls { get; } = [];
         public string Status { get; set; } = JsonSerializer.Serialize(new { session = new { sharedFolder = shared } });
         public long ProgramSize { get; set; }
+        public bool SignedIn { get; set; }
         public bool RestartNeeded { get; set; }
         public bool FailApply { get; set; }
         public bool SawStagedCredentials { get; private set; }
@@ -217,7 +239,8 @@ public sealed class ClaudeCliAgentBridgeTests : IDisposable
             var script = Assert.Single(arguments[3..]);
             Assert.DoesNotContain('"', script);
             if (script == ClaudeCliAgentBridge.ProbeScript)
-                return Task.FromResult($"openclaw-claude-size={ProgramSize}\r\n");
+                return Task.FromResult(
+                    $"openclaw-claude-size={ProgramSize}\r\nopenclaw-claude-signin={(SignedIn ? "yes" : "no")}\r\n");
             var folders = Directory.GetDirectories(shared);
             StagingFoldersSeenByTheAgentStep = folders.Length;
             var staging = Assert.Single(folders, folder => script.Contains(folder, StringComparison.Ordinal));

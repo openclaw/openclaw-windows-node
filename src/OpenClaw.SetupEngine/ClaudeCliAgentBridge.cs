@@ -5,10 +5,12 @@
 // setup choice fails with "claude was not found on PATH" even though the option promises to keep using the
 // existing Claude Code login on this host.
 //
-// ClaudeCliAgentBridge closes that gap when the user explicitly picks a Claude CLI choice. It copies the
-// user's claude.exe and .credentials.json into a one-time folder under the agent's shared folder, asks
-// `clawctl pwsh` to place them in the agent profile and on the agent's PATH, and removes the one-time folder
-// again. It never runs for other providers and shares nothing when the user has no Claude Code sign-in.
+// ClaudeCliAgentBridge closes that gap when the user explicitly picks the Gateway's Claude CLI sign-in
+// choice. It copies the user's claude.exe and .credentials.json into a one-time folder under the agent's
+// shared folder, asks `clawctl pwsh` to place them in the agent profile and on the agent's PATH, and removes
+// the one-time folder again. It never runs for other providers or for a Claude Code the Gateway already
+// detected, shares nothing when the user has no Claude Code sign-in, and leaves an agent account that
+// already has its own Claude sign-in untouched.
 //
 // Usage:
 //   if (ClaudeCliAgentBridge.Applies(choice.Kind, choice.Id))
@@ -28,6 +30,8 @@ public enum ClaudeCliShareResult
 {
     /// <summary>The user has no native Claude Code install with a saved sign-in. Nothing was shared.</summary>
     NotAvailable,
+    /// <summary>The agent account already has a Claude sign-in of its own. It was kept and nothing was shared.</summary>
+    AgentAlreadySignedIn,
     /// <summary>The agent has the user's Claude Code and sign-in, and its PATH already reached it.</summary>
     Shared,
     /// <summary>Shared, and the agent's PATH changed: the Gateway must restart to see Claude Code.</summary>
@@ -46,13 +50,15 @@ public sealed class ClaudeCliAgentBridge(
 {
     /// <summary>Gateway sign-in choice that reuses the host's Claude Code login.</summary>
     public const string AuthChoiceId = "anthropic-cli";
-    /// <summary>Gateway runtime id, also the detected candidate kind and the deprecated sign-in choice id.</summary>
+    /// <summary>Gateway runtime id, also the deprecated id of the same sign-in choice.</summary>
     public const string RuntimeId = "claude-cli";
 
     private const string ExecutableName = "claude.exe";
     private const string CredentialsName = ".credentials.json";
     private const string StagingPrefix = ".openclaw-companion-claude-";
     private const string SizeMarker = "openclaw-claude-size=";
+    private const string SignInMarker = "openclaw-claude-signin=";
+    private const string SignedIn = "yes";
     private const string RestartMarker = "openclaw-claude-restart=";
     private const string RestartRequired = "yes";
     // PowerShell ends a single-quoted string at any of these characters; each is escaped by doubling.
@@ -68,25 +74,30 @@ public sealed class ClaudeCliAgentBridge(
         "$onPath = ($env:Path -split ';') -contains $b; " +
         "if (-not $onPath) { $b = Join-Path $env:USERPROFILE '.local\\bin' }; ";
 
-    internal const string ProbeScript = TargetScript +
+    private const string AgentCredentialsScript =
+        "$d = Join-Path (Join-Path $env:USERPROFILE '.claude') '" + CredentialsName + "'; ";
+
+    internal const string ProbeScript = TargetScript + AgentCredentialsScript +
         "$f = Join-Path $b '" + ExecutableName + "'; " +
-        "'" + SizeMarker + "' + $(if (Test-Path -LiteralPath $f) { (Get-Item -LiteralPath $f).Length } else { 0 })";
+        "'" + SizeMarker + "' + $(if (Test-Path -LiteralPath $f) { (Get-Item -LiteralPath $f).Length } else { 0 }); " +
+        "'" + SignInMarker + "' + $(if (Test-Path -LiteralPath $d) { '" + SignedIn + "' } else { 'no' })";
 
     private readonly string _userProfile =
         userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private readonly Func<string, string?> _readEnvironment = readEnvironment ?? Environment.GetEnvironmentVariable;
 
-    /// <summary>Whether a setup choice is one of the Gateway's Claude CLI routes.</summary>
-    public static bool Applies(GatewayAiSetupChoiceKind kind, string id) => kind switch
-    {
-        GatewayAiSetupChoiceKind.Auth => id is AuthChoiceId or RuntimeId,
-        GatewayAiSetupChoiceKind.Candidate => id == RuntimeId,
-        _ => false,
-    };
+    /// <summary>
+    /// Whether a setup choice asks to reuse the host's Claude Code login. A Claude Code that the Gateway
+    /// already detected is a candidate, not this choice: it runs on the agent's own sign-in, which picking
+    /// it must never replace.
+    /// </summary>
+    public static bool Applies(GatewayAiSetupChoiceKind kind, string id) =>
+        kind == GatewayAiSetupChoiceKind.Auth && id is AuthChoiceId or RuntimeId;
 
     /// <summary>
-    /// Copies the user's Claude Code and sign-in into the agent account. The one-time folder under the
-    /// agent's shared folder is removed before this returns, including when the agent step fails.
+    /// Copies the user's Claude Code and sign-in into the agent account, unless that account already has
+    /// a Claude sign-in. The one-time folder under the agent's shared folder is removed before this
+    /// returns, including when the agent step fails.
     /// </summary>
     public async Task<ClaudeCliShareResult> ShareAsync(CancellationToken cancellationToken)
     {
@@ -94,7 +105,11 @@ public sealed class ClaudeCliAgentBridge(
         if (await Task.Run(FindUserInstall, cancellationToken) is not { } install)
             return ClaudeCliShareResult.NotAvailable;
         var sharedFolder = ReadSharedFolder(await clawCtl(["status", "--json"], cancellationToken));
-        var agentSize = ReadMarker(await RunInAgentAsync(ProbeScript, cancellationToken), SizeMarker);
+        var probe = await RunInAgentAsync(ProbeScript, cancellationToken);
+        // The agent's own sign-in may belong to another account. Only an explicit replacement may change it.
+        if (ReadMarker(probe, SignInMarker) == SignedIn)
+            return ClaudeCliShareResult.AgentAlreadySignedIn;
+        var agentSize = ReadMarker(probe, SizeMarker);
         var staging = Path.Combine(sharedFolder, StagingPrefix + Guid.NewGuid().ToString("N"));
         try
         {
@@ -157,17 +172,19 @@ public sealed class ClaudeCliAgentBridge(
     /// Agent-side step. The program is copied beside its target first and then moved over it, so a
     /// program that is in use keeps its complete old file. The fallback folder is reported as needing a
     /// restart every time, because nothing here can tell which PATH the running Gateway started with.
+    /// A sign-in that appeared in the agent account since the probe is kept.
     /// </summary>
     internal static string ApplyScript(string staging) =>
         "$ErrorActionPreference = 'Stop'; $s = " + QuotePowerShellLiteral(staging) + "; " +
-        TargetScript + "$c = Join-Path $env:USERPROFILE '.claude'; " +
+        TargetScript + AgentCredentialsScript + "$c = Split-Path -Parent $d; " +
         "New-Item -ItemType Directory -Force -Path $b, $c | Out-Null; " +
         "$e = Join-Path $s '" + ExecutableName + "'; " +
         "if (Test-Path -LiteralPath $e) { $t = Join-Path $b '" + ExecutableName + ".new'; " +
         "try { Copy-Item -LiteralPath $e -Destination $t -Force; " +
         "Move-Item -LiteralPath $t -Destination (Join-Path $b '" + ExecutableName + "') -Force } " +
         "finally { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue } }; " +
-        "Copy-Item -LiteralPath (Join-Path $s '" + CredentialsName + "') -Destination (Join-Path $c '" + CredentialsName + "') -Force; " +
+        "if (-not (Test-Path -LiteralPath $d)) { " +
+        "Copy-Item -LiteralPath (Join-Path $s '" + CredentialsName + "') -Destination $d }; " +
         "if ($onPath) { '" + RestartMarker + "no' } else { " +
         "$p = [string][Environment]::GetEnvironmentVariable('Path', 'User'); " +
         "if (($p -split ';') -notcontains $b) { " +
