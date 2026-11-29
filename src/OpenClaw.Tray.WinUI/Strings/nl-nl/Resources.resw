@@ -3026,6 +3026,9 @@ Gebruik een van deze opties:
   <data name="Chat_Throughput_Tooltip" xml:space="preserve">
     <value>Tokens per seconde: laatste modelantwoord, gemiddelde (μ) en 95e percentiel (p95) van recente modelaanroepen in deze sessie. ~ geeft een live schatting tijdens het streamen aan.</value>
   </data>
+  <data name="Chat_Throughput_ValueFormat" xml:space="preserve">
+    <value>{0} tokens/s · μ {1} · p95 {2}</value>
+  </data>
   <data name="Chat_Composer_InputHelp" xml:space="preserve">
     <value>Enter om te verzenden, Shift+Enter voor een nieuwe regel.</value>
   </data>

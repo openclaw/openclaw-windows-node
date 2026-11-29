@@ -212,4 +212,11 @@ public class ChatUsageFormatterTests
     public void FormatThroughput_FallsBackToLatestWhenLiveEstimateIsMissing()
         => Assert.Equal("42.3 tps · μ — · p95 —",
             ChatUsageFormatter.FormatThroughput(new ChatThroughputStats(42.26, null, null, null, 1), turnActive: true));
+
+    [Fact]
+    public void FormatThroughput_UsesTheSuppliedLocalizedTemplate()
+        => Assert.Equal("42.3 jetons/s · μ 38.5 · p95 51.0",
+            ChatUsageFormatter.FormatThroughput(
+                new ChatThroughputStats(42.26, 61.04, 38.5, 51.0, 3), turnActive: false,
+                "{0} jetons/s · μ {1} · p95 {2}"));
 }

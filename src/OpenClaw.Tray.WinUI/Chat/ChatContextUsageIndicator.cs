@@ -220,7 +220,8 @@ internal sealed class ChatContextUsageIndicator : Component<ChatContextUsageIndi
                 Border(Empty()).Height(1).Background(Theme.Ref("ChatStrokeBrush")),
                 SectionLabel(Localized("Chat_ContextUsage_Throughput", "Tokens per second"))
                     .Margin(0, 14, 0, 0),
-                TextBlock(ChatUsageFormatter.FormatThroughput(throughput, turnActive))
+                TextBlock(ChatUsageFormatter.FormatThroughput(throughput, turnActive,
+                        Localized("Chat_Throughput_ValueFormat", ChatUsageFormatter.DefaultThroughputValueFormat)))
                     .FontSize(12).TextWrapping(TextWrapping.Wrap)
                     .Foreground(Theme.Ref("ChatTextBrush"))
                     .Margin(0, 8, 0, 0)

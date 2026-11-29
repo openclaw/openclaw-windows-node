@@ -3025,6 +3025,9 @@ Utilisez l'une de ces options :
   <data name="Chat_Throughput_Tooltip" xml:space="preserve">
     <value>Jetons par seconde : dernière réponse du modèle, moyenne (μ) et 95e centile (p95) des appels de modèle récents de cette session. ~ indique une estimation en direct pendant la diffusion.</value>
   </data>
+  <data name="Chat_Throughput_ValueFormat" xml:space="preserve">
+    <value>{0} jetons/s · μ {1} · p95 {2}</value>
+  </data>
   <data name="Chat_Composer_InputHelp" xml:space="preserve">
     <value>Entrée pour envoyer, Maj+Entrée pour une nouvelle ligne.</value>
   </data>

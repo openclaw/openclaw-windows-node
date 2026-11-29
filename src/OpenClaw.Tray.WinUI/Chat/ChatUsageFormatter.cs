@@ -40,17 +40,28 @@ public static class ChatUsageFormatter
         ChatThread? thread)
         => (ResolveLatest(entries, metadata) ?? Resolve(thread)) is { ContextTokens: > 0 } usage ? usage : null;
 
+    /// <summary>English fallback when no resource context exists; must match en-us <c>Chat_Throughput_ValueFormat</c>.</summary>
+    internal const string DefaultThroughputValueFormat = "{0} tps · μ {1} · p95 {2}";
+
     /// <summary>
     /// One-line model throughput for the composer context popover: the current rate (a live
     /// estimate prefixed with <c>~</c> while a turn streams, otherwise the last completed sample),
     /// the mean (<c>μ</c>) and the 95th percentile (<c>p95</c>) over recent model calls.
+    /// <paramref name="valueFormat"/> owns the unit and labels so callers can pass the localized
+    /// <c>Chat_Throughput_ValueFormat</c>; the default is the English text used when no resource
+    /// context exists (unit tests, design previews). Values keep invariant digits, like
+    /// <see cref="FormatCompact"/> in the same popover.
     /// </summary>
-    internal static string FormatThroughput(ChatThroughputStats stats, bool turnActive)
+    internal static string FormatThroughput(
+        ChatThroughputStats stats,
+        bool turnActive,
+        string valueFormat = DefaultThroughputValueFormat)
     {
         var current = turnActive && stats.LiveTokensPerSecond is { } live
             ? "~" + Rate(live)
             : stats.LatestTokensPerSecond is { } latest ? Rate(latest) : "—";
-        return $"{current} tps · μ {RateOrDash(stats.MeanTokensPerSecond)} · p95 {RateOrDash(stats.P95TokensPerSecond)}";
+        return string.Format(CultureInfo.CurrentCulture, valueFormat,
+            current, RateOrDash(stats.MeanTokensPerSecond), RateOrDash(stats.P95TokensPerSecond));
     }
 
     private static string Rate(double value)
