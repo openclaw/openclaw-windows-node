@@ -415,7 +415,10 @@ public sealed class GatewayAiSetupClient(
             return;
         }
         Phase = GatewayAiSetupPhase.Uncertain;
-        throw new InvalidDataException("Setup ended without an authoritative activation outcome.");
+        // A settled error without an accepted rejection can follow committed writes, so the attempt
+        // stays uncertain. Its Gateway-reported cause is still the only actionable diagnostic.
+        throw new InvalidDataException(result.Status == "error" && !string.IsNullOrWhiteSpace(result.Error)
+            ? result.Error : "Setup ended without an authoritative activation outcome.");
     }
 
     private void ApplyActivation(GatewayAiSetupActivation result)
@@ -432,7 +435,8 @@ public sealed class GatewayAiSetupClient(
     {
         if (activation.ModelTarget is not null)
             throw new InvalidDataException("The gateway activated a utility model, not the selected main assistant.");
-        if (_expectedModel is not null && _expectedModel != activation.ModelRef)
+        if (_expectedModel is not null && _expectedModel != activation.ModelRef &&
+            !IsCanonicalRouteOfSelectedRuntime(activation.ModelRef))
             throw new InvalidDataException("The gateway activated a different model than the selected route.");
         _expectedModel = activation.ModelRef;
         _hasActivationReceipt = true;
@@ -440,6 +444,24 @@ public sealed class GatewayAiSetupClient(
         // Even a live activation receipt needs verification on the current route.
         Phase = GatewayAiSetupPhase.VerificationRequired;
         SessionId = null;
+    }
+
+    // The Gateway's Claude CLI runtime and the provider it saves that runtime's models under.
+    private const string ClaudeCliRuntime = "claude-cli";
+    private const string ClaudeCliCanonicalProvider = "anthropic";
+
+    /// <summary>
+    /// The Gateway offers its Claude CLI runtime as candidate kind "claude-cli" with model
+    /// "claude-cli/x" and saves it under that runtime's canonical provider as "anthropic/x". That
+    /// receipt names the selected model, not another one. Every other route must match exactly.
+    /// </summary>
+    private bool IsCanonicalRouteOfSelectedRuntime(string activatedModelRef)
+    {
+        const string runtimePrefix = ClaudeCliRuntime + "/";
+        const string canonicalPrefix = ClaudeCliCanonicalProvider + "/";
+        return Selection is { Kind: GatewayAiSetupChoiceKind.Candidate, Id: ClaudeCliRuntime, ModelRef: { } selected } &&
+            selected.Length > runtimePrefix.Length && selected.StartsWith(runtimePrefix, StringComparison.Ordinal) &&
+            activatedModelRef == canonicalPrefix + selected[runtimePrefix.Length..];
     }
 
     private static bool IsRejection(GatewayAiSetupActivationRejection? rejection) =>
