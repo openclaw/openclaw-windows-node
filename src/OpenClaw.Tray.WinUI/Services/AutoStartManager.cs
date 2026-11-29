@@ -81,6 +81,12 @@ public static class AutoStartManager
             var exe = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
             if (enable && (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)))
                 throw new InvalidOperationException("The OpenClaw executable is unavailable for Windows startup.");
+            if (!enable)
+            {
+                InstallerStartupShortcut.Remove(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Startup),
+                    AppIdentity.DisplayName);
+            }
             SetupStartupPolicy.ApplyUnpackaged(enable,
                 () => WindowsStartupTaskRegistration.RegisterForSetup(exe, AppIdentity.StartupTaskName),
                 () => WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, enable ? exe : null),
@@ -222,6 +228,9 @@ public static class AutoStartManager
             {
                 DeleteRunKey();
                 WindowsStartupTaskRegistration.Unregister(AppIdentity.StartupTaskName);
+                InstallerStartupShortcut.Remove(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Startup),
+                    AppIdentity.DisplayName);
                 Logger.Info("Auto-start disabled");
             }
         }
