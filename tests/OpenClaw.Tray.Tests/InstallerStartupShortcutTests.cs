@@ -14,8 +14,8 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     [Fact]
     public void Remove_DeletesOnlyTheNamedInstallerShortcut()
     {
-        var ours = InstallerStartupShortcut.PathFor(_startupDirectory, "OpenClaw Companion");
-        var other = InstallerStartupShortcut.PathFor(_startupDirectory, "OpenClaw Companion (Dev)");
+        var ours = Path.Combine(_startupDirectory, "OpenClaw Companion.lnk");
+        var other = Path.Combine(_startupDirectory, "OpenClaw Companion (Dev).lnk");
         File.WriteAllText(ours, "shortcut");
         File.WriteAllText(other, "keep");
 
