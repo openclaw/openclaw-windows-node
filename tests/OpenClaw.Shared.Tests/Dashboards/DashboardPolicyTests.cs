@@ -373,16 +373,16 @@ public class BoardWidgetDocumentLoaderTests
         Assert.Equal(original.AbsolutePath, target.AbsolutePath);
         Assert.Equal(original.Query, target.Query);
         Assert.Equal(original.Port, target.Port);
-        Assert.True(IPAddress.IsLoopback(IPAddress.Parse(target.Host.Trim('[', ']'))));
-        Assert.Equal(original.AbsolutePath, target.AbsolutePath);
-        Assert.Equal(original.Query, target.Query);
-        Assert.Equal(original.Port, target.Port);
     }
 
-    [Fact]
-    public void DirectRequest_LeavesLiteralLoopbackUnchanged()
+    [Theory]
+    [InlineData("http://localhost:18991/widget?bt=t")]
+    [InlineData("http://LOCALHOST.:18991/widget?bt=t")]
+    [InlineData("http://127.0.0.1:18789/widget?bt=t")]
+    [InlineData("http://[::1]:18991/widget?bt=t")]
+    public void DirectRequest_LeavesOrdinaryLocalhostAndLiteralLoopbackUnchanged(string url)
     {
-        var original = new Uri("http://127.0.0.1:18789/widget?bt=t");
+        var original = new Uri(url);
         Assert.Equal(original, BoardWidgetDocumentLoader.DirectRequestUri(original));
     }
 

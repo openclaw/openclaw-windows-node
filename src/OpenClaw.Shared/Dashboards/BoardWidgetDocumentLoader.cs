@@ -61,15 +61,20 @@ public sealed class BoardWidgetDocumentLoader : IDisposable
         BoardWidgetUrlPolicy.IsLoopbackHost(documentUrl.Host.Trim().TrimEnd('.'));
 
     /// <summary>
-    /// Windows name lookup does not resolve <c>*.localhost</c>. A loopback name is requested
-    /// from 127.0.0.1, and the original Host is kept. Literal loopback addresses stay as written.
+    /// Windows name lookup does not resolve <c>*.localhost</c> aliases such as
+    /// <c>app.localhost</c>. Those names are requested from 127.0.0.1, and the original
+    /// Host is kept. The name <c>localhost</c>, including a trailing dot, and literal
+    /// loopback addresses stay as written so the stack can still choose IPv6.
     /// </summary>
     internal static Uri DirectRequestUri(Uri documentUrl)
     {
         if (!UsesDirectConnection(documentUrl))
             return documentUrl;
-        var literalHost = documentUrl.Host.Trim().Trim('[', ']');
+        var host = documentUrl.Host.Trim().TrimEnd('.');
+        var literalHost = host.Trim('[', ']');
         if (IPAddress.TryParse(literalHost, out var literal) && IPAddress.IsLoopback(literal))
+            return documentUrl;
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
             return documentUrl;
         return new UriBuilder(documentUrl) { Host = "127.0.0.1" }.Uri;
     }
