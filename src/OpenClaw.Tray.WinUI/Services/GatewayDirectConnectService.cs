@@ -18,7 +18,9 @@ internal sealed record GatewayDirectConnectRequest(
     string? EditingGatewayId = null,
     bool PreserveExistingSharedTokenWhenMissing = false,
     string? BootstrapToken = null,
-    bool NativeSetup = false);
+    bool NativeSetup = false,
+    string? ProtectedCloudflareSession = null,
+    string? CloudflarePrincipalBinding = null);
 
 internal sealed record GatewayDirectConnectResult(
     GatewayDirectConnectOutcome Outcome,
@@ -64,6 +66,25 @@ internal sealed class GatewayDirectConnectService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _terminalTimeout = terminalTimeout ?? TimeSpan.FromSeconds(15);
         _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public async Task<GatewayDirectConnectResult> SignInAndConnectAsync(
+        GatewayDirectConnectRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.SshTunnel is not null)
+            throw new InvalidOperationException("Cloudflare browser sign-in cannot be used through an SSH tunnel.");
+
+        var session = await new CloudflareBrowserLogin(_logger).SignInAsync(request.GatewayUrl, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return await ConnectAsync(request with
+        {
+            ProtectedCloudflareSession = CloudflareAccessSessionProtection.Protect(session),
+            CloudflarePrincipalBinding = session.PrincipalBinding,
+            SharedToken = null,
+            BootstrapToken = null,
+            PreserveExistingSharedTokenWhenMissing = false,
+        }, cancellationToken);
     }
 
     public async Task<GatewayDirectConnectResult> ConnectAsync(
@@ -386,6 +407,8 @@ internal sealed class GatewayDirectConnectService
                     ? existing?.BootstrapToken
                     : null),
             SshTunnel = request.SshTunnel,
+            ProtectedCloudflareSession = request.ProtectedCloudflareSession,
+            CloudflarePrincipalBinding = request.CloudflarePrincipalBinding,
             LastConnected = existing?.LastConnected,
         }.PreserveAdvancedFields(existing);
 
@@ -424,6 +447,10 @@ internal sealed class GatewayDirectConnectService
     {
         if (!registry.FindAllByUrl(request.GatewayUrl)
             .Any(record => string.Equals(record.Id, existing.Id, StringComparison.Ordinal)))
+            return false;
+
+        if (request.ProtectedCloudflareSession is not null &&
+            !string.Equals(existing.CloudflarePrincipalBinding, request.CloudflarePrincipalBinding, StringComparison.Ordinal))
             return false;
 
         return IsSameSshCredentialEndpoint(existing.SshTunnel, request.SshTunnel);

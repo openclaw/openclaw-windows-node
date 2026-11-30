@@ -13,6 +13,77 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task BrowserPrincipalChangeUsesFreshIdentityWhileSamePrincipalRenewalKeepsBothRoleCredentials(bool samePrincipal)
+    {
+        var binding = new string('A', 64);
+        var previous = AddPreviousGateway() with
+        {
+            ProtectedCloudflareSession = "old-ciphertext",
+            CloudflarePrincipalBinding = binding,
+        };
+        _registry.AddOrUpdate(previous);
+        _registry.Save();
+        var identity = CreateIdentity(previous.Id);
+        identity.StoreDeviceTokenForRole("operator", "operator-for-previous-user");
+        identity.StoreDeviceTokenForRole("node", "node-for-previous-user");
+        _manager.NextSnapshot = Connected(previous.Id);
+        var result = await CreateService().ConnectAsync(new(
+            previous.Url, null, null, null, previous.Id,
+            ProtectedCloudflareSession: "new-ciphertext",
+            CloudflarePrincipalBinding: samePrincipal ? binding : new string('B', 64)));
+        Assert.Equal(GatewayDirectConnectOutcome.Connected, result.Outcome);
+        var saved = _registry.GetActive()!;
+        Assert.Equal("new-ciphertext", saved.ProtectedCloudflareSession);
+        Assert.Equal(samePrincipal, saved.Id == previous.Id);
+        Assert.Equal(samePrincipal ? "operator-for-previous-user" : null,
+            DeviceIdentity.TryReadStoredDeviceTokenForRole(_registry.GetIdentityDirectory(saved.Id), "operator"));
+        Assert.Equal(samePrincipal ? "node-for-previous-user" : null,
+            DeviceIdentity.TryReadStoredDeviceTokenForRole(_registry.GetIdentityDirectory(saved.Id), "node"));
+    }
+
+    [Fact]
+    public async Task RejectedNewBrowserPrincipalRestoresPreviousSessionAndBothRoleCredentials()
+    {
+        var previous = AddPreviousGateway() with
+        {
+            ProtectedCloudflareSession = "previous-session",
+            CloudflarePrincipalBinding = new string('A', 64),
+        };
+        _registry.AddOrUpdate(previous);
+        _registry.Save();
+        var identity = CreateIdentity(previous.Id);
+        identity.StoreDeviceTokenForRole("operator", "previous-operator");
+        identity.StoreDeviceTokenForRole("node", "previous-node");
+        _manager.SetCurrentSnapshot(Connected(previous.Id));
+        _manager.NextSnapshot = Failed("candidate", "Browser account is not permitted.");
+        _manager.RestoreSnapshot = Connected(previous.Id);
+        var result = await CreateService().ConnectAsync(new(
+            previous.Url, null, null, null, previous.Id,
+            ProtectedCloudflareSession: "rejected-session",
+            CloudflarePrincipalBinding: new string('B', 64)));
+        Assert.Equal(GatewayDirectConnectOutcome.Failed, result.Outcome);
+        Assert.Equal(previous, _registry.GetActive());
+        var directory = _registry.GetIdentityDirectory(previous.Id);
+        Assert.Equal("previous-operator", DeviceIdentity.TryReadStoredDeviceTokenForRole(directory, "operator"));
+        Assert.Equal("previous-node", DeviceIdentity.TryReadStoredDeviceTokenForRole(directory, "node"));
+        Assert.Equal(previous.Id, _manager.LastGatewayId);
+    }
+
+    [Fact]
+    public void FreshBrowserSessionIsNotDiscardedWhenEditingToAnotherEndpoint()
+    {
+        var previous = new GatewayRecord { Id = "old", Url = "wss://previous.example",
+            ProtectedCloudflareSession = "old", CloudflarePrincipalBinding = new string('A', 64) };
+        var request = new GatewayDirectConnectRequest("wss://new.example", null, null, null,
+            ProtectedCloudflareSession: "new", CloudflarePrincipalBinding: new string('B', 64));
+        var candidate = GatewayDirectConnectService.BuildCandidate(request, previous, "new-id", false);
+        Assert.Equal("new", candidate.ProtectedCloudflareSession);
+        Assert.Equal(new string('B', 64), candidate.CloudflarePrincipalBinding);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task InitialCommitCasConflictCleansOnlyUnadoptedNewRealmIdentity(bool adoptCandidate)
     {
         var previous = AddPreviousGateway();

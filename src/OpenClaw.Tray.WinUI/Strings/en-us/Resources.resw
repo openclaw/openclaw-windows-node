@@ -10336,4 +10336,12 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Follow delegated work from this conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets and tabs this session published.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>No panels are available for this conversation yet.</value></data>
+  <data name="ConnectionPage_CloudflareSignIn.Content" xml:space="preserve"><value>Sign in with Cloudflare</value></data>
+  <data name="ConnectionPage_CloudflareCancel.Content" xml:space="preserve"><value>Cancel sign-in</value></data>
+  <data name="ConnectionPage_CloudflareHelp.Text" xml:space="preserve"><value>For HTTPS Gateways protected by Cloudflare Access. Requires the current cloudflared client.</value></data>
+  <data name="ConnectionPage_CloudflareRequiresHttps" xml:space="preserve"><value>Enter a remote HTTPS Gateway URL without embedded credentials. Cloudflare sign-in cannot use an SSH tunnel.</value></data>
+  <data name="ConnectionPage_CloudflareWaiting" xml:space="preserve"><value>Complete Cloudflare sign-in in your browser. Gateway device approval may still be required.</value></data>
+  <data name="ConnectionPage_CloudflareHelperMissing" xml:space="preserve"><value>Install the current cloudflared client from Cloudflare and make it available on PATH, then try sign-in again.</value></data>
+  <data name="ConnectionPage_CloudflareCancelled" xml:space="preserve"><value>Browser sign-in was cancelled or timed out. Your browser may remain open.</value></data>
+  <data name="ConnectionPage_CloudflareFailed" xml:space="preserve"><value>Browser sign-in could not be completed. Check your Cloudflare Access policy and cloudflared version, then try again.</value></data>
 </root>

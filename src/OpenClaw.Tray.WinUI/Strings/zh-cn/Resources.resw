@@ -10265,4 +10265,12 @@
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>跟踪此对话中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此会话发布的小组件和选项卡。</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此对话暂无可用的面板。</value></data>
+  <data name="ConnectionPage_CloudflareSignIn.Content" xml:space="preserve"><value>使用 Cloudflare 登录</value></data>
+  <data name="ConnectionPage_CloudflareCancel.Content" xml:space="preserve"><value>取消登录</value></data>
+  <data name="ConnectionPage_CloudflareHelp.Text" xml:space="preserve"><value>适用于受 Cloudflare Access 保护的 HTTPS 网关。需要最新的 cloudflared 客户端。</value></data>
+  <data name="ConnectionPage_CloudflareRequiresHttps" xml:space="preserve"><value>请输入不含嵌入式凭据的远程 HTTPS 网关地址。Cloudflare 登录不能使用 SSH 隧道。</value></data>
+  <data name="ConnectionPage_CloudflareWaiting" xml:space="preserve"><value>请在浏览器中完成 Cloudflare 登录。网关可能仍需要批准此设备。</value></data>
+  <data name="ConnectionPage_CloudflareHelperMissing" xml:space="preserve"><value>请从 Cloudflare 安装最新的 cloudflared 客户端并将其添加到 PATH，然后重试登录。</value></data>
+  <data name="ConnectionPage_CloudflareCancelled" xml:space="preserve"><value>浏览器登录已取消或超时。浏览器可能仍保持打开状态。</value></data>
+  <data name="ConnectionPage_CloudflareFailed" xml:space="preserve"><value>无法完成浏览器登录。请检查 Cloudflare Access 策略和 cloudflared 版本，然后重试。</value></data>
 </root>

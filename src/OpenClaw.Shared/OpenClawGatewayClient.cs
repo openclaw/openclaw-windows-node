@@ -598,8 +598,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         HttpMessageHandler? assistantMediaHandler = null,
         DeviceTokenReceivedEventArgs? ephemeralOperatorCredential = null,
         bool useBoundedBootstrapScopes = false,
-        bool requireExistingIdentity = false)
-        : base(gatewayUrl, token, logger)
+        bool requireExistingIdentity = false,
+        CloudflareAccessSession? cloudflareSession = null)
+        : base(gatewayUrl, token, logger, cloudflareSession)
     {
         _tokenIsBootstrapToken = tokenIsBootstrapToken;
         _bootstrapPairAsNode = bootstrapPairAsNode;
@@ -2722,7 +2723,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             return new BootstrapTokenConnectCredential(_token);
         }
 
-        return new TokenConnectCredential(_connectAuthToken);
+        return CloudflareSession is not null && string.IsNullOrEmpty(_connectAuthToken)
+            ? new TrustedProxyConnectCredential()
+            : new TokenConnectCredential(_connectAuthToken);
     }
 
     private string? EffectiveOperatorDeviceToken =>

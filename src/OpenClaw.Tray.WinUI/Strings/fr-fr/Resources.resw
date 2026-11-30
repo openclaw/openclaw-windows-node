@@ -10265,4 +10265,12 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Suivez le travail délégué depuis cette conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets et onglets publiés par cette session.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Aucun panneau n'est encore disponible pour cette conversation.</value></data>
+  <data name="ConnectionPage_CloudflareSignIn.Content" xml:space="preserve"><value>Se connecter avec Cloudflare</value></data>
+  <data name="ConnectionPage_CloudflareCancel.Content" xml:space="preserve"><value>Annuler la connexion</value></data>
+  <data name="ConnectionPage_CloudflareHelp.Text" xml:space="preserve"><value>Pour les passerelles HTTPS protégées par Cloudflare Access. Nécessite le client cloudflared à jour.</value></data>
+  <data name="ConnectionPage_CloudflareRequiresHttps" xml:space="preserve"><value>Saisissez l’URL HTTPS d’une passerelle distante sans identifiants intégrés. La connexion Cloudflare ne peut pas utiliser de tunnel SSH.</value></data>
+  <data name="ConnectionPage_CloudflareWaiting" xml:space="preserve"><value>Terminez la connexion Cloudflare dans votre navigateur. L’approbation de l’appareil par la passerelle peut rester nécessaire.</value></data>
+  <data name="ConnectionPage_CloudflareHelperMissing" xml:space="preserve"><value>Installez le client cloudflared à jour depuis Cloudflare et ajoutez-le au PATH, puis réessayez.</value></data>
+  <data name="ConnectionPage_CloudflareCancelled" xml:space="preserve"><value>La connexion a été annulée ou a expiré. Votre navigateur peut rester ouvert.</value></data>
+  <data name="ConnectionPage_CloudflareFailed" xml:space="preserve"><value>La connexion n’a pas pu aboutir. Vérifiez votre politique Cloudflare Access et la version de cloudflared, puis réessayez.</value></data>
 </root>
