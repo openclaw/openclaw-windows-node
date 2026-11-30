@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -51,6 +51,11 @@ const writeRequests = () =>
 try {
   await mkdir(path.join(run, "gateway-state"), { recursive: true });
   await mkdir(path.join(run, "gateway-home"), { recursive: true });
+  const repository = path.join(run, "gateway-home");
+  execFileSync("git", ["init", repository], { windowsHide: true });
+  await writeFile(path.join(repository, "README.md"), "Synthetic task-owned repository for accepted-worktree proof.\n");
+  execFileSync("git", ["-C", repository, "add", "README.md"], { windowsHide: true });
+  execFileSync("git", ["-C", repository, "-c", "user.name=Synthetic proof", "-c", "user.email=proof@example.invalid", "commit", "-m", "Synthetic worktree baseline"], { windowsHide: true });
   provider = createServer((request, response) => {
     void (async () => {
       const chunks = [];
@@ -58,11 +63,14 @@ try {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       const tools = (body.tools ?? []).map((tool) => tool.name ?? "");
       const followup = (body.input ?? []).some((item) => item.type === "function_call_output");
-      requests.push({ number: requests.length + 1, tools, followup });
+      const inputText = JSON.stringify(body.input ?? []);
+      const action = /combined-action:(dismiss|local|worktree)/.exec(inputText)?.[1];
+      const acceptedLaunch = !followup && inputText.includes("Inspect the synthetic combined follow-up.");
+      requests.push({ number: requests.length + 1, tools, followup, acceptedLaunch });
       await writeRequests();
       // A tool-less metadata completion or a user turn without this capability gets text.
       // The native card test and request trace, not this fixture, assert tool eligibility.
-      if (!tools.includes("suggest_task") || followup) {
+      if (acceptedLaunch || !tools.includes("suggest_task") || followup) {
         writeOpenAiResponsesText(response, {
           text:
             tools.length === 0
@@ -73,7 +81,7 @@ try {
         });
       } else {
         writeToolCall(response, "suggest_task", {
-          title: "Inspect the combined native follow-up",
+          title: `Inspect the combined native follow-up (${action ?? "standalone"})`,
           prompt:
             "Inspect the synthetic combined follow-up. Keep <instructions> and **literal text** unchanged.",
           tldr: "Keep the separate native follow-up visible without starting it.",
@@ -160,7 +168,7 @@ try {
       String(claim.port),
       "--allow-unconfigured",
     ],
-    { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
   );
   child.stdout.on("data", (chunk) => {
     output += chunk.toString();
@@ -197,7 +205,7 @@ try {
     scopes: ["operator.admin", "operator.pairing"],
   });
   pairingPoll = setInterval(() => {
-    if (pairingWork || approved) return;
+    if (pairingWork) return;
     pairingWork = (async () => {
       const pending = await approver.request("device.pair.list", {});
       const native = pending.pending.filter(

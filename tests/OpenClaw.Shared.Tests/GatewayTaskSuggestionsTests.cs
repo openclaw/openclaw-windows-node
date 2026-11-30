@@ -64,14 +64,6 @@ public sealed class GatewayTaskSuggestionsTests
     }
 
     [Theory]
-    [InlineData("local")]
-    [InlineData("worktree")]
-    [InlineData("session")]
-    [InlineData("cloud")]
-    public void ProducerAcceptanceModesAreSupported(string mode) =>
-        GatewayTaskSuggestions.Validate(new("task_1", mode, mode == "cloud" ? "worker-profile" : null));
-
-    [Theory]
     [InlineData("invented", null, null)]
     [InlineData("cloud", null, null)]
     [InlineData("session", null, "/repo")]

@@ -71,8 +71,9 @@ an installed-profile upgrade or Store migration.
 ## Combined compiled-Gateway task-card proof
 
 `CombinedGatewayTask_ProducesNativeCardAndRetainsDraft` is a separate opt-in
-native case. Unlike the deterministic application fixture, it sends through a
-real compiled Gateway, real signed Windows client, task tool and task registry.
+native theory with dismiss, local and worktree scenarios. Unlike the deterministic
+application fixture, it sends through a real compiled Gateway, a device-signed
+Windows protocol client, the task tool and task registry.
 The model endpoint is synthetic. This does not prove a real provider, installed
 Gateway, signed package, Store update or native Gateway session isolation.
 
@@ -133,10 +134,23 @@ dotnet test .\\tests\\OpenClaw.Tray.UITests\\OpenClaw.Tray.UITests.csproj `
 
 Use `win-x64` and `Platform=x64` only with matching x64 binaries. Existing native
 proof locking and input-desktop/owned-foreground checks remain required; this
-fixture does not reserve the desktop. Expect exactly one passing case, literal
-instruction copy, dismissed card and unchanged unsent draft. The request trace
-must contain one tool-less metadata completion and two task-tool requests, with
-both `suggest_task` and `dismiss_task` and zero errors. `pairing-receipt.json`
+fixture does not reserve the desktop. Expect exactly three executed passing cases: literal instruction copy and
+dismissal, plus actual local and worktree acceptance. Both accepted cases require
+a real Gateway acknowledgment, a new authoritative session, terminal synthetic
+model output, the original conversation and exact unsent draft, and one accept
+send even after a stale callback. The fixture creates a synthetic task-owned Git
+repository; it never adopts an existing repository. Its scenarios use distinct
+source-send identities and proposal labels, retaining normal producer idempotency
+and unique-label enforcement.
+
+The redacted task RPC trace is allowlisted before persistence: method, mode,
+correlation sequence, success, suggestion count and per-run T1/S2 pseudonyms.
+Auth, device identifiers, paths, hostnames and raw session keys are not recorded.
+The request trace must show task-capable originating turns and actual accepted
+local/worktree model turns, with zero provider errors; metadata completions can
+be tool-less. Native captures include the separate popup HWND. For a deterministic
+Starting frame, only consumer delivery of an already-received real acceptance
+reply is held until the frame is captured; the Gateway reply is not fabricated. `pairing-receipt.json`
 records normal approval of the single synthetic native operator through the
 isolated Gateway's RPC owner, not a pairing-policy bypass.
 

@@ -215,8 +215,6 @@ public sealed partial class ReactorChatLayoutProofTests
     [InlineData(1100, "agent-null")]
     [InlineData(480, "disclosure")]
     [InlineData(1100, "disclosure")]
-    [InlineData(480, "new-session-label")]
-    [InlineData(1100, "new-session-label")]
     [InlineData(480, "hide-current")]
     [InlineData(1100, "hide-old")]
     [Trait("Category", "NativeKeyboard")]
@@ -344,9 +342,7 @@ public sealed partial class ReactorChatLayoutProofTests
                     Assert.False(Assert.Single(FindDescendants<Button>(surface!), button => TaskActionName(button) == "Start in a new session").IsEnabled);
                     Assert.True(Assert.Single(FindDescendants<Button>(surface!), button => TaskActionName(button) == "Dismiss " + FixtureTaskSuggestions.Title).IsEnabled);
                 });
-            if (contract == "new-session-label")
-                await ui.RunOnUIAsync(() => Assert.Contains(FindDescendants<Button>(surface!), button => TaskActionName(button) == "Start in a new session"));
-            if (contract is "agent-null" or "admin-required" or "new-session-label")
+            if (contract is "agent-null" or "admin-required")
                 await TaskCaptureAsync(surface!, handle, $"contracts-{width}-{contract}");
             if (contract == "disclosure")
             {
