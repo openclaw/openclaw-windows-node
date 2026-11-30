@@ -52,8 +52,8 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
         }
         var children = new List<Element>();
         if (snapshot.Error is { } error)
-            children.Add(TextBlock(ErrorText(error)).Set(ChatVisuals.StylePrimaryText)
-                .TextWrapping(TextWrapping.Wrap).LiveRegion(AutomationLiveSetting.Polite));
+            children.Add(TextBlock(ErrorText(error)).Set(ChatVisuals.StyleSecondaryText).FontSize(12)
+                .TextWrapping(TextWrapping.Wrap).Margin(14, 0).LiveRegion(AutomationLiveSetting.Polite));
         for (var index = 0; index < pending.Length; index++)
         {
             var prompt = pending[index];
@@ -71,14 +71,7 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
                 .IsVisible(visible));
         }
         foreach (var terminal in prompts.Where(prompt => prompt.Request.Status is not ("pending" or "answered")))
-            children.Add(TextBlock(ResultText(terminal.Request.Status)).Set(ChatVisuals.StyleSecondaryText)
-                .FontSize(12).Margin(14, 6)
-                .WithKey("result-" + terminal.Request.Id)
-                .AutomationId("ChatQuestionResult_" + terminal.Request.Id).LiveRegion(AutomationLiveSetting.Polite));
-        if (snapshot.Error is not null || prompts.Any(prompt => prompt.NeedsRefresh))
-            children.Add(Button(L("Chat_Questions_Refresh", "Refresh questions"), () => _ = props.Coordinator.RefreshAsync())
-                .AutomationName(L("Chat_Questions_Refresh", "Refresh questions"))
-                .IsEnabled(snapshot.Connected).HAlign(HorizontalAlignment.Left));
+            children.Add(Summary(terminal.Request));
         if (children.Count == 0)
             return Empty();
         return ScrollViewer(VStack(8, children.ToArray()))
@@ -94,7 +87,31 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
             .AutomationId("ChatQuestionPanel");
     }
 
+    // Mirrors the web Control UI question summary: each question with "Header: outcome".
+    // Answers are not retained, so only unanswered outcomes are summarized here.
+    private static Element Summary(GatewayQuestionRequest request)
+    {
+        var outcome = StatusText(request.Status);
+        var rows = request.Questions.Select(question => (Element)VStack(2,
+                TextBlock(question.Text).Set(ChatVisuals.StylePrimaryText).FontSize(13)
+                    .TextWrapping(TextWrapping.Wrap),
+                TextBlock(string.IsNullOrWhiteSpace(question.Header) ? outcome : $"{question.Header}: {outcome}")
+                    .Set(ChatVisuals.StyleSecondaryText).FontSize(12).TextWrapping(TextWrapping.Wrap)))
+            .ToArray();
+        return Border(VStack(10, rows))
+            .Padding(14, 10).CornerRadius(14).BorderThickness(1).Set(ChatVisuals.StyleQuestionCard)
+            .WithKey("result-" + request.Id)
+            .AutomationName(ResultText(request.Status))
+            .AutomationId("ChatQuestionResult_" + request.Id).LiveRegion(AutomationLiveSetting.Polite);
+    }
+
     internal static string L(string key, string fallback) => ChatMarkdownPresentation.Localized(key, fallback);
+    internal static string StatusText(string status) => status switch
+    {
+        "cancelled" => L("Chat_Questions_StatusSkipped", "Skipped"),
+        "unavailable" => L("Chat_Questions_StatusUnavailable", "Unavailable"),
+        _ => L("Chat_Questions_StatusExpired", "Expired"),
+    };
     internal static string ResultText(string status) => status switch
     {
         "answered" => L("Chat_Questions_Answered", "Question answered"),
@@ -104,12 +121,11 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
     };
     internal static string ErrorText(string error) => error switch
     {
-        "Questions could not be refreshed. Retry or open web chat." => L("Chat_Questions_RefreshFailed", error),
-        "This question is expired or disconnected. Refresh before answering." => L("Chat_Questions_Unavailable", error),
-        "The answer was not confirmed. Refresh to check its status before retrying." => L("Chat_Questions_Unconfirmed", error),
-        "This question is being resolved. Refresh to check its status." => L("Chat_Questions_Resolving", error),
+        "This question is expired or disconnected." => L("Chat_Questions_Unavailable", error),
+        "The answer was not confirmed. Checking its status." => L("Chat_Questions_Unconfirmed", error),
+        "This question is being resolved. Checking its status." => L("Chat_Questions_Resolving", error),
         "Choose a valid answer for each question." => L("Chat_Questions_InvalidAnswer", error),
-        "An agent question could not be read. Refresh or open web chat to respond." => L("Chat_Questions_Invalid", error),
+        "An agent question could not be read. Open web chat to respond." => L("Chat_Questions_Invalid", error),
         _ => error,
     };
 }
@@ -176,7 +192,7 @@ internal sealed class ReactorQuestionCard : Component<ReactorQuestionCardProps>
             catch (Exception)
             {
                 if (mounted.Current)
-                    setError(L("Chat_Questions_SendFailed", "The answer could not be sent. Refresh and try again."));
+                    setError(L("Chat_Questions_SendFailed", "Could not submit your answer. Try again."));
             }
             finally
             {
@@ -316,10 +332,14 @@ internal sealed class ReactorQuestionCard : Component<ReactorQuestionCardProps>
                     if (mounted.Current) setError(L("Chat_Questions_LinkFailed", "The question link could not be opened."));
                 }
             }).AutomationName(L("Chat_Questions_OpenLink", "Open question link")).HAlign(HorizontalAlignment.Left));
-        if (!props.Connected || props.Prompt.NeedsRefresh)
-            content.Add(TextBlock(L("Chat_Questions_Reconnect", "Reconnect and refresh questions before answering."))
+        var message = props.Prompt.Error ?? error;
+        if (!props.Connected)
+            content.Add(TextBlock(L("Chat_Questions_Reconnect", "Reconnect to try again."))
                 .Set(ChatVisuals.StylePrimaryText).TextWrapping(TextWrapping.Wrap).LiveRegion(AutomationLiveSetting.Polite));
-        if ((props.Prompt.Error ?? error) is { } message)
+        else if (props.Prompt.NeedsRefresh && message is null)
+            content.Add(TextBlock(L("Chat_Questions_Checking", "Checking question status."))
+                .Set(ChatVisuals.StylePrimaryText).TextWrapping(TextWrapping.Wrap).LiveRegion(AutomationLiveSetting.Polite));
+        if (message is not null)
             content.Add(TextBlock(ReactorQuestionPanel.ErrorText(message)).Set(ChatVisuals.StylePrimaryText)
                 .TextWrapping(TextWrapping.Wrap).LiveRegion(AutomationLiveSetting.Polite));
         content.Add(Grid([GridSize.Star(), GridSize.Auto], [GridSize.Auto],

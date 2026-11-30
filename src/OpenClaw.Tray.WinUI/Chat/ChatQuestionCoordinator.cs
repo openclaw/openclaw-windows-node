@@ -15,6 +15,7 @@ internal sealed record ChatQuestionSnapshot(IReadOnlyList<ChatQuestionPrompt> Pr
 /// </summary>
 internal sealed class ChatQuestionCoordinator : IDisposable
 {
+    private const int MaxRetryShift = 2;
     private readonly IChatQuestionGateway _gateway;
     private readonly TimeProvider _clock;
     private readonly object _gate = new();
@@ -125,14 +126,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         }
         catch (Exception ex)
         {
+            // Recovery retries automatically while connected, so a failed read is not a user action.
             Logger.Warn($"[ChatQuestions] Recovery failed: {ex.GetType().Name}");
-            lock (_gate)
-            {
-                if (!Current(generation))
-                    return;
-                _error = "Questions could not be refreshed. Retry or open web chat.";
-            }
-            Notify();
         }
         finally
         {
@@ -183,11 +178,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 if (!Current(generation))
                     return true;
                 if (_prompts.TryGetValue(id, out var prior) && prior.Revision <= revision)
-                    _prompts[id] = prior with
-                    {
-                        NeedsRefresh = true,
-                        Error = "Questions could not be refreshed. Retry or open web chat.",
-                    };
+                    _prompts[id] = prior with { NeedsRefresh = true };
             }
             return false;
         }
@@ -197,11 +188,13 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         }
     }
 
+    // Matches the web Control UI: retry after 1, 2 and 4 seconds, then every 4 seconds while connected.
     private void ScheduleRetryLocked(long generation)
     {
-        if (!Current(generation) || _retry is not null || _retryAttempt >= 3)
+        if (!Current(generation) || _retry is not null)
             return;
-        var delay = TimeSpan.FromSeconds(1 << _retryAttempt++);
+        var delay = TimeSpan.FromSeconds(1 << _retryAttempt);
+        _retryAttempt = Math.Min(_retryAttempt + 1, MaxRetryShift);
         var version = ++_retryVersion;
         _retry = _clock.CreateTimer(_ =>
         {
@@ -213,6 +206,16 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             }
             _ = RefreshAsync(resetRetry: false);
         }, null, delay, Timeout.InfiniteTimeSpan);
+    }
+
+    // An in-flight refresh re-arms from its own completion check.
+    private void ArmRecoveryLocked()
+    {
+        if (_retry is not null || _refreshTask is not null
+            || !_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting))
+            return;
+        _retryAttempt = 0;
+        ScheduleRetryLocked(_generation);
     }
 
     private void CancelRetryLocked()
@@ -237,7 +240,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 return;
             if (!_connected || prompt.Request.ExpiresAtMs <= _clock.GetUtcNow().ToUnixTimeMilliseconds())
             {
-                _prompts[id] = prompt with { Error = "This question is expired or disconnected. Refresh before answering." };
+                _prompts[id] = prompt with { Error = "This question is expired or disconnected." };
                 generation = -1;
             }
             else
@@ -284,7 +287,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 _prompts[id] = prompt with
                 {
                     Submitting = false, NeedsRefresh = true, AwaitingResolution = true, Revision = revision,
-                    Error = "This question is being resolved. Refresh to check its status.",
+                    Error = "This question is being resolved. Checking its status.",
                 };
             }
             Notify();
@@ -320,7 +323,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                         Submitting = false,
                         NeedsRefresh = true,
                         Revision = ++_revision,
-                        Error = "The answer was not confirmed. Refresh to check its status before retrying.",
+                        Error = "The answer was not confirmed. Checking its status.",
                     };
                 _retryAttempt = 0;
                 ScheduleRetryLocked(generation);
@@ -345,6 +348,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 Store(request);
             else
                 Resolve(evt.Id, evt.Status);
+            ArmRecoveryLocked();
         }
         Notify();
     }
@@ -426,7 +430,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         {
             if (_disposed)
                 return;
-            _error = "An agent question could not be read. Refresh or open web chat to respond.";
+            _error = "An agent question could not be read. Open web chat to respond.";
             ScheduleRetryLocked(_generation);
         }
         Notify();
@@ -453,6 +457,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 changed = true;
             }
             Trim();
+            if (changed)
+                ArmRecoveryLocked();
             _expiry?.Change(TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
         }
         if (changed)

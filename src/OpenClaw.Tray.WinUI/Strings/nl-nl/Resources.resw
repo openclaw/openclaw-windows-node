@@ -7364,24 +7364,26 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
     <value>Locatiekeuze is niet beschikbaar. Deze chat gebruikt de standaardlocatie van de Gateway.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Stuur een bericht om deze chat te maken voordat u levenscyclusopdrachten gebruikt.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Vragen vernieuwen</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Vraag beantwoord</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Vraag geannuleerd</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Vraag verlopen</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Verlopen</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Overgeslagen</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Niet beschikbaar</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Status van de vraag wordt gecontroleerd.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>Wachten op uw antwoord</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Open de webchat om deze vraag te beantwoorden. Hiervoor zijn resourceselectie of besturingselementen voor geheimenopslag nodig.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Uw antwoord</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Vraaglink openen</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>De vraaglink kon niet worden geopend.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Het antwoord kon niet worden verzonden. Vernieuw en probeer opnieuw.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Maak opnieuw verbinding en vernieuw de vragen voordat u antwoordt.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Uw antwoord kon niet worden verzonden. Probeer het opnieuw.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Maak opnieuw verbinding om het opnieuw te proberen.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Verzenden...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Antwoord verzenden</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Vraag annuleren</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Vragen konden niet worden vernieuwd. Probeer opnieuw of open de webchat.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Deze vraag is verlopen of de verbinding is verbroken. Vernieuw voordat u antwoordt.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Het antwoord is niet bevestigd. Vernieuw om de status te controleren voordat u opnieuw probeert.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Een vraag van de agent kon niet worden gelezen. Vernieuw of open de webchat om te antwoorden.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Deze vraag is verlopen of de verbinding is verbroken.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Het antwoord is niet bevestigd. De status wordt gecontroleerd.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Een vraag van de agent kon niet worden gelezen. Open de webchat om te antwoorden.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Voltooid</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>Wachten op goedkeuring</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Wachten op uw antwoord</value></data>
@@ -7756,7 +7758,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0} u {1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2} s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Deze vraag wordt afgehandeld. Vernieuw om de status te controleren.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Deze vraag wordt afgehandeld. De status wordt gecontroleerd.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Kies een geldig antwoord voor elke vraag.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Zoeken in OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Zoeken in OpenClaw</value></data>

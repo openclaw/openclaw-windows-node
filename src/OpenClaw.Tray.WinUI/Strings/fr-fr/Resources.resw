@@ -7363,24 +7363,26 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
     <value>Le choix de l'emplacement n'est pas disponible. Cette conversation utilisera l'emplacement par défaut du Gateway.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Envoyez un message pour créer cette conversation avant d'utiliser les commandes de cycle de vie.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Actualiser les questions</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Réponse envoyée</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Question annulée</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Question expirée</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Expirée</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Ignorée</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Vérification de l'état de la question.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>En attente de votre réponse</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Ouvrez le chat web pour répondre. Cette question nécessite la sélection de ressources ou des contrôles de stockage de secrets.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Votre réponse</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Ouvrir le lien de la question</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>Impossible d'ouvrir le lien de la question.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Impossible d'envoyer la réponse. Actualisez et réessayez.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnectez-vous et actualisez les questions avant de répondre.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Impossible d'envoyer votre réponse. Réessayez.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnectez-vous pour réessayer.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Envoi en cours...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Envoyer la réponse</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Annuler la question</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Impossible d'actualiser les questions. Réessayez ou ouvrez le chat web.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Cette question a expiré ou la connexion est interrompue. Actualisez avant de répondre.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>La réponse n'a pas été confirmée. Actualisez pour vérifier son état avant de réessayer.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Impossible de lire une question de l'agent. Actualisez ou ouvrez le chat web pour répondre.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Cette question a expiré ou la connexion est interrompue.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>La réponse n'a pas été confirmée. Vérification de son état.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Impossible de lire une question de l'agent. Ouvrez le chat web pour répondre.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Terminé</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>En attente d'approbation</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>En attente de votre réponse</value></data>
@@ -7755,7 +7757,7 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0} h {1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2} s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Cette question est en cours de résolution. Actualisez pour vérifier son état.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Cette question est en cours de résolution. Vérification de son état.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Choisissez une réponse valide pour chaque question.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Rechercher dans OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Rechercher dans OpenClaw</value></data>

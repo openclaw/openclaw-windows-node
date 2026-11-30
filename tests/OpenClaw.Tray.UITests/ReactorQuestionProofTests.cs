@@ -538,8 +538,8 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
             await ui.RunOnUIAsync(() =>
             {
                 if (unavailable)
-                    Assert.Equal("Question no longer available",
-                        Control<TextBlock>(surface!, "ChatQuestionResult_proof-question").Text);
+                    AssertSummary(surface!, "proof-question", "Question no longer available",
+                        "Which platform should I target?", "Platform: Unavailable");
                 else
                     Assert.DoesNotContain(FindDescendants<FrameworkElement>(surface!),
                         element => AutomationProperties.GetAutomationId(element).StartsWith("ChatQuestion", StringComparison.Ordinal));
@@ -557,10 +557,10 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 await SettleAsync();
                 await ui.RunOnUIAsync(() =>
                 {
-                    Assert.Equal("Question no longer available",
-                        Control<TextBlock>(surface!, "ChatQuestionResult_proof-question").Text);
-                    Assert.DoesNotContain(FindDescendants<TextBlock>(surface!),
-                        text => AutomationProperties.GetAutomationId(text) == "ChatQuestionResult_newer-answered");
+                    AssertSummary(surface!, "proof-question", "Question no longer available",
+                        "Which platform should I target?", "Platform: Unavailable");
+                    Assert.DoesNotContain(FindDescendants<FrameworkElement>(surface!),
+                        element => AutomationProperties.GetAutomationId(element) == "ChatQuestionResult_newer-answered");
                 });
                 gateway.Request(unavailableRequest with
                 {
@@ -569,11 +569,11 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 await SettleAsync();
                 await ui.RunOnUIAsync(() =>
                 {
-                    Assert.Equal("Question no longer available",
-                        Control<TextBlock>(surface!, "ChatQuestionResult_proof-question").Text);
+                    AssertSummary(surface!, "proof-question", "Question no longer available",
+                        "Which platform should I target?", "Platform: Unavailable");
                     Assert.NotNull(Control<Border>(surface!, "ChatQuestion_newer-pending"));
-                    Assert.DoesNotContain(FindDescendants<TextBlock>(surface!),
-                        text => AutomationProperties.GetAutomationId(text) == "ChatQuestionResult_newer-answered");
+                    Assert.DoesNotContain(FindDescendants<FrameworkElement>(surface!),
+                        element => AutomationProperties.GetAutomationId(element) == "ChatQuestionResult_newer-answered");
                 });
             }
         }
@@ -590,7 +590,7 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
     }
 
     [Fact]
-    public async Task LocallyExpiredQuestion_ShowsEnabledRefreshAfterRecoveryFails()
+    public async Task LocallyExpiredQuestion_ShowsExpiredSummaryWithoutManualRefresh()
     {
         await ui.ResetContainerAsync();
         var gateway = new QuestionGateway();
@@ -618,18 +618,15 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 ui.Container.Children.Add(host);
             });
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
-                () => FindDescendants<TextBlock>(host!).Any(text =>
-                    AutomationProperties.GetAutomationId(text) == "ChatQuestionResult_expired-refresh"),
+                () => FindDescendants<Border>(host!).Any(border =>
+                    AutomationProperties.GetAutomationId(border) == "ChatQuestionResult_expired-refresh"),
                 "locally expired question result render"));
             await ui.RunOnUIAsync(async () =>
             {
                 var panel = Control<ScrollViewer>(host!, "ChatQuestionPanel");
-                Assert.Equal("Question expired",
-                    Control<TextBlock>(panel, "ChatQuestionResult_expired-refresh").Text);
-                var refresh = Assert.Single(FindDescendants<Button>(panel),
-                    button => AutomationProperties.GetName(button) == "Refresh questions");
-                Assert.True(refresh.IsEnabled);
-                await VisualTestCapture.CaptureAsync(panel, "Reactor-question-local-expiry-refresh");
+                AssertSummary(panel, "expired-refresh", "Question expired", "Which platform?", "Platform: Expired");
+                Assert.Empty(FindDescendants<Button>(panel));
+                await VisualTestCapture.CaptureAsync(panel, "Reactor-question-local-expiry-summary");
             });
         }
         finally
@@ -641,6 +638,14 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 scope?.Dispose();
             });
         }
+    }
+
+    private static void AssertSummary(FrameworkElement root, string id, string name, string question, string outcome)
+    {
+        var summary = Control<Border>(root, "ChatQuestionResult_" + id);
+        Assert.Equal(name, AutomationProperties.GetName(summary));
+        var texts = FindDescendants<TextBlock>(summary).Select(text => text.Text).ToArray();
+        Assert.Equal([question, outcome], texts);
     }
 
     private async Task SettleAsync()

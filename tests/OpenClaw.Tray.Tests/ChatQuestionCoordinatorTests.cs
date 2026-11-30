@@ -36,7 +36,7 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
-    public void FailedRefresh_RetriesAtOneTwoFourSeconds_ThenLeavesManualRecovery()
+    public void FailedRefresh_RetriesAtOneTwoFourSeconds_ThenEveryFourUntilRecovered()
     {
         var clock = new ManualTimeProvider();
         var calls = 0;
@@ -56,9 +56,24 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(3, calls);
         clock.Advance(TimeSpan.FromSeconds(4));
         Assert.Equal(4, calls);
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromSeconds(3));
         Assert.Equal(4, calls);
-        Assert.NotNull(owner.Snapshot().Error);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(5, calls);
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(6, calls);
+        Assert.Null(owner.Snapshot().Error);
+
+        gateway.List = () =>
+        {
+            calls++;
+            return Task.FromResult(new GatewayQuestionList(true, [Request()]));
+        };
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(7, calls);
+        Assert.Equal("request-1", Assert.Single(owner.Snapshot().Prompts).Request.Id);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(7, calls);
     }
 
     [Theory]
@@ -185,7 +200,7 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
-    public async Task AlreadyTerminalSubmit_PendingCommitKeepsFenceThroughBoundedReadsAndReconnect()
+    public async Task AlreadyTerminalSubmit_PendingCommitKeepsFenceThroughPollingAndReconnect()
     {
         var clock = new ManualTimeProvider();
         var gateway = new Gateway
@@ -203,8 +218,12 @@ public sealed class ChatQuestionCoordinatorTests
         foreach (var seconds in new[] { 1, 2, 4 })
             clock.Advance(TimeSpan.FromSeconds(seconds));
         Assert.Equal(4, gateway.Reads);
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromSeconds(3));
         Assert.Equal(4, gateway.Reads);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(5, gateway.Reads);
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(6, gateway.Reads);
         await owner.SubmitAsync("session-a", "main", "request-1", null);
         await owner.RefreshAsync();
         await owner.SubmitAsync("session-a", "main", "request-1", null);
@@ -217,6 +236,9 @@ public sealed class ChatQuestionCoordinatorTests
         gateway.ResolveEvent("request-1", "answered");
         Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
         Assert.False(Assert.Single(owner.Snapshot().Prompts).NeedsRefresh);
+        var reads = gateway.Reads;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(reads, gateway.Reads);
     }
 
     [Fact]
@@ -568,6 +590,34 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
         await owner.SubmitAsync("session-a", "main", "request-1", null);
         Assert.Equal(0, gateway.Resolutions);
+    }
+
+    [Fact]
+    public async Task LocallyExpiredQuestion_RecoversAutomaticallyWhileConnected()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Get = id => Task.FromResult(Request(id) with { Status = "answered" }),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        Assert.Equal(0, gateway.Reads);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("answered", recovered.Request.Status);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.Equal(1, gateway.Reads);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, gateway.Reads);
     }
 
     [Fact]
