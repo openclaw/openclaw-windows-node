@@ -780,7 +780,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                     Assert.True(button.Focus(FocusState.Keyboard));
                 }
                 var environment = FindControl<Button>(surface, "ChatEnvironmentPicker");
-                Assert.Contains("Not verified", AutomationProperties.GetName(environment));
+                Assert.Contains(LocalizationHelper.GetString("Chat_Placement_Unknown"), AutomationProperties.GetName(environment));
                 Assert.False(session.Placement!.State.SelectionIsKnown);
                 Assert.Equal(FluentIconCatalog.System, FindControl<TextBlock>(surface, "ChatEnvironmentPickerIcon").Text);
                 Assert.Equal(FluentIconCatalog.Folder, FindControl<TextBlock>(surface, "ChatWorkspacePickerIcon").Text);
@@ -794,7 +794,8 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 Assert.False(FindControl<ListViewItem>(environmentPopup, "ChatPlacementChoice_node:unavailable").IsEnabled);
                 Assert.Null(FindControl<ListView>(environmentPopup, "ChatEnvironmentList").SelectedItem);
-                Assert.Contains(FindDescendants<TextBlock>(environmentPopup), text => text.Text == "Session hosting is not enabled");
+                Assert.Contains(FindDescendants<TextBlock>(environmentPopup), text =>
+                    text.Text == LocalizationHelper.GetString("Chat_Placement_HostingDisabled"));
                 var list = FindControl<ListView>(environmentPopup, "ChatEnvironmentList");
                 Assert.All(list.Items.Cast<ChatPlacementPickerRow>(), row => Assert.Equal(FluentIconCatalog.System, row.Glyph));
                 Assert.Contains(FindDescendants<FontIcon>(environmentPopup), icon => icon.Glyph == FluentIconCatalog.System);
@@ -881,7 +882,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                     FindControlOrNull<Button>(surface, "ChatWorkspacePicker") is { } workspace &&
                     AutomationProperties.GetName(workspace).Contains("Repository") &&
                     FindControlOrNull<TextBlock>(surface, "ChatPlacementError") is { } error &&
-                    error.Text.Contains("may have changed"),
+                    error.Text == LocalizationHelper.GetString("Chat_Placement_Error_Interrupted"),
                 "restored placement row after returning to the interrupted session",
                 () => $"environment: {(FindControlOrNull<Button>(surface, "ChatEnvironmentPicker") is { } e ? AutomationProperties.GetName(e) : "absent")}; " +
                     $"workspace: {(FindControlOrNull<Button>(surface, "ChatWorkspacePicker") is { } w ? AutomationProperties.GetName(w) : "absent")}; " +
@@ -892,7 +893,8 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 Assert.Contains("Windows host", AutomationProperties.GetName(FindControl<Button>(surface, "ChatEnvironmentPicker")));
                 Assert.Contains("Repository", AutomationProperties.GetName(FindControl<Button>(surface, "ChatWorkspacePicker")));
-                Assert.Contains("may have changed", FindControl<TextBlock>(surface, "ChatPlacementError").Text);
+                Assert.Equal(LocalizationHelper.GetString("Chat_Placement_Error_Interrupted"),
+                    FindControl<TextBlock>(surface, "ChatPlacementError").Text);
                 Assert.Equal(Draft, FindControl<TextBox>(surface, "ChatComposerInput").Text);
                 Assert.True(session.Placement!.RequiresPreparation);
                 Assert.Empty(provider.SentMessages);
@@ -1075,8 +1077,10 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             await ui.RunOnUIAsync(() =>
             {
                 Assert.True(FindControl<Button>(popup, "ChatWorkspaceUseFolder").IsEnabled);
-                Assert.Contains(FindDescendants<TextBlock>(popup), text => text.Text.Contains(
-                    uncertain ? "may have changed" : "could not be prepared", StringComparison.Ordinal));
+                var warning = LocalizationHelper.GetString(uncertain
+                    ? "Chat_Placement_Error_Interrupted"
+                    : "Chat_Placement_Error_PreparationFailed");
+                Assert.Contains(FindDescendants<TextBlock>(popup), text => text.Text == warning);
             });
             await CapturePlacementAsync(popup, $"FolderRecovery-{uncertain}");
             await ui.RunOnUIAsync(() => Invoke(FindControl<Button>(popup, "ChatWorkspaceUseFolder")));
