@@ -10318,4 +10318,13 @@
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>追蹤此對話中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此工作階段發布的小工具和索引標籤。</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此對話尚無可用的面板。</value></data>
+  <data name="Update_Store_Checking" xml:space="preserve"><value>正在檢查 Microsoft Store 中的應用程式更新...</value></data>
+  <data name="Update_Store_Installing" xml:space="preserve"><value>正在等待 Microsoft Store 更新應用程式。Windows 將要求許可，並可能重新啟動應用程式。請在同意前儲存工作。</value></data>
+  <data name="Update_Store_Current" xml:space="preserve"><value>Microsoft Store 中沒有適用於此安裝的更新。</value></data>
+  <data name="Update_Store_Completed" xml:space="preserve"><value>Microsoft Store 回報更新已完成。請重新開啟應用程式以使用更新後的版本。</value></data>
+  <data name="Update_Store_Canceled" xml:space="preserve"><value>Microsoft Store 更新已取消。已下載的檔案可能會保留，供日後更新使用。</value></data>
+  <data name="Update_Store_Failed" xml:space="preserve"><value>Microsoft Store 無法完成更新作業。請開啟 Microsoft Store 並查看「下載與更新」以了解詳細資料。</value></data>
+  <data name="Update_Store_Unknown" xml:space="preserve"><value>無法確認 Microsoft Store 作業的結果。Windows 仍可能完成已要求的更新。請查看 Microsoft Store 中的「下載與更新」。</value></data>
+  <data name="Update_Store_Unsupported" xml:space="preserve"><value>此開發套件或側載套件不支援在應用程式內透過 Store 更新。請透過原始安裝來源更新。</value></data>
+  <data name="Update_Store_Busy" xml:space="preserve"><value>先前的 Microsoft Store 作業仍在進行中。未要求其他更新。請查看 Microsoft Store 中的「下載與更新」。</value></data>
 </root>

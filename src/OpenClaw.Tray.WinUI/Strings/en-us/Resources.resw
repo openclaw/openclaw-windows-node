@@ -10389,4 +10389,13 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Follow delegated work from this conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets and tabs this session published.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>No panels are available for this conversation yet.</value></data>
+  <data name="Update_Store_Checking" xml:space="preserve"><value>Checking Microsoft Store for app updates...</value></data>
+  <data name="Update_Store_Installing" xml:space="preserve"><value>Waiting for Microsoft Store to update the app. Windows will ask for permission and may restart the app. Save your work before accepting.</value></data>
+  <data name="Update_Store_Current" xml:space="preserve"><value>Microsoft Store has no update available for this installation.</value></data>
+  <data name="Update_Store_Completed" xml:space="preserve"><value>Microsoft Store reports that the update completed. Reopen the app to use the updated version.</value></data>
+  <data name="Update_Store_Canceled" xml:space="preserve"><value>The Microsoft Store update was canceled. Downloaded files may remain available for a later update.</value></data>
+  <data name="Update_Store_Failed" xml:space="preserve"><value>Microsoft Store could not complete the update operation. Open Microsoft Store and check Downloads and updates for details.</value></data>
+  <data name="Update_Store_Unknown" xml:space="preserve"><value>The Microsoft Store operation could not be confirmed. Windows may still finish an update already requested. Check Downloads and updates in Microsoft Store.</value></data>
+  <data name="Update_Store_Unsupported" xml:space="preserve"><value>This development or sideloaded package does not support in-app Store updates. Update it through its original installation source.</value></data>
+  <data name="Update_Store_Busy" xml:space="preserve"><value>A previous Microsoft Store operation is still running. No additional update was requested. Check Downloads and updates in Microsoft Store.</value></data>
 </root>

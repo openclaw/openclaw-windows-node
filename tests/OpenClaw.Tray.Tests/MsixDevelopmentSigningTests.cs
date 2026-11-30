@@ -413,6 +413,42 @@ public sealed class MsixDevelopmentSigningTests
         foreach (var resource in resources)
         {
             Assert.Contains("Update_Message_Skipped_Store", File.ReadAllText(resource));
+            foreach (var state in Enum.GetNames<OpenClawTray.Services.StoreUpdateState>())
+                Assert.Contains($"name=\"Update_Store_{state}\"", File.ReadAllText(resource));
         }
+    }
+
+    [Fact]
+    public void ManualPackagedUpdateUsesStoreWithoutFallingThroughToReleaseUpdater()
+    {
+        // Retirement: replace with packaged app tests that intercept the actual Store boundary.
+        var tray = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI");
+        var coordinator = File.ReadAllText(Path.Combine(tray, "Services", "UpdateCoordinator.cs"));
+        var manual = coordinator[coordinator.IndexOf("public async Task CheckForUpdatesUserInitiatedAsync()",
+            StringComparison.Ordinal)..];
+        var branch = manual.IndexOf("if (PackageHelper.IsPackaged)", StringComparison.Ordinal);
+        var release = manual.IndexOf("await CheckForUpdatesAsync(userInitiated: true)", StringComparison.Ordinal);
+        Assert.InRange(branch, 0, release - 1);
+        Assert.Contains("await CheckStoreUpdatesAsync();", manual[branch..release]);
+        Assert.Contains("return;", manual[branch..release]);
+        Assert.Contains("storeRelease && PackageHelper.IsStoreSigned", coordinator);
+        Assert.Contains("var storeRelease = !AppIdentity.IsDev;", coordinator);
+        Assert.Contains("#if DEBUG\n        storeRelease = false;", coordinator.Replace("\r\n", "\n"));
+        var package = File.ReadAllText(Path.Combine(tray, "Helpers", "PackageHelper.cs"));
+        Assert.Contains("PackageSignatureKind.Store", package);
+    }
+
+    [Fact]
+    public void StoreResultsNeverUseHiddenAnchorAndRemainVisibleAfterReopeningAbout()
+    {
+        // Retirement: replace with mounted Store-result tests that close and reopen Workspace.
+        var tray = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI");
+        var coordinator = File.ReadAllText(Path.Combine(tray, "Services", "UpdateCoordinator.cs"));
+        Assert.Contains("requireStoreOwner: true", coordinator);
+        Assert.Contains("getCurrentStoreOwnerWindow() is { AppWindow.IsVisible: true } owner", coordinator);
+        Assert.Contains("ReferenceEquals(owner, getCurrentStoreOwnerWindow())", coordinator);
+        var about = File.ReadAllText(Path.Combine(tray, "Pages", "AboutPage.xaml.cs"));
+        Assert.Contains("StoreUpdateProgress.Visibility = hasStoreResult ?", about);
+        Assert.Contains("StoreUpdateProgressBar.Visibility = busy ?", about);
     }
 }

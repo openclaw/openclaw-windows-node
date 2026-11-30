@@ -10318,4 +10318,13 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Suivez le travail délégué depuis cette conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets et onglets publiés par cette session.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Aucun panneau n'est encore disponible pour cette conversation.</value></data>
+  <data name="Update_Store_Checking" xml:space="preserve"><value>Recherche de mises à jour de l’application dans Microsoft Store...</value></data>
+  <data name="Update_Store_Installing" xml:space="preserve"><value>En attente de la mise à jour par Microsoft Store. Windows demandera votre autorisation et pourra redémarrer l’application. Enregistrez votre travail avant d’accepter.</value></data>
+  <data name="Update_Store_Current" xml:space="preserve"><value>Microsoft Store ne propose aucune mise à jour pour cette installation.</value></data>
+  <data name="Update_Store_Completed" xml:space="preserve"><value>Microsoft Store indique que la mise à jour est terminée. Rouvrez l’application pour utiliser la nouvelle version.</value></data>
+  <data name="Update_Store_Canceled" xml:space="preserve"><value>La mise à jour Microsoft Store a été annulée. Les fichiers téléchargés peuvent rester disponibles pour une mise à jour ultérieure.</value></data>
+  <data name="Update_Store_Failed" xml:space="preserve"><value>Microsoft Store n’a pas pu terminer l’opération de mise à jour. Ouvrez Microsoft Store et consultez Téléchargements et mises à jour pour plus de détails.</value></data>
+  <data name="Update_Store_Unknown" xml:space="preserve"><value>L’opération Microsoft Store n’a pas pu être confirmée. Windows peut encore terminer une mise à jour déjà demandée. Consultez Téléchargements et mises à jour dans Microsoft Store.</value></data>
+  <data name="Update_Store_Unsupported" xml:space="preserve"><value>Ce package de développement ou installé hors du Store ne prend pas en charge les mises à jour Store intégrées. Utilisez sa source d’installation d’origine pour le mettre à jour.</value></data>
+  <data name="Update_Store_Busy" xml:space="preserve"><value>Une opération Microsoft Store précédente est toujours en cours. Aucune autre mise à jour n’a été demandée. Consultez Téléchargements et mises à jour dans Microsoft Store.</value></data>
 </root>

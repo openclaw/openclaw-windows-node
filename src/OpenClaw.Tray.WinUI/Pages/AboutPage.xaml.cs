@@ -40,6 +40,7 @@ public sealed partial class AboutPage : Page
         StoreMigrationCard.Visibility = InnoMigrationHandoff.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
         PopulateAppInfo();
         InitializeGatewayInfo();
+        RefreshStoreUpdateProgress();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -188,8 +189,22 @@ public sealed partial class AboutPage : Page
 
     private void OnAppStateChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AppState.UpdateInfo))
+            RefreshStoreUpdateProgress();
         if (e.PropertyName is nameof(AppState.Status) or nameof(AppState.GatewaySelf))
             RefreshGatewayInfo();
+    }
+
+    private void RefreshStoreUpdateProgress()
+    {
+        var info = _appState?.UpdateInfo;
+        var busy = PackageHelper.IsPackaged && info?.Status is "Checking" or "Installing";
+        CheckUpdatesButton.IsEnabled = !busy;
+        var hasStoreResult = PackageHelper.IsPackaged &&
+            Enum.TryParse<StoreUpdateState>(info?.Status, out _) && !string.IsNullOrEmpty(info?.Detail);
+        StoreUpdateProgressText.Text = hasStoreResult ? info!.Detail! : "";
+        StoreUpdateProgress.Visibility = hasStoreResult ? Visibility.Visible : Visibility.Collapsed;
+        StoreUpdateProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshGatewayInfo()

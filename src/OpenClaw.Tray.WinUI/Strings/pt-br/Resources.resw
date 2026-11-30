@@ -10371,4 +10371,13 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Acompanhe o trabalho delegado desta conversa.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets e guias publicados por esta sessão.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Ainda não há painéis disponíveis para esta conversa.</value></data>
+  <data name="Update_Store_Checking" xml:space="preserve"><value>Verificando atualizações do aplicativo na Microsoft Store...</value></data>
+  <data name="Update_Store_Installing" xml:space="preserve"><value>Aguardando a Microsoft Store atualizar o aplicativo. O Windows pedirá permissão e poderá reiniciar o aplicativo. Salve seu trabalho antes de aceitar.</value></data>
+  <data name="Update_Store_Current" xml:space="preserve"><value>A Microsoft Store não tem atualizações disponíveis para esta instalação.</value></data>
+  <data name="Update_Store_Completed" xml:space="preserve"><value>A Microsoft Store informa que a atualização foi concluída. Reabra o aplicativo para usar a versão atualizada.</value></data>
+  <data name="Update_Store_Canceled" xml:space="preserve"><value>A atualização da Microsoft Store foi cancelada. Os arquivos baixados podem permanecer disponíveis para uma atualização futura.</value></data>
+  <data name="Update_Store_Failed" xml:space="preserve"><value>A Microsoft Store não conseguiu concluir a operação de atualização. Abra a Microsoft Store e consulte Downloads e atualizações para obter detalhes.</value></data>
+  <data name="Update_Store_Unknown" xml:space="preserve"><value>Não foi possível confirmar a operação da Microsoft Store. O Windows ainda pode concluir uma atualização já solicitada. Consulte Downloads e atualizações na Microsoft Store.</value></data>
+  <data name="Update_Store_Unsupported" xml:space="preserve"><value>Este pacote de desenvolvimento ou instalado fora da Store não permite atualizações da Store pelo aplicativo. Atualize-o pela fonte de instalação original.</value></data>
+  <data name="Update_Store_Busy" xml:space="preserve"><value>Uma operação anterior da Microsoft Store ainda está em andamento. Nenhuma atualização adicional foi solicitada. Consulte Downloads e atualizações na Microsoft Store.</value></data>
 </root>
