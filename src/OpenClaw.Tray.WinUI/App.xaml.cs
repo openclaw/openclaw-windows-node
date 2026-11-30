@@ -4361,7 +4361,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         var launcher = CreateGatewayDashboardLauncher(
             service,
-            path => ResolveActiveDashboardLinkRequest(path),
+            requestedPath => ResolveActiveDashboardLinkRequest(requestedPath),
             () => OpenDashboard(path));
         return launcher.OpenAsync(path);
     }
