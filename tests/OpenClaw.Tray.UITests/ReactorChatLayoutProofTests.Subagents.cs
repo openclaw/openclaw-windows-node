@@ -44,7 +44,10 @@ public sealed partial class ReactorChatLayoutProofTests
                     ChatActivity.Working),
                 Child("question", "Choose the review scope", ChatActivity.Working) with
                     { AgentId = "question-agent", LastRunId = "question-run" },
+                Child("approval", "Approve the pending work", ChatActivity.AwaitingPermission),
                 Child("review", "Review the native design", ChatActivity.Idle, "done"),
+                Child("nested", "Wait for nested work", ChatActivity.Idle) with { WaitingForSubagents = true },
+                Child("unknown", "Unreported outcome", ChatActivity.Idle, "unknown"),
                 Child("older", "Unrelated older task", ChatActivity.Idle, "done") with
                     { EndedAt = now.AddHours(-1).ToUnixTimeMilliseconds() },
             ];
@@ -87,6 +90,9 @@ public sealed partial class ReactorChatLayoutProofTests
                     surface.Child = host;
                 });
                 await UntilAsync(() => FindOptional<Button>(surface, "ChatSubagentWaitLink_question") is { IsLoaded: true } &&
+                    FindOptional<Grid>(surface, "ChatSubagentWaitRow_approval") is { IsLoaded: true } &&
+                    FindOptional<Grid>(surface, "ChatSubagentWaitRow_nested") is { IsLoaded: true } &&
+                    FindOptional<Grid>(surface, "ChatSubagentWaitRow_unknown") is { IsLoaded: true } &&
                     FindOptional<Grid>(surface, "ChatSubagentWaitRow_review") is { IsLoaded: true },
                     "inline current handoff rows");
                 await ui.RunOnUIAsync(() =>
@@ -94,19 +100,38 @@ public sealed partial class ReactorChatLayoutProofTests
                     var inline = FindControl<StackPanel>(surface, "ChatSubagentWait");
                     var labels = FindDescendants<TextBlock>(inline).Select(text => text.Text).ToArray();
                     Assert.Contains("Waiting for your answer", labels);
+                    Assert.Contains("Waiting for approval", labels);
                     Assert.Contains("Running", labels);
                     Assert.Contains("Done", labels);
+                    Assert.Equal("Running",
+                        AutomationProperties.GetItemStatus(FindControl<Button>(surface, "ChatSubagentWaitLink_nested")));
+                    Assert.Equal("Done",
+                        AutomationProperties.GetItemStatus(FindControl<Button>(surface, "ChatSubagentWaitLink_unknown")));
                     Assert.DoesNotContain(labels, text => text.Contains("output tokens", StringComparison.Ordinal));
                     Assert.DoesNotContain("Unrelated older task", labels);
                     Assert.Null(FindOptional<Button>(surface, "ChatSubagentWaitLink_review"));
                     Assert.Equal(children.Single(child => child.Id == "review").Title,
                         FindControl<TextBlock>(surface, "ChatSubagentWaitName_review").Text);
+                    var questionRow = FindControl<Grid>(inline, "ChatSubagentWaitRow_question");
+                    var approvalRow = FindControl<Grid>(inline, "ChatSubagentWaitRow_approval");
+                    var runningRow = FindControl<Grid>(inline, "ChatSubagentWaitRow_proof");
+                    var questionStatus = FindDescendants<TextBlock>(questionRow)
+                        .Single(text => text.Text == "Waiting for your answer");
+                    var approvalStatus = FindDescendants<TextBlock>(approvalRow)
+                        .Single(text => text.Text == "Waiting for approval");
+                    var runningStatus = FindDescendants<TextBlock>(runningRow)
+                        .Single(text => text.Text == "Running");
+                    var accent = Assert.IsType<SolidColorBrush>(
+                        Application.Current.Resources["AccentTextFillColorPrimaryBrush"]).Color;
+                    Assert.Equal(accent, Assert.IsType<SolidColorBrush>(questionStatus.Foreground).Color);
+                    Assert.Equal(accent, Assert.IsType<SolidColorBrush>(approvalStatus.Foreground).Color);
+                    Assert.NotEqual(accent, Assert.IsType<SolidColorBrush>(runningStatus.Foreground).Color);
                     Assert.Empty(opened);
                     var question = FindControl<Button>(surface, "ChatSubagentWaitLink_question");
                     Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(question));
                     Invoke(question);
                     Assert.Equal(["question"], opened);
-                    foreach (var id in new[] { "proof", "question", "review" })
+                    foreach (var id in new[] { "proof", "question", "approval", "review", "nested", "unknown" })
                     {
                         var row = FindControl<Grid>(inline, $"ChatSubagentWaitRow_{id}");
                         var bounds = Bounds(row, surface);

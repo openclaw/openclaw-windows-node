@@ -299,12 +299,17 @@ transcript turn, so their optional run ID is not compared with the child's
 latest-run identity. Rows follow the web's attention-first status order; within
 each status, Windows preserves session-created order using the Gateway's
 write-once session creation time, then the run start time for older rows, with
-session ID as the final fallback. The keyed visual tree follows that visible
-order, so keyboard navigation among handoff actions follows the same order and
-session keys preserve row identity as statuses change. UI Automation set
-positions expose the visible order. Screen-reader traversal remains unverified;
-a custom automation peer is deferred pending native UIA/Narrator verification,
-so visible order is not claimed for screen readers. A handoff session link is
+session ID as the final fallback. Rows use that visible order while keyed
+controls retain stable session-ID order; Grid placement changes instead of
+detaching a focused child when status changes. A local tab-navigation scope and
+per-row tab indices keep keyboard traversal in visible order without imposing
+those indices on surrounding chat controls. Waiting-for-answer and
+waiting-for-approval labels use native accent text; failures keep the critical
+brush and other statuses use secondary text. Nested waits are labeled Running,
+and unknown ended rows Done, matching Web. UI Automation set positions expose
+the visible order. Screen-reader traversal remains unverified; a custom
+automation peer is deferred pending native UIA/Narrator verification, so visible
+order is not claimed for screen readers. A handoff session link is
 rendered only while the latest selection and snapshot still identify the same
 unarchived direct child. Existing tool-row links remain limited to direct
 subagents.

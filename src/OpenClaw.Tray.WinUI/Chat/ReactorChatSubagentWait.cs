@@ -4,6 +4,7 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using OpenClaw.Chat;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -34,20 +35,37 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
 
     private Element WaitRows(IReadOnlyList<ChatThread> sessions)
     {
-        return Grid([GridSize.Star()], Enumerable.Repeat(GridSize.Auto, sessions.Count).ToArray(),
-                sessions.Select((child, displayIndex) =>
-                    Row(child, displayIndex, sessions.Count)
-                        .Grid(row: displayIndex)
-                        .WithKey(child.Id)).ToArray())
-            .Set(grid => grid.RowSpacing = ChatVisuals.CompactGap);
+        var rows = sessions.Select((child, displayIndex) => (Child: child, DisplayIndex: displayIndex))
+            .OrderBy(row => row.Child.Id, StringComparer.Ordinal)
+            .Select(row => Row(row.Child, row.DisplayIndex, sessions.Count)
+                .Grid(row: row.DisplayIndex)
+                .WithKey(row.Child.Id))
+            .ToArray();
+        return Grid([GridSize.Star()], Enumerable.Repeat(GridSize.Auto, sessions.Count).ToArray(), rows)
+            .Set(grid =>
+            {
+                grid.RowSpacing = ChatVisuals.CompactGap;
+                grid.TabFocusNavigation = KeyboardNavigationMode.Local;
+            });
     }
 
     private Element Row(ChatThread child, int displayIndex, int rowCount)
     {
         var status = ChatSubagentPresentation.ClassifyHandoffChild(child);
-        var label = status is ChatSubagentStatus.Queued or ChatSubagentStatus.Working
-            ? ReactorQuestionPanel.L("Chat_Subagents_Running", "Running")
-            : ReactorChatSubagents.StatusText(status);
+        var label = status switch
+        {
+            ChatSubagentStatus.Queued or ChatSubagentStatus.Working or ChatSubagentStatus.AwaitingSubagents =>
+                ReactorQuestionPanel.L("Chat_Subagents_Running", "Running"),
+            ChatSubagentStatus.Ended => ReactorChatSubagents.StatusText(ChatSubagentStatus.Done),
+            _ => ReactorChatSubagents.StatusText(status),
+        };
+        var labelBrush = status switch
+        {
+            ChatSubagentStatus.Failed => "SystemFillColorCriticalBrush",
+            ChatSubagentStatus.AwaitingAnswer or ChatSubagentStatus.AwaitingApproval =>
+                "AccentTextFillColorPrimaryBrush",
+            _ => "ChatSecondaryTextBrush",
+        };
         var canOpen = Props.OnOpenSession is not null &&
             Props.CanOpenHandoffSession?.Invoke(child.Id) == true;
         var title = TextBlock(child.Title).FontSize(ChatVisuals.ToolRowFontSize)
@@ -71,8 +89,7 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
                 name.Grid(column: 0).VAlign(VerticalAlignment.Center),
                 Border(TextBlock(label).FontSize(ChatVisuals.ActivityTextFontSize)
                         .TextWrapping(TextWrapping.Wrap)
-                        .Foreground(Theme.Ref(status == ChatSubagentStatus.Failed
-                            ? "SystemFillColorCriticalBrush" : "ChatSecondaryTextBrush")))
+                        .Foreground(Theme.Ref(labelBrush)))
                     .BorderBrush(Theme.Ref("ChatStrokeBrush")).BorderThickness(1)
                     .CornerRadius(ChatVisuals.SurfaceRadius)
                     .Padding(ChatVisuals.CompactGap, 0)
