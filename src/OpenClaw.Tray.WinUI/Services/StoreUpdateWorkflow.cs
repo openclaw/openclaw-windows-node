@@ -3,6 +3,8 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,7 +18,9 @@ internal enum StoreUpdateState
 /// <summary>Native Store boundary. An instance retains the packages returned by its check.</summary>
 internal interface IStoreUpdateBackend
 {
+    bool IsOwnerAvailable { get; }
     Task<bool> CheckAsync();
+    void PrepareInstall();
     Task<StoreUpdateState> InstallAsync();
 }
 
@@ -26,6 +30,14 @@ internal sealed class StoreUpdateWorkflow(Action<Exception> reportError)
     private Task<StoreUpdateState>? _operation;
 
     public bool IsRunning => _operation is { IsCompleted: false };
+
+    // CsWinRT projects some HRESULTs into managed exceptions instead of COMException.
+    internal static bool IsBoundaryFailure(Exception error) =>
+        error is COMException or InvalidOperationException or UnauthorizedAccessException
+            or IOException or ArgumentException or NotSupportedException or TimeoutException
+            or NotImplementedException or InvalidCastException or NullReferenceException
+            or ArithmeticException or BadImageFormatException or JsonException
+            or CryptographicException or WaitHandleCannotBeOpenedException;
 
     /// <summary>
     /// Checks and requests an update only for an admitted Store release. Expiry stops
@@ -72,17 +84,28 @@ internal sealed class StoreUpdateWorkflow(Action<Exception> reportError)
             if (!available)
                 return StoreUpdateState.Current;
 
+            if (!backend.IsOwnerAvailable)
+                throw new InvalidOperationException("The Store update owner window closed.");
+            backend.PrepareInstall();
+            // Preparation can block on persistence. Recheck both admission conditions
+            // after it and after presentation callbacks, immediately before dispatch.
             publish(StoreUpdateState.Installing);
             deadline.ThrowIfCancellationRequested();
+            if (!backend.IsOwnerAvailable)
+                throw new InvalidOperationException("The Store update owner window closed.");
             installRequested = true;
             return await backend.InstallAsync();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             return StoreUpdateState.Unknown;
         }
-        catch (Exception error) when (error is COMException or InvalidOperationException
-            or UnauthorizedAccessException or IOException or ArgumentException or NotSupportedException)
+        catch (OperationCanceledException error)
+        {
+            reportError(error);
+            return installRequested ? StoreUpdateState.Unknown : StoreUpdateState.Canceled;
+        }
+        catch (Exception error) when (IsBoundaryFailure(error))
         {
             reportError(error);
             return installRequested ? StoreUpdateState.Unknown : StoreUpdateState.Failed;

@@ -167,6 +167,10 @@ flow. Automatic startup checks still leave packaged updates to Windows. If a
 Store operation fails or cannot be confirmed, check **Downloads and updates**
 in Microsoft Store. A timeout does not mean deployment stopped; Companion does
 not submit another request while its original Store operation is still running.
+Settings preparation must finish before the final deadline and window checks.
+Closing the owner window before installation prevents dispatch. After dispatch,
+closing the window does not cancel Windows deployment. Results remain on About
+when reopened; no Store result dialog is placed on a hidden window.
 
 ### Useful deep links
 

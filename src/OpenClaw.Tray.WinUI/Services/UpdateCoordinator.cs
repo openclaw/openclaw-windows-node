@@ -19,7 +19,8 @@ internal sealed class UpdateCoordinator(
     SettingsManager? settings,
     Func<IOperatorGatewayClient?> getGatewayClient,
     Func<XamlRoot?> getXamlRoot,
-    Func<IntPtr> getStoreOwnerWindow,
+    Func<Window?> getStoreOwnerWindow,
+    Func<Window?> getCurrentStoreOwnerWindow,
     Action refreshStatus,
     Action exit,
     Func<IUpdateBackend>? createUpdater = null)
@@ -545,12 +546,19 @@ internal sealed class UpdateCoordinator(
         {
             outcome = await _storeUpdates.RunAsync(
                 storeRelease && PackageHelper.IsStoreSigned,
-                () => new StoreUpdateBackend(getStoreOwnerWindow(), () => _settings?.SaveOrThrow()),
+                () =>
+                {
+                    var owner = getStoreOwnerWindow()
+                        ?? throw new InvalidOperationException("Store updates require a visible owner window.");
+                    return new StoreUpdateBackend(
+                        WinRT.Interop.WindowNative.GetWindowHandle(owner),
+                        () => _settings?.SaveOrThrow(),
+                        () => ReferenceEquals(owner, getCurrentStoreOwnerWindow()) && owner.AppWindow.IsVisible);
+                },
                 PublishStoreUpdateState,
                 deadline.Token);
         }
-        catch (Exception error) when (error is COMException or InvalidOperationException
-            or UnauthorizedAccessException)
+        catch (Exception error) when (StoreUpdateWorkflow.IsBoundaryFailure(error))
         {
             Logger.Warn($"Store update admission failed: {error.GetType().Name}, 0x{error.HResult:X8}");
             outcome = StoreUpdateState.Failed;
@@ -560,7 +568,8 @@ internal sealed class UpdateCoordinator(
         await ShowUpdateInfoDialogAsync(
             "Store",
             LocalizationHelper.GetString("Menu_CheckForUpdates"),
-            appState.UpdateInfo!.Detail!);
+            appState.UpdateInfo!.Detail!,
+            requireStoreOwner: true);
     }
 
     private void PublishStoreUpdateState(StoreUpdateState state)
@@ -590,12 +599,19 @@ internal sealed class UpdateCoordinator(
         };
     }
 
-    private async Task ShowUpdateInfoDialogAsync(string logKey, string title, string message)
+    private async Task ShowUpdateInfoDialogAsync(
+        string logKey, string title, string message, bool requireStoreOwner = false)
     {
         // Prefer the Hub window when open so the dialog appears modal to what
         // the user is actually looking at; fall back to the hidden keep-alive
         // window so the dialog still renders if the Hub has been dismissed.
-        var xamlRoot = getXamlRoot();
+        // A long-running Store request must not put a modal dialog on the hidden
+        // runtime anchor. Its terminal state remains visible when About is reopened.
+        var xamlRoot = requireStoreOwner
+            ? getCurrentStoreOwnerWindow() is { AppWindow.IsVisible: true } owner
+                ? (owner.Content as FrameworkElement)?.XamlRoot
+                : null
+            : getXamlRoot();
         if (xamlRoot == null)
         {
             Logger.Warn($"[Update] No XAML root available to show dialog: {logKey}");

@@ -101,7 +101,7 @@
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                TextWrapping="Wrap"
                                                AutomationProperties.LiveSetting="Polite"/>
-                                    <ProgressBar IsIndeterminate="True"
+                                    <ProgressBar x:Name="StoreUpdateProgressBar" IsIndeterminate="True"
                                                  AutomationProperties.LabeledBy="{Binding ElementName=StoreUpdateProgressText}"/>
                                 </StackPanel>
                                 <Grid ColumnSpacing="24" RowSpacing="6">

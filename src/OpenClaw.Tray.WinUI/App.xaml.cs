@@ -829,8 +829,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             getStoreOwnerWindow: () =>
             {
                 _windowManager?.ShowHub("about");
-                return _windowManager?.GetHubWindowHandle() ?? IntPtr.Zero;
+                return _windowManager?.ActiveHubWindow;
             },
+            getCurrentStoreOwnerWindow: () => _windowManager?.ActiveHubWindow,
             refreshStatus: UpdateStatusDetailWindow,
             exit: Exit);
         _appState.UpdateInfo = UpdateCoordinator.BuildInitialInfo();

@@ -5,6 +5,128 @@ namespace OpenClaw.Tray.Tests;
 
 public sealed class StoreUpdateWorkflowTests
 {
+    public static TheoryData<Exception> PreparationFailures => new()
+    {
+        new IOException("Settings could not be saved"),
+        new System.Security.Cryptography.CryptographicException("DPAPI could not protect settings"),
+        new WaitHandleCannotBeOpenedException("Settings writer lease could not open"),
+        new InvalidOperationException("Settings changed concurrently")
+    };
+
+    [Theory]
+    [MemberData(nameof(PreparationFailures))]
+    public async Task FailedSettingsPreparationNeverRequestsInstallation(Exception failure)
+    {
+        var errors = new List<Exception>();
+        var backend = new Backend { Prepare = () => throw failure };
+        var workflow = new StoreUpdateWorkflow(errors.Add);
+
+        Assert.Equal(StoreUpdateState.Failed,
+            await workflow.RunAsync(true, () => backend, _ => { }, CancellationToken.None));
+        Assert.Equal([failure], errors);
+        Assert.Equal(0, backend.InstallRequests);
+    }
+
+    [Fact]
+    public async Task DeadlineExpiringDuringSuccessfulPreparationPreventsDispatch()
+    {
+        using var deadline = new CancellationTokenSource();
+        var backend = new Backend { Prepare = deadline.Cancel };
+        var workflow = new StoreUpdateWorkflow(error => Assert.Fail(error.ToString()));
+
+        Assert.Equal(StoreUpdateState.Unknown,
+            await workflow.RunAsync(true, () => backend, _ => { }, deadline.Token));
+        Assert.Equal(0, backend.InstallRequests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnerClosingBeforeDispatchPreventsInstallation(bool duringPreparation)
+    {
+        var ownerAvailable = duringPreparation;
+        var preparations = 0;
+        var errors = new List<Exception>();
+        var backend = new Backend
+        {
+            OwnerAvailable = () => ownerAvailable,
+            Prepare = () => { preparations++; ownerAvailable = false; }
+        };
+        var workflow = new StoreUpdateWorkflow(errors.Add);
+
+        Assert.Equal(StoreUpdateState.Failed,
+            await workflow.RunAsync(true, () => backend, _ => { }, CancellationToken.None));
+        Assert.Single(errors);
+        Assert.Equal(duringPreparation ? 1 : 0, preparations);
+        Assert.Equal(0, backend.InstallRequests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeCancellationIsReportedWithoutClaimingDeploymentStopped(bool duringInstall)
+    {
+        var failure = new OperationCanceledException("Store canceled");
+        var errors = new List<Exception>();
+        var backend = new Backend
+        {
+            Available = duringInstall ? Task.FromResult(true) : Task.FromException<bool>(failure),
+            Installation = Task.FromException<StoreUpdateState>(failure)
+        };
+        var workflow = new StoreUpdateWorkflow(errors.Add);
+
+        Assert.Equal(duringInstall ? StoreUpdateState.Unknown : StoreUpdateState.Canceled,
+            await workflow.RunAsync(true, () => backend, _ => { }, CancellationToken.None));
+        Assert.Equal([failure], errors);
+        Assert.Equal(duringInstall ? 1 : 0, backend.InstallRequests);
+    }
+
+    public static TheoryData<Exception> ProjectedErrors => new()
+    {
+        new NotImplementedException(),
+        new InvalidCastException(),
+        new NullReferenceException(),
+        new ArithmeticException(),
+        new BadImageFormatException(),
+        new System.Text.Json.JsonException()
+    };
+
+    [Theory]
+    [MemberData(nameof(ProjectedErrors))]
+    public async Task ProjectedCheckFailureIsReportedInsteadOfLeavingCheckingState(Exception failure)
+    {
+        var errors = new List<Exception>();
+        var backend = new Backend { Available = Task.FromException<bool>(failure) };
+        var workflow = new StoreUpdateWorkflow(errors.Add);
+        Assert.Equal(StoreUpdateState.Failed,
+            await workflow.RunAsync(true, () => backend, _ => { }, CancellationToken.None));
+        Assert.Equal([failure], errors);
+        Assert.False(workflow.IsRunning);
+        Assert.Equal(0, backend.InstallRequests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProjectedTimeoutReturnsTerminalOutcomeAndAllowsAnotherCheck(bool duringInstall)
+    {
+        var failure = new TimeoutException("Store broker timed out");
+        var errors = new List<Exception>();
+        var backend = new Backend
+        {
+            Available = duringInstall ? Task.FromResult(true) : Task.FromException<bool>(failure),
+            Installation = Task.FromException<StoreUpdateState>(failure)
+        };
+        var workflow = new StoreUpdateWorkflow(errors.Add);
+
+        Assert.Equal(duringInstall ? StoreUpdateState.Unknown : StoreUpdateState.Failed,
+            await workflow.RunAsync(true, () => backend, _ => { }, CancellationToken.None));
+        Assert.Equal([failure], errors);
+        Assert.False(workflow.IsRunning);
+        Assert.Equal(StoreUpdateState.Current, await workflow.RunAsync(true,
+            () => new Backend { Available = Task.FromResult(false) }, _ => { }, CancellationToken.None));
+    }
+
     [Fact]
     public async Task NonStoreReleaseDoesNotContactStore()
     {
@@ -121,6 +243,10 @@ public sealed class StoreUpdateWorkflowTests
 
     private sealed class Backend : IStoreUpdateBackend
     {
+        public Func<bool> OwnerAvailable { get; init; } = () => true;
+        public bool IsOwnerAvailable => OwnerAvailable();
+        public Action Prepare { get; init; } = () => { };
+        public void PrepareInstall() => Prepare();
         public Task<bool> Available { get; init; } = Task.FromResult(true);
         public Task<StoreUpdateState> Installation { get; init; } = Task.FromResult(StoreUpdateState.Completed);
         public int InstallRequests { get; private set; }

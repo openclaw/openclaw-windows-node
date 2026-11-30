@@ -1,5 +1,5 @@
 // Adapts the Windows Store APIs to the manual update workflow.
-// Usage: create with the visible owner HWND, then CheckAsync followed by InstallAsync.
+// Usage: check, prepare settings, revalidate owner/deadline, then request installation.
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -12,16 +12,23 @@ internal sealed class StoreUpdateBackend : IStoreUpdateBackend
 {
     private readonly StoreContext _context;
     private readonly Action _saveSettings;
+    private readonly Func<bool> _isOwnerAvailable;
     private IReadOnlyList<StorePackageUpdate>? _updates;
 
-    public StoreUpdateBackend(IntPtr ownerWindow, Action saveSettings)
+    public StoreUpdateBackend(IntPtr ownerWindow, Action saveSettings, Func<bool> isOwnerAvailable)
     {
         if (ownerWindow == IntPtr.Zero)
             throw new InvalidOperationException("Store updates require a visible owner window.");
         _saveSettings = saveSettings;
+        _isOwnerAvailable = isOwnerAvailable;
         _context = StoreContext.GetDefault();
         WinRT.Interop.InitializeWithWindow.Initialize(_context, ownerWindow);
     }
+
+    public bool IsOwnerAvailable => _isOwnerAvailable();
+
+    /// <summary>Saves settings before the workflow's final deadline and owner checks.</summary>
+    public void PrepareInstall() => _saveSettings();
 
     /// <summary>Queries updates for this app identity, including its optional packages.</summary>
     public async Task<bool> CheckAsync()
@@ -35,7 +42,6 @@ internal sealed class StoreUpdateBackend : IStoreUpdateBackend
     {
         if (_updates is not { Count: > 0 })
             throw new InvalidOperationException("A successful Store check must precede installation.");
-        _saveSettings();
         var result = await _context.RequestDownloadAndInstallStorePackageUpdatesAsync(_updates);
         Logger.Info($"Store update result: {result.OverallState}");
         return result.OverallState switch

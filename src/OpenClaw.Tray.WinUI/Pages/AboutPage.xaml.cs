@@ -200,8 +200,11 @@ public sealed partial class AboutPage : Page
         var info = _appState?.UpdateInfo;
         var busy = PackageHelper.IsPackaged && info?.Status is "Checking" or "Installing";
         CheckUpdatesButton.IsEnabled = !busy;
-        StoreUpdateProgressText.Text = busy ? info?.Detail ?? "" : "";
-        StoreUpdateProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        var hasStoreResult = PackageHelper.IsPackaged &&
+            Enum.TryParse<StoreUpdateState>(info?.Status, out _) && !string.IsNullOrEmpty(info?.Detail);
+        StoreUpdateProgressText.Text = hasStoreResult ? info!.Detail! : "";
+        StoreUpdateProgress.Visibility = hasStoreResult ? Visibility.Visible : Visibility.Collapsed;
+        StoreUpdateProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshGatewayInfo()

@@ -437,4 +437,18 @@ public sealed class MsixDevelopmentSigningTests
         var package = File.ReadAllText(Path.Combine(tray, "Helpers", "PackageHelper.cs"));
         Assert.Contains("PackageSignatureKind.Store", package);
     }
+
+    [Fact]
+    public void StoreResultsNeverUseHiddenAnchorAndRemainVisibleAfterReopeningAbout()
+    {
+        // Retirement: replace with mounted Store-result tests that close and reopen Workspace.
+        var tray = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI");
+        var coordinator = File.ReadAllText(Path.Combine(tray, "Services", "UpdateCoordinator.cs"));
+        Assert.Contains("requireStoreOwner: true", coordinator);
+        Assert.Contains("getCurrentStoreOwnerWindow() is { AppWindow.IsVisible: true } owner", coordinator);
+        Assert.Contains("ReferenceEquals(owner, getCurrentStoreOwnerWindow())", coordinator);
+        var about = File.ReadAllText(Path.Combine(tray, "Pages", "AboutPage.xaml.cs"));
+        Assert.Contains("StoreUpdateProgress.Visibility = hasStoreResult ?", about);
+        Assert.Contains("StoreUpdateProgressBar.Visibility = busy ?", about);
+    }
 }
