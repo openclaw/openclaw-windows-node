@@ -1417,19 +1417,11 @@ There is no animation JSON, code generation or additional animation runtime.
 Win2D supplies the vector-path types; normal repository builds compile the
 handwritten source. The same geometry handles light, dark and high contrast.
 
-The surrounding setup animations also use the native player contract.
-`SetupVisualTransition` binds Windows keyframes and easing functions to a finite
-`AnimatedVisualPlayer` timeline for bubble fades, the milestone hop, connector
-pours/fades and step-node pops. It animates the existing XAML Composition
-visuals, so text, theme brushes and accessibility remain native rather than
-being copied into an animation asset. Replacement and unload cancel obsolete
-completions and release bindings; turning Windows animations off settles the
-latest text and step immediately.
-
-Measured step-detail height expansion remains a XAML Storyboard: the player
-does not drive layout properties. Page navigation likewise retains WinUI's
-navigation transitions. Neither needs a managed frame loop or a custom layout
-animation engine.
+Surrounding setup effects remain native WinUI Storyboards: bubble fades, the
+milestone hop, connector pours/fades, node pops and measured detail expansion.
+Page navigation keeps WinUI's navigation transitions. Only the character's
+own animation uses `AnimatedVisualPlayer`; setup does not add player clocks
+to these existing XAML transitions.
 
 Use the SetupEngine mascot tests for clip/state contracts and the
 `OnboardingArtworkRenderingTests` native lane for player lifetime and composed
