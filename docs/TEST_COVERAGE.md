@@ -947,6 +947,17 @@ Two checks enforce the riskiest patterns:
   `scripts\test-ci-workflow-contract.ps1` rejects a value that differs from the
   step's `timeout-minutes`, and requires a multi-command runner step to be listed
   as an explicit exception. A step stopped by its timeout cannot report.
+- Before a native UI lane, `Invoke-CiTest.ps1` starts the WinUI test fixture once
+  in its own testhost (`scripts\CiUiWarmup.ps1`, test `UIStartupWarmupTests`).
+  The job's first load of the Windows App Runtime, WinUI and the test assemblies
+  reads those files cold. Under contended storage, that load can outlast the
+  fixture's 90 s startup budget. The warm-up moves that cost outside the measured
+  run, which keeps the 90 s budget.
+  The warm-up never fails the lane: the runner prints one
+  `CI UI warm-up: exit=... seconds=...` line, plus its last output lines when it
+  did not pass. `OPENCLAW_CI_UI_WARMUP=0` turns it off, and
+  `OPENCLAW_CI_UI_WARMUP_TIMEOUT_SECONDS` sets its own fixture budget
+  (300 by default, 1 to 1800). `scripts\test-ci-ui-warmup.ps1` covers both.
 - `Invoke-CiE2e.ps1` therefore tries to end a WSL E2E shard before its step
   limit, so a hang fails the step with its TRX and console log, and the
   `always()` upload runs within the 30-minute job limit. With a step budget,

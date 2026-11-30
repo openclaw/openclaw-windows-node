@@ -142,6 +142,11 @@ $runTests = {
 $projectPath = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project))
 $projectName = [IO.Path]::GetFileName($projectPath.TrimEnd([char[]]'\/'))
 $isNativeUiProject = $projectName -in @('OpenClaw.Tray.UITests', 'OpenClaw.Tray.UITests.csproj')
+if ($isNativeUiProject) {
+    # Move the job's first cold WinUI load out of the measured run's 90 s fixture budget.
+    . (Join-Path $PSScriptRoot 'CiUiWarmup.ps1')
+    Invoke-CiUiWarmup -Project $Project -Configuration $Configuration -Runtime $Runtime
+}
 try {
     if ($AnimationPreference -ne 'Unchanged' -or $isNativeUiProject) {
         . (Join-Path $PSScriptRoot 'NativeAnimationPreference.ps1')
