@@ -50,7 +50,7 @@ internal sealed class ReactorRunProgress : Component<ReactorRunProgressProps>
         var label = progress.Label == ChatRunProgressProjection.RetryLabel
             ? ChatRunProgressProjection.RetryLabelText(progress, now, ReactorQuestionPanel.L)
             : LocalizedLabel(progress.Label);
-        var showStatus = ChatRunProgressProjection.ShowStatus(progress);
+        var showStatus = indicator == OpenClaw.Shared.Themes.ThemeWorkingIndicator.None || ChatRunProgressProjection.ShowStatus(progress);
         var details = elapsed;
         if (progress.OutputTokens is { } tokens)
         {
