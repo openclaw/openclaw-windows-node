@@ -1405,6 +1405,11 @@ public sealed class ChatPlacementControllerTests
     public async Task ExistingSession_UnsupportedLocationReadRetainsCatalogWithoutGuessingDefaults()
     {
         using var context = new Context(targetIsNew: false);
+        context.Gateway.Resolve = _ => Task.FromResult<ChatPlacementSelection?>(new(
+            context.Placement.State.Catalog!.Environments[0], FakeGateway.Project));
+        await context.Placement.RefreshAsync();
+        Assert.True(context.Placement.State.SelectionIsKnown);
+
         context.Gateway.Resolve = _ => Task.FromException<ChatPlacementSelection?>(new NotSupportedException());
 
         await context.Placement.RefreshAsync();

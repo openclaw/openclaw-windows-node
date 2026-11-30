@@ -337,7 +337,7 @@ internal sealed class ChatPlacementController(
                 return state with
                 {
                     Catalog = catalog, Selection = selected, Loading = false, Error = _intent?.Error,
-                    SelectionIsKnown = resolved is not null || state.SelectionIsKnown || _targetNew || _intent?.Dirty == true,
+                    SelectionIsKnown = resolved is not null || _targetNew || _intent?.Selection is not null,
                     GatewayDefaultOnly = false
                 };
             });
