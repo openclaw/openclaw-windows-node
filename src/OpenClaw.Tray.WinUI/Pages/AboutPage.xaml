@@ -87,7 +87,7 @@
                                       FontFamily="{ThemeResource SymbolThemeFontFamily}"/>
                         </toolkit:SettingsExpander.HeaderIcon>
                         <toolkit:SettingsExpander.Content>
-                            <Button x:Uid="SettingsPage_AppInfoCheckUpdates"
+                            <Button x:Name="CheckUpdatesButton" x:Uid="SettingsPage_AppInfoCheckUpdates"
                                     Content="Check for updates"
                                     Click="OnCheckUpdates"
                                     AutomationProperties.AutomationId="SettingsPageCheckUpdates"/>
@@ -96,6 +96,14 @@
                             <toolkit:SettingsCard Padding="16" HorizontalContentAlignment="Stretch">
                             <toolkit:SettingsCard.Header>
                             <StackPanel Spacing="12">
+                                <StackPanel x:Name="StoreUpdateProgress" Visibility="Collapsed" Spacing="8">
+                                    <TextBlock x:Name="StoreUpdateProgressText"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               TextWrapping="Wrap"
+                                               AutomationProperties.LiveSetting="Polite"/>
+                                    <ProgressBar IsIndeterminate="True"
+                                                 AutomationProperties.LabeledBy="{Binding ElementName=StoreUpdateProgressText}"/>
+                                </StackPanel>
                                 <Grid ColumnSpacing="24" RowSpacing="6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="180"/>
