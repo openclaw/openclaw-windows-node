@@ -532,13 +532,31 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 gateway.Reply.SetException(new GatewayQuestionUnavailableException());
             else
                 gateway.Reply.SetResult("answered");
-            await SettleAsync();
-            Assert.Equal(unavailable ? "unavailable" : "answered",
-                Assert.Single(coordinator.Snapshot().Prompts).Request.Status);
-            await ui.RunOnUIAsync(() =>
+            var terminalStatus = unavailable ? "unavailable" : "answered";
+            await ui.RunOnUIAsync(async () =>
             {
+                ScrollViewer? questionPanel = null;
+                AutomationPeer? terminalResultPeer = null;
+                await WaitForRenderedConditionAsync(
+                    () =>
+                    {
+                        var prompt = coordinator.Snapshot().Prompts.SingleOrDefault();
+                        questionPanel = FindDescendants<ScrollViewer>(surface!).SingleOrDefault(panel =>
+                            AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel");
+                        return prompt?.Request.Status == terminalStatus
+                            && (unavailable
+                                ? questionPanel is not null
+                                    && (terminalResultPeer = FindSummaryPeer(questionPanel, "ChatQuestionResult_proof-question")) is not null
+                                : !FindDescendants<FrameworkElement>(surface!).Any(element =>
+                                    AutomationProperties.GetAutomationId(element).StartsWith("ChatQuestion", StringComparison.Ordinal)));
+                    },
+                    "question submission terminal result",
+                    () => $"status={coordinator.Snapshot().Prompts.SingleOrDefault()?.Request.Status}; "
+                        + $"resultPeer={questionPanel is not null
+                            && FindSummaryPeer(questionPanel, "ChatQuestionResult_proof-question") is not null}");
+                Assert.Equal(terminalStatus, Assert.Single(coordinator.Snapshot().Prompts).Request.Status);
                 if (unavailable)
-                    AssertSummary(surface!, "proof-question", "Question no longer available",
+                    AssertSummary(terminalResultPeer!, "proof-question", "Question no longer available",
                         "Which platform should I target?", "Platform: Unavailable");
                 else
                     Assert.DoesNotContain(FindDescendants<FrameworkElement>(surface!),
@@ -554,24 +572,34 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 {
                     Id = "newer-answered", Status = "answered", CreatedAtMs = unavailableRequest.CreatedAtMs + 1,
                 });
-                await SettleAsync();
-                await ui.RunOnUIAsync(() =>
-                {
-                    AssertSummary(surface!, "proof-question", "Question no longer available",
-                        "Which platform should I target?", "Platform: Unavailable");
-                    Assert.Null(FindSummaryPeer(surface!, "ChatQuestionResult_newer-answered"));
-                });
                 gateway.Request(unavailableRequest with
                 {
                     Id = "newer-pending", Status = "pending", CreatedAtMs = unavailableRequest.CreatedAtMs + 2,
                 });
-                await SettleAsync();
-                await ui.RunOnUIAsync(() =>
+                await ui.RunOnUIAsync(async () =>
                 {
-                    AssertSummary(surface!, "proof-question", "Question no longer available",
+                    ScrollViewer? questionPanel = null;
+                    Border? newerPendingQuestion = null;
+                    AutomationPeer? unavailableSummaryPeer = null;
+                    await WaitForRenderedConditionAsync(
+                        () =>
+                        {
+                            questionPanel = FindDescendants<ScrollViewer>(surface!).SingleOrDefault(panel =>
+                                AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel");
+                            if (questionPanel is null)
+                                return false;
+                            newerPendingQuestion = FindDescendants<Border>(questionPanel).SingleOrDefault(border =>
+                                AutomationProperties.GetAutomationId(border) == "ChatQuestion_newer-pending");
+                            unavailableSummaryPeer = FindSummaryPeer(questionPanel, "ChatQuestionResult_proof-question");
+                            return newerPendingQuestion is not null && unavailableSummaryPeer is not null;
+                        },
+                        "newer pending question and unavailable summary render");
+                    AssertSummary(unavailableSummaryPeer!, "proof-question", "Question no longer available",
                         "Which platform should I target?", "Platform: Unavailable");
-                    Assert.NotNull(Control<Border>(surface!, "ChatQuestion_newer-pending"));
-                    Assert.Null(FindSummaryPeer(surface!, "ChatQuestionResult_newer-answered"));
+                    Assert.Contains(coordinator.Snapshot().Prompts, prompt =>
+                        prompt.Request.Id == "newer-answered" && prompt.Request.Status == "answered");
+                    // Answered results are intentionally omitted from terminal history.
+                    Assert.Null(FindSummaryPeer(questionPanel!, "ChatQuestionResult_newer-answered"));
                 });
             }
         }
@@ -647,6 +675,11 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
     {
         var peer = FindSummaryPeer(root, "ChatQuestionResult_" + id);
         Assert.NotNull(peer);
+        AssertSummary(peer!, id, name, question, outcome);
+    }
+
+    private static void AssertSummary(AutomationPeer peer, string id, string name, string question, string outcome)
+    {
         Assert.Equal(name, peer.GetName());
         Assert.Equal("ChatQuestionResult_" + id, peer.GetAutomationId());
         Assert.Equal(AutomationControlType.Group, peer.GetAutomationControlType());
