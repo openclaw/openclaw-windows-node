@@ -953,11 +953,16 @@ Two checks enforce the riskiest patterns:
   reads those files cold. Under contended storage, that load can outlast the
   fixture's 90 s startup budget. The warm-up moves that cost outside the measured
   run, which keeps the 90 s budget.
-  The warm-up never fails the lane: the runner prints one
-  `CI UI warm-up: exit=... seconds=...` line, plus its last output lines when it
-  did not pass. `OPENCLAW_CI_UI_WARMUP=0` turns it off, and
+  The warm-up never fails the lane: the runner prints a start line with its UTC
+  time and one `CI UI warm-up: exit=... seconds=...` line, plus its last output
+  lines when it did not pass. It runs inside the lane's native desktop
+  ownership, and the new-test soak warms a UI project once after building it.
+  With a step budget it takes at most 40% of the step, hang grace included, and
+  is skipped below a 30 s fixture budget. A passed warm-up marks the job under
+  `RUNNER_TEMP`, so later lanes with the same configuration and runtime skip it.
+  `OPENCLAW_CI_UI_WARMUP=0` turns it off, and
   `OPENCLAW_CI_UI_WARMUP_TIMEOUT_SECONDS` sets its own fixture budget
-  (300 by default, 1 to 1800). `scripts\test-ci-ui-warmup.ps1` covers both.
+  (300 by default, 1 to 1800). `scripts\test-ci-ui-warmup.ps1` covers these.
 - `Invoke-CiE2e.ps1` therefore tries to end a WSL E2E shard before its step
   limit, so a hang fails the step with its TRX and console log, and the
   `always()` upload runs within the 30-minute job limit. With a step budget,

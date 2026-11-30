@@ -176,6 +176,11 @@ try {
             continue
         }
         Write-Host ("Built {0} in {1:0.0} s." -f $project.project, $build.Elapsed.TotalSeconds)
+        if ($project.ui) {
+            # The first run must not pay the job's cold WinUI load inside the fixture's 90 s budget.
+            . (Join-Path $PSScriptRoot 'CiUiWarmup.ps1')
+            Invoke-CiUiWarmup -Project $project.project -Configuration Debug -Runtime $project.runtime -StepTimeoutMinutes $stepTimeoutMinutes
+        }
         $names = @($project.tests | ForEach-Object fullyQualifiedName)
         $filter = '(' + (($names | ForEach-Object { "FullyQualifiedName=$_" }) -join '|') + ')&' + $laneExclusions
         $subsets = Get-SoakSubsets ([bool]$project.ui)
