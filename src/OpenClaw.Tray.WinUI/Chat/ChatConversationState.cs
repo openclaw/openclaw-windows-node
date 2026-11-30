@@ -2915,7 +2915,8 @@ internal sealed class ChatConversationState
                                 ? partMetadata with
                                 {
                                     HandoffStartTimestampMs = message.Ts,
-                                    HandoffStartFromTranscript = true,
+                                    HandoffStartFromProducer = !message.IsTranscriptSnapshot,
+                                    HandoffStartFromTranscript = message.IsTranscriptSnapshot,
                                 }
                                 : partMetadata;
                         ApplyEventLocked(threadId, ChatContentFormatting.TruncateChatEvent(mapped), toolMetadata);
@@ -3931,12 +3932,16 @@ internal sealed class ChatConversationState
                 (entry.ToolCallId == tool.ToolCallId || entry.ToolCorrelationIds?.Contains(tool.ToolCallId) == true) &&
                 threadMetadata.TryGetValue(entry.Id, out var existing) &&
                 (metadata.Presentation is not null ||
-                    tool.IsExecutionStart && tool.ToolName == "sessions_yield"))
+                    tool.IsExecutionStart && tool.ToolName == "sessions_yield" ||
+                    tool.ToolName == "sessions_yield" &&
+                    (metadata.HandoffStartFromProducer || metadata.HandoffStartFromTranscript)))
             {
                 var isHandoffStart = tool.IsExecutionStart && tool.ToolName == "sessions_yield";
+                var hasProducerHandoffTime = tool.ToolName == "sessions_yield" &&
+                    metadata.HandoffStartFromProducer;
                 var hasTranscriptHandoffTime = tool.ToolName == "sessions_yield" &&
                     metadata.HandoffStartFromTranscript;
-                var handoffTiming = isHandoffStart || hasTranscriptHandoffTime
+                var handoffTiming = isHandoffStart || hasProducerHandoffTime || hasTranscriptHandoffTime
                     ? existing.MergeHandoffTimingFrom(metadata)
                     : existing;
                 threadMetadata[entry.Id] = existing with

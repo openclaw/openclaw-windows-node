@@ -288,26 +288,33 @@ names the known direct child sessions involved in that handoff, including
 non-subagent children, with status badges and links where navigation is
 available. It follows the pinned
 [web subagent-wait projection](https://github.com/openclaw/openclaw/blob/9607124398c5b900b6fffe96d8ca3a08b7a53974/ui/src/pages/chat/chat-subagent-wait.ts)
-for attention, paused, background, running and settled states when the Gateway
-supplies those facts. A pending question is projected as **Waiting for your
-answer** only when its request names that child's exact session and any
-supplied agent ID matches. Questions are session-scoped and can outlive a
+for attention-first status order, paused, background, running and settled
+states. Web also promotes an active Gateway `agentStatus.attention` note;
+Windows does not yet project that session field, so its attention-first rows
+come from matched pending questions and pending child approvals. A pending
+question is projected as **Waiting for your answer** only when its request names
+that child's exact session and any supplied agent ID matches. Questions are
+session-scoped and can outlive a
 transcript turn, so their optional run ID is not compared with the child's
-latest-run identity. Windows keeps rows in
-session-created order using the Gateway's write-once session creation time,
-then the run start time for older rows, with session ID as the final fallback.
-Unlike the web's attention-first ordering, this stable launch order prevents
-status changes or snapshot reorderings from moving a focused native action. A
-handoff session link is rendered only while the latest selection and snapshot
-still identify the same unarchived direct child. Existing tool-row links remain
-limited to direct subagents.
+latest-run identity. Rows follow the web's attention-first status order; within
+each status, Windows preserves session-created order using the Gateway's
+write-once session creation time, then the run start time for older rows, with
+session ID as the final fallback. The keyed visual tree follows that visible
+order, so keyboard navigation among handoff actions follows the same order and
+session keys preserve row identity as statuses change. UI Automation set
+positions expose the visible order. Screen-reader traversal remains unverified;
+a custom automation peer is deferred pending native UIA/Narrator verification,
+so visible order is not claimed for screen readers. A handoff session link is
+rendered only while the latest selection and snapshot still identify the same
+unarchived direct child. Existing tool-row links remain limited to direct
+subagents.
 
 The handoff uses the timestamp on the assistant transcript message containing
-the matching yield call, matching the pinned web projection. A matching live
-producer `start` timestamp is provisional until that transcript timestamp is
-available; duplicate live starts cannot move it, and a later start cannot
-replace transcript timing. Neither path uses a preparatory tool-input timestamp
-or local fallback. The roster includes queued or unfinished
+the matching yield call, matching the pinned web projection. Timestamps from a
+live producer `start` or non-transcript chat frame are provisional until that
+transcript timestamp is available; duplicate live starts cannot move it, and a
+later start cannot replace transcript timing. Neither path uses a preparatory
+tool-input timestamp or local fallback. The roster includes queued or unfinished
 direct children and children paused on a yield, including runs that start after
 the parent's persisted `EndedAt`; current waits have no upper bound from that
 parent timestamp. Other settled children appear only when their `EndedAt` is at
@@ -326,16 +333,19 @@ rather than guessing which children are involved. An inactive timeline ignores
 stale usage from a previous run; an active timeline still requires a matching
 run identity before naming children.
 
-Elapsed time starts at the parent's persisted `EndedAt`, like the web. The clock
-remains visible even if every listed yielded child is paused without background
-work because the Windows session snapshot is not exhaustive and cannot prove
-that no other child is working. Settled rows alone do not keep a wait visible
-after the parent's active-subagent flag clears. This is display guidance, not a
-deadline, and Gateway/client clock skew can affect the duration. The parent's
-output-token count is not shown while waiting on children. Question and
-approval prompts take precedence, and resuming the parent or disconnecting
-removes the inline child roster. When a generic wait has no verified child
-projection, its elapsed indicator keeps the parent turn's start time.
+Windows elapsed time starts at the parent's persisted `EndedAt` and remains
+visible even if every listed yielded child is paused without background work,
+because the Windows session snapshot is not exhaustive and cannot prove that no
+other child is working. Unlike Windows, the pinned web working-indicator
+renderer omits elapsed time while `waitingSubagents` is active. Its `pausedOnly`
+projection describes the roster but does not control timer visibility. Settled
+rows alone do not keep a wait visible after the parent's active-subagent flag
+clears. This is display guidance, not a deadline, and Gateway/client clock skew
+can affect the duration. The parent's output-token count is not shown while
+waiting on children. Question and approval prompts take precedence, and
+resuming the parent or disconnecting removes the inline child roster. When a
+generic wait has no verified child projection, its elapsed indicator keeps the
+parent turn's start time.
 
 The broader child-agent status list opens through the **Subagents** pill above the
 composer. The pill appears while any of the selected chat's non-archived direct

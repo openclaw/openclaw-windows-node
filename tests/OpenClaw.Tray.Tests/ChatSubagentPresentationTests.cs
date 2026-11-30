@@ -95,6 +95,31 @@ public sealed class ChatSubagentPresentationTests
     }
 
     [Fact]
+    public void PendingQuestionAndApprovalDoNotPullOlderChildrenIntoTheCurrentHandoff()
+    {
+        var (parent, timeline, metadata) = Handoff();
+        var oldQuestion = Child("old-question", runStatus: "completed",
+            endedAt: Now.AddMinutes(-4).ToUnixTimeMilliseconds()) with { AgentId = "question-agent" };
+        var oldApproval = Child("old-approval", runStatus: "completed",
+            endedAt: Now.AddMinutes(-4).ToUnixTimeMilliseconds());
+        var request = new GatewayQuestionRequest("question", oldQuestion.Id, oldQuestion.AgentId, "old-run",
+            Now.ToUnixTimeMilliseconds(), Now.AddMinutes(5).ToUnixTimeMilliseconds(), "pending", []);
+        var questions = new ChatQuestionSnapshot([new(request)], true, null);
+        var childTimelines = new Dictionary<string, ChatTimelineState>
+        {
+            [oldApproval.Id] = ChatTimelineState.Initial() with
+            {
+                PendingPermission = new("approval", "exec", "system.run", "echo"),
+            },
+        };
+
+        var wait = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            parent, timeline, [oldQuestion, oldApproval], metadata, questions, childTimelines));
+
+        Assert.Empty(wait.Sessions);
+    }
+
+    [Fact]
     public void PendingQuestionOverlayDoesNotErasePausedOrBackgroundWaitEvidence()
     {
         var (parent, timeline, metadata) = Handoff();
@@ -228,7 +253,7 @@ public sealed class ChatSubagentPresentationTests
         var wait = Assert.IsType<ChatSubagentWaitPresentation>(
             ChatSubagentPresentation.ProjectWait(parent, timeline, children, metadata));
 
-        Assert.Equal(["ordinary", "crabbox", "review", "design", "launched-after-parent-ended"],
+        Assert.Equal(["ordinary", "crabbox", "launched-after-parent-ended", "review", "design"],
             wait.Sessions.Select(child => child.Id));
         Assert.Equal(Now.AddMinutes(-3).ToUnixTimeMilliseconds(), wait.HandoffStartTimestampMs);
         Assert.Equal(Now.AddMinutes(-2), wait.WaitStartedAt);
@@ -264,7 +289,7 @@ public sealed class ChatSubagentPresentationTests
     }
 
     [Fact]
-    public void WaitSortsByCreationTimeAndLeavesUnknownOutcomesUnclassified()
+    public void WaitSortsByWebAttentionPriorityThenLaunchTimeAndLeavesUnknownOutcomesUnclassified()
     {
         var (parent, timeline, metadata) = Handoff();
         var wait = ChatSubagentPresentation.ProjectWait(parent, timeline, [
@@ -272,14 +297,24 @@ public sealed class ChatSubagentPresentationTests
             Child("answer", ChatActivity.AwaitingInput, started: Now.AddMinutes(-4)),
             Child("failed", runStatus: "failed", started: Now.AddMinutes(-3),
                 endedAt: Now.ToUnixTimeMilliseconds()),
-            Child("paused", runStatus: "completed", started: Now.AddMinutes(-2),
-                endedAt: Now.AddMinutes(-10).ToUnixTimeMilliseconds(), subagentRunState: "paused"),
             Child("unknown", started: Now.AddMinutes(-3), endedAt: Now.ToUnixTimeMilliseconds()),
             Child("approval", ChatActivity.AwaitingPermission, started: Now.AddMinutes(-2).AddSeconds(-1)),
+            Child("paused", runStatus: "completed", started: Now.AddMinutes(-2),
+                endedAt: Now.AddMinutes(-10).ToUnixTimeMilliseconds(), subagentRunState: "paused"),
+            Child("background", runStatus: "failed", started: Now.AddMinutes(-1).AddSeconds(-30),
+                endedAt: Now.ToUnixTimeMilliseconds(), subagentRunState: "paused", backgroundProcessCount: 1),
+            Child("stopped", runStatus: "completed", started: Now.AddMinutes(-1).AddSeconds(-15),
+                endedAt: Now.ToUnixTimeMilliseconds()) with { LastRunStopped = true },
+            Child("done", runStatus: "completed", started: Now.AddMinutes(-1),
+                endedAt: Now.ToUnixTimeMilliseconds()),
+            Child("queued", runStatus: "queued", started: Now.AddMinutes(-2).AddSeconds(-30)),
             Child("unplaced", ChatActivity.Working),
         ], metadata)!;
 
-        Assert.Equal(["unplaced", "running", "answer", "failed", "unknown", "approval", "paused"],
+        Assert.Equal([
+            "answer", "approval", "paused", "failed", "unplaced", "running", "queued",
+            "background", "stopped", "unknown", "done",
+        ],
             wait.Sessions.Select(child => child.Id));
         Assert.Equal(ChatSubagentStatus.Ended,
             ChatSubagentPresentation.Classify(wait.Sessions.Single(child => child.Id == "unknown")));
@@ -325,7 +360,7 @@ public sealed class ChatSubagentPresentationTests
     {
         var (parent, timeline, metadata) = Handoff();
         var wait = ChatSubagentPresentation.ProjectWait(parent, timeline, [
-            Child("created-first", ChatActivity.Working, started: Now.AddMinutes(-3)) with
+            Child("created-first", ChatActivity.AwaitingInput, started: Now.AddMinutes(-3)) with
                 { SessionCreatedAtMs = Now.AddDays(-2).ToUnixTimeMilliseconds() },
             Child("created-second", ChatActivity.AwaitingInput, started: Now.AddMinutes(-4)) with
                 { SessionCreatedAtMs = Now.AddDays(-1).ToUnixTimeMilliseconds() },

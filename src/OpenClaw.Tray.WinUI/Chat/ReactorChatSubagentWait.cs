@@ -23,7 +23,7 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
         return VStack(ChatVisuals.CompactGap,
             Component<ReactorRunProgress, ReactorRunProgressProps>(new(Props.Progress)),
             wait is { Sessions.Count: > 0 }
-                ? Border(VStack(ChatVisuals.CompactGap, wait.Sessions.Select(Row).ToArray()))
+                ? Border(WaitRows(wait.Sessions))
                 .BorderBrush(Theme.Ref("ChatStrokeBrush")).BorderThickness(1, 0, 0, 0)
                 .Padding(ChatVisuals.BlockGap, 0, 0, 0)
                 .Margin(ChatVisuals.ToolRowTitleInset, 0, 0, ChatVisuals.CompactGap)
@@ -32,7 +32,17 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
                 ? "ChatSubagentWait" : "ChatRunProgressGroup");
     }
 
-    private Element Row(ChatThread child)
+    private Element WaitRows(IReadOnlyList<ChatThread> sessions)
+    {
+        return Grid([GridSize.Star()], Enumerable.Repeat(GridSize.Auto, sessions.Count).ToArray(),
+                sessions.Select((child, displayIndex) =>
+                    Row(child, displayIndex, sessions.Count)
+                        .Grid(row: displayIndex)
+                        .WithKey(child.Id)).ToArray())
+            .Set(grid => grid.RowSpacing = ChatVisuals.CompactGap);
+    }
+
+    private Element Row(ChatThread child, int displayIndex, int rowCount)
     {
         var status = ChatSubagentPresentation.ClassifyHandoffChild(child);
         var label = status is ChatSubagentStatus.Queued or ChatSubagentStatus.Working
@@ -52,9 +62,11 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
                 .SubtleButton().Padding(0).MinHeight(0).MinWidth(0)
                 .HAlign(HorizontalAlignment.Left)
                 .IsEnabled(canOpen)
+                .Set(button => button.TabIndex = displayIndex)
                 .AutomationName(child.Title).ItemStatus(label)
                 .AutomationId($"ChatSubagentWaitLink_{child.Id}")
             : title.AutomationId($"ChatSubagentWaitName_{child.Id}").ItemStatus(label);
+        name = name.PositionInSet(displayIndex + 1, rowCount);
         return Grid([GridSize.Star(), GridSize.Auto], [GridSize.Auto],
                 name.Grid(column: 0).VAlign(VerticalAlignment.Center),
                 Border(TextBlock(label).FontSize(ChatVisuals.ActivityTextFontSize)
@@ -68,7 +80,6 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
                     .Margin(ChatVisuals.BlockGap, 0, 0, 0)
                     .VAlign(VerticalAlignment.Center).Grid(column: 1))
             .AutomationId($"ChatSubagentWaitRow_{child.Id}")
-            .ItemStatus(label)
-            .WithKey(child.Id);
+            .ItemStatus(label);
     }
 }

@@ -75,9 +75,10 @@ internal static class ChatSubagentPresentation
             .ToArray();
         var hasYieldedChild = directChildren.Any(IsYieldedChild);
         var sessions = directChildren
-            .Select(child => ApplyPendingChildState(child, questions, childTimelines))
             .Where(child => IsHandoffRelevant(child, yielded))
-            .OrderBy(child => child.SessionCreatedAtMs ?? child.CreatedAt?.ToUnixTimeMilliseconds() ?? 0)
+            .Select(child => ApplyPendingChildState(child, questions, childTimelines))
+            .OrderBy(child => HandoffStatusOrder(ClassifyHandoffChild(child)))
+            .ThenBy(child => child.SessionCreatedAtMs ?? child.CreatedAt?.ToUnixTimeMilliseconds() ?? 0)
             .ThenBy(child => child.Id, StringComparer.Ordinal)
             .ToArray();
         if (!parent.WaitingForSubagents && !hasYieldedChild)
@@ -132,6 +133,18 @@ internal static class ChatSubagentPresentation
         status is ChatSubagentStatus.Queued or ChatSubagentStatus.Working or
             ChatSubagentStatus.AwaitingAnswer or ChatSubagentStatus.AwaitingApproval or
             ChatSubagentStatus.AwaitingSubagents or ChatSubagentStatus.Paused or ChatSubagentStatus.Background;
+
+    private static int HandoffStatusOrder(ChatSubagentStatus status) => status switch
+    {
+        ChatSubagentStatus.AwaitingAnswer or ChatSubagentStatus.AwaitingApproval => 0,
+        ChatSubagentStatus.Paused => 1,
+        ChatSubagentStatus.Failed => 2,
+        ChatSubagentStatus.Queued or ChatSubagentStatus.Working or ChatSubagentStatus.AwaitingSubagents => 3,
+        ChatSubagentStatus.Background => 4,
+        ChatSubagentStatus.Stopped => 5,
+        ChatSubagentStatus.Done or ChatSubagentStatus.Ended => 6,
+        _ => 6,
+    };
 
     internal static ChatSubagentStatus ClassifyHandoffChild(ChatThread child)
     {

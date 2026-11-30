@@ -1807,6 +1807,20 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             {
                 SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
                 Ts = ended.ToUnixTimeMilliseconds(),
+                ContentParts = hasStartTimestamp
+                    ? [
+                        new()
+                        {
+                            Kind = ChatMessageContentPartKind.Tool,
+                            Tool = new ChatToolContentInfo
+                            {
+                                Kind = ChatToolContentKind.Call,
+                                CallId = "yield",
+                                ToolName = "sessions_yield",
+                            },
+                        },
+                    ]
+                    : [],
             });
             bridge.RaiseSessions([parent, child, finishedBeforeStart, finishedAfterStart, paused, background]);
         }
@@ -1850,11 +1864,11 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task HandoffWait_HistoryReloadPreservesLiveTimingForTheMatchingToolCallAndRun()
+    public async Task HandoffWait_TranscriptTimingOverridesLiveChatToolTimestamp()
     {
         var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
         var transcriptYield = ended.AddMinutes(-2).ToUnixTimeMilliseconds();
-        var liveYield = ended.AddMinutes(-1).ToUnixTimeMilliseconds();
+        var liveChatYield = ended.AddSeconds(-50).ToUnixTimeMilliseconds();
         var parent = new SessionInfo
         {
             Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = true,
@@ -1871,7 +1885,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         await using var lifetime = provider;
         await provider.LoadAsync();
 
-        void Emit(string stream, string data, long timestamp)
+        void Emit(string stream, string data, long timestamp = 0)
         {
             var message = MakeAgentEvent(stream, data, runId: "parent");
             message.Ts = timestamp;
@@ -1879,15 +1893,18 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         }
 
         Emit("lifecycle", """{"phase":"start"}""", ended.AddMinutes(-3).ToUnixTimeMilliseconds());
-        Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""", liveYield);
+        Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""");
         Emit("tool", """
             {"phase":"result","name":"sessions_yield","toolCallId":"yield",
              "result":{"details":{"status":"yielded","acknowledgment":"Waiting for proof"}}}
-            """, liveYield + 1);
+            """);
+
+        Assert.Null(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartTimestampMs);
+
         bridge.RaiseChat(new ChatMessageInfo
         {
             SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
-            Ts = transcriptYield,
+            Ts = liveChatYield, IsTranscriptSnapshot = false,
             ContentParts =
             [
                 new()
@@ -1906,8 +1923,35 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var before = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
             snapshots[^1].Threads.Single(thread => thread.Id == "main"),
             snapshots[^1].Timelines["main"], snapshots[^1].Threads, provider.GetEntryMetadata("main")));
-        Assert.Equal(transcriptYield, before.HandoffStartTimestampMs);
+        Assert.Equal(liveChatYield, before.HandoffStartTimestampMs);
         Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+        Assert.False(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
+            Ts = transcriptYield, IsTranscriptSnapshot = true,
+            ContentParts =
+            [
+                new()
+                {
+                    Kind = ChatMessageContentPartKind.Tool,
+                    Tool = new ChatToolContentInfo
+                    {
+                        Kind = ChatToolContentKind.Call,
+                        CallId = "yield",
+                        ToolName = "sessions_yield",
+                    },
+                },
+            ],
+        });
+
+        var sessionMessageSnapshot = snapshots[^1];
+        var sessionMessageWait = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            sessionMessageSnapshot.Threads.Single(thread => thread.Id == "main"),
+            sessionMessageSnapshot.Timelines["main"], sessionMessageSnapshot.Threads,
+            provider.GetEntryMetadata("main")));
+        Assert.Equal(transcriptYield, sessionMessageWait.HandoffStartTimestampMs);
         Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
 
         using var json = JsonDocument.Parse($$$"""
@@ -1928,7 +1972,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var after = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
             afterSnapshot.Threads.Single(thread => thread.Id == "main"),
             afterSnapshot.Timelines["main"], afterSnapshot.Threads, provider.GetEntryMetadata("main")));
-        Assert.Equal(before.HandoffStartTimestampMs, after.HandoffStartTimestampMs);
+        Assert.Equal(transcriptYield, after.HandoffStartTimestampMs);
         Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
         Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
         Assert.Equal(before.WaitStartedAt, after.WaitStartedAt);
