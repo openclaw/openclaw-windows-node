@@ -92,6 +92,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     private async Task RefreshCoreAsync(long generation, long revision, TaskCompletionSource completion)
     {
         var complete = false;
+        var retryAllowed = true;
         try
         {
             var result = await _gateway.ListQuestionsAsync().ConfigureAwait(false);
@@ -103,6 +104,16 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 _error = null;
                 if (!result.IsSupported)
                 {
+                    foreach (var pair in _prompts.ToArray())
+                    {
+                        if (pair.Value.LocallyExpired && !pair.Value.AwaitingResolution
+                            && pair.Value.Error is null)
+                            _prompts[pair.Key] = pair.Value with { NeedsRefresh = false };
+                        else if (pair.Value.NeedsRefresh && !pair.Value.Submitting)
+                            _prompts[pair.Key] = pair.Value with
+                            { Error = "An agent question could not be read. Open web chat to respond." };
+                    }
+                    retryAllowed = false;
                     complete = true;
                     return;
                 }
@@ -120,9 +131,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             Notify();
             var recovered = await Task.WhenAll(missing.Select(id =>
                 RecoverQuestionAsync(id, generation, revision))).ConfigureAwait(false);
-            lock (_gate)
-                complete = recovered.All(success => success)
-                    && !_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
+            complete = recovered.All(success => success);
         }
         catch (Exception ex)
         {
@@ -135,10 +144,11 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             {
                 if (Current(generation) && ReferenceEquals(_refreshTask, completion.Task))
                 {
+                    var needsRecovery = _prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
                     _refreshTask = null;
-                    if (complete)
+                    if (complete && !needsRecovery)
                         _retryAttempt = 0;
-                    else
+                    else if (retryAllowed)
                         ScheduleRetryLocked(generation);
                 }
             }
@@ -322,6 +332,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     {
                         Submitting = false,
                         NeedsRefresh = true,
+                        AwaitingResolution = true,
                         Revision = ++_revision,
                         Error = "The answer was not confirmed. Checking its status.",
                     };
@@ -371,7 +382,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         _prompts[request.Id] = new(request,
             Submitting: pending && previous?.Submitting == true,
             Error: pending && (!recovered || awaitingResolution) ? previous?.Error : null,
-            NeedsRefresh: locallyExpired || awaitingResolution || (pending && !recovered && previous?.NeedsRefresh == true),
+            NeedsRefresh: (locallyExpired && !recovered) || awaitingResolution
+                || (pending && !recovered && previous?.NeedsRefresh == true),
             Revision: ++_revision, AwaitingResolution: awaitingResolution, LocallyExpired: locallyExpired);
         Trim();
     }

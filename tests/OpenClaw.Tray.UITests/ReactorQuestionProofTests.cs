@@ -559,8 +559,7 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 {
                     AssertSummary(surface!, "proof-question", "Question no longer available",
                         "Which platform should I target?", "Platform: Unavailable");
-                    Assert.DoesNotContain(FindDescendants<FrameworkElement>(surface!),
-                        element => AutomationProperties.GetAutomationId(element) == "ChatQuestionResult_newer-answered");
+                    Assert.Null(FindSummaryPeer(surface!, "ChatQuestionResult_newer-answered"));
                 });
                 gateway.Request(unavailableRequest with
                 {
@@ -572,8 +571,7 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                     AssertSummary(surface!, "proof-question", "Question no longer available",
                         "Which platform should I target?", "Platform: Unavailable");
                     Assert.NotNull(Control<Border>(surface!, "ChatQuestion_newer-pending"));
-                    Assert.DoesNotContain(FindDescendants<FrameworkElement>(surface!),
-                        element => AutomationProperties.GetAutomationId(element) == "ChatQuestionResult_newer-answered");
+                    Assert.Null(FindSummaryPeer(surface!, "ChatQuestionResult_newer-answered"));
                 });
             }
         }
@@ -590,7 +588,7 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
     }
 
     [Fact]
-    public async Task LocallyExpiredQuestion_ShowsExpiredSummaryWithoutManualRefresh()
+    public async Task LocallyExpiredQuestion_RendersSummaryWithoutRefreshControl()
     {
         await ui.ResetContainerAsync();
         var gateway = new QuestionGateway();
@@ -604,6 +602,10 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
         clock.Advance(TimeSpan.FromSeconds(3));
         gateway.SetConnected(true);
         await coordinator.RefreshAsync();
+        var recovered = Assert.Single(coordinator.Snapshot().Prompts);
+        Assert.Equal("expired", recovered.Request.Status);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.Equal(1, gateway.Reads);
 
         ReactorHostControl? host = null;
         ChatThemeProofScope? scope = null;
@@ -618,8 +620,9 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 ui.Container.Children.Add(host);
             });
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
-                () => FindDescendants<Border>(host!).Any(border =>
-                    AutomationProperties.GetAutomationId(border) == "ChatQuestionResult_expired-refresh"),
+                () => FindDescendants<ScrollViewer>(host!).Any(panel =>
+                    AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel"
+                    && FindSummaryPeer(panel, "ChatQuestionResult_expired-refresh") is not null),
                 "locally expired question result render"));
             await ui.RunOnUIAsync(async () =>
             {
@@ -642,10 +645,36 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
 
     private static void AssertSummary(FrameworkElement root, string id, string name, string question, string outcome)
     {
-        var summary = Control<Border>(root, "ChatQuestionResult_" + id);
-        Assert.Equal(name, AutomationProperties.GetName(summary));
-        var texts = FindDescendants<TextBlock>(summary).Select(text => text.Text).ToArray();
-        Assert.Equal([question, outcome], texts);
+        var peer = FindSummaryPeer(root, "ChatQuestionResult_" + id);
+        Assert.NotNull(peer);
+        Assert.Equal(name, peer.GetName());
+        Assert.Equal("ChatQuestionResult_" + id, peer.GetAutomationId());
+        Assert.Equal(AutomationControlType.Group, peer.GetAutomationControlType());
+        var names = WalkPeers(peer).Select(child => child.GetName()).ToArray();
+        Assert.Contains(question, names);
+        Assert.Contains(outcome, names);
+    }
+
+    private static AutomationPeer? FindSummaryPeer(FrameworkElement root, string id)
+    {
+        var rootPeer = FrameworkElementAutomationPeer.FromElement(root)
+            ?? FrameworkElementAutomationPeer.CreatePeerForElement(root);
+        return rootPeer is null ? null : WalkPeers(rootPeer).SingleOrDefault(peer => peer.GetAutomationId() == id);
+    }
+
+    private static IEnumerable<AutomationPeer> WalkPeers(AutomationPeer root)
+    {
+        var pending = new Stack<AutomationPeer>();
+        var visited = new HashSet<AutomationPeer>(ReferenceEqualityComparer.Instance);
+        pending.Push(root);
+        while (pending.TryPop(out var peer))
+        {
+            if (!visited.Add(peer))
+                continue;
+            yield return peer;
+            foreach (var child in peer.GetChildren() ?? [])
+                pending.Push(child);
+        }
     }
 
     private async Task SettleAsync()
@@ -685,21 +714,30 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
     private sealed class QuestionGateway : IChatQuestionGateway
     {
         private bool _connected = true;
+        private readonly Dictionary<string, GatewayQuestionRequest> _requests = new(StringComparer.Ordinal);
         public bool IsConnected => _connected;
         public event EventHandler<ConnectionStatus>? StatusChanged;
         public event EventHandler? QuestionProtocolError { add { } remove { } }
         public event EventHandler<GatewayQuestionEvent>? QuestionReceived;
         internal TaskCompletionSource<string> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal IReadOnlyDictionary<string, string[]>? Answers { get; private set; }
+        internal int Reads { get; private set; }
         public Task<GatewayQuestionList> ListQuestionsAsync() => Task.FromResult(new GatewayQuestionList(true, []));
-        public Task<GatewayQuestionRequest> GetQuestionAsync(string id) => throw new InvalidOperationException();
+        public Task<GatewayQuestionRequest> GetQuestionAsync(string id)
+        {
+            Reads++;
+            return Task.FromResult(_requests[id] with { Status = "expired" });
+        }
         public Task<string> ResolveQuestionAsync(string id, IReadOnlyDictionary<string, string[]>? answers)
         {
             Answers = answers;
             return Reply.Task;
         }
-        internal void Request(GatewayQuestionRequest request) =>
+        internal void Request(GatewayQuestionRequest request)
+        {
+            _requests[request.Id] = request;
             QuestionReceived?.Invoke(this, new(request.Id, request.Status, request));
+        }
         internal void SetConnected(bool connected)
         {
             _connected = connected;

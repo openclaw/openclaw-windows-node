@@ -99,8 +99,11 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
                     .Set(ChatVisuals.StyleSecondaryText).FontSize(12).TextWrapping(TextWrapping.Wrap)))
             .ToArray();
         return Border(VStack(10, rows))
-            .Padding(14, 10).CornerRadius(14).BorderThickness(1).Set(ChatVisuals.StyleQuestionCard)
+            .Padding(14, 10).ThemedCorner(14).BorderThickness(1).Set(ChatVisuals.StyleQuestionCard)
             .WithKey("result-" + request.Id)
+            // Border has no automation peer; expose the terminal result as a named group.
+            .Semantics(role: "group")
+            .AccessibilityView(AccessibilityView.Content)
             .AutomationName(ResultText(request.Status))
             .AutomationId("ChatQuestionResult_" + request.Id).LiveRegion(AutomationLiveSetting.Polite);
     }
