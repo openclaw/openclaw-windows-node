@@ -125,30 +125,12 @@ public partial class OpenClawGatewayClient
             AuthenticatedSigningDeviceId != _deviceIdentity.DeviceId)
             throw new InvalidOperationException("Personal Gateway identity is unavailable.");
 
-        var scopes = GrantedOperatorScopes.ToArray();
-        var signature = _deviceIdentity.SignConnectPayloadV3(
-            nonce, signedAt, "gateway-client", "ui", "operator", scopes, string.Empty,
-            WindowsClientMetadata.Platform, WindowsClientMetadata.DeviceFamily);
+        var response = ConnectEnvelopeBuilder.BuildPersonalDashboardAuthResponse(
+            _connectEnvelopeSigner, AppVersionInfo.Version, GrantedOperatorScopes, nonce, signedAt, handshake.RecoveryScope);
         if (!TryGetReadyConnectionGeneration(out var currentEpoch) || currentEpoch != epoch ||
             !ReferenceEquals(handshake, Volatile.Read(ref _personalHandshake)))
             throw new InvalidOperationException("The personal Gateway connection changed.");
 
-        return new
-        {
-            client = new
-            {
-                id = "gateway-client", mode = "ui", version = AppVersionInfo.Version,
-                platform = WindowsClientMetadata.Platform, deviceFamily = WindowsClientMetadata.DeviceFamily
-            },
-            scopes,
-            auth = new { },
-            requiredAuthMethod = "tailscale",
-            expectedRecoveryScope = handshake.RecoveryScope,
-            device = new
-            {
-                id = _deviceIdentity.DeviceId, publicKey = _deviceIdentity.PublicKeyBase64Url,
-                signature, signedAt, nonce
-            }
-        };
+        return response;
     }
 }

@@ -196,6 +196,11 @@ internal sealed class ConnectEnvelopeSigningArguments
     internal string Platform { get; }
     internal string DeviceFamily { get; }
 
+    internal string Sign(IConnectEnvelopeSigner signer) =>
+        UseV2Signature
+            ? signer.SignConnectPayloadV2(Nonce, SignedAtMs, ClientId, ClientMode, Role, Scopes, AuthToken)
+            : signer.SignConnectPayloadV3(Nonce, SignedAtMs, ClientId, ClientMode, Role, Scopes, AuthToken, Platform, DeviceFamily);
+
     internal string BuildPayload(DeviceIdentity identity) =>
         UseV2Signature
             ? identity.BuildConnectPayloadV2(
@@ -286,26 +291,7 @@ internal sealed class PreparedConnectEnvelope
             throw new InvalidOperationException("A node connect nonce is required for signing.");
         }
 
-        var arguments = SigningArguments;
-        return arguments.UseV2Signature
-            ? _signer.SignConnectPayloadV2(
-                arguments.Nonce,
-                arguments.SignedAtMs,
-                arguments.ClientId,
-                arguments.ClientMode,
-                arguments.Role,
-                arguments.Scopes,
-                arguments.AuthToken)
-            : _signer.SignConnectPayloadV3(
-                arguments.Nonce,
-                arguments.SignedAtMs,
-                arguments.ClientId,
-                arguments.ClientMode,
-                arguments.Role,
-                arguments.Scopes,
-                arguments.AuthToken,
-                arguments.Platform,
-                arguments.DeviceFamily);
+        return SigningArguments.Sign(_signer);
     }
 
     internal string Serialize(string? signature)
@@ -375,6 +361,44 @@ internal static class ConnectEnvelopeBuilder
     private const string NodeClientId = "node-host";
     private const string NodeClientMode = "node";
     private const string NodeRole = "node";
+
+    internal static object BuildPersonalDashboardAuthResponse(
+        IConnectEnvelopeSigner signer,
+        string version,
+        IReadOnlyList<string> scopes,
+        string nonce,
+        long signedAt,
+        string expectedRecoveryScope)
+    {
+        var credential = new TailscaleConnectCredential();
+        var arguments = new ConnectEnvelopeSigningArguments(
+            false, nonce, signedAt, InteractiveClientId, InteractiveClientMode, "operator",
+            scopes.ToArray(), credential.Value, WindowsClientMetadata.Platform, WindowsClientMetadata.DeviceFamily);
+        var signature = arguments.Sign(signer);
+        return new
+        {
+            client = new
+            {
+                id = arguments.ClientId,
+                mode = arguments.ClientMode,
+                version,
+                platform = arguments.Platform,
+                deviceFamily = arguments.DeviceFamily,
+            },
+            scopes = arguments.Scopes,
+            auth = credential.ToAuthPayload(),
+            requiredAuthMethod = credential.FieldName,
+            expectedRecoveryScope,
+            device = new
+            {
+                id = signer.DeviceId,
+                publicKey = signer.PublicKeyBase64Url,
+                signature,
+                signedAt = arguments.SignedAtMs,
+                nonce = arguments.Nonce,
+            },
+        };
+    }
 
     internal static PreparedConnectEnvelope PrepareOperator(
         OperatorConnectEnvelopeOptions options,

@@ -8,6 +8,47 @@ namespace OpenClaw.Shared.Tests;
 
 public sealed class ConnectEnvelopeBuilderTests
 {
+    [Fact]
+    public void BuildPersonalDashboardAuthResponse_PreservesWireFieldsAndSigningArguments()
+    {
+        var signer = new CaptureSigner();
+        const long signedAt = 1_800_000_000_123;
+        var response = ConnectEnvelopeBuilder.BuildPersonalDashboardAuthResponse(
+            signer, "2026.11.3", ["operator.read"], "browser-nonce", signedAt, "fixture-scope");
+        var json = JsonSerializer.SerializeToElement(response);
+        var client = json.GetProperty("client");
+        var device = json.GetProperty("device");
+
+        Assert.Equal("gateway-client", client.GetProperty("id").GetString());
+        Assert.Equal("ui", client.GetProperty("mode").GetString());
+        Assert.Equal("2026.11.3", client.GetProperty("version").GetString());
+        Assert.Equal(WindowsClientMetadata.Platform, client.GetProperty("platform").GetString());
+        Assert.Equal(WindowsClientMetadata.DeviceFamily, client.GetProperty("deviceFamily").GetString());
+        Assert.Equal("operator.read", Assert.Single(json.GetProperty("scopes").EnumerateArray()).GetString());
+        Assert.Empty(json.GetProperty("auth").EnumerateObject());
+        Assert.Equal("tailscale", json.GetProperty("requiredAuthMethod").GetString());
+        Assert.Equal("fixture-scope", json.GetProperty("expectedRecoveryScope").GetString());
+        Assert.Equal(CaptureSigner.FixedDeviceId, device.GetProperty("id").GetString());
+        Assert.Equal(CaptureSigner.FixedPublicKey, device.GetProperty("publicKey").GetString());
+        Assert.Equal(Signature, device.GetProperty("signature").GetString());
+        Assert.Equal(signedAt, device.GetProperty("signedAt").GetInt64());
+        Assert.Equal("browser-nonce", device.GetProperty("nonce").GetString());
+
+        Assert.Collection(signer.Calls, call =>
+        {
+            Assert.Equal(3, call.Version);
+            Assert.Equal("browser-nonce", call.Nonce);
+            Assert.Equal(signedAt, call.SignedAtMs);
+            Assert.Equal("gateway-client", call.ClientId);
+            Assert.Equal("ui", call.ClientMode);
+            Assert.Equal("operator", call.Role);
+            Assert.Equal(new[] { "operator.read" }, call.Scopes);
+            Assert.Equal(string.Empty, call.AuthToken);
+            Assert.Equal(WindowsClientMetadata.Platform, call.Platform);
+            Assert.Equal(WindowsClientMetadata.DeviceFamily, call.DeviceFamily);
+        });
+    }
+
     private const string RequestId = "request-123";
     private const string Nonce = "challenge-456";
     private const long ChallengeTimestamp = 1_716_480_000_000;

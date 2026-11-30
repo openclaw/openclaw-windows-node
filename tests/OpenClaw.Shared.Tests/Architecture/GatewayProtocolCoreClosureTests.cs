@@ -11,7 +11,9 @@ public sealed class GatewayProtocolCoreClosureTests
         var operatorClient = GetSource("OpenClawGatewayClient.cs");
         var nodeClient = GetSource("WindowsNodeClient.cs");
         var builder = GetSource("ConnectEnvelopeBuilder.cs");
-        var clients = new[] { operatorClient, nodeClient };
+        var clients = ProductionSourceFiles.All.Where(file =>
+            Path.GetFileName(file.Path).StartsWith("OpenClawGatewayClient.", StringComparison.Ordinal) ||
+            Path.GetFileName(file.Path).StartsWith("WindowsNodeClient.", StringComparison.Ordinal));
 
         var directIdentityProtocolCall = new Regex(
             @"\.\s*(?:SignConnectPayloadV2|SignConnectPayloadV3|BuildConnectPayloadV2|BuildConnectPayloadV3)\s*\(");
@@ -28,6 +30,8 @@ public sealed class GatewayProtocolCoreClosureTests
 
         Assert.Contains("ConnectEnvelopeBuilder.PrepareOperator(", operatorClient.Text);
         Assert.Contains("ConnectEnvelopeBuilder.PrepareNode(", nodeClient.Text);
+        Assert.Contains("ConnectEnvelopeBuilder.BuildPersonalDashboardAuthResponse(",
+            GetSource("OpenClawGatewayClient.PersonalAuthentication.cs").Text);
 
         Assert.Contains(
             "minProtocol = GatewayProtocolContract.MinimumSupportedVersion",
