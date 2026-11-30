@@ -22,7 +22,12 @@ For official OpenClaw support with installation, setup, or usage, visit [communi
 
 Requires Windows 10 20H2 or later, or Windows 11. No source build is required.
 
-On first launch, the setup wizard can install a dedicated local gateway in WSL or connect OpenClaw Companion to an existing gateway. If you do not have a gateway yet, choose **Install a local gateway (WSL)**.
+On first launch, the setup wizard can install a local gateway or connect OpenClaw Companion to an existing gateway. If you do not have a gateway yet, choose the local option marked **Recommended**:
+
+- **Install a local native gateway** is recommended when Windows supports it. It installs the OpenClaw Gateway from Microsoft Store and runs it directly on Windows in an isolated session, with no WSL.
+- **Install a local Gateway (WSL)** is recommended otherwise. It installs a dedicated gateway in an app-owned WSL distro.
+
+See [choosing a gateway on first launch](https://docs.openclaw.ai/platforms/windows#first-launch) for when to pick each option.
 
 ## Uninstall
 
@@ -67,7 +72,7 @@ OpenClaw applies more than one trust check:
 - **Permissions** controls what this PC advertises.
 - **Connection** shows pairing and reapproval requests.
 - **Command Center** explains commands filtered by gateway policy and provides copyable repair commands for safe capabilities.
-- **Advanced > Config** provides a schema-guided editor for the connected gateway's configuration.
+- **Config** provides a schema-guided editor for the connected gateway's configuration.
 
 After changing gateway command policy, approve any `pending-reapproval` request shown by the app and reconnect the node. The app never silently opts into privacy-sensitive gateway commands.
 
@@ -214,10 +219,17 @@ the same runtime resolver as the app build and rejects a missing or outdated com
 Direct WinUI builds require a runtime identifier:
 
 ```powershell
+.\scripts\Initialize-ReactorPackages.ps1
 dotnet build .\src\OpenClaw.Tray.WinUI\OpenClaw.Tray.WinUI.csproj -r win-x64
 dotnet build .\src\OpenClaw.Tray.WinUI\OpenClaw.Tray.WinUI.csproj -r win-arm64
 dotnet build .\src\OpenClaw.Tray.WinUI\OpenClaw.Tray.WinUI.csproj -r win-x64 -p:PackageMsix=true
 ```
+
+The initializer verifies the published Reactor packages in the repository-local
+feed selected by `NuGet.Config`. Run it before direct restore/build/run commands
+or the first Visual Studio restore. `build.ps1` and `run-app-local.ps1` perform
+this step automatically when building; `-NoBuild` uses existing output without
+acquiring packages. No global NuGet configuration or cache is changed.
 
 ### Run
 

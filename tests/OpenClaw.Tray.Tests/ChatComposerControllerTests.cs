@@ -20,6 +20,14 @@ namespace OpenClaw.Tray.Tests;
 /// </summary>
 public sealed class ChatComposerControllerTests
 {
+    private const string ReentrancyTimeoutVariable = "OPENCLAW_TRAY_TEST_REENTRANCY_TIMEOUT_SECONDS";
+    // A deadlocked callback never completes, so a generous bound does not weaken the
+    // reentrancy checks; it only absorbs scheduling latency on loaded runners.
+    private static readonly TimeSpan ReentrancyTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(ReentrancyTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ReentrancyHangGuard = ReentrancyTimeout + TimeSpan.FromSeconds(5);
+
     private static ChatThread MakeThread(string id = "session-1", string? thinkingLevel = null) =>
         new()
         {
@@ -71,6 +79,54 @@ public sealed class ChatComposerControllerTests
 
         Assert.False(accepted);
         Assert.Equal(0, port.SendMessageCallCount);
+    }
+
+    [Fact]
+    public void ComposerContentState_TracksTextAndAttachmentsAndNotifiesHost()
+    {
+        var changes = 0;
+        var actions = new ChatComposerHostActions(
+            null, null, null, null,
+            ComposerChanged: () => changes++);
+        var (vm, controller, _, _) = MakeController(actions);
+
+        Assert.False(controller.HasUnsentComposerContent);
+        vm.SetDraft("unsent text");
+        Assert.True(controller.HasUnsentComposerContent);
+        Assert.True(changes > 0);
+
+        vm.ClearDraft();
+        var attachment = new ChatAttachment { FileName = "notes.txt" };
+        vm.AddAttachments([attachment]);
+        Assert.True(controller.HasUnsentComposerContent);
+
+        vm.RemoveAttachment(attachment);
+        Assert.False(controller.HasUnsentComposerContent);
+    }
+
+    [Theory]
+    [InlineData("INVALID_REQUEST", true)]
+    [InlineData("UNAVAILABLE", false)]
+    public async Task RuntimePort_ClassifiesGatewayResponseErrors(
+        string gatewayCode,
+        bool expectedDefinitiveRejection)
+    {
+        var provider = new FakeChatDataProviderForComposerTests
+        {
+            SendException = GatewayRequestErrors.Create("Gateway response failure", gatewayCode, null)
+        };
+        var port = new ChatComposerRuntimePort(provider);
+
+        var outcome = await port.SendMessageAsync(
+            "agent:main:gateway-default",
+            "message",
+            Array.Empty<ChatAttachment>(),
+            CancellationToken.None,
+            "request-id");
+
+        Assert.Equal(
+            expectedDefinitiveRejection ? ChatSendOutcome.DefinitivelyRejected : ChatSendOutcome.Indeterminate,
+            outcome);
     }
 
     [Fact]
@@ -1264,7 +1320,7 @@ public sealed class ChatComposerControllerTests
                 callbackObservedDisposed = controller.IsDisposed;
                 controller.StartVoiceRecording();
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            callbackWorkCompleted = callbackWork.Wait(TimeSpan.FromSeconds(2));
+            callbackWorkCompleted = callbackWork.Wait(ReentrancyTimeout);
         });
 
         var disposeTask = Task.Factory.StartNew(
@@ -1273,9 +1329,9 @@ public sealed class ChatComposerControllerTests
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
         var exception = await Record.ExceptionAsync(
-            async () => await disposeTask.WaitAsync(TimeSpan.FromSeconds(5)));
+            async () => await disposeTask.WaitAsync(ReentrancyHangGuard));
         if (callbackWork is not null)
-            await callbackWork.WaitAsync(TimeSpan.FromSeconds(5));
+            await callbackWork.WaitAsync(ReentrancyHangGuard);
 
         Assert.Null(exception);
         Assert.True(callbackInvoked);
@@ -1288,10 +1344,17 @@ public sealed class ChatComposerControllerTests
     [Fact]
     public async Task Dispose_VoiceCancellationCallbackCanWaitForReentrantControllerWork()
     {
+        static Task RunOnDedicatedThread(Action action) => Task.Factory.StartNew(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(null);
+            action();
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
         var voiceRequestCalls = 0;
         CancellationToken voiceToken = default;
-        var voiceResult = new TaskCompletionSource<string?>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
+        // Let ReceiveVoiceAsync finish on the dedicated completion thread. This
+        // checks lock ownership, not whether the shared pool schedules within 2 s.
+        var voiceResult = new TaskCompletionSource<string?>();
         var cleanupReached = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var actions = new ChatComposerHostActions(
@@ -1306,33 +1369,35 @@ public sealed class ChatComposerControllerTests
             null);
         var (vm, controller, _, _) = MakeController(actions);
         controller.TestOnlyVoiceOperationCleanedUp = () => cleanupReached.TrySetResult();
-        controller.StartVoiceRecording();
+        await RunOnDedicatedThread(controller.StartVoiceRecording);
         Assert.True(voiceToken.CanBeCanceled);
 
         Task? callbackWork = null;
         var callbackInvoked = false;
         var callbackWorkCompleted = false;
+        var callbackWorkObservedCleanup = false;
         using var registration = voiceToken.Register(() =>
         {
             callbackInvoked = true;
-            callbackWork = Task.Run(async () =>
+            callbackWork = RunOnDedicatedThread(() =>
             {
                 voiceResult.TrySetResult("late transcript");
-                await cleanupReached.Task;
+                callbackWorkObservedCleanup = cleanupReached.Task.Wait(ReentrancyTimeout);
             });
-            callbackWorkCompleted = callbackWork.Wait(TimeSpan.FromSeconds(2));
+            callbackWorkCompleted = callbackWork.Wait(ReentrancyTimeout);
         });
 
-        var disposeTask = Task.Run(controller.Dispose);
+        var disposeTask = RunOnDedicatedThread(controller.Dispose);
         var exception = await Record.ExceptionAsync(
-            async () => await disposeTask.WaitAsync(TimeSpan.FromSeconds(5)));
+            async () => await disposeTask.WaitAsync(ReentrancyHangGuard));
         if (callbackWork is not null)
-            await callbackWork.WaitAsync(TimeSpan.FromSeconds(5));
-        await cleanupReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await callbackWork.WaitAsync(ReentrancyHangGuard);
+        await cleanupReached.Task.WaitAsync(ReentrancyHangGuard);
 
         Assert.Null(exception);
         Assert.True(callbackInvoked);
         Assert.True(callbackWorkCompleted);
+        Assert.True(callbackWorkObservedCleanup);
         Assert.Equal(1, voiceRequestCalls);
         Assert.Equal(string.Empty, vm.Draft);
     }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
 using OpenClaw.Shared;
+using OpenClawTray.Chat;
 using OpenClawTray.Presentation;
 using OpenClawTray.Services;
 
@@ -231,7 +232,7 @@ public sealed class WorkspaceNavigationTests
     public static IEnumerable<object[]> RemovedRoutes() =>
         new[] { "agents", "agent-detail", "writer-detail", "dashboards", "dashboard-detail", "canvas",
             "systems", "system-detail", "automations", "automation-detail", "plugins", "skills",
-            "sessions", "usage", "activity", "tasks", "meetings", "apps", "portals", "more" }
+            "sessions", "usage", "activity", "tasks", "meetings", "apps", "portals", "more", "agentevents" }
         .Select(route => new object[] { route });
 
     [Theory]
@@ -248,6 +249,24 @@ public sealed class WorkspaceNavigationTests
         Assert.True(history.GoForward());
         Assert.Equal(WorkspacePageId.Home, history.Current.Page);
         Assert.False(history.CanGoForward);
+    }
+
+    [Theory]
+    [InlineData("dashboards")]
+    [InlineData("dashboards?session=agent%3Amain%3Adashboard%3Aops&agent=main")]
+    public void DashboardsRoutes_AlwaysUseStandalonePagePresentation_AndShareWorkspaceHistory(string tag)
+    {
+        var destination = WorkspaceDestination.Settings(tag);
+        Assert.True(destination.Embedded);
+        Assert.Equal(tag, destination.CompanionTag);
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "kept-chat"));
+        history.Navigate(destination);
+        Assert.True(history.GoBack());
+        Assert.Equal("kept-chat", history.Current.SessionKey);
+        Assert.True(history.GoForward());
+        Assert.Equal(destination, history.Current);
+        Assert.False(WorkspaceDestination.Settings("connection").Embedded);
     }
 
     [Fact]
@@ -394,6 +413,128 @@ public sealed class WorkspaceNavigationTests
     }
 
     [Fact]
+    public void BackToApp_ReturnsToRetainedChatAcrossSettingsSections_AsOneHistoryEntry()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:a"));
+        history.Navigate(WorkspaceDestination.Settings("connection"));
+        history.Navigate(WorkspaceDestination.Settings("permissions"));
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home, "agent:main:a"), history.AppDestination);
+
+        // A composer-created conversation that completes while Settings is visible is the retained chat.
+        Assert.True(history.SelectChatSession("agent:main:b"));
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home, "agent:main:b"), history.AppDestination);
+
+        Assert.True(history.Navigate(history.AppDestination));
+        Assert.True(history.GoBack());
+        Assert.Equal(WorkspaceDestination.Settings("permissions"), history.Current);
+    }
+
+    [Fact]
+    public void PromotedDraft_ReplacesItsIdentityInCurrentAndBackHistory()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:existing"));
+        Assert.True(history.SelectChatSession("draft:local"));
+        Assert.True(history.SelectChatSession("agent:main:created", "draft:local"));
+
+        Assert.True(history.PromoteSession("draft:local", "agent:main:created"));
+
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home, "agent:main:created"), history.Current);
+        Assert.True(history.GoBack());
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home, "agent:main:existing"), history.Current);
+    }
+
+    [Fact]
+    public void PromotedDraftAfterNavigatingAway_ReplacesRetainedHistoryWithoutChangingCurrent()
+    {
+        var history = new WorkspaceNavigationHistory();
+        Assert.True(history.SelectChatSession("draft:local"));
+        Assert.True(history.SelectChatSession("agent:main:newer"));
+
+        Assert.True(history.PromoteSession("draft:local", "agent:main:created"));
+
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home, "agent:main:newer"), history.Current);
+        Assert.True(history.GoBack());
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home, "agent:main:created"), history.Current);
+    }
+
+    [Fact]
+    public void CurrentDraftPromotion_ReplacesAndRendersTheMaterializedDestination()
+    {
+        var workspace = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
+        var promotion = workspace[workspace.IndexOf("private void OnChatSessionPromoted", StringComparison.Ordinal)..
+            workspace.IndexOf("internal void NavigateNativeSetup", StringComparison.Ordinal)];
+        var currentDraft = promotion.IndexOf("if (_navigation.Current.SessionKey == draftKey)", StringComparison.Ordinal);
+        var promote = promotion.IndexOf("_navigation.PromoteSession(draftKey, sessionKey)", StringComparison.Ordinal);
+        var render = promotion.IndexOf("RenderDestination();", StringComparison.Ordinal);
+
+        Assert.True(currentDraft >= 0);
+        Assert.True(promote > currentDraft);
+        Assert.True(render > promote);
+    }
+
+    [Fact]
+    public void BackToApp_ReturnsToTheAppDestinationSettingsWasOpenedFrom()
+    {
+        var history = new WorkspaceNavigationHistory();
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home), history.AppDestination);
+
+        history.Navigate(new(WorkspacePageId.Notifications));
+        history.Navigate(WorkspaceDestination.Settings("settings"));
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Notifications), history.AppDestination);
+
+        // A pinned page beside the sidebar is part of the app; its in-page links open full Settings.
+        var pinned = WorkspaceDestination.Settings("usage", embedded: true);
+        history.Navigate(pinned);
+        history.Navigate(WorkspaceDestination.Settings("config"));
+        Assert.Equal(pinned, history.AppDestination);
+
+        // An unavailable pinned page is never the return target; the retained chat is.
+        history.PruneSettings(tag => tag == "usage", history.Current);
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home), history.AppDestination);
+    }
+
+    [Fact]
+    public void BackToApp_SkipsPinnedGatewayPageAfterDisconnect_WhileCurrentConfigStaysVisible()
+    {
+        // Pinned Usage -> full Config -> disconnect: Config is kept visible, so only history is pruned.
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:a"));
+        history.Navigate(WorkspaceDestination.Settings("usage", embedded: true));
+        history.Navigate(WorkspaceDestination.Settings("config"));
+
+        // The window passes the current page as the fallback, so Config stays and nothing re-renders.
+        history.PruneSettings(HubPageRegistry.IsGatewayPageTag, history.Current);
+
+        Assert.Equal(WorkspaceDestination.Settings("config"), history.Current);
+        Assert.Equal(new WorkspaceDestination(WorkspacePageId.Home, "agent:main:a"), history.AppDestination);
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false, false, true)]
+    [InlineData(true, false, false, false, false, false)]
+    [InlineData(false, true, false, false, false, false)]
+    [InlineData(false, false, true, false, false, false)]
+    [InlineData(false, false, false, true, false, false)]
+    [InlineData(false, false, false, false, true, false)]
+    public void SettingsEscape_LeavesFullSettingsOnlyWhenNothingElseOwnsEscape(
+        bool embedded, bool handled, bool isRepeat, bool overlayOpen, bool focusInEditor, bool exits)
+    {
+        Assert.Equal(exits, SettingsEscapePolicy.ExitsSettings(
+            WorkspaceDestination.Settings("connection", embedded), handled, isRepeat, overlayOpen, focusInEditor));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SettingsEscape_DoesNothingOutsideSettings(bool notifications)
+    {
+        var page = notifications ? WorkspacePageId.Notifications : WorkspacePageId.Home;
+        Assert.False(SettingsEscapePolicy.ExitsSettings(new(page), false, false, false, false));
+    }
+
+    [Fact]
     public void SettingsHistory_BackAndForwardWorkWithoutAnyGatewayState()
     {
         // The unconfigured path uses the same history: Settings opens, Back reaches chat, Forward returns.
@@ -417,8 +558,8 @@ public sealed class WorkspaceNavigationTests
         Assert.DoesNotContain("typeof(ChatPage)", view);
         Assert.DoesNotContain("new ChatPage", view);
         var manager = File.ReadAllText(Source("Services", "WindowManager.cs"));
-        var core = manager[manager.IndexOf("private void ShowHubCore", StringComparison.Ordinal)..];
-        core = core[..core.IndexOf("private void ShowWorkspace", StringComparison.Ordinal)];
+        var core = manager[manager.IndexOf("private Task<bool> ShowHubCoreAsync", StringComparison.Ordinal)..];
+        core = core[..core.IndexOf("private bool ShowWorkspace", StringComparison.Ordinal)];
         var settingsRoute = core[core.IndexOf("}, tag =>", StringComparison.Ordinal)..];
         Assert.DoesNotContain("RequiresSetup", settingsRoute);
         Assert.Contains("settingsTag: tag", settingsRoute);
@@ -598,6 +739,8 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceTranscript(text)", chat);
         Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceAudioLevel(level)", chat);
         Assert.Contains("e.Key == global::Windows.System.VirtualKey.E ||", workspace);
+        // AltGr is Ctrl+Alt; search must not swallow AltGr text input (#2312).
+        Assert.Contains("else if (ctrl && !alt && (e.Key == global::Windows.System.VirtualKey.K ||", workspace);
         Assert.Contains("(IsSettingsVisible && e.Key == global::Windows.System.VirtualKey.F)", workspace);
     }
 
@@ -758,8 +901,11 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("destination = _navigation.ChatDestination;", source);
         Assert.Contains("preserveConversation: false", source);
         var manager = File.ReadAllText(Source("Services", "WindowManager.cs"));
-        Assert.Contains("_workspaceWindow.SelectSession(sessionKey);\n            else\n                _workspaceWindow.Navigate(destination);",
-            manager.Replace("\r\n", "\n"));
+        var navigate = manager[manager.IndexOf("else if (!preserveCurrent)", StringComparison.Ordinal)..
+            manager.IndexOf("if (_workspaceWindow.AppWindow.Presenter", StringComparison.Ordinal)];
+        Assert.Contains("destination = destination with { SessionKey = sessionKey };", navigate);
+        Assert.Contains("admitted = _workspaceWindow.TryNavigate(destination);", navigate);
+        Assert.DoesNotContain("_workspaceWindow.Navigate(", navigate);
     }
 
     [Fact]
@@ -814,7 +960,23 @@ public sealed class WorkspaceNavigationTests
         Assert.Equal("56", (string?)slot.Attribute("Height"));
         var collapse = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "CollapsePaneButton");
         Assert.Same(reopen.Parent, collapse.Parent);
-        Assert.Same(reopen.Parent, navigation.Parent);
+        var chrome = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "PaneToggleChrome");
+        var settings = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "SettingsSection");
+        var history = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "SettingsHistoryBar");
+        Assert.Same(chrome, reopen.Parent);
+        Assert.Same(settings.Parent, chrome.Parent);
+        Assert.Same(navigation.Parent!.Parent, chrome.Parent);
+        var layers = chrome.Parent!.Elements().ToList();
+        Assert.True(layers.IndexOf(settings) < layers.IndexOf(chrome));
+        Assert.True(layers.IndexOf(chrome) < layers.IndexOf(history));
+        Assert.Null(chrome.Attribute("Grid.Row"));
+        Assert.Equal("2", (string?)chrome.Attribute("Grid.ColumnSpan"));
+        Assert.Equal("{Binding Visibility, ElementName=NavigationSection}", (string?)chrome.Attribute("Visibility"));
+        Assert.Equal("48", (string?)chrome.Attribute("Width"));
+        Assert.Equal("56", (string?)chrome.Attribute("Height"));
+        Assert.Null(chrome.Attribute("Background"));
+        Assert.True(settings.ElementsAfterSelf().Contains(chrome),
+            "Pane buttons must stay above full-frame page backdrops.");
         Assert.Equal((string?)collapse.Attribute("Margin"), (string?)reopen.Attribute("Margin"));
         Assert.Equal("2", (string?)content.Attribute("Grid.Row"));
         Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName == "NavigationView.FooterMenuItems");
@@ -828,10 +990,19 @@ public sealed class WorkspaceNavigationTests
         Assert.DoesNotContain("NavigationViewPaneDisplayMode.LeftMinimal", code);
         Assert.DoesNotContain("NavView.CompactPaneLength =", code);
         Assert.Contains("CollapsePaneButton : ReopenPaneButton).Focus(FocusState.Programmatic)", code);
+        var animation = code[code.IndexOf("private bool TryAnimatePane", StringComparison.Ordinal)..
+            code.IndexOf("private void SettlePane", StringComparison.Ordinal)];
+        var settle = code[code.IndexOf("private void SettlePane", StringComparison.Ordinal)..
+            code.IndexOf("private void PinPaneContent", StringComparison.Ordinal)];
         var toggle = code[code.IndexOf("private void OnTogglePane", StringComparison.Ordinal)..
             code.IndexOf("private void UpdatePanePresentation", StringComparison.Ordinal)];
         Assert.DoesNotContain("IsPaneVisible = false", toggle);
         Assert.DoesNotContain("LeftMinimal", toggle);
+        // The animated width honors Windows animation settings, and the reopen row returns to its
+        // XAML height: clearing the local value would leave it at zero and let content overlap.
+        Assert.Contains("ChatMotion.AnimationsEnabled", animation);
+        Assert.Contains("ReopenPaneSlot.Height = ReopenPaneSlotHeight;", settle);
+        Assert.DoesNotContain("ReopenPaneSlot.ClearValue", code);
     }
 
     [Fact]
@@ -861,9 +1032,32 @@ public sealed class WorkspaceNavigationTests
         var document = XDocument.Load(Source("Windows", "WorkspaceWindow.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var title = document.Descendants().Single(element => element.Name.LocalName == "TitleBar");
-        Assert.Equal("OpenClaw", (string?)title.Attribute("Title"));
-        Assert.DoesNotContain(title.Descendants(), element => element.Name.LocalName == "Button");
-        Assert.DoesNotContain(title.Descendants(), element => element.Name.LocalName == "TextBlock");
+        Assert.Null(title.Attribute("Title"));
+        Assert.Null(title.Attribute("IconSource"));
+        Assert.Equal("Top", (string?)title.Attribute("VerticalAlignment"));
+        Assert.DoesNotContain(title.Parent!.Elements(), element => element.Name.LocalName == "Grid.RowDefinitions");
+        foreach (var name in new[] { "NavigationSection", "SettingsSection", "PaneToggleChrome", "SettingsHistoryBar" })
+        {
+            var surface = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == name);
+            Assert.Null(surface.Attribute("Grid.Row"));
+            Assert.Equal("2", (string?)surface.Attribute("Grid.ColumnSpan"));
+        }
+        var titleColumn = title.Parent.Elements().Single(element => element.Name.LocalName == "Grid.ColumnDefinitions");
+        var navigation = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "NavView");
+        Assert.Equal("256", (string?)titleColumn.Elements().First().Attribute("Width"));
+        Assert.Equal("256", (string?)navigation.Attribute("OpenPaneLength"));
+        Assert.Equal("1", (string?)title.Attribute("Grid.Column"));
+        var homeIcon = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "HomeIcon");
+        Assert.Null(homeIcon.Parent!.Attribute("Margin"));
+        // Navigation stays in the pane toolbar; the title bar shows session identity, not app branding.
+        Assert.Equal(["ExpandSidePanelButton", "ToggleSidePanelButton"], title.Descendants()
+            .Where(element => element.Name.LocalName == "Button")
+            .Select(element => (string?)element.Attribute(x + "Name")));
+        var sessionTitle = Assert.Single(title.Descendants(), element => element.Name.LocalName == "TextBlock");
+        Assert.Equal("WorkspaceSessionTitle", (string?)sessionTitle.Attribute("AutomationProperties.AutomationId"));
+        Assert.Equal("False", (string?)sessionTitle.Parent!.Attribute("TitleBar.IsDragRegion"));
+        Assert.Null(sessionTitle.Attribute("Text"));
+        Assert.Null(sessionTitle.Attribute(x + "Uid"));
         foreach (var name in new[] { "BackButton", "ForwardButton" })
         {
             var button = document.Descendants().Single(element => (string?)element.Attribute(x + "Name") == name);
@@ -902,6 +1096,10 @@ public sealed class WorkspaceNavigationTests
         Assert.Equal("ComboBoxItem", newAgent.Name.LocalName);
         Assert.DoesNotContain(document.Descendants(), element => (string?)element.Attribute(x + "Name") == "NewConversationButton");
         var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
+        Assert.Contains("ExtendsContentIntoTitleBar = true;", code);
+        Assert.Contains("SetTitleBar(WorkspaceTitleBar);", code);
+        Assert.DoesNotContain("WorkspaceTitleBar.IconSource", code);
+        Assert.DoesNotContain("SetDragRectangles", code);
         Assert.Contains("desiredItems.Add(NewAgentOption)", code);
         Assert.DoesNotContain("AssistantSelector.Items.Clear()", code);
         Assert.Contains("RestoreAssistantSelection();", code);
@@ -958,7 +1156,7 @@ public sealed class WorkspaceNavigationTests
         foreach (var element in host.AncestorsAndSelf())
             Assert.Null(element.Attribute("Background"));
         Assert.Null(layout.Attribute("CornerRadius"));
-        Assert.Null(layout.Attribute("Margin"));
+        Assert.Equal("0,32,0,0", (string?)layout.Attribute("Margin"));
         var titleBar = doc.Descendants().Single(element => element.Name.LocalName == "TitleBar");
         Assert.Null(titleBar.Attribute("Background"));
         Assert.DoesNotContain(doc.Descendants(), element =>
@@ -983,7 +1181,11 @@ public sealed class WorkspaceNavigationTests
         Assert.Equal("2", (string?)bell.Attribute("Grid.Column"));
         Assert.Equal("OnDashboardClick", (string?)dashboard.Attribute("Click"));
         Assert.Equal("WorkspaceShell_DashboardButton", (string?)dashboard.Attribute(x + "Uid"));
-        Assert.Null(bell.Attribute("Click"));
+        Assert.Equal("OnNotificationsClick", (string?)bell.Attribute("Click"));
+        var footerCode = File.ReadAllText(Source("Controls", "WorkspacePaneFooter.xaml.cs"));
+        Assert.Contains("new FlyoutShowRequest(NotificationsFlyout, ReopenNotifications)", footerCode);
+        Assert.Contains("_notificationsShow.DeferUntilClosed();", footerCode);
+        Assert.Contains("_notificationsShow.Cancel();", footerCode);
         var flyout = Assert.Single(bell.Descendants(), element => element.Name.LocalName == "Flyout");
         Assert.Equal("OnNotificationsOpening", (string?)flyout.Attribute("Opening"));
         Assert.Equal("OnNotificationsClosed", (string?)flyout.Attribute("Closed"));
@@ -999,9 +1201,14 @@ public sealed class WorkspaceNavigationTests
         var bellGlyph = Assert.Single(bell.Descendants(), element => element.Name.LocalName == "FontIcon");
         Assert.Equal("\uEA8F", (string?)bellGlyph.Attribute("Glyph"));
         Assert.Null(bellGlyph.Attribute("Foreground"));
-        Assert.Single(bell.Descendants(), element => element.Name.LocalName == "InfoBadge");
+        // The Inbox badge keeps both tones as ThemeResource-bound borders: accent, and caution while an approval waits.
+        var badges = bell.Descendants().Where(element => element.Name.LocalName == "Border").ToList();
+        Assert.Equal(["NotificationsBadge", "NotificationsAttentionBadge"], badges.Select(element => (string?)element.Attribute(x + "Name")));
+        Assert.Equal("{ThemeResource AccentFillColorDefaultBrush}", (string?)badges[0].Attribute("Background"));
+        Assert.Equal("{ThemeResource SystemFillColorCautionBrush}", (string?)badges[1].Attribute("Background"));
+        Assert.DoesNotContain(bell.Descendants(), element => element.Name.LocalName == "InfoBadge");
         Assert.DoesNotContain(doc.Descendants(), element => element.Name.LocalName is "ImageIcon" or "SvgImageSource");
-        Assert.Equal(new[] { "OwnerAvatarStatusDot", "OwnerStatusDot" },
+        Assert.Equal(new[] { "OwnerAvatarStatusDot" },
             owner.Descendants().Where(element => element.Name.LocalName == "FontIcon")
                 .Select(element => (string?)element.Attribute(x + "Name")));
         var window = XDocument.Load(Source("Windows", "WorkspaceWindow.xaml"));
@@ -1009,13 +1216,19 @@ public sealed class WorkspaceNavigationTests
         var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
         Assert.Contains("footer.SetOwnerMenu(BuildOwnerMenu(footer))", code);
         Assert.Contains("footer.DashboardRequested += (_, _) => OpenDashboard();", code);
-        Assert.Contains("private static void OpenDashboard(string? path = null) => ((IAppCommands)CurrentApp).OpenDashboard(path);", code);
-        Assert.Contains("OpenCompanion(CompanionPageId.Usage)", code);
-        Assert.Contains("OpenDashboard(\"channels\")", code);
+        Assert.Contains("((IAppCommands)CurrentApp).OpenDashboard(path ?? ResolveDashboardPath())", code);
+        Assert.Contains("destination.SessionKey ?? _chat.CurrentSessionKey", code);
+        Assert.Contains("OpenCompanion(model.SettingsTarget)", code);
+        Assert.Contains("OpenDashboard(WorkspaceAccountMenu.PairDeviceDashboardPath)", code);
         Assert.Contains("OpenCompanion(CompanionPageId.About)", code);
-        Assert.Contains("Add(\"GetApps\", () => _ = OpenLinkAsync(\"https://docs.openclaw.ai/platforms\")", code);
+        Assert.Contains("MenuItem(\"GetApps\", null, null, () => _ = OpenLinkAsync(\"https://docs.openclaw.ai/platforms\"))", code);
         Assert.Contains("OpenLinkAsync(\"https://github.com/openclaw/openclaw-windows-node\")", code);
         Assert.Contains("help.Items.Add(github)", code);
+        // Usage left the account menu; it stays in Settings navigation and search.
+        Assert.DoesNotContain("OpenCompanion(CompanionPageId.Usage)", code);
+        Assert.Equal(new[] { "OwnerUpdateDot" },
+            owner.Descendants().Where(element => element.Name.LocalName == "Ellipse")
+                .Select(element => (string?)element.Attribute(x + "Name")));
         Assert.DoesNotContain("WebView", File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml")));
     }
 
@@ -1033,6 +1246,68 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains(root.Descendants(), element =>
             (string?)element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "Root" &&
             (string?)element.Attribute("PreviewKeyDown") == "OnKeyDown");
+    }
+
+    [Fact]
+    public void AccountMenuGatewayList_UsesOneIconColumn_WithoutRadioCheckColumn()
+    {
+        var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
+        var gateways = code[code.IndexOf("private void PopulateGatewayMenu(", StringComparison.Ordinal)..];
+        gateways = gateways[..gateways.IndexOf("private static MenuFlyoutItem MenuItem(", StringComparison.Ordinal)];
+        Assert.DoesNotContain("RadioMenuFlyoutItem", gateways);
+        Assert.DoesNotContain("ToggleMenuFlyoutItem", gateways);
+        Assert.Contains("item.Icon = new FontIcon { Style = ChatFooter.BadgeStyle(model.StatusAccent) };", gateways);
+    }
+
+    [Fact]
+    public void AccountMenuMetadata_IsNotExposedAsKeyboardShortcuts()
+    {
+        var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
+        var menu = code[code.IndexOf("private void PopulateOwnerMenu(", StringComparison.Ordinal)..];
+        menu = menu[..menu.IndexOf("private void OpenAddGateway()", StringComparison.Ordinal)];
+        Assert.DoesNotMatch(@"KeyboardAcceleratorTextOverride\s*=\s*(saved\.|statusLabel|AppVersionInfo\.)", menu);
+    }
+
+    [Fact]
+    public void AccountMenuCurrentGateway_HasExplicitAccessibleStateAndDescription()
+    {
+        var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
+        var gateways = code[code.IndexOf("private void PopulateGatewayMenu(", StringComparison.Ordinal)..];
+        gateways = gateways[..gateways.IndexOf("private static MenuFlyoutItem MenuItem(", StringComparison.Ordinal)];
+        Assert.Contains("AutomationProperties.SetItemStatus(item, Text(\"AccountCurrentGateway\"));", gateways);
+        Assert.Contains("\"WorkspaceShell_AccountCurrentGatewayStatusFormat\"", gateways);
+    }
+
+    [Fact]
+    public void AccountMenuAddGateway_KeepsAnAddOrEditFormAlreadyInProgress()
+    {
+        var page = File.ReadAllText(Source("Pages", "ConnectionPage.xaml.cs"));
+        var begin = page[page.IndexOf("internal void BeginAddGateway()", StringComparison.Ordinal)..];
+        begin = begin[..begin.IndexOf("private void OnEnterAddGateway(", StringComparison.Ordinal)];
+        Assert.Contains("if (_userIntent == UserIntent.AddingGateway) return;", begin);
+        Assert.Contains("OnEnterAddGateway(this, new RoutedEventArgs());", begin);
+        Assert.True(begin.IndexOf("return;", StringComparison.Ordinal) < begin.IndexOf("OnEnterAddGateway(", StringComparison.Ordinal),
+            "An in-progress Add or Edit form must be kept before the reset path runs.");
+        Assert.Contains("page.BeginAddGateway()", File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs")));
+        // Re-navigating to the Connection page rebuilds it, so an open page is reused instead.
+        var window = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
+        var open = window[window.IndexOf("private void OpenAddGateway()", StringComparison.Ordinal)..];
+        Assert.True(open.IndexOf("current.BeginAddGateway();", StringComparison.Ordinal) <
+            open.IndexOf("OpenCompanion(CompanionPageId.Connection);", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SettingsShortcut_IsCtrlComma_AndMatchesTheAccountMenuHint()
+    {
+        var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
+        Assert.Contains("SettingsShortcutKey = (global::Windows.System.VirtualKey)188;", code);
+        Assert.Contains("SettingsShortcutText = \"Ctrl+,\";", code);
+        var handler = code[code.IndexOf("private void OnKeyDown(", StringComparison.Ordinal)..];
+        Assert.Contains("else if (ctrl && !shift && !alt && e.Key == SettingsShortcutKey)", handler);
+        Assert.Contains("if (!e.KeyStatus.WasKeyDown) OpenCompanion(CompanionPageId.Settings);", handler);
+        Assert.Contains("KeyboardAcceleratorTextOverride = model.SettingsTarget == CompanionPageId.Settings ? SettingsShortcutText : \"\"", code);
+        // A stale open menu must not reconnect a connection that already recovered.
+        Assert.Contains("if (WorkspaceAccountMenu.NeedsRetry(CurrentApp.ConnectionManager?.CurrentSnapshot?.OverallState, _state.Status))", code);
     }
 
     [Theory]
@@ -1081,19 +1356,30 @@ public sealed class WorkspaceNavigationTests
     }
 
     [Fact]
-    public void TitleBar_StaysCompactAndRefreshesDragRegionsWhenActionsToggle()
+    public void TitleBar_MatchesPaneToolbarAndRefreshesDragRegionsWhenActionsToggle()
     {
         var doc = XDocument.Load(Source("Windows", "WorkspaceWindow.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var titleBar = doc.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "WorkspaceTitleBar");
         var expanded = titleBar.Descendants().Single(element => (string?)element.Attribute(x + "Key") == "TitleBarExpandedHeight");
-        Assert.Equal("32", expanded.Value);
+        Assert.Equal("56", expanded.Value);
         var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
         var update = code[code.IndexOf("private void UpdateTitleBarActions()", StringComparison.Ordinal)..];
         update = update[..update.IndexOf("\n    }", StringComparison.Ordinal)];
-        Assert.Contains("WorkspaceTitleBar.RecomputeDragRegions();", update);
+        Assert.Contains("QueueTitleRowLayout();", update);
         Assert.Contains("TitleBarFooter.HideFlyouts();", update);
+        // Title-row placement owns the pass-through refresh after every show/hide or panel geometry change,
+        // and withdraws the row while a banner above chat would sit under a joined panel.
+        var layoutPass = code[code.IndexOf("private void UpdateTitleRowLayout()", StringComparison.Ordinal)..];
+        layoutPass = layoutPass[..layoutPass.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("!OperationInfo.IsOpen && !_chat.HasBannerAboveChat", layoutPass);
+        var titleRow = File.ReadAllText(Source("Windows", "WorkspaceTitleRow.cs"));
+        var rowUpdate = titleRow[titleRow.IndexOf("internal void Update(", StringComparison.Ordinal)..];
+        rowUpdate = rowUpdate[..rowUpdate.IndexOf("\n    }", StringComparison.Ordinal)];
+        Assert.Contains("PlaceTabsPassthrough();", rowUpdate);
+        Assert.Contains("_titleBar.RecomputeDragRegions();", rowUpdate);
         var footer = File.ReadAllText(Source("Controls", "WorkspacePaneFooter.xaml.cs"));
+        Assert.Contains("private const double TitleBarButtonHeight = 40;", footer);
         Assert.Contains("DashboardButton.Height = titleBar ? TitleBarButtonHeight : _paneButtonHeight;", footer);
         var footerXaml = XDocument.Load(Source("Controls", "WorkspacePaneFooter.xaml"));
         var grid = footerXaml.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "FooterGrid");
@@ -1108,7 +1394,7 @@ public sealed class WorkspaceNavigationTests
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var titleBarFooter = doc.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "TitleBarFooter");
         Assert.Equal("WorkspacePaneFooter", titleBarFooter.Name.LocalName);
-        Assert.Equal("TitleBar.RightHeader", titleBarFooter.Parent!.Name.LocalName);
+        Assert.Contains(titleBarFooter.Ancestors(), ancestor => ancestor.Name.LocalName == "TitleBar.RightHeader");
         Assert.Equal("Collapsed", (string?)titleBarFooter.Attribute("Visibility"));
         var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
         Assert.Contains("TitleBarFooter.Layout = WorkspacePaneFooterLayout.TitleBar;", code);
@@ -1129,31 +1415,50 @@ public sealed class WorkspaceNavigationTests
     public void RailOwner_UsesCompactPaddingAndRestoresExpandedPadding()
     {
         var footer = File.ReadAllText(Source("Controls", "WorkspacePaneFooter.xaml.cs"));
-        Assert.Contains("OwnerButton.Padding = rail ? new Thickness(4) : new Thickness(8);", footer);
+        Assert.Contains("OwnerButton.Padding = rail ? new Thickness(4) : new Thickness(8, 4, 8, 4);", footer);
+        // The rail keeps the account at the bottom, below Dashboard and the bell.
+        Assert.Contains("Place(DashboardButton, 0, rail ? 0 : 1);", footer);
+        Assert.Contains("Place(NotificationsButton, rail ? 1 : 0, rail ? 0 : 2);", footer);
+        Assert.Contains("Place(OwnerButton, rail ? 2 : 0, 0);", footer);
+        Assert.Contains("DashboardButton.TabIndex = rail ? 0 : 1;", footer);
+        Assert.Contains("NotificationsButton.TabIndex = rail ? 1 : 2;", footer);
+        Assert.Contains("OwnerButton.TabIndex = rail ? 2 : 0;", footer);
     }
 
     [Fact]
-    public void OwnerFooterStatusDot_PrecedesTextAndSharesLiveThemeResources()
+    public void OwnerFooterStatusDot_OverlaysAvatarAndSharesLiveThemeResources()
     {
         var doc = XDocument.Load(Source("Controls", "WorkspacePaneFooter.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
-        var dot = doc.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "OwnerStatusDot");
-        var detail = doc.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "OwnerDetail");
-        Assert.Same(dot.Parent, detail.Parent);
-        Assert.Equal("4", (string?)dot.Parent!.Attribute("ColumnSpacing"));
-        Assert.Equal("1", (string?)detail.Attribute("Grid.Column"));
+        var dot = doc.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "OwnerAvatarStatusDot");
+        var picture = doc.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "OwnerPicture");
+        var ring = dot.Parent!;
+        Assert.Same(picture.Parent, ring.Parent);
+        Assert.Equal("14", (string?)ring.Attribute("Width"));
+        Assert.Equal("14", (string?)ring.Attribute("Height"));
+        Assert.Equal("2", (string?)ring.Attribute("BorderThickness"));
+        Assert.Equal("{ThemeResource ApplicationPageBackgroundThemeBrush}", (string?)ring.Attribute("BorderBrush"));
+        Assert.Equal("Right", (string?)ring.Attribute("HorizontalAlignment"));
+        Assert.Equal("Bottom", (string?)ring.Attribute("VerticalAlignment"));
+        Assert.Equal("0,0,-3.5,-3.5", (string?)ring.Attribute("Margin"));
+        // A sized or clipped overlay Grid cuts the overhanging dots off at the avatar bounds.
+        foreach (var size in new[] { "Width", "Height", "MinWidth", "MinHeight", "MaxWidth", "MaxHeight", "Clip" })
+            Assert.Null(ring.Parent!.Attribute(size));
+        // The avatar needs slack in the 40 DIP button; ApplyLayout sets the same expanded padding.
+        var ownerButton = doc.Descendants().Single(element => (string?)element.Attribute(x + "Name") == "OwnerButton");
+        Assert.Equal("8,4", (string?)ownerButton.Attribute("Padding"));
+        Assert.DoesNotContain(doc.Descendants(), element => (string?)element.Attribute(x + "Name") == "OwnerDetail");
         Assert.Equal("FontIcon", dot.Name.LocalName);
         Assert.Equal("Raw", (string?)dot.Attribute("AutomationProperties.AccessibilityView"));
         Assert.Equal("False", (string?)dot.Attribute("IsHitTestVisible"));
         Assert.Equal("{StaticResource ConnectionBadgeNeutral}", (string?)dot.Attribute("Style"));
-        Assert.Equal("CharacterEllipsis", (string?)detail.Attribute("TextTrimming"));
         var footer = File.ReadAllText(Source("Controls", "WorkspacePaneFooter.xaml.cs"));
-        Assert.Contains("OwnerStatusDot.Style = style;", footer);
         Assert.Contains("OwnerAvatarStatusDot.Style = style;", footer);
+        Assert.DoesNotContain("OwnerAvatarStatusDot.Visibility =", footer);
+        Assert.Contains("AutomationProperties.SetHelpText(OwnerButton, OwnerStatusText)", footer);
         Assert.Contains("(Style)Resources[$\"ConnectionBadge{accent}\"]", footer);
         var code = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
-        Assert.Contains("var badge = ChatFooter.BadgeStyle(accent);", code);
-        Assert.Contains("icon.Style = badge;", code);
+        Assert.Contains("Icon = new FontIcon { Style = ChatFooter.BadgeStyle(model.StatusAccent) }", code);
         foreach (var accent in new[] { "Neutral", "Success", "Caution", "Critical" })
         {
             var style = doc.Descendants().Single(element => (string?)element.Attribute(x + "Key") == $"ConnectionBadge{accent}");
@@ -1185,7 +1490,7 @@ public sealed class WorkspaceNavigationTests
     public void WindowManager_OwnsOneWorkspaceWindowForChatAndSettings_AndResetsScopeOnClose()
     {
         var code = File.ReadAllText(Source("Services", "WindowManager.cs"));
-        Assert.Contains("WorkspaceNavigation.Dispatch(navigateTo", code);
+        Assert.Contains("WorkspaceNavigation.DispatchAsync(navigateTo", code);
         Assert.Contains("if (_workspaceWindow is null || _workspaceWindow.IsClosed)", code);
         Assert.Contains("_callbacks.ApplyTheme(_workspaceWindow)", code);
         Assert.Contains("TryClose(\"Workspace window\"", code);
@@ -1210,17 +1515,44 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("settings.Dispose();", workspace);
 
         var viewMarkup = File.ReadAllText(Source("Controls", "SettingsShellView.xaml"));
-        var chatLink = XDocument.Parse(viewMarkup).Descendants()
-            .Single(element => (string?)element.Attribute("Tag") == "chat");
-        Assert.Equal("False", (string?)chatLink.Attribute("SelectsOnInvoked"));
-        Assert.Equal("SettingsNavChat", (string?)chatLink.Attribute("AutomationProperties.AutomationId"));
+        System.Xml.Linq.XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var document = XDocument.Parse(viewMarkup);
+        // Back to app replaced the rail's Chat item, matching the macOS Settings sidebar.
+        Assert.DoesNotContain(document.Descendants(), element => (string?)element.Attribute("Tag") == "chat");
+        var header = Assert.Single(document.Descendants(), element => element.Name.LocalName == "NavigationView.PaneCustomContent");
+        var backToApp = Assert.Single(header.Descendants(), element => (string?)element.Attribute(x + "Name") == "BackToAppButton");
+        Assert.Equal("SettingsBackToApp", (string?)backToApp.Attribute("AutomationProperties.AutomationId"));
+        Assert.Equal("OnBackToAppClick", (string?)backToApp.Attribute("Click"));
+        Assert.Equal("{StaticResource SubtleButtonStyle}", (string?)backToApp.Attribute("Style"));
+        var title = Assert.Single(header.Descendants(), element => (string?)element.Attribute(x + "Name") == "SettingsTitle");
+        Assert.Equal("Level1", (string?)title.Attribute("AutomationProperties.HeadingLevel"));
         var view = File.ReadAllText(Source("Controls", "SettingsShellView.xaml.cs"));
-        var invoked = view[view.IndexOf("private void NavView_ItemInvoked", StringComparison.Ordinal)..
+        Assert.DoesNotContain("NavView_ItemInvoked", view + viewMarkup);
+        var click = view[view.IndexOf("private void OnBackToAppClick", StringComparison.Ordinal)..
             view.IndexOf("private void NavView_SelectionChanged", StringComparison.Ordinal)];
-        Assert.Contains("NavigateTo(\"chat\")", invoked);
-        Assert.Contains("DispatcherQueuePriority.Low", invoked);
-        Assert.Contains("_active", invoked);
-        Assert.DoesNotContain("NavigateInternal", invoked);
+        Assert.Contains("_active", click);
+        Assert.Contains("ExitRequested", click);
+        Assert.DoesNotContain("NavigateInternal", click);
+        Assert.Contains("view.ExitRequested = ExitSettings;", workspace);
+        var exit = workspace[workspace.IndexOf("private void ExitSettings", StringComparison.Ordinal)..
+            workspace.IndexOf("private void OnRootKeyDown", StringComparison.Ordinal)];
+        Assert.Contains("var destination = _navigation.AppDestination;", exit);
+        Assert.Contains("Navigate(destination);", exit);
+        // A deferred exit resolves its target after the dialog; unavailable pinned pages are pruned first.
+        AssertInOrder(exit, "if (DeferWhileModalOpen(ExitSettings)) return;",
+            "PruneUnavailableGatewayHistory();", "var destination = _navigation.AppDestination;");
+
+        static void AssertInOrder(string source, params string[] fragments)
+        {
+            var cursor = 0;
+            foreach (var fragment in fragments)
+            {
+                var index = source.IndexOf(fragment, cursor, StringComparison.Ordinal);
+                Assert.True(index >= 0, $"Expected '{fragment}' after position {cursor}.");
+                cursor = index + fragment.Length;
+            }
+        }
+        Assert.Contains("KeyDown=\"OnRootKeyDown\"", File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml")));
         Assert.DoesNotMatch(@"new\s+ChatPage\b|typeof\(ChatPage\)|\bMountReactorChat\b", view);
         var chat = File.ReadAllText(Source("Pages", "ChatPage.xaml.cs"));
         Assert.Contains("Initialize(Window ownerWindow)", chat);
@@ -1236,13 +1568,16 @@ public sealed class WorkspaceNavigationTests
         var manager = File.ReadAllText(Source("Services", "WindowManager.cs"));
         Assert.Contains("preserveCurrent: navigateTo is null or \"hub\"", manager);
         Assert.Contains("if (!preserveCurrent)", manager);
-        Assert.Contains("_workspaceWindow.Navigate(destination)", manager);
-        Assert.Contains("_workspaceWindow.SelectSession(sessionKey)", manager);
+        Assert.Contains("_workspaceWindow.TryNavigate(destination)", manager);
+        Assert.Contains("destination = destination with { SessionKey = sessionKey };", manager);
+        Assert.Contains("usePendingChatSession ? _callbacks.GetPendingChatSessionKey() : null", manager);
         var workspace = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
         Assert.Contains("if (!_navigation.Navigate(destination)", workspace);
         var chat = File.ReadAllText(Source("Pages", "ChatPage.xaml.cs"));
         var legacy = chat[chat.IndexOf("private void ShowWebViewSurface", StringComparison.Ordinal)..];
-        Assert.Contains("var pendingSessionKey = _pendingSessionKey ?? (App.Current as App)?.PendingChatSessionKey", legacy);
+        Assert.Contains("var pendingSessionKey = _pendingSessionKey", legacy);
+        Assert.Contains("_deferredWebViewSessionKey", legacy);
+        Assert.Contains("(App.Current as App)?.PendingChatSessionKey", legacy);
         Assert.DoesNotContain("_hub", chat);
         Assert.Contains("_pendingSessionKey = threadIdToMount", chat);
         Assert.Contains("_pendingVoice.Request(nativeSurface: !_webViewMode)", chat);
@@ -1306,7 +1641,7 @@ public sealed class WorkspaceNavigationTests
             """);
         var agents = WorkspaceProjection.Agents(json.RootElement, []);
         Assert.Equal(3, agents.Count);
-        Assert.Equal("Configured assistant", agents[0].Name);
+        Assert.Equal("Roster alias", agents[0].Name);
         Assert.Equal("C", agents[0].Emoji);
         Assert.Equal("data:image/png;base64,AQID", agents[0].AvatarUrl);
         Assert.Equal("Other assistant", agents[1].Name);
@@ -1316,6 +1651,34 @@ public sealed class WorkspaceNavigationTests
         Assert.Equal("main", WorkspaceProjection.SelectedAgentId(json.RootElement, agents, null));
         Assert.Equal("other", WorkspaceProjection.SelectedAgentId(json.RootElement, agents, "other"));
         Assert.Equal("main", WorkspaceProjection.SelectedAgentId(json.RootElement, agents, "removed"));
+    }
+
+    [Fact]
+    public void Projection_FillsUnconfiguredDefaultAgentFromGatewayIdentity()
+    {
+        // agents.list omits the built-in default identity; agent.identity.get supplies "Assistant".
+        using var json = JsonDocument.Parse("""
+            {"defaultId":"main","agents":[
+              {"id":"main"},
+              {"id":"named","name":"Roster name","identity":{"avatarUrl":"https://images.example/stale.png"}},
+              {"id":"plain"}
+            ]}
+            """);
+        var identities = new Dictionary<string, ChatAgentIdentity>(StringComparer.Ordinal)
+        {
+            ["main"] = new("main", "Assistant", null, null),
+            ["named"] = new("named", "Gateway name", null, "\U0001F916"),
+            ["plain"] = new("other", "Wrong agent", "https://images.example/wrong.png", "W")
+        };
+
+        var agents = WorkspaceProjection.Agents(json.RootElement, [], identities);
+
+        Assert.Equal(("Assistant", (string?)null, (string?)null), (agents[0].Name, agents[0].Emoji, agents[0].AvatarUrl));
+        Assert.Equal("Roster name", agents[1].Name);
+        Assert.Equal("\U0001F916", agents[1].Emoji);
+        Assert.Null(agents[1].AvatarUrl);
+        Assert.Equal(("plain", (string?)null, (string?)null), (agents[2].Name, agents[2].Emoji, agents[2].AvatarUrl));
+        Assert.Equal("main", WorkspaceProjection.Agents(json.RootElement, [])[0].Name);
     }
 
     [Fact]
@@ -1392,7 +1755,6 @@ public sealed class WorkspaceNavigationTests
             File.ReadAllText(Source("Services", "WindowManager.cs")));
         var avatar = File.ReadAllText(Source("Controls", "AgentIdentityBadge.xaml.cs"));
         Assert.Contains("new MediaResolver(", avatar);
-        Assert.Contains("Picture.Initials = agent.Emoji", avatar);
         Assert.Contains("cancellation.IsCancellationRequested", avatar);
         Assert.DoesNotContain("File.Read", avatar);
     }
