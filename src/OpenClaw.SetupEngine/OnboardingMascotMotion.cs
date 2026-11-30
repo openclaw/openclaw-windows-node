@@ -9,6 +9,9 @@ internal enum OnboardingMascotEffect { None, Sparkles, Hearts, Zzz, Sparks, Swea
 /// <summary>Declarative motion, evaluated by Windows Composition, not a managed frame loop.</summary>
 internal sealed class OnboardingMascotMotion
 {
+    private readonly double _phase;
+    private OnboardingMascotMotion(double phase) => _phase = phase;
+
     // One fixed player timeline lets clips change without rebuilding the visual tree.
     internal const double TimelineSeconds = 10;
     internal Dictionary<string, string> Channels { get; } = new()
@@ -60,11 +63,12 @@ internal sealed class OnboardingMascotMotion
         _ => throw new ArgumentOutOfRangeException(nameof(clip)),
     };
 
-    internal static OnboardingMascotMotion Create(OnboardingMascotMood mood, OnboardingMascotClip clip, bool still)
+    internal static OnboardingMascotMotion Create(OnboardingMascotMood mood, OnboardingMascotClip clip, bool still, double phase = 0)
     {
         if (!Enum.IsDefined(mood)) throw new ArgumentOutOfRangeException(nameof(mood));
+        if (!double.IsFinite(phase) || phase < 0) throw new ArgumentOutOfRangeException(nameof(phase));
         _ = Duration(clip);
-        var motion = new OnboardingMascotMotion();
+        var motion = new OnboardingMascotMotion(still ? 0 : phase);
         motion.SetMood(mood, still);
         if (!still) motion.SetGesture(clip);
         return motion;
@@ -87,12 +91,12 @@ internal sealed class OnboardingMascotMotion
                 c["LeftClaw"] = still ? "0" : "4 + 2 * Sin(2 * Pi * m.Work)";
                 c["Stretch"] = still ? "1" : $"1 - 0.03 * {Bell("(m.Work-0.72)/0.14")}";
                 c["Tilt"] = still ? "2" : $"2.2 + 0.6 * {Wave(5)}";
-                c["Float"] = $"-2 * (1-Cos(2*Pi*m.T/3.8)) + 0.8 * {Bell("(m.Work-0.72)/0.14")}";
+                c["Float"] = $"-2 * (1-{Cosine(3.8)}) + 0.8 * {Bell("(m.Work-0.72)/0.14")}";
                 c["Antenna"] = "6 * (1-Clamp((m.Work-0.72)/0.28,0,1)) * Sin(Clamp((m.Work-0.72)/0.28,0,1)*3*Pi)";
                 c["LeftEye"] = c["RightEye"] = still ? "1" : "0.85";
                 c["Smile"] = still ? "0.15" : "0.18";
                 c["GazeX"] = still ? "0.4" : $"0.55+0.04*{Wave(4.6)}";
-                c["GazeY"] = still ? "0.35" : "0.45+0.02*Cos(2*Pi*m.T/3.9)";
+                c["GazeY"] = still ? "0.35" : $"0.45+0.02*{Cosine(3.9)}";
                 Effect = OnboardingMascotEffect.Sparks; c["EffectPhase"] = "Mod(m.Work+0.28,1)"; break;
             case OnboardingMascotMood.Happy:
                 Float(3, 6, 4.5, 1.6); c["Smile"] = still ? "0.6" : $"0.55 + 0.1 * {Wave(3)}"; c["HappyEyes"] = still ? "0.4" : "0.35"; break;
@@ -106,12 +110,12 @@ internal sealed class OnboardingMascotMotion
                 c["RightClaw"] = still ? "-30" : $"-20 + 8 * {Wave(.9)}";
                 c["Smile"] = "0.9"; c["Open"] = still ? "0.4" : "0.35"; c["HappyEyes"] = still ? "0.8" : "0.7";
                 c["GlowScale"] = still ? "1" : "1.1";
-                Effect = OnboardingMascotEffect.Sparkles; c["EffectPhase"] = "Mod(m.T/2.2,1)"; break;
+                Effect = OnboardingMascotEffect.Sparkles; c["EffectPhase"] = Cycle(2.2); break;
             case OnboardingMascotMood.Sleepy:
                 Float(6, 2, 0, 1); c["Droop"] = "0.35"; c["Tilt"] = $"2.5 * {Wave(6)}";
                 c["LeftEye"] = c["RightEye"] = still ? "0.25" : $"0.22 + 0.08 * {Wave(3)}";
                 c["EyeGlow"] = "0.5"; c["Round"] = still ? "0" : "0.15"; c["GazeY"] = still ? "0" : "0.4";
-                Effect = OnboardingMascotEffect.Zzz; c["EffectPhase"] = "Mod(m.T/3,1)"; break;
+                Effect = OnboardingMascotEffect.Zzz; c["EffectPhase"] = Cycle(3); break;
             case OnboardingMascotMood.Attentive:
                 Float(4, 3, 2.5, 2); c["Smile"] = still ? "0" : "0.25"; c["GazeY"] = still ? "0" : "0.35"; break;
         }
@@ -217,14 +221,19 @@ internal sealed class OnboardingMascotMotion
     };
     private void Float(double period, double depth, double antenna, double antennaPeriod)
     {
-        Channels["Float"] = $"-{Number(depth)}*(1-Cos(2*Pi*m.T/{Number(period)}))";
+        Channels["Float"] = $"-{Number(depth)}*(1-{Cosine(period)})";
         Channels["Antenna"] = $"-{Number(antenna)}*{Wave(antennaPeriod)}";
     }
     private void Add(string channel, string value) => Channels[channel] = $"({Channels[channel]})+({value})";
     private void Max(string channel, string value) => Channels[channel] = $"Max(({Channels[channel]}),({value}))";
     // Composition parses an exponent's E as a parameter name, not a numeric literal.
     internal static string Number(double value) => value.ToString("0.################", CultureInfo.InvariantCulture);
-    internal static string Wave(double period) => $"Sin(2*Pi*m.T/{Number(period)})";
+    // Reduce each period in double precision before Composition converts it to a scalar.
+    // T is clip-local time; wrapping a shared elapsed clock would jump unrelated periods.
+    private string PeriodicTime(double period) => $"(m.T+{Number(_phase % period)})/{Number(period)}";
+    internal string Cycle(double period) => $"Mod({PeriodicTime(period)},1)";
+    private string Wave(double period) => $"Sin(2*Pi*{PeriodicTime(period)})";
+    private string Cosine(double period) => $"Cos(2*Pi*{PeriodicTime(period)})";
     internal static string Ease(string value) => $"(Pow(Clamp(({value}),0,1),2)*(3-2*Clamp(({value}),0,1)))";
     internal static string Bell(string value) => Ease($"1-Abs(2*Clamp(({value}),0,1)-1)");
     internal static string Plateau(string value, double attack, double release) =>

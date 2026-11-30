@@ -209,6 +209,55 @@ public sealed class OnboardingMascotPlaybackTests
     }
 
     [Fact]
+    public void LongUptimeKeepsIdleExpressionsEquivalentToTheSameShortPhase()
+    {
+        var shortPhase = OnboardingMascotMotion.Create(OnboardingMascotMood.Idle, OnboardingMascotClip.Idle, false, .25);
+        var longPhase = OnboardingMascotMotion.Create(OnboardingMascotMood.Idle, OnboardingMascotClip.Idle, false, 8388608.25);
+        Assert.Equal(shortPhase.Channels, longPhase.Channels);
+    }
+
+    [Theory]
+    [InlineData(524288.0)]
+    [InlineData(8388608.0)]
+    [InlineData(3599.99)]
+    public void PerPeriodRebasingPreservesFrameResolutionAndClipBoundaryContinuity(double elapsed)
+    {
+        // Independent decimal phase arithmetic, including periods that do not divide an hour.
+        foreach (var period in new[] { .45m, .55m, .85m, .95m, 2.2m, 3.8m, 3.9m, 4.6m, 5.2m })
+        {
+            var motion = OnboardingMascotMotion.Create(OnboardingMascotMood.Idle, OnboardingMascotClip.Idle, false, elapsed);
+            var expression = motion.Cycle((double)period);
+            var atStart = EvaluateCycle(expression, 0);
+            var atNextFrame = EvaluateCycle(expression, 1f / 60);
+            Assert.True(Math.Abs(atNextFrame - atStart) > .001, $"Clock froze at {elapsed}s for period {period}.");
+            foreach (var localTime in new[] { 0m, 1m / 60, .95m, 4m, 6m })
+            {
+                var expected = (double)((((decimal)elapsed + localTime) % period) / period);
+                var actual = EvaluateCycle(expression, (float)localTime);
+                var next = OnboardingMascotMotion.Create(OnboardingMascotMood.Idle, OnboardingMascotClip.Idle, false, elapsed + (double)localTime);
+                var boundary = EvaluateCycle(next.Cycle((double)period), 0);
+                // Compare circular phase, so the equivalent 0 and 1 endpoints do not look like a jump.
+                Assert.InRange(Math.Abs(Math.Sin(2 * Math.PI * actual) - Math.Sin(2 * Math.PI * expected)), 0, .00005);
+                Assert.InRange(Math.Abs(Math.Cos(2 * Math.PI * actual) - Math.Cos(2 * Math.PI * expected)), 0, .00005);
+                Assert.InRange(Math.Abs(Math.Sin(2 * Math.PI * actual) - Math.Sin(2 * Math.PI * boundary)), 0, .00005);
+                Assert.InRange(Math.Abs(Math.Cos(2 * Math.PI * actual) - Math.Cos(2 * Math.PI * boundary)), 0, .00005);
+            }
+        }
+    }
+
+    private static float EvaluateCycle(string expression, float localTime)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(expression,
+            @"^Mod\(\(m\.T\+([0-9.]+)\)/([0-9.]+),1\)$");
+        Assert.True(match.Success, $"Unexpected native cycle expression: {expression}");
+        var offset = float.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        var period = float.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(offset, 0, period);
+        // Execute the emitted arithmetic at Composition's scalar precision, not the reference precision.
+        return ((localTime + offset) / period) % 1;
+    }
+
+    [Fact]
     public void InvalidStateInputsFailExplicitly()
     {
         var playback = New(new Clock());

@@ -95,7 +95,7 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
             _inputs.InsertScalar("HardHat", 0);
             _inputs.InsertScalar("Accessory", 0);
             _inputs.InsertScalar("AccessoryEntrance", 1);
-            foreach (var name in new[] { "T", "P", "Work", "Blink", "Envelope", "PeekLeft", "PeekRight", "Effect" })
+            foreach (var name in new[] { "T", "P", "Work", "Blink", "DizzyPhase", "Envelope", "PeekLeft", "PeekRight", "Effect" })
                 _motion.InsertScalar(name, 0);
             foreach (var (name, expression) in Create(OnboardingMascotMood.Idle, OnboardingMascotClip.Idle, true).Channels)
                 _motion.InsertScalar(name, float.Parse(expression, System.Globalization.CultureInfo.InvariantCulture));
@@ -156,11 +156,12 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
         public void Configure(OnboardingMascotMood mood, OnboardingMascotClip clip, bool still, double phase)
         {
             if (_disposed) return;
-            var definition = Create(mood, clip, still);
-            Bind(_motion, "T", still ? "0" : $"clock.Progress*{TimelineSeconds}+{Number(phase)}");
+            var definition = Create(mood, clip, still, phase);
+            Bind(_motion, "T", still ? "0" : $"clock.Progress*{TimelineSeconds}");
             Bind(_motion, "P", still ? "0" : $"Clamp(clock.Progress*{TimelineSeconds}/{Number(OnboardingMascotMotion.Duration(clip))},0,1)");
-            Bind(_motion, "Work", "Mod(m.T/0.95,1)");
-            Bind(_motion, "Blink", still ? "0" : Bell("(Mod(m.T,3.8)-2.5)/0.16"));
+            Bind(_motion, "Work", definition.Cycle(.95));
+            Bind(_motion, "Blink", still ? "0" : Bell($"({definition.Cycle(3.8)}*3.8-2.5)/0.16"));
+            Bind(_motion, "DizzyPhase", definition.Cycle(.55));
             var (attack, release) = Envelope(clip);
             Bind(_motion, "Envelope", Plateau("m.P", attack, release));
             Bind(_motion, "PeekLeft", Plateau("m.P/0.5", .3, .7));
@@ -238,11 +239,12 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
                 Bind(happy, "Opacity", "Clamp(m.HappyEyes,0,1)");
                 var pupil = Ellipse(gaze, new(x + 1, 34), new(2), Brush("Glow"));
                 pupil.CenterPoint = new(x + 1, 34, 0);
+                Bind(pupil, "Offset", "Vector3((input.Pointer>0 ? input.Gaze.X : m.GazeX)*1.2,(input.Pointer>0 ? input.Gaze.Y : m.GazeY)*0.9,0)");
                 Bind(pupil, "Opacity", $"Clamp(m.EyeGlow,0,1)*Clamp(m.{side},0,1)*(1-Clamp(m.HappyEyes,0,1))*(1-Clamp(m.Dizzy,0,1))");
                 Bind(pupil, "Scale", "Vector3(m.GlowScale,m.GlowScale,1)");
                 var dizzy = Ellipse(gaze, new(x, 35), new(1.8f), Brush("Glow"));
                 Bind(dizzy, "Opacity", "Clamp(m.Dizzy,0,1)");
-                Bind(dizzy, "Offset", $"Vector3(3.4*Cos(m.T/0.55*2*Pi+{(x == 75 ? "Pi" : "0")}),2.6*Sin(m.T/0.55*2*Pi+{(x == 75 ? "Pi" : "0")}),0)");
+                Bind(dizzy, "Offset", $"Vector3(3.4*Cos(m.DizzyPhase*2*Pi+{(x == 75 ? "Pi" : "0")}),2.6*Sin(m.DizzyPhase*2*Pi+{(x == 75 ? "Pi" : "0")}),0)");
             }
         }
 

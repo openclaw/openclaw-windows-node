@@ -1398,6 +1398,12 @@ owns the compact mood/gesture formulas and static expressions.
 [`OnboardingMascotVisual`](../src/OpenClaw.SetupEngine.UI/Controls/OnboardingMascotVisual.cs)
 owns the canonical vector geometry, brushes, particle shapes and bindings.
 Body, eyes, mouth and headwear share the native player's progress clock.
+The compositor receives only clip-local time. At each clip change, elapsed
+active time is reduced separately for each motion period in double precision
+before constructing scalar expressions. This preserves each cycle's phase
+without losing frame resolution during long uptime or introducing a shared
+clock-reset jump. Eye glints retain their additional gaze-relative movement
+inside the moving eye group.
 Clip changes rebind motion on the retained tree; theme changes update its
 gradient stops and brushes in place. Pointer gaze and headwear entrances use
 event-driven native animations, not another frame loop.

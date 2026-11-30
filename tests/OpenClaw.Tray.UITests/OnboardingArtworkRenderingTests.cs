@@ -204,8 +204,9 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             }
             gallery.Children.Add(rows);
             ui.Container.Children.Add(gallery);
-            ui.Container.UpdateLayout();
-            await ui.YieldToRenderAsync();
+            await TestSupport.WaitForRenderedConditionAsync(
+                () => mascots.All(m => m.IsLoaded && Player(m).IsAnimatedVisualLoaded),
+                "all static mascot native visuals");
 
             foreach (var mascot in mascots)
             {
@@ -217,13 +218,18 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             }
             // RenderTargetBitmap excludes Composition child visuals. Native captures below own pixel proof.
             ui.Container.Children.Clear();
+            await TestSupport.WaitForRenderedConditionAsync(
+                () => mascots.All(m => !m.IsLoaded && Player(m).Source is null),
+                "static mascot sources detached");
         });
     }
 
     [Theory]
-    [InlineData(ElementTheme.Light)]
-    [InlineData(ElementTheme.Dark)]
-    public async Task MountedMascot_AllNativeClipsCanSeekAndAccessoriesRemainIndependent(ElementTheme theme)
+    [InlineData(ElementTheme.Light, 0)]
+    [InlineData(ElementTheme.Dark, 0)]
+    [InlineData(ElementTheme.Light, 8388608.25)]
+    [InlineData(ElementTheme.Dark, 8388608.25)]
+    public async Task MountedMascot_AllNativeClipsCanSeekAndAccessoriesRemainIndependent(ElementTheme theme, double elapsed)
     {
         await ui.ResetContainerAsync();
         await ui.RunOnUIAsync(async () =>
@@ -241,7 +247,7 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             foreach (var mood in Enum.GetValues<OnboardingMascotMood>())
             foreach (var clip in Enum.GetValues<OnboardingMascotClip>())
             {
-                source.Configure(mood, clip, still: false, phase: 0);
+                source.Configure(mood, clip, still: false, phase: elapsed);
                 player.SetProgress(OnboardingMascotMotion.Duration(clip) / OnboardingMascotMotion.TimelineSeconds / 2);
                 await Assert.IsAssignableFrom<IAnimatedVisual>(Field(source, "_visual")).RootVisual.Compositor.RequestCommitAsync();
                 await ui.YieldToRenderAsync();
@@ -258,6 +264,8 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             mascot.Accessory = OnboardingMascotAccessory.None;
             Assert.Equal(1, Input(source, "Accessory"));
             ui.Container.Children.Clear();
+            await TestSupport.WaitForRenderedConditionAsync(
+                () => !mascot.IsLoaded && player.Source is null, "seeded mascot source detached");
         });
     }
 
@@ -366,9 +374,11 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             try
             {
                 ui.Container.Children.Add(gallery);
-                ui.Container.UpdateLayout();
-                await ui.YieldToRenderAsync();
                 var players = mascots.Select(Player).ToArray();
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => mascots.All(m => m.IsLoaded) &&
+                        players.All(p => p.Source is OnboardingMascotVisual && p.IsAnimatedVisualLoaded),
+                    "independent mascot native visuals");
                 var visuals = players.Select(player => Field(player.Source, "_visual")).ToArray();
                 Assert.NotSame(visuals[0], visuals[1]);
                 for (var pass = 0; pass < 2; pass++)
@@ -386,7 +396,9 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
                             Assert.Same(visuals[index], Field(players[index].Source, "_visual"));
                     }
                 gallery.Children.Remove(mascots[0]);
-                await ui.YieldToRenderAsync();
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => !mascots[0].IsLoaded && players[0].Source is null,
+                    "removed mascot source detached");
                 Assert.Null(players[0].Source);
                 Assert.True(players[1].IsAnimatedVisualLoaded);
                 gallery.Children.Add(mascots[0]);
@@ -396,7 +408,13 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
                 Assert.True(players[0].IsAnimatedVisualLoaded);
                 Assert.NotSame(visuals[0], Field(players[0].Source, "_visual"));
             }
-            finally { ui.Container.Children.Clear(); }
+            finally
+            {
+                ui.Container.Children.Clear();
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => mascots.All(m => !m.IsLoaded && Player(m).Source is null),
+                    "independent mascot sources detached");
+            }
         });
     }
 
