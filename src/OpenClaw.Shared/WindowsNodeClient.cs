@@ -152,8 +152,9 @@ public class WindowsNodeClient : WebSocketClientBase
         return Task.CompletedTask;
     }
     
-    public WindowsNodeClient(string gatewayUrl, string token, string dataPath, IOpenClawLogger? logger = null, string? bootstrapToken = null)
-        : base(gatewayUrl, ResolveRequiredCredential(token, bootstrapToken, dataPath, logger), logger)
+    public WindowsNodeClient(string gatewayUrl, string token, string dataPath, IOpenClawLogger? logger = null,
+        string? bootstrapToken = null, CloudflareAccessSession? cloudflareSession = null)
+        : base(gatewayUrl, ResolveRequiredCredential(token, bootstrapToken, dataPath, logger, cloudflareSession), logger, cloudflareSession)
     {
         _gatewayToken = NormalizeOptionalCredential(token);
         _bootstrapToken = NormalizeOptionalCredential(bootstrapToken);
@@ -180,7 +181,8 @@ public class WindowsNodeClient : WebSocketClientBase
         return string.IsNullOrWhiteSpace(credential) ? string.Empty : credential;
     }
 
-    private static string ResolveRequiredCredential(string? token, string? bootstrapToken, string dataPath, IOpenClawLogger? logger)
+    private static string ResolveRequiredCredential(string? token, string? bootstrapToken, string dataPath, IOpenClawLogger? logger,
+        CloudflareAccessSession? cloudflareSession)
     {
         var storedNodeToken = TryLoadStoredNodeToken(dataPath, logger);
         if (!string.IsNullOrEmpty(storedNodeToken))
@@ -198,6 +200,8 @@ public class WindowsNodeClient : WebSocketClientBase
             return bootstrap;
         }
 
+        if (cloudflareSession is not null)
+            return string.Empty;
         throw new ArgumentException("Token or bootstrap token is required.", nameof(token));
     }
 
@@ -992,7 +996,9 @@ public class WindowsNodeClient : WebSocketClientBase
         if (!string.IsNullOrEmpty(_bootstrapToken))
             return new BootstrapTokenConnectCredential(_bootstrapToken);
 
-        return new TokenConnectCredential(_gatewayToken);
+        return CloudflareSession is not null && string.IsNullOrEmpty(_gatewayToken)
+            ? new TrustedProxyConnectCredential()
+            : new TokenConnectCredential(_gatewayToken);
     }
     
     internal void HandleResponse(JsonElement root) =>

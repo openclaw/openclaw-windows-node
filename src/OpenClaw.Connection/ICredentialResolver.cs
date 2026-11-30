@@ -12,6 +12,7 @@ public sealed record GatewayCredential(string Token, bool IsBootstrapToken, stri
     public bool FallbackUsed { get; init; }
     public string? ResolutionDetail { get; init; }
     public string? InteractiveHttpToken { get; init; }
+    public CloudflareAccessSession? CloudflareSession { get; init; }
 }
 
 /// <summary>

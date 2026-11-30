@@ -10371,4 +10371,12 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Acompanhe o trabalho delegado desta conversa.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets e guias publicados por esta sessão.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Ainda não há painéis disponíveis para esta conversa.</value></data>
+  <data name="ConnectionPage_CloudflareSignIn.Content" xml:space="preserve"><value>Entrar com Cloudflare</value></data>
+  <data name="ConnectionPage_CloudflareCancel.Content" xml:space="preserve"><value>Cancelar entrada</value></data>
+  <data name="ConnectionPage_CloudflareHelp.Text" xml:space="preserve"><value>Para Gateways HTTPS protegidos pelo Cloudflare Access. Requer o cliente cloudflared atualizado.</value></data>
+  <data name="ConnectionPage_CloudflareRequiresHttps" xml:space="preserve"><value>Insira a URL HTTPS de um Gateway remoto sem credenciais incorporadas. A entrada pelo Cloudflare não pode usar um túnel SSH.</value></data>
+  <data name="ConnectionPage_CloudflareWaiting" xml:space="preserve"><value>Conclua a entrada pelo Cloudflare no navegador. A aprovação do dispositivo pelo Gateway ainda pode ser necessária.</value></data>
+  <data name="ConnectionPage_CloudflareHelperMissing" xml:space="preserve"><value>Instale o cliente cloudflared atualizado da Cloudflare e adicione-o ao PATH. Depois, tente entrar novamente.</value></data>
+  <data name="ConnectionPage_CloudflareCancelled" xml:space="preserve"><value>A entrada foi cancelada ou expirou. Seu navegador pode permanecer aberto.</value></data>
+  <data name="ConnectionPage_CloudflareFailed" xml:space="preserve"><value>Não foi possível concluir a entrada. Verifique a política do Cloudflare Access e a versão do cloudflared e tente novamente.</value></data>
 </root>

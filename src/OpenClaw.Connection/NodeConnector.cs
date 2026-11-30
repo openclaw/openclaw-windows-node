@@ -103,7 +103,8 @@ public sealed class NodeConnector : INodeConnector, INodeConnectorTelemetryEvent
             credential.IsBootstrapToken ? "" : credential.Token,
             identityPath,
             nodeLogger,
-            bootstrapToken: credential.IsBootstrapToken ? credential.Token : null);
+            bootstrapToken: credential.IsBootstrapToken ? credential.Token : null,
+            cloudflareSession: credential.CloudflareSession);
         client.HandshakeAuthorizationAsync = HandshakeAuthorizationAsync;
         client.ReconnectAuthorizationAsync = ReconnectAuthorizationAsync;
 

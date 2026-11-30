@@ -75,6 +75,57 @@ On first launch, Molty opens the onboarding wizard when there is no usable saved
 
 After the wizard, the tray icon turns green when connected. You can re-run the wizard or change settings anytime from the tray menu.
 
+## Connect through Cloudflare Access
+
+This workflow connects Companion to an existing remote Gateway protected by
+Cloudflare Access. It does not configure a tunnel, change Gateway policy, or
+replace SSH setup. It requires a Companion build with **Sign in with Cloudflare**
+on the Connection page.
+
+Before starting:
+
+- Install the current [Cloudflare `cloudflared` client](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
+  on Windows and make `cloudflared.exe` available on `PATH`. Companion does not
+  install it automatically.
+- Have the Gateway administrator configure Cloudflare Access and Gateway
+  trusted-proxy authentication for your account. The edge must authenticate the
+  browser session and pass the verified identity to the Gateway. Follow the
+  upstream [Cloudflare Access guide](https://docs.openclaw.ai/gateway/cloudflare-access),
+  including trusted proxy boundaries, user restrictions, and
+  `gateway.auth.trustedProxy.cloudflareAccessJwt` verification.
+- Use a remote HTTPS Gateway address, such as `https://gateway.example.com`.
+  This sign-in option does not accept plain HTTP, loopback addresses, URL
+  credentials, or an SSH tunnel.
+
+1. In **Settings > Connection**, add or edit the existing Gateway using the
+   direct connection form. Enter its HTTPS address.
+2. Select **Sign in with Cloudflare** and finish authentication in your browser.
+   No Gateway token or setup code needs to be copied between devices.
+3. If Companion reports pending approval, approve this PC's device request in
+   the Gateway dashboard or with the Gateway's device-approval command.
+   Browser sign-in does not automatically approve Windows operator or node
+   access. Check both roles when Node Mode is enabled.
+4. Confirm the operator connection is connected and, when enabled, the node is
+   paired. Node capabilities remain subject to normal Gateway and Windows
+   permission policies.
+
+Companion verifies the signed Cloudflare application metadata, the returned
+session token, and the browser identity before saving the session with Windows
+current-user protection. Both native connections and authenticated media use
+that session only for the original HTTPS/WSS authority. Device credentials are
+bound to the Cloudflare account and application; signing in as another account
+requires fresh pairing rather than reusing the previous account's credentials.
+
+The browser session must remain valid even after device pairing. When it
+expires, Companion stops the connection. Edit the saved Gateway and select
+**Sign in with Cloudflare** again. This version does not renew sessions
+automatically or open a browser during reconnect.
+
+If sign-in fails, verify that the helper is installed, that this is a
+Cloudflare Access-protected HTTPS address, and that your account is allowed by
+both Cloudflare and the Gateway. Being able to open the dashboard in a browser
+does not by itself prove the native app has a valid Access session.
+
 ## Tray Icon Status
 
 | Icon colour | Meaning |

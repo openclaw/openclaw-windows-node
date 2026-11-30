@@ -21,6 +21,11 @@ public sealed record GatewayRecord
     /// <summary>One-time bootstrap token for first-time pairing.</summary>
     public string? BootstrapToken { get; init; }
 
+    /// <summary>Current-user DPAPI ciphertext for the outer Cloudflare browser session.</summary>
+    public string? ProtectedCloudflareSession { get; init; }
+    /// <summary>Hash of origin and verified Access principal, used to isolate device credentials.</summary>
+    public string? CloudflarePrincipalBinding { get; init; }
+
     /// <summary>Last successful connection time.</summary>
     public DateTime? LastConnected { get; init; }
 
@@ -87,7 +92,16 @@ public static class GatewayRecordEditing
         if (existing is null)
             return rebuilt;
 
-        var result = rebuilt with { BrowserControlPort = rebuilt.BrowserControlPort ?? existing.BrowserControlPort };
+        var result = rebuilt with
+        {
+            BrowserControlPort = rebuilt.BrowserControlPort ?? existing.BrowserControlPort,
+            ProtectedCloudflareSession = rebuilt.SshTunnel is not null ? null
+                : rebuilt.ProtectedCloudflareSession ??
+                    (AreEquivalentManagedEndpoints(rebuilt.Url, existing.Url) ? existing.ProtectedCloudflareSession : null),
+            CloudflarePrincipalBinding = rebuilt.SshTunnel is not null ? null
+                : rebuilt.ProtectedCloudflareSession is not null ? rebuilt.CloudflarePrincipalBinding
+                : AreEquivalentManagedEndpoints(rebuilt.Url, existing.Url) ? existing.CloudflarePrincipalBinding : null,
+        };
 
         if (existing.NativePackageFamilyName is not null)
         {

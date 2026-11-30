@@ -97,6 +97,27 @@ public sealed class ConnectEnvelopeBuilderTests
     }
 
     [Fact]
+    public void TrustedProxyEnrollmentOmitsInnerCredentialsButRetainsSignedDeviceForBothRoles()
+    {
+        foreach (var testCase in new[]
+        {
+            Operator("proxy operator", new TrustedProxyConnectCredential(), "operator", ["operator.read"]),
+            Node("proxy node", new TrustedProxyConnectCredential()),
+        })
+        {
+            var signer = new CaptureSigner();
+            var envelope = Prepare(testCase, signer, useV2: false);
+            using var json = JsonDocument.Parse(envelope.Serialize(envelope.Sign()));
+            var parameters = json.RootElement.GetProperty("params");
+            Assert.Empty(parameters.GetProperty("auth").EnumerateObject());
+            Assert.Equal("fixed-signature", parameters.GetProperty("device").GetProperty("signature").GetString());
+            var signature = Assert.Single(signer.Calls);
+            Assert.Equal("", signature.AuthToken);
+            Assert.Equal(testCase.Role, signature.Role);
+        }
+    }
+
+    [Fact]
     public void CredentialFormatting_IdentifiesKindWithoutTokenValue()
     {
         var cases = new (ConnectCredential Credential, string Kind, string SensitiveValue)[]

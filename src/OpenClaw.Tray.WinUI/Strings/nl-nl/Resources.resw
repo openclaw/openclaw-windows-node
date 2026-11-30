@@ -10319,4 +10319,12 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Volg gedelegeerd werk vanuit dit gesprek.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets en tabbladen die deze sessie heeft gepubliceerd.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Er zijn nog geen panelen beschikbaar voor dit gesprek.</value></data>
+  <data name="ConnectionPage_CloudflareSignIn.Content" xml:space="preserve"><value>Aanmelden met Cloudflare</value></data>
+  <data name="ConnectionPage_CloudflareCancel.Content" xml:space="preserve"><value>Aanmelden annuleren</value></data>
+  <data name="ConnectionPage_CloudflareHelp.Text" xml:space="preserve"><value>Voor HTTPS-gateways die door Cloudflare Access zijn beveiligd. Vereist de actuele cloudflared-client.</value></data>
+  <data name="ConnectionPage_CloudflareRequiresHttps" xml:space="preserve"><value>Voer een externe HTTPS-gateway-URL zonder ingesloten aanmeldgegevens in. Cloudflare-aanmelding kan geen SSH-tunnel gebruiken.</value></data>
+  <data name="ConnectionPage_CloudflareWaiting" xml:space="preserve"><value>Voltooi de Cloudflare-aanmelding in uw browser. Apparaatgoedkeuring door de gateway kan nog nodig zijn.</value></data>
+  <data name="ConnectionPage_CloudflareHelperMissing" xml:space="preserve"><value>Installeer de actuele cloudflared-client van Cloudflare en voeg deze toe aan PATH. Probeer daarna opnieuw.</value></data>
+  <data name="ConnectionPage_CloudflareCancelled" xml:space="preserve"><value>De aanmelding is geannuleerd of verlopen. Uw browser kan open blijven.</value></data>
+  <data name="ConnectionPage_CloudflareFailed" xml:space="preserve"><value>Aanmelden is niet voltooid. Controleer uw Cloudflare Access-beleid en cloudflared-versie en probeer opnieuw.</value></data>
 </root>

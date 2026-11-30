@@ -35,11 +35,11 @@ public sealed class CredentialResolver : ICredentialResolver
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        return ResolveRole(
+        return WithCloudflareSession(record, ResolveRole(
             _identityReader.ReadStoredDeviceToken(identityPath),
             SourceDeviceToken,
             record.SharedGatewayToken,
-            record.BootstrapToken);
+            record.BootstrapToken));
     }
 
     public GatewayCredential? ResolveNode(GatewayRecord record, string identityPath) =>
@@ -49,11 +49,42 @@ public sealed class CredentialResolver : ICredentialResolver
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        return ResolveRole(
+        return WithCloudflareSession(record, ResolveRole(
             _identityReader.ReadStoredNodeDeviceToken(identityPath),
             SourceNodeDeviceToken,
             record.SharedGatewayToken,
-            record.BootstrapToken);
+            record.BootstrapToken));
+    }
+
+    private static GatewayCredentialResolution WithCloudflareSession(
+        GatewayRecord record, GatewayCredentialResolution resolution)
+    {
+        if (record.ProtectedCloudflareSession is null)
+            return resolution;
+
+        if (record.SshTunnel is not null)
+            return new(null, GatewayCredentialResolutionStatus.Corrupt,
+                Detail: "Cloudflare browser sign-in cannot be used through an SSH tunnel.");
+
+        try
+        {
+            var session = CloudflareAccessSessionProtection.Unprotect(record.ProtectedCloudflareSession, record.Url);
+            if (!string.Equals(record.CloudflarePrincipalBinding, session.PrincipalBinding, StringComparison.Ordinal))
+                throw new InvalidDataException("Cloudflare browser identity does not match the saved Gateway.");
+            if (resolution.Credential is { } credential)
+                return resolution with { Credential = credential with { CloudflareSession = session } };
+            if (resolution.Status != GatewayCredentialResolutionStatus.Missing)
+                return resolution;
+            return new(new GatewayCredential(string.Empty, false, "cloudflare.browser")
+                { CloudflareSession = session }, GatewayCredentialResolutionStatus.Resolved);
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException
+            or FormatException or System.Text.Json.JsonException or InvalidDataException
+            or InvalidOperationException or ArgumentException or PlatformNotSupportedException)
+        {
+            return new(null, GatewayCredentialResolutionStatus.Unreadable,
+                Detail: "Cloudflare browser sign-in is unavailable or expired. Sign in again on Connection.");
+        }
     }
 
     private static GatewayCredentialResolution ResolveRole(

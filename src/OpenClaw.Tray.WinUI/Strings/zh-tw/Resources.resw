@@ -10318,4 +10318,12 @@
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>追蹤此對話中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此工作階段發布的小工具和索引標籤。</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此對話尚無可用的面板。</value></data>
+  <data name="ConnectionPage_CloudflareSignIn.Content" xml:space="preserve"><value>使用 Cloudflare 登入</value></data>
+  <data name="ConnectionPage_CloudflareCancel.Content" xml:space="preserve"><value>取消登入</value></data>
+  <data name="ConnectionPage_CloudflareHelp.Text" xml:space="preserve"><value>適用於受 Cloudflare Access 保護的 HTTPS 閘道。需要最新的 cloudflared 用戶端。</value></data>
+  <data name="ConnectionPage_CloudflareRequiresHttps" xml:space="preserve"><value>請輸入不含內嵌認證資料的遠端 HTTPS 閘道網址。Cloudflare 登入無法使用 SSH 通道。</value></data>
+  <data name="ConnectionPage_CloudflareWaiting" xml:space="preserve"><value>請在瀏覽器中完成 Cloudflare 登入。閘道可能仍需要核准此裝置。</value></data>
+  <data name="ConnectionPage_CloudflareHelperMissing" xml:space="preserve"><value>請從 Cloudflare 安裝最新的 cloudflared 用戶端並加入 PATH，然後重試登入。</value></data>
+  <data name="ConnectionPage_CloudflareCancelled" xml:space="preserve"><value>瀏覽器登入已取消或逾時。瀏覽器可能仍保持開啟。</value></data>
+  <data name="ConnectionPage_CloudflareFailed" xml:space="preserve"><value>無法完成瀏覽器登入。請檢查 Cloudflare Access 原則和 cloudflared 版本，然後重試。</value></data>
 </root>

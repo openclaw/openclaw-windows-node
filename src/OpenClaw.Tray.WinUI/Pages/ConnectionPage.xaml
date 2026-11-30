@@ -1021,6 +1021,21 @@
                                  Header="Name (optional)"
                                  PlaceholderText="My gateway"
                                  AutomationProperties.AutomationId="AddDirectName"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Uid="ConnectionPage_CloudflareSignIn" x:Name="CloudflareSignInButton"
+                                    Content="Sign in with Cloudflare"
+                                    Click="OnCloudflareSignIn"
+                                    AutomationProperties.AutomationId="AddCloudflareSignIn"/>
+                            <Button x:Uid="ConnectionPage_CloudflareCancel" x:Name="CloudflareCancelButton"
+                                    Content="Cancel sign-in" Visibility="Collapsed"
+                                    Click="OnCloudflareCancel"
+                                    AutomationProperties.AutomationId="CancelCloudflareSignIn"/>
+                        </StackPanel>
+                        <TextBlock x:Uid="ConnectionPage_CloudflareHelp"
+                                   Text="For HTTPS Gateways protected by Cloudflare Access. Requires the current cloudflared client."
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"/>
                     </StackPanel>
 
                     <!-- Remote gateway setup help — a lightweight info link that

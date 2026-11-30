@@ -244,11 +244,17 @@ public abstract class WebSocketClientBase : IDisposable
     /// <summary>A protocol-specific retry delay for the rejected socket, or normal transport backoff.</summary>
     protected virtual int? GetReconnectDelayMs(long sourceConnectionGeneration) => null;
 
-    protected WebSocketClientBase(string gatewayUrl, string token, IOpenClawLogger? logger = null)
+    private readonly HttpMessageInvoker? _accessInvoker;
+    private int _accessExpiryStarted;
+    private static readonly TimeSpan MaximumAccessExpiryWait = TimeSpan.FromDays(20);
+    protected virtual TimeProvider AccessTimeProvider => TimeProvider.System;
+
+    protected WebSocketClientBase(string gatewayUrl, string token, IOpenClawLogger? logger = null,
+        CloudflareAccessSession? cloudflareSession = null)
     {
         if (string.IsNullOrEmpty(gatewayUrl))
             throw new ArgumentException("Gateway URL is required.", nameof(gatewayUrl));
-        if (string.IsNullOrEmpty(token))
+        if (string.IsNullOrEmpty(token) && cloudflareSession is null)
             throw new ArgumentException("Token is required.", nameof(token));
 
         _gatewayUrl = GatewayUrlHelper.NormalizeForWebSocket(gatewayUrl);
@@ -257,6 +263,43 @@ public abstract class WebSocketClientBase : IDisposable
         _credentials = GatewayUrlHelper.ExtractCredentials(gatewayUrl);
         _logger = logger ?? NullLogger.Instance;
         _cts = new CancellationTokenSource();
+        CloudflareSession = cloudflareSession;
+        if (cloudflareSession is not null)
+        {
+            if (CloudflareAccessSession.GetGatewayOrigin(_gatewayUrl) != cloudflareSession.Origin)
+                throw new ArgumentException("Cloudflare browser sign-in belongs to a different Gateway.", nameof(cloudflareSession));
+            _accessInvoker = new HttpMessageInvoker(new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+            });
+        }
+    }
+
+    /// <summary>Optional outer Access authorization. It never replaces Gateway device authentication.</summary>
+    public CloudflareAccessSession? CloudflareSession { get; }
+
+    private async Task ObserveAccessExpiryAsync()
+    {
+        try
+        {
+            while (CloudflareSession is { } session)
+            {
+                var remaining = session.ExpiresAt - AccessTimeProvider.GetUtcNow();
+                if (remaining <= TimeSpan.Zero)
+                    break;
+                await Task.Delay(remaining < MaximumAccessExpiryWait ? remaining : MaximumAccessExpiryWait,
+                    AccessTimeProvider, _cts.Token).ConfigureAwait(false);
+            }
+            if (_disposed || _cts.IsCancellationRequested)
+                return;
+            _cts.Cancel();
+            lock (_connectionStateLock)
+                _webSocket?.Abort();
+            RaiseAuthenticationFailed("Cloudflare browser sign-in has expired. Sign in again on Connection.");
+            RaiseStatusChanged(ConnectionStatus.Error);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
     }
 
     public async Task ConnectAsync()
@@ -331,13 +374,26 @@ public abstract class WebSocketClientBase : IDisposable
             // traverse the process proxy. A remote URI keeps the default proxy.
             ConfigureConnectProxy(ws, uri);
 
+            if (CloudflareSession is { } accessSession)
+            {
+                if (Interlocked.Exchange(ref _accessExpiryStarted, 1) == 0)
+                    _ = ObserveAccessExpiryAsync();
+                _cts.Token.ThrowIfCancellationRequested();
+                ws.Options.SetRequestHeader(
+                    "CF-Access-Token",
+                    accessSession.GetRequestToken(_gatewayUrl, DateTimeOffset.UtcNow));
+            }
+
             var connectTimeout = ConnectAttemptTimeout;
             using var connectCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
             connectCancellation.CancelAfter(connectTimeout);
             try
             {
-                await ws.ConnectAsync(uri, connectCancellation.Token);
+                if (_accessInvoker is null)
+                    await ws.ConnectAsync(uri, connectCancellation.Token);
+                else
+                    await ws.ConnectAsync(uri, _accessInvoker, connectCancellation.Token);
             }
             catch (OperationCanceledException ex) when (
                 !_cts.Token.IsCancellationRequested &&
@@ -1153,6 +1209,7 @@ public abstract class WebSocketClientBase : IDisposable
 
         try { ws?.Dispose(); }
         catch (Exception ex) { _logger.Debug($"{ClientRole} WebSocket Dispose threw: {ex.Message}"); }
+        _accessInvoker?.Dispose();
 
         // Don't dispose _cts immediately — listen loop or reconnect may still reference it.
         // It will be GC'd after all pending tasks complete.

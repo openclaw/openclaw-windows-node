@@ -7,6 +7,20 @@ namespace OpenClaw.Connection.Tests;
 public sealed class GatewayClientFactoryTests
 {
     [Fact]
+    public void Create_BrowserOnlyCredential_UsesSignedIdentityWithoutInnerAuth()
+    {
+        using var temp = new OpenClaw.TestSupport.TempDirectory();
+        var session = new CloudflareAccessSession("https://gateway.example", "access-secret",
+            DateTimeOffset.UtcNow.AddHours(1), new string('A', 64));
+        using var lifecycle = new GatewayClientFactory().Create("wss://gateway.example",
+            new GatewayCredential("", false, "cloudflare.browser") { CloudflareSession = session },
+            temp.Path, NullLogger.Instance);
+        Assert.Empty(GetAuthPayload(lifecycle.DataClient));
+        Assert.Equal("operator", GetConnectRole(lifecycle.DataClient));
+        Assert.Same(session, lifecycle.DataClient.CloudflareSession);
+    }
+
+    [Fact]
     public void Create_BootstrapCredential_PairsAsOperator()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "openclaw-gateway-factory-" + Guid.NewGuid().ToString("N"));

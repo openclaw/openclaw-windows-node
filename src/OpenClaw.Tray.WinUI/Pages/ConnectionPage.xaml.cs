@@ -58,6 +58,7 @@ public sealed partial class ConnectionPage : Page
     private GatewayHostAccessPlan _activeHostAccessPlan = GatewayHostAccessPlan.None();
     private bool _gatewayHostActionInProgress;
     private CancellationTokenSource? _gatewayHostActionCts;
+    private CancellationTokenSource? _browserSignInCts;
     private string? _gatewayHostStatusGatewayId;
     // Tracks which gateway record the Add Gateway form is currently editing
     // (set by OnSavedRowEdit / OnEditTunnelSettings; null = creating a brand
@@ -177,6 +178,7 @@ public sealed partial class ConnectionPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        _browserSignInCts?.Cancel();
         if (_connectionManager != null)
             _connectionManager.StateChanged -= OnManagerStateChanged;
         if (_gatewayRegistry != null)
@@ -2048,6 +2050,7 @@ public sealed partial class ConnectionPage : Page
 
     private void OnAddBack(object sender, RoutedEventArgs e)
     {
+        _browserSignInCts?.Cancel();
         _editingGatewayId = null;
         _userIntent = UserIntent.None;
         // Clear transient form state so re-entering is fresh
@@ -2906,6 +2909,7 @@ public sealed partial class ConnectionPage : Page
 
     private async Task OnAddSaveAsync()
     {
+        if (_browserSignInCts is not null) return;
         var tag = ActiveAddPaneTag();
         AddResultText.Text = "";
         try
@@ -2927,9 +2931,18 @@ public sealed partial class ConnectionPage : Page
     /// Applies the Add Gateway form through the dedicated direct-connect transaction owner.
     /// This page reads controls and renders the result; persistence and rollback stay in the service.
     /// </summary>
-    private async Task DoDirectConnectFromAddFormAsync()
+    private void OnCloudflareSignIn(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            () => DoDirectConnectFromAddFormAsync(browserSignIn: true),
+            new OpenClawTray.AppLogger(),
+            nameof(OnCloudflareSignIn));
+
+    private void OnCloudflareCancel(object sender, RoutedEventArgs e) =>
+        _browserSignInCts?.Cancel();
+
+    private async Task DoDirectConnectFromAddFormAsync(bool browserSignIn = false)
     {
-        if (_gatewayDirectConnectService is null) return;
+        if (_gatewayDirectConnectService is null || _browserSignInCts is not null) return;
 
         var url = DirectUrlBox.Text?.Trim();
         var token = DirectTokenBox.Text?.Trim();
@@ -2948,8 +2961,24 @@ public sealed partial class ConnectionPage : Page
             return;
         }
 
+        if (browserSignIn && (sshConfig is not null ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var browserUri) ||
+            browserUri.Scheme != "wss" || browserUri.IsLoopback || !string.IsNullOrEmpty(browserUri.UserInfo)))
+        {
+            AddResultText.Text = LocalizationHelper.GetString("ConnectionPage_CloudflareRequiresHttps");
+            return;
+        }
+
+        using var browserCancellation = browserSignIn ? new CancellationTokenSource() : null;
+        _browserSignInCts = browserCancellation;
         AddSaveButton.IsEnabled = false;
-        AddResultText.Text = sshConfig is null
+        CloudflareSignInButton.IsEnabled = false;
+        CloudflareCancelButton.Visibility = browserSignIn ? Visibility.Visible : Visibility.Collapsed;
+        DirectUrlBox.IsEnabled = DirectTokenBox.IsEnabled = DirectNameBox.IsEnabled = !browserSignIn;
+        AddSshExpander.IsEnabled = AddMethodSelectorBar.IsEnabled = !browserSignIn;
+        AddResultText.Text = browserSignIn
+            ? LocalizationHelper.GetString("ConnectionPage_CloudflareWaiting")
+            : sshConfig is null
             ? LocalizationHelper.GetString("ConnectionPage_Connecting")
             : LocalizationHelper.GetString("ConnectionPage_StartingSshTunnel");
 
@@ -2968,8 +2997,7 @@ public sealed partial class ConnectionPage : Page
 
         try
         {
-            var result = await _gatewayDirectConnectService.ConnectAsync(
-                sharedTokenUnchanged
+            var request = sharedTokenUnchanged
                     ? new GatewayDirectConnectRequest(
                         url,
                         null,
@@ -2983,7 +3011,10 @@ public sealed partial class ConnectionPage : Page
                         friendly,
                         sshConfig,
                         _editingGatewayId,
-                        PreserveExistingSharedTokenWhenMissing: false));
+                        PreserveExistingSharedTokenWhenMissing: false);
+            var result = browserSignIn
+                ? await _gatewayDirectConnectService.SignInAndConnectAsync(request, browserCancellation!.Token)
+                : await _gatewayDirectConnectService.ConnectAsync(request);
             if (result.Outcome == GatewayDirectConnectOutcome.Failed)
             {
                 AddResultText.Text = $"✗ {result.Error}";
@@ -2999,13 +3030,29 @@ public sealed partial class ConnectionPage : Page
             LoadSavedGateways();
             RefreshFromSnapshot(_lastSnapshot);
         }
+        catch (FileNotFoundException) when (browserSignIn)
+        {
+            AddResultText.Text = LocalizationHelper.GetString("ConnectionPage_CloudflareHelperMissing");
+        }
+        catch (OperationCanceledException) when (browserSignIn)
+        {
+            AddResultText.Text = LocalizationHelper.GetString("ConnectionPage_CloudflareCancelled");
+        }
         catch (Exception ex)
         {
-            AddResultText.Text = $"✗ {ex.Message}";
+            Logger.Warn($"ConnectionPage: Direct connect failed ({ex.GetType().Name}).");
+            AddResultText.Text = browserSignIn
+                ? LocalizationHelper.GetString("ConnectionPage_CloudflareFailed")
+                : $"✗ {ex.Message}";
         }
         finally
         {
+            _browserSignInCts = null;
             AddSaveButton.IsEnabled = true;
+            CloudflareSignInButton.IsEnabled = true;
+            CloudflareCancelButton.Visibility = Visibility.Collapsed;
+            DirectUrlBox.IsEnabled = DirectTokenBox.IsEnabled = DirectNameBox.IsEnabled = true;
+            AddSshExpander.IsEnabled = AddMethodSelectorBar.IsEnabled = true;
         }
     }
 

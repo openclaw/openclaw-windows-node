@@ -337,6 +337,8 @@ public partial class OpenClawGatewayClient
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+        if (CloudflareSession is { } session)
+            request.Headers.Add("CF-Access-Token", session.GetRequestToken(uri.AbsoluteUri, DateTimeOffset.UtcNow));
         var authToken = Volatile.Read(ref _assistantMediaAuthToken);
         if (!string.IsNullOrWhiteSpace(authToken))
             request.Headers.Authorization = new AuthenticationHeaderValue(

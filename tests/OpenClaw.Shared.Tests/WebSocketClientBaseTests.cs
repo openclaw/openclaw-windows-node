@@ -46,8 +46,13 @@ public class TestWebSocketClient : WebSocketClientBase
     protected override TimeSpan KeepAliveInterval => TestKeepAliveInterval ?? base.KeepAliveInterval;
     protected override TimeSpan KeepAliveTimeout => TestKeepAliveTimeout ?? base.KeepAliveTimeout;
 
-    public TestWebSocketClient(string gatewayUrl, string token, IOpenClawLogger? logger = null)
-        : base(gatewayUrl, token, logger) { }
+    public TimeProvider? TestAccessTimeProvider { get; set; }
+    protected override TimeProvider AccessTimeProvider => TestAccessTimeProvider ?? base.AccessTimeProvider;
+    public bool TransportCancellationRequested => CancellationToken.IsCancellationRequested;
+
+    public TestWebSocketClient(string gatewayUrl, string token, IOpenClawLogger? logger = null,
+        CloudflareAccessSession? cloudflareSession = null)
+        : base(gatewayUrl, token, logger, cloudflareSession) { }
 
     protected override Task ProcessMessageAsync(string json)
     {
@@ -124,6 +129,29 @@ public class TestWebSocketClient : WebSocketClientBase
 [Collection("WebSocketClientBase")]
 public class WebSocketClientBaseTests(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task AccessExpiryStopsTransportAndAsksForExplicitSignInWithoutRetrying()
+    {
+        var expiresAt = DateTimeOffset.UtcNow.AddHours(1);
+        var session = new CloudflareAccessSession("https://gateway.example", "access-secret",
+            expiresAt, new string('A', 64));
+        using var client = new TestWebSocketClient("wss://gateway.example", "", cloudflareSession: session)
+        {
+            TestAccessTimeProvider = new ExpiredAccessClock(expiresAt),
+        };
+        var errors = new List<string>();
+        client.AuthenticationFailed += (_, error) => errors.Add(error);
+        await client.ConnectAsync().WaitAsync(StepTimeout);
+        Assert.True(client.TransportCancellationRequested);
+        Assert.Contains("expired", Assert.Single(errors));
+        Assert.Equal(0, client.OnConnectedCallCount);
+    }
+
+    private sealed class ExpiredAccessClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private readonly TestLogger _logger = new();
     private static readonly TimeSpan CloseHandshakeTimeout = TimeSpan.FromSeconds(3);
     // Hang guard for one event-driven step; only absorbs CI scheduling delay.
