@@ -1,9 +1,18 @@
+// Shares validation of credential-free personal Tailscale routes across clients.
 using System.Net;
 
 namespace OpenClaw.Shared;
 
+/// <summary>Recognizes credential-free Tailscale Serve WebSocket routes for personal sign-in.</summary>
 public static class PersonalTailscaleGatewayRoute
 {
+    /// <summary>Returns the canonical route, or a validation error when the supplied route is ineligible.</summary>
+    /// <example>
+    /// <code>
+    /// if (!PersonalTailscaleGatewayRoute.TryNormalizeGatewayUrl(input, out var route, out var error))
+    ///     return;
+    /// </code>
+    /// </example>
     public static bool TryNormalizeGatewayUrl(string? value, out string normalizedUrl, out string error)
     {
         normalizedUrl = string.Empty;

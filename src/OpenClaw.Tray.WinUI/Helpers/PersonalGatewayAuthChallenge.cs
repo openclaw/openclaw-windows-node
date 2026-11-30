@@ -1,3 +1,4 @@
+// Parses personal Gateway nonce challenges at the native Dashboard message boundary.
 using System.Text;
 using System.Text.Json;
 using OpenClaw.Connection;
@@ -19,6 +20,12 @@ public static class PersonalGatewayAuthChallengeParser
     /// <param name="expectedGatewayUrl">The Gateway route whose identity is being verified.</param>
     /// <param name="challenge">The parsed challenge, or <see langword="null"/> when rejected.</param>
     /// <returns><see langword="true"/> only for a well-formed challenge from the expected trusted route.</returns>
+    /// <example>
+    /// <code>
+    /// if (!PersonalGatewayAuthChallengeParser.TryParse(messageJson, sourceUrl, lease.GatewayUrl, out var challenge))
+    ///     return;
+    /// </code>
+    /// </example>
     public static bool TryParse(
         string messageJson,
         string sourceUrl,
