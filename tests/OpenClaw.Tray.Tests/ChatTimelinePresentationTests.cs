@@ -2083,14 +2083,17 @@ public sealed class ChatTimelinePresentationTests
     }
 
     [Fact]
-    public void ReactorTimeline_UsesCanonicalToolActivityKeyForStandaloneAndGroupedRows()
+    public void ReactorTimeline_KeysStandaloneToolRowsApartFromTheirGroup()
     {
         var timeline = File.ReadAllText(Path.Combine(
             TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorChatTimeline.cs"));
 
+        // A lone tool row and the group it becomes render different card components, so
+        // they must not share an ItemsView key (InvalidCastException on realized-row refresh).
         Assert.Contains("entry.Kind == ChatTimelineItemKind.ToolCall", timeline);
-        Assert.Contains("ChatToolActivityPresentation.ActivityKey(", timeline);
+        Assert.Contains("ChatToolActivityPresentation.StandaloneToolRowKey(", timeline);
+        Assert.DoesNotContain("? ChatToolActivityPresentation.ActivityKey(", timeline);
         Assert.Contains("ReactorChatTimeline.RowKey(props.Timeline, entry)", timeline);
     }
 
