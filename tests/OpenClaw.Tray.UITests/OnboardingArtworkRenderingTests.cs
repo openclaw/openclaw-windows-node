@@ -198,9 +198,9 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             var mascot = new OnboardingMascot { IsAnimationEnabled = false };
             host.Children.Add(mascot);
             ui.Container.Children.Add(host);
-            await TestSupport.WaitForRenderedConditionAsync(() => mascot.IsLoaded, "lifecycle mascot Loaded");
-            ui.Container.UpdateLayout();
-            await ui.YieldToRenderAsync();
+            await TestSupport.WaitForRenderedConditionAsync(
+                () => mascot.IsLoaded && Player(mascot).IsAnimatedVisualLoaded,
+                "lifecycle mascot native visual");
             var player = Player(mascot);
             Assert.False(player.IsPlaying);
             Assert.NotNull(Field(mascot, "_heroGlow"));
@@ -217,8 +217,9 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             Assert.False(player.IsPlaying);
             host.Visibility = Visibility.Visible;
             ui.Container.Children.Clear();
-            await TestSupport.WaitForRenderedConditionAsync(() => !mascot.IsLoaded, "lifecycle mascot Unloaded");
-            await ui.YieldToRenderAsync();
+            await TestSupport.WaitForRenderedConditionAsync(
+                () => !mascot.IsLoaded && player.Source is null && Field(mascot, "_heroGlow") is null,
+                "lifecycle mascot native resources detached");
             Assert.Null(player.Source);
             Assert.Null(Field(mascot, "_heroGlow"));
             Assert.False(player.IsPlaying);
@@ -237,11 +238,11 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
                 IsAnimationEnabled = false,
             };
             ui.Container.Children.Add(mascot);
-            await TestSupport.WaitForRenderedConditionAsync(() => mascot.IsLoaded, "high contrast mascot Loaded");
-            ui.Container.UpdateLayout();
-            await ui.YieldToRenderAsync();
+            await TestSupport.WaitForRenderedConditionAsync(
+                () => mascot.IsLoaded && Player(mascot).IsAnimatedVisualLoaded,
+                "high contrast mascot native visual");
             var source = Assert.IsType<OnboardingMascotVisual>(Player(mascot).Source);
-            var original = Field(source, "_visual")!;
+            var original = Assert.IsAssignableFrom<IAnimatedVisual>(Field(source, "_visual"));
             source.SetPalette(isLight: false, isHighContrast: true);
             var glow = Field(mascot, "_heroGlow")!;
             glow.GetType().GetMethod("SetPalette")!.Invoke(glow, [false, true]);
@@ -261,6 +262,9 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             Assert.Equal(colors[0], Assert.IsType<CompositionColorGradientStop>(Field(original, "_coralTop")).Color);
             Assert.Equal(colors[0], Assert.IsType<CompositionColorGradientStop>(Field(original, "_coralBottom")).Color);
             ui.Container.Children.Clear();
+            await TestSupport.WaitForRenderedConditionAsync(
+                () => !mascot.IsLoaded && Player(mascot).Source is null,
+                "high contrast mascot source detached");
         });
     }
 
