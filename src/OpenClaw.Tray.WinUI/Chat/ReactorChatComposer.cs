@@ -943,19 +943,20 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                     : Localized("Chat_Placement_Workspace", "Workspace");
                 var state = placement.State;
                 var selection = state.Selection;
-                var hasChoices = environment ? state.HasEnvironmentChoices : state.HasWorkspaceChoices;
+                var showPicker = inputs.PlacementTargetIsNew ||
+                    (environment ? state.HasEnvironmentChoices : state.HasWorkspaceChoices);
                 var label = !state.SelectionIsKnown
                     ? state.Loading ? Localized("Chat_Placement_Loading", "Loading locations...")
                         : Localized("Chat_Placement_Unknown", "Not verified")
                     : environment ? selection?.Environment.Label
-                    : selection is null ? null : !hasChoices && selection.Workspace.Path is { } path
+                    : selection is null ? null : !showPicker && selection.Workspace.Path is { } path
                         ? path : NativeChatPlacementPicker.WorkspaceLabel(selection.Workspace);
                 label ??= title;
                 var name = $"{title}: {label}";
                 var detail = !environment && state.SelectionIsKnown && selection?.Workspace.Path is { } workspacePath
                     ? $"{name}\n{workspacePath}" : name;
                 var glyph = environment ? FluentIconCatalog.System : FluentIconCatalog.Folder;
-                if (!hasChoices)
+                if (!showPicker)
                 {
                     return Border(Grid([GridSize.Auto, GridSize.Star()], [GridSize.Auto],
                             TextBlock(glyph).FontFamily(FluentIconCatalog.SymbolThemeFontFamily)
