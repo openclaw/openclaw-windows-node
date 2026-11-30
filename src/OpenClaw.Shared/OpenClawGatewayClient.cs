@@ -2056,6 +2056,83 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         string method, object? parameters, long connectionEpoch, int timeoutMs = 30000) =>
         SendResponseRequestAsync(method, parameters, timeoutMs, connectionEpoch);
 
+    public Task<JsonElement> SendBoundedRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, TimeSpan budget,
+        CancellationToken cancellationToken = default) =>
+        SendBoundedRequestOnConnectionAsync(
+            method, parameters, connectionEpoch, budget, TimeProvider.System, cancellationToken);
+
+    /// <summary>
+    /// One monotonic budget covers send-queue admission and the reply wait. Expiry or cancellation
+    /// before the frame write starts is reported as not sent; afterwards the outcome is unknown and
+    /// the request is never resent. A frame write already in progress is bounded by the transport.
+    /// </summary>
+    internal async Task<JsonElement> SendBoundedRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, TimeSpan budget,
+        TimeProvider timeProvider, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(budget, TimeSpan.Zero);
+        using var deadline = new CancellationTokenSource(budget, timeProvider);
+        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            CancellationToken, cancellationToken, deadline.Token);
+        var requestToken = requestCancellation.Token;
+        if (requestToken.IsCancellationRequested)
+            throw new GatewayRequestNotSentException($"{method} was cancelled before it could be sent.");
+        var connectionGeneration = GetReadyConnectionGeneration(method);
+        if (connectionGeneration != connectionEpoch)
+            throw new GatewayRequestNotSentException(ConnectionChangedBeforeSendError);
+        if (!HasHandshakeSnapshot)
+            throw new GatewayRequestNotSentException($"{HandshakePendingError}; refusing to send '{method}'");
+
+        _logger.Info($"[GatewayClient] Sending bounded frame: {method}");
+        var requestId = Guid.NewGuid().ToString();
+        var pending = _pendingRequests.RegisterWizard(requestId, method);
+        try
+        {
+            GenerationBoundSendOutcome sendOutcome;
+            try
+            {
+                // Awaited without WaitAsync: the transport outcome reports whether the write started.
+                sendOutcome = await SendRawWithOutcomeAsync(
+                        SerializeRequest(requestId, method, parameters),
+                        connectionGeneration,
+                        requestToken)
+                    .ConfigureAwait(false);
+            }
+            catch (System.Net.WebSockets.WebSocketException ex)
+            {
+                throw new GatewayRequestOutcomeUnknownException(
+                    method, GatewayRequestOutcomeUnknownReason.ConnectionLost, ex);
+            }
+
+            if (sendOutcome == GenerationBoundSendOutcome.NotSent)
+                throw new GatewayRequestNotSentException(deadline.IsCancellationRequested
+                    ? $"{method} could not be sent before its deadline."
+                    : $"Gateway connection changed before {method} could be sent.");
+            if (sendOutcome == GenerationBoundSendOutcome.Unconfirmed && !pending.Task.IsCompleted)
+                throw new GatewayRequestOutcomeUnknownException(
+                    method, GatewayRequestOutcomeUnknownReason.ConnectionLost);
+
+            try
+            {
+                return await pending.Task.WaitAsync(requestToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex)
+            {
+                var reason = deadline.IsCancellationRequested
+                    ? GatewayRequestOutcomeUnknownReason.DeadlineExpired
+                    : cancellationToken.IsCancellationRequested
+                        ? GatewayRequestOutcomeUnknownReason.Cancelled
+                        : GatewayRequestOutcomeUnknownReason.ConnectionLost;
+                throw new GatewayRequestOutcomeUnknownException(method, reason, ex);
+            }
+        }
+        finally
+        {
+            _pendingRequests.TryRemove(pending.Handle);
+        }
+    }
+
     private async Task<JsonElement> SendResponseRequestAsync(
         string method, object? parameters, int timeoutMs, long? expectedConnectionEpoch = null,
         CancellationToken requestCancellationToken = default, bool searchRead = false)

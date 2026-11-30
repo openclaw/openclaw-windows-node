@@ -465,6 +465,41 @@
         <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
         <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
     </Style>
+    <!-- A one-click choice drawn on the same surface as ChatQuestionOptionTemplate, without a selection marker. -->
+    <ControlTemplate x:Key="ChatQuestionChoiceTemplate" TargetType="Button">
+        <Grid Background="Transparent">
+            <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                    <VisualState x:Name="Normal" />
+                    <VisualState x:Name="PointerOver">
+                        <VisualState.Setters>
+                            <Setter Target="Surface.Background" Value="{ThemeResource ChatQuestionOptionHoverBrush}" />
+                        </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Pressed">
+                        <VisualState.Setters>
+                            <Setter Target="Surface.Background" Value="{ThemeResource ChatQuestionOptionHoverBrush}" />
+                        </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Disabled">
+                        <VisualState.Setters><Setter Target="Surface.Opacity" Value="0.7" /></VisualState.Setters>
+                    </VisualState>
+                </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <Border x:Name="Surface" Background="{ThemeResource ChatQuestionOptionBrush}"
+                    BorderBrush="{ThemeResource ChatStrokeBrush}" BorderThickness="1" CornerRadius="11" />
+            <ContentPresenter Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
+                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+        </Grid>
+    </ControlTemplate>
+    <Style x:Key="ChatQuestionChoiceStyle" TargetType="Button">
+        <Setter Property="Template" Value="{StaticResource ChatQuestionChoiceTemplate}" />
+        <Setter Property="Padding" Value="11,10" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+    </Style>
     <ControlTemplate x:Key="ChatModelPickerControlTemplate" TargetType="Control">
         <ContentPresenter x:Name="PickerRoot" />
     </ControlTemplate>

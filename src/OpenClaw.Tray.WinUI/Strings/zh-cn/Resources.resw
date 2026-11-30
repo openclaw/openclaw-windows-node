@@ -10318,4 +10318,36 @@
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>跟踪此对话中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此会话发布的小组件和选项卡。</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此对话暂无可用的面板。</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>询问 OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>醒醒，我的朋友！</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>无法连接您的 AI</value></data>
+  <data name="AskOpenClaw_Busy" xml:space="preserve"><value>OpenClaw 仍在处理另一个请求。请稍后再试。</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>给 OpenClaw 发消息</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>询问设置、频道、模型或遇到的问题</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>继续</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>复制代码</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>连接到网关以向 OpenClaw 寻求帮助。</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>出现问题。请重试。</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>或在下方输入您自己的回答。</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>无法打开链接。</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>正在加载对话…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>否</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>无</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>您的消息未发送。请检查连接后重试。</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>打开链接</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>无法确认回复。下方对话已是最新。</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>输入值。该值不会显示。</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>已发送隐藏的值</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw 已开始新的对话。请重新发送消息以继续。</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>设置 AI</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>发送</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>提交</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>此网关不支持询问 OpenClaw。</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Windows 应用尚不支持此步骤。请在网页控制台中继续，或取消此步骤。</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>是</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0}（推荐）</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>代码将在 {0} 分钟后过期。</value></data>
 </root>

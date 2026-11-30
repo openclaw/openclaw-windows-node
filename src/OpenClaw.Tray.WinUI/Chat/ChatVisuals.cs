@@ -791,6 +791,7 @@ internal static class ChatVisuals
 
     internal static void StyleQuestionQuietButton(Button button) => StyleQuestionAction(button, "ChatQuestionQuietButtonStyle");
     internal static void StyleQuestionSubmit(Button button) => StyleQuestionAction(button, "ChatQuestionSubmitStyle");
+    internal static void StyleQuestionChoice(Button button) => StyleQuestionAction(button, "ChatQuestionChoiceStyle");
 
     private static void StyleQuestionAction(Button button, string style)
     {

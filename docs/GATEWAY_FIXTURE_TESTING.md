@@ -857,6 +857,67 @@ not read. For a low-contrast personal color, buttons keep the selected fill
 while native accent text and focus outlines can use the theme's more legible
 body text color.
 
+## Ask OpenClaw proof
+
+The `ask-openclaw` scenario backs the Home page's Ask OpenClaw tab. It extends
+the read-only browse scenario, grants `operator.admin`, `operator.read` and
+`operator.write`, advertises `openclaw.chat`, `openclaw.chat.history` and the
+`openclaw-chat-wizard-cancel` capability, and serves a synthetic helper
+(`SystemAgentFixture`). The helper follows the Gateway's session, welcome,
+rejoin, reset and wizard rules at openclaw `b0454c79`
+(`server-methods/system-agent.ts`). It never runs a model or changes
+configuration.
+
+```powershell
+.\scripts\run-gateway-fixture.ps1 -AppPath $app -Scenario ask-openclaw
+```
+
+Select the Ask OpenClaw tab above the Home chat, or use local MCP `app.navigate`
+with `{"page":"workspace:ask-openclaw"}`. In any scenario without the helper,
+that call returns a tool error and opens no window, and the tab strip stays
+hidden. With the helper offered, the Home chat welcome omits the Check system
+health starter.
+
+The tab opens with the welcome and a two-option question. Send these messages to
+reach each state:
+
+| Message | Fixture response |
+|---|---|
+| `fixture check`, or Check this machine on the welcome card | A healthy-status reply |
+| `fixture confirm` | A confirm step. Yes, No or Cancel ends it |
+| `fixture secret` | A sensitive text step. History records `<redacted secret>`, never the value |
+| `fixture hatch` | The `open-agent` handoff for `main` with the hatch draft |
+| `fixture exit` | The `exit` handoff back to Home |
+| `fixture accounts` | The `model-accounts` handoff to Companion model settings |
+| `fixture fail` | `UNAVAILABLE` with `system_agent_session_invalidated`. The session is dropped |
+| Any other text | An echo of the message |
+
+The protocol follows the Gateway's session rules:
+
+- A welcome without a message is optional and is not written to history. A
+  welcome that precedes a turn is.
+- Rejoining a session with a live step returns that step, not the welcome.
+- `reset` drops the live session but keeps history.
+- An answer or cancel for a missing session returns `INVALID_REQUEST` with
+  `system_agent_session_invalidated`. A stale answer on a live session returns
+  plain `INVALID_REQUEST`.
+- Tests set `SystemAgentFixture.InferenceUnavailable` to refuse new sessions with
+  `UNAVAILABLE` and `system_agent_inference_unavailable`. The interactive
+  launcher does not expose that state.
+
+`GatewayFixtureProtocolTests.RealClient_AskOpenClawWelcomeTurnsAndMaskedHistoryFollowTheGatewayContract`
+and `GatewayFixtureProtocolTests.RealClient_AskOpenClawWizardStepsCancelAndInvalidateAfterReset`
+drive the real `OpenClawGatewayClient` and `SystemAgentChatClient` against this
+fixture. `AskOpenClawConversationTests` cover the conversation owner's single
+send, unknown-outcome rejoin, session invalidation, Gateway switch and
+sensitive-input handling without a socket.
+
+This is synthetic proof of the app and wire path. It does not prove real
+inference, a real Gateway's helper, real configuration changes, or how a real
+Gateway shares helper history across clients. Ownership and invariants are in
+the [architecture ledger](ARCHITECTURE.md#ledger) rows `workspace-home-tabs`,
+`ask-openclaw-conversation` and `system-agent-chat-client`.
+
 ## Targeted context-usage proof
 
 `ContextFooterReconcilesLiveReplayHistoryAndAuthoritativeUsage` opts into

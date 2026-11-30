@@ -63,6 +63,7 @@ notification preferences now live inside General.
 | File | Upstream icon |
 |---|---|
 | `Chat.svg` | `chat-24` |
+| `Home.svg` | `home-24` |
 | `Connection.svg` | `globe-24` |
 | `Sessions.svg` | `chat-multiple-24` |
 | `Instances.svg` | `phone-laptop-24` |

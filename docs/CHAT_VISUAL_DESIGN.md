@@ -1076,6 +1076,22 @@ upgrade is required. Clicking a suggestion sends its displayed text through the
 normal chat send path. Copy uses the app's startup UI language and the existing
 Windows resource fallback, independently of the connected Gateway version.
 
+When the connected Gateway offers Ask OpenClaw, Workspace chat welcomes omit the
+**Check system health** starter, because the Ask OpenClaw tab on Home owns setup
+and repair. Chat surfaces outside Workspace keep all four prompts. When Ask OpenClaw
+hands off to an agent with its hatch draft, Workspace opens that agent's main
+chat and prefills the draft only if the same session is still showing and its
+composer is empty. Otherwise the draft is skipped and nothing is sent.
+
+The Ask OpenClaw tab renders on this same chat surface: the same timeline
+bubbles, assistant avatar, thinking row and composer as an agent chat, with the
+OpenClaw identity. Its composer is text only, with no attachments, voice, model
+or command controls, and Send stays disabled while a reply is pending. The
+helper's questions, wizard steps, hidden-value input and notices render as
+cards in the slot above the composer. The composer gives way to them when an
+answer must come from a card or a secret, and returns for free text. The tab
+shows no welcome starters or Environment and Workspace pickers.
+
 An authoritative empty chat also shows **Environment** and **Workspace** pickers
 above the writing surface. They use the same native toolbar chrome and searchable,
 single-selection flyouts as the model picker. Labels shrink at narrow widths;

@@ -10389,4 +10389,36 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Follow delegated work from this conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets and tabs this session published.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>No panels are available for this conversation yet.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Ask OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Wake up, my friend!</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Couldn't connect your AI</value></data>
+  <data name="AskOpenClaw_Busy" xml:space="preserve"><value>OpenClaw is still working on another request. Try again in a moment.</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Message OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Ask about setup, channels, models, or a problem</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Continue</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Copy code</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Connect to a Gateway to ask OpenClaw for help.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>Something went wrong. Try again.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Or type your own answer below.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>The link couldn't be opened.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Loading the conversation…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>No</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>None</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Your message wasn't sent. Check the connection and try again.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Open link</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>We couldn't confirm the reply. The conversation below is up to date.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Try again</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Enter the value. It won't be shown.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Sent a hidden value</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw started a new conversation. Send your message again to continue.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>Set up AI</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Send</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Submit</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>This Gateway doesn't support Ask OpenClaw.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>This step isn't supported in the Windows app yet. Continue in the Control UI or cancel it.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (recommended)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>The code expires in {0} minutes.</value></data>
 </root>
