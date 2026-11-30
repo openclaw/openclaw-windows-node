@@ -15,15 +15,38 @@ colors:
   setupCardStroke: "#0000000f"
   setupHairline: "#0000000f"
   setupTile: "#00000009"
-  setupTileSelected: "#0067c01f"
+  setupTileSelected: "#005fb81f"
+  setupAccent: "#005fb8"
+  setupAccentTransparent: "#005fb800"
+  setupStepGlow: "#005fb8"
+  setupSelectedGlyph: "#005fb8"
+  setupBase: "#f3f3f3"
   setupGlow: "#ef4b5838"
+  setupGlow32: "#ef4b5821"
+  setupGlow50: "#ef4b5812"
+  setupGlow70: "#ef4b5806"
+  setupGlowEnd: "#ef4b5800"
   setupBackdropTint: "#e0607a1a"
+  setupBackdropTint55: "#e0607a08"
+  setupBackdropTintEnd: "#e0607a00"
   setupMascotShadow: "#00000033"
+  setupMascotShadow55: "#0000001a"
+  setupMascotShadowEnd: "#00000000"
   setupBubble: "#ffffff"
   setupBubbleInk: "#1b1f26"
+  setupBubbleStroke: "#0000000f"
+  setupDialogStroke: "#75757566"
+  setupDialogTop: "#ffffff"
+  setupStepUpcomingText: rgba(0,0,0,0.608)
   setupStepFuture: "#0000005c"
   setupStepConnector: "#00000037"
   setupStepDoneGlyph: "#ffffff"
+  mascotCoral: "#ff4d4d"
+  mascotCoralDeep: "#c82830"
+  mascotAntenna: "#ff4d4d"
+  mascotEye: "#050810"
+  mascotEyeGlow: "#00e5cc"
+  mascotHalo: "#ef4b5833"
   flyoutFill: "#f9f9f9e6"
   flyoutStroke: "#0000000f"
   nativeSecondary: "#0000009e"
@@ -290,6 +313,21 @@ typography:
     fontSize: 13px
     fontWeight: 400
     lineHeight: 13px
+  setupGlyph:
+    fontFamily: '"Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif'
+    fontSize: 18px
+    fontWeight: 400
+    lineHeight: 18px
+  setupMono:
+    fontFamily: '"Cascadia Mono", Consolas, monospace'
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 16px
+  setupDialogTitle:
+    fontFamily: '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif'
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 28px
   setupBubbleText:
     fontFamily: '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif'
     fontSize: 18px
@@ -348,6 +386,7 @@ spacing:
   setupHeroGap: 10px
   setupBubbleX: 18px
   setupTitleBarStart: 14px
+  setupDetailTop: 1px
   summaryTileY: 14px
   dialogInset: 20px
   pillGap: 6px
@@ -376,8 +415,9 @@ x-colophon:
       - id: setup
         name: Setup
         description: Onboarding controls and wizard compositions.
-        content: Production reference from OpenClaw.SetupEngine.UI. The two-pane setup window pairs the SetupCompanion pane (speech bubble, mascot placeholder and four-step SetupStepTimeline) with a right content column of left-aligned hero text, hairline-separated rows without a card backplate, and a right-aligned footer. Basic controls remain in Components; these previews compose those shared definitions.
+        content: Source-derived references from OpenClaw.SetupEngine.UI at one CSS pixel per native DIP. Real retained mascot geometry and bundled provider artwork replace placeholders. Atoms compose into rows, loading states and the fixed 1120x720 wizard reference; large references intentionally scroll rather than scale down. Native screenshot parity is still unverified, particularly Mica, Composition blur, stock templates, font rasterization and animated states.
         components:
+          - OnboardingMascot
           - SetupGlyphTile
           - ProviderArtwork
           - SetupFlatRow
@@ -390,6 +430,7 @@ x-colophon:
           - CapabilityOptionRow
           - SetupDisclosure
           - SetupLoadingView
+          - SetupLoadingStandalone
           - ProviderSetupDialog
           - SetupCompanion
           - SetupReview
@@ -730,20 +771,72 @@ x-colophon:
         usage: SetupTileBrush. Resting 40px glyph and provider tiles in setup rows. High contrast uses SystemColorButtonFaceColor.
       setupTileSelected:
         resource: SetupTileSelectedBrush
-        themes: { dark: "#4cc2ff29", highContrast: "#ffff00" }
+        themes: { dark: "#99ebff29", highContrast: "#ffff00" }
         usage: Glyph tile of the selected choice row. SystemAccentColorDark1 at 12% in light and SystemAccentColorLight2 at 16% in dark; high contrast uses solid SystemColorHighlightColor.
+      setupAccent:
+        resource: SetupAccentBrush
+        themes: { dark: "#99ebff", highContrast: "#ffff00" }
+        usage: Setup uses SystemAccentColorDark1 / Light2, not the primary button's AccentFillColorDefaultBrush. Blue preview palette only.
+      setupAccentTransparent:
+        resource: SetupStepGlowBrush
+        themes: { dark: "#99ebff00", highContrast: transparent }
+        usage: Exact transparent end stop of the step radial glow. The native start is SetupAccentBrush.
+      setupStepGlow:
+        resource: SetupStepGlowBrush
+        themes: { dark: "#99ebff", highContrast: transparent }
+        usage: Start of the native step radial glow. Unlike the solid current node, the entire glow disappears in HC.
+      setupSelectedGlyph:
+        resource: SetupTileSelectedGlyphBrush
+        themes: { dark: "#99ebff", highContrast: "#000000" }
+        usage: Selected tile glyph uses SystemColorHighlightTextColor in HC, unlike the Recommended label and selection pill.
+      setupBase:
+        resource: SolidBackgroundFillColorBaseBrush
+        themes: { dark: "#202020", highContrast: "#000000" }
+        usage: Solid reference surface and success-badge border. Not a reproduction of window Mica.
       setupGlow:
         resource: SetupGlowBrush
         themes: { dark: "#a83b3861", highContrast: transparent }
         usage: Core of the 680px radial brand glow behind the setup mascot. Light core is EF4B58 at about 22% alpha and dark core is A83B38 at about 38%, both fading to transparent. Brand decoration only; removed in high contrast.
+      setupGlow32:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b383b", highContrast: transparent }
+        usage: Exact native radial stop at offset 0.32.
+      setupGlow50:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b381f", highContrast: transparent }
+        usage: Exact native radial stop at offset 0.5.
+      setupGlow70:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b380a", highContrast: transparent }
+        usage: Exact native radial stop at offset 0.7.
+      setupGlowEnd:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b3800", highContrast: transparent }
+        usage: Exact native transparent radial stop at offset 1.
       setupBackdropTint:
         resource: SetupBackdropTintBrush
         themes: { dark: "#4a14181f", highContrast: transparent }
         usage: Start color of the left-to-right setup window tint over Mica. Light starts E0607A at 10% and dark 4A1418 at 12%, fading to transparent toward the right. Removed in high contrast.
+      setupBackdropTint55:
+        resource: SetupBackdropTintBrush
+        themes: { dark: "#4a14180a", highContrast: transparent }
+        usage: Native linear gradient offset 0.55 across the full window.
+      setupBackdropTintEnd:
+        resource: SetupBackdropTintBrush
+        themes: { dark: "#4a141800", highContrast: transparent }
+        usage: Native transparent linear gradient end stop.
       setupMascotShadow:
         resource: SetupMascotShadowBrush
         themes: { dark: "#00000066", highContrast: transparent }
         usage: Core of the 158x44 radial shadow under the setup mascot, fading to transparent. Removed in high contrast.
+      setupMascotShadow55:
+        resource: SetupMascotShadowBrush
+        themes: { dark: "#0000003d", highContrast: transparent }
+        usage: Native shadow radial stop at offset 0.55.
+      setupMascotShadowEnd:
+        resource: SetupMascotShadowBrush
+        themes: { dark: "#00000000", highContrast: transparent }
+        usage: Native transparent shadow end stop.
       setupBubble:
         resource: SetupBubbleBackgroundBrush
         themes: { dark: "#ffffff", highContrast: "#000000" }
@@ -752,6 +845,46 @@ x-colophon:
         resource: SetupBubbleForegroundBrush
         themes: { dark: "#1b1f26", highContrast: "#ffffff" }
         usage: Companion speech-bubble text on the white bubble in light and dark. High contrast uses SystemColorWindowTextColor.
+      setupBubbleStroke:
+        resource: SetupBubbleBorderBrush
+        themes: { dark: transparent, highContrast: "#ffffff" }
+        usage: Native one-DIP bubble and rotated-square tail border, CardStrokeColorDefault in Light.
+      setupDialogStroke:
+        resource: ContentDialogBorderBrush
+        themes: { dark: "#75757566", highContrast: "#ffffff" }
+        usage: SurfaceStrokeColorDefaultBrush, not CardStrokeColorDefaultBrush. Native HC uses window text and a 2-DIP border.
+      setupDialogTop:
+        resource: ContentDialogTopOverlay
+        themes: { dark: "#ffffff0d", highContrast: transparent }
+        usage: LayerFillColorAltBrush over SolidBackgroundFillColorBaseBrush. Native HC removes this overlay with SystemControlTransparentBrush.
+      setupStepUpcomingText:
+        resource: TextFillColorPrimaryBrush
+        themes: { dark: "rgba(255,255,255,0.68)", highContrast: "#ffffff" }
+        usage: Preview composite of the native upcoming label opacity .68. High contrast and native hover use full foreground.
+      mascotCoral:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#ff4d4d", highContrast: "#ffffff" }
+        usage: Upstream brand artwork gradient start. Native HC uses system window text.
+      mascotCoralDeep:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#991b1b", highContrast: "#ffffff" }
+        usage: Native light/deep-red diagonal gradient end, preserved separately from action colors.
+      mascotAntenna:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#ff4d4d", highContrast: "#ffffff" }
+        usage: Brand antenna stroke, system window text in HC.
+      mascotEye:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#050810", highContrast: "#000000" }
+        usage: Eye silhouette, system window background in HC.
+      mascotEyeGlow:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#00e5cc", highContrast: "#ffff00" }
+        usage: Eye highlight, system highlight in HC.
+      mascotHalo:
+        resource: OnboardingMascotGlow.SetPalette
+        themes: { dark: "#ff4d4d66", highContrast: transparent }
+        usage: Silhouette halo color at .2 Light / .4 Dark opacity. SVG blur is not verified equivalent to Composition BlurRadius=12.
       setupStepFuture:
         resource: SetupStepFutureBrush
         themes: { dark: "#ffffff5d", highContrast: "#808080" }
@@ -1762,7 +1895,7 @@ The named `flyout` shadow uses an 8px downward offset, 16px CSS blur and 14% bla
 Reuse [component patterns](.agents/design/components.jsonc); these describe design intent, not shipping code.
 Optional click-through flows would live in `.agents/design/prototypes.jsonc`; none are defined yet.
 
-The catalog is organized bottom-up into six families through `x-colophon.tokens.pages` above. Each of the 96 definitions has exactly one standalone page assignment: Components 30, Setup 16, Chat 16, Settings 24, Dashboards 5 and Operations 5. Page selections do not copy definitions: compositions reference the same shared controls across pages. Setup orders glyphs/rows before disclosures and wizard compositions; Dashboards orders identity/live atoms before cards, widgets and gallery. Basic control configurations stay beside their control. The old synthetic Connection screen and separate RecommendedBadge definition remain removed.
+The catalog is organized bottom-up into six families through `x-colophon.tokens.pages` above. Each of the 98 definitions has exactly one standalone page assignment: Components 30, Setup 18, Chat 16, Settings 24, Dashboards 5 and Operations 5. Page selections do not copy definitions: compositions reference the same shared controls across pages. Setup orders artwork/glyphs/rows before disclosures and wizard compositions; Dashboards orders identity/live atoms before cards, widgets and gallery. Basic control configurations stay beside their control. The old synthetic Connection screen and separate RecommendedBadge definition remain removed.
 
 Every interactive control documents its hover and pressed states; static controls say so. States bind Fluent resources (`SubtleFillColorSecondary` for hover, `SubtleFillColorTertiary` for pressed, accent variants for primary actions), never raw hex.
 
@@ -1777,7 +1910,7 @@ the flyout frame. This applies to an empty catalog and an unmatched search.
 Keep the Effort separator edge to edge; do not pad the whole presenter.
 
 - **Basic controls and shared compositions (30).** Existing buttons, text fields, badges, switches, status, progress, avatars and InfoBars are joined by CheckBox, ComboBox, PasswordBox, Slider, ProgressRing, NumberBox, RadioGroup and SelectorBar. PasswordBox/NumberBox reuse TextBox; native browser inputs expose their own interaction semantics, not WinUI template identity. Shared PageHeader, PageSummaryTile, ResultToast and ConfirmationDialog build on that base. Static examples explicitly say so.
-- **Setup (16).** Adds SetupGlyphTile, SetupFlatRow, SetupNoticeRow, SetupSummaryRow, SetupConsolePanel, SetupDisclosure, SetupLoadingView, ProviderSetupDialog and SetupReview to the seven existing setup references. Main-app framed settings rows are not substituted for setup's flat hairline rows. Recommended remains inline accent text, including the Local AI choice.
+- **Setup (18).** OnboardingMascot, SetupGlyphTile and ProviderArtwork feed flat rows, notices, summaries, phase status, console, choices and disclosures, then the loading, provider-dialog, companion, review and wizard compositions. Embedded and standalone loading retain their distinct native configurations. Main-app framed settings rows are not substituted for setup's flat hairline rows. Recommended remains inline accent text, including the Local AI choice.
 - **Chat (16).** The ten message/composer/picker references and three lobster patterns now include ChatPanelPill, ChatToolDisclosure and ChatPendingQueue. Files/Subagents are configurations of one pill, not duplicate controls. Queue and tool disclosure remain distinct patterns with different selection, recovery and action semantics.
 - **Settings and workspace (24).** Existing section headings, settings/item rows, identities, flyouts and shells add SettingsFactRow, SettingsStatusRow, SettingsCardGroup, NavigationSearchPopup and InboxItem. The existing WorkspaceShell and populated/empty notification examples are reconciled in place, not superseded by duplicate shells.
 - **Dashboards (5).** DashboardIdentityTile and DashboardLiveBadge feed DashboardCard, DashboardWidget and DashboardGallery. Agent identity hues are categorical, never health colors; Live uses semantic success. Open board and Chat remain sibling targets.
@@ -1813,8 +1946,12 @@ focus targets or tab roles.
 | Tray/lobster and canvas windows | Existing LobsterQuickChat/QuickComposer/Notification, shared actions and host chrome; external Canvas/A2UI content is not a new app-owned design primitive |
 
 Flat setup rows have static, toggle, navigation and field configurations.
-SetupFlatRow shows the text-only base; SetupDisclosure demonstrates composition
-with a shared ToggleSwitch. Notice severity changes glyph/copy, not a card fill.
+SetupFlatRow shows the text-only base; SetupDisclosure contains independently
+operable shared ToggleSwitch instances. Follow the caller as well as the
+Toolkit template: `SetupRowPresentation.StyleHeaders` replaces setup's string
+headers with explicit 15/22 SemiBold TextBlocks. The Toolkit's unwrapped string
+default of Normal 14 does not describe those production rows.
+The caution notice uses 18-DIP artwork with a 12-DIP column gap.
 Summary rows are passive completion data. Setup quiet links use primary text
 at rest/hover and secondary when pressed, with 40-DIP minimum target height;
 keep these setup-scoped overrides on HyperlinkButton rather than adding a
@@ -1831,13 +1968,14 @@ conditional visibility, virtualization, system focus, modal lifecycle and
 reduced-motion behavior remain explicit port requirements, not claimed browser
 features. Native indeterminate progress is not represented as a false percentage.
 
-**Native walkthrough limitation.** WinApp CLI was unavailable on this host.
-Computer Use reached the installed Companion's disconnected lobster/quick chat,
-but Open Connection and an installed-app activation exposed no main workspace.
-No setup, pairing, credentials, running proof app or shared runtime was changed.
-This catalog refresh therefore provides source-backed decomposition and browser
-preview checks, not a completed native setup/dashboard walkthrough or
-current-head native visual parity.
+**Native walkthrough limitation.** During the initial catalog refresh, WinApp
+CLI was unavailable and Computer Use reached only the installed Companion's
+disconnected lobster/quick chat. A later inventory exposed an installed
+Workspace, but neither that installation nor unrelated proof windows supply
+current-head, isolated setup evidence. No setup, pairing, credentials, running
+proof app or shared runtime was changed. The catalog provides source-backed
+decomposition and browser preview checks, not a completed native setup/dashboard
+walkthrough or current-head native visual parity.
 
 TextBox ships as the stock `Microsoft.UI.Xaml.Controls.TextBox`, as used by `DirectUrlBox` in `Pages/ConnectionPage.xaml`, not a custom control template. The Colophon preview uses 14px body text, 32px single-line height, `sm` corners, exact text-control padding, pointer-over and disabled resource tokens, and the accent focus underline. WinUI has no separate pressed background for the input itself; pressing enters its focused state. The browser preview approximates the native elevation border with `controlLine` and does not reproduce the native focused-fill transition or clear-button template.
 
@@ -1876,12 +2014,74 @@ The setup wizard (`OpenClaw.SetupEngine.UI`) restyle changes presentation only: 
 - **Motion.** Bubble text cross-fades 75ms out and 75ms in. A step detail expands over 160ms. Advancing pours accent down the connector over 300ms (quadratic ease in-out), pops the new current node over 320ms, fades the pour over 150ms, and the mascot hops 6px over 360ms. All of this motion is skipped when the Windows animation setting is off.
 - **High contrast.** The glow, mascot shadow, backdrop tint and step glow become transparent. The bubble, hairlines, tiles, timeline and selection use system colors (window, window text, gray text, button face and highlight).
 
+### Setup reference fidelity audit
+
+These references are for designers and implementers comparing the setup
+catalog with its shipping owners. The follow-up audit uses the native sources
+at `9bffab8e`, including code-behind that changes XAML defaults, and the pinned
+Toolkit/WinUI templates. One CSS pixel represents one native DIP; the 1120x720
+reference must scroll rather than shrink inside Colophon.
+
+| Reference | Source-backed correction or preserved contract |
+| --- | --- |
+| OnboardingMascot | New atom copies the retained body, claws, antennae, eyes and highlights, the 168-unit drawing surface with its 24-unit art gutter, and Light/Dark/HC palettes. Idle and the standalone Thinking gaze are frozen poses. |
+| SetupGlyphTile | Preserves the native 40x40 tile, 8 corners and 20 glyph. Selected callers override both fill and glyph, including HC highlight text. |
+| ProviderArtwork | Embeds the unmodified bundled Claude SVG instead of a generic icon. Preserves its requested-Dark 42x42 frame, 1 border, 8 padding and 24 image. |
+| SetupFlatRow | Follows SetupRowPresentation's 15/22 header, 13 description, zero text-stack gap, centered content, 24 trailing HeaderPanel margin and 56 minimum. |
+| SetupNoticeRow | Review caution uses an 18 glyph, 2 top margin and 12 column gap. Other notice severities remain separate native configurations. |
+| SetupSummaryRow | Completion row uses its actual 18 glyph, 12 gap, 22+2+18 text stack, 12 vertical padding and bottom divider. |
+| SetupPhaseStatus | Keeps the 56 minimum, 18x22 leading state slot and 160 maximum trailing status. The running ring is a frozen indicator, not progress as a percentage. |
+| SetupConsolePanel | Keeps the 120 bounded, nonwrapping scrolling log separate from the review's wrapped, auto-height command disclosure. |
+| SetupStepTimeline | First-step fixture rests at row tops 0/49/81/113, 131 total height. Hover restores full label strength and expands the real step detail in 160ms with cubic ease-out. Flow layout and row-owned connectors retain the source node gaps as details expand; reduced motion makes the change immediate. |
+| SetupOptionCard | Native CompactChoice minimum, 24 HeaderPanel trailing margin, 112 action maximum and the real Claude artwork replace the approximate row. |
+| CapabilityOptionRow | Text-column hairline overlays the bottom instead of increasing row height. Selected glyph and Recommended text use their distinct native brushes. |
+| SetupDisclosure | Replaces the invented Clipboard example with all eight generated capability rows, real localized copy/icons and Balanced states. Header/item geometry follows the pinned nested SettingsExpander template and SetupRowPresentation; only the footer has 16,12 insets. |
+| SetupLoadingView | Embedded 648x688 allocation, 40 vertical padding, 48 trailing gutter, TitleLarge, 16 stack gaps and right-aligned Cancel. Frozen indeterminate segment has no determinate track. |
+| SetupLoadingStandalone | New configuration preserves the centered 560-maximum stack, 180 Thinking mascot, 28/36 title, 320-maximum progress and centered Cancel in a 760x720 host. |
+| ProviderSetupDialog | Cancel belongs in content, not a third footer action. Pinned ContentDialog defines 548 maximum width, 24 padding, 12 title margin and equal footer columns with an 8 gap. Correct surface and border resource aliases are separate from settings cards. |
+| SetupCompanion | Real mascot, native gradients, bordered bubble/tail and badges remain. The resting hero is near (56,161), timeline at (134,493). Native 146:66 flexible rows and the 64 bottom inset reflow with the hovered detail. The bubble echoes that step's detail and restores the authored page line on exit, independently in each instance. |
+| SetupReview | Preserves caution, plan facts, replacement consent and quiet exact-command disclosure order. Local AI navigation, startup preference and wrapped commands remain distinct. Values are synthetic. |
+| SetupWizardShell | Fixed 1120x720 composition has the 32 title bar, 472 companion, 648 page allocation, 600 hero/body width, 48 gutter, 24/16 body margins and anchored 180x40 footer actions. Connection toggles match the fixed Node-only transport fixture. |
+
+`OnboardingMascotDrawing`, `OnboardingMascotGlow`, `SetupCompanion`,
+`SetupStepTimeline`, `SetupStepRow`, `SetupLoadingView`, `ProviderArtwork`,
+`ProviderSetupDialog`, `SetupPhaseStatus`, `SetupRowPresentation`,
+`Themes/SetupResources.xaml` and their page callers remain the authoritative
+owners under `src/OpenClaw.SetupEngine.UI`. Capability membership comes from
+`SetupAccessDraft.cs`; artwork and English copy come from the Tray assets and
+`.resw` resources. Retain the bundled artwork attribution notices.
+
+**Step hover in Colophon.** `SetupStepTimeline` and `SetupCompanion` retain the
+first-step Capabilities fixture. Pointer hover reveals the row's detail without
+selecting or advancing a step; the current detail stays visible. The same
+detail props feed both the row and the companion's editable bubble text layers.
+Moving into a gap or leaving restores the page's `line` prop. Scoped CSS keeps
+the standalone timeline, standalone companion and wizard instance independent.
+The timeline remains passive, with no click actions or added keyboard stops.
+Connectors follow the expanding rows, and the companion distributes remaining
+space in the native 146:66 ratio above the hero and timeline. The reference
+honors reduced motion for its 160ms detail expansion. Bubble text changes
+immediately: the native 75ms fade-out/fade-in sequence and advancement/mascot
+animations are not implemented. Browser layout retains fractional CSS pixels
+rather than WinUI's layout rounding.
+
+**Pixel parity is not established.** Copied vector paths, assets, gradient
+stops and layout numbers are stronger references, not native screenshots.
+Composition's alpha-mask DropShadow BlurRadius=12 is not proven equivalent to
+the SVG Gaussian blur. Native Mica, OS caption buttons, template elevation
+borders, font fallback/rasterization, fractional-DPI rounding, adaptive wrapping,
+HC border thickness, animated progress, mascot motion and conditional/runtime
+states still require same-head native captures at a matched scale. The browser
+suppresses its layout-consuming scrollbar in the wizard body to model a resting
+WinUI overlay scrollbar; this does not reproduce its hover visuals. No app
+behavior was changed to fit the preview.
+
 ### Setup badge and choice rows
 
 Setup rows follow the current `Themes/SetupResources.xaml`, `Controls/RecommendedBadge.xaml`, `Controls/SetupGlyphTile.xaml`, `Pages/AiSetupPage.xaml`, `Pages/CapabilitiesPage.xaml` and `Pages/WelcomePage.xaml`. The shipped SettingsControls package is `8.3.260402-preview2`, whose [SettingsCard template](https://github.com/CommunityToolkit/Windows/blob/39c45efed2601b22170b9f6258c9cbe7e51031d1/components/SettingsControls/src/SettingsCard/SettingsCard.xaml) owns action-icon metrics and the interaction template. `SetupResources` overrides its resources only inside setup: a transparent background with `SubtleFillColorSecondary` / `SubtleFillColorTertiary` pointer-over and pressed fills, a bottom-only 1px `DividerStrokeColorDefault` border, 0,10,0,10 padding and MinHeight 56. Setup rows have no card backplate; a group adds one top `setupHairline` and each row draws its own bottom hairline.
 
 - **Accent badge:** BadgeAccent composes Badge with Caption typography, a transparent fill, 1px `accentText` border, `sm` corners, and exact 8,4 padding. Both text and border use `AccentTextFillColorPrimaryBrush`; disabled uses `TextFillColorDisabledBrush`. It is read-only and has no hover/pressed action. It remains a Components control and existing status-pill Badge instances keep their geometry and tones. Setup no longer uses it: `RecommendedBadge` renders inline SemiBold caption text (`SetupInlineRecommendedTextStyle`, `captionStrong`) in the setup accent, 8px after the row title, and switches to `TextFillColorDisabledBrush` when disabled.
-- **Provider option:** SetupOptionCard is the `CompactChoice` SettingsCard row in `Pages/AiSetupPage.xaml`: transparent, square corners, bottom-only `setupHairline` and MinHeight 64. A 40px `setupTile` tile with 8px corners holds a 24x24 Viewbox containing the 42px ProviderArtwork, 16px before the title (`SetupRowTitleTextStyle`, 15/22 SemiBold) and detail (`SetupRowDescriptionTextStyle`, 13/18 secondary), which are 2px apart. Trailing body action text (112px maximum width) precedes the 13px chevron with a 14px leading margin. The artwork explicitly requests Dark, even on light pages; the representative glyph is not provider branding.
+- **Provider option:** SetupOptionCard is the `CompactChoice` SettingsCard row in `Pages/AiSetupPage.xaml`: transparent, square corners, bottom-only `setupHairline` and MinHeight 64. A 40px `setupTile` tile with 8px corners holds a 24x24 Viewbox containing the 42px ProviderArtwork, 16px before the title (`SetupRowTitleTextStyle`, 15/22 SemiBold) and detail (`SetupRowDescriptionTextStyle`, 13/18 secondary), which are 2px apart. The Toolkit HeaderPanel reserves 24px before trailing body action text (112px maximum width), followed by the 13px chevron with a 14px leading margin. The artwork explicitly requests Dark, even on light pages. The reference now embeds the actual bundled Claude SVG; it does not substitute a generic Fluent glyph for provider branding.
 - **Capability and gateway choices:** CapabilityOptionRow is a ListViewItem with `SetupChoiceItemStyle` (padding 16,0,0,0, MinHeight 64). A 40px SetupGlyphTile precedes the title, inline Recommended text and 13/18 detail, with 12px top/bottom and 16px trailing text margins. A 1px `setupHairline` runs along the bottom of the text column, starting after the tile; the last choice has none. Selection shows the native ListView accent pill and turns the tile `setupTileSelected` with an accent glyph; `ListViewItemBackgroundSelected` is transparent, so the row itself is not filled. The Welcome gateway choice uses the same pattern. Capabilities keeps the Choose tools individually SettingsExpander, with the eight capability toggle rows inside.
 
 SetupOptionCard and CapabilityOptionRow both preview `subtleHover` / `subtlePressed` fills. In setup these now match the native pointer-over and pressed brushes (`SubtleFillColorSecondary` / `SubtleFillColorTertiary`), including selected rows. The hairline never changes on hover, and pointer exit restores transparency without changing layout or tinting text, tiles or artwork. The provider row previews square corners like native; choice rows preview `sm` corners. Native minimum sizes, Toolkit transitions and adaptive reflow, ListView selection animation and focus visuals, and provider image loading remain native behavior. Both preview controls use transparent interaction fills in high contrast, rather than simulating native system-highlight states.
