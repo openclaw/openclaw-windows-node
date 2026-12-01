@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Reactor;
@@ -77,7 +78,27 @@ internal sealed class ChatMarkdownLinkActions
         internal bool PreserveRetryGuardOnClose;
     }
 
-    private static readonly ConditionalWeakTable<Hyperlink, Binding> Bindings = new();
+    // A ConditionalWeakTable keyed by the projected Hyperlink loses entries when the GC collects
+    // the projection wrapper, and the next click then arrives on a new wrapper with no binding.
+    // Store the binding on the native element so every wrapper for the same Hyperlink finds it.
+    private static class Bindings
+    {
+        private static readonly DependencyProperty Property = DependencyProperty.RegisterAttached(
+            "ChatLinkBinding", typeof(object), typeof(ChatMarkdownLinkActions), new PropertyMetadata(null));
+
+        internal static bool TryGetValue(Hyperlink link, [NotNullWhen(true)] out Binding? binding) =>
+            (binding = link.GetValue(Property) as Binding) is not null;
+
+        internal static void AddOrUpdate(Hyperlink link, Binding binding) => link.SetValue(Property, binding);
+
+        internal static bool Remove(Hyperlink link)
+        {
+            if (!TryGetValue(link, out _)) return false;
+            link.ClearValue(Property);
+            return true;
+        }
+    }
+
     private static readonly ConditionalWeakTable<FrameworkElement, PreviewState> PreviewStates = new();
 
     // The rich-text setter runs after Reactor reconciles the inlines. Bind here, not in

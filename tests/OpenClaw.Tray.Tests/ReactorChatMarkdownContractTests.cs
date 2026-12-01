@@ -142,6 +142,18 @@ public sealed class ReactorChatMarkdownContractTests
     }
 
     [Fact]
+    public void LinkBindingsLiveOnTheNativeHyperlinkNotItsCollectableProjection()
+    {
+        // A table keyed by the projected Hyperlink silently drops clicks after the wrapper is collected.
+        var source = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Chat", "ChatMarkdownLinkActions.cs"));
+        Assert.DoesNotContain("ConditionalWeakTable<Hyperlink", source, StringComparison.Ordinal);
+        Assert.Contains("DependencyProperty.RegisterAttached(", source, StringComparison.Ordinal);
+        Assert.Contains("link.SetValue(Property, binding)", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FailedPreviewRetryGuardAllowsRetryWhenItsSourceChanges()
     {
         var guard = new ChatMarkdownPreviewRetryGuard();

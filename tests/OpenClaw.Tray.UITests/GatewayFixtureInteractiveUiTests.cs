@@ -223,7 +223,9 @@ public sealed partial class GatewayFixtureUiTests
             await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
             run.Gateway.Interactive!.Playback.Select("nested-tools");
             await run.InvokeAsync("app.chat.send", new { threadId = GatewayScenario.EmptySessionKey, message = "Synthetic chat link proof." });
-            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "FIXTURE INTERACTIVE COMPLETE"), "answer with links");
+            // The final event can rebuild the message, so resolve the link only after the run settles.
+            await WaitUiAsync(run, () => FindById(run, "ChatRunProgress") is null &&
+                IsVisibleInTimeline(run, "FIXTURE INTERACTIVE COMPLETE"), "settled answer with links");
             var linkCondition = new System.Windows.Automation.PropertyCondition(
                 System.Windows.Automation.AutomationElement.ControlTypeProperty,
                 System.Windows.Automation.ControlType.Hyperlink);
@@ -237,6 +239,15 @@ public sealed partial class GatewayFixtureUiTests
                     System.Windows.Automation.SelectionItemPattern.IsSelectedProperty, true)) is { } selected &&
                 selected.Current.Name is { Length: > 0 } name && name is not ("Files" or "Subagents" or "Dashboard"),
                 "link opened as the selected side-panel tab");
+            // The panel's address field, not just any tab, must carry the clicked link's target.
+            var editCondition = new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.Edit);
+            await WaitUiAsync(run, () => FindFirstSnapshotMatch(run, editCondition, element =>
+                    element.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out var pattern) &&
+                    ((System.Windows.Automation.ValuePattern)pattern).Current.Value.StartsWith(
+                        "https://github.com/openclaw/openclaw-windows-node/actions", StringComparison.Ordinal)) is not null,
+                "side-panel browser address shows the clicked link");
             await CaptureIfRequestedAsync(run, "interactive-chat-link-side-panel.png");
         }, scenario: GatewayScenario.CreateInteractive());
     }
