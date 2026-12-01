@@ -1145,7 +1145,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var client = Assert.Single(_factory.CreatedClients);
         armed = true;
         var handoff = client.DataClient.HandshakeAuthorizationAsync!(CancellationToken.None);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await entered.Task.WaitAsync(StepTimeout);
         _registry.AddOrUpdate(_registry.GetById("gw-local")! with { SharedGatewayToken = "rotated-http-token" });
         release.SetResult();
         var result = await handoff;
