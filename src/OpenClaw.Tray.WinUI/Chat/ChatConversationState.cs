@@ -2910,7 +2910,16 @@ internal sealed class ChatConversationState
                         var mapped = toolEvent is ChatToolStartEvent start
                             ? start with { ActivatesTurn = activatesTurn }
                             : toolEvent;
-                        ApplyEventLocked(threadId, ChatContentFormatting.TruncateChatEvent(mapped), partMetadata);
+                        var toolMetadata = toolEvent is ChatToolStartEvent { ToolName: "sessions_yield" } &&
+                            message.Ts > 0
+                                ? partMetadata with
+                                {
+                                    HandoffStartTimestampMs = message.Ts,
+                                    HandoffStartFromProducer = !message.IsTranscriptSnapshot,
+                                    HandoffStartFromTranscript = message.IsTranscriptSnapshot,
+                                }
+                                : partMetadata;
+                        ApplyEventLocked(threadId, ChatContentFormatting.TruncateChatEvent(mapped), toolMetadata);
                     }
                 }
             }
@@ -3037,16 +3046,28 @@ internal sealed class ChatConversationState
 
                 if (mapped is not null)
                 {
+                    var timestampMs = ChatEventMapper.ProducerTimestampMs(evt.Ts) ?? 0;
+                    var metadata = BuildLiveMetaLocked(threadId, timestampMs) with { LiveRunId = evt.RunId };
+                    if (mapped is ChatToolStartEvent
+                        {
+                            ToolName: "sessions_yield",
+                            IsExecutionStart: true,
+                        } handoffStart)
+                    {
+                        metadata = metadata with
+                        {
+                            HandoffStartTimestampMs = handoffStart.ProducerStartedAtMs,
+                            HandoffStartFromProducer = handoffStart.ProducerStartedAtMs is > 0,
+                        };
+                    }
                     ApplyEventLocked(
                         threadId,
                         ChatContentFormatting.TruncateChatEvent(mapped),
-                        BuildLiveMetaLocked(
-                            threadId,
-                            evt.Ts > 0 ? (long)evt.Ts : 0) with { LiveRunId = evt.RunId });
+                        metadata);
                     toolMetadata = BuildToolMetadataWriteLocked(
                         threadId,
                         mapped,
-                        evt.Ts > 0 ? (long)evt.Ts : 0);
+                        timestampMs);
                     snapshots.Add(BuildSnapshotLocked(context));
                 }
                 else if (TryResolveTerminalApprovalLocked(evt, threadId))
@@ -3905,13 +3926,32 @@ internal sealed class ChatConversationState
                     OpenClawSeq = metadata.OpenClawSeq ?? existingProgress.OpenClawSeq,
                     Presentation = entry.Presentation,
                 };
-            else if (metadata.Presentation is not null &&
-                evt is ChatToolStartEvent { ToolCallId: not null } tool &&
+            else if (evt is ChatToolStartEvent { ToolCallId: not null } tool &&
                 entry.Kind == ChatTimelineItemKind.ToolCall &&
                 entry.ToolRunId == tool.RunId &&
                 (entry.ToolCallId == tool.ToolCallId || entry.ToolCorrelationIds?.Contains(tool.ToolCallId) == true) &&
-                threadMetadata.TryGetValue(entry.Id, out var existing))
-                threadMetadata[entry.Id] = existing with { Presentation = metadata.Presentation };
+                threadMetadata.TryGetValue(entry.Id, out var existing) &&
+                (metadata.Presentation is not null ||
+                    tool.IsExecutionStart && tool.ToolName == "sessions_yield" ||
+                    tool.ToolName == "sessions_yield" &&
+                    (metadata.HandoffStartFromProducer || metadata.HandoffStartFromTranscript)))
+            {
+                var isHandoffStart = tool.IsExecutionStart && tool.ToolName == "sessions_yield";
+                var hasProducerHandoffTime = tool.ToolName == "sessions_yield" &&
+                    metadata.HandoffStartFromProducer;
+                var hasTranscriptHandoffTime = tool.ToolName == "sessions_yield" &&
+                    metadata.HandoffStartFromTranscript;
+                var handoffTiming = isHandoffStart || hasProducerHandoffTime || hasTranscriptHandoffTime
+                    ? existing.MergeHandoffTimingFrom(metadata)
+                    : existing;
+                threadMetadata[entry.Id] = existing with
+                {
+                    Presentation = metadata.Presentation ?? existing.Presentation,
+                    HandoffStartTimestampMs = handoffTiming.HandoffStartTimestampMs,
+                    HandoffStartFromProducer = handoffTiming.HandoffStartFromProducer,
+                    HandoffStartFromTranscript = handoffTiming.HandoffStartFromTranscript,
+                };
+            }
             else if (metadata.LiveRunId is not null &&
                 entry.Id == liveAssistantId &&
                 !Equals(current.Entries.FirstOrDefault(previous => previous.Id == entry.Id), entry) &&

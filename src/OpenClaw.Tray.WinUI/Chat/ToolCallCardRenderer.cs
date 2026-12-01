@@ -819,7 +819,11 @@ internal static class ToolCallCardRenderer
         if (props.OnOpenSession is { } openSession &&
             row.Subagent is { ChildSessionKey: { } key } subagent &&
             props.CanOpenSession?.Invoke(key) == true)
-            return new(() => openSession(key), LocalizationHelper.Format("Chat_Tool_OpenSubagent", subagent.Label));
+            return new(() =>
+            {
+                if (props.CanOpenSession?.Invoke(key) == true)
+                    openSession(key);
+            }, LocalizationHelper.Format("Chat_Tool_OpenSubagent", subagent.Label));
         return null;
     }
 

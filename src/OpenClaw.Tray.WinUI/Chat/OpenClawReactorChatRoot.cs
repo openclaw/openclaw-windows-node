@@ -435,7 +435,12 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 effectiveThread is not null && questionSnapshot?.Prompts.Any(prompt =>
                     prompt.Request.Status == "pending" && ChatQuestionCoordinator.Matches(
                         prompt.Request, effectiveThread.Id, effectiveThread.AgentId)) == true,
-                awaitingSubagents: isGatewayConnected && effectiveThread?.WaitingForSubagents == true, metadata: entryMetadata),
+                awaitingSubagents: isGatewayConnected && effectiveThread?.WaitingForSubagents == true,
+                metadata: entryMetadata,
+                subagentWait: isGatewayConnected
+                    ? ChatSubagentPresentation.ProjectWait(
+                        effectiveThread, timeline, snapshot.Threads, entryMetadata, questionSnapshot, snapshot.Timelines)
+                    : null),
             fileDownloader,
             Session: effectiveThread,
             ShowReasoning: showChatThinking &&
@@ -456,8 +461,17 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             ChildThreads: subagentChildren,
             OnOpenWorkspaceFile: nativeProvider is not null && _panels.AreSubagentsReady && panelSession is { } fileSession
                 ? path => _panels.OpenFile(new(fileSession, path), panelRevision) : null,
-            CanOpenSession: isGatewayConnected && panelSession is { } parentSession
-                ? key => ChatToolRowLinks.IsOpenableSubagent(snapshot.Threads, parentSession, key)
+            CanOpenSession: isGatewayConnected && panelSession is { } toolParentSession
+                ? key => latestSnapshot.Current is { } current &&
+                    string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) &&
+                    ChatToolRowLinks.IsOpenableSubagent(
+                        current.Threads, selectedIdRef.Current, toolParentSession, key)
+                : null,
+            CanOpenHandoffSession: isGatewayConnected && panelSession is { } handoffParentSession
+                ? key => latestSnapshot.Current is { } current &&
+                    string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) &&
+                    ChatToolRowLinks.IsOpenableHandoffChild(
+                        current.Threads, selectedIdRef.Current, handoffParentSession, key)
                 : null,
             OnOpenSession: isGatewayConnected
                 ? key => props.ComposerSession.Controller.TrySelectSession(key) : null,

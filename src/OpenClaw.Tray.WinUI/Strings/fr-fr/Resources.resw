@@ -8116,7 +8116,11 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>Aucun sous-agent dans la liste actuelle des sessions.</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>Sous-agents : {0} en cours, {1} terminés</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>En cours</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>En pause</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>En arrière-plan</value></data>
+  <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>En cours en arrière-plan</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>En attente</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>En attente d’approbation</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>Terminé</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>Arrêté</value></data>
   <data name="Chat_Subagents_Failed" xml:space="preserve"><value>Échec</value></data>
