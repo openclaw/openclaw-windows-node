@@ -10324,7 +10324,6 @@
   <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>醒醒，我的朋友！</value></data>
   <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw 無法完成此操作。繼續之前，請查看目前的提示。</value></data>
   <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>無法連線您的 AI</value></data>
-  <data name="AskOpenClaw_Busy" xml:space="preserve"><value>OpenClaw 仍在處理另一個要求。請稍後再試。</value></data>
   <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>傳訊息給 OpenClaw</value></data>
   <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>詢問設定、頻道、模型或遇到的問題</value></data>

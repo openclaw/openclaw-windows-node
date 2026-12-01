@@ -173,7 +173,7 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
         if (sent || !string.Equals(sentContextKey, SensitiveInputContextKey(current), StringComparison.Ordinal))
             return false;
         return string.Equals(sentSessionId, currentSessionId, StringComparison.Ordinal) &&
-            current.Notice is AskOpenClawNotice.None or AskOpenClawNotice.NotSent or AskOpenClawNotice.Busy;
+            current.Notice is AskOpenClawNotice.None or AskOpenClawNotice.NotSent;
     }
 
     /// <summary>

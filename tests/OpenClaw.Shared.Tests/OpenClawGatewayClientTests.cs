@@ -2889,6 +2889,19 @@ public class OpenClawGatewayClientTests
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
 
+    [Fact]
+    public async Task BoundedRequest_ClosedAfterReadinessCheck_ReportsNotSent()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        helper.ClearPendingRequests();
+
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, client.ChatFrames);
+    }
+
     [Theory]
     [InlineData(GatewayRequestOutcomeUnknownReason.Cancelled)]
     [InlineData(GatewayRequestOutcomeUnknownReason.ConnectionLost)]

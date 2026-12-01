@@ -10325,7 +10325,6 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Word wakker, mijn vriend!</value></data>
   <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw kon deze actie niet voltooien. Controleer de huidige vraag voordat u doorgaat.</value></data>
   <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Kan uw AI niet verbinden</value></data>
-  <data name="AskOpenClaw_Busy" xml:space="preserve"><value>OpenClaw is nog bezig met een ander verzoek. Probeer het zo opnieuw.</value></data>
   <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Annuleren</value></data>
   <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Bericht aan OpenClaw</value></data>
   <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Vraag naar installatie, kanalen, modellen of een probleem</value></data>

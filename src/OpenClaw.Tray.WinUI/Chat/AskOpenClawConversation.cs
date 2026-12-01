@@ -58,7 +58,6 @@ public enum AskOpenClawNotice
     None,
     AiUnavailable,
     ReplyUnknown,
-    Busy,
     NotSent,
     Failed,
     SessionRestarted,
@@ -137,7 +136,7 @@ public sealed class AskOpenClawConversation
     private string _sessionId;
     private long _generation;
     private long _nextEntryId;
-    private long? _lastConnectedEpoch;
+    private (IOperatorGatewayClient Client, long Epoch)? _lastConnection;
     private bool _activated;
     private bool _busy;
     private bool _thinking;
@@ -257,13 +256,14 @@ public sealed class AskOpenClawConversation
                 if (_activated && _sync == SyncNeed.None)
                     _sync = SyncNeed.Refresh;
             }
-            else if (epoch != _lastConnectedEpoch)
+            else if (_lastConnection is not { } last || !ReferenceEquals(last.Client, client) || last.Epoch != epoch)
             {
-                if (_lastConnectedEpoch is not null && _activated && _sync == SyncNeed.None)
+                // Epochs count per client instance, so a replaced client is a new connection too.
+                if (_lastConnection is not null && _activated && _sync == SyncNeed.None)
                     _sync = SyncNeed.Refresh;
                 // A new connection earns one fresh attempt at a failed sync.
                 _syncFailed = false;
-                _lastConnectedEpoch = epoch;
+                _lastConnection = (client!, epoch.Value);
             }
         }
         RaiseChanged();
@@ -359,6 +359,14 @@ public sealed class AskOpenClawConversation
                 string.Join(", ", options.Select(option => option.Label)));
     });
 
+    /// <summary>The option indexes a multi-select step starts with: the options its <c>initialValue</c> lists.</summary>
+    public static int[] InitialPicks(SystemAgentChatStep? step) =>
+        step is { Kind: SystemAgentChatStepKind.MultiSelect, InitialValue: { ValueKind: JsonValueKind.Array } initial }
+            ? Enumerable.Range(0, step.Options.Count)
+                .Where(index => initial.EnumerateArray().Any(value => JsonElement.DeepEquals(value, step.Options[index].Value)))
+                .ToArray()
+            : [];
+
     /// <summary>Cancels the live wizard step. Only offered when the Gateway advertises wizard cancel.</summary>
     public Task<bool> CancelStepAsync(string stepId) => SendTurnAsync(() =>
         _step is { } step && step.Id == stepId && _client() is { } client && SystemAgentChatClient.CanCancelWizard(client)
@@ -439,31 +447,18 @@ public sealed class AskOpenClawConversation
     /// <summary>Maps a failed turn. Any rejoin or restart it schedules runs from the sync loop.</summary>
     private void HandleSendFailureLocked(Exception ex, AskOpenClawEntry entry, TurnPlan plan)
     {
-        switch (ex)
-        {
-            case NotSupportedException or GatewayRequestNotSentException:
-                // Nothing was transmitted: undo the optimistic row and give the text back.
-                RemoveEntryAndRestoreDraftLocked(entry, plan);
-                _notice = AskOpenClawNotice.NotSent;
-                _failureOperation = AskOpenClawFailureOperation.None;
-                return;
-            case GatewayRequestOutcomeUnknownException:
-                // The turn may have run. Keep the row, never resend, and re-read the live state.
-                MarkOutcomeUnknownLocked(entry);
-                _notice = AskOpenClawNotice.ReplyUnknown;
-                _failureOperation = AskOpenClawFailureOperation.None;
-                ClearLiveControlsLocked();
-                return;
-            case SystemAgentChatProtocolException:
-                _notice = AskOpenClawNotice.Failed;
-                _failureOperation = AskOpenClawFailureOperation.Action;
-                ClearLiveControlsLocked();
-                return;
-        }
-
         var detail = GatewayRequestErrors.DetailCode(ex);
-        if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable)
+        if (ex is NotSupportedException or GatewayRequestNotSentException)
         {
+            // Nothing was transmitted: undo the optimistic row and give the text back.
+            RemoveEntryAndRestoreDraftLocked(entry, plan);
+            _notice = AskOpenClawNotice.NotSent;
+            _failureOperation = AskOpenClawFailureOperation.None;
+        }
+        else if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable)
+        {
+            // The Gateway checks inference before it creates a session, so this turn never ran.
+            RemoveEntryAndRestoreDraftLocked(entry, plan);
             _notice = AskOpenClawNotice.AiUnavailable;
             _failureOperation = AskOpenClawFailureOperation.None;
             _sync = SyncNeed.Welcome;
@@ -471,21 +466,23 @@ public sealed class AskOpenClawConversation
         }
         else if (detail == GatewayRequestErrors.SystemAgentSessionInvalidated)
         {
-            // The Gateway rejected the turn for an unknown session; the user decides whether to resend.
+            // The session is gone; the user decides whether to resend.
             RemoveEntryAndRestoreDraftLocked(entry, plan);
             RestartSessionLocked(notify: true);
         }
-        else if (GatewayRequestErrors.Code(ex) == "UNAVAILABLE")
+        else if (ex is GatewayRequestOutcomeUnknownException || GatewayRequestErrors.Code(ex) == "UNAVAILABLE")
         {
-            // The helper refused the turn (another turn is running); the user may resend.
-            RemoveEntryAndRestoreDraftLocked(entry, plan);
-            _notice = AskOpenClawNotice.Busy;
+            // The turn may have run: plain UNAVAILABLE can follow a completed turn. Keep the row,
+            // never resend, and re-read the live state.
+            MarkOutcomeUnknownLocked(entry);
+            _notice = AskOpenClawNotice.ReplyUnknown;
             _failureOperation = AskOpenClawFailureOperation.None;
+            ClearLiveControlsLocked();
         }
         else
         {
-            // The Gateway refused the turn (for example a stale step answer). Hide the controls that
-            // produced it and rejoin without input so the Gateway's current step is shown.
+            // The Gateway refused the turn (for example a stale step answer) or sent a malformed reply.
+            // Hide the controls that produced it and rejoin without input so the current step is shown.
             _notice = AskOpenClawNotice.Failed;
             _failureOperation = AskOpenClawFailureOperation.Action;
             ClearLiveControlsLocked();
@@ -544,7 +541,7 @@ public sealed class AskOpenClawConversation
                 generation = _generation;
                 sessionId = _sessionId;
                 _busy = true;
-                _lastConnectedEpoch ??= epoch;
+                _lastConnection ??= (client, epoch);
             }
             RaiseChanged();
 
@@ -780,7 +777,7 @@ public sealed class AskOpenClawConversation
         _question = null;
         _sensitive = false;
         _pendingAction = null;
-        _lastConnectedEpoch = null;
+        _lastConnection = null;
         SetDraftLocked(string.Empty);
     }
 

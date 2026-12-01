@@ -10324,7 +10324,6 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Réveille-toi, mon ami !</value></data>
   <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw n’a pas pu terminer cette action. Vérifiez l’instruction actuelle avant de continuer.</value></data>
   <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Impossible de connecter votre IA</value></data>
-  <data name="AskOpenClaw_Busy" xml:space="preserve"><value>OpenClaw traite encore une autre demande. Réessayez dans un instant.</value></data>
   <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Annuler</value></data>
   <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Envoyer un message à OpenClaw</value></data>
   <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Posez une question sur la configuration, les canaux, les modèles ou un problème</value></data>

@@ -276,11 +276,6 @@ public class SettingsManager
     private static Dictionary<string, List<string>>? NullIfEmpty(Dictionary<string, List<string>> pins) =>
         pins.Count == 0 ? null : pins;
 
-    /// <summary>The last Home tab tag the user selected for a Gateway scope, or null when none was saved.</summary>
-    public string? GetHomeTab(string? scopeKey) =>
-        _data.HomeTabByGateway is { } tabs &&
-        tabs.TryGetValue(OpenClawTray.Presentation.PinnedPages.ScopeKey(scopeKey), out var tab) ? tab : null;
-
     public void SetHomeTab(string? scopeKey, string tag)
     {
         var all = CloneHomeTabs(_data.HomeTabByGateway);

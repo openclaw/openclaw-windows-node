@@ -922,13 +922,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 }));
         }
         // Status and attachment rows can be inserted before this stable editor/toolbar tail.
-        if (props.Compact && props.Minimal)
-            composerChildren.Add(Grid(
-                [GridSize.Star(), GridSize.Auto],
-                [GridSize.Auto],
-                input.WithKey("chat-composer-input").Margin(8, 0).Grid(column: 0),
-                primaryAction.VAlign(VerticalAlignment.Bottom).Margin(4, 0, 0, 0).Grid(column: 1)));
-        else if (props.Compact)
+        if (props.Compact)
             composerChildren.Add(Grid(
                 [GridSize.Auto, GridSize.Star(), GridSize.Auto, GridSize.Auto],
                 [GridSize.Auto],

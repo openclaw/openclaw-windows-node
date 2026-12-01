@@ -219,6 +219,18 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
+    public async Task ReplacedClientWithTheSameEpoch_RefreshesTheConversation()
+    {
+        var f = await Fixture.ReadyAsync();
+        var replacement = DispatchProxy.Create<IOperatorGatewayClient, AskWire>();
+        f.Client = replacement;
+
+        await f.Conversation.OnConnectionChangedAsync();
+
+        Assert.Equal(["history"], ((AskWire)(object)replacement).Kinds());
+    }
+
+    [Fact]
     public async Task NotSent_RemovesRowAndRestoresTheText()
     {
         var f = await Fixture.ReadyAsync();
@@ -236,18 +248,35 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
-    public async Task Busy_KeepsTheTextWithoutAutomaticRetry()
+    public async Task Unavailable_TreatsTheTurnAsUnknownAndRejoinsWithoutResending()
     {
         var f = await Fixture.ReadyAsync();
-        f.Wire.Chat.Enqueue(Throw(GatewayRequestErrors.Create("Server is busy", "UNAVAILABLE", null)));
+        f.Wire.Chat.Enqueue(Throw(GatewayRequestErrors.Create("Persist failed", "UNAVAILABLE", null)));
+        f.Wire.History.Enqueue(Turns());
 
-        await f.Conversation.SendMessageAsync("Fix WhatsApp");
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
 
         var snapshot = f.Conversation.Snapshot();
-        Assert.Equal(AskOpenClawNotice.Busy, snapshot.Notice);
+        Assert.Equal(AskOpenClawNotice.ReplyUnknown, snapshot.Notice);
+        Assert.Equal(string.Empty, snapshot.Draft);
+        Assert.Contains(snapshot.Entries, entry => entry.Text == "Fix WhatsApp" && entry.OutcomeUnknown);
+        Assert.Equal(["history", "welcome", "message", "welcome", "history"], f.Wire.Kinds());
+    }
+
+    [Fact]
+    public async Task InferenceUnavailableOnSend_RemovesTheRowAndRestoresTheText()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(Detail(GatewayRequestErrors.SystemAgentInferenceUnavailable)));
+
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.AiUnavailable, snapshot.Notice);
         Assert.Equal("Fix WhatsApp", snapshot.Draft);
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.Kind == AskOpenClawEntryKind.User);
+        Assert.True(snapshot.CanRetry);
         Assert.Equal(["history", "welcome", "message"], f.Wire.Kinds());
-        Assert.True(snapshot.InputEnabled);
     }
 
     [Fact]
@@ -497,6 +526,17 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
+    public async Task MultiSelect_StartsWithTheStepsInitialValues()
+    {
+        var f = await Fixture.ReadyAsync("""
+            {"reply":"Pick","step":{"id":"m","type":"multiselect","initialValue":[{"x":2},"gone"],
+             "options":[{"value":1,"label":"One"},{"value":{"x":2},"label":"Two"}]}}
+            """);
+
+        Assert.Equal([1], AskOpenClawConversation.InitialPicks(f.Conversation.Snapshot().Step));
+    }
+
+    [Fact]
     public async Task QuestionAnswer_SendsOptionReplyAndKeepsTheDraft()
     {
         var f = await Fixture.ReadyAsync("""
@@ -698,7 +738,7 @@ public sealed class AskOpenClawConversationTests
             Conversation = new AskOpenClawConversation(() => Client, () => Scope, () => $"s{++_sessions}");
         }
 
-        public IOperatorGatewayClient Client { get; }
+        public IOperatorGatewayClient Client { get; set; }
         public AskWire Wire { get; }
         public AskOpenClawConversation Conversation { get; }
         public string Scope { get; set; } = "gateway-a";

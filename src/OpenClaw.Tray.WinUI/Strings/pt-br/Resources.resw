@@ -10377,7 +10377,6 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Acorde, meu amigo!</value></data>
   <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>O OpenClaw não conseguiu concluir essa ação. Revise a pergunta atual antes de continuar.</value></data>
   <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Não foi possível conectar sua IA</value></data>
-  <data name="AskOpenClaw_Busy" xml:space="preserve"><value>O OpenClaw ainda está trabalhando em outra solicitação. Tente novamente em instantes.</value></data>
   <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Cancelar</value></data>
   <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Mensagem para o OpenClaw</value></data>
   <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Pergunte sobre configuração, canais, modelos ou um problema</value></data>

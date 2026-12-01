@@ -2,7 +2,7 @@
 // the live wizard step or question, the masked secret input and connection states. The transcript and
 // free-text composer belong to OpenClawReactorChatRoot (through AskOpenClawChatDataProvider); these cards
 // cover only what the shared chat has no element for. The conversation owns every piece of state except
-// the secret's text and the multi-select picks, which reset whenever the step changes.
+// the secret's text and the multi-select picks, which restart from the step's defaults whenever it changes.
 //
 // Usage:
 //   props with
@@ -43,7 +43,7 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
         var conversation = props.Conversation;
         var (snapshot, setSnapshot) = UseState(conversation.Snapshot(), threadSafe: true);
         var (secret, setSecret) = UseState(string.Empty);
-        var (picked, setPicked) = UseState(Array.Empty<int>());
+        var (picked, setPicked) = UseState(AskOpenClawConversation.InitialPicks(snapshot.Step));
         var (linkFailed, setLinkFailed) = UseState(false);
         var dispatcher = UseRef(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         var announce = this.UseAnnounce();
@@ -58,7 +58,7 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
         var stepKey = snapshot.Step?.Id ?? snapshot.Question?.Id ?? string.Empty;
         UseEffect((Func<Action>)(() =>
         {
-            setPicked(Array.Empty<int>());
+            setPicked(AskOpenClawConversation.InitialPicks(snapshot.Step));
             setLinkFailed(false);
             setSecret(string.Empty);
             return static () => { };
@@ -151,7 +151,6 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
             "We couldn't confirm the reply. Select Try again to refresh the conversation; your message won't be resent."),
         AskOpenClawNotice.ReplyUnknown => L("AskOpenClaw_ReplyUnknown",
             "We couldn't confirm the reply. Review the conversation before sending again; your message won't be resent."),
-        AskOpenClawNotice.Busy => L("AskOpenClaw_Busy", "OpenClaw is still working on another request. Try again in a moment."),
         AskOpenClawNotice.NotSent => L("AskOpenClaw_NotSent", "Your message wasn't sent. Check the connection and try again."),
         AskOpenClawNotice.Failed => snapshot.FailureOperation switch
         {

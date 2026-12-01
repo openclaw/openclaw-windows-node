@@ -2122,7 +2122,16 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         _logger.Info($"[GatewayClient] Sending bounded frame: {method}");
         var requestId = Guid.NewGuid().ToString();
-        var pending = _pendingRequests.RegisterWizard(requestId, method);
+        PendingRequestRegistration<JsonElement> pending;
+        try
+        {
+            pending = _pendingRequests.RegisterWizard(requestId, method);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // The connection closed after the readiness check; no frame was written.
+            throw new GatewayRequestNotSentException($"{method} was not sent: {ex.Message}");
+        }
         try
         {
             GenerationBoundSendOutcome sendOutcome;
