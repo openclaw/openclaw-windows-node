@@ -27,7 +27,7 @@ internal static class InstallerStartupShortcut
         {
             return false;
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return true;
         }
