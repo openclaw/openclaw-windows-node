@@ -114,7 +114,7 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             if (dedicated)
             {
                 sessionKey = await _dedicatedSessions.GetOrCreateAsync(gatewayId,
-                    () => provider.CreateQuickChatSessionAsync(snapshot.ComposeTarget.AgentId, ct), ct);
+                    () => provider.CreateQuickChatSessionAsync(snapshot, ct), ct);
             }
             ct.ThrowIfCancellationRequested();
             if (!ReferenceEquals(provider, _app?.ChatProvider) || gatewayId != _app?.Registry?.GetActive()?.Id)

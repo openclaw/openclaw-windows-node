@@ -1150,14 +1150,26 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         CreateDraftSessionAsync(agentId: null, cancellationToken);
 
     /// <summary>
-    /// Creates the floating claw's independent quick-chat conversation as a root session.
-    /// It must not name the compose target as a parent: a fresh Gateway advertises its main
-    /// key before storing that session and rejects an unknown parent (#2316).
+    /// Creates the floating claw's independent quick-chat conversation. When the compose
+    /// target is a stored session it runs <c>/new</c> from it, keeping the parent link and
+    /// command hooks. A fresh Gateway advertises its main key before storing that session
+    /// and rejects it as an unknown parent, so an unstored target gets a root session (#2316).
     /// </summary>
     internal async Task<string> CreateQuickChatSessionAsync(
-        string? agentId, CancellationToken cancellationToken)
+        ChatDataSnapshot snapshot, CancellationToken cancellationToken)
     {
-        var result = await CreateDraftSessionAsync(agentId, cancellationToken).ConfigureAwait(false);
+        var target = snapshot.ComposeTarget;
+        if (target.SessionKey is { Length: > 0 } parentKey &&
+            snapshot.Threads.Any(t => string.Equals(t.Id, parentKey, StringComparison.Ordinal)))
+        {
+            var lifecycle = await ExecuteLifecycleCommandAsync(parentKey, ChatLifecycleCommandKind.New)
+                .ConfigureAwait(false);
+            if (!lifecycle.Succeeded || lifecycle.NewSessionKey is null)
+                throw new InvalidOperationException("The dedicated conversation could not be created.");
+            return lifecycle.NewSessionKey;
+        }
+
+        var result = await CreateDraftSessionAsync(target.AgentId, cancellationToken).ConfigureAwait(false);
         if (!result.IsSupported || !result.Ok || string.IsNullOrWhiteSpace(result.Key))
             throw new InvalidOperationException(result.Error ?? "The dedicated conversation could not be created.");
         try { await _bridge.RequestSessionsAsync().ConfigureAwait(false); }

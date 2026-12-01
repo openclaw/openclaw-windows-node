@@ -11032,14 +11032,36 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var snap = await provider.LoadAsync();
         Assert.True(snap.ComposeTarget.IsReady);
 
-        var key = await provider.CreateQuickChatSessionAsync(
-            snap.ComposeTarget.AgentId, CancellationToken.None);
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
 
         Assert.Equal("agent:main:new-session", key);
         var request = Assert.Single(bridge.CreateSessionRequests);
         Assert.Null(request.ParentSessionKey);
         Assert.Equal("main", request.AgentId);
         Assert.True(bridge.RequestSessionsCallCount > 0);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_StoredComposeSession_KeepsNewCommandParentAndHooks()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", SessionId = "stored-main",
+        }]);
+        var snap = await provider.LoadAsync();
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Equal("agent:main:main", request.ParentSessionKey);
+        Assert.True(request.EmitCommandHooks);
+        Assert.False(request.SucceedsParent);
     }
 
     [Fact]
