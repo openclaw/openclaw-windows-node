@@ -1311,6 +1311,11 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         });
     }
 
+    // A lone modifier has no visible effect to wait for, so this gives the app's UI thread time to read it.
+    private static readonly TimeSpan ModifierInputSettleDelay =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_MODIFIER_SETTLE_MS"), out var settleMs) && settleMs > 0
+            ? TimeSpan.FromMilliseconds(settleMs) : TimeSpan.FromMilliseconds(500);
+
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
     [Trait("KeyboardProof", "Required")]
@@ -1384,6 +1389,25 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 
             NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
             await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true, "Tab reaches Archive");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId) is null,
+                "archived session removed from active rows");
+            await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
+                "keyboard Archive with a fast reply moves focus to its Undo");
+            await CaptureIfRequestedAsync(run, "session-archive-undo-keyboard-focus.png");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
+                "Enter on Undo restored the pinned conversation");
+
+            // Undo does not reopen the conversation, so reopen it to archive the open conversation again.
+            await SelectSessionAsync(run, renamed, key);
+            row = await WaitForElementByIdAsync(run, rowId, "restored session row");
+            row.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.HasKeyboardFocus == true, "restored row focused");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, pinId)?.Current.HasKeyboardFocus == true, "Tab reaches Unpin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true, "Tab reaches Archive again");
             // A modifier alone moves nothing, so pressing Ctrl while the reply is held keeps the Undo handoff.
             run.Gateway.HoldResponses("sessions.patch");
             try
@@ -1393,18 +1417,18 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                     request.Method == "sessions.patch" && request.SessionKey == key && request.Outcome == "pending")),
                     "held archive");
                 NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Control);
+                await Task.Delay(ModifierInputSettleDelay); // test-timing-exception: negative probe: a lone Ctrl has no observable signal and must not cancel the Undo handoff
                 await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true,
                     "Ctrl alone leaves focus on Archive while its reply is held");
             }
             finally { run.Gateway.ReleaseResponses("sessions.patch"); }
             await WaitUiAsync(run, () => FindById(run, rowId) is null,
-                "archived session removed from active rows");
+                "held archive removes the session from active rows");
             await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
-                "keyboard Archive moves focus to its Undo");
-            await CaptureIfRequestedAsync(run, "session-archive-undo-keyboard-focus.png");
+                "keyboard Archive moves focus to its Undo after a lone Ctrl");
             NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
             await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
-                "Enter on Undo restored the pinned conversation");
+                "Enter on Undo restored the conversation again");
 
             // A slow Archive must not take focus back from where the user moved it while the reply was pending.
             // Archiving Edge opened the neighbor, so reopen Edge; otherwise the slow archive re-renders the open chat.
@@ -1421,6 +1445,12 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
             await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus == true,
                 "Tab reaches the neighbor's Archive");
+            // Failure text must not let a torn-down element replace the assertion.
+            static string Describe(AutomationElement? element)
+            {
+                try { return element is null ? "no element" : $"{element.Current.AutomationId} '{element.Current.Name}'"; }
+                catch (Exception error) when (IsTornDown(error)) { return "an element that is gone"; }
+            }
             int[] movedTo;
             string movedToLabel;
             run.Gateway.HoldResponses("sessions.patch");
@@ -1435,7 +1465,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                     && AutomationElement.FocusedElement is not null, "Tab leaves Archive while its reply is held");
                 var moved = AutomationElement.FocusedElement;
                 movedTo = moved.GetRuntimeId();
-                movedToLabel = $"{moved.Current.AutomationId} '{moved.Current.Name}'";
+                movedToLabel = Describe(moved);
             }
             finally { run.Gateway.ReleaseResponses("sessions.patch"); }
             await WaitUiAsync(run, () => FindById(run, neighborId) is null
@@ -1446,12 +1476,13 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             Assert.False(FindById(run, "WorkspaceArchiveUndo")?.Current.HasKeyboardFocus == true,
                 "A slow Archive took keyboard focus after the user moved on.");
             var focusedAfter = AutomationElement.FocusedElement;
-            Assert.True(focusedAfter.GetRuntimeId().SequenceEqual(movedTo),
-                $"Focus left {movedToLabel} for {focusedAfter.Current.AutomationId} '{focusedAfter.Current.Name}' when the slow Archive finished.");
+            if (focusedAfter?.GetRuntimeId().SequenceEqual(movedTo) != true)
+                Assert.Fail($"Focus left {movedToLabel} for {Describe(focusedAfter)} when the slow Archive finished.");
 
+            // Pin, then Archive and Undo twice.
             Assert.True(run.Gateway.Requests.Count(request =>
                 request.Method == "sessions.patch" && request.SessionKey == key)
-                >= patchCount + 3);
+                >= patchCount + 5);
         }, scenario: scenario);
     }
 
