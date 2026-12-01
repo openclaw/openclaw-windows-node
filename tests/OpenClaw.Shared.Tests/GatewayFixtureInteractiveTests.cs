@@ -440,7 +440,10 @@ public sealed partial class GatewayFixtureProtocolTests
         var id = frames[^1].GetProperty("payload").GetProperty("id").GetString();
         await peer.RequestAsync("question.resolve", new { id, cancel = true });
         await peer.ThroughAsync(e => IsChat(e, "final"));
-        Assert.Equal(2, (await peer.RequestAsync("question.list", new { })).GetProperty("questions").GetArrayLength());
+        var pending = Assert.Single((await peer.RequestAsync("question.list", new { })).GetProperty("questions").EnumerateArray());
+        Assert.Equal("fixture-question-2", pending.GetProperty("id").GetString());
+        var generated = await peer.RequestAsync("question.get", new { id });
+        Assert.Equal("cancelled", generated.GetProperty("question").GetProperty("status").GetString());
         server.Interactive.ThrowIfFaulted();
     }
 

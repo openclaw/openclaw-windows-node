@@ -431,6 +431,51 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    [Fact]
+    public async Task QuestionAnsweredElsewhereWhileOfflineAndExpiredLocally_ShowsGatewayAnswerAfterReconnect()
+    {
+        // question.list omits the answered question, so only a direct question.get can replace the local expiry.
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateInteractive(), token,
+            eventDelay: TimeSpan.FromMilliseconds(30));
+        server.Interactive!.Playback.Select("question-choice");
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, sessions) => { if (sessions.Length == 5) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        using var bridge = new GatewayClientChatBridge(client);
+        var clock = new ManualTimeProvider();
+        using var questions = new ChatQuestionCoordinator(bridge, clock);
+        questions.Start();
+        await client.SendChatMessageAsync("Synthetic reconnect proof.", GatewayScenario.EmptySessionKey);
+        await WaitAsync(() => questions.Snapshot().Prompts.Any(p => p.Request.Status == "pending"), HistoryMergeTimeout);
+        var request = Assert.Single(questions.Snapshot().Prompts).Request;
+
+        await server.GoOfflineAsync();
+        await WaitAsync(() => !questions.Snapshot().Connected, HistoryMergeTimeout);
+        await server.Interactive.ResolveQuestionExternallyAsync(new
+        {
+            id = request.Id, answers = new { answers = new { fixture_choice = new[] { "Inspect" } } },
+        });
+        clock.Advance(TimeSpan.FromMilliseconds(request.ExpiresAtMs) + TimeSpan.FromSeconds(1));
+        var expired = Assert.Single(questions.Snapshot().Prompts);
+        Assert.Equal("expired", expired.Request.Status);
+        Assert.True(expired.LocallyExpired);
+
+        server.GoOnline();
+        await WaitAsync(() => questions.Snapshot().Prompts.Single().Request.Status == "answered", HistoryMergeTimeout);
+        var recovered = Assert.Single(questions.Snapshot().Prompts);
+        Assert.False(recovered.LocallyExpired);
+        Assert.Null(recovered.Error);
+        Assert.Contains(server.Requests, r => r.Method == "question.get");
+        Assert.Empty(server.UnexpectedRequests);
+        server.Interactive.ThrowIfFaulted();
+        await client.DisconnectAsync();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1139,9 +1184,11 @@ public sealed class InteractiveGatewayChatTests
     private static ChatTimelineState? Latest(ConcurrentQueue<ChatDataSnapshot> snapshots, string key) =>
         snapshots.LastOrDefault()?.Timelines.GetValueOrDefault(key);
 
-    private static async Task WaitAsync(Func<bool> predicate)
+    private static Task WaitAsync(Func<bool> predicate) => WaitAsync(predicate, TimeSpan.FromSeconds(15));
+
+    private static async Task WaitAsync(Func<bool> predicate, TimeSpan timeout)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        while (!predicate()) await Task.Delay(20, timeout.Token);
+        using var deadline = new CancellationTokenSource(timeout);
+        while (!predicate()) await Task.Delay(20, deadline.Token);
     }
 }

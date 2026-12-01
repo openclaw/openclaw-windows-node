@@ -1501,7 +1501,8 @@ question answers, expiry, and approval decisions remain responsive while paused.
 select the `disconnect` interaction with `-Interaction` to script it on a send.
 Restart the launcher for a completely fresh scenario/profile.
 
-`questions` lists synthetic question records. `resolve` submits JSON using the
+`questions` lists pending synthetic questions, like the Gateway's `question.list`.
+`resolve` submits JSON using the
 same fixture-side validation as the Gateway `question.resolve` RPC:
 
 ```text

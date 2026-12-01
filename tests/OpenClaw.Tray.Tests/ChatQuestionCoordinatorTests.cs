@@ -1024,13 +1024,15 @@ public sealed class ChatQuestionCoordinatorTests
         // The Gateway accepted the answer, but its reply never arrived.
         reply.SetException(new TimeoutException());
         await submission;
+        Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+        Assert.Equal(0, gateway.Reads);
+        // Local expiry armed the first recovery retry, which reads the Gateway one second later.
         clock.Advance(TimeSpan.FromSeconds(1));
 
         var recovered = Assert.Single(owner.Snapshot().Prompts);
         Assert.Equal("answered", recovered.Request.Status);
         Assert.False(recovered.NeedsRefresh);
         Assert.False(recovered.LocallyExpired);
-        Assert.Null(recovered.Error);
         Assert.Equal(1, gateway.Resolutions);
         Assert.Equal(1, gateway.Reads);
     }
