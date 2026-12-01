@@ -346,6 +346,44 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task KeyboardArchiveFocusesUndoOnceItLoadsAfterTheFocusedRowIsRemoved(bool stillCurrent)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var row = new Button { Content = "Archive" };
+            var info = new InfoBar { Message = "Archived" };
+            var panel = new StackPanel { Children = { new Button { Content = "Home" }, info, row } };
+            ui.Container.Children.Add(panel);
+            try
+            {
+                await ui.YieldToRenderAsync();
+                Assert.True(row.Focus(FocusState.Keyboard));
+                // A fast gateway reply shows Undo and removes the row within one dispatcher turn.
+                var undo = new Button { Content = "Undo" };
+                info.ActionButton = undo;
+                info.IsOpen = true;
+                panel.Children.Remove(row);
+                Assert.False(undo.IsLoaded);
+
+                WorkspaceWindow.FocusWhenLoaded(undo, () => stillCurrent);
+
+                await TestSupport.WaitForRenderedConditionAsync(() => undo.IsLoaded, "Undo loads");
+                if (stillCurrent)
+                    await TestSupport.WaitForRenderedConditionAsync(
+                        () => undo.FocusState == FocusState.Keyboard, "keyboard focus reaches the loaded Undo");
+                else
+                {
+                    await ui.YieldToRenderAsync();
+                    Assert.Equal(FocusState.Unfocused, undo.FocusState);
+                }
+            }
+            finally { ui.Container.Children.Remove(panel); }
+        });
+    }
+
     [Fact]
     public async Task OverflowingTitleInkRunsToTheSlotEdgeBeforeFading()
     {

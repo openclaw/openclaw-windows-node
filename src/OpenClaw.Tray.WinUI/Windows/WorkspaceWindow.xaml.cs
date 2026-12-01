@@ -1030,8 +1030,9 @@ public sealed partial class WorkspaceWindow : WindowEx
                 AsyncEventHandlerGuard.Run(async () =>
                 {
                     await _sessionMenu.ExecuteRowActionAsync(entry.Action, current);
-                    if (focusUndo && !IsClosed && _sessionMenu.OffersArchiveUndo(current.Key))
-                        (EmbeddedOperationInfo.IsOpen ? EmbeddedOperationInfo : OperationInfo).ActionButton?.Focus(FocusState.Keyboard);
+                    if (focusUndo && !IsClosed && _sessionMenu.OffersArchiveUndo(current.Key)
+                        && (EmbeddedOperationInfo.IsOpen ? EmbeddedOperationInfo : OperationInfo) is { ActionButton: Button undo } info)
+                        FocusWhenLoaded(undo, () => !IsClosed && info.IsOpen && ReferenceEquals(info.ActionButton, undo));
                 }, new AppLogger(), $"WorkspaceSessionAction{entry.Action}");
             };
             actions.Children.Insert(index, button);
@@ -1250,6 +1251,23 @@ public sealed partial class WorkspaceWindow : WindowEx
             AsyncEventHandlerGuard.Run(undo, new AppLogger(), nameof(ShowArchiveUndo));
         };
         return button;
+    }
+
+    // A fast archive can finish before its new Undo enters the tree, where Focus fails and
+    // removing the row has already moved focus elsewhere. Focus once Undo loads, if still current.
+    internal static void FocusWhenLoaded(Control target, Func<bool> isCurrent)
+    {
+        if (target.IsLoaded)
+        {
+            target.Focus(FocusState.Keyboard);
+            return;
+        }
+        void OnLoaded(object sender, RoutedEventArgs args)
+        {
+            target.Loaded -= OnLoaded;
+            if (isCurrent()) target.Focus(FocusState.Keyboard);
+        }
+        target.Loaded += OnLoaded;
     }
 
     private void ClearArchiveUndo()
