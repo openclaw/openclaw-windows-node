@@ -8,9 +8,6 @@ internal static class ChatComposerSubmissionPolicy
     public static string NormalizeMessage(string draft) =>
         draft.Trim().Replace("\r\n", "\n").Replace('\r', '\n');
 
-    public static bool ShouldClearInput(long submittedRevision, long currentRevision) =>
-        submittedRevision == currentRevision;
-
     public static IReadOnlyList<ChatAttachment> RemoveSubmittedAttachments(
         IReadOnlyList<ChatAttachment> currentAttachments,
         IReadOnlyList<ChatAttachment> submittedAttachments)

@@ -1439,7 +1439,12 @@ the Gateway response, and only then sends the message. Abandoning an unsent draf
 creates no Gateway session. Drafts and explicit location choices survive composer
 remounts while the same Gateway client remains authoritative; switching Gateways
 discards those local identities. Older sessions and explicit forks do not inherit
-draft state. If `agents.list` is explicitly unsupported, new chats defer a
+draft state. Removing a session discards only its conversation draft and fences
+its pending pre-dispatch send; selecting it again starts with a fresh draft.
+Removing the active session also hides but retains the mounted composer host,
+preserving other conversations' drafts. Delayed voice and attachment
+completions follow the current local-to-Gateway draft mapping, and failed sends
+restore submitted text before any newer follow-up text. If `agents.list` is explicitly unsupported, new chats defer a
 Gateway-default `sessions.create` request until Send and use only its confirmed
 returned key. This compatibility path does not offer unverified location pickers.
 Discovery and preparation failures preserve the draft and attachments.
@@ -1487,6 +1492,34 @@ A completed `/new` request cannot override a newer session or page navigation;
 the successful session remains discoverable without pulling the user back into chat.
 
 Workspace's sidebar owns session selection; the composer has no session picker.
+Draft text and attachments belong to their conversation for the lifetime of the
+mounted chat host, unless that conversation is removed. Removing any session
+discards only its draft; removing the active session also hides the host,
+preserving drafts for other conversations. Switching conversations shows that conversation's draft,
+initially empty, and returning restores its unsent content. A new chat retains
+the same draft when its local identity becomes a Gateway session. Attachment
+picker and clipboard results are applied to the conversation active when the
+operation began, even if navigation changes before the result is ready. If a
+Gateway session already has a separate draft when the local identity is
+materialized, the drafts remain separate until the first message is accepted.
+Promotion then merges any remaining local follow-up text and attachments into
+the Gateway draft, preserving its existing content and attachments. Voice
+transcripts are applied to the conversation where recording began.
+Once Send is admitted locally, the submitted text and attachments leave the
+editor before any new-chat preparation and without waiting for the Gateway
+acknowledgement. This is a local presentation change, not confirmation of
+delivery. Lifecycle commands leave the editor only after they succeed. Text
+typed before the editor clears is kept; when it extends the submitted text, only
+the submitted prefix is removed. If the text was otherwise edited, it remains
+intact to avoid discarding the user's changes. A failed, refused or uncertain
+send, including failed new-chat preparation, restores its submitted
+text before any newer follow-up text, separated by a newline, and restores only
+submitted attachments still present at dispatch, ahead of later additions,
+always in the originating conversation. The attempted message also remains
+visible in its failed queue row. Cancelled lifecycle commands retain the
+original input. Legacy WebChat mode keeps
+the native composer mounted while any
+conversation has a draft or a send is active.
 The footer has a leading Attach ("+") action followed by the Node Sandbox shield,
 one model-name picker, and quiet secondary actions beside the primary
 Send/Stop action. Every control stays

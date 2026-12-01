@@ -109,7 +109,7 @@ public static class ReactorChatHostExtensions
         IChatComposerFactory composerFactory,
         IChatDataProvider provider,
         Func<CancellationToken, Action?, Task<string?>>? onVoiceRequest,
-        Action? onAttachClick,
+        Action<Action<IReadOnlyList<ChatAttachment>>>? onAttachClick,
         Action<bool>? onSpeakerMuteChanged,
         bool initialMuted,
         Action onSandboxSettingsClick,
@@ -281,6 +281,9 @@ public sealed class MountedReactorChat(
 
     internal bool TrySelectSession(string sessionKey) => session.Controller.TrySelectSession(sessionKey);
 
+    internal void DiscardConversationDraft(string sessionKey) =>
+        session.Controller.DiscardConversationDraft(sessionKey);
+
     internal void RegisterDraft(ChatDraft draft) => session.Controller.RegisterDraft(draft);
 
     internal void MarkCreatedSession(string sessionKey) => session.Placement?.MarkCreatedSession(sessionKey);
@@ -299,7 +302,8 @@ public sealed class MountedReactorChat(
     /// </summary>
     internal bool TryPrefillDraft(string text)
     {
-        if (_disposed != 0 || string.IsNullOrWhiteSpace(text) || HasUnsentComposerContent)
+        if (_disposed != 0 || string.IsNullOrWhiteSpace(text) ||
+            session.ViewModel.Draft.Length != 0 || session.ViewModel.PendingAttachments.Count != 0)
             return false;
         session.ViewModel.SetDraft(text);
         return true;
@@ -308,7 +312,7 @@ public sealed class MountedReactorChat(
     internal void ClearComposerDraft()
     {
         if (_disposed == 0)
-            session.ViewModel.ClearDraft();
+            session.ViewModel.SetDraft(string.Empty);
     }
 
     public void AttachFiles(IReadOnlyList<ChatAttachment> attachments) =>
