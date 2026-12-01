@@ -152,6 +152,8 @@ public sealed class AskOpenClawConversation
     private bool _sensitive;
     private string _draft = string.Empty;
     private int _draftRevision;
+    // A refused turn whose text went back to the draft but has not reached the composer yet.
+    private AskOpenClawEntry? _unshownTurn;
     private AskOpenClawPendingAction? _pendingAction;
 
     public AskOpenClawConversation(
@@ -218,14 +220,32 @@ public sealed class AskOpenClawConversation
         }
     }
 
-    /// <summary>Keeps the composer draft across tab switches. Sensitive text is never stored.</summary>
-    public void UpdateDraft(string text)
+    /// <summary>
+    /// Keeps the composer draft across tab switches. Sensitive text is never stored.
+    /// <paramref name="seenRevision"/> is the last draft revision the composer applied. If a refused
+    /// turn's text was restored after that, the composer has not shown it yet: its own clear is ignored,
+    /// and newer typing keeps the refused text as a Not sent row.
+    /// </summary>
+    public void UpdateDraft(string text, int seenRevision)
     {
+        text ??= string.Empty;
+        var added = false;
         lock (_gate)
         {
-            if (!_sensitive)
-                _draft = text ?? string.Empty;
+            if (_sensitive)
+                return;
+            if (_unshownTurn is { } turn && seenRevision != _draftRevision)
+            {
+                if (text.Length == 0)
+                    return;
+                _entries = [.. _entries, turn with { NotSent = true }];
+                added = true;
+            }
+            _unshownTurn = null;
+            _draft = text;
         }
+        if (added)
+            RaiseChanged();
     }
 
     /// <summary>Starts (or resumes) loading when the tab is shown.</summary>
@@ -807,25 +827,30 @@ public sealed class AskOpenClawConversation
     }
 
     /// <summary>
-    /// Undoes a refused turn. Its text goes back to an empty composer; if the composer already holds
-    /// newer text or a secret prompt, the row stays marked Not sent so neither text is lost.
+    /// Undoes a refused turn. Its text goes back to an empty draft; if the draft already holds newer
+    /// text, the row stays marked Not sent so neither text is lost. A refused masked <c>config set</c>
+    /// keeps only its masked echo in that case.
     /// </summary>
     private void ReturnUnsentTurnLocked(AskOpenClawEntry entry, TurnPlan plan)
     {
-        if (plan.RestoreDraft is not null && (_draft.Length > 0 || _sensitive))
+        if (plan.RestoreDraft is not null && _draft.Length > 0)
         {
             ReplaceEntryLocked(entry with { NotSent = true });
             return;
         }
         _entries.RemoveAll(existing => existing.Id == entry.Id);
         if (plan.RestoreDraft is { } text)
+        {
             SetDraftLocked(text);
+            _unshownTurn = entry;
+        }
     }
 
     private void SetDraftLocked(string text)
     {
         _draft = text;
         _draftRevision++;
+        _unshownTurn = null;
     }
 
     private void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);

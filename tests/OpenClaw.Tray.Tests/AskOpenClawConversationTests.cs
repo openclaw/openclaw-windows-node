@@ -286,7 +286,7 @@ public sealed class AskOpenClawConversationTests
         f.Wire.Chat.Enqueue(_ => reply.Task);
 
         var send = f.Conversation.SendMessageAsync("Fix WhatsApp");
-        f.Conversation.UpdateDraft("Newer question");
+        f.Type("Newer question");
         reply.SetException(refusal switch
         {
             "not-written" => new GatewayRequestNotSentException("closed"),
@@ -309,6 +309,44 @@ public sealed class AskOpenClawConversationTests
         Assert.Equal(
             (ChatTimelineItemKind.Status, ChatTone.Warning, NotSentLabel),
             (projected[row + 1].Kind, projected[row + 1].Tone, projected[row + 1].Text));
+    }
+
+    [Fact]
+    public async Task RestoredText_SurvivesComposerUpdatesSentBeforeTheComposerShowedIt()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestNotSentException("closed")));
+        var composerRevision = f.Conversation.Snapshot().DraftRevision;
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+
+        // The composer's own post-send clear arrives before it shows the restored text.
+        f.Conversation.UpdateDraft(string.Empty, composerRevision);
+        Assert.Equal("Fix WhatsApp", f.Conversation.Snapshot().Draft);
+        Assert.DoesNotContain(f.Conversation.Snapshot().Entries, entry => entry.Text == "Fix WhatsApp");
+
+        // The user types before the restored text is shown: keep both.
+        f.Conversation.UpdateDraft("Newer question", composerRevision);
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal("Newer question", snapshot.Draft);
+        Assert.True(Assert.Single(snapshot.Entries, entry => entry.Text == "Fix WhatsApp").NotSent);
+
+        f.Type("Newer question, edited");
+        Assert.Single(f.Conversation.Snapshot().Entries, entry => entry.Text == "Fix WhatsApp");
+    }
+
+    [Fact]
+    public async Task RestoredText_ShownByTheComposer_NeedsNoRow()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestNotSentException("closed")));
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+
+        f.Type("Fix WhatsApp");
+        f.Type(string.Empty);
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(string.Empty, snapshot.Draft);
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.Text == "Fix WhatsApp");
     }
 
     [Fact]
@@ -481,7 +519,7 @@ public sealed class AskOpenClawConversationTests
     public async Task GatewaySwitch_VisibleHelperReactivatesAndLoadsNewScope()
     {
         var f = await Fixture.ReadyAsync();
-        f.Conversation.UpdateDraft("Gateway A draft");
+        f.Type("Gateway A draft");
         f.Scope = "gateway-b";
         f.Wire.Epoch = 7;
         f.Wire.History.Enqueue(Turns(("user", "Gateway B history")));
@@ -505,7 +543,7 @@ public sealed class AskOpenClawConversationTests
         f.Wire.Chat.Enqueue(Reply("""{"reply":"Paste the key","step":{"id":"key","type":"text","sensitive":true}}"""));
         await f.Conversation.ActivateAsync();
 
-        f.Conversation.UpdateDraft("sk-secret");
+        f.Type("sk-secret");
         var masked = f.Conversation.Snapshot();
         Assert.True(masked.SensitiveInput);
         Assert.Equal(string.Empty, masked.Draft);
@@ -703,7 +741,7 @@ public sealed class AskOpenClawConversationTests
             {"reply":"Which?","question":{"id":"q","header":"Channel","question":"Which one?",
              "options":[{"label":"WhatsApp","reply":"Fix WhatsApp"}]}}
             """);
-        f.Conversation.UpdateDraft("half typed");
+        f.Type("half typed");
 
         await f.Conversation.AnswerQuestionAsync("q", f.Conversation.Snapshot().Question!.Options[0]);
 
@@ -908,6 +946,9 @@ public sealed class AskOpenClawConversationTests
         public AskWire Wire { get; }
         public AskOpenClawConversation Conversation { get; }
         public string Scope { get; set; } = "gateway-a";
+
+        /// <summary>Composer text from a composer that has applied the latest draft.</summary>
+        public void Type(string text) => Conversation.UpdateDraft(text, Conversation.Snapshot().DraftRevision);
 
         public static async Task<Fixture> ReadyAsync(string? welcome = null, IReadOnlyList<string>? capabilities = null)
         {

@@ -103,7 +103,7 @@ public sealed partial class WorkspaceWindow
                 onComposerChanged: () =>
                 {
                     // Keeps the typed draft across tab switches; the conversation never stores secrets.
-                    if (draftSource is { } source) conversation.UpdateDraft(source.ViewModel.Draft);
+                    if (draftSource is { } source) conversation.UpdateDraft(source.ViewModel.Draft, _askDraftRevision);
                 });
             draftSource = composer;
             var session = composer;
