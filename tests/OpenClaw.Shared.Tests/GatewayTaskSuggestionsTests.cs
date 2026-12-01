@@ -37,6 +37,69 @@ public sealed class GatewayTaskSuggestionsTests
         Assert.Equal("Run the regression tests.", row.Prompt);
     }
 
+    [Fact]
+    public void ListKeepsEverySuggestionWhenTitleContainsSupplementaryCharacterAtLimit()
+    {
+        var title = new string('a', 59) + "\U0001F680";
+        var second = System.Text.Json.Nodes.JsonNode.Parse(Suggestion)!;
+        second["id"] = "task_2";
+        second["title"] = title;
+        using var json = JsonDocument.Parse("{\"suggestions\":[" + Suggestion + "," + second.ToJsonString() + "]}");
+
+        var result = GatewayTaskSuggestions.ParseList(json.RootElement);
+
+        Assert.Collection(result.Suggestions,
+            row => Assert.Equal("task_1", row.Id),
+            row =>
+            {
+                Assert.Equal("task_2", row.Id);
+                Assert.Equal(title, row.Title);
+            });
+    }
+
+    [Theory]
+    [InlineData("id", 128)]
+    [InlineData("title", 60)]
+    [InlineData("prompt", 32768)]
+    [InlineData("tldr", 1024)]
+    [InlineData("cwd", 4096)]
+    [InlineData("sessionKey", 512)]
+    [InlineData("agentId", 128)]
+    public void SuggestionFieldLimitsCountUnicodeCodePoints(string field, int limit)
+    {
+        var value = new string('a', limit - 1) + "\U0001F680";
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Suggestion)!;
+        json[field] = value;
+        using var atLimit = JsonDocument.Parse(json.ToJsonString());
+
+        var suggestion = GatewayTaskSuggestions.ParseSuggestion(atLimit.RootElement);
+        Assert.Equal(value, field switch
+        {
+            "id" => suggestion.Id,
+            "title" => suggestion.Title,
+            "prompt" => suggestion.Prompt,
+            "tldr" => suggestion.Tldr,
+            "cwd" => suggestion.Cwd,
+            "sessionKey" => suggestion.SessionKey,
+            "agentId" => suggestion.AgentId,
+            _ => throw new InvalidOperationException()
+        });
+
+        json[field] = value + "a";
+        using var overLimit = JsonDocument.Parse(json.ToJsonString());
+        Assert.Throws<JsonException>(() => GatewayTaskSuggestions.ParseSuggestion(overLimit.RootElement));
+    }
+
+    [Fact]
+    public void AcceptedIdentityAndKeyAllowSupplementaryCharactersAtTheirLimits()
+    {
+        var taskId = new string('a', 127) + "\U0001F680";
+        var key = new string('b', 511) + "\U0001F680";
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new { taskId, key }));
+
+        Assert.Equal(key, GatewayTaskSuggestions.ParseAccepted(json.RootElement, taskId));
+    }
+
     [Theory]
     [InlineData("title", "")]
     [InlineData("prompt", "   ")]
