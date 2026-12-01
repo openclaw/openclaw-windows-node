@@ -367,8 +367,8 @@
     },
     {
       "name": "InboxItem",
-      "note": "Pattern, standalone. Controls/InboxView.xaml row: native Expander plus independent 32-DIP Dismiss sibling (4-DIP gap, 12-DIP top offset). Passive header has 16-DIP semantic glyph, Body Strong title, Caption state/age, 10-DIP columns and 0,6 padding inside the native template. Expanded text remains selectable; complete command text scrolls up to 200 DIPs without trimming, then metadata/recurrence and supported actions. This synthetic system warning has no approval or command and only demonstrates browser disclosure. Dismiss/Open actions do not alter the real inbox. Not ItemExpanderCard, whose trailing action is inside a Toolkit header.",
-      "props": { "title": "Example alert", "state": "System", "age": "Now" },
+      "note": "Pattern, standalone. Controls/InboxView.xaml row: native Expander plus independent 32-DIP Dismiss sibling (4-DIP gap, 12-DIP top offset). Passive header has 16-DIP semantic glyph, Body Strong title, Caption state/age, 10-DIP columns and 0,6 padding inside the native template. An app notification's state is the first line of its message. Expanded text remains selectable; complete command text scrolls up to 200 DIPs without trimming, then metadata/recurrence and supported actions. This synthetic system warning has no approval or command and only demonstrates browser disclosure. Dismiss/Open actions do not alter the real inbox. Not ItemExpanderCard, whose trailing action is inside a Toolkit header.",
+      "props": { "title": "Example alert", "state": "Synthetic notification.", "age": "now" },
       "root": {
         "id": "inbox-item", "el": "div",
         "layout": { "mode": "horizontal", "gap": "1", "align": "start", "width": "fill" },
@@ -387,7 +387,7 @@
               ]
             },
             { "id": "inbox-item-detail", "el": "div", "layout": { "mode": "vertical", "gap": "2", "padding": "4", "width": "fill" }, "children": [
-              { "id": "inbox-item-message", "el": "p", "margin": "0", "appearance": { "textStyle": "body", "color": "ink" }, "children": ["Synthetic notification. No pending request or approval is represented."] },
+              { "id": "inbox-item-message", "el": "p", "margin": "0", "appearance": { "textStyle": "body", "color": "ink" }, "children": ["Synthetic notification.\nNo pending request or approval is represented."] },
               { "id": "inbox-item-action", "component": "ButtonStandard", "props": { "children": "Open Connection" } }
             ] }
           ] },
