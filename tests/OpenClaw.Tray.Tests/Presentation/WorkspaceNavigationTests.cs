@@ -2017,6 +2017,9 @@ public sealed class WorkspaceNavigationTests
             new SessionInfo { Key = "agent:main:live", HasActiveRun = true, Status = "done", UpdatedAt = new DateTime(2026, 3, 1) },
             new SessionInfo { Key = "agent:main:legacy", Status = "running", UpdatedAt = new DateTime(2026, 2, 1) },
             new SessionInfo { Key = "agent:main:stale", HasActiveRun = false, Status = "running", UpdatedAt = new DateTime(2026, 1, 1) },
+            new SessionInfo { Key = "agent:main:queue", HasActiveRun = true, Status = "queued" },
+            new SessionInfo { Key = "agent:main:child-work", HasActiveSubagentRun = true, Icon = "book" },
+            new SessionInfo { Key = "agent:main:failure", Status = "timeout", Icon = "unknown-icon" },
         };
 
         var rows = WorkspaceProjection.Sessions(sessions, null, new WorkspaceSessionOrder()).ToDictionary(row => row.Key);
@@ -2024,7 +2027,41 @@ public sealed class WorkspaceNavigationTests
         Assert.True(rows["agent:main:live"].IsWorking);
         Assert.True(rows["agent:main:legacy"].IsWorking);
         Assert.False(rows["agent:main:stale"].IsWorking);
+        Assert.True(rows["agent:main:queue"].IsQueued);
+        Assert.True(rows["agent:main:child-work"].IsWorking);
+        Assert.Equal("book", rows["agent:main:child-work"].Icon);
+        Assert.True(rows["agent:main:failure"].HasRunError);
+        Assert.Null(rows["agent:main:failure"].Icon);
+    }
 
+    [Fact]
+    public void Projection_AwaitingAnswerIsPendingAndConversationScoped()
+    {
+        var sessions = new[]
+        {
+            new SessionInfo { Key = "agent:main:first", AgentId = "main" },
+            new SessionInfo { Key = "agent:main:second", AgentId = "main" },
+        };
+        ChatQuestionPrompt[] prompts =
+        [
+            new(new GatewayQuestionRequest("pending", "agent:main:first", "main", "run-1", 1,
+                long.MaxValue, "pending", [])),
+            new(new GatewayQuestionRequest("answered", "agent:main:second", "main", "run-2", 2,
+                long.MaxValue, "answered", [])),
+            new(new GatewayQuestionRequest("other-agent", "agent:main:second", "other", "run-3", 3,
+                long.MaxValue, "pending", [])),
+            new(new GatewayQuestionRequest("agent-only", null, "main", null, 4,
+                long.MaxValue, "pending", [])),
+            new(new GatewayQuestionRequest("global", null, null, null, 5,
+                long.MaxValue, "pending", [])),
+        ];
+
+        var rows = WorkspaceProjection.Sessions(
+            sessions, null, new WorkspaceSessionOrder(), questionPrompts: prompts)
+            .ToDictionary(row => row.Key);
+
+        Assert.True(rows["agent:main:first"].IsAwaitingAnswer);
+        Assert.False(rows["agent:main:second"].IsAwaitingAnswer);
     }
 
     [Fact]

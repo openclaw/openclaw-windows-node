@@ -153,6 +153,9 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindById(run, "ChatRunProgress")?.Current.Name
                 .Contains("Waiting for your answer", StringComparison.Ordinal) == true,
                 "visible waiting-for-answer progress");
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{GatewayScenario.EmptySessionKey}")
+                ?.Current.ItemStatus.Contains("Waiting for your answer", StringComparison.Ordinal) == true,
+                "sidebar session exposes pending-answer status");
             var option = FindById(run, "ChatQuestionOption_fixture_choice_0")!;
             Assert.False(option.Current.IsOffscreen);
             Assert.True(FindById(run, "ChatComposerInput") is null or { Current.IsOffscreen: true });
@@ -179,6 +182,12 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindById(run, "ChatQuestionPanel") is null
                 && FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false },
                 "answered question dismissed and retained composer revealed");
+            await WaitUiAsync(run, () =>
+            {
+                var row = FindById(run, $"WorkspaceSession:{GatewayScenario.EmptySessionKey}");
+                return row is not null &&
+                    !row.Current.ItemStatus.Contains("Waiting for your answer", StringComparison.Ordinal);
+            }, "sidebar pending-answer status clears after resolution");
             Assert.Null(FindText(run, "Question answered"));
             Assert.Equal(composerId, FindById(run, "ChatComposerInput")!.GetRuntimeId());
             Assert.Equal("Keep this unsent draft.", ((System.Windows.Automation.ValuePattern)FindById(run, "ChatComposerInput")!
