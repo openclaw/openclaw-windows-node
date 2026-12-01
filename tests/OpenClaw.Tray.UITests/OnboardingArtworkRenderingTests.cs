@@ -226,6 +226,53 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
         });
     }
 
+    /// <summary>
+    /// Unloading must leave the mouth controllers to their animations. A closed controller that is
+    /// finalized before Composition's next commit is rebuilt after it was destroyed, which fail-fasts
+    /// the testhost (0xC0000409) rather than failing an assertion. Finalizing continuously while
+    /// mascots unload reaches that window.
+    /// </summary>
+    [Fact]
+    public async Task UnloadedMascots_SurviveConcurrentFinalization()
+    {
+        const int cycles = 8;
+        await ui.ResetContainerAsync();
+        using var stop = new CancellationTokenSource();
+        var finalizing = Task.Factory.StartNew(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                Thread.Yield();
+            }
+        }, TaskCreationOptions.LongRunning);
+        try
+        {
+            for (var cycle = 0; cycle < cycles; cycle++)
+            {
+                await ui.RunOnUIAsync(async () =>
+                {
+                    var mascot = new OnboardingMascot { IsAnimationEnabled = false };
+                    // The field, not a visual-tree walk, which can throw while finalizers release objects.
+                    var player = (AnimatedVisualPlayer)Field(mascot, "_player")!;
+                    ui.Container.Children.Add(mascot);
+                    await TestSupport.WaitForRenderedConditionAsync(
+                        () => mascot.IsLoaded && player.IsAnimatedVisualLoaded, $"mascot {cycle} native visual");
+                    ui.Container.Children.Clear();
+                    await TestSupport.WaitForRenderedConditionAsync(
+                        () => !mascot.IsLoaded && player.Source is null, $"mascot {cycle} source detached");
+                    await OnboardingNativeProof.NextCompositionAsync();
+                });
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await finalizing.WaitAsync(TestSupport.RenderedConditionTimeout);
+        }
+    }
+
     [Fact]
     public async Task MountedMascot_HighContrastSuppressesGlowAndAllNewBrushesUseSystemColors()
     {
