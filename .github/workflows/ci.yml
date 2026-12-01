@@ -165,6 +165,10 @@ jobs:
       shell: pwsh
       run: ./scripts/test-ci-desktop-resolution.ps1
 
+    - name: Test UI warm-up helper
+      shell: pwsh
+      run: ./scripts/test-ci-ui-warmup.ps1
+
     - name: Test native animation prerequisite
       shell: pwsh
       run: ./scripts/test-native-animation-preference.ps1

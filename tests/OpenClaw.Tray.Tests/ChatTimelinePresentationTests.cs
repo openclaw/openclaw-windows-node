@@ -501,15 +501,19 @@ public sealed class ChatTimelinePresentationTests
     }
 
     [Fact]
-    public void TailReflowCorrection_StreamingGrowthUsesOneCorrectionPerContentRevision()
+    public void TailReflowCorrection_StreamingGrowthUsesABoundedBudgetPerContentRevision()
     {
         var correction = new TailReflowCorrection();
         var revision = new object();
         correction.ContentChanged(revision);
         Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
 
-        correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
-        Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+        for (var attempt = 0; attempt < TailReflowCorrection.MaxGrowthCorrections; attempt++)
+        {
+            correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+            Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+        }
+        // Remeasurement and same-revision rerenders cannot replenish the budget.
         correction.ContentChanged(revision);
         correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
         Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
@@ -518,6 +522,50 @@ public sealed class ChatTimelinePresentationTests
         correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
         Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
         Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+    }
+
+    // GatewayFixtureUiTests.SidebarSwitchesRealHistoriesAndShowsMessage240AtBothWidths: a session
+    // switch leaves no growth credit for the same revision, and a resize then a UI Automation scroll
+    // to the end spent the resize's one correction and both landing retries before the true end.
+    [Fact]
+    public void TailReflowCorrection_ResizeRefillsGrowthAndLandingBudgetsWithoutANewRevision()
+    {
+        var correction = new TailReflowCorrection();
+        correction.ContentChanged(new object());
+        for (var round = 0; round < 2; round++)
+        {
+            for (var attempt = 0; attempt < TailReflowCorrection.MaxGrowthCorrections; attempt++)
+            {
+                correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+                Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+            }
+            for (var retry = 0; retry < 2; retry++)
+            {
+                Assert.True(correction.ArmAfterLanding(following: true, atBottom: false));
+                Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+            }
+            correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+            Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+            Assert.False(correction.ArmAfterLanding(following: true, atBottom: false));
+
+            correction.ViewportResized();
+            Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+        }
+    }
+
+    // A correction waiting for layout reads the newest extent when it dispatches, so growth seen
+    // meanwhile must not drain the budget the final remeasure still needs.
+    [Fact]
+    public void TailReflowCorrection_GrowthWhileACorrectionIsPendingSpendsNoCredit()
+    {
+        var correction = new TailReflowCorrection();
+        correction.ContentChanged(new object());
+        for (var attempt = 0; attempt < 2 * TailReflowCorrection.MaxGrowthCorrections; attempt++)
+            correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false, correctionPending: true);
+        Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+
+        correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+        Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
     }
 
     [Theory]
@@ -1568,8 +1616,12 @@ public sealed class ChatTimelinePresentationTests
         Assert.DoesNotContain(".BorderThickness(", detail);
         Assert.DoesNotContain(".Background(", detail);
         Assert.Contains(".AutomationName(label)", detail);
-        var cardStart = renderer.IndexOf("var outcome = entry.ToolResult switch", StringComparison.Ordinal);
-        var card = renderer[cardStart..renderer.IndexOf(".WithKey(\"details-card\")", cardStart, StringComparison.Ordinal)];
+        var cardStart = renderer.IndexOf("var outcome =", StringComparison.Ordinal);
+        Assert.True(cardStart >= 0, "The shared details outcome projection must be present.");
+        var cardEnd = renderer.IndexOf(".WithKey(\"details-card\")", cardStart, StringComparison.Ordinal);
+        Assert.True(cardEnd > cardStart, "The details card must follow its shared outcome projection.");
+        var card = renderer[cardStart..cardEnd];
+        Assert.Contains("OutcomeLabel(entry)", card);
         Assert.Contains("\"Chat_Tool_Completed\", \"Completed\"", card);
         Assert.Contains("\"Chat_Tool_FailedInline\", \"failed\"", card);
         Assert.Contains(".HAlign(HorizontalAlignment.Right)", card);
@@ -1604,7 +1656,7 @@ public sealed class ChatTimelinePresentationTests
         var renderer = File.ReadAllText(Path.Combine(chat, "ToolCallCardRenderer.cs"));
         Assert.Contains("BuildRowTitle(title, detail, entry.ToolResult is null or ChatToolCallStatus.InProgress,", renderer);
         Assert.Contains("ChatVisuals.ActivityText(title, running)", renderer);
-        Assert.Contains("ChatVisuals.ActivityText(headlineText, summary.IsRunning)", renderer);
+        Assert.Contains("ChatVisuals.ActivityText(headlineText, headlineRunning)", renderer);
         Assert.Contains(".OnUnmount(ChatVisuals.StopToolRowShimmers)", renderer);
         var progress = File.ReadAllText(Path.Combine(chat, "ReactorRunProgress.cs"));
         Assert.Contains("ChatVisuals.ActivityText(label, progress.Active && !progress.Waiting)", progress);
