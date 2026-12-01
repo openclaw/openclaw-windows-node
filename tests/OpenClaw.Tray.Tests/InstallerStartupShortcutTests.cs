@@ -1,7 +1,10 @@
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
 using OpenClawTray.Services;
 
 namespace OpenClaw.Tray.Tests;
 
+[SupportedOSPlatform("windows")]
 public sealed class InstallerStartupShortcutTests : IDisposable
 {
     private readonly string _startupDirectory = Path.Combine(
@@ -28,6 +31,66 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     [Fact]
     public void Remove_MissingShortcutDoesNotThrow() =>
         InstallerStartupShortcut.Remove(_startupDirectory, "OpenClaw Companion");
+
+    [Fact]
+    public void Remove_MissingStartupDirectoryDoesNotThrow() =>
+        InstallerStartupShortcut.Remove(Path.Combine(_startupDirectory, "missing"), Name);
+
+    [Fact]
+    public void Remove_UnqueryableShortcutThrowsAndStillReportsPresent()
+    {
+        var path = WriteShortcut();
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var directory = new DirectoryInfo(_startupDirectory);
+        var file = new FileInfo(path);
+        var denyDirectory = new FileSystemAccessRule(user,
+            FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes
+            | FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Deny);
+        var denyFile = new FileSystemAccessRule(user,
+            FileSystemRights.ReadAttributes | FileSystemRights.Delete, AccessControlType.Deny);
+        AddRule(directory, denyDirectory);
+        AddRule(file, denyFile);
+        try
+        {
+            // File.Exists hides this shortcut, so a precheck would skip the delete and report success.
+            Assert.False(File.Exists(path));
+            Assert.Throws<UnauthorizedAccessException>(() => InstallerStartupShortcut.Remove(_startupDirectory, Name));
+            Assert.True(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+        }
+        finally
+        {
+            RemoveRule(file, denyFile);
+            RemoveRule(directory, denyDirectory);
+        }
+    }
+
+    private static void AddRule(FileInfo file, FileSystemAccessRule rule)
+    {
+        var acl = file.GetAccessControl();
+        acl.AddAccessRule(rule);
+        file.SetAccessControl(acl);
+    }
+
+    private static void AddRule(DirectoryInfo directory, FileSystemAccessRule rule)
+    {
+        var acl = directory.GetAccessControl();
+        acl.AddAccessRule(rule);
+        directory.SetAccessControl(acl);
+    }
+
+    private static void RemoveRule(FileInfo file, FileSystemAccessRule rule)
+    {
+        var acl = file.GetAccessControl();
+        acl.RemoveAccessRule(rule);
+        file.SetAccessControl(acl);
+    }
+
+    private static void RemoveRule(DirectoryInfo directory, FileSystemAccessRule rule)
+    {
+        var acl = directory.GetAccessControl();
+        acl.RemoveAccessRule(rule);
+        directory.SetAccessControl(acl);
+    }
 
     [Fact]
     public void Remove_LockedShortcutThrowsAndStillReportsPresent()

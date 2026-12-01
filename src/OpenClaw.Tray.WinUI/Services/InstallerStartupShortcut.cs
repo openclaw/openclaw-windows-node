@@ -14,14 +14,34 @@ internal static class InstallerStartupShortcut
     internal static string PathFor(string startupDirectory, string displayName) =>
         Path.Combine(startupDirectory, displayName + ".lnk");
 
-    internal static bool Exists(string startupDirectory, string displayName) =>
-        File.Exists(PathFor(startupDirectory, displayName));
+    // File.Exists reports false when the path cannot be queried; an unreadable shortcut
+    // may still launch the app, so only confirmed absence counts as removed.
+    internal static bool Exists(string startupDirectory, string displayName)
+    {
+        try
+        {
+            File.GetAttributes(PathFor(startupDirectory, displayName));
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
 
     internal static void Remove(string startupDirectory, string displayName)
     {
-        var path = PathFor(startupDirectory, displayName);
-        if (File.Exists(path))
-            File.Delete(path);
+        try
+        {
+            File.Delete(PathFor(startupDirectory, displayName));
+        }
+        catch (DirectoryNotFoundException)
+        {
+        }
     }
 
     /// <summary>
