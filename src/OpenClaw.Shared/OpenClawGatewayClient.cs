@@ -4352,6 +4352,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 ScheduleAgentRosterRefresh(sourceConnectionGeneration);
                 break;
             case "plugins.changed":
+                // Plugin changes invalidate both theme imports and capability metadata.
+                ThemeCatalogInvalidated?.Invoke(this, eventType!);
+                if (TryReadPluginChangeGeneration(root, out var pluginGeneration))
+                    SchedulePluginCapabilityRefresh(sourceConnectionGeneration, pluginGeneration);
+                break;
             case "users.prefs.changed":
                 // Plugin themes and the profile's imported themes may have changed.
                 ThemeCatalogInvalidated?.Invoke(this, eventType!);
@@ -4363,10 +4368,6 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 break;
             case "chat.metadata.changed":
                 ModelCatalogInvalidated?.Invoke(this, EventArgs.Empty);
-                break;
-            case "plugins.changed":
-                if (TryReadPluginChangeGeneration(root, out var pluginGeneration))
-                    SchedulePluginCapabilityRefresh(sourceConnectionGeneration, pluginGeneration);
                 break;
             case "plugins.controlUi.changed":
                 if (IsValidPluginControlUiChangedEvent(root))
