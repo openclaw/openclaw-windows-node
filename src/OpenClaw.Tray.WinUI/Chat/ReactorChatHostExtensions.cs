@@ -109,7 +109,7 @@ public static class ReactorChatHostExtensions
         IChatComposerFactory composerFactory,
         IChatDataProvider provider,
         Func<CancellationToken, Action?, Task<string?>>? onVoiceRequest,
-        Action? onAttachClick,
+        Action<Action<IReadOnlyList<ChatAttachment>>>? onAttachClick,
         Action<bool>? onSpeakerMuteChanged,
         bool initialMuted,
         Action onSandboxSettingsClick,
@@ -266,6 +266,9 @@ public sealed class MountedReactorChat(
     internal ChatConversationPanelState ConversationPanels => props.Panels;
 
     internal bool TrySelectSession(string sessionKey) => session.Controller.TrySelectSession(sessionKey);
+
+    internal void DiscardConversationDraft(string sessionKey) =>
+        session.Controller.DiscardConversationDraft(sessionKey);
 
     internal void RegisterDraft(ChatDraft draft) => session.Controller.RegisterDraft(draft);
 

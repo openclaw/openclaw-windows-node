@@ -687,7 +687,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         var attachButton = IconButton(
             FluentIconCatalog.ChatAttach,
             Localized("Chat_Composer_Tooltip_Attach", "Attach"),
-            () => props.Session.HostActions.AttachmentPickerRequest?.Invoke(),
+            () => props.Session.HostActions.AttachmentPickerRequest?.Invoke(
+                controller.CreateAttachmentAppender()),
             props.Session.HostActions.AttachmentPickerRequest is not null,
             "ChatComposerAttach",
             glyphSize: ChatVisuals.ComposerAttachGlyphSize);

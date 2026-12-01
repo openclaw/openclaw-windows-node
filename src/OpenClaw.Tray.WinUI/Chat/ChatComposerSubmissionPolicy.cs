@@ -4,9 +4,6 @@ namespace OpenClawTray.Chat;
 
 internal static class ChatComposerSubmissionPolicy
 {
-    public static bool ShouldClearInput(long submittedRevision, long currentRevision) =>
-        submittedRevision == currentRevision;
-
     public static IReadOnlyList<ChatAttachment> RemoveSubmittedAttachments(
         IReadOnlyList<ChatAttachment> currentAttachments,
         IReadOnlyList<ChatAttachment> submittedAttachments)

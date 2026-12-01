@@ -1120,11 +1120,15 @@ public sealed partial class WorkspaceWindow : WindowEx
         var wasCurrent = _navigation.RemoveSession(key, next?.Key);
         if (wasChatDestination)
             _chat.ClearRemovedSession(key);
+        else
+            _chat.DiscardSessionDraft(key);
         if (wasCurrent)
             RenderDestination();
         UpdateNavigationSelection();
         UpdateHistoryButtons();
     }
+
+    internal void OnSessionDeleted(string key) => LeaveSession(key);
 
     private void OnStateChanged(object? sender, PropertyChangedEventArgs e)
     {

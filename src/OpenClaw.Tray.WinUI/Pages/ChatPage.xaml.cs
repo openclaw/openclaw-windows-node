@@ -58,7 +58,9 @@ public sealed partial class ChatPage : Page
     // Invalidates queued refreshes and async credential work on surface, binding, or lifetime changes.
     private int _surfaceGeneration;
 
-    internal string? CurrentSessionKey => _reactorHost?.CurrentThreadId ?? _mountedThreadId;
+    internal string? CurrentSessionKey => _sessionRemoved
+        ? null
+        : _reactorHost?.CurrentThreadId ?? _mountedThreadId;
 
     /// <summary>Side-panel state of the visible native chat, or null while none is mounted or shown.</summary>
     internal ChatConversationPanelState? ConversationPanels =>
@@ -107,8 +109,9 @@ public sealed partial class ChatPage : Page
         if (_nativeSetupPresentation.Bind(_nativeSetupBinding.Request))
         {
             _surfaceGeneration++;
-            _pendingSessionKey = null;
-            if (_nativeSetupBinding.Request is not null)
+            var request = _nativeSetupBinding.Request;
+            _pendingSessionKey = request?.Completion.Target.SessionKey;
+            if (!string.IsNullOrEmpty(_pendingSessionKey))
                 _sessionRemoved = false;
             ApplyNativeSetupWarning(SetupNativeChatWarning.None, "binding change");
         }
@@ -242,7 +245,7 @@ public sealed partial class ChatPage : Page
         if (!_pageActive) _surfaceGeneration++;
         _pageActive = true;
         _ownerWindow = ownerWindow;
-        _reactorHost?.SetHostVisible(true);
+        _reactorHost?.SetHostVisible(!_sessionRemoved);
 
         // Re-mount on settings change so toggling "Use standard Gateway Chat
         // interface" swaps the surface live.
@@ -388,26 +391,37 @@ public sealed partial class ChatPage : Page
 
     internal void ClearRemovedSession(string key)
     {
-        CurrentApp.ChatSpeech?.StopGatewaySpeaking();
-        CurrentApp.ChatSpeech?.SetSpeechTarget(null);
+        var app = App.Current as App;
+        app?.ChatSpeech?.StopGatewaySpeaking();
+        app?.ChatSpeech?.SetSpeechTarget(null);
         _sessionRemoved = true;
         _surfaceGeneration++;
         _pendingSessionKey = null;
         _pendingWebViewSessionKey = null;
-        if (CurrentApp.PendingChatSessionKey == key)
-            CurrentApp.PendingChatSessionKey = null;
-        if (CurrentApp.PendingChatDashboardSessionKey == key)
-            CurrentApp.PendingChatDashboardSessionKey = null;
+        if (app is not null && app.PendingChatSessionKey == key)
+            app.PendingChatSessionKey = null;
+        if (app is not null && app.PendingChatDashboardSessionKey == key)
+            app.PendingChatDashboardSessionKey = null;
         _dashboards?.CancelPendingOpen();
         InvalidateNativeSetupForNavigation();
         _pendingVoice.Cancel();
         _navigationCts?.Cancel();
         _navigationStarted = false;
         _chatUrl = null;
-        DisposeReactorHost();
+        _mountedThreadId = null;
+        _reactorHost?.InvalidatePendingSessionNavigation();
+        if (_reactorHost is { } host)
+        {
+            host.DiscardConversationDraft(key);
+            // Hide rather than dispose so drafts in other conversations survive removal.
+            host.SetHostVisible(false);
+        }
         StopWebViewNavigation();
         ShowRemovedSession();
     }
+
+    internal void DiscardSessionDraft(string key) =>
+        _reactorHost?.DiscardConversationDraft(key);
 
     private void ShowRemovedSession()
     {
@@ -420,6 +434,8 @@ public sealed partial class ChatPage : Page
 
     internal void OnComposerSessionSelected(string sessionKey, string? previousSessionKey = null)
     {
+        if (_sessionRemoved)
+            return;
         if (_nativeSetupBinding.Request is { } request &&
             sessionKey != request.Completion.Target.SessionKey)
             InvalidateNativeSetupForNavigation();
@@ -458,7 +474,7 @@ public sealed partial class ChatPage : Page
         if (newlyKnown)
             RememberCreatedSession(currentProvider, sessionKey);
         SessionPromoted?.Invoke(draftKey, sessionKey);
-        if (!isActivePromotion)
+        if (!isActivePromotion || _sessionRemoved)
             return;
 
         _pendingSessionKey = sessionKey;
@@ -468,6 +484,8 @@ public sealed partial class ChatPage : Page
 
     private bool HasPendingDraftForActiveSession()
     {
+        if (_sessionRemoved)
+            return false;
         var activeSessionKey = _pendingSessionKey
             ?? CurrentApp.PendingChatSessionKey
             ?? _reactorHost?.CurrentThreadId
@@ -626,6 +644,14 @@ public sealed partial class ChatPage : Page
 
     private void ShowReactorSurface()
     {
+        if (_sessionRemoved &&
+            string.IsNullOrEmpty(_pendingSessionKey) &&
+            string.IsNullOrEmpty((App.Current as App)?.PendingChatSessionKey))
+        {
+            ShowRemovedSession();
+            return;
+        }
+
         // Hide WebView2-specific UI; mount the Reactor host (idempotent).
         _webViewMode = false;
         StopWebViewNavigation();
@@ -742,7 +768,7 @@ public sealed partial class ChatPage : Page
             },
             onSpeechTargetChanged: sessionKey =>
             {
-                if (_pageActive && ReferenceEquals(_reactorHost, mountedHost))
+                if (_pageActive && !_sessionRemoved && ReferenceEquals(_reactorHost, mountedHost))
                     CurrentApp.ChatSpeech?.SetSpeechTarget(sessionKey);
             },
             onSessionCreated: sessionKey => RememberCreatedSession(provider, sessionKey),
@@ -1640,13 +1666,14 @@ public sealed partial class ChatPage : Page
         ((IAppCommands)CurrentApp).Navigate("permissions");
     }
 
-    private void OnAttachClicked()
+    private void OnAttachClicked(Action<IReadOnlyList<ChatAttachment>> addAttachments)
     {
         Logger.Info("[ChatPage] OnAttachClicked invoked");
-        _ = PickAndAttachFileAsync();
+        _ = PickAndAttachFileAsync(addAttachments);
     }
 
-    private async Task PickAndAttachFileAsync()
+    private async Task PickAndAttachFileAsync(
+        Action<IReadOnlyList<ChatAttachment>> addAttachments)
     {
         try
         {
@@ -1670,7 +1697,7 @@ public sealed partial class ChatPage : Page
                 Logger.Info($"[ChatPage] File selected: {path}");
                 attachments.Add(await ChatAttachment.FromFileAsync(path));
             }
-            _reactorHost?.AttachFiles(attachments);
+            addAttachments(attachments);
         }
         catch (InvalidOperationException ex)
         {

@@ -140,6 +140,13 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     /// <summary>The active hub window, exposed so pages can obtain an HWND for file pickers.</summary>
     internal Microsoft.UI.Xaml.Window? ActiveHubWindow => _windowManager?.ActiveHubWindow;
+
+    internal void NotifySessionDeleted(string sessionKey)
+    {
+        if (_windowManager?.ActiveHubWindow is WorkspaceWindow workspace)
+            workspace.OnSessionDeleted(sessionKey);
+    }
+
     /// <summary>The current voice service instance (node or standalone).</summary>
     internal VoiceService? VoiceService => _nodeService?.VoiceService ?? _standaloneVoiceService;
     /// <summary>The full device ID of the local node service (if running).</summary>
@@ -1657,6 +1664,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     {
         var client = _connectionManager?.OperatorClient;
         if (client == null || string.IsNullOrWhiteSpace(sessionKey)) return;
+        var deleteOperation = action == "delete"
+            ? new WorkspaceSessionOperation(client, () => _connectionManager?.OperatorClient)
+            : null;
 
         try
         {
@@ -1715,11 +1725,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 }
             }
 
+            if (deleteOperation is not null)
+            {
+                await deleteOperation.DeleteAsync(sessionKey);
+                NotifySessionDeleted(sessionKey);
+                return;
+            }
+
             var sent = action switch
             {
                 "reset" => await client.ResetSessionAsync(sessionKey),
                 "compact" => await client.CompactSessionAsync(sessionKey, 400),
-                "delete" => await client.DeleteSessionAsync(sessionKey, deleteTranscript: true),
                 "thinking" => await client.PatchSessionAsync(sessionKey, thinkingLevel: value),
                 "verbose" => await client.PatchSessionAsync(sessionKey, verboseLevel: value),
                 _ => false

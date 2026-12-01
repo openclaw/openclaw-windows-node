@@ -721,6 +721,27 @@ public sealed class WorkspaceNavigationTests
     }
 
     [Fact]
+    public void RemovedChatSession_CannotRestoreItsGatewaySpeechTarget()
+    {
+        var chat = File.ReadAllText(Source("Pages", "ChatPage.xaml.cs"));
+        var speechTarget = chat[chat.IndexOf("onSpeechTargetChanged: sessionKey =>", StringComparison.Ordinal)..
+            chat.IndexOf("onSessionCreated:", StringComparison.Ordinal)];
+        Assert.Contains(
+            "if (_pageActive && !_sessionRemoved && ReferenceEquals(_reactorHost, mountedHost))",
+            speechTarget);
+    }
+
+    [Fact]
+    public void RemovedChatSession_InitializeKeepsRetainedComposerHostHidden()
+    {
+        var chat = File.ReadAllText(Source("Pages", "ChatPage.xaml.cs"));
+        var initialize = chat[chat.IndexOf("internal void Initialize(Window ownerWindow)", StringComparison.Ordinal)..
+            chat.IndexOf("private void OnSpeechStateChanged", StringComparison.Ordinal)];
+
+        Assert.Contains("_reactorHost?.SetHostVisible(!_sessionRemoved);", initialize);
+    }
+
+    [Fact]
     public void SettingsTransition_SuspendsCaptureBeforeHidingRetainedChat_AndSearchKeepsLocalAliases()
     {
         var workspace = File.ReadAllText(Source("Windows", "WorkspaceWindow.xaml.cs"));
@@ -735,7 +756,7 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("_pendingVoice.Cancel()", suspension);
         Assert.Contains("_reactorHost?.SetHostVisible(false)", suspension);
         Assert.DoesNotContain("DisposeReactorHost();", suspension);
-        Assert.Contains("_reactorHost?.SetHostVisible(true)", chat);
+        Assert.Contains("_reactorHost?.SetHostVisible(!_sessionRemoved)", chat);
         Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceTranscript(text)", chat);
         Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceAudioLevel(level)", chat);
         Assert.Contains("e.Key == global::Windows.System.VirtualKey.E ||", workspace);
