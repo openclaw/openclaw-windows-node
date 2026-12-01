@@ -551,12 +551,46 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
             user: ctx.Config.Wsl.User, inputViaStdin: true);
     }
 
-    /// <summary>True only when a dry-run of the batch completed and the Gateway rejected it.</summary>
+    /// <summary>
+    /// True only when a dry-run of the batch completed and every error it reported is a
+    /// schema rejection. A transient CLI failure or any other error is not evidence that
+    /// the Gateway predates the effort metadata, so it must not trigger the legacy shape.
+    /// </summary>
     private static async Task<bool> RejectsBatchAsync(SetupContext ctx, string batchJson, CancellationToken ct)
     {
         CommandResult validated = await ApplyBatchAsync(
             ctx, batchJson, "LOCAL_AI_GATEWAY_VALIDATED", ct, apply: false).ConfigureAwait(false);
-        return validated.ExitCode != 0 && !validated.TimedOut;
+        return validated.ExitCode != 0 && !validated.TimedOut && IsSchemaRejection(validated.Stdout);
+    }
+
+    /// <summary>Matches the JSON report of <c>openclaw config set --dry-run --json</c> for a schema-only failure.</summary>
+    private static bool IsSchemaRejection(string stdout)
+    {
+        if (string.IsNullOrWhiteSpace(stdout) || stdout.Length > 65_536)
+            return false;
+        // Gateways before 2026.6.5 can print notes (such as config warnings) ahead of the
+        // report; the report itself starts on its own line with '{'.
+        int start = stdout.StartsWith('{') ? 0 : stdout.LastIndexOf("\n{", StringComparison.Ordinal) + 1;
+        if (start == 0 && !stdout.StartsWith('{'))
+            return false;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(stdout[start..]);
+            JsonElement root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.False &&
+                root.TryGetProperty("errors", out JsonElement errors) && errors.ValueKind == JsonValueKind.Array &&
+                errors.GetArrayLength() > 0 &&
+                errors.EnumerateArray().All(error =>
+                    error.ValueKind == JsonValueKind.Object &&
+                    error.TryGetProperty("kind", out JsonElement kind) &&
+                    kind.ValueKind == JsonValueKind.String &&
+                    kind.GetString() == "schema");
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static Task<CommandResult> ApplyBatchAsync(
@@ -570,7 +604,10 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
         {
             [BatchVariable] = Convert.ToBase64String(Encoding.UTF8.GetBytes(batchJson)),
         };
-        // A validation-only run stops after the dry-run (":" is the shell no-op).
+        // A validation-only run stops after the dry-run (":" is the shell no-op) and
+        // asks for the JSON report, which classifies each error by kind.
+        string dryRun = apply ? "--dry-run" : "--dry-run --json";
+        string notes = apply ? "" : "OPENCLAW_SUPPRESS_NOTES=1 ";
         string write = apply ? "openclaw config set --batch-file \"$batch_file\"" : ":";
         string script = $$"""
             set -e
@@ -578,7 +615,7 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
             batch_file="$(mktemp)"
             trap 'rm -f "$batch_file"' EXIT
             printf '%s' "$OPENCLAW_LOCAL_AI_BATCH_B64" | base64 -d > "$batch_file"
-            openclaw config set --batch-file "$batch_file" --dry-run
+            {{notes}}openclaw config set --batch-file "$batch_file" {{dryRun}}
             {{write}}
             echo {{successMarker}}
             """;

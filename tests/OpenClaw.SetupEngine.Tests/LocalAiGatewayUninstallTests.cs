@@ -164,8 +164,37 @@ public sealed class LocalAiGatewayUninstallTests
         Assert.Null(commands.PrimaryJson);
     }
 
-    [Fact]
-    public async Task Configure_GatewayRejectingEffortMetadataPublishesAndRollsBackLegacyShape()
+    [Theory]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("""{"ok":false,"errors":[{"kind":"resolvability","message":"secret ref unresolved"}]}""")]
+    [InlineData("""{"ok":false,"errors":[{"kind":"schema","message":"x"},{"kind":"missing-path","message":"y"}]}""")]
+    public async Task Configure_FailedNonSchemaValidationDoesNotFallBackToLegacyShape(string validationStdout)
+    {
+        using var temp = new TempDirectory("local-ai-gateway-transient-");
+        LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path);
+        var commands = new GatewayStateCommandRunner(providerJson: null, primaryJson: null)
+        {
+            FailConfiguredBatchOnce = true,
+            FailValidationWithStdout = validationStdout,
+        };
+        SetupContext context = CreateContext(temp.Path, commands);
+        context.LocalAiResolvedInstall = install;
+        context.LocalAiEligibility = LocalInferenceEligibility.Evaluate(CreateSparkHardware());
+
+        StepResult result = await new ConfigureLocalAiGatewayStep().ExecuteAsync(context, CancellationToken.None);
+
+        // A transient or non-schema failure on a compatible Gateway must not strip the
+        // effort metadata: setup fails (and can be retried) instead of writing the legacy shape.
+        Assert.Equal(StepOutcome.Failed, result.Outcome);
+        Assert.Single(commands.ValidatedBatches);
+        Assert.Null(commands.ProviderJson);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("│\n◇  Config warnings ──╮\n│  - plugins.entries.x: plugin not found: x  │\n├──╯\n")]
+    public async Task Configure_GatewayRejectingEffortMetadataPublishesAndRollsBackLegacyShape(string validationStdoutPrefix)
     {
         using var temp = new TempDirectory("local-ai-gateway-legacy-");
         LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path, "openai/gpt-5");
@@ -174,6 +203,7 @@ public sealed class LocalAiGatewayUninstallTests
         var commands = new GatewayStateCommandRunner(providerJson: null, managedPrimary)
         {
             RejectEffortMetadata = true,
+            ValidationStdoutPrefix = validationStdoutPrefix,
         };
         SetupContext context = CreateContext(temp.Path, commands);
         context.LocalAiResolvedInstall = install;
@@ -949,9 +979,18 @@ public sealed class LocalAiGatewayUninstallTests
         public bool FailRestoreBatchOnce { get; set; }
         public bool LoseRestoreAcknowledgementOnce { get; set; }
         public bool ThrowOnNextCapture { get; set; }
+        // Verbatim shape of `openclaw config set --dry-run --json` on Gateway 2026.6.1.
+        private const string SchemaRejectionJson = """
+            {"ok":false,"operations":1,"checks":{"schema":true,"resolvability":true,"resolvabilityComplete":true},"errors":[{"kind":"schema","message":"- models.providers.llamacpp.models.0: Unrecognized key: \"thinkingLevelMap\""}]}
+            """;
+
         /// <summary>Models Gateway 2026.6.1-2026.6.4, whose model schema has no thinkingLevelMap.</summary>
         public bool RejectEffortMetadata { get; init; }
         public List<string> ValidatedBatches { get; } = [];
+        /// <summary>Stdout of a failed validation-only dry-run that is not a schema rejection.</summary>
+        public string? FailValidationWithStdout { get; init; }
+        /// <summary>Text an older CLI prints before the JSON report, such as a config warnings note.</summary>
+        public string ValidationStdoutPrefix { get; init; } = "";
         public List<string> WslCalls { get; } = [];
 
         public Task<CommandResult> RunAsync(
@@ -1006,8 +1045,12 @@ public sealed class LocalAiGatewayUninstallTests
                 if (command.Contains("LOCAL_AI_GATEWAY_VALIDATED", StringComparison.Ordinal))
                 {
                     ValidatedBatches.Add(batch);
+                    Assert.Contains("OPENCLAW_SUPPRESS_NOTES=1 openclaw config set", command, StringComparison.Ordinal);
+                    Assert.Contains("--dry-run --json", command, StringComparison.Ordinal);
+                    if (FailValidationWithStdout is not null)
+                        return Task.FromResult(new CommandResult(1, FailValidationWithStdout, "", TimeSpan.Zero, TimedOut: false));
                     return Task.FromResult(rejected
-                        ? new CommandResult(1, "", "Unrecognized key: \"thinkingLevelMap\"", TimeSpan.Zero, TimedOut: false)
+                        ? new CommandResult(1, ValidationStdoutPrefix + SchemaRejectionJson, "", TimeSpan.Zero, TimedOut: false)
                         : new CommandResult(0, "LOCAL_AI_GATEWAY_VALIDATED", "", TimeSpan.Zero, TimedOut: false));
                 }
                 if (rejected)
