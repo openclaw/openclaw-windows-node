@@ -491,6 +491,28 @@ public sealed partial class GatewayFixtureProtocolTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => intercepted.WaitAsync(Deadline));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Interactive_InterceptionCannotBypassHeldResponse(bool heldAbort)
+    {
+        var token = CreateToken();
+        var server = await StartInteractiveAsync(token);
+        if (heldAbort) server.HoldChatAborts();
+        else server.HoldResponses("chat.abort");
+        var intercepted = server.InterceptNextRequest("chat.abort");
+        await using (var peer = await FixturePeer.ConnectAsync(server, token))
+        {
+            peer.ExpectServerShutdown();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => peer.RequestAsync(
+                "chat.abort", new { sessionKey = GatewayScenario.EmptySessionKey, runId = "held" }));
+        }
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => server.DisposeAsync().AsTask().WaitAsync(Deadline));
+        Assert.Equal("Intercepting chat.abort would bypass its response gate.", error.Message);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => intercepted.WaitAsync(Deadline));
+    }
+
     [Fact]
     public async Task Interactive_ActiveSessionReadAcknowledgementsRespectCasAndResetInvalidatesRetry()
     {

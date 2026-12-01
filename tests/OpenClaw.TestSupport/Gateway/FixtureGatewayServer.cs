@@ -1128,6 +1128,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
 
                     Task? gate;
                     Task<bool>? abortOutcome;
+                    TaskCompletionSource<JsonElement>? intercepted = null;
                     lock (_sync)
                     {
                         gate = method is "sessions.patch" or "sessions.delete" or "sessions.create"
@@ -1146,13 +1147,19 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                                 throw new InvalidOperationException($"A response gate already applies to {method}.");
                             gate = responseGate.Task;
                         }
-                        // An interception never replies, so it would silently skip the gate.
-                        if (gate is not null && _interceptedRequests.ContainsKey(method!))
-                            throw new InvalidOperationException($"Intercepting {method} would bypass its response gate.");
+                        // An interception never replies, so it would silently skip a held response.
+                        // Taking it under this lock keeps a concurrent registration from bypassing the check.
+                        if (_interceptedRequests.ContainsKey(method!))
+                        {
+                            if (gate is not null || abortOutcome is not null)
+                                throw new InvalidOperationException($"Intercepting {method} would bypass its response gate.");
+                            if (parameters.ValueKind == JsonValueKind.Object)
+                                _interceptedRequests.Remove(method!, out intercepted);
+                        }
                     }
                     pending.RemoveAll(task => task.IsCompletedSuccessfully);
                     pending.Add(RespondAsync(socket, sendLock, id!, method!, parameters, requestIndex, connectionId,
-                        gate, abortOutcome, connection.Token));
+                        gate, abortOutcome, intercepted, connection.Token));
                 }
             }
             catch (OperationCanceledException) when (connection.IsCancellationRequested ||
@@ -1202,7 +1209,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
 
     private async Task RespondAsync(
         WebSocket socket, SemaphoreSlim sendLock, string id, string method, JsonElement parameters,
-        int requestIndex, int connectionId, Task? gate, Task<bool>? abortOutcome, CancellationToken cancellationToken)
+        int requestIndex, int connectionId, Task? gate, Task<bool>? abortOutcome,
+        TaskCompletionSource<JsonElement>? intercepted, CancellationToken cancellationToken)
     {
         try
         {
@@ -1211,8 +1219,6 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             {
                 if (parameters.ValueKind != JsonValueKind.Object)
                     throw new FixtureRequestException("INVALID_PARAMS", "params must be an object.");
-                TaskCompletionSource<JsonElement>? intercepted;
-                lock (_sync) _interceptedRequests.Remove(method, out intercepted);
                 if (intercepted is not null)
                 {
                     Complete(requestIndex, "intercepted");
