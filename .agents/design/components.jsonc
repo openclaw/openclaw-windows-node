@@ -367,7 +367,7 @@
     },
     {
       "name": "InboxItem",
-      "note": "Pattern, standalone. Controls/InboxView.xaml row: native Expander plus independent 32-DIP Dismiss sibling (4-DIP gap, 12-DIP top offset). Passive header has 16-DIP semantic glyph, Body Strong title, Caption state/age, 10-DIP columns and 0,6 padding inside the native template. Expanded text remains selectable; complete command text scrolls up to 200 DIPs without trimming, then metadata/recurrence and supported actions. This synthetic system alert has no approval or command and only demonstrates browser disclosure. Dismiss/Open actions do not alter the real inbox. Not ItemExpanderCard, whose trailing action is inside a Toolkit header.",
+      "note": "Pattern, standalone. Controls/InboxView.xaml row: native Expander plus independent 32-DIP Dismiss sibling (4-DIP gap, 12-DIP top offset). Passive header has 16-DIP semantic glyph, Body Strong title, Caption state/age, 10-DIP columns and 0,6 padding inside the native template. Expanded text remains selectable; complete command text scrolls up to 200 DIPs without trimming, then metadata/recurrence and supported actions. This synthetic system warning has no approval or command and only demonstrates browser disclosure. Dismiss/Open actions do not alter the real inbox. Not ItemExpanderCard, whose trailing action is inside a Toolkit header.",
       "props": { "title": "Example alert", "state": "System", "age": "Now" },
       "root": {
         "id": "inbox-item", "el": "div",
@@ -377,7 +377,7 @@
             { "id": "inbox-item-summary", "el": "summary", "layout": { "mode": "horizontal", "gap": "textControlLeft", "align": "start", "padding": "4", "width": "fill" },
               "states": { "hover": { "background": "subtleHover" }, "pressed": { "background": "subtlePressed" } },
               "children": [
-                { "id": "inbox-item-icon", "el": "span", "attrs": { "aria-hidden": "true" }, "appearance": { "textStyle": "chatIcon", "color": "accentText" }, "children": ["\uE946"] },
+                { "id": "inbox-item-icon", "el": "span", "attrs": { "aria-hidden": "true" }, "appearance": { "textStyle": "chatIcon", "color": "warning" }, "children": ["\uE7BA"] },
                 { "id": "inbox-item-copy", "el": "div", "layout": { "mode": "vertical", "gap": "half", "grow": true }, "children": [
                   { "id": "inbox-item-title", "el": "span", "appearance": { "textStyle": "bodyStrong", "color": "ink" }, "children": ["{title}"] },
                   { "id": "inbox-item-state", "el": "span", "appearance": { "textStyle": "caption", "color": "nativeSecondary" }, "children": ["{state}"] }
@@ -6343,7 +6343,7 @@
     },
     {
       "name": "NotificationFlyout",
-      "note": "Current Controls/InboxView.xaml flyout composition at 0d74aee5f7235472c85298d51af974dc08e29297, hosted by WorkspacePaneFooter. Replaces the retired NotificationFlyoutContent reference, not a new notification subsystem. Native content width 400/maxheight 480, 8-DIP rows, Inbox title/Dismiss shown/32-DIP Settings, All/Approvals/Mentions/Automations/System SelectorBar, independently expandable InboxItems and Open Inbox/count footer. One synthetic System alert, not an actual request or approval. Browser is a static local reference with working disclosure only. Tabs/actions do not filter, approve, dismiss, open settings or mutate data. Native popup constraints, focus, grouped automation names and negative SelectorBar margins are not simulated; browser fills its host.",
+      "note": "Current Controls/InboxView.xaml flyout composition at 0d74aee5f7235472c85298d51af974dc08e29297, hosted by WorkspacePaneFooter. Replaces the retired NotificationFlyoutContent reference, not a new notification subsystem. Native content width 400/maxheight 480, 8-DIP rows, Inbox title/Dismiss shown/32-DIP Settings, All/Approvals/Mentions/Automations/System SelectorBar, independently expandable InboxItems and Open Inbox/count footer. One synthetic System warning, not an actual request or approval. Browser is a static local reference with working disclosure only. Tabs/actions do not filter, approve, dismiss, open settings or mutate data. Native popup constraints, focus, grouped automation names and negative SelectorBar margins are not simulated; browser fills its host.",
       "props": {},
       "root": {
         "id": "inbox-populated-presenter",
@@ -6528,7 +6528,7 @@
     },
     {
       "name": "NotificationFlyoutEmpty",
-      "note": "Current Controls/InboxView.xaml flyout composition at 0d74aee5f7235472c85298d51af974dc08e29297, hosted by WorkspacePaneFooter. Replaces the retired NotificationFlyoutContent reference, not a new notification subsystem. Native content width 400/maxheight 480, 8-DIP rows, Inbox title/32-DIP Settings, All/Approvals/Mentions/Automations/System SelectorBar and Open Inbox footer. For an empty inbox, Dismiss shown is hidden and the count is blank. Empty state is Nothing waiting / New requests and alerts land here, 20-DIP card padding and 6-DIP text gap. Browser is a static local reference with working disclosure only. Tabs/actions do not filter, approve, dismiss, open settings or mutate data. Native popup constraints, focus, grouped automation names and negative SelectorBar margins are not simulated; browser fills its host.",
+      "note": "Current Controls/InboxView.xaml flyout composition at 0d74aee5f7235472c85298d51af974dc08e29297, hosted by WorkspacePaneFooter. Replaces the retired NotificationFlyoutContent reference, not a new notification subsystem. Native content width 400/maxheight 480, 8-DIP rows, Inbox title/32-DIP Settings, All/Approvals/Mentions/Automations/System SelectorBar and Open Inbox footer. For an empty inbox, Dismiss shown is hidden and the count is blank. An empty selected tab also shows this card while other tab and total counts can remain visible. Empty state is Nothing waiting / New requests and alerts land here, 20-DIP card padding and 6-DIP text gap. Browser is a static local reference with working disclosure only. Tabs/actions do not filter, approve, dismiss, open settings or mutate data. Native popup constraints, focus, grouped automation names and negative SelectorBar margins are not simulated; browser fills its host.",
       "root": {
         "id": "inbox-empty-presenter",
         "el": "section",
