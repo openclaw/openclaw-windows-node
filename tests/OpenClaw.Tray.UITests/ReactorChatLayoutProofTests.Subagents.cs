@@ -334,6 +334,11 @@ public sealed partial class ReactorChatLayoutProofTests
                     while (tabScope is not null and not Control)
                         tabScope = VisualTreeHelper.GetParent(tabScope);
                     Assert.False(Assert.IsType<ChatSubagentWaitTabScope>(tabScope).IsTabStop);
+                    // A decorative stop, such as the working glyph, would take Tab before the first link.
+                    Assert.Equal(new[] { "ChatSubagentWaitLink_other", "ChatSubagentWaitLink_question", "ChatSubagentWaitLink_worker" },
+                        FindDescendants<Control>(FindControl<FrameworkElement>(surface, "ChatSubagentWait"))
+                            .Where(control => control.IsTabStop)
+                            .Select(AutomationProperties.GetAutomationId).Order(StringComparer.Ordinal));
                     Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(question));
                     Assert.Equal("Running", AutomationProperties.GetItemStatus(other));
                     Assert.Equal(new[] { 0, 1, 2 }, new[] { question.TabIndex, worker.TabIndex, other.TabIndex });
