@@ -889,7 +889,7 @@ reach each state:
 | `fixture hatch` | The `open-agent` handoff for `main` with the hatch draft |
 | `fixture exit` | The `exit` handoff back to Home |
 | `fixture accounts` | The `model-accounts` handoff to Companion model settings |
-| `fixture fail` | `UNAVAILABLE` with `system_agent_session_invalidated`. The session is dropped |
+| `fixture fail` | `UNAVAILABLE` with `system_agent_session_invalidated`. The session is dropped and Companion marks the turn unconfirmed |
 | Any other text | An echo of the message |
 
 The protocol follows the Gateway's session rules:

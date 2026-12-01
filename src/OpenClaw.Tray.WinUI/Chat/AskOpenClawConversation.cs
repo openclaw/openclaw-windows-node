@@ -252,15 +252,14 @@ public sealed class AskOpenClawConversation
                 : null;
             if (epoch is null)
             {
-                // Whatever the live controls were, they must be re-read before input is trusted again.
                 if (_activated && _sync == SyncNeed.None)
-                    _sync = SyncNeed.Refresh;
+                    _sync = ReconnectSyncLocked();
             }
             else if (_lastConnection is not { } last || !ReferenceEquals(last.Client, client) || last.Epoch != epoch)
             {
                 // Epochs count per client instance, so a replaced client is a new connection too.
                 if (_lastConnection is not null && _activated && _sync == SyncNeed.None)
-                    _sync = SyncNeed.Refresh;
+                    _sync = ReconnectSyncLocked();
                 // A new connection earns one fresh attempt at a failed sync.
                 _syncFailed = false;
                 _lastConnection = (client!, epoch.Value);
@@ -422,7 +421,6 @@ public sealed class AskOpenClawConversation
                 _busy = false;
                 _thinking = false;
                 _invalidatedOnce = false;
-                ResolveUnknownOutcomesLocked();
                 ApplyResultLocked(result, plan.TextStepId, plan.TextValue);
                 sent = true;
             }
@@ -466,9 +464,15 @@ public sealed class AskOpenClawConversation
         }
         else if (detail == GatewayRequestErrors.SystemAgentSessionInvalidated)
         {
-            // The session is gone; the user decides whether to resend.
-            RemoveEntryAndRestoreDraftLocked(entry, plan);
-            RestartSessionLocked(notify: true);
+            // The session is gone. INVALID_REQUEST refused the turn before it ran, so the user may resend it.
+            // UNAVAILABLE ends a turn that may already have applied changes, so keep it and never offer it again.
+            var mayHaveRun = GatewayRequestErrors.Code(ex) == "UNAVAILABLE";
+            if (mayHaveRun)
+                MarkOutcomeUnknownLocked(entry);
+            else
+                RemoveEntryAndRestoreDraftLocked(entry, plan);
+            if (RestartSessionLocked(notify: true) && mayHaveRun)
+                _notice = AskOpenClawNotice.ReplyUnknown;
         }
         else if (ex is GatewayRequestOutcomeUnknownException || GatewayRequestErrors.Code(ex) == "UNAVAILABLE")
         {
@@ -723,16 +727,9 @@ public sealed class AskOpenClawConversation
             _entries[index] = entry with { OutcomeUnknown = true };
     }
 
-    // A later accepted turn means the Gateway's history is authoritative again; stop re-appending the
-    // uncertain row on refresh, where it would land below newer turns.
-    private void ResolveUnknownOutcomesLocked()
-    {
-        for (var i = 0; i < _entries.Count; i++)
-        {
-            if (_entries[i].OutcomeUnknown)
-                _entries[i] = _entries[i] with { OutcomeUnknown = false };
-        }
-    }
+    /// <summary>A live step or question came from the old connection; rejoin re-reads it before input is trusted.</summary>
+    private SyncNeed ReconnectSyncLocked() =>
+        _step is not null || _question is not null ? SyncNeed.Rejoin : SyncNeed.Refresh;
 
     private bool AcceptsTextLocked() =>
         _step is null

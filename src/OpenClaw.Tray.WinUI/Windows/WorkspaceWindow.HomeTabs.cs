@@ -33,7 +33,12 @@ public sealed partial class WorkspaceWindow
 
     private AskOpenClawConversation CreateAskConversation()
     {
-        var conversation = new AskOpenClawConversation(() => IsClosed ? null : CurrentApp.GatewayClient, CurrentPinScope);
+        // A Gateway switch updates the registry (scope) before the client; never pair the new scope with the old Gateway.
+        var conversation = new AskOpenClawConversation(
+            () => !IsClosed && CurrentApp.ConnectionManager?.CurrentSnapshot.GatewayId == CurrentApp.Registry?.ActiveGatewayId
+                ? CurrentApp.GatewayClient
+                : null,
+            CurrentPinScope);
         conversation.Changed += OnAskConversationChanged;
         return conversation;
     }

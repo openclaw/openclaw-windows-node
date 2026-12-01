@@ -153,7 +153,7 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
-    public async Task UnknownOutcome_LaterAcceptedTurnResolvesItSoRefreshKeepsHistoryOrder()
+    public async Task UnknownOutcome_LaterAcceptedTurnDoesNotResolveIt()
     {
         var f = await Fixture.ReadyAsync();
         f.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
@@ -163,13 +163,14 @@ public sealed class AskOpenClawConversationTests
 
         f.Wire.Chat.Enqueue(Reply("""{"reply":"Checking Telegram"}"""));
         Assert.True(await f.Conversation.SendMessageAsync("Check Telegram"));
-        Assert.DoesNotContain(f.Conversation.Snapshot().Entries, entry => entry.OutcomeUnknown);
 
         f.Wire.History.Enqueue(Turns(("user", "Check Telegram"), ("assistant", "Checking Telegram")));
         f.Wire.Epoch = 2;
         await f.Conversation.OnConnectionChangedAsync(helperIsVisible: true);
 
-        Assert.Equal(["Check Telegram", "Checking Telegram"], f.Conversation.Snapshot().Entries.Select(entry => entry.Text));
+        var entries = f.Conversation.Snapshot().Entries;
+        Assert.Equal(["Check Telegram", "Checking Telegram", "Fix WhatsApp"], entries.Select(entry => entry.Text));
+        Assert.True(entries[^1].OutcomeUnknown);
     }
 
     [Fact]
@@ -228,6 +229,21 @@ public sealed class AskOpenClawConversationTests
         await f.Conversation.OnConnectionChangedAsync();
 
         Assert.Equal(["history"], ((AskWire)(object)replacement).Kinds());
+    }
+
+    [Fact]
+    public async Task ReconnectWithALiveStep_RejoinsBeforeTheStepAcceptsInput()
+    {
+        var f = await Fixture.ReadyAsync(TextStep);
+        f.Wire.Epoch = 2;
+
+        await f.Conversation.OnConnectionChangedAsync();
+
+        Assert.Equal(["history", "welcome", "welcome", "history"], f.Wire.Kinds());
+        Assert.Equal("""{"sessionId":"s1"}""", f.Wire.Sent[2].Params.ToJsonString());
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Null(snapshot.Step);
+        Assert.True(snapshot.InputEnabled);
     }
 
     [Fact]
@@ -303,20 +319,38 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
-    public async Task SessionInvalidated_MintsNewIdOnceAndDoesNotReplayTheTurn()
+    public async Task SessionInvalidatedWhileUnavailable_KeepsTheTurnUnknownAndMintsANewIdOnce()
     {
         var f = await Fixture.ReadyAsync();
         f.Wire.Chat.Enqueue(Throw(Detail(GatewayRequestErrors.SystemAgentSessionInvalidated)));
 
-        await f.Conversation.SendMessageAsync("Fix WhatsApp");
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
 
         Assert.Equal("s2", f.Conversation.SessionId);
         Assert.Equal(["history", "welcome", "message", "welcome"], f.Wire.Kinds());
         Assert.Equal("""{"sessionId":"s2"}""", f.Wire.Sent[^1].Params.ToJsonString());
         var snapshot = f.Conversation.Snapshot();
-        Assert.Equal(AskOpenClawNotice.SessionRestarted, snapshot.Notice);
-        Assert.Equal("Fix WhatsApp", snapshot.Draft);
+        Assert.Equal(AskOpenClawNotice.ReplyUnknown, snapshot.Notice);
+        Assert.Equal(string.Empty, snapshot.Draft);
+        Assert.Contains(snapshot.Entries, entry => entry.Text == "Fix WhatsApp" && entry.OutcomeUnknown);
         Assert.True(snapshot.InputEnabled);
+    }
+
+    [Fact]
+    public async Task SessionInvalidatedRefusal_ReturnsTheAnswerAndMintsANewIdOnce()
+    {
+        var f = await Fixture.ReadyAsync(TextStep);
+        f.Wire.Chat.Enqueue(Throw(GatewayRequestErrors.Create(
+            "helper error", "INVALID_REQUEST", GatewayRequestErrors.SystemAgentSessionInvalidated)));
+
+        Assert.False(await f.Conversation.SendMessageAsync("Ada"));
+
+        Assert.Equal("s2", f.Conversation.SessionId);
+        Assert.Equal(["history", "welcome", "wizard", "welcome"], f.Wire.Kinds());
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.SessionRestarted, snapshot.Notice);
+        Assert.Equal("Ada", snapshot.Draft);
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.Kind == AskOpenClawEntryKind.User);
     }
 
     [Fact]

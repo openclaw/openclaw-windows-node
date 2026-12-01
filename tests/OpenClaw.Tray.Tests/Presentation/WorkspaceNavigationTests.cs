@@ -1599,6 +1599,8 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("conversation.TakePendingAction() is { } action && IsAskOpenClawShown()", actionChange);
         Assert.Contains("Destination.Page == WorkspacePageId.AskOpenClaw", homeTabs);
         Assert.Contains("ContentHost.Visibility == Visibility.Visible", homeTabs);
+        // Scope comes from the registry, so the client must belong to that same Gateway.
+        Assert.Contains("CurrentApp.ConnectionManager?.CurrentSnapshot.GatewayId == CurrentApp.Registry?.ActiveGatewayId", homeTabs);
 
         static void AssertInOrder(string source, params string[] fragments)
         {
