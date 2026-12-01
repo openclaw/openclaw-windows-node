@@ -1,4 +1,5 @@
 // Typed, bounded task-suggestion wire data. Example: GatewayTaskSuggestions.ParseSuggestion(payload).
+using System.Text;
 using System.Text.Json;
 
 namespace OpenClaw.Shared;
@@ -65,7 +66,8 @@ public static class GatewayTaskSuggestions
     {
         var field = value.GetProperty(key);
         if (field.ValueKind != JsonValueKind.String || field.GetString() is not { } text
-            || string.IsNullOrWhiteSpace(text) || text.Length > limit)
+            || string.IsNullOrWhiteSpace(text)
+            || (text.Length > limit && text.EnumerateRunes().Take(limit + 1).Count() > limit))
             throw new JsonException("Invalid task suggestion field.");
         return text;
     }
