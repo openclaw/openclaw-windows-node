@@ -67,7 +67,9 @@ public class CredentialResolverTests
         };
         _mockReader.OperatorToken = null;
 
-        Assert.Null(_resolver.ResolveOperator(record, "/id"));
+        var operatorResolution = _resolver.ResolveOperatorDetailed(record, "/id");
+        Assert.Null(operatorResolution.Credential);
+        Assert.Equal(CredentialResolver.PersonalSignInNeedsPairingDetail, operatorResolution.Detail);
         // The node connection keeps the shared token.
         Assert.Equal("shared", _resolver.ResolveNode(record, "/id")?.Token);
 
