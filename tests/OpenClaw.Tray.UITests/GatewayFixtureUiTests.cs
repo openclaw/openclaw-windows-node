@@ -1384,7 +1384,19 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 
             NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
             await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true, "Tab reaches Archive");
-            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            // A modifier alone moves nothing, so pressing Ctrl while the reply is held keeps the Undo handoff.
+            run.Gateway.HoldResponses("sessions.patch");
+            try
+            {
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+                await run.WaitForAsync(() => Task.FromResult(run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == key && request.Outcome == "pending")),
+                    "held archive");
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Control);
+                await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true,
+                    "Ctrl alone leaves focus on Archive while its reply is held");
+            }
+            finally { run.Gateway.ReleaseResponses("sessions.patch"); }
             await WaitUiAsync(run, () => FindById(run, rowId) is null,
                 "archived session removed from active rows");
             await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
@@ -1395,6 +1407,8 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 "Enter on Undo restored the pinned conversation");
 
             // A slow Archive must not take focus back from where the user moved it while the reply was pending.
+            // Archiving Edge opened the neighbor, so reopen Edge; otherwise the slow archive re-renders the open chat.
+            await SelectSessionAsync(run, renamed, key);
             const string otherKey = GatewayScenario.OtherSessionKey;
             var otherArchiveId = $"WorkspaceSessionActionToggleArchive:{otherKey}";
             neighbor = await WaitForElementByIdAsync(run, neighborId, "neighbor row to archive slowly");
@@ -1408,6 +1422,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus == true,
                 "Tab reaches the neighbor's Archive");
             int[] movedTo;
+            string movedToLabel;
             run.Gateway.HoldResponses("sessions.patch");
             try
             {
@@ -1418,7 +1433,9 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
                 await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus != true
                     && AutomationElement.FocusedElement is not null, "Tab leaves Archive while its reply is held");
-                movedTo = AutomationElement.FocusedElement.GetRuntimeId();
+                var moved = AutomationElement.FocusedElement;
+                movedTo = moved.GetRuntimeId();
+                movedToLabel = $"{moved.Current.AutomationId} '{moved.Current.Name}'";
             }
             finally { run.Gateway.ReleaseResponses("sessions.patch"); }
             await WaitUiAsync(run, () => FindById(run, neighborId) is null
@@ -1428,7 +1445,9 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 "slow archive finishes and offers Undo");
             Assert.False(FindById(run, "WorkspaceArchiveUndo")?.Current.HasKeyboardFocus == true,
                 "A slow Archive took keyboard focus after the user moved on.");
-            Assert.Equal(movedTo, AutomationElement.FocusedElement.GetRuntimeId());
+            var focusedAfter = AutomationElement.FocusedElement;
+            Assert.True(focusedAfter.GetRuntimeId().SequenceEqual(movedTo),
+                $"Focus left {movedToLabel} for {focusedAfter.Current.AutomationId} '{focusedAfter.Current.Name}' when the slow Archive finished.");
 
             Assert.True(run.Gateway.Requests.Count(request =>
                 request.Method == "sessions.patch" && request.SessionKey == key)

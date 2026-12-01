@@ -137,8 +137,9 @@ position or the open conversation. When the row's Archive button is pressed from
 the keyboard, focus moves to that Undo button because the focused row is removed.
 Archive from the context menu does not move focus to Undo. Focus waits for the
 new button to load, so a fast Gateway reply cannot leave focus on the first
-navigation item. If the user presses a key or clicks in the window before Undo
-appears, for example during a slow Gateway reply, focus stays where they moved it.
+navigation item. If the user presses a key other than a modifier such as Ctrl or
+Shift, or clicks in the window, before Undo appears, for example during a slow
+Gateway reply, focus stays where they moved it.
 Removing a row also restores focus held outside the rows,
 because NavigationView moves focus to a neighboring row when the row it last saw
 focused is removed in the same dispatcher turn that Undo takes focus. A Gateway

@@ -55,7 +55,7 @@ public sealed partial class WorkspaceWindow : WindowEx
     // Sidebar rows keyed by session key; SyncSessionItems keeps MenuItems in step with these.
     private readonly KeyedMenuRows _sessionItems = new(poolRetiredRows: true);
     private readonly Dictionary<NavigationViewItem, Action> _sessionActionVisibility = [];
-    // Counts key and pointer presses so a slow Archive does not take focus the user already moved.
+    // Counts non-modifier key presses and pointer presses so a slow Archive does not take focus the user already moved.
     private int _userInputCount;
     private bool _updating;
     private bool _creatingSession;
@@ -178,7 +178,11 @@ public sealed partial class WorkspaceWindow : WindowEx
         Root.AddHandler(UIElement.PointerPressedEvent, navigationPointerHandler, handledEventsToo: true);
         Root.AddHandler(UIElement.PointerMovedEvent, navigationPointerHandler, handledEventsToo: true);
         // Preview runs before a Button turns Enter into Click, so Click captures a count that includes its own key.
-        Root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, _) => _userInputCount++), handledEventsToo: true);
+        // A modifier alone moves nothing, so pressing Ctrl or Shift keeps a pending Undo handoff.
+        Root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (!IsModifierKey(e.Key)) _userInputCount++;
+        }), handledEventsToo: true);
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _userInputCount++), handledEventsToo: true);
         // The no-gateway accessibility fixture publishes its explicit roster before this window exists.
         RefreshSidebar(rosterUpdated:
@@ -1050,7 +1054,7 @@ public sealed partial class WorkspaceWindow : WindowEx
                 if (item.Tag is not WorkspaceSession current || current.Key != session.Key)
                     return;
                 // Archive removes the focused row, so a keyboard user continues at its Undo,
-                // unless they press a key or the pointer before Undo appears.
+                // unless they press a non-modifier key or the pointer before Undo appears.
                 var focusUndo = entry.Action == WorkspaceSessionMenuAction.ToggleArchive && !current.IsArchived
                     && button.FocusState == FocusState.Keyboard;
                 var input = _userInputCount;
@@ -1297,6 +1301,13 @@ public sealed partial class WorkspaceWindow : WindowEx
         }
         target.Loaded += OnLoaded;
     }
+
+    private static bool IsModifierKey(global::Windows.System.VirtualKey key) => key is
+        global::Windows.System.VirtualKey.Shift or global::Windows.System.VirtualKey.Control or global::Windows.System.VirtualKey.Menu
+        or global::Windows.System.VirtualKey.LeftShift or global::Windows.System.VirtualKey.RightShift
+        or global::Windows.System.VirtualKey.LeftControl or global::Windows.System.VirtualKey.RightControl
+        or global::Windows.System.VirtualKey.LeftMenu or global::Windows.System.VirtualKey.RightMenu
+        or global::Windows.System.VirtualKey.LeftWindows or global::Windows.System.VirtualKey.RightWindows;
 
     private void ClearArchiveUndo()
     {
