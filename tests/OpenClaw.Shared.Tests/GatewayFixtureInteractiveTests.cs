@@ -485,7 +485,7 @@ public sealed partial class GatewayFixtureProtocolTests
     [Fact]
     public async Task Interactive_DisposeCancelsUnusedInterception()
     {
-        var server = await StartInteractiveAsync(CreateToken());
+        await using var server = await StartInteractiveAsync(CreateToken());
         var intercepted = server.InterceptNextRequest("question.resolve");
         await server.DisposeAsync().AsTask().WaitAsync(Deadline);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => intercepted.WaitAsync(Deadline));
@@ -498,18 +498,28 @@ public sealed partial class GatewayFixtureProtocolTests
     {
         var token = CreateToken();
         var server = await StartInteractiveAsync(token);
-        if (heldAbort) server.HoldChatAborts();
-        else server.HoldResponses("chat.abort");
-        var intercepted = server.InterceptNextRequest("chat.abort");
-        await using (var peer = await FixturePeer.ConnectAsync(server, token))
+        Task<JsonElement> intercepted;
+        try
         {
+            if (heldAbort) server.HoldChatAborts();
+            else server.HoldResponses("chat.abort");
+            intercepted = server.InterceptNextRequest("chat.abort");
+            await using var peer = await FixturePeer.ConnectAsync(server, token);
             peer.ExpectServerShutdown();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => peer.RequestAsync(
                 "chat.abort", new { sessionKey = GatewayScenario.EmptySessionKey, runId = "held" }));
         }
+        catch
+        {
+            // The passing path asserts the disposal fault below. An early failure must still release the server.
+            try { await server.DisposeAsync().AsTask().WaitAsync(Deadline); } catch { }
+            throw;
+        }
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => server.DisposeAsync().AsTask().WaitAsync(Deadline));
         Assert.Equal("Intercepting chat.abort would bypass its response gate.", error.Message);
+        var conflict = Assert.Single(server.UnexpectedRequests);
+        Assert.Equal(("chat.abort", "error:GATE_CONFLICT"), (conflict.Method, conflict.Outcome));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => intercepted.WaitAsync(Deadline));
     }
 

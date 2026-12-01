@@ -1144,7 +1144,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                         if (_responseGates.TryGetValue(method!, out var responseGate))
                         {
                             if (gate is not null)
-                                throw new InvalidOperationException($"A response gate already applies to {method}.");
+                                throw GateConflict(requestIndex, $"A response gate already applies to {method}.");
                             gate = responseGate.Task;
                         }
                         // An interception never replies, so it would silently skip a held response.
@@ -1152,7 +1152,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                         if (_interceptedRequests.ContainsKey(method!))
                         {
                             if (gate is not null || abortOutcome is not null)
-                                throw new InvalidOperationException($"Intercepting {method} would bypass its response gate.");
+                                throw GateConflict(requestIndex, $"Intercepting {method} would bypass its response gate.");
                             if (parameters.ValueKind == JsonValueKind.Object)
                                 _interceptedRequests.Remove(method!, out intercepted);
                         }
@@ -1398,6 +1398,13 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             SignalRequestChanged();
             return index;
         }
+    }
+
+    // A conflicting gate setup faults the connection. Record the request so it is not left pending.
+    private InvalidOperationException GateConflict(int requestIndex, string message)
+    {
+        Complete(requestIndex, "error:GATE_CONFLICT", unexpected: true);
+        return new InvalidOperationException(message);
     }
 
     private void Complete(int index, string outcome, bool unexpected = false)

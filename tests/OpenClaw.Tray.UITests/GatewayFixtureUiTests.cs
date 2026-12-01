@@ -2071,7 +2071,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         Func<GatewayFixtureProfile, string>? prepareSetupHandoff = null, bool postSetupRestart = false,
         Action? releasePendingResponses = null, string appTheme = "Light",
         Action<GatewayFixtureProfile>? configureProfile = null,
-        bool connectGateway = true, TimeSpan? testTimeout = null)
+        bool connectGateway = true, TimeSpan? testTimeout = null, TimeSpan? interactionTimeout = null)
     {
         var appPath = Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_APP")
             ?? throw new InvalidOperationException("Set OPENCLAW_GATEWAY_FIXTURE_APP to the freshly built app. No installed-app fallback is allowed.");
@@ -2081,7 +2081,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             allowSessionMutations: allowSessionMutations,
             scenario: scenario, appTheme: appTheme, prepareSetupHandoff: prepareSetupHandoff, postSetupRestart: postSetupRestart,
             releasePendingResponses: releasePendingResponses, configureProfile: configureProfile,
-            connectGateway: connectGateway);
+            connectGateway: connectGateway, interactionTimeout: interactionTimeout);
         Task body = Task.CompletedTask;
         var failed = false;
         try
