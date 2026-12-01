@@ -99,12 +99,7 @@ public sealed class OnboardingMascot : UserControl
         PointerExited += OnPointerExited;
         Tapped += OnTapped;
         _player.RegisterPropertyChangedCallback(AnimatedVisualPlayer.IsAnimatedVisualLoadedProperty,
-            (_, _) =>
-            {
-                // Do not start playback inside the player's source-loading callback.
-                if (_player.IsAnimatedVisualLoaded) Dispatch(UpdateAnimation);
-                else UpdateAnimation();
-            });
+            (_, _) => UpdateAnimation());
     }
 
     /// <summary>
@@ -240,13 +235,14 @@ public sealed class OnboardingMascot : UserControl
     private void RestartPlayback()
     {
         var version = ++_playbackVersion;
+        _player.Stop();
         if (!_loaded || _source is null) return;
-        if (_playback.Active) _ = PlayClipsAsync(version);
+        UpdateHeadwear();
+        UpdateGaze();
+        if (CanAnimate) _ = PlayClipsAsync(version);
         else
         {
             _source.Configure(Mood, _playback.RestingClip, still: true, phase: 0);
-            UpdateHeadwear();
-            UpdateGaze();
             _player.SetProgress(0);
         }
     }
@@ -263,7 +259,7 @@ public sealed class OnboardingMascot : UserControl
                 UpdateHeadwear();
                 UpdateGaze();
                 await _player.PlayAsync(0, OnboardingMascotMotion.Duration(clip) / OnboardingMascotMotion.TimelineSeconds, looped: false);
-                // Replacing or stopping a clip also completes its PlayAsync.
+                // Stop completes the old PlayAsync too. It must not advance a newer mood or mount.
                 if (version != _playbackVersion || !CanAnimate) return;
                 _playback.Complete();
             }
@@ -311,7 +307,7 @@ public sealed class OnboardingMascot : UserControl
     private void Dispatch(Action update)
     {
         if (!DispatcherQueue.TryEnqueue(() => { if (_loaded) update(); }))
-            Trace.TraceWarning("Mascot could not dispatch a state change.");
+            Trace.TraceWarning("Mascot could not dispatch a Windows preference change.");
     }
 
     private void UpdatePalette()
@@ -325,6 +321,7 @@ public sealed class OnboardingMascot : UserControl
             _source.Configure(Mood, _playback.RestingClip, still: true, phase: 0);
             _source.SetHeadwear(_playback.HardHat, _playback.Accessory, animate: false);
             _player.Source = _source;
+            RestartPlayback();
         }
         else _source.SetPalette(light, highContrast);
         _heroGlow?.SetPalette(light, highContrast);

@@ -394,7 +394,9 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
             using var animation = _c.CreatePathKeyFrameAnimation(); animation.Duration = Duration;
             animation.InsertKeyFrame(0, path(0)); animation.InsertKeyFrame(1, path(1), _c.CreateLinearEasingFunction());
             geometry.StartAnimation("Path", animation); _bindings.Add((geometry, "Path"));
-            var controller = Own(geometry.TryGetAnimationController("Path")); controller.Pause();
+            // Never close this controller: closing it crashes the next DirectComposition commit (0xC0000409).
+            // Teardown stops its Progress binding and the geometry's Path animation instead.
+            var controller = geometry.TryGetAnimationController("Path"); controller.Pause();
             Bind(controller, "Progress", progress);
         }
         public void Dispose()
