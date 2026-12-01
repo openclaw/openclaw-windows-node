@@ -91,6 +91,8 @@ public sealed class ConnectionPageTailscaleRecoveryTests
         Assert.Contains("new GatewayDashboardLinkRequest(", method);
         Assert.Contains("ValidateSavedDashboardFallbackAsync", method);
         Assert.Contains("var recordSnapshot = rec with { }", method);
+        Assert.Contains("recordSnapshot.OperatorSharedGatewayToken", method);
+        Assert.DoesNotContain("recordSnapshot.SharedGatewayToken", method);
         Assert.Contains("OnSavedRowOpenDashboardAsync(sender)", method);
         Assert.DoesNotContain("RevalidateTailscaleDashboardAuthAsync", method);
         Assert.DoesNotContain("GatewayDashboardUrlBuilder.Build(", method);
@@ -106,6 +108,8 @@ public sealed class ConnectionPageTailscaleRecoveryTests
             StringComparison.Ordinal);
         Assert.True(validationEnd > validationStart);
         var validation = source[validationStart..validationEnd];
+        Assert.Contains("record.OperatorSharedGatewayToken", validation);
+        Assert.DoesNotContain("record.SharedGatewayToken", validation);
 
         var credentialExportGuard = validation.IndexOf(
             "if (!result.BrowserCredentialIncluded)",

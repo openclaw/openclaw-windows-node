@@ -1670,6 +1670,8 @@ public sealed partial class ConnectionPage : Page
 
     private static string InferAuthModeLabel(GatewayRecord rec)
     {
+        if (rec.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale)
+            return LocalizationHelper.GetString("ConnectionPage_AuthModeTailscale");
         if (!string.IsNullOrEmpty(rec.BootstrapToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeBootstrap");
         if (!string.IsNullOrEmpty(rec.SharedGatewayToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeSharedToken");
         // No credential on the record itself → likely paired (device token
@@ -1930,6 +1932,20 @@ public sealed partial class ConnectionPage : Page
             };
             enableTailscaleAuth.Click += OnEnableTailscaleDashboardAuth;
             flyout.Items.Add(enableTailscaleAuth);
+        }
+        if (gatewayRecord is { } rowRecord &&
+            (rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ||
+             IsTailscaleServeUrl(rowRecord.Url)))
+        {
+            var tailscaleSignIn = new ToggleMenuFlyoutItem
+            {
+                Text = LocalizationHelper.GetString("ConnectionPage_TailscaleSignIn"),
+                IsChecked = rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale,
+                Tag = row.Id,
+            };
+            ToolTipService.SetToolTip(tailscaleSignIn, LocalizationHelper.GetString("ConnectionPage_TailscaleSignInHint"));
+            tailscaleSignIn.Click += OnSavedRowTailscaleSignIn;
+            flyout.Items.Add(tailscaleSignIn);
         }
         if (row.HasHostTerminal)
         {
@@ -2682,8 +2698,8 @@ public sealed partial class ConnectionPage : Page
             await CurrentApp.OpenDashboardFromLinkServiceAsync(new GatewayDashboardLinkRequest(
                 recordSnapshot.Url,
                 null,
-                recordSnapshot.SharedGatewayToken,
-                !string.IsNullOrWhiteSpace(recordSnapshot.SharedGatewayToken),
+                recordSnapshot.OperatorSharedGatewayToken,
+                !string.IsNullOrWhiteSpace(recordSnapshot.OperatorSharedGatewayToken),
                 recordSnapshot.TrustTailscaleAuth ? recordSnapshot.Id : null),
                 result => ValidateSavedDashboardFallbackAsync(recordSnapshot, result),
                 () => AsyncEventHandlerGuard.Run(
@@ -2707,14 +2723,14 @@ public sealed partial class ConnectionPage : Page
         }
 
         var provenanceService = CurrentApp.ManagedLocalPortProvenance;
-        if (provenanceService is null || string.IsNullOrWhiteSpace(record.SharedGatewayToken))
+        if (provenanceService is null || string.IsNullOrWhiteSpace(record.OperatorSharedGatewayToken))
         {
             return false;
         }
 
         _ = await provenanceService.InspectAsync(record);
         var candidate = new GatewayCredential(
-            record.SharedGatewayToken,
+            record.OperatorSharedGatewayToken,
             IsBootstrapToken: false,
             CredentialResolver.SourceSharedGatewayToken);
         if (CurrentApp.InteractiveEndpointAuthorizer?.IsCredentialAllowed(record, candidate) == true)
@@ -2767,6 +2783,32 @@ public sealed partial class ConnectionPage : Page
 
         var messageKey = ConnectionPagePlan.TailscaleAuthFailureMessageResourceKey(result.Outcome);
         SetGatewayHostActionStatus(LocalizationHelper.GetString(messageKey), isError: true);
+    }
+
+    // Tailscale Serve is the only route that carries a verified Tailscale person.
+    private static bool IsTailscaleServeUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) &&
+        uri.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
+
+    private void OnSavedRowTailscaleSignIn(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            () => OnSavedRowTailscaleSignInAsync(sender),
+            new AppLogger(),
+            nameof(OnSavedRowTailscaleSignIn));
+
+    private async Task OnSavedRowTailscaleSignInAsync(object sender)
+    {
+        if (sender is not ToggleMenuFlyoutItem item || item.Tag is not string gwId || _gatewayRegistry is null) return;
+        var mode = item.IsChecked
+            ? OperatorAuthenticationMode.PersonalTailscale
+            : OperatorAuthenticationMode.GatewayCredential;
+        if (_gatewayRegistry.UpdateAndSave(gwId, record => record with { OperatorAuthentication = mode }) is null)
+            return;
+        // Credentials are resolved per connect, so the active Gateway switches identity on reconnect.
+        if (_connectionManager is not null &&
+            string.Equals(_gatewayRegistry.ActiveGatewayId, gwId, StringComparison.Ordinal))
+            await _connectionManager.ReconnectAsync();
     }
 
     private void OnSavedRowEdit(object sender, RoutedEventArgs e)
