@@ -581,6 +581,127 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
+    public async Task LocalExpiry_KeepsUnconfirmedAnswerNoticeWhileReadsFail()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => Task.FromException<string>(new TimeoutException()),
+            List = () => Task.FromException<GatewayQuestionList>(new TimeoutException()),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request() with { ExpiresAtMs = 1500 });
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal(3, gateway.Lists);
+        Assert.True(expired.AwaitingResolution);
+        Assert.True(expired.Unconfirmed);
+        Assert.Equal("The answer was not confirmed. Checking its status.", expired.Error);
+    }
+
+    [Fact]
+    public void RepeatedReadFailures_ReplaceCheckingNoticeWithReadError()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        gateway.List = () => Task.FromException<GatewayQuestionList>(new TimeoutException());
+        gateway.Status(false);
+        gateway.Status(true);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var checking = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(checking.NeedsRefresh);
+        Assert.Null(checking.Error);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Assert.Single(owner.Snapshot().Prompts).Error);
+
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request()]));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.Null(recovered.Error);
+    }
+
+    [Fact]
+    public void UnreadQuestion_KeepsReadErrorThroughLocalExpiryAndStaysBounded()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        for (var index = 1; index <= 3; index++)
+            gateway.Request(Request($"answered-{index}") with { Status = "answered", CreatedAtMs = index });
+        gateway.Request(Request() with { ExpiresAtMs = 5000 });
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(false, []));
+        gateway.Status(false);
+        gateway.Status(true);
+        ChatQuestionPrompt Unread() => owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == "request-1");
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Unread().Error);
+        Assert.Equal(4, owner.Snapshot().Prompts.Count);
+
+        // The user was sent to web chat and may have answered there, so this is not a confirmed expiry.
+        clock.Advance(TimeSpan.FromSeconds(6));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal("expired", Unread().Request.Status);
+        Assert.False(Unread().NeedsRefresh);
+        Assert.True(Unread().Unconfirmed);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Unread().Error);
+        // Polling stopped, so it is bounded history and the oldest entry is trimmed.
+        Assert.Equal(["answered-2", "answered-3", "request-1"],
+            owner.Snapshot().Prompts.Select(prompt => prompt.Request.Id));
+
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+    }
+
+    [Fact]
+    public async Task PendingReadPastLocalDeadline_StaysUnconfirmedUntilGatewayExpiresIt()
+    {
+        var clock = new ManualTimeProvider();
+        clock.Advance(TimeSpan.FromSeconds(3));
+        var gateway = new Gateway
+        {
+            List = () => Task.FromResult(new GatewayQuestionList(true, [Request() with { ExpiresAtMs = 2000 }])),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        for (var index = 1; index <= 3; index++)
+            gateway.Request(Request($"answered-{index}") with { Status = "answered", CreatedAtMs = 2000 + index });
+        ChatQuestionPrompt? Overdue() => owner.Snapshot().Prompts.SingleOrDefault(prompt => prompt.Request.Id == "request-1");
+
+        // Unconfirmed prompts do not count toward the terminal history limit.
+        Assert.Equal("expired", Overdue()!.Request.Status);
+        Assert.True(Overdue()!.Unconfirmed);
+        Assert.Equal(4, owner.Snapshot().Prompts.Count);
+
+        // The Gateway still reports it pending, so polling continues until its own timer expires it.
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(lists + 1, gateway.Lists);
+        Assert.True(Overdue()!.Unconfirmed);
+
+        // Once the Gateway confirms expiry, the prompt is ordinary history and the oldest entry is trimmed.
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, []));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, gateway.Reads);
+        Assert.Null(Overdue());
+        Assert.Equal(3, owner.Snapshot().Prompts.Count);
+
+        lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+    }
+
+    [Fact]
     public async Task WrongConversationOrAgent_CannotRespond()
     {
         var gateway = new Gateway();

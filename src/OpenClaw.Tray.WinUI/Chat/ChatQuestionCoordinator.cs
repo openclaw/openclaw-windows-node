@@ -5,7 +5,11 @@ namespace OpenClawTray.Chat;
 
 internal sealed record ChatQuestionPrompt(
     GatewayQuestionRequest Request, bool Submitting = false, string? Error = null,
-    bool NeedsRefresh = false, long Revision = 0, bool AwaitingResolution = false, bool LocallyExpired = false);
+    bool NeedsRefresh = false, long Revision = 0, bool AwaitingResolution = false, bool LocallyExpired = false)
+{
+    /// <summary>The local deadline passed, but the Gateway outcome is still unknown.</summary>
+    internal bool Unconfirmed => LocallyExpired && (NeedsRefresh || Error is not null);
+}
 internal sealed record ChatQuestionSnapshot(IReadOnlyList<ChatQuestionPrompt> Prompts, bool Connected, string? Error);
 
 /// <summary>
@@ -15,7 +19,10 @@ internal sealed record ChatQuestionSnapshot(IReadOnlyList<ChatQuestionPrompt> Pr
 /// </summary>
 internal sealed class ChatQuestionCoordinator : IDisposable
 {
+    internal const string ReadError = "An agent question could not be read. Open web chat to respond.";
     private const int MaxRetryShift = 2;
+    // Consecutive failed reads before the checking notice becomes a read error.
+    private const int FailuresBeforeNotice = 3;
     private readonly IChatQuestionGateway _gateway;
     private readonly TimeProvider _clock;
     private readonly object _gate = new();
@@ -25,6 +32,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     private ITimer? _retry;
     private Task? _refreshTask;
     private int _retryAttempt;
+    private int _failedRefreshes;
     private long _retryVersion;
     private long _generation;
     private long _revision;
@@ -104,15 +112,16 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 _error = null;
                 if (!result.IsSupported)
                 {
-                    foreach (var pair in _prompts.ToArray())
+                    foreach (var (id, prompt) in _prompts.ToArray())
                     {
-                        if (pair.Value.LocallyExpired && !pair.Value.AwaitingResolution
-                            && pair.Value.Error is null)
-                            _prompts[pair.Key] = pair.Value with { NeedsRefresh = false };
-                        else if (pair.Value.NeedsRefresh && !pair.Value.Submitting)
-                            _prompts[pair.Key] = pair.Value with
-                            { Error = "An agent question could not be read. Open web chat to respond." };
+                        if (!prompt.NeedsRefresh || prompt.Submitting)
+                            continue;
+                        // A local expiry stops polling but keeps any read error, which stays unconfirmed.
+                        _prompts[id] = prompt.LocallyExpired && !prompt.AwaitingResolution
+                            ? prompt with { NeedsRefresh = false }
+                            : prompt with { Error = ReadError };
                     }
+                    Trim();
                     retryAllowed = false;
                     complete = true;
                     return;
@@ -144,6 +153,12 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             {
                 if (Current(generation) && ReferenceEquals(_refreshTask, completion.Task))
                 {
+                    if (complete)
+                        _failedRefreshes = 0;
+                    else if (++_failedRefreshes >= FailuresBeforeNotice)
+                        foreach (var (id, prompt) in _prompts.ToArray())
+                            if (prompt is { NeedsRefresh: true, Submitting: false, AwaitingResolution: false })
+                                _prompts[id] = prompt with { Error = ReadError };
                     var needsRecovery = _prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
                     _refreshTask = null;
                     if (complete && !needsRecovery)
@@ -393,7 +408,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         _prompts[request.Id] = new(request,
             Submitting: pending && previous?.Submitting == true,
             Error: pending && (!recovered || awaitingResolution) ? previous?.Error : null,
-            NeedsRefresh: (locallyExpired && !recovered) || awaitingResolution
+            // A pending read past the local deadline waits for the Gateway's own expiry.
+            NeedsRefresh: locallyExpired || awaitingResolution
                 || (pending && !recovered && previous?.NeedsRefresh == true),
             Revision: ++_revision, AwaitingResolution: awaitingResolution, LocallyExpired: locallyExpired);
         Trim();
@@ -433,6 +449,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             CancelRetryLocked();
             _refreshTask = null;
             _retryAttempt = 0;
+            _failedRefreshes = 0;
             _connected = status == ConnectionStatus.Connected;
             foreach (var pair in _prompts.ToArray())
                 _prompts[pair.Key] = pair.Value with
@@ -453,7 +470,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         {
             if (_disposed)
                 return;
-            _error = "An agent question could not be read. Open web chat to respond.";
+            _error = ReadError;
             ScheduleRetryLocked(_generation);
         }
         Notify();
@@ -472,12 +489,12 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     || pair.Value.Request.ExpiresAtMs > _clock.GetUtcNow().ToUnixTimeMilliseconds())
                     continue;
                 // Local clock expiry is not an authoritative terminal tombstone.
-                // Submit-time errors no longer apply; an uncertain answer keeps its checking notice.
+                // Submit-time errors no longer apply; uncertain answers and unread questions keep their notice.
                 _prompts[pair.Key] = pair.Value with
                 {
                     Request = pair.Value.Request with { Status = "expired" },
                     Submitting = false, NeedsRefresh = true, LocallyExpired = true, Revision = ++_revision,
-                    Error = pair.Value.AwaitingResolution ? pair.Value.Error : null,
+                    Error = pair.Value.AwaitingResolution || pair.Value.Error == ReadError ? pair.Value.Error : null,
                 };
                 changed = true;
             }
