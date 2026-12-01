@@ -501,15 +501,19 @@ public sealed class ChatTimelinePresentationTests
     }
 
     [Fact]
-    public void TailReflowCorrection_StreamingGrowthUsesOneCorrectionPerContentRevision()
+    public void TailReflowCorrection_StreamingGrowthUsesABoundedBudgetPerContentRevision()
     {
         var correction = new TailReflowCorrection();
         var revision = new object();
         correction.ContentChanged(revision);
         Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
 
-        correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
-        Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+        for (var attempt = 0; attempt < TailReflowCorrection.MaxGrowthCorrections; attempt++)
+        {
+            correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+            Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+        }
+        // Remeasurement and same-revision rerenders cannot replenish the budget.
         correction.ContentChanged(revision);
         correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
         Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
@@ -518,6 +522,50 @@ public sealed class ChatTimelinePresentationTests
         correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
         Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
         Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+    }
+
+    // GatewayFixtureUiTests.SidebarSwitchesRealHistoriesAndShowsMessage240AtBothWidths: a session
+    // switch leaves no growth credit for the same revision, and a resize then a UI Automation scroll
+    // to the end spent the resize's one correction and both landing retries before the true end.
+    [Fact]
+    public void TailReflowCorrection_ResizeRefillsGrowthAndLandingBudgetsWithoutANewRevision()
+    {
+        var correction = new TailReflowCorrection();
+        correction.ContentChanged(new object());
+        for (var round = 0; round < 2; round++)
+        {
+            for (var attempt = 0; attempt < TailReflowCorrection.MaxGrowthCorrections; attempt++)
+            {
+                correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+                Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+            }
+            for (var retry = 0; retry < 2; retry++)
+            {
+                Assert.True(correction.ArmAfterLanding(following: true, atBottom: false));
+                Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+            }
+            correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+            Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+            Assert.False(correction.ArmAfterLanding(following: true, atBottom: false));
+
+            correction.ViewportResized();
+            Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+        }
+    }
+
+    // A correction waiting for layout reads the newest extent when it dispatches, so growth seen
+    // meanwhile must not drain the budget the final remeasure still needs.
+    [Fact]
+    public void TailReflowCorrection_GrowthWhileACorrectionIsPendingSpendsNoCredit()
+    {
+        var correction = new TailReflowCorrection();
+        correction.ContentChanged(new object());
+        for (var attempt = 0; attempt < 2 * TailReflowCorrection.MaxGrowthCorrections; attempt++)
+            correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false, correctionPending: true);
+        Assert.False(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
+
+        correction.ArmForExtentGrowth(following: true, atBottom: false, initialPending: false, readerOwnsAnchor: false);
+        Assert.True(correction.TryConsume(following: true, nearBottom: false, initialPending: false));
     }
 
     [Theory]

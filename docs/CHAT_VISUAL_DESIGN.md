@@ -979,8 +979,14 @@ rows moves the extent away from a followed tail. This correction waits for
 layout, a rendering boundary, and an idle scroll view. It adjusts the offset to
 the current extent without synchronously realizing another item. Initial,
 new-message and explicit jump navigation retain index-based brings.
-Streaming extent growth can also arm one correction per immutable transcript
-content revision while following more than one DIP away from the exact bottom.
+Extent growth can also arm a bounded number of corrections
+(`TailReflowCorrection.MaxGrowthCorrections`) per immutable transcript content
+revision or viewport resize while following more than one DIP away from the exact
+bottom. Rows realized after a resize, for example by a UI Automation scroll to the
+end at a new width, keep remeasuring with no new revision, so one credit is not
+always enough to reach the true end. Growth seen while a correction still waits
+for layout or rendering spends no credit, because that correction reads the
+newest extent when it dispatches.
 It cannot arm while a disclosure, keyboard reader, or pending reader bring owns
 the native anchor, even when the reader remains within the follow threshold.
 Typing and tail-visibility rerenders retain that revision. Correction-induced
@@ -989,15 +995,21 @@ The correction's absolute target is applied after later layout, so streaming
 growth can surface transient views short of the tail before it lands. Until the
 correction completes, those views do not end follow; reader input still does.
 A correction that is already at the tail does not scroll. One that lands short
-re-corrects from the new geometry at most twice per content revision.
+re-corrects from the new geometry at most twice per content revision or viewport
+resize.
 Resizing does not itself start a bring, and this is not a continuous extent-follow loop. A correction does
 not start while initial positioning is still pending, so it cannot impose its
 follow requirement on that initial request. A reader who has scrolled up is not
 pulled back down. Pointer, keyboard, touch, and scrollbar interaction cancel
 pending navigation; follow state is then taken from the current position, so a
 click or key press at the tail keeps following new replies. The correction
-rechecks follow eligibility at dispatch so a newer UI Automation scroll-away also
-takes precedence. Session replacement, unload, and disposal fence late callbacks.
+rechecks follow eligibility at dispatch, so a UI Automation scroll-away beyond the
+follow threshold, made while no correction is pending and no sent message is
+landing, also takes precedence. UI Automation raises no input event, so a
+scroll-away made while a correction is still pending or in flight, or while a sent
+message is still landing, does not end follow, and the view can return to the
+tail (known limitation; the single scroll owner in #2126 is the structural fix).
+Session replacement, unload, and disposal fence late callbacks.
 Initial landing confirmation waits for the current tail item's native bring to
 complete and its layout to settle before retrying; missing events remain bounded.
 It schedules retries after the rendering callback returns and fences them against
