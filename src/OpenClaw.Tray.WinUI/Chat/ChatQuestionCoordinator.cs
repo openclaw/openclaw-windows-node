@@ -98,6 +98,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     {
         var complete = false;
         var retryAllowed = true;
+        var read = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             var result = await _gateway.ListQuestionsAsync().ConfigureAwait(false);
@@ -128,16 +129,17 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 foreach (var request in result.Questions)
                     if (!_prompts.TryGetValue(request.Id, out var prior) || prior.Revision <= revision)
                         Store(request, recovered: true);
-                var listed = result.Questions.Select(request => request.Id).ToHashSet(StringComparer.Ordinal);
+                read.UnionWith(result.Questions.Select(request => request.Id));
                 missing = _prompts.Values
                     .Where(prompt => (prompt.Request.Status == "pending" || prompt.NeedsRefresh || prompt.LocallyExpired)
                         && prompt.Revision <= revision
-                        && !listed.Contains(prompt.Request.Id))
+                        && !read.Contains(prompt.Request.Id))
                     .Select(prompt => prompt.Request.Id).ToArray();
             }
             Notify();
             var recovered = await Task.WhenAll(missing.Select(id =>
                 RecoverQuestionAsync(id, generation, revision))).ConfigureAwait(false);
+            read.UnionWith(missing.Where((_, index) => recovered[index]));
             complete = recovered.All(success => success);
         }
         catch (Exception ex)
@@ -155,9 +157,9 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                         _failedRefreshes = 0;
                     else if (++_failedRefreshes >= FailuresBeforeNotice)
                         foreach (var (id, prompt) in _prompts.ToArray())
-                            // Prompts stored during this refresh were read successfully.
+                            // A question this refresh read is not unread. Local expiry is not a read.
                             if (prompt is { NeedsRefresh: true, Submitting: false, AwaitingResolution: false }
-                                && prompt.Revision <= revision)
+                                && !read.Contains(id))
                                 _prompts[id] = prompt with { Error = ReadError };
                     var needsRecovery = _prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
                     _refreshTask = null;

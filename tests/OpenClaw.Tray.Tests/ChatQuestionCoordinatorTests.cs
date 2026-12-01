@@ -649,6 +649,41 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
+    public async Task LocalExpiryDuringFailingRead_DoesNotDelayReadError()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request("held") with { ExpiresAtMs = 4000 });
+        gateway.Request(Request("fetched"));
+        var held = new TaskCompletionSource<GatewayQuestionRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<GatewayQuestionRequest> Read(string id, Task<GatewayQuestionRequest> unread) =>
+            id == "fetched" ? Task.FromResult(Request(id) with { ExpiresAtMs = 0 }) : unread;
+        gateway.Get = id => Read(id, Task.FromException<GatewayQuestionRequest>(new TimeoutException()));
+        gateway.Status(false);
+        gateway.Status(true);
+        ChatQuestionPrompt Prompt(string id) => owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == id);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gateway.Get = id => Read(id, held.Task);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(Prompt("held").LocallyExpired);
+        Assert.Null(Prompt("held").Error);
+
+        // The third read fails after the local deadline. Expiry is not a read, so the notice is due now.
+        var refresh = owner.RefreshAsync();
+        held.SetException(new TimeoutException());
+        await refresh;
+        Assert.Equal(6, gateway.Reads);
+        Assert.True(Prompt("held").NeedsRefresh);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Prompt("held").Error);
+        Assert.True(Prompt("fetched").NeedsRefresh);
+        Assert.Null(Prompt("fetched").Error);
+    }
+
+    [Fact]
     public void RepeatedReadFailures_ReplaceCheckingNoticeWithReadError()
     {
         var clock = new ManualTimeProvider();
