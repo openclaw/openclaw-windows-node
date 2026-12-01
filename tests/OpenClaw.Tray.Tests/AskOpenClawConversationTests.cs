@@ -122,6 +122,13 @@ public sealed class AskOpenClawConversationTests
         Assert.Equal(AskOpenClawFailureOperation.RejoinConversation, snapshot.FailureOperation);
         Assert.True(snapshot.CanRetry);
         Assert.Equal(1, f.Wire.Sent.Count(sent => sent.Params.ContainsKey("message")));
+
+        await f.Conversation.RetryAsync();
+
+        var recovered = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.None, recovered.Notice);
+        Assert.True(recovered.InputEnabled);
+        Assert.Equal(1, f.Wire.Sent.Count(sent => sent.Params.ContainsKey("message")));
     }
 
     [Fact]
@@ -353,6 +360,26 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
+    public async Task ReconnectAfterAiUnavailableRejoin_ClearsTheNoticeAndKeepsTheRowUnknown()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
+            SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
+        f.Wire.Chat.Enqueue(Throw(Detail(GatewayRequestErrors.SystemAgentInferenceUnavailable)));
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+        Assert.Equal(AskOpenClawNotice.AiUnavailable, f.Conversation.Snapshot().Notice);
+
+        f.Wire.Epoch = 2;
+        await f.Conversation.OnConnectionChangedAsync();
+
+        Assert.Equal(["history", "welcome", "message", "welcome", "welcome", "history"], f.Wire.Kinds());
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.None, snapshot.Notice);
+        Assert.True(snapshot.InputEnabled);
+        Assert.Contains(snapshot.Entries, entry => entry.Text == "Fix WhatsApp" && entry.OutcomeUnknown);
+    }
+
+    [Fact]
     public async Task SessionInvalidatedRefusal_ReturnsTheAnswerAndMintsANewIdOnce()
     {
         var f = await Fixture.ReadyAsync(TextStep);
@@ -499,6 +526,44 @@ public sealed class AskOpenClawConversationTests
         };
         Assert.False(AskOpenClawChatDataProvider.ShouldRestoreSensitiveInput(
             sessionId, string.Empty, sent: false, restarted, currentSessionId: "s2"));
+    }
+
+    [Theory]
+    [InlineData("config set models.providers.openai.apiKey sk-test", "config set models.providers.openai.apiKey <redacted secret>")]
+    [InlineData("Set Config a.b=sk-test", "config set <invalid path> <redacted secret>")]
+    [InlineData("config set-ref a.b env:KEY", "config set-ref a.b env:KEY")]
+    public async Task ConfigSetEcho_HidesTheValueButSendsTheTypedCommand(string typed, string echo)
+    {
+        var f = await Fixture.ReadyAsync();
+
+        await f.Conversation.SendMessageAsync($" {typed} ");
+
+        Assert.Equal(typed, f.Wire.Sent[^1].Params["message"]!.GetValue<string>());
+        Assert.Contains(f.Conversation.Snapshot().Entries, entry =>
+            entry.Kind == AskOpenClawEntryKind.User && !entry.IsHistory && entry.Text == echo);
+    }
+
+    [Fact]
+    public async Task ConfigSetEcho_StaysHiddenOnAnUnknownRowAndReturnsTypedWhenNotSent()
+    {
+        const string command = "config set channels.telegram.botToken 123:abc";
+        const string echo = "config set channels.telegram.botToken <redacted secret>";
+        var unknown = await Fixture.ReadyAsync();
+        unknown.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
+            SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
+        unknown.Wire.History.Enqueue(Turns(("user", echo)));
+
+        Assert.False(await unknown.Conversation.SendMessageAsync(command));
+
+        Assert.Equal(["history", "welcome", "message", "welcome", "history"], unknown.Wire.Kinds());
+        var entries = unknown.Conversation.Snapshot().Entries;
+        Assert.Contains(entries, entry => entry.OutcomeUnknown && entry.Text == echo);
+        Assert.DoesNotContain(entries, entry => entry.Text.Contains("123:abc", StringComparison.Ordinal));
+
+        var notSent = await Fixture.ReadyAsync();
+        notSent.Wire.Chat.Enqueue(Throw(new GatewayRequestNotSentException("closed")));
+        Assert.False(await notSent.Conversation.SendMessageAsync(command));
+        Assert.Equal(command, notSent.Conversation.Snapshot().Draft);
     }
 
     [Fact]

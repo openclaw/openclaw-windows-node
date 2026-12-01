@@ -22,6 +22,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using OpenClaw.Shared;
 
 namespace OpenClawTray.Chat;
@@ -304,10 +305,11 @@ public sealed class AskOpenClawConversation
         if (_step is not null || _question is { AllowsFreeText: false })
             return null;
         var message = _sensitive ? text : text.Trim();
+        // The composer gets back exactly what was typed; only the transcript echo hides a config value.
         return new TurnPlan(
             SystemAgentChatRequest.ForMessage(_sessionId, message),
             _sensitive ? AskOpenClawEntryKind.SensitiveReply : AskOpenClawEntryKind.User,
-            _sensitive ? string.Empty : message,
+            _sensitive ? string.Empty : RedactConfigSetEcho(message),
             _sensitive ? null : message,
             ConsumesDraft: true,
             null,
@@ -374,6 +376,20 @@ public sealed class AskOpenClawConversation
 
     private SystemAgentChatStep? LiveStep(string stepId, params SystemAgentChatStepKind[] kinds) =>
         _step is { } step && step.Id == stepId && kinds.Contains(step.Kind) ? step : null;
+
+    /// <summary>
+    /// A typed <c>config set</c> may carry a secret, so its echo always hides the value. This follows the
+    /// command grammar and logbook text of openclaw src/system-agent/operations-parse.ts; a path that is
+    /// missing or embeds <c>=</c> is hidden too.
+    /// </summary>
+    private static string RedactConfigSetEcho(string message) =>
+        ConfigSetCommand.Match(message) is { Success: true } command
+            ? $"config set {(command.Groups["path"].Success ? command.Groups["path"].Value : "<invalid path>")} {RedactedSecretMarker}"
+            : message;
+
+    private static readonly Regex ConfigSetCommand = new(
+        @"^(?:config\s+set|set\s+config)\s+(?:(?<path>[^\s=]+)\s+\S|\S)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private TurnPlan Plan(SystemAgentChatRequest request, AskOpenClawEntryKind kind, string display) =>
         _sensitive
@@ -598,7 +614,6 @@ public sealed class AskOpenClawConversation
                         else
                         {
                             ApplyResultLocked(result, null, null);
-                            ClearSyncNoticeLocked();
                             _sync = SyncNeed.None;
                         }
                     }
@@ -609,8 +624,10 @@ public sealed class AskOpenClawConversation
                     if (generation != _generation)
                         return;
                     _busy = false;
-                    if (_sync == SyncNeed.None && _notice == AskOpenClawNotice.None)
-                        _failureOperation = AskOpenClawFailureOperation.None;
+                    // A settled sync (including one a reconnect finished) ends its own failure notice;
+                    // a refused action keeps explaining itself until the next send.
+                    if (_sync == SyncNeed.None && _failureOperation != AskOpenClawFailureOperation.Action)
+                        ClearSyncNoticeLocked();
                     again = _sync != SyncNeed.None;
                 }
             }
