@@ -244,6 +244,12 @@ public static class ControlUiLinkReaderAdvertisement
             var current = pattern[index];
             if (current != '\\')
             {
+                if (current == '[' && inCharacterClass)
+                {
+                    builder.Append(@"\x5B");
+                    continue;
+                }
+
                 if (char.IsHighSurrogate(current) &&
                     index + 1 < pattern.Length &&
                     char.IsLowSurrogate(pattern[index + 1]))

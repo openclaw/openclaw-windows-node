@@ -212,6 +212,16 @@ public sealed class ControlUiLinkReaderAdvertisementTests
         string path) =>
         Assert.False(ControlUiLinkReaderAdvertisement.IsPathPatternMatch(path, pattern));
 
+    [Theory]
+    [InlineData(@"^/[!-[\]]+$", "/]", true)]
+    [InlineData(@"^/[!-[\]]+$", "/-", true)]
+    [InlineData(@"^/[+-[]+$", "/[", true)]
+    public void IsPathPatternMatch_TreatsOpeningBracketsAsLiteralsInsideClasses(
+        string pattern,
+        string path,
+        bool expected) =>
+        Assert.Equal(expected, ControlUiLinkReaderAdvertisement.IsPathPatternMatch(path, pattern));
+
     [Fact]
     public void IsPathPatternMatch_HandlesEscapedClosingBracketBeforeUnicodeProperty()
     {
