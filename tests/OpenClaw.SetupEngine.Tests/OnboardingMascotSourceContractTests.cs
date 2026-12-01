@@ -50,6 +50,31 @@ public sealed class OnboardingMascotSourceContractTests
     }
 
     [Fact]
+    public void Control_DefersPlaybackReconciliationUntilPlayerLoadCompletes()
+    {
+        var source = Control();
+        var loadedCallback = System.Text.RegularExpressions.Regex.Match(source,
+            @"RegisterPropertyChangedCallback\(AnimatedVisualPlayer\.IsAnimatedVisualLoadedProperty,\s*\(_, _\) =>\s*\{(?<body>.*?)\}\);",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(loadedCallback.Success);
+        Assert.Contains("if (_player.IsAnimatedVisualLoaded) Dispatch(UpdateAnimation);", loadedCallback.Groups["body"].Value);
+        Assert.Contains("else UpdateAnimation();", loadedCallback.Groups["body"].Value);
+
+        var restartPlayback = System.Text.RegularExpressions.Regex.Match(source,
+            @"private void RestartPlayback\(\)\s*\{(?<body>.*?)\n    \}",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(restartPlayback.Success);
+        Assert.DoesNotContain("_player.Stop();", restartPlayback.Groups["body"].Value);
+        Assert.Contains("if (_playback.Active) _ = PlayClipsAsync(version);", restartPlayback.Groups["body"].Value);
+
+        var updatePalette = System.Text.RegularExpressions.Regex.Match(source,
+            @"private void UpdatePalette\(\)\s*\{(?<body>.*?)\n    \}",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(updatePalette.Success);
+        Assert.DoesNotContain("RestartPlayback();", updatePalette.Groups["body"].Value);
+    }
+
+    [Fact]
     public void Glow_CapturesTheActualArtworkAndUsesPinnedThemeConstants()
     {
         var source = File.ReadAllText(RepoPath("src", "OpenClaw.SetupEngine.UI", "Controls", "OnboardingMascotGlow.cs"));
