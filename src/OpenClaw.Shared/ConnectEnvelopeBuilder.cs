@@ -431,7 +431,9 @@ internal static class ConnectEnvelopeBuilder
             WindowsClientMetadata.DeviceFamily,
             OperatorDisplayName,
             options.Role == "operator"
-                ? options.SupportsExecApprovals ? OperatorCaps : [ModelSelectionPolicyCapability, ChatHistoryQueueObservationCapability]
+                ? options.ClientIdentity == OperatorClientIdentity.Interactive
+                    ? [.. (options.SupportsExecApprovals ? OperatorCaps : [ModelSelectionPolicyCapability, ChatHistoryQueueObservationCapability]), "task-suggestions"]
+                    : options.SupportsExecApprovals ? OperatorCaps : [ModelSelectionPolicyCapability, ChatHistoryQueueObservationCapability]
                 : [],
             [],
             new Dictionary<string, bool>(),
