@@ -337,9 +337,9 @@
     },
     {
       "name": "ProportionBar",
-      "note": "Atom, standalone. Pages/Usage/UsageUi.cs:198 StackedBar is a reported-parts visualization, not ProgressBar. Positive shares form the rounded 10-DIP bar; empty parts produce a neutral track. This fixed 240-DIP illustration has 60/40 shares and no hover/pressed target. Real widths, palette assignment and unknown-data policy belong to the producer; no current usage is queried.",
+      "note": "Atom, standalone. Pages/Usage/UsageUi.cs:198 StackedBar is a reported-parts visualization, not ProgressBar. Positive shares form the rounded 10-DIP bar; empty parts produce a neutral track. This fixed 240-DIP illustration has 60/40 shares and no hover/pressed target. Native StackedBar is AccessibilityView.Raw, so this reference is aria-hidden; values must be exposed by adjacent legend text., palette assignment and unknown-data policy belong to the producer; no current usage is queried.",
       "root": {
-        "id": "proportion-bar", "el": "div", "attrs": { "aria-label": "Example shares: Provider A 60 percent, Provider B 40 percent" },
+        "id": "proportion-bar", "el": "div", "attrs": { "aria-hidden": "true" },
         "layout": { "mode": "horizontal", "width": 240, "height": 10 },
         "appearance": { "background": "subtleHover", "radius": "pill" },
         "children": [
@@ -437,7 +437,7 @@
     },
     {
       "name": "SetupGlyphTile",
-      "note": "Atom, contextual artwork. Controls/SetupGlyphTile.xaml: 40x40, radius 8, SetupTileBrush, 20-DIP secondary glyph. Selected uses SetupTileSelectedBrush and accent glyph, set by the owning choice's SyncSelection. Raw accessibility, never focusable or independently clickable. Used by Welcome, Capabilities, AI choices and Progress Up next. This is the inactive sample; override both fill and glyph color together for selected state.",
+      "note": "Atom, contextual artwork. Controls/SetupGlyphTile.xaml: 40x40, radius 8, SetupTileBrush, 20-DIP secondary glyph. Selected uses SetupTileSelectedBrush and accent glyph, set by the owning choice's SyncSelection (ProgressPage Up next sets IsActive=True directly). Raw accessibility, never focusable or independently clickable. Used by Welcome, Capabilities, AI choices and Progress Up next. This is the inactive sample; override both fill and glyph color together for selected state.",
       "props": { "glyph": "\uE8A5" },
       "root": {
         "id": "setup-glyph", "el": "span", "attrs": { "aria-hidden": "true" },
@@ -576,6 +576,9 @@
               {
                 "id": "setup-notice-detail",
                 "el": "span",
+                "attrs": {
+                  "style": "white-space:pre-line;"
+                },
                 "appearance": {
                   "textStyle": "small",
                   "color": "nativeSecondary"
@@ -1464,7 +1467,7 @@
     },
     {
       "name": "ProviderSetupDialog",
-      "note": "Controls/ProviderSetupDialog.xaml device-code configuration. ContentDialog title chrome is a native template boundary; this 548-DIP reference preserves its 24-DIP content inset. Inside: optional BodyStrong secondary ProviderName; Body primary DialogStatus; StepPanel with 12-DIP gaps (selectable message, external-link button, radius-4 code box with 16 padding and gap, selectable Subtitle code + Copy code, secondary Caption expiry); content Cancel button. Continue/Refresh are ContentDialog primary/secondary buttons in its footer. Cancel is NOT a third footer button. Error, fields, option selection, progress and recovery are other native states, not falsely shown here. Synthetic code only; no sign-in, copy, navigation or modal focus behavior is executed. Stock dialog geometry/font rasterization still need native capture. Chrome metrics checked against the pinned WinUI ContentDialog template: 548 maximum width, 24 content/footer padding, 12 title-to-content margin and two equal-width footer columns separated by 8. Content top overlay binds LayerFillColorAltBrush; outer border binds SurfaceStrokeColorDefaultBrush. Native HC increases its border to 2 DIPs; the reference retains 1 and explicitly does not claim HC template parity.",
+      "note": "Controls/ProviderSetupDialog.xaml device-code configuration. ContentDialog title chrome is a native template boundary; this 548-DIP reference preserves its 24-DIP content inset. Inside: optional BodyStrong secondary ProviderName (only when the step title differs from the provider title); StepPanel with 12-DIP gaps (Open sign-in page button, radius-4 code box with 16 padding and gap, selectable Subtitle code + Copy code, secondary Caption detail holding the provider message then the expiry line); content Cancel button. While a device-code step is running, Update() collapses DialogStatus and empties StepMessage, so neither is shown. The footer has only the primary button, labelled by GatewayAiSetupPresentation.GetPromptAction (I've signed in for a device code); the secondary button is blank except Recheck in Uncertain or VerificationRequired. Cancel is NOT a footer button. Error, fields, option selection, progress and recovery are other native states, not falsely shown here. Synthetic code only; no sign-in, copy, navigation or modal focus behavior is executed. Stock dialog geometry/font rasterization still need native capture. Chrome metrics checked against the pinned WinUI ContentDialog template: 548 maximum width, 24 content/footer padding, 12 title-to-content margin and two equal-width footer columns separated by 8 (a primary-only footer places the primary button in the right column, PrimaryVisible state). Content top overlay binds LayerFillColorAltBrush; outer border binds SurfaceStrokeColorDefaultBrush. Native HC increases its border to 2 DIPs; the reference retains 1 and explicitly does not claim HC template parity.",
       "root": {
         "id": "provider-dialog",
         "el": "section",
@@ -1513,36 +1516,14 @@
                     }
                   },
                   {
-                    "id": "provider-dialog-status",
-                    "el": "span",
-                    "children": [
-                      "Use the example code to continue."
-                    ],
-                    "appearance": {
-                      "textStyle": "body",
-                      "color": "nativeText"
-                    }
-                  },
-                  {
                     "id": "provider-dialog-step",
                     "el": "div",
                     "children": [
                       {
-                        "id": "provider-dialog-message",
-                        "el": "span",
-                        "children": [
-                          "Open the provider page and enter this code."
-                        ],
-                        "appearance": {
-                          "textStyle": "body",
-                          "color": "nativeText"
-                        }
-                      },
-                      {
                         "id": "provider-dialog-external",
                         "component": "ButtonStandard",
                         "props": {
-                          "children": "Open provider page"
+                          "children": "Open sign-in page"
                         }
                       },
                       {
@@ -1578,8 +1559,11 @@
                       {
                         "id": "provider-dialog-expiry",
                         "el": "span",
+                        "attrs": {
+                          "style": "white-space:pre-line;"
+                        },
                         "children": [
-                          "This code expires in 10 minutes."
+                          "Open the sign-in page and enter this example code.\nThis code expires in 10 minutes."
                         ],
                         "appearance": {
                           "textStyle": "caption",
@@ -1615,20 +1599,17 @@
             },
             "children": [
               {
-                "id": "provider-dialog-continue",
-                "component": "Button",
-                "props": {
-                  "children": "Continue"
-                },
-                "layout": {
-                  "width": "fill"
+                "id": "provider-dialog-footer-spacer",
+                "el": "div",
+                "attrs": {
+                  "aria-hidden": "true"
                 }
               },
               {
-                "id": "provider-dialog-refresh",
-                "component": "ButtonStandard",
+                "id": "provider-dialog-signed-in",
+                "component": "Button",
                 "props": {
-                  "children": "Refresh"
+                  "children": "I've signed in"
                 },
                 "layout": {
                   "width": "fill"
@@ -1641,19 +1622,11 @@
     },
     {
       "name": "SetupReview",
-      "note": "GatewaySetupPage.xaml replacement-review body at native 600-DIP content width. Correct source order: ReviewRequired caution; PlanRows with top hairline; optional ReplacementOptions warning and consent with 12 gap; quiet exact-commands link and wrapped auto-height console. Facts are label-left/mono-value-right, not one generic text-only card. Local AI is an independent navigation row; startup is an independent toggle. This fixture has no optional Tailscale service state. Synthetic values, no installation or persistent consent. Native replacement consent uses stock CheckBox, whose browser template remains approximate.",
+      "note": "GatewaySetupPage.xaml replacement-review body at native 600-DIP content width. Source order: ReviewRequired caution (collapsed here, because GatewaySetupPage hides it when Replacement is the only requirement); PlanRows with top hairline; optional ReplacementOptions warning (ReplacementSummary bullets) and consent with 12 gap; quiet exact-commands link and wrapped auto-height console. Plan rows are SettingsCards whose headers SetupRowPresentation.StyleHeaders sets to SetupRowTitleTextStyle, with SetupReviewSummary descriptions and mono values on the right, not one generic text-only card. Local AI shows only when enabled or in recovery. Local AI is an independent navigation row; startup is an independent toggle. This fixture has no optional Tailscale service state. Synthetic values, no installation or persistent consent. Native replacement consent uses stock CheckBox, whose browser template remains approximate.",
       "root": {
         "id": "setup-review",
         "el": "div",
         "children": [
-          {
-            "id": "setup-review-required",
-            "component": "SetupNoticeRow",
-            "props": {
-              "title": "Replacement needs your confirmation",
-              "detail": "Installation will replace the existing setup for OpenClaw. Review the consequences and check the consent box below. To keep your setup, go Back and choose an existing Gateway."
-            }
-          },
           {
             "id": "setup-review-plan",
             "el": "div",
@@ -1669,21 +1642,42 @@
                 },
                 "children": [
                   {
-                    "id": "setup-review-distro-title",
-                    "el": "span",
+                    "id": "setup-review-distro-copy",
+                    "el": "div",
+                    "layout": {
+                      "mode": "vertical",
+                      "gap": "0"
+                    },
                     "children": [
-                      "WSL installation"
-                    ],
-                    "appearance": {
-                      "textStyle": "body",
-                      "color": "nativeText"
-                    }
+                      {
+                        "id": "setup-review-distro-title",
+                        "el": "span",
+                        "children": [
+                          "Install Ubuntu 24.04 in WSL"
+                        ],
+                        "appearance": {
+                          "textStyle": "setupRowTitle",
+                          "color": "nativeText"
+                        }
+                      },
+                      {
+                        "id": "setup-review-distro-description",
+                        "el": "span",
+                        "children": [
+                          "Creates a separate OpenClaw instance. Uses several GB."
+                        ],
+                        "appearance": {
+                          "textStyle": "small",
+                          "color": "nativeSecondary"
+                        }
+                      }
+                    ]
                   },
                   {
                     "id": "setup-review-distro-value",
                     "el": "span",
                     "children": [
-                      "OpenClaw"
+                      "Ubuntu 24.04 · WSL · OpenClaw"
                     ],
                     "appearance": {
                       "textStyle": "setupMono",
@@ -1700,21 +1694,42 @@
                 },
                 "children": [
                   {
-                    "id": "setup-review-cli-title",
-                    "el": "span",
+                    "id": "setup-review-cli-copy",
+                    "el": "div",
+                    "layout": {
+                      "mode": "vertical",
+                      "gap": "0"
+                    },
                     "children": [
-                      "OpenClaw CLI"
-                    ],
-                    "appearance": {
-                      "textStyle": "body",
-                      "color": "nativeText"
-                    }
+                      {
+                        "id": "setup-review-cli-title",
+                        "el": "span",
+                        "children": [
+                          "OpenClaw CLI"
+                        ],
+                        "appearance": {
+                          "textStyle": "setupRowTitle",
+                          "color": "nativeText"
+                        }
+                      },
+                      {
+                        "id": "setup-review-cli-description",
+                        "el": "span",
+                        "children": [
+                          "Latest stable OpenClaw package from npm, fetched over HTTPS from openclaw.ai. Protocol v4 is checked after install."
+                        ],
+                        "appearance": {
+                          "textStyle": "small",
+                          "color": "nativeSecondary"
+                        }
+                      }
+                    ]
                   },
                   {
                     "id": "setup-review-cli-value",
                     "el": "span",
                     "children": [
-                      "Latest stable"
+                      "npm latest"
                     ],
                     "appearance": {
                       "textStyle": "setupMono",
@@ -1731,15 +1746,36 @@
                 },
                 "children": [
                   {
-                    "id": "setup-review-gateway-title",
-                    "el": "span",
+                    "id": "setup-review-gateway-copy",
+                    "el": "div",
+                    "layout": {
+                      "mode": "vertical",
+                      "gap": "0"
+                    },
                     "children": [
-                      "Local Gateway service"
-                    ],
-                    "appearance": {
-                      "textStyle": "body",
-                      "color": "nativeText"
-                    }
+                      {
+                        "id": "setup-review-gateway-title",
+                        "el": "span",
+                        "children": [
+                          "Local Gateway service"
+                        ],
+                        "appearance": {
+                          "textStyle": "setupRowTitle",
+                          "color": "nativeText"
+                        }
+                      },
+                      {
+                        "id": "setup-review-gateway-description",
+                        "el": "span",
+                        "children": [
+                          "Loopback only. It is not reachable from your network or the internet."
+                        ],
+                        "appearance": {
+                          "textStyle": "small",
+                          "color": "nativeSecondary"
+                        }
+                      }
+                    ]
                   },
                   {
                     "id": "setup-review-gateway-value",
@@ -1763,15 +1799,35 @@
                 },
                 "children": [
                   {
-                    "id": "setup-review-local-ai-title",
+                    "id": "setup-review-local-ai-copy",
                     "el": "span",
+                    "attrs": {
+                      "style": "display:flex;flex-direction:column;"
+                    },
                     "children": [
-                      "Local AI"
-                    ],
-                    "appearance": {
-                      "textStyle": "body",
-                      "color": "nativeText"
-                    }
+                      {
+                        "id": "setup-review-local-ai-title",
+                        "el": "span",
+                        "children": [
+                          "Local AI"
+                        ],
+                        "appearance": {
+                          "textStyle": "setupRowTitle",
+                          "color": "nativeText"
+                        }
+                      },
+                      {
+                        "id": "setup-review-local-ai-description",
+                        "el": "span",
+                        "children": [
+                          "Selected. Review details and prerequisites."
+                        ],
+                        "appearance": {
+                          "textStyle": "small",
+                          "color": "nativeSecondary"
+                        }
+                      }
+                    ]
                   },
                   {
                     "id": "setup-review-local-ai-chevron",
@@ -1815,7 +1871,7 @@
                       "Launch OpenClaw at sign-in"
                     ],
                     "appearance": {
-                      "textStyle": "body",
+                      "textStyle": "setupRowTitle",
                       "color": "nativeText"
                     }
                   },
@@ -1839,7 +1895,7 @@
                 "component": "SetupNoticeRow",
                 "props": {
                   "title": "This replacement can permanently delete WSL data",
-                  "detail": "Only the named WSL installation is replaced. Other saved Gateway connections stay available."
+                  "detail": "• App-owned WSL distro 'OpenClaw' will be deleted and recreated\n• Local gateway record will be replaced\n• Device identity files for the local gateway will be regenerated"
                 }
               },
               {
@@ -1867,7 +1923,7 @@
                   "style": "box-sizing:border-box;min-height:40px;padding:5px 11px 6px 0;list-style:none;cursor:pointer;font-family:var(--text-body-family);font-size:var(--text-body-size);line-height:var(--text-body-line-height);color:var(--color-nativeText);"
                 },
                 "children": [
-                  "Show exact commands and files"
+                  "Show exact commands and file locations"
                 ]
               },
               {
@@ -2053,7 +2109,7 @@
     },
     {
       "name": "ConfirmationDialog",
-      "note": "Pattern, standalone. AutomationsVisuals.DialogHeader and AutomationsRoot.RenderConfirmation: 36-DIP circular semantic icon, 12-DIP title gap, 20-DIP semibold title, named object, optional 120-DIP fact-label column, native ContentDialog max width min(560, viewport-48). Destructive primary is accent, DefaultButton=None, Cancel initially focused. Static in-page anatomy, NOT an active modal: browser does not trap/move focus, remove anything, or simulate native responsive footer. Native Narrow stacks primary then Cancel.",
+      "note": "Pattern, standalone. AutomationsVisuals.DialogHeader and AutomationsRoot.RenderConfirmation: 36-DIP circular semantic icon, 12-DIP title gap, 20-DIP semibold title, named object, secondary 14 body, optional 120-DIP fact-label column, content stack MaxWidth 420 inside native ContentDialog max width min(560, viewport-48). Destructive primary is accent, DefaultButton=None, Cancel initially focused. Static in-page anatomy, NOT an active modal: browser does not trap/move focus, remove anything, or simulate native responsive footer. Native Narrow stacks primary then Cancel.",
       "props": { "title": "Remove automation?", "body": "Remove this automation from the connected Gateway?", "primary": "Remove" },
       "root": {
         "id": "confirmation", "el": "section", "attrs": { "aria-label": "Confirmation dialog anatomy" },
@@ -2064,7 +2120,7 @@
             { "id": "confirmation-glyph", "el": "span", "attrs": { "aria-hidden": "true" }, "layout": { "mode": "horizontal", "width": 36, "height": 36, "align": "center", "justify": "center" }, "appearance": { "textStyle": "chatIcon", "background": "infoErrorFill", "color": "critical", "radius": "pill" }, "children": ["\uE74D"] },
             { "id": "confirmation-title", "el": "h2", "margin": "0", "appearance": { "textStyle": "subtitle", "color": "ink" }, "children": ["{title}"] }
           ] },
-          { "id": "confirmation-body", "el": "p", "margin": "0", "appearance": { "textStyle": "body", "color": "ink" }, "children": ["{body}"] },
+          { "id": "confirmation-body", "el": "p", "margin": "0", "layout": { "width": 420 }, "appearance": { "textStyle": "body", "color": "nativeSecondary" }, "children": ["{body}"] },
           { "id": "confirmation-footer", "el": "div", "layout": { "mode": "horizontal", "gap": "2", "justify": "end", "width": "fill" }, "children": [
             { "id": "confirmation-primary", "component": "Button", "props": { "children": "{primary}" } },
             { "id": "confirmation-cancel", "component": "ButtonStandard", "props": { "children": "Cancel" } }
@@ -2161,14 +2217,14 @@
     },
     {
       "name": "DashboardGallery",
-      "note": "Pattern, standalone. Current native gallery composition: shared plain PageHeader, agent scope picker/latest-update line, read-only caption, then cards. Host-width policy is Presentation/PageResponsiveLayout.cs (1200 max, 32/20 padding, 240 minimum tile, 12 gap). Fixed single-column catalog sample omits conditional filters and Fresh today (requires >=5 boards and >=2 updates today). Synthetic data only. No fetching, navigation or reports are implied by this reference.",
+      "note": "Pattern, standalone. Current native gallery composition (ReactorDashboardsRoot.Hero): PageHero title with no subtitle, Boards from agent picker/latest-update line, Dashboards_ReadOnlyAgentFormat caption (12, secondary), then cards. Host-width policy is Presentation/PageResponsiveLayout.cs (1200 max, 32/20 padding, 12 gap); the 240 minimum tile width is DashboardsPresentation.BoardTileMinWidth. Fixed single-column catalog sample omits conditional filters and Fresh today (requires >=5 boards and >=2 updates today). Synthetic data only. No fetching, navigation or reports are implied by this reference.",
       "root": {
         "id": "dashboard-gallery", "el": "section",
         "layout": { "mode": "vertical", "gap": "4", "padding": "6", "width": "fill" },
         "children": [
-          { "id": "dashboard-gallery-header", "component": "PageHeader", "props": { "title": "Dashboards", "subtitle": "Boards from your assistant" } },
+          { "id": "dashboard-gallery-header", "component": "PageHeader", "props": { "title": "Dashboards" } },
           { "id": "dashboard-gallery-agent", "component": "ComboBox", "props": { "label": "Boards from", "first": "Assistant", "second": "Research", "third": "Planning" } },
-          { "id": "dashboard-gallery-caption", "el": "p", "margin": "0", "appearance": { "textStyle": "caption", "color": "muted" }, "children": ["Ask the owning agent to update a board. Synthetic catalog example."] },
+          { "id": "dashboard-gallery-caption", "el": "p", "margin": "0", "appearance": { "textStyle": "caption", "color": "muted" }, "children": ["Boards are read-only here; ask Assistant to change one."] },
           { "id": "dashboard-gallery-card", "component": "DashboardCard" }
         ]
       }
