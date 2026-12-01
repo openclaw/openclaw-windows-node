@@ -315,11 +315,15 @@ public sealed class AskOpenClawConversationTests
     public async Task RestoredText_SurvivesComposerUpdatesSentBeforeTheComposerShowedIt()
     {
         var f = await Fixture.ReadyAsync();
-        f.Wire.Chat.Enqueue(Throw(new GatewayRequestNotSentException("closed")));
+        var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Wire.Chat.Enqueue(_ => reply.Task);
+        var send = f.Conversation.SendMessageAsync("Fix WhatsApp");
         var composerRevision = f.Conversation.Snapshot().DraftRevision;
-        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+        f.Conversation.UpdateDraft(string.Empty, composerRevision);
+        reply.SetException(new GatewayRequestNotSentException("closed"));
+        Assert.False(await send);
 
-        // The composer's own post-send clear arrives before it shows the restored text.
+        // The composer, still empty, reports another change before it shows the restored text.
         f.Conversation.UpdateDraft(string.Empty, composerRevision);
         Assert.Equal("Fix WhatsApp", f.Conversation.Snapshot().Draft);
         Assert.DoesNotContain(f.Conversation.Snapshot().Entries, entry => entry.Text == "Fix WhatsApp");
@@ -332,6 +336,26 @@ public sealed class AskOpenClawConversationTests
 
         f.Type("Newer question, edited");
         Assert.Single(f.Conversation.Snapshot().Entries, entry => entry.Text == "Fix WhatsApp");
+    }
+
+    [Fact]
+    public async Task SyncRefusal_TheComposerKeepsTheText_NeedsNoRow()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestNotSentException("closed")));
+        var composerRevision = f.Conversation.Snapshot().DraftRevision;
+        await using var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty, Status);
+
+        await Assert.ThrowsAsync<ChatSendRejectedException>(
+            () => provider.SendMessageAsync(AskOpenClawChatDataProvider.ThreadId, "Fix\nWhatsApp"));
+
+        // A rejected send leaves its text in the composer, which reports it when sending ends.
+        f.Conversation.UpdateDraft("Fix\rWhatsApp ", composerRevision);
+        f.Conversation.UpdateDraft("Fix\rWhatsApp now", composerRevision);
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal("Fix\rWhatsApp now", snapshot.Draft);
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.Kind == AskOpenClawEntryKind.User);
     }
 
     [Fact]

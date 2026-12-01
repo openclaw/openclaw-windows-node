@@ -224,7 +224,8 @@ public sealed class AskOpenClawConversation
     /// Keeps the composer draft across tab switches. Sensitive text is never stored.
     /// <paramref name="seenRevision"/> is the last draft revision the composer applied. If a refused
     /// turn's text was restored after that, the composer has not shown it yet: its own clear is ignored,
-    /// and newer typing keeps the refused text as a Not sent row.
+    /// and newer typing keeps the refused text as a Not sent row. A composer that still holds the
+    /// refused text (its send was rejected before the text was cleared) has shown it.
     /// </summary>
     public void UpdateDraft(string text, int seenRevision)
     {
@@ -234,7 +235,9 @@ public sealed class AskOpenClawConversation
         {
             if (_sensitive)
                 return;
-            if (_unshownTurn is { } turn && seenRevision != _draftRevision)
+            if (_unshownTurn is { } turn
+                && seenRevision != _draftRevision
+                && !string.Equals(ChatComposerSubmissionPolicy.NormalizeMessage(text), _draft, StringComparison.Ordinal))
             {
                 if (text.Length == 0)
                     return;
