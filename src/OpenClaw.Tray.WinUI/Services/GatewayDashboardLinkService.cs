@@ -1,3 +1,4 @@
+using OpenClaw.Connection;
 using OpenClawTray.Helpers;
 
 namespace OpenClawTray.Services;
@@ -31,6 +32,12 @@ public sealed class GatewayDashboardLinkService
         "DashboardLink_NoBrowserCompatibleCredential";
     internal const string RevalidationFailedKey =
         "DashboardLink_TailscaleRevalidationFailed";
+
+    internal static string? GetTailscaleRevalidationId(GatewayRecord? record, string gatewayUrl) =>
+        record is { TrustTailscaleAuth: true, OperatorAuthentication: not OperatorAuthenticationMode.PersonalTailscale } &&
+        string.Equals(record.Url, gatewayUrl, StringComparison.OrdinalIgnoreCase)
+            ? record.Id
+            : null;
 
     private readonly Func<string, CancellationToken, Task<bool>> _revalidateTailscaleAuth;
     private readonly Func<string, string> _localize;

@@ -241,13 +241,9 @@ public partial class App
                 return new { error = "Gateway URL or credential is not configured" };
 
             var active = _gatewayRegistry?.GetActive();
-            var activeMatches = active is not null &&
-                string.Equals(active.Url, gatewayUrl, StringComparison.OrdinalIgnoreCase);
             var usesSharedCredential =
                 !isBootstrapToken && credentialSource == CredentialResolver.SourceSharedGatewayToken;
-            var tailscaleGatewayId = active?.TrustTailscaleAuth == true && activeMatches
-                ? active.Id
-                : null;
+            var tailscaleGatewayId = GatewayDashboardLinkService.GetTailscaleRevalidationId(active, gatewayUrl);
             var service = _gatewayDashboardLinkService;
             if (service is null)
                 return new { error = "Connection manager is not initialized" };

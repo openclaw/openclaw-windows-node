@@ -94,7 +94,7 @@ public sealed class ConnectionPageTailscaleRecoveryTests
         Assert.Contains("recordSnapshot.OperatorSharedGatewayToken", method);
         Assert.DoesNotContain("recordSnapshot.SharedGatewayToken", method);
         Assert.Contains(
-            "recordSnapshot.TrustTailscaleAuth && recordSnapshot.OperatorAuthentication != OperatorAuthenticationMode.PersonalTailscale",
+            "GatewayDashboardLinkService.GetTailscaleRevalidationId(recordSnapshot, recordSnapshot.Url)",
             method);
         Assert.Contains("OnSavedRowOpenDashboardAsync(sender)", method);
         Assert.DoesNotContain("RevalidateTailscaleDashboardAuthAsync", method);

@@ -641,6 +641,9 @@ public sealed class AppRefactorContractTests
         var source = ReadAppSources();
 
         Assert.Contains("requestPath => ResolveActiveDashboardLinkRequest(requestPath, completion)", source);
+        AssertInOrder(source, "private GatewayDashboardLinkRequest? ResolveActiveDashboardLinkRequest(",
+            "GatewayDashboardLinkService.GetTailscaleRevalidationId(active, gatewayUrl)",
+            "return new GatewayDashboardLinkRequest(");
         Assert.Contains("authorizeDispatch: () =>", source);
         Assert.Contains("RequireSetupDashboardAuthority(completion)", source);
     }
@@ -668,6 +671,7 @@ public sealed class AppRefactorContractTests
 
         Assert.Contains("TryResolveChatCredentials(out var gatewayUrl, out var dashboardCredential, out var credentialSource, out var isBootstrapToken)", handler);
         Assert.Contains("!isBootstrapToken && credentialSource == CredentialResolver.SourceSharedGatewayToken", handler);
+        Assert.Contains("GatewayDashboardLinkService.GetTailscaleRevalidationId(active, gatewayUrl)", handler);
         AssertInOrder(handler, "new GatewayDashboardLinkRequest(", "dashboardCredential,", "usesSharedCredential,", "tailscaleGatewayId)");
         Assert.Contains("usesSharedGatewayToken = result.BrowserCredentialIncluded", handler);
         AssertInOrder(handler, "var url = result.Url!;", "url,", "credentialSource,", "usesSharedGatewayToken = result.BrowserCredentialIncluded");

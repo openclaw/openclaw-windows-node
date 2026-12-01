@@ -8,6 +8,46 @@ namespace OpenClaw.Tray.Tests;
 
 public sealed class GatewayDashboardLinkServiceTests
 {
+    [Theory]
+    [InlineData(OperatorAuthenticationMode.PersonalTailscale, true, true, false)]
+    [InlineData(OperatorAuthenticationMode.GatewayCredential, true, true, true)]
+    [InlineData(OperatorAuthenticationMode.GatewayCredential, true, false, false)]
+    [InlineData(OperatorAuthenticationMode.GatewayCredential, false, true, false)]
+    public async Task BuildAsync_RevalidatesOnlyMatchingManagedTrustInGatewayCredentialMode(
+        OperatorAuthenticationMode mode, bool trustsTailscale, bool matchesUrl, bool revalidates)
+    {
+        var record = new GatewayRecord
+        {
+            Id = "gateway-1",
+            Url = "wss://gateway.example.test",
+            TrustTailscaleAuth = trustsTailscale,
+            OperatorAuthentication = mode,
+            SharedGatewayToken = "shared-token",
+        };
+        var gatewayUrl = matchesUrl ? record.Url : "wss://other.example.test";
+        var revalidationCalls = 0;
+        var service = CreateService((id, _) =>
+        {
+            Assert.Equal(record.Id, id);
+            revalidationCalls++;
+            return Task.FromResult(false);
+        });
+        var request = new GatewayDashboardLinkRequest(
+            gatewayUrl,
+            "/settings/profile",
+            "paired-device-token",
+            AppendBrowserCredential: false,
+            TailscaleGatewayId: GatewayDashboardLinkService.GetTailscaleRevalidationId(record, gatewayUrl));
+
+        var result = await service.BuildAsync(request);
+
+        Assert.Equal(revalidates ? 1 : 0, revalidationCalls);
+        Assert.Equal(!revalidates, result.Success);
+        Assert.False(result.BrowserCredentialIncluded);
+        if (!revalidates)
+            Assert.Equal(gatewayUrl.Replace("wss:", "https:", StringComparison.Ordinal) + "/settings/profile", result.Url);
+    }
+
     [Fact]
     public async Task BuildAsync_SharedCredential_AppendsCredentialWithoutRevalidation()
     {

@@ -4381,10 +4381,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var appendBrowserCredential =
             !isBootstrapToken && credentialSource == CredentialResolver.SourceSharedGatewayToken;
         var active = _gatewayRegistry?.GetActive();
-        var tailscaleGatewayId = active?.TrustTailscaleAuth == true &&
-                                 string.Equals(active.Url, gatewayUrl, StringComparison.OrdinalIgnoreCase)
-            ? active.Id
-            : null;
+        var tailscaleGatewayId = GatewayDashboardLinkService.GetTailscaleRevalidationId(active, gatewayUrl);
 
         return new GatewayDashboardLinkRequest(
             gatewayUrl,

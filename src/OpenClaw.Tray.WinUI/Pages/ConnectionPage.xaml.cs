@@ -2700,9 +2700,7 @@ public sealed partial class ConnectionPage : Page
                 null,
                 recordSnapshot.OperatorSharedGatewayToken,
                 !string.IsNullOrWhiteSpace(recordSnapshot.OperatorSharedGatewayToken),
-                recordSnapshot.TrustTailscaleAuth && recordSnapshot.OperatorAuthentication != OperatorAuthenticationMode.PersonalTailscale
-                    ? recordSnapshot.Id
-                    : null),
+                GatewayDashboardLinkService.GetTailscaleRevalidationId(recordSnapshot, recordSnapshot.Url)),
                 result => ValidateSavedDashboardFallbackAsync(recordSnapshot, result),
                 () => AsyncEventHandlerGuard.Run(
                     () => OnSavedRowOpenDashboardAsync(sender),
