@@ -282,7 +282,8 @@ public sealed class MountedReactorChatDisposalProofTests
                 "connected", false,
                 new ChatThread { Id = "removed", Title = "Removed", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
                 [], null, false, [], null, false, false) { Revision = 2 });
-            session.ViewModel.SetDraft("Removed conversation draft");
+            Assert.True(mounted.TryPrefillDraft("Removed conversation draft"));
+            Assert.False(mounted.TryPrefillDraft("Do not replace an existing draft"));
             var removedAttachment = new ChatAttachment { FileName = "removed.txt" };
             session.ViewModel.AddAttachments([removedAttachment]);
 
@@ -302,7 +303,7 @@ public sealed class MountedReactorChatDisposalProofTests
                 [], null, false, [], null, false, false) { Revision = 3 });
             Assert.Equal("Other conversation draft", session.ViewModel.Draft);
             Assert.Empty(session.ViewModel.PendingAttachments);
-            session.ViewModel.SetDraft(string.Empty);
+            mounted.ClearComposerDraft();
             Assert.False(mounted.HasUnsentComposerContent);
 
             typeof(ChatPage).GetField("_reactorHost", fields)!.SetValue(page, null);

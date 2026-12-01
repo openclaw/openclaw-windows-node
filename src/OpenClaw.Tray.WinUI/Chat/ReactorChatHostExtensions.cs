@@ -302,7 +302,8 @@ public sealed class MountedReactorChat(
     /// </summary>
     internal bool TryPrefillDraft(string text)
     {
-        if (_disposed != 0 || string.IsNullOrWhiteSpace(text) || HasUnsentComposerContent)
+        if (_disposed != 0 || string.IsNullOrWhiteSpace(text) ||
+            session.ViewModel.Draft.Length != 0 || session.ViewModel.PendingAttachments.Count != 0)
             return false;
         session.ViewModel.SetDraft(text);
         return true;
@@ -311,7 +312,7 @@ public sealed class MountedReactorChat(
     internal void ClearComposerDraft()
     {
         if (_disposed == 0)
-            session.ViewModel.ClearDraft();
+            session.ViewModel.SetDraft(string.Empty);
     }
 
     public void AttachFiles(IReadOnlyList<ChatAttachment> attachments) =>
