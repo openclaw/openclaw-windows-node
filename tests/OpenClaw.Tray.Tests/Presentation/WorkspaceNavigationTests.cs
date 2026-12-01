@@ -1590,7 +1590,15 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("Navigate(destination);", exit);
         // A deferred exit resolves its target after the dialog; unavailable pinned pages are pruned first.
         AssertInOrder(exit, "if (DeferWhileModalOpen(ExitSettings)) return;",
+            "if (!HelperAvailable())", "_navigation.PruneAskOpenClaw(ResolveHomeDestination());",
             "PruneUnavailableGatewayHistory();", "var destination = _navigation.AppDestination;");
+
+        var homeTabs = File.ReadAllText(Source("Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var actionChange = homeTabs[homeTabs.IndexOf("private void OnAskConversationChanged", StringComparison.Ordinal)..
+            homeTabs.IndexOf("private void ApplyAskDraft", StringComparison.Ordinal)];
+        Assert.Contains("conversation.TakePendingAction() is { } action && IsAskOpenClawShown()", actionChange);
+        Assert.Contains("Destination.Page == WorkspacePageId.AskOpenClaw", homeTabs);
+        Assert.Contains("ContentHost.Visibility == Visibility.Visible", homeTabs);
 
         static void AssertInOrder(string source, params string[] fragments)
         {

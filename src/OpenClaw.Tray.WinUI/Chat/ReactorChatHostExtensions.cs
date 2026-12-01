@@ -305,6 +305,12 @@ public sealed class MountedReactorChat(
         return true;
     }
 
+    internal void ClearComposerDraft()
+    {
+        if (_disposed == 0)
+            session.ViewModel.ClearDraft();
+    }
+
     public void AttachFiles(IReadOnlyList<ChatAttachment> attachments) =>
         callbacks.AttachFiles?.Invoke(attachments);
 

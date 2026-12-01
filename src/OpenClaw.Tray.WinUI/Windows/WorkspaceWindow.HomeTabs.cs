@@ -25,6 +25,7 @@ public sealed partial class WorkspaceWindow
     private AskOpenClawConversation? _askConversation;
     private AskOpenClawChatDataProvider? _askProvider;
     private MountedReactorChat? _askChat;
+    private string? _askComposerScope;
     private int _askDraftRevision;
     private bool _updatingHomeTabs;
 
@@ -50,6 +51,7 @@ public sealed partial class WorkspaceWindow
         // Disposing the mount disposes its composer session and detaches the host.
         _askChat?.Dispose();
         _askChat = null;
+        _askComposerScope = null;
         if (_askProvider is { } provider)
         {
             _askProvider = null;
@@ -77,9 +79,13 @@ public sealed partial class WorkspaceWindow
     private void MountAskChat()
     {
         var conversation = AskConversation;
-        var provider = new AskOpenClawChatDataProvider(conversation, ReactorAskOpenClawCards.EchoText);
+        var provider = new AskOpenClawChatDataProvider(
+            conversation,
+            ReactorAskOpenClawCards.EchoText,
+            () => ReactorAskOpenClawCards.L("AskOpenClaw_OutcomeUnknownLabel", "Delivery status unknown"));
         var placeholder = LocalizationHelper.GetString("AskOpenClaw_ComposerPlaceholder");
         Action onSetUpAi = () => ((IAppCommands)CurrentApp).ShowLocalAiSetup();
+        Action onOpenControlUi = () => OpenDashboard();
         ChatComposerSession? composer = null;
         ChatComposerSession? draftSource = null;
         try
@@ -102,7 +108,7 @@ public sealed partial class WorkspaceWindow
                 configure: props => props with
                 {
                     HelperAccessory = (width, height) => Component<ReactorAskOpenClawCards, ReactorAskOpenClawCardsProps>(
-                        new ReactorAskOpenClawCardsProps(conversation, onSetUpAi, width, height)),
+                        new ReactorAskOpenClawCardsProps(conversation, onSetUpAi, onOpenControlUi, width, height)),
                     HelperComposer = () => AskOpenClawChatDataProvider.ComposerState(conversation.Snapshot(), placeholder),
                     AssistantIdentityOverride = AskOpenClawIdentity,
                     MinimalComposer = true,
@@ -117,11 +123,15 @@ public sealed partial class WorkspaceWindow
         }
 
         var snapshot = conversation.Snapshot();
+        _askComposerScope = CurrentPinScope();
         _askDraftRevision = snapshot.DraftRevision;
         _askChat.TryPrefillDraft(snapshot.Draft);
     }
 
-    private bool IsAskOpenClawShown() => ContentHost.Children.Contains(_askHost);
+    private bool IsAskOpenClawShown() =>
+        Destination.Page == WorkspacePageId.AskOpenClaw &&
+        ContentHost.Visibility == Visibility.Visible &&
+        ContentHost.Children.Contains(_askHost);
 
     /// <summary>The tab the title row shows, or null when the strip is hidden.</summary>
     private WorkspaceHomeTab? VisibleHomeTab() =>
@@ -197,7 +207,8 @@ public sealed partial class WorkspaceWindow
             _navigation.PruneAskOpenClaw(WorkspaceHomeTabs.Destination(WorkspaceHomeTab.Home, HomeKey())))
             RenderPrunedDestination();
         UpdateHistoryButtons();
-        if (_askConversation is { } conversation) _ = conversation.OnConnectionChangedAsync();
+        if (_askConversation is { } conversation)
+            _ = conversation.OnConnectionChangedAsync(helperIsVisible: IsAskOpenClawShown());
         QueueTitleRowLayout();
     }
 
@@ -206,14 +217,22 @@ public sealed partial class WorkspaceWindow
         {
             if (IsClosed || _askConversation is not { } conversation) return;
             ApplyAskDraft(conversation.Snapshot());
-            if (conversation.TakePendingAction() is { } action) HandleAskAction(action);
+            if (conversation.TakePendingAction() is { } action && IsAskOpenClawShown())
+                HandleAskAction(action);
         });
 
     // The conversation restores an unsent message or offers a text step's initial value by bumping its
     // draft revision. The prefill never replaces text the user is typing.
     private void ApplyAskDraft(AskOpenClawSnapshot snapshot)
     {
-        if (_askChat is not { } chat || snapshot.DraftRevision == _askDraftRevision) return;
+        if (_askChat is not { } chat) return;
+        var scope = CurrentPinScope();
+        if (!string.Equals(_askComposerScope, scope, StringComparison.Ordinal))
+        {
+            _askComposerScope = scope;
+            chat.ClearComposerDraft();
+        }
+        if (snapshot.DraftRevision == _askDraftRevision) return;
         _askDraftRevision = snapshot.DraftRevision;
         chat.TryPrefillDraft(snapshot.Draft);
     }

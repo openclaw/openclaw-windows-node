@@ -16,7 +16,7 @@
 //   var conversation = new AskOpenClawConversation(() => app.GatewayClient, () => PinnedPages.ScopeKey(gatewayId));
 //   conversation.Changed += (_, _) => dispatcher.TryEnqueue(Render);
 //   await conversation.ActivateAsync();             // when the tab is first shown
-//   await conversation.OnConnectionChangedAsync();  // on connection or Gateway changes
+//   await conversation.OnConnectionChangedAsync(helperIsVisible: isShown);
 //   await conversation.SendMessageAsync("Why is WhatsApp offline?");
 //   if (conversation.TakePendingAction() is { } action) { /* open agent, exit, open model settings */ }
 
@@ -39,7 +39,8 @@ public enum AskOpenClawEntryKind
 }
 
 /// <summary>One transcript row. Text is empty for kinds the view localizes (sensitive and step echoes).</summary>
-public sealed record AskOpenClawEntry(long Id, AskOpenClawEntryKind Kind, string Text, bool IsHistory);
+public sealed record AskOpenClawEntry(
+    long Id, AskOpenClawEntryKind Kind, string Text, bool IsHistory, bool OutcomeUnknown = false);
 
 public enum AskOpenClawPhase
 {
@@ -63,6 +64,15 @@ public enum AskOpenClawNotice
     SessionRestarted,
 }
 
+public enum AskOpenClawFailureOperation
+{
+    None,
+    Action,
+    LoadHistory,
+    StartConversation,
+    RejoinConversation,
+}
+
 public enum AskOpenClawActionKind
 {
     OpenAgent,
@@ -84,7 +94,10 @@ public sealed record AskOpenClawSnapshot(
     bool CanCancelStep,
     bool CanRetry,
     string Draft,
-    int DraftRevision);
+    int DraftRevision)
+{
+    public AskOpenClawFailureOperation FailureOperation { get; init; }
+}
 
 public sealed class AskOpenClawConversation
 {
@@ -133,6 +146,7 @@ public sealed class AskOpenClawConversation
     private SyncNeed _sync = SyncNeed.Initial;
     private SystemAgentChatResult? _deferredReply;
     private AskOpenClawNotice _notice;
+    private AskOpenClawFailureOperation _failureOperation;
     private SystemAgentChatStep? _step;
     private SystemAgentChatQuestion? _question;
     private bool _sensitive;
@@ -186,7 +200,10 @@ public sealed class AskOpenClawConversation
                 _step is not null && available && SystemAgentChatClient.CanCancelWizard(client!),
                 available && _syncFailed && !_busy,
                 _draft,
-                _draftRevision);
+                _draftRevision)
+            {
+                FailureOperation = _failureOperation,
+            };
         }
     }
 
@@ -222,12 +239,14 @@ public sealed class AskOpenClawConversation
         return SyncAsync();
     }
 
-    /// <summary>Call on connect, disconnect, reconnect and Gateway switches.</summary>
-    public Task OnConnectionChangedAsync()
+    /// <summary>Call on connection changes; activate the conversation when its helper is still visible.</summary>
+    public Task OnConnectionChangedAsync(bool helperIsVisible = false)
     {
         lock (_gate)
         {
             ResetIfScopeChangedLocked();
+            if (helperIsVisible)
+                _activated = true;
             var client = _client();
             long? epoch = client is not null && SystemAgentChatClient.IsAvailable(client)
                 ? client.SessionMutationConnectionEpoch
@@ -380,6 +399,7 @@ public sealed class AskOpenClawConversation
             _busy = true;
             _thinking = true;
             _notice = AskOpenClawNotice.None;
+            _failureOperation = AskOpenClawFailureOperation.None;
         }
         RaiseChanged();
 
@@ -394,6 +414,7 @@ public sealed class AskOpenClawConversation
                 _busy = false;
                 _thinking = false;
                 _invalidatedOnce = false;
+                ResolveUnknownOutcomesLocked();
                 ApplyResultLocked(result, plan.TextStepId, plan.TextValue);
                 sent = true;
             }
@@ -424,14 +445,18 @@ public sealed class AskOpenClawConversation
                 // Nothing was transmitted: undo the optimistic row and give the text back.
                 RemoveEntryAndRestoreDraftLocked(entry, plan);
                 _notice = AskOpenClawNotice.NotSent;
+                _failureOperation = AskOpenClawFailureOperation.None;
                 return;
             case GatewayRequestOutcomeUnknownException:
                 // The turn may have run. Keep the row, never resend, and re-read the live state.
+                MarkOutcomeUnknownLocked(entry);
                 _notice = AskOpenClawNotice.ReplyUnknown;
+                _failureOperation = AskOpenClawFailureOperation.None;
                 ClearLiveControlsLocked();
                 return;
             case SystemAgentChatProtocolException:
                 _notice = AskOpenClawNotice.Failed;
+                _failureOperation = AskOpenClawFailureOperation.Action;
                 ClearLiveControlsLocked();
                 return;
         }
@@ -440,6 +465,7 @@ public sealed class AskOpenClawConversation
         if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable)
         {
             _notice = AskOpenClawNotice.AiUnavailable;
+            _failureOperation = AskOpenClawFailureOperation.None;
             _sync = SyncNeed.Welcome;
             _syncFailed = true;
         }
@@ -454,12 +480,14 @@ public sealed class AskOpenClawConversation
             // The helper refused the turn (another turn is running); the user may resend.
             RemoveEntryAndRestoreDraftLocked(entry, plan);
             _notice = AskOpenClawNotice.Busy;
+            _failureOperation = AskOpenClawFailureOperation.None;
         }
         else
         {
             // The Gateway refused the turn (for example a stale step answer). Hide the controls that
             // produced it and rejoin without input so the Gateway's current step is shown.
             _notice = AskOpenClawNotice.Failed;
+            _failureOperation = AskOpenClawFailureOperation.Action;
             ClearLiveControlsLocked();
         }
     }
@@ -485,6 +513,7 @@ public sealed class AskOpenClawConversation
         if (_invalidatedOnce)
         {
             _notice = AskOpenClawNotice.Failed;
+            _failureOperation = AskOpenClawFailureOperation.StartConversation;
             _syncFailed = true;
             return false;
         }
@@ -521,10 +550,12 @@ public sealed class AskOpenClawConversation
 
             bool again;
             var chat = new SystemAgentChatClient(client);
+            var failureOperation = AskOpenClawFailureOperation.None;
             try
             {
                 if (need is SyncNeed.Initial or SyncNeed.Refresh)
                 {
+                    failureOperation = AskOpenClawFailureOperation.LoadHistory;
                     var history = await chat.ReadHistoryAsync(epoch).ConfigureAwait(false);
                     lock (_gate)
                     {
@@ -548,6 +579,9 @@ public sealed class AskOpenClawConversation
 
                 if (need is SyncNeed.Initial or SyncNeed.Welcome or SyncNeed.Rejoin)
                 {
+                    failureOperation = need == SyncNeed.Rejoin
+                        ? AskOpenClawFailureOperation.RejoinConversation
+                        : AskOpenClawFailureOperation.StartConversation;
                     var result = await chat.SendAsync(SystemAgentChatRequest.Welcome(sessionId), epoch).ConfigureAwait(false);
                     lock (_gate)
                     {
@@ -574,6 +608,8 @@ public sealed class AskOpenClawConversation
                     if (generation != _generation)
                         return;
                     _busy = false;
+                    if (_sync == SyncNeed.None && _notice == AskOpenClawNotice.None)
+                        _failureOperation = AskOpenClawFailureOperation.None;
                     again = _sync != SyncNeed.None;
                 }
             }
@@ -584,7 +620,7 @@ public sealed class AskOpenClawConversation
                     if (generation != _generation)
                         return;
                     _busy = false;
-                    again = HandleSyncFailureLocked(ex);
+                    again = HandleSyncFailureLocked(ex, failureOperation);
                 }
             }
             RaiseChanged();
@@ -594,7 +630,7 @@ public sealed class AskOpenClawConversation
     }
 
     /// <summary>Maps a failed load or rejoin. Returns true when the sync loop should run again immediately.</summary>
-    private bool HandleSyncFailureLocked(Exception ex)
+    private bool HandleSyncFailureLocked(Exception ex, AskOpenClawFailureOperation operation)
     {
         var detail = GatewayRequestErrors.DetailCode(ex);
         if (detail == GatewayRequestErrors.SystemAgentSessionInvalidated)
@@ -607,10 +643,18 @@ public sealed class AskOpenClawConversation
                 _sync = SyncNeed.Rejoin;
             return restarted;
         }
-        if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable)
+        if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable &&
+            _notice != AskOpenClawNotice.ReplyUnknown)
+        {
             _notice = AskOpenClawNotice.AiUnavailable;
-        else if (!IsConnectionLoss(ex))
-            _notice = AskOpenClawNotice.Failed;
+            _failureOperation = AskOpenClawFailureOperation.None;
+        }
+        else
+        {
+            if (!IsConnectionLoss(ex) && _notice != AskOpenClawNotice.ReplyUnknown)
+                _notice = AskOpenClawNotice.Failed;
+            _failureOperation = operation;
+        }
         // A lost connection retries on the next connection epoch; anything else waits for Retry.
         _syncFailed = true;
         return false;
@@ -624,6 +668,7 @@ public sealed class AskOpenClawConversation
     {
         if (_notice is AskOpenClawNotice.AiUnavailable or AskOpenClawNotice.Failed)
             _notice = AskOpenClawNotice.None;
+        _failureOperation = AskOpenClawFailureOperation.None;
     }
 
     private void ApplyResultLocked(SystemAgentChatResult result, string? answeredTextStepId, string? answeredText)
@@ -656,6 +701,7 @@ public sealed class AskOpenClawConversation
 
     private void ReplaceHistoryLocked(IReadOnlyList<SystemAgentChatHistoryTurn> turns)
     {
+        var unconfirmedEntries = _entries.Where(entry => entry.OutcomeUnknown).ToArray();
         var entries = new List<AskOpenClawEntry>(turns.Count);
         foreach (var turn in turns)
         {
@@ -668,7 +714,27 @@ public sealed class AskOpenClawConversation
                 redacted ? string.Empty : turn.Text,
                 IsHistory: true));
         }
+        // History has no request identity, so preserve the uncertain row even if it duplicates a logbook turn.
+        entries.AddRange(unconfirmedEntries);
         _entries = entries;
+    }
+
+    private void MarkOutcomeUnknownLocked(AskOpenClawEntry entry)
+    {
+        var index = _entries.FindIndex(candidate => candidate.Id == entry.Id);
+        if (index >= 0)
+            _entries[index] = entry with { OutcomeUnknown = true };
+    }
+
+    // A later accepted turn means the Gateway's history is authoritative again; stop re-appending the
+    // uncertain row on refresh, where it would land below newer turns.
+    private void ResolveUnknownOutcomesLocked()
+    {
+        for (var i = 0; i < _entries.Count; i++)
+        {
+            if (_entries[i].OutcomeUnknown)
+                _entries[i] = _entries[i] with { OutcomeUnknown = false };
+        }
     }
 
     private bool AcceptsTextLocked() =>
@@ -709,6 +775,7 @@ public sealed class AskOpenClawConversation
         _sync = SyncNeed.Initial;
         _deferredReply = null;
         _notice = AskOpenClawNotice.None;
+        _failureOperation = AskOpenClawFailureOperation.None;
         _step = null;
         _question = null;
         _sensitive = false;

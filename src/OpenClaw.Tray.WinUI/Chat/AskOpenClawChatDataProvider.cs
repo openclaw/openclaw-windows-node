@@ -6,7 +6,9 @@
 // accessory slot, and ComposerState decides when the composer gives way to them.
 //
 // Usage:
-//   var provider = new AskOpenClawChatDataProvider(conversation, kind => ReactorAskOpenClawCards.EchoText(kind));
+//   var provider = new AskOpenClawChatDataProvider(conversation,
+//       kind => ReactorAskOpenClawCards.EchoText(kind),
+//       () => ReactorAskOpenClawCards.L("AskOpenClaw_OutcomeUnknownLabel", "Delivery status unknown"));
 //   window.MountReactorChat(host, provider, composer, initialThreadId: AskOpenClawChatDataProvider.ThreadId,
 //       configure: props => props with
 //       {
@@ -32,13 +34,18 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
 
     private readonly AskOpenClawConversation _conversation;
     private readonly Func<AskOpenClawEntryKind, string> _echoText;
+    private readonly Func<string> _outcomeUnknownText;
     private readonly object _publishGate = new();
     private bool _disposed;
 
-    public AskOpenClawChatDataProvider(AskOpenClawConversation conversation, Func<AskOpenClawEntryKind, string> echoText)
+    public AskOpenClawChatDataProvider(
+        AskOpenClawConversation conversation,
+        Func<AskOpenClawEntryKind, string> echoText,
+        Func<string> outcomeUnknownText)
     {
         _conversation = conversation ?? throw new ArgumentNullException(nameof(conversation));
         _echoText = echoText ?? throw new ArgumentNullException(nameof(echoText));
+        _outcomeUnknownText = outcomeUnknownText ?? throw new ArgumentNullException(nameof(outcomeUnknownText));
         _conversation.Changed += OnConversationChanged;
     }
 
@@ -54,7 +61,7 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
     }
 
     public Task<ChatDataSnapshot> LoadAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(Project(_conversation.Snapshot(), _echoText));
+        Task.FromResult(Project(_conversation.Snapshot(), _echoText, _outcomeUnknownText));
 
     /// <summary>
     /// Admits the message to the conversation. A synchronous refusal (busy, syncing, retry needed or a
@@ -99,7 +106,10 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
     }
 
     /// <summary>Projects the conversation into the shared chat model: one thread with plain user and assistant rows.</summary>
-    internal static ChatDataSnapshot Project(AskOpenClawSnapshot snapshot, Func<AskOpenClawEntryKind, string> echoText)
+    internal static ChatDataSnapshot Project(
+        AskOpenClawSnapshot snapshot,
+        Func<AskOpenClawEntryKind, string> echoText,
+        Func<string> outcomeUnknownText)
     {
         var entries = ImmutableList.CreateBuilder<ChatTimelineItem>();
         foreach (var entry in snapshot.Entries)
@@ -111,6 +121,12 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
                 _ => (ChatTimelineItemKind.User, echoText(entry.Kind)),
             };
             entries.Add(new ChatTimelineItem("ask-" + entry.Id, kind, text));
+            if (entry.OutcomeUnknown)
+                entries.Add(new ChatTimelineItem(
+                    $"ask-{entry.Id}-outcome-unknown",
+                    ChatTimelineItemKind.Status,
+                    outcomeUnknownText(),
+                    Tone: ChatTone.Warning));
         }
         var thinking = snapshot.Phase == AskOpenClawPhase.Thinking;
         var timeline = ChatTimelineState.Initial() with
@@ -140,6 +156,26 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
             CurrentHistoryThreads: CurrentHistory);
     }
 
+    internal static string SensitiveInputContextKey(AskOpenClawSnapshot snapshot) =>
+        snapshot.Step?.Id ?? snapshot.Question?.Id ?? string.Empty;
+
+    internal static bool NeedsControlUi(AskOpenClawSnapshot snapshot, SystemAgentChatStep step) =>
+        snapshot.StepUnsupported ||
+        step.Kind == SystemAgentChatStepKind.Select && step.Options.Count == 0;
+
+    internal static bool ShouldRestoreSensitiveInput(
+        string sentSessionId,
+        string sentContextKey,
+        bool sent,
+        AskOpenClawSnapshot current,
+        string currentSessionId)
+    {
+        if (sent || !string.Equals(sentContextKey, SensitiveInputContextKey(current), StringComparison.Ordinal))
+            return false;
+        return string.Equals(sentSessionId, currentSessionId, StringComparison.Ordinal) &&
+            current.Notice is AskOpenClawNotice.None or AskOpenClawNotice.NotSent or AskOpenClawNotice.Busy;
+    }
+
     /// <summary>
     /// The composer stays for free text: idle chat, a non-sensitive text step, or a question that also
     /// takes typed answers. Buttons, secrets and connection states take its place in the accessory.
@@ -147,7 +183,7 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
     internal static ChatHelperComposerState ComposerState(AskOpenClawSnapshot snapshot, string defaultPlaceholder)
     {
         var textStep = snapshot.Step is { Kind: SystemAgentChatStepKind.Text, Sensitive: false } step ? step : null;
-        var hidden = snapshot.Phase is AskOpenClawPhase.Disconnected or AskOpenClawPhase.Unavailable
+        var hidden = snapshot.Phase is not (AskOpenClawPhase.Ready or AskOpenClawPhase.Thinking)
             || snapshot.SensitiveInput
             || snapshot.Step is not null && textStep is null
             || snapshot.Question is { AllowsFreeText: false };
@@ -162,7 +198,8 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
         {
             if (_disposed)
                 return;
-            Changed?.Invoke(this, new ChatDataChangedEventArgs(Project(_conversation.Snapshot(), _echoText)));
+            Changed?.Invoke(this, new ChatDataChangedEventArgs(
+                Project(_conversation.Snapshot(), _echoText, _outcomeUnknownText)));
         }
     }
 }

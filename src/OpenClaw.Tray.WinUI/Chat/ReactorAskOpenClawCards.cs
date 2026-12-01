@@ -8,7 +8,7 @@
 //   props with
 //   {
 //       HelperAccessory = (width, height) => Component<ReactorAskOpenClawCards, ReactorAskOpenClawCardsProps>(
-//           new(conversation, OnSetUpAi: () => app.ShowLocalAiSetup(), width, height)),
+//           new(conversation, OnSetUpAi: () => app.ShowLocalAiSetup(), OnOpenControlUi: openControlUi, width, height)),
 //   }
 
 using Microsoft.UI.Input;
@@ -29,6 +29,7 @@ namespace OpenClawTray.Chat;
 internal sealed record ReactorAskOpenClawCardsProps(
     AskOpenClawConversation Conversation,
     Action OnSetUpAi,
+    Action OnOpenControlUi,
     double ViewportWidth,
     double ViewportHeight);
 
@@ -67,7 +68,7 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
         UseEffect((Func<Action>)(() =>
         {
             var cancelled = false;
-            var message = NoticeTitle(snapshot.Notice) ?? lastReply?.Text;
+            var message = NoticeTitle(snapshot) ?? lastReply?.Text;
             if (!string.IsNullOrWhiteSpace(message))
             {
                 var assertive = snapshot.Notice is AskOpenClawNotice.Failed or AskOpenClawNotice.NotSent
@@ -87,17 +88,29 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
         if (snapshot.Question is { } question)
             cards.Add(QuestionCard(conversation, question, ready).WithKey("question-" + question.Id));
         if (snapshot.Step is { } step)
-            cards.Add(StepCard(conversation, snapshot, step, ready, picked, setPicked, linkFailed, setLinkFailed)
+            cards.Add(StepCard(conversation, snapshot, step, ready, picked, setPicked, linkFailed, setLinkFailed,
+                    props.OnOpenControlUi)
                 .WithKey("step-" + step.Id));
         if (snapshot.SensitiveInput || snapshot.Step is { Kind: SystemAgentChatStepKind.Text, Sensitive: true })
         {
+            async Task SendSensitiveInputAsync(string value, string sessionId, string contextKey)
+            {
+                var sent = await conversation.SendMessageAsync(value);
+                var current = conversation.Snapshot();
+                if (AskOpenClawChatDataProvider.ShouldRestoreSensitiveInput(
+                        sessionId, contextKey, sent, current, conversation.SessionId))
+                    setSecret(value);
+            }
+
             void SendSecret()
             {
                 if (!snapshot.InputEnabled || string.IsNullOrWhiteSpace(secret))
                     return;
                 var value = secret;
+                var sessionId = conversation.SessionId;
+                var contextKey = AskOpenClawChatDataProvider.SensitiveInputContextKey(snapshot);
                 setSecret(string.Empty);
-                _ = conversation.SendMessageAsync(value);
+                _ = SendSensitiveInputAsync(value, sessionId, contextKey);
             }
             cards.Add(SecretInput(snapshot, secret, setSecret, SendSecret).WithKey("secret"));
         }
@@ -131,14 +144,27 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
 
     internal static string L(string key, string fallback) => ChatMarkdownPresentation.Localized(key, fallback);
 
-    internal static string? NoticeTitle(AskOpenClawNotice notice) => notice switch
+    internal static string? NoticeTitle(AskOpenClawSnapshot snapshot) => snapshot.Notice switch
     {
         AskOpenClawNotice.AiUnavailable => L("AskOpenClaw_AiUnavailable", "Couldn't connect your AI"),
+        AskOpenClawNotice.ReplyUnknown when snapshot.CanRetry => L("AskOpenClaw_ReplyUnknownRetry",
+            "We couldn't confirm the reply. Select Try again to refresh the conversation; your message won't be resent."),
         AskOpenClawNotice.ReplyUnknown => L("AskOpenClaw_ReplyUnknown",
-            "We couldn't confirm the reply. The conversation below is up to date."),
+            "We couldn't confirm the reply. Review the conversation before sending again; your message won't be resent."),
         AskOpenClawNotice.Busy => L("AskOpenClaw_Busy", "OpenClaw is still working on another request. Try again in a moment."),
         AskOpenClawNotice.NotSent => L("AskOpenClaw_NotSent", "Your message wasn't sent. Check the connection and try again."),
-        AskOpenClawNotice.Failed => L("AskOpenClaw_Failed", "Something went wrong. Try again."),
+        AskOpenClawNotice.Failed => snapshot.FailureOperation switch
+        {
+            AskOpenClawFailureOperation.Action => L("AskOpenClaw_ActionFailed",
+                "OpenClaw couldn't complete that action. Review the current prompt before continuing."),
+            AskOpenClawFailureOperation.LoadHistory => L("AskOpenClaw_HistoryFailed",
+                "Couldn't load the latest conversation history. Select Try again to reload before continuing."),
+            AskOpenClawFailureOperation.StartConversation => L("AskOpenClaw_StartFailed",
+                "Couldn't start Ask OpenClaw. Select Try again to start a new conversation."),
+            AskOpenClawFailureOperation.RejoinConversation => L("AskOpenClaw_RejoinFailed",
+                "Couldn't restore the conversation after that action. Select Try again to reload it; the action won't be sent again."),
+            _ => L("AskOpenClaw_Failed", "OpenClaw couldn't complete the operation. Review the conversation before continuing."),
+        },
         AskOpenClawNotice.SessionRestarted => L("AskOpenClaw_SessionRestarted",
             "OpenClaw started a new conversation. Send your message again to continue."),
         _ => null,
@@ -171,7 +197,7 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
 
     private static Element? Notice(AskOpenClawSnapshot snapshot, AskOpenClawConversation conversation, Action onSetUpAi)
     {
-        if (NoticeTitle(snapshot.Notice) is not { } title)
+        if (NoticeTitle(snapshot) is not { } title)
         {
             return snapshot.CanRetry ? RetryButton(conversation).HAlign(HorizontalAlignment.Left) : null;
         }
@@ -261,8 +287,9 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
 
     private static Element StepCard(
         AskOpenClawConversation conversation, AskOpenClawSnapshot snapshot, SystemAgentChatStep step, bool ready,
-        int[] picked, Action<int[]> setPicked, bool linkFailed, Action<bool> setLinkFailed)
+        int[] picked, Action<int[]> setPicked, bool linkFailed, Action<bool> setLinkFailed, Action onOpenControlUi)
     {
+        var needsControlUi = AskOpenClawChatDataProvider.NeedsControlUi(snapshot, step);
         var content = new List<Element>();
         if (!string.IsNullOrWhiteSpace(step.Title))
             content.Add(TextBlock(step.Title).Set(ChatVisuals.StylePrimaryText).FontSize(14)
@@ -297,6 +324,10 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
         if (snapshot.StepUnsupported)
             content.Add(TextBlock(L("AskOpenClaw_UnsupportedStep",
                     "This step isn't supported in the Windows app yet. Continue in the Control UI or cancel it."))
+                .Set(ChatVisuals.StylePrimaryText).TextWrapping(TextWrapping.Wrap));
+        else if (needsControlUi)
+            content.Add(TextBlock(L("AskOpenClaw_NoSelectOptions",
+                    "No options are available for this step. Open the Control UI to continue."))
                 .Set(ChatVisuals.StylePrimaryText).TextWrapping(TextWrapping.Wrap));
 
         var actions = new List<Element>();
@@ -342,6 +373,9 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
                     ready));
                 break;
         }
+        if (needsControlUi)
+            actions.Add(Quiet(L("AskOpenClaw_OpenControlUi", "Open Control UI"),
+                "AskOpenClawStepOpenControlUi", onOpenControlUi, enabled: true));
         if (snapshot.CanCancelStep)
             actions.Insert(0, Quiet(L("AskOpenClaw_Cancel", "Cancel"), "AskOpenClawStepCancel",
                 () => _ = conversation.CancelStepAsync(step.Id), ready));

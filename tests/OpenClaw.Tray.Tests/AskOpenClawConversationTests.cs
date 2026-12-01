@@ -10,6 +10,7 @@ namespace OpenClaw.Tray.Tests;
 public sealed class AskOpenClawConversationTests
 {
     private const string TextStep = """{"reply":"Name?","step":{"id":"name","type":"text"}}""";
+    private const string OutcomeUnknownLabel = "Delivery status unknown";
     private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
@@ -57,7 +58,138 @@ public sealed class AskOpenClawConversationTests
         var snapshot = f.Conversation.Snapshot();
         Assert.True(snapshot.InputEnabled);
         Assert.Equal(AskOpenClawNotice.ReplyUnknown, snapshot.Notice);
+        Assert.Contains(snapshot.Entries, entry =>
+            entry.Kind == AskOpenClawEntryKind.User && entry.Text == "Fix WhatsApp" && entry.IsHistory);
+        Assert.Contains(snapshot.Entries, entry =>
+            entry.Kind == AskOpenClawEntryKind.User && entry.Text == "Fix WhatsApp" &&
+            !entry.IsHistory && entry.OutcomeUnknown);
+        Assert.Equal(2, snapshot.Entries.Count(entry =>
+            entry.Kind == AskOpenClawEntryKind.User && entry.Text == "Fix WhatsApp"));
         Assert.Equal("Welcome", snapshot.Entries[^1].Text);
+    }
+
+    [Fact]
+    public async Task UnknownOutcome_RejoinFailureKeepsTheUnknownNoticeAndRetriesWithoutResending()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
+            SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
+        f.Wire.Chat.Enqueue(Throw(GatewayRequestErrors.Create("rejoin failed", "INTERNAL_ERROR", null)));
+
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+
+        var failed = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.ReplyUnknown, failed.Notice);
+        Assert.Equal(AskOpenClawFailureOperation.RejoinConversation, failed.FailureOperation);
+        Assert.True(failed.CanRetry);
+        Assert.False(failed.InputEnabled);
+
+        await f.Conversation.RetryAsync();
+
+        var recovered = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.ReplyUnknown, recovered.Notice);
+        Assert.Equal(AskOpenClawFailureOperation.None, recovered.FailureOperation);
+        Assert.True(recovered.InputEnabled);
+        Assert.Equal(1, f.Wire.Sent.Count(sent => sent.Params.ContainsKey("message")));
+    }
+
+    [Fact]
+    public async Task HistoryLoadFailure_IdentifiesTheOperationAndOffersRetry()
+    {
+        var f = new Fixture();
+        f.Wire.History.Enqueue(Throw(GatewayRequestErrors.Create("history failed", "INTERNAL_ERROR", null)));
+
+        await f.Conversation.ActivateAsync();
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.Failed, snapshot.Notice);
+        Assert.Equal(AskOpenClawFailureOperation.LoadHistory, snapshot.FailureOperation);
+        Assert.True(snapshot.CanRetry);
+        Assert.Equal(["history"], f.Wire.Kinds());
+    }
+
+    [Fact]
+    public async Task FailedActionWithFailedRejoin_IdentifiesRejoinAndDoesNotReplayAction()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(GatewayRequestErrors.Create("action rejected", "INVALID_REQUEST", null)));
+        f.Wire.Chat.Enqueue(Throw(GatewayRequestErrors.Create("rejoin failed", "INTERNAL_ERROR", null)));
+
+        Assert.False(await f.Conversation.SendMessageAsync("old answer"));
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.Failed, snapshot.Notice);
+        Assert.Equal(AskOpenClawFailureOperation.RejoinConversation, snapshot.FailureOperation);
+        Assert.True(snapshot.CanRetry);
+        Assert.Equal(1, f.Wire.Sent.Count(sent => sent.Params.ContainsKey("message")));
+    }
+
+    [Fact]
+    public async Task UnknownOutcome_RefreshWithoutMatchingHistoryKeepsTheLocalMessageVisible()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
+            SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
+        f.Wire.History.Enqueue(Turns());
+
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.ReplyUnknown, snapshot.Notice);
+        Assert.Contains(snapshot.Entries, entry =>
+            entry.Kind == AskOpenClawEntryKind.User && entry.Text == "Fix WhatsApp" && !entry.IsHistory && entry.OutcomeUnknown);
+
+        var localEntry = Assert.Single(snapshot.Entries, entry =>
+            entry.Kind == AskOpenClawEntryKind.User && entry.Text == "Fix WhatsApp" &&
+            !entry.IsHistory && entry.OutcomeUnknown);
+        var projected = AskOpenClawChatDataProvider.Project(snapshot, _ => string.Empty, () => OutcomeUnknownLabel)
+            .Timelines[AskOpenClawChatDataProvider.ThreadId].Entries;
+        var userRow = Assert.Single(projected, item => item.Id == "ask-" + localEntry.Id);
+        var userIndex = projected.IndexOf(userRow);
+        var outcomeRow = projected[userIndex + 1];
+        Assert.Equal(ChatTimelineItemKind.Status, outcomeRow.Kind);
+        Assert.Equal(ChatTone.Warning, outcomeRow.Tone);
+        Assert.Equal(OutcomeUnknownLabel, outcomeRow.Text);
+    }
+
+    [Fact]
+    public async Task UnknownOutcome_LaterAcceptedTurnResolvesItSoRefreshKeepsHistoryOrder()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
+            SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
+        f.Wire.History.Enqueue(Turns());
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+
+        f.Wire.Chat.Enqueue(Reply("""{"reply":"Checking Telegram"}"""));
+        Assert.True(await f.Conversation.SendMessageAsync("Check Telegram"));
+        Assert.DoesNotContain(f.Conversation.Snapshot().Entries, entry => entry.OutcomeUnknown);
+
+        f.Wire.History.Enqueue(Turns(("user", "Check Telegram"), ("assistant", "Checking Telegram")));
+        f.Wire.Epoch = 2;
+        await f.Conversation.OnConnectionChangedAsync(helperIsVisible: true);
+
+        Assert.Equal(["Check Telegram", "Checking Telegram"], f.Conversation.Snapshot().Entries.Select(entry => entry.Text));
+    }
+
+    [Fact]
+    public async Task UnknownOutcome_PreviousSuccessfulIdenticalSendDoesNotHideUnknownMessage()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Reply("""{"reply":"First accepted"}"""));
+        Assert.True(await f.Conversation.SendMessageAsync("yes"));
+
+        f.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
+            SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
+        f.Wire.History.Enqueue(Turns(("user", "yes")));
+
+        Assert.False(await f.Conversation.SendMessageAsync("yes"));
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.ReplyUnknown, snapshot.Notice);
+        Assert.Contains(snapshot.Entries, entry =>
+            entry.Kind == AskOpenClawEntryKind.User && entry.Text == "yes" &&
+            !entry.IsHistory && entry.OutcomeUnknown);
     }
 
     [Fact]
@@ -199,6 +331,26 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
+    public async Task GatewaySwitch_VisibleHelperReactivatesAndLoadsNewScope()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Conversation.UpdateDraft("Gateway A draft");
+        f.Scope = "gateway-b";
+        f.Wire.Epoch = 7;
+        f.Wire.History.Enqueue(Turns(("user", "Gateway B history")));
+        f.Wire.Chat.Enqueue(Reply("""{"reply":"Welcome to Gateway B"}"""));
+
+        await f.Conversation.OnConnectionChangedAsync(helperIsVisible: true);
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal("s2", f.Conversation.SessionId);
+        Assert.Equal(AskOpenClawPhase.Ready, snapshot.Phase);
+        Assert.Equal(string.Empty, snapshot.Draft);
+        Assert.Equal(["Gateway B history", "Welcome to Gateway B"], snapshot.Entries.Select(entry => entry.Text));
+        Assert.Equal(["history", "welcome", "history", "welcome"], f.Wire.Kinds());
+    }
+
+    [Fact]
     public async Task SensitiveStep_SendsUntrimmedValueButNeverKeepsOrEchoesIt()
     {
         var f = new Fixture();
@@ -222,6 +374,52 @@ public sealed class AskOpenClawConversationTests
         Assert.Contains(sent.Entries, entry => entry.Kind == AskOpenClawEntryKind.SensitiveReply && !entry.IsHistory);
         Assert.DoesNotContain(sent.Entries, entry => entry.Text.Contains("sk-secret", StringComparison.Ordinal));
         Assert.Equal(string.Empty, sent.Draft);
+    }
+
+    [Fact]
+    public async Task SensitiveInput_RestoresOnlyWhenTheSameContextWasDefinitelyNotSent()
+    {
+        const string secret = "sk-private";
+        const string welcome = """{"reply":"Enter the key","step":{"id":"key","type":"text","sensitive":true}}""";
+        var notSent = await Fixture.ReadyAsync(welcome);
+        var before = notSent.Conversation.Snapshot();
+        var contextKey = AskOpenClawChatDataProvider.SensitiveInputContextKey(before);
+        var sessionId = notSent.Conversation.SessionId;
+        notSent.Wire.Chat.Enqueue(Throw(new GatewayRequestNotSentException("closed")));
+
+        var sent = await notSent.Conversation.SendMessageAsync(secret);
+        var after = notSent.Conversation.Snapshot();
+
+        Assert.False(sent);
+        Assert.True(AskOpenClawChatDataProvider.ShouldRestoreSensitiveInput(
+            sessionId, contextKey, sent, after, notSent.Conversation.SessionId));
+        Assert.Equal(string.Empty, after.Draft);
+        Assert.DoesNotContain(after.Entries, entry => entry.Text.Contains(secret, StringComparison.Ordinal));
+
+        var unknown = await Fixture.ReadyAsync(welcome);
+        var unknownBefore = unknown.Conversation.Snapshot();
+        var unknownContextKey = AskOpenClawChatDataProvider.SensitiveInputContextKey(unknownBefore);
+        var unknownSessionId = unknown.Conversation.SessionId;
+        unknown.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
+            SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
+        unknown.Wire.Chat.Enqueue(Reply(welcome));
+
+        var unknownSent = await unknown.Conversation.SendMessageAsync(secret);
+        var unknownAfter = unknown.Conversation.Snapshot();
+
+        Assert.False(unknownSent);
+        Assert.False(AskOpenClawChatDataProvider.ShouldRestoreSensitiveInput(
+            unknownSessionId, unknownContextKey, unknownSent, unknownAfter, unknown.Conversation.SessionId));
+        Assert.DoesNotContain(unknownAfter.Entries, entry => entry.Text.Contains(secret, StringComparison.Ordinal));
+
+        var restarted = before with
+        {
+            Step = null,
+            SensitiveInput = false,
+            Notice = AskOpenClawNotice.SessionRestarted,
+        };
+        Assert.False(AskOpenClawChatDataProvider.ShouldRestoreSensitiveInput(
+            sessionId, string.Empty, sent: false, restarted, currentSessionId: "s2"));
     }
 
     [Fact]
@@ -250,6 +448,25 @@ public sealed class AskOpenClawConversationTests
         await unsupported.Conversation.CancelStepAsync("u");
         Assert.Equal("""{"sessionId":"s1","wizardCancel":{"stepId":"u"}}""", unsupported.Wire.Sent[^1].Params.ToJsonString());
         Assert.Equal(AskOpenClawEntryKind.StepCancel, unsupported.Conversation.Snapshot().Entries[^2].Kind);
+    }
+
+    [Fact]
+    public async Task UnsupportedAndEmptySelectStepsOfferControlUiWhenCancellationIsUnavailable()
+    {
+        var unsupported = await Fixture.ReadyAsync("""{"reply":"?","step":{"id":"u","type":"hologram"}}""");
+        var unsupportedSnapshot = unsupported.Conversation.Snapshot();
+        Assert.True(unsupportedSnapshot.StepUnsupported);
+        Assert.False(unsupportedSnapshot.CanCancelStep);
+        Assert.True(AskOpenClawChatDataProvider.NeedsControlUi(unsupportedSnapshot, unsupportedSnapshot.Step!));
+
+        var emptySelect = await Fixture.ReadyAsync(
+            """{"reply":"Choose an option","step":{"id":"s","type":"select","options":[]}}""");
+        var emptySnapshot = emptySelect.Conversation.Snapshot();
+        Assert.False(emptySnapshot.StepUnsupported);
+        Assert.Equal(SystemAgentChatStepKind.Select, emptySnapshot.Step!.Kind);
+        Assert.Empty(emptySnapshot.Step.Options);
+        Assert.False(emptySnapshot.CanCancelStep);
+        Assert.True(AskOpenClawChatDataProvider.NeedsControlUi(emptySnapshot, emptySnapshot.Step));
     }
 
     [Fact]
@@ -341,7 +558,8 @@ public sealed class AskOpenClawConversationTests
         var f = new Fixture();
         f.Wire.History.Enqueue(Turns(("user", "hi"), ("user", AskOpenClawConversation.RedactedSecretMarker), ("assistant", "hello")));
         await f.Conversation.ActivateAsync();
-        await using var provider = new AskOpenClawChatDataProvider(f.Conversation, kind => $"echo:{kind}");
+        await using var provider = new AskOpenClawChatDataProvider(
+            f.Conversation, kind => $"echo:{kind}", () => OutcomeUnknownLabel);
 
         var snapshot = await provider.LoadAsync();
 
@@ -363,7 +581,8 @@ public sealed class AskOpenClawConversationTests
         Assert.False(timeline.TurnActive);
 
         var offline = f.Conversation.Snapshot() with { Phase = AskOpenClawPhase.Disconnected };
-        Assert.False(AskOpenClawChatDataProvider.Project(offline, _ => string.Empty).ComposeTarget.IsReady);
+        Assert.False(AskOpenClawChatDataProvider.Project(offline, _ => string.Empty, () => OutcomeUnknownLabel)
+            .ComposeTarget.IsReady);
         Assert.True(AskOpenClawChatDataProvider.ComposerState(offline, "Ask").Hidden);
     }
 
@@ -371,7 +590,7 @@ public sealed class AskOpenClawConversationTests
     public async Task ChatProvider_RejectsMessagesTheConversationRefuses()
     {
         var f = await Fixture.ReadyAsync("""{"reply":"?","step":{"id":"u","type":"hologram"}}""");
-        await using var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty);
+        await using var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty, () => OutcomeUnknownLabel);
 
         await Assert.ThrowsAsync<ChatSendRejectedException>(
             () => provider.SendMessageAsync(AskOpenClawChatDataProvider.ThreadId, "free text"));
@@ -383,7 +602,7 @@ public sealed class AskOpenClawConversationTests
     public async Task ChatProvider_AdmitsTurnPublishesThinkingAndStopsAfterDispose()
     {
         var f = await Fixture.ReadyAsync();
-        var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty);
+        var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty, () => OutcomeUnknownLabel);
         var published = new List<ChatDataSnapshot>();
         provider.Changed += (_, e) => { lock (published) published.Add(e.Snapshot); };
         var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -431,6 +650,17 @@ public sealed class AskOpenClawConversationTests
         Assert.Equal(
             new ChatHelperComposerState(hidden, placeholder),
             AskOpenClawChatDataProvider.ComposerState(f.Conversation.Snapshot(), "Ask"));
+    }
+
+    [Theory]
+    [InlineData(AskOpenClawPhase.Loading)]
+    [InlineData(AskOpenClawPhase.NeedsRetry)]
+    public async Task ChatProvider_HidesComposerUntilConversationIsReady(AskOpenClawPhase phase)
+    {
+        var f = await Fixture.ReadyAsync();
+        var snapshot = f.Conversation.Snapshot() with { Phase = phase };
+
+        Assert.True(AskOpenClawChatDataProvider.ComposerState(snapshot, "Ask").Hidden);
     }
 
     private static Func<JsonObject, Task<JsonElement>> Reply(string json) => request =>

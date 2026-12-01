@@ -85,4 +85,20 @@ public sealed class WorkspaceHomeTabsTests
         Assert.Equal(WorkspaceHomeTab.Home, store.Current.HomeTabFor("gw-a"));
         Assert.Equal(WorkspaceHomeTab.AskOpenClaw, store.Current.HomeTabFor("gw-b"));
     }
+
+    [Fact]
+    public void ExistingSettingsWithoutHomeTabByGateway_LoadAndAcceptRememberedTab()
+    {
+        using var temp = new TempDir();
+        File.WriteAllText(Path.Combine(temp.Path, "settings.json"), """{"PreferredGatewayId":"gw-a"}""");
+
+        using (var store = new SettingsStore(new SettingsManager(temp.Path), new RecordingUiDispatcher()))
+        {
+            Assert.Equal(WorkspaceHomeTab.Home, store.Current.HomeTabFor("gw-a"));
+            store.Update(null, editor => editor.SetHomeTab("gw-a", WorkspaceHomeTab.AskOpenClaw));
+        }
+
+        using var reloaded = new SettingsStore(new SettingsManager(temp.Path), new RecordingUiDispatcher());
+        Assert.Equal(WorkspaceHomeTab.AskOpenClaw, reloaded.Current.HomeTabFor("gw-a"));
+    }
 }

@@ -634,6 +634,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (DeferWhileModalOpen(ExitSettings)) return;
         _sidebarInvoked = false;
         // Like Back/Forward, never return to a pinned Gateway page that is no longer available.
+        if (!HelperAvailable())
+            _navigation.PruneAskOpenClaw(ResolveHomeDestination());
         PruneUnavailableGatewayHistory();
         var destination = _navigation.AppDestination;
         Navigate(destination);
@@ -1385,7 +1387,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         }
         if (string.Equals(route, "chat", StringComparison.OrdinalIgnoreCase))
         {
-            NavigateHome();
+            // "Open chat" means the agent's main chat, even when Home remembers the Ask OpenClaw tab.
+            Navigate(new WorkspaceDestination(WorkspacePageId.Home, HomeKey()), preserveConversation: false);
             return;
         }
         try

@@ -1087,15 +1087,21 @@ public class LocalizationValidationTests
     {
         var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var cardsSource = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorAskOpenClawCards.cs"));
         // Text() prefixes WorkspaceShell_, so a key owned elsewhere renders as its raw name.
         var keys = Regex.Matches(source, """(?<![\w.])Text\("(?<key>\w+)"\)""")
             .Select(match => "WorkspaceShell_" + match.Groups["key"].Value)
             .Concat(Regex.Matches(source, """LocalizationHelper\.GetString\("(?<key>[^"]+)"\)""")
                 .Select(match => match.Groups["key"].Value))
+            .Concat(Regex.Matches(cardsSource, """\bL\("(?<key>[^"]+)"\s*,""")
+                .Select(match => match.Groups["key"].Value))
+            .Append("AskOpenClaw_OutcomeUnknownLabel")
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         Assert.Contains("WorkspaceShell_HomeTab_AskOpenClaw", keys);
         Assert.Contains("AskOpenClaw_ComposerPlaceholder", keys);
+        Assert.Contains("AskOpenClaw_OutcomeUnknownLabel", keys);
         var failures = new List<string>();
         foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
         {
