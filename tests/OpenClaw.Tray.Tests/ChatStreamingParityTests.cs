@@ -368,6 +368,60 @@ public sealed class ChatStreamingParityTests
     }
 
     [Fact]
+    public void ChildWaitKeepsElapsedSeparateFromAggregatedParentRequestUsage()
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var requested = ended.AddMinutes(-6);
+        var state = ChatTimelineState.Initial() with
+        {
+            TurnStartedAt = ended.AddMinutes(-4),
+            TurnEndedAt = ended,
+            RunUsage = new("parent-run", 4729),
+            ObservedRunUsage = [new("earlier-run", 100)],
+            Entries =
+            [
+                new("request", ChatTimelineItemKind.User, "Inspect tests"),
+                new("earlier-yield", ChatTimelineItemKind.ToolCall, "", ToolName: "sessions_yield",
+                    ToolCallId: "earlier-yield", ToolRunId: "earlier-run", ToolResult: ChatToolCallStatus.Success,
+                    HandoffInput: new("sessions_yield", false), HandoffReceipt: new("sessions_yield", null)),
+            ],
+        };
+        var metadata = new Dictionary<string, ChatEntryMetadata> { ["request"] = new(requested, null) };
+
+        var wait = new ChatSubagentWaitPresentation(
+            "parent-run", ended.AddMinutes(-1).ToUnixTimeMilliseconds(), ended, []);
+        var waiting = ChatRunProgressProjection.Project(
+            state, awaitingSubagents: true, metadata: metadata, subagentWait: wait)!;
+
+        Assert.Null(waiting.OutputTokens);
+        Assert.Equal(ended, waiting.StartedAt);
+        Assert.Equal("10m 0s", ChatRunProgressProjection.Elapsed(waiting.StartedAt, ended.AddMinutes(10)));
+        var working = ChatRunProgressProjection.Project(state with { TurnActive = true, TurnEndedAt = null },
+            awaitingSubagents: true, metadata: metadata)!;
+        Assert.False(working.Waiting);
+        Assert.Equal("Working", working.Label);
+        Assert.Equal(4829, working.OutputTokens);
+        Assert.Equal(requested, working.StartedAt);
+        Assert.Equal("parent-run", working.RunId);
+    }
+
+    [Theory]
+    [InlineData("tool")]
+    [InlineData("item")]
+    public void ExecutionStartPreservesActivityFactsAlongsideHandoffTiming(string stream)
+    {
+        var start = Assert.IsType<ChatToolStartEvent>(ChatEventMapper.Map(Event(stream, """
+            {"kind":"tool","phase":"start","itemId":"yield","toolCallId":"yield","name":"sessions_yield",
+             "title":"Wait for child","status":"running","hideFromChannelProgress":true,"args":{}}
+            """)).Event);
+
+        Assert.True(start.IsExecutionStart);
+        Assert.Equal(100000, start.ProducerStartedAtMs);
+        Assert.Equal("Wait for child", start.ActivityFacts?.Title);
+        Assert.True(start.ActivityFacts?.HideFromChannelProgress);
+    }
+
+    [Fact]
     public void StatusSwapContinuesOnlyWhileAnEarlierSwapIsMoving()
     {
         var now = Environment.TickCount64;
@@ -475,6 +529,71 @@ public sealed class ChatStreamingParityTests
         Assert.Null(entry.ToolArgs);
         var projected = ChatToolActivityPresentation.Project(state.Entries, "agent:a:dashboard:d", 0);
         Assert.Equal("Waiting for results", Assert.Single(projected).Entry!.Text);
+    }
+
+    [Fact]
+    public void HandoffHistoryMergePreservesLiveProducerProvenanceOnExactCallRunMatch()
+    {
+        var liveEntry = new ChatTimelineItem("live-yield", ChatTimelineItemKind.ToolCall, "",
+            ToolName: "sessions_yield", ToolCallId: "yield", ToolRunId: "run",
+            ToolResult: ChatToolCallStatus.Success, HandoffInput: new("sessions_yield", false),
+            HandoffReceipt: new("sessions_yield", "Waiting"));
+        var live = ChatTimelineState.Initial() with { Entries = [liveEntry] };
+        var savedEntry = liveEntry with { Id = "saved-yield", ToolResult = ChatToolCallStatus.Interrupted };
+        var historyMetadata = new ChatEntryMetadata(Start.AddMinutes(-1), null)
+        {
+            HandoffStartTimestampMs = 100_000,
+        };
+        var liveMetadata = new ChatEntryMetadata(Start, null)
+        {
+            HandoffStartTimestampMs = 123_456,
+            HandoffStartFromProducer = true,
+        };
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [savedEntry] },
+            new Dictionary<string, ChatEntryMetadata> { ["saved-yield"] = historyMetadata }, 0);
+
+        var (merged, metadata) = ChatHistoryState.MergeWithLiveEntries(plan, live,
+            new Dictionary<string, ChatEntryMetadata> { [liveEntry.Id] = liveMetadata },
+            Start, authoritative: true);
+
+        Assert.Equal("saved-yield", Assert.Single(merged.Entries).Id);
+        Assert.Equal(123_456, metadata["saved-yield"].HandoffStartTimestampMs);
+        Assert.True(metadata["saved-yield"].HandoffStartFromProducer);
+        Assert.Equal(historyMetadata.Timestamp, metadata["saved-yield"].Timestamp);
+    }
+
+    [Theory]
+    [InlineData(false, 99_000, false)]
+    [InlineData(true, 123_456, true)]
+    public void OlderHandoffPageReunionAddsHistoryTimingWithoutOverwritingLiveProducer(
+        bool hasLiveProducerTiming, long expectedTimestamp, bool expectedFromProducer)
+    {
+        var liveEntry = new ChatTimelineItem("live-yield", ChatTimelineItemKind.ToolCall, "",
+            ToolName: "sessions_yield", ToolCallId: "yield", ToolRunId: "run",
+            ToolResult: ChatToolCallStatus.Success, HandoffInput: new("sessions_yield", false),
+            HandoffReceipt: new("sessions_yield", "Waiting"));
+        var liveMetadata = new ChatEntryMetadata(Start, null)
+        {
+            HandoffStartTimestampMs = hasLiveProducerTiming ? 123_456 : null,
+            HandoffStartFromProducer = hasLiveProducerTiming,
+        };
+        var olderEntry = liveEntry with { Id = "older-yield" };
+        var olderMetadata = new ChatEntryMetadata(Start.AddSeconds(-1), null)
+        {
+            HandoffStartTimestampMs = 99_000,
+        };
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [olderEntry] },
+            new Dictionary<string, ChatEntryMetadata> { ["older-yield"] = olderMetadata }, 0);
+
+        var (merged, metadata) = ChatHistoryState.PrependOlderPage(
+            plan, ChatTimelineState.Initial() with { Entries = [liveEntry] },
+            new Dictionary<string, ChatEntryMetadata> { ["live-yield"] = liveMetadata });
+
+        Assert.Equal("live-yield", Assert.Single(merged.Entries).Id);
+        Assert.Equal(expectedTimestamp, metadata["live-yield"].HandoffStartTimestampMs);
+        Assert.Equal(expectedFromProducer, metadata["live-yield"].HandoffStartFromProducer);
     }
 
     private static readonly DateTimeOffset Start = DateTimeOffset.FromUnixTimeSeconds(100);
