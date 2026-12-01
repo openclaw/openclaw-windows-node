@@ -183,6 +183,24 @@ public sealed class AccessibilityThemeResourceSourceTests
         Assert.All(systemSvgTags, tag => Assert.Contains(tag, fallbackTags));
     }
 
+    [Theory]
+    [InlineData("PermissionsPage.xaml.cs", "private void OnCopyMcpToken(", 1)]
+    [InlineData("PermissionsPage.xaml.cs", "private void OnCopyMcpUrl(", 1)]
+    [InlineData("ConnectionPage.xaml.cs", "private void SetGatewayHostActionStatus(", 1)]
+    [InlineData("ConnectionPage.xaml.cs", "private async Task OnApplyRepairCodeAsync(", 1)]
+    [InlineData("ConnectionPage.xaml.cs", "private async Task RunConnectivityTestAsync(", 2)]
+    public void ActionResultSurfaces_AnnounceTheirResultToScreenReaders(string page, string method, int expected)
+    {
+        // Retire when native UI tests can observe UIA notification events for these action results (#1946).
+        var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", page);
+        var start = source.IndexOf(method, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"{method} not found in {page}");
+        var end = source.IndexOf("\n    private ", start + method.Length, StringComparison.Ordinal);
+        var body = source[start..(end < 0 ? source.Length : end)];
+        var announcements = body.Split("AutomationAnnouncer.Announce(").Length - 1;
+        Assert.Equal(expected, announcements);
+    }
+
     private static string ReadSource(params string[] relativePathParts)
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();

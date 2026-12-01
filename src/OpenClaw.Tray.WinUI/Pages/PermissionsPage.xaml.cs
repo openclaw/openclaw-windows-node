@@ -340,6 +340,7 @@ public sealed partial class PermissionsPage : Page
 
     private void OnCopyMcpToken(object sender, RoutedEventArgs e)
     {
+        var isError = false;
         try
         {
             var tokenPath = Services.NodeService.McpTokenPath;
@@ -351,18 +352,22 @@ public sealed partial class PermissionsPage : Page
             else
             {
                 McpStatusText.Text = LocalizationHelper.GetString("PermissionsPage_McpStatus_TokenNotFound");
+                isError = true;
             }
         }
         catch (Exception ex)
         {
             McpStatusText.Text = LocalizationHelper.Format("PermissionsPage_McpStatus_TokenReadFailedFormat", ex.Message);
+            isError = true;
         }
+        AutomationAnnouncer.Announce((UIElement)sender, McpStatusText.Text, isError);
     }
 
     private void OnCopyMcpUrl(object sender, RoutedEventArgs e)
     {
         ClipboardHelper.CopyText(Services.NodeService.McpServerUrl);
         McpStatusText.Text = LocalizationHelper.GetString("PermissionsPage_McpStatus_UrlCopied");
+        AutomationAnnouncer.Announce((UIElement)sender, McpStatusText.Text);
     }
 
     private void UpdateExecApprovals()

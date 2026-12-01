@@ -529,6 +529,7 @@ public sealed partial class ConnectionPage : Page
         GatewayHostActionStatusPanel.Visibility = string.IsNullOrWhiteSpace(message) && !_gatewayHostActionInProgress
             ? Visibility.Collapsed
             : Visibility.Visible;
+        AutomationAnnouncer.Announce(this, message, isError);
     }
 
     private void ClearGatewayHostActionStatus()
@@ -2066,6 +2067,8 @@ public sealed partial class ConnectionPage : Page
     {
         _editingGatewayId = null;
         _userIntent = UserIntent.None;
+        // A probe finishing after the form closes must not announce a stale result.
+        _connectivityTestCts?.Cancel();
         // Clear transient form state so re-entering is fresh
         AddResultText.Text = "";
         AddSetupCodeBox.Text = "";
@@ -2596,6 +2599,7 @@ public sealed partial class ConnectionPage : Page
             RecoveryRepairResultText.Foreground = (Brush)Application.Current.Resources[
                 error ? "SystemFillColorCriticalBrush" : "SystemFillColorSuccessBrush"];
             RecoveryRepairResultText.Visibility = Visibility.Visible;
+            AutomationAnnouncer.Announce(this, text, error);
         }
         try
         {
@@ -2926,6 +2930,8 @@ public sealed partial class ConnectionPage : Page
                 AddTestResultText.Text = $"✗ {LocalizationHelper.GetString("ConnectionPage_CannotReachGateway")}";
                 AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
             }
+            // This probe reruns while the URL is typed, so its result is announced politely.
+            AutomationAnnouncer.Announce(this, AddTestResultText.Text);
         }
         // slopwatch-ignore: SW003 Shutdown cancellation or disposal is expected and the caller already preserves the safe state.
         catch (OperationCanceledException) { /* debounce or page nav */ }
@@ -2936,6 +2942,7 @@ public sealed partial class ConnectionPage : Page
                 Logger.Warn($"ConnectionPage: Gateway connectivity test failed for {GatewayUrlHelper.SanitizeForDisplay(rawUrl)}: {ex.Message}");
                 AddTestResultText.Text = "✗ Unable to test gateway connection. Check the URL and try again.";
                 AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
+                AutomationAnnouncer.Announce(this, AddTestResultText.Text);
             }
         }
     }
