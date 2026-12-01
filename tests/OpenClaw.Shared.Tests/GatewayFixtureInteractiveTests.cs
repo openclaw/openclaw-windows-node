@@ -483,6 +483,15 @@ public sealed partial class GatewayFixtureProtocolTests
         FixtureGatewayServer.StartAsync(GatewayScenario.CreateInteractive(), token, eventDelay: TimeSpan.FromMilliseconds(10));
 
     [Fact]
+    public async Task Interactive_DisposeCancelsUnusedInterception()
+    {
+        var server = await StartInteractiveAsync(CreateToken());
+        var intercepted = server.InterceptNextRequest("question.resolve");
+        await server.DisposeAsync().AsTask().WaitAsync(Deadline);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => intercepted.WaitAsync(Deadline));
+    }
+
+    [Fact]
     public async Task Interactive_ActiveSessionReadAcknowledgementsRespectCasAndResetInvalidatesRetry()
     {
         var token = CreateToken();

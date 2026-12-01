@@ -479,12 +479,13 @@ public sealed class InteractiveGatewayChatTests
 
         var reconnectRequests = server.Requests.Count;
         server.GoOnline();
-        await WaitAsync(() => questions.Snapshot().Prompts.SingleOrDefault()?.Request.Status == "answered", HistoryMergeTimeout);
+        // The fixture holds only this question, so a successful get after reconnect read it.
+        // The fixture records that outcome after its reply, so wait for both sides.
+        await WaitAsync(() => questions.Snapshot().Prompts.SingleOrDefault()?.Request.Status == "answered"
+            && server.Requests.Skip(reconnectRequests).Any(r => r.Method == "question.get" && r.Outcome == "ok"), HistoryMergeTimeout);
         var recovered = Assert.Single(questions.Snapshot().Prompts);
         Assert.False(recovered.LocallyExpired);
         Assert.Null(recovered.Error);
-        // The fixture holds only this question, so a successful get after reconnect read it.
-        Assert.Contains(server.Requests.Skip(reconnectRequests), r => r.Method == "question.get" && r.Outcome == "ok");
         // Recovery only reads, so this client never sends its answer a second time.
         Assert.Equal(answeredHere ? 1 : 0, server.Requests.Count(r => r.Method == "question.resolve"));
         Assert.Empty(server.UnexpectedRequests);

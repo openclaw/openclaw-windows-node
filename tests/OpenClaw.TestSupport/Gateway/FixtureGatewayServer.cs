@@ -1146,6 +1146,9 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                                 throw new InvalidOperationException($"A response gate already applies to {method}.");
                             gate = responseGate.Task;
                         }
+                        // An interception never replies, so it would silently skip the gate.
+                        if (gate is not null && _interceptedRequests.ContainsKey(method!))
+                            throw new InvalidOperationException($"Intercepting {method} would bypass its response gate.");
                     }
                     pending.RemoveAll(task => task.IsCompletedSuccessfully);
                     pending.Add(RespondAsync(socket, sendLock, id!, method!, parameters, requestIndex, connectionId,
@@ -1644,6 +1647,9 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             foreach (var gate in _historyGates.Values)
                 gate.TrySetCanceled(_lifetime.Token);
             _historyGates.Clear();
+            foreach (var intercepted in _interceptedRequests.Values)
+                intercepted.TrySetCanceled(_lifetime.Token);
+            _interceptedRequests.Clear();
             _sessionMutationGate?.TrySetCanceled();
             _sessionMutationGate = null;
             _chatSendGate?.TrySetCanceled();

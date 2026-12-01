@@ -938,13 +938,17 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(0, gateway.Resolutions);
     }
 
-    [Fact]
-    public async Task LocallyExpiredQuestion_RecoversAutomaticallyWhileConnected()
+    [Theory]
+    [InlineData("answered")]
+    [InlineData("unavailable")] // The Gateway drops resolved questions after a short grace period.
+    public async Task LocallyExpiredQuestion_ReadsGatewayOutcomeWhileConnected(string outcome)
     {
         var clock = new ManualTimeProvider();
         var gateway = new Gateway
         {
-            Get = id => Task.FromResult(Request(id) with { Status = "answered" }),
+            Get = id => outcome == "answered"
+                ? Task.FromResult(Request(id) with { Status = "answered" })
+                : Task.FromException<GatewayQuestionRequest>(new GatewayQuestionUnavailableException()),
         };
         using var owner = new ChatQuestionCoordinator(gateway, clock);
         owner.Start();
@@ -958,8 +962,10 @@ public sealed class ChatQuestionCoordinatorTests
 
         clock.Advance(TimeSpan.FromSeconds(1));
         var recovered = Assert.Single(owner.Snapshot().Prompts);
-        Assert.Equal("answered", recovered.Request.Status);
+        Assert.Equal(outcome, recovered.Request.Status);
         Assert.False(recovered.NeedsRefresh);
+        Assert.False(recovered.LocallyExpired);
+        Assert.Null(recovered.Error);
         Assert.Equal(1, gateway.Reads);
 
         clock.Advance(TimeSpan.FromMinutes(1));

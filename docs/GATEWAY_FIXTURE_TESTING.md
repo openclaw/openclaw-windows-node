@@ -1569,7 +1569,9 @@ verify the visible native controls separately.
 scenario applies it and sends no reply. A test can then disconnect and apply the
 captured parameters itself, for example through
 `Interactive.ResolveQuestionExternallyAsync`, to model a Gateway commit whose
-reply was lost. The request is recorded with outcome `intercepted`.
+reply was lost. The request is recorded with outcome `intercepted`. Disposing the
+server cancels an unused interception. Intercepting a method that has a response
+gate fails the connection instead of skipping the gate.
 
 Runs are bounded to 256 sends and 100 sessions, transcripts to 1,000 entries,
 text input to 32,768 characters, and external questions to a five-minute timeout.
