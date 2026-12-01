@@ -116,6 +116,9 @@ internal sealed class WorkspaceSessionMenuController
     private static bool HasRowWriteAccess(IOperatorGatewayClient client) =>
         new SessionsHubPermissions(client.IsConnectedToGateway, client.GrantedOperatorScopes, client.AdvertisedServerMethods).CanWrite;
 
+    internal bool OffersArchiveUndo(string key) =>
+        _pendingArchiveUndo is { Started: false } undo && undo.Session.Key == key;
+
     internal void ClearPendingArchiveUndo()
     {
         _pendingArchiveUndo = null;

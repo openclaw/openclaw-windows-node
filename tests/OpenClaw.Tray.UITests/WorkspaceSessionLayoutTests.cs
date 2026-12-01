@@ -305,10 +305,13 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
                 archiveNotifications: notifications);
             await menu.ExecuteRowActionAsync(WorkspaceSessionMenuAction.ToggleArchive, first);
             var old = Assert.IsType<Func<Task>>(visibleUndo);
+            Assert.True(menu.OffersArchiveUndo(first.Key));
+            Assert.False(menu.OffersArchiveUndo(second.Key));
             var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             gateway.PatchAcknowledgement = hold.Task;
             var pending = old();
             Assert.Null(visibleUndo);
+            Assert.False(menu.OffersArchiveUndo(first.Key), "A started Undo is no longer a keyboard focus target.");
             Assert.True(old().IsCompletedSuccessfully, "A second click must not dispatch another pending Undo.");
             Assert.Equal(2, gateway.Patches.Count);
             Assert.False(gateway.Patches[1].Archived.Value);
@@ -318,6 +321,7 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
             gateway.PatchAcknowledgement = Task.CompletedTask;
             await menu.ExecuteRowActionAsync(WorkspaceSessionMenuAction.ToggleArchive, second);
             var newer = Assert.IsType<Func<Task>>(visibleUndo);
+            Assert.True(menu.OffersArchiveUndo(second.Key));
             if (failure == "timeout") hold.SetException(new TimeoutException());
             else if (failure == "rejected") hold.SetException(new InvalidOperationException("Rejected by fixture"));
             else hold.SetResult();

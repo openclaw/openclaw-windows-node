@@ -1387,12 +1387,12 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
             await WaitUiAsync(run, () => FindById(run, rowId) is null,
                 "archived session removed from active rows");
-            await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true },
-                "archive Undo action");
-            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceArchiveUndo"),
-                "undo session archive");
+            await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
+                "keyboard Archive moves focus to its Undo");
+            await CaptureIfRequestedAsync(run, "session-archive-undo-keyboard-focus.png");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
             await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
-                "Undo restored the pinned conversation");
+                "Enter on Undo restored the pinned conversation");
 
             Assert.True(run.Gateway.Requests.Count(request =>
                 request.Method == "sessions.patch" && request.SessionKey == key)

@@ -133,7 +133,8 @@ same shared menu controller and confirmed Gateway mutation path as the context
 menu. Archive navigates away only after
 Gateway acceptance, then offers a connection-bound Undo in the Workspace
 InfoBar; Undo restores the archived row and its pinned flag, not its previous
-position or the open conversation. A Gateway connection
+position or the open conversation. When Archive is pressed from the keyboard,
+focus moves to that Undo button because the focused row is removed. A Gateway connection
 change or replacement notice invalidates the Undo action. Each Undo can be used
 once; a late result cannot dismiss a newer notice. If an earlier Undo fails
 after a newer notice appears, its error goes to the in-app Inbox instead. A

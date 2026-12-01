@@ -1022,9 +1022,17 @@ public sealed partial class WorkspaceWindow : WindowEx
             ToolTipService.SetToolTip(button, label);
             button.Click += (_, _) =>
             {
-                if (item.Tag is WorkspaceSession current && current.Key == session.Key)
-                    AsyncEventHandlerGuard.Run(() => _sessionMenu.ExecuteRowActionAsync(entry.Action, current),
-                        new AppLogger(), $"WorkspaceSessionAction{entry.Action}");
+                if (item.Tag is not WorkspaceSession current || current.Key != session.Key)
+                    return;
+                // Archive removes the focused row, so a keyboard user continues at its Undo.
+                var focusUndo = entry.Action == WorkspaceSessionMenuAction.ToggleArchive && !current.IsArchived
+                    && button.FocusState == FocusState.Keyboard;
+                AsyncEventHandlerGuard.Run(async () =>
+                {
+                    await _sessionMenu.ExecuteRowActionAsync(entry.Action, current);
+                    if (focusUndo && !IsClosed && _sessionMenu.OffersArchiveUndo(current.Key))
+                        (EmbeddedOperationInfo.IsOpen ? EmbeddedOperationInfo : OperationInfo).ActionButton?.Focus(FocusState.Keyboard);
+                }, new AppLogger(), $"WorkspaceSessionAction{entry.Action}");
             };
             actions.Children.Insert(index, button);
         }
