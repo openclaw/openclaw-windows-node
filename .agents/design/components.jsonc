@@ -337,7 +337,7 @@
     },
     {
       "name": "ProportionBar",
-      "note": "Atom, standalone. Pages/Usage/UsageUi.cs:198 StackedBar is a reported-parts visualization, not ProgressBar. Positive shares form the rounded 10-DIP bar; empty parts produce a neutral track. This fixed 240-DIP illustration has 60/40 shares and no hover/pressed target. Native StackedBar is AccessibilityView.Raw, so this reference is aria-hidden; values must be exposed by adjacent legend text., palette assignment and unknown-data policy belong to the producer; no current usage is queried.",
+      "note": "Atom, standalone. Pages/Usage/UsageUi.cs:198 StackedBar is a reported-parts visualization, not ProgressBar. Positive shares form the rounded 10-DIP bar; empty parts produce a neutral track. This fixed 240-DIP illustration has 60/40 shares and no hover/pressed target. Native StackedBar is AccessibilityView.Raw, so this reference is aria-hidden; values must be exposed by adjacent legend text. Real widths, palette assignment and unknown-data policy belong to the producer; no current usage is queried.",
       "root": {
         "id": "proportion-bar", "el": "div", "attrs": { "aria-hidden": "true" },
         "layout": { "mode": "horizontal", "width": 240, "height": 10 },
