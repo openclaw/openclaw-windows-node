@@ -81,6 +81,41 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         }
     }
 
+    [Fact]
+    public void AutoStartManager_ReportsShortcutFailuresAndKeepsCleanupIndependent()
+    {
+        var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Services", "AutoStartManager.cs"));
+
+        // Settings: removal outside the catch that logs and swallows, so a failure reaches the caller.
+        var settings = MethodBody(source, "private static void SetUnpackagedAutoStart(bool enable)");
+        var swallow = settings.LastIndexOf("catch (Exception ex)", StringComparison.Ordinal);
+        var remove = settings.IndexOf("InstallerStartupShortcut.Remove(", StringComparison.Ordinal);
+        Assert.True(swallow >= 0 && remove > swallow, "Shortcut removal must run after the best-effort catch.");
+
+        // Read-back after a failed change must see a surviving shortcut.
+        Assert.Contains("InstallerStartupShortcut.Exists(",
+            MethodBody(source, "public static bool IsAutoStartEnabled()"));
+
+        // Setup: Run-key and task cleanup must not depend on the shortcut removal.
+        var setup = MethodBody(source, "public static Task ApplySetupPreferenceAsync(bool enable)");
+        Assert.Contains("InstallerStartupShortcut.RemoveAfter(Apply,", setup);
+        Assert.DoesNotContain("InstallerStartupShortcut.Remove(", setup);
+    }
+
+    private static string MethodBody(string source, string signature)
+    {
+        var start = source.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Missing {signature}");
+        var open = source.IndexOf('{', start);
+        for (int i = open, depth = 0; i < source.Length; i++)
+        {
+            if (source[i] == '{') depth++;
+            else if (source[i] == '}' && --depth == 0) return source[open..(i + 1)];
+        }
+        throw new InvalidOperationException($"Unbalanced {signature}");
+    }
+
     private const string Name = "OpenClaw Companion";
 
     private string WriteShortcut()
