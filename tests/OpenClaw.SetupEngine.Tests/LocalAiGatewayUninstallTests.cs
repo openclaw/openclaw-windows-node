@@ -164,11 +164,24 @@ public sealed class LocalAiGatewayUninstallTests
         Assert.Null(commands.PrimaryJson);
     }
 
+    public static TheoryData<string> NonSchemaValidationReports => new()
+    {
+        "",
+        "not json",
+        """{"ok":false,"checks":{"schema":true},"errors":[{"kind":"resolvability","message":"secret ref unresolved"}]}""",
+        """{"ok":false,"checks":{"schema":true},"errors":[{"kind":"schema","message":"x"},{"kind":"missing-path","message":"y"}]}""",
+        // Gateway 2026.11.12 when the batch file cannot be read: kind "schema", but the schema check never ran.
+        """{"ok":false,"operations":0,"inputModes":[],"checks":{"schema":false,"resolvability":false,"resolvabilityComplete":false},"errors":[{"kind":"schema","message":"--batch-file not found: /tmp/batch.json | ENOENT"}]}""",
+        """{"ok":false,"errors":[{"kind":"schema","message":"x"}]}""",
+        """{"ok":true,"checks":{"schema":true},"errors":[{"kind":"schema","message":"x"}]}""",
+        """{"ok":false,"checks":{"schema":true},"errors":[]}""",
+        """{"ok":false,"checks":{"schema":true},"errors":[{"kind":"\uD800","message":"x"}]}""",
+        // A schema-only report larger than the parser accepts.
+        "{\"ok\":false,\"checks\":{\"schema\":true},\"errors\":[{\"kind\":\"schema\",\"message\":\"" + new string('x', 70_000) + "\"}]}",
+    };
+
     [Theory]
-    [InlineData("")]
-    [InlineData("not json")]
-    [InlineData("""{"ok":false,"errors":[{"kind":"resolvability","message":"secret ref unresolved"}]}""")]
-    [InlineData("""{"ok":false,"errors":[{"kind":"schema","message":"x"},{"kind":"missing-path","message":"y"}]}""")]
+    [MemberData(nameof(NonSchemaValidationReports))]
     public async Task Configure_FailedNonSchemaValidationDoesNotFallBackToLegacyShape(string validationStdout)
     {
         using var temp = new TempDirectory("local-ai-gateway-transient-");
@@ -191,9 +204,39 @@ public sealed class LocalAiGatewayUninstallTests
         Assert.Null(commands.ProviderJson);
     }
 
+    [Fact]
+    public async Task Configure_TimedOutValidationDoesNotFallBackToLegacyShape()
+    {
+        using var temp = new TempDirectory("local-ai-gateway-timeout-");
+        LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path);
+        var commands = new GatewayStateCommandRunner(providerJson: null, primaryJson: null)
+        {
+            RejectEffortMetadata = true,
+            ValidationTimesOut = true,
+        };
+        SetupContext context = CreateContext(temp.Path, commands);
+        context.LocalAiResolvedInstall = install;
+        context.LocalAiEligibility = LocalInferenceEligibility.Evaluate(CreateSparkHardware());
+
+        StepResult result = await new ConfigureLocalAiGatewayStep().ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Failed, result.Outcome);
+        Assert.Single(commands.ValidatedBatches);
+        Assert.Null(commands.ProviderJson);
+    }
+
+    public static TheoryData<string> ValidationStdoutPrefixes => new()
+    {
+        "",
+        "│\n◇  Config warnings ──╮\n│  - plugins.entries.x: plugin not found: x  │\n├──╯\n",
+        // A note and then a JSON console log line ahead of the report.
+        "note\n{\"time\":\"2026-12-01T10:00:00Z\",\"subsystem\":\"plugins\",\"message\":\"loaded\"}\n",
+        // Long notes ahead of the report do not count toward the report size limit.
+        new string('w', 70_000) + "\n",
+    };
+
     [Theory]
-    [InlineData("")]
-    [InlineData("│\n◇  Config warnings ──╮\n│  - plugins.entries.x: plugin not found: x  │\n├──╯\n")]
+    [MemberData(nameof(ValidationStdoutPrefixes))]
     public async Task Configure_GatewayRejectingEffortMetadataPublishesAndRollsBackLegacyShape(string validationStdoutPrefix)
     {
         using var temp = new TempDirectory("local-ai-gateway-legacy-");
@@ -979,10 +1022,32 @@ public sealed class LocalAiGatewayUninstallTests
         public bool FailRestoreBatchOnce { get; set; }
         public bool LoseRestoreAcknowledgementOnce { get; set; }
         public bool ThrowOnNextCapture { get; set; }
-        // Verbatim shape of `openclaw config set --dry-run --json` on Gateway 2026.6.1.
-        private const string SchemaRejectionJson = """
-            {"ok":false,"operations":1,"checks":{"schema":true,"resolvability":true,"resolvabilityComplete":true},"errors":[{"kind":"schema","message":"- models.providers.llamacpp.models.0: Unrecognized key: \"thinkingLevelMap\""}]}
-            """;
+        // Stdout of `openclaw config set --batch-file ... --dry-run --json` on Gateway 2026.6.1 for
+        // the effort batch, with the line endings CommandRunner produces on Windows.
+        private static readonly string SchemaRejectionJson = """
+            {
+              "ok": false,
+              "operations": 1,
+              "configPath": "~/.openclaw/openclaw.json",
+              "inputModes": [
+                "json"
+              ],
+              "checks": {
+                "schema": true,
+                "resolvability": true,
+                "resolvabilityComplete": true
+              },
+              "refsChecked": 0,
+              "skippedExecRefs": 0,
+              "errors": [
+                {
+                  "kind": "schema",
+                  "message": "- models.providers.llamacpp.models.0: Unrecognized key: \"thinkingLevelMap\""
+                }
+              ]
+            }
+
+            """.ReplaceLineEndings("\r\n");
 
         /// <summary>Models Gateway 2026.6.1-2026.6.4, whose model schema has no thinkingLevelMap.</summary>
         public bool RejectEffortMetadata { get; init; }
@@ -991,6 +1056,8 @@ public sealed class LocalAiGatewayUninstallTests
         public string? FailValidationWithStdout { get; init; }
         /// <summary>Text an older CLI prints before the JSON report, such as a config warnings note.</summary>
         public string ValidationStdoutPrefix { get; init; } = "";
+        /// <summary>The validation-only dry-run times out after printing a schema rejection.</summary>
+        public bool ValidationTimesOut { get; init; }
         public List<string> WslCalls { get; } = [];
 
         public Task<CommandResult> RunAsync(
@@ -1047,6 +1114,8 @@ public sealed class LocalAiGatewayUninstallTests
                     ValidatedBatches.Add(batch);
                     Assert.Contains("OPENCLAW_SUPPRESS_NOTES=1 openclaw config set", command, StringComparison.Ordinal);
                     Assert.Contains("--dry-run --json", command, StringComparison.Ordinal);
+                    if (ValidationTimesOut)
+                        return Task.FromResult(new CommandResult(1, SchemaRejectionJson, "", TimeSpan.Zero, TimedOut: true));
                     if (FailValidationWithStdout is not null)
                         return Task.FromResult(new CommandResult(1, FailValidationWithStdout, "", TimeSpan.Zero, TimedOut: false));
                     return Task.FromResult(rejected

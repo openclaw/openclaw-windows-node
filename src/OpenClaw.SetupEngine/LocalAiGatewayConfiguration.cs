@@ -83,6 +83,8 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
     private const string FailedValuePrefix = "FAILED:";
     private const string BatchVariable = "OPENCLAW_LOCAL_AI_BATCH_B64";
     private const int MaximumSnapshotBytes = 1024 * 1024;
+    private const int MaximumValidationReportChars = 64 * 1024;
+    private const string SchemaErrorKind = "schema";
 
     public override string Id => "configure-local-ai-gateway";
     public override string DisplayName => "Connect gateway to Local AI";
@@ -566,28 +568,36 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
     /// <summary>Matches the JSON report of <c>openclaw config set --dry-run --json</c> for a schema-only failure.</summary>
     private static bool IsSchemaRejection(string stdout)
     {
-        if (string.IsNullOrWhiteSpace(stdout) || stdout.Length > 65_536)
+        if (string.IsNullOrWhiteSpace(stdout))
             return false;
-        // Gateways before 2026.6.5 can print notes (such as config warnings) ahead of the
-        // report; the report itself starts on its own line with '{'.
-        int start = stdout.StartsWith('{') ? 0 : stdout.LastIndexOf("\n{", StringComparison.Ordinal) + 1;
-        if (start == 0 && !stdout.StartsWith('{'))
+        // The report is the last block that starts a line with '{'. Gateways before 2026.6.5
+        // can print notes (such as config warnings) or log lines ahead of it, and the nested
+        // lines of the indented report never start with '{'.
+        int lineStart = stdout.LastIndexOf("\n{", StringComparison.Ordinal);
+        int start = lineStart >= 0 ? lineStart + 1 : stdout.StartsWith('{') ? 0 : -1;
+        if (start < 0 || stdout.Length - start > MaximumValidationReportChars)
             return false;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(stdout[start..]);
+            using JsonDocument document = JsonDocument.Parse(stdout.AsMemory(start));
             JsonElement root = document.RootElement;
+            // Only a report whose schema check ran is evidence of an older schema. Newer
+            // Gateways also report failures before validation (such as an unreadable batch
+            // file) with kind "schema", but with checks.schema false.
             return root.ValueKind == JsonValueKind.Object &&
                 root.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.False &&
+                root.TryGetProperty("checks", out JsonElement checks) && checks.ValueKind == JsonValueKind.Object &&
+                checks.TryGetProperty("schema", out JsonElement schemaChecked) &&
+                schemaChecked.ValueKind == JsonValueKind.True &&
                 root.TryGetProperty("errors", out JsonElement errors) && errors.ValueKind == JsonValueKind.Array &&
                 errors.GetArrayLength() > 0 &&
                 errors.EnumerateArray().All(error =>
                     error.ValueKind == JsonValueKind.Object &&
                     error.TryGetProperty("kind", out JsonElement kind) &&
                     kind.ValueKind == JsonValueKind.String &&
-                    kind.GetString() == "schema");
+                    kind.ValueEquals(SchemaErrorKind));
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
