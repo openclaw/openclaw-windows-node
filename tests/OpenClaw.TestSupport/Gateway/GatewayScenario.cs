@@ -81,7 +81,7 @@ public sealed partial class GatewayScenario
     /// <summary>The synthetic Ask OpenClaw helper, when offered by this scenario.</summary>
     public SystemAgentFixture? SystemAgent => _systemAgent;
 
-    public string Name => _hubMethods is not null ? (_hubReadOnly ? SessionsHubReadOnlyName : SessionsHubName)
+    public string Name => TaskSuggestions is not null ? "suggested-tasks" : _hubMethods is not null ? (_hubReadOnly ? SessionsHubReadOnlyName : SessionsHubName)
         : _themes is not null ? ThemesFixture.ScenarioName
         : _systemAgent is not null ? SystemAgentFixture.Name
         : _systems is not null ? _systems.Name : _boards is not null ? DashboardsName : _inboxFeed is not null ? "inbox-feed" : _accessibilityBaseline ? "accessibility-baseline" : _contextUsage is not null ? ContextUsageFixture.Name : UsageAnalytics.RichProviders ? UsageAnalyticsFixture.Name : IsInteractive ? InteractiveName : _cronJobs is not null ? AutomationsName : _setup is not null ? "native-setup" : _allowChatSend ? "chat-send" : _allowSessionMutations ? "session-mutations" : _allowAgentCreation ? "agent-creation"
@@ -101,9 +101,10 @@ public sealed partial class GatewayScenario
         bool interactive = false, ContextUsageFixture? contextUsage = null, bool publishedModelCatalog = false,
         UsageAnalyticsFixture? usageAnalytics = null, bool accessibilityBaseline = false,
         FixtureBoards? boards = null, SystemsFixture? systems = null, InboxFeedData? inboxFeed = null, string[]? hubMethods = null, bool hubReadOnly = false,
-        ThemesFixture? themes = null, SystemAgentFixture? systemAgent = null)
+        ThemesFixture? themes = null, SystemAgentFixture? systemAgent = null, FixtureTaskSuggestions? taskSuggestions = null)
     {
         _themes = themes;
+        TaskSuggestions = taskSuggestions;
         _inboxFeed = inboxFeed;
         _accessibilityBaseline = accessibilityBaseline;
         _hubMethods = hubMethods;
@@ -144,6 +145,8 @@ public sealed partial class GatewayScenario
             .Concat(inboxFeed is not null && allowChatSend ? ["chat.send"] : [])
             .Concat(allowSessionMutations ? ["sessions.create", "sessions.patch", "sessions.delete"] : [])
             .Concat(hubMethods ?? [])
+            .Concat(taskSuggestions is null ? [] : FixtureTaskSuggestions.Methods)
+            .Concat(taskSuggestions is not null && allowChatSend ? ["chat.send", "chat.abort"] : [])
             .Concat(boards is null ? [] : FixtureBoards.Methods)
             .Concat(systems is null ? [] : SystemsFixture.Methods)
             .Concat(themes is null ? [] : ThemesFixture.Methods)
@@ -528,7 +531,9 @@ public sealed partial class GatewayScenario
                     : _systems is not null ? new[] { "connect.challenge", "sessions.changed", "agent" }.Concat(SystemsFixture.Events).ToArray()
                     : _themes is not null ? new[] { "connect.challenge", "sessions.changed", "agent" }.Concat(ThemesFixture.Events).ToArray()
                     : new[] { "connect.challenge", "sessions.changed", "agent" },
-                capabilities = _publishedModelCatalog
+                capabilities = TaskSuggestions is not null
+                    ? new[] { "session-scoped-model-catalog", "taskSuggestions.acceptModes" }
+                    : _publishedModelCatalog
                     ? new[] { "session-scoped-model-catalog", "published-model-catalog" }
                     : _systemAgent is not null
                     ? new[] { "session-scoped-model-catalog", SystemAgentFixture.WizardCancelCapability }
@@ -552,6 +557,7 @@ public sealed partial class GatewayScenario
                         : _hubMethods is not null ? (_hubReadOnly ? new[] { "operator.read" } : new[] { "operator.admin", "operator.write", "operator.read" })
                         : _contextUsage is not null || _accessibilityBaseline ? new[] { "operator.read", "operator.write" }
                         : _systems is not null ? new[] { "operator.admin", "operator.read", "operator.pairing" }
+                        : TaskSuggestions is not null ? new[] { "operator.admin", "operator.read", "operator.write" }
                         : _themes is not null ? new[] { "operator.read", "operator.sessions.read" }
                         : _systemAgent is not null ? new[] { "operator.admin", "operator.read", "operator.write" }
                         : _allowAgentCreation || _allowSessionMutations || (_cronJobs is not null && !CronReadOnly)
@@ -586,6 +592,9 @@ public sealed partial class GatewayScenario
 
     internal object Respond(string method, JsonElement parameters, Func<string, bool>? containsModelSession = null)
     {
+        if (TaskSuggestions is not null && FixtureTaskSuggestions.Methods.Contains(method, StringComparer.Ordinal))
+            return TaskSuggestions.Respond(method, parameters, () => CreateConversation(
+                JsonSerializer.SerializeToElement(new { parentSessionKey = MainSessionKey })));
         if (RespondSessionsHub(method, parameters) is { } hubResponse)
             return hubResponse;
         if (_boards is not null && method == "board.get")
