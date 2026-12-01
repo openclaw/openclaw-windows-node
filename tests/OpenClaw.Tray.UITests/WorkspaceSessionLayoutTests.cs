@@ -399,8 +399,9 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
                 PaneDisplayMode = NavigationViewPaneDisplayMode.Left, IsSettingsVisible = false, IsPaneToggleButtonVisible = false,
                 IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed, Width = 900, Height = 600,
             };
+            // No NavigationViewItemHeader: the first header realized in this process fixes the header text style
+            // for later ones, and under these test resources that style ignores the app theme font.
             nav.MenuItems.Add(new NavigationViewItem { Content = "Home" });
-            nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Sessions" });
             nav.MenuItems.Add(archived);
             nav.MenuItems.Add(new NavigationViewItem { Content = "Research" });
             var undo = new Button { Content = "Undo" };
