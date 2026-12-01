@@ -11,6 +11,11 @@ namespace OpenClaw.Tray.UITests;
 /// <summary>Captures only an owned external app HWND, including its complete native bounds.</summary>
 internal static class OwnedWindowCapture
 {
+    private static readonly TimeSpan FirstPaintTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_FIRST_PAINT_TIMEOUT_SECONDS"), out var seconds)
+            && seconds > 0 ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan FirstPaintPollInterval = TimeSpan.FromMilliseconds(100);
+
     internal static T WithPhysicalCoordinates<T>(Func<T> read)
     {
         var previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -189,7 +194,7 @@ internal static class OwnedWindowCapture
         cancellationToken.ThrowIfCancellationRequested();
         var handle = new IntPtr(window.Current.NativeWindowHandle);
         Assert.Equal(appProcessId, window.Current.ProcessId);
-        GetWindowThreadProcessId(handle, out var processId);
+        var windowThread = GetWindowThreadProcessId(handle, out var processId);
         Assert.Equal((uint)appProcessId, processId);
         Assert.True(IsWindowVisible(handle) && !IsIconic(handle), "Owned window must be visible and not minimized.");
         var previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -203,64 +208,79 @@ internal static class OwnedWindowCapture
             else
                 AssertCaptureGeometry(bounds, qualifiedGeometry,
                     qualifiedGeometry is null ? null : ReadCurrentProcessGeometry(handle));
-            var assertions = assertedElements.Select(element =>
+            // UIA can publish the tree before the HWND composes its first frame, so poll for painted content.
+            // Polling on the window's own UI thread would block that paint, so such callers capture once.
+            var paintTimeout = windowThread == GetCurrentThreadId() ? TimeSpan.Zero : FirstPaintTimeout;
+            var paintWait = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
             {
-                if (popupContent)
+                cancellationToken.ThrowIfCancellationRequested();
+                using var image = new Bitmap(bounds.Width, bounds.Height);
+                using (var graphics = Graphics.FromImage(image))
                 {
-                    // WinUI menu providers can retain the owner's UIA ancestor while painting in
-                    // a separate popup HWND. Bind every live item to that HWND in physical pixels.
-                    Assert.Equal(appProcessId, element.Current.ProcessId);
-                    var live = element.Current.BoundingRectangle;
-                    var center = new global::System.Drawing.Point((int)(live.Left + live.Width / 2), (int)(live.Top + live.Height / 2));
-                    Assert.Equal(handle, GetAncestor(WindowFromPoint(center), 2));
+                    var dc = graphics.GetHdc();
+                    try { Assert.True(PrintWindow(handle, dc, 2), "Owned-HWND PrintWindow failed; no desktop fallback."); }
+                    finally { graphics.ReleaseHdc(dc); }
                 }
-                else
+                Assert.True(GetWindowRect(handle, out var after));
+                Assert.Equal(rect, after);
+                // Exclude the title bar and native border: a rendered caption around blank content is not proof.
+                var colors = new HashSet<int>();
+                for (var y = popupContent ? 8 : 70; y < image.Height - (popupContent ? 8 : 20); y += Math.Max(1, image.Height / 100))
+                    for (var x = popupContent ? 8 : 20; x < image.Width - (popupContent ? 8 : 20); x += Math.Max(1, image.Width / 100))
+                        colors.Add(image.GetPixel(x, y).ToArgb());
+                if (colors.Count < 16 && paintWait.Elapsed < paintTimeout)
                 {
-                    var evidence = NativeUiOwnership.Classify(window, element, appProcessId);
-                    Assert.True(evidence != NativeUiOwnership.Evidence.Foreign,
-                        "Asserted control must belong to the captured native window and process.");
-                    // A re-rendered peer proves nothing yet. Polling callers observe again; others fail as unavailable.
-                    if (evidence != NativeUiOwnership.Evidence.Owned)
-                        throw new ElementNotAvailableException(
-                            "Asserted control ownership is not observable yet; the control was detached or re-rendered.");
+                    cancellationToken.WaitHandle.WaitOne(FirstPaintPollInterval);
+                    continue;
                 }
-                Assert.False(element.Current.IsOffscreen);
-                var area = element.Current.BoundingRectangle;
-                Assert.True(area.Width > 0 && area.Height > 0);
-                Assert.True(area.Left >= bounds.Left && area.Top >= bounds.Top &&
-                    area.Right <= bounds.Right && area.Bottom <= bounds.Bottom,
-                    $"Asserted {element.Current.AutomationId} is cropped.");
-                return new { element.Current.AutomationId, element.Current.Name, element.Current.IsEnabled,
-                    left = area.Left - bounds.Left, top = area.Top - bounds.Top, area.Width, area.Height };
-            }).ToArray();
-            using var image = new Bitmap(bounds.Width, bounds.Height);
-            using (var graphics = Graphics.FromImage(image))
-            {
-                var dc = graphics.GetHdc();
-                try { Assert.True(PrintWindow(handle, dc, 2), "Owned-HWND PrintWindow failed; no desktop fallback."); }
-                finally { graphics.ReleaseHdc(dc); }
+                Assert.True(colors.Count >= 16, $"Rejected blank native content ({colors.Count} sampled colors).");
+                // Measure asserted controls for the accepted frame, not an earlier blank one.
+                var assertions = assertedElements.Select(element =>
+                {
+                    if (popupContent)
+                    {
+                        // WinUI menu providers can retain the owner's UIA ancestor while painting in
+                        // a separate popup HWND. Bind every live item to that HWND in physical pixels.
+                        Assert.Equal(appProcessId, element.Current.ProcessId);
+                        var live = element.Current.BoundingRectangle;
+                        var center = new global::System.Drawing.Point((int)(live.Left + live.Width / 2), (int)(live.Top + live.Height / 2));
+                        Assert.Equal(handle, GetAncestor(WindowFromPoint(center), 2));
+                    }
+                    else
+                    {
+                        var evidence = NativeUiOwnership.Classify(window, element, appProcessId);
+                        Assert.True(evidence != NativeUiOwnership.Evidence.Foreign,
+                            "Asserted control must belong to the captured native window and process.");
+                        // A re-rendered peer proves nothing yet. Polling callers observe again; others fail as unavailable.
+                        if (evidence != NativeUiOwnership.Evidence.Owned)
+                            throw new ElementNotAvailableException(
+                                "Asserted control ownership is not observable yet; the control was detached or re-rendered.");
+                    }
+                    Assert.False(element.Current.IsOffscreen);
+                    var area = element.Current.BoundingRectangle;
+                    Assert.True(area.Width > 0 && area.Height > 0);
+                    Assert.True(area.Left >= bounds.Left && area.Top >= bounds.Top &&
+                        area.Right <= bounds.Right && area.Bottom <= bounds.Bottom,
+                        $"Asserted {element.Current.AutomationId} is cropped.");
+                    return new { element.Current.AutomationId, element.Current.Name, element.Current.IsEnabled,
+                        left = area.Left - bounds.Left, top = area.Top - bounds.Top, area.Width, area.Height };
+                }).ToArray();
+                if (qualifiedGeometry is not null)
+                    AssertCaptureGeometry(bounds, qualifiedGeometry, ReadCurrentProcessGeometry(handle));
+                // Do not publish an image that returns after owned termination.
+                cancellationToken.ThrowIfCancellationRequested();
+                var path = Path.Combine(artifactsDirectory, name);
+                image.Save(path, ImageFormat.Png);
+                File.WriteAllText(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(new
+                {
+                    RunId = runId, AppProcessId = appProcessId, hwnd = $"0x{handle:X}",
+                    capturedAtUtc = DateTimeOffset.UtcNow, bounds, qualifiedGeometry, popupContent, sampledContentColors = colors.Count,
+                    sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))),
+                    assertions, method = "PrintWindow(PW_RENDERFULLCONTENT); owned HWND only; synthetic Gateway"
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                return;
             }
-            Assert.True(GetWindowRect(handle, out var after));
-            Assert.Equal(rect, after);
-            if (qualifiedGeometry is not null)
-                AssertCaptureGeometry(bounds, qualifiedGeometry, ReadCurrentProcessGeometry(handle));
-            // Exclude the title bar and native border: a rendered caption around blank content is not proof.
-            var colors = new HashSet<int>();
-            for (var y = popupContent ? 8 : 70; y < image.Height - (popupContent ? 8 : 20); y += Math.Max(1, image.Height / 100))
-                for (var x = popupContent ? 8 : 20; x < image.Width - (popupContent ? 8 : 20); x += Math.Max(1, image.Width / 100))
-                    colors.Add(image.GetPixel(x, y).ToArgb());
-            Assert.True(colors.Count >= 16, $"Rejected blank native content ({colors.Count} sampled colors).");
-            // Do not publish an image that returns after owned termination.
-            cancellationToken.ThrowIfCancellationRequested();
-            var path = Path.Combine(artifactsDirectory, name);
-            image.Save(path, ImageFormat.Png);
-            File.WriteAllText(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(new
-            {
-                RunId = runId, AppProcessId = appProcessId, hwnd = $"0x{handle:X}",
-                capturedAtUtc = DateTimeOffset.UtcNow, bounds, qualifiedGeometry, popupContent, sampledContentColors = colors.Count,
-                sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))),
-                assertions, method = "PrintWindow(PW_RENDERFULLCONTENT); owned HWND only; synthetic Gateway"
-            }, new JsonSerializerOptions { WriteIndented = true }));
         }
         finally { SetThreadDpiAwarenessContext(previousDpi); }
     }
@@ -292,6 +312,7 @@ internal static class OwnedWindowCapture
     private struct NativeRect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out NativeRect rect);
