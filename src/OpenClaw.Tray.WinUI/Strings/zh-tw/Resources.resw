@@ -8120,6 +8120,7 @@
   <data name="Chat_Subagents_Background" xml:space="preserve"><value>在背景執行</value></data>
   <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>在背景執行</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>排入佇列</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>等待核准</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>已完成</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>已停止</value></data>
   <data name="Chat_Subagents_Failed" xml:space="preserve"><value>失敗</value></data>

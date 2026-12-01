@@ -166,7 +166,7 @@ internal sealed class ReactorChatSubagents : Component<ReactorChatSubagentsProps
         ChatSubagentStatus.Queued => L("Chat_Subagents_Queued", "Queued"),
         ChatSubagentStatus.Working => L("Chat_Run_Working", "Working"),
         ChatSubagentStatus.AwaitingAnswer => L("Chat_Run_Answer", "Waiting for your answer"),
-        ChatSubagentStatus.AwaitingApproval => L("Chat_Run_Approval", "Waiting for approval"),
+        ChatSubagentStatus.AwaitingApproval => L("Chat_Subagents_AwaitingApproval", "Waiting for approval"),
         ChatSubagentStatus.AwaitingSubagents => L("Chat_Run_Subagents", "Waiting for subagents"),
         ChatSubagentStatus.Paused => L("Chat_Subagents_Paused", "Paused"),
         ChatSubagentStatus.Background => L("Chat_Subagents_Background", "Background"),
