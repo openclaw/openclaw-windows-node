@@ -2136,6 +2136,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 dispatchTimeout.Cancel();
                 throw;
             }
+            catch (OperationCanceledException ex) when (dispatchTimeout.IsCancellationRequested && !requestToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Timed out sending {method} request", ex);
+            }
             catch (System.Net.WebSockets.WebSocketException ex)
             {
                 throw new GatewayConnectionLostException(RemoteCloseStatusCode, ex.Message);

@@ -605,6 +605,25 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public async Task SessionFileRead_CallerCancellationWhileSendIsBlockedRemainsCancellation()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-file-read-");
+        await server.StartAsync();
+        using var client = new BlockedFileSendClient(server.WebSocketUrl, identity.Path, new OpenClaw.Shared.Tests.TestLogger());
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        using var cancellation = new CancellationTokenSource();
+        var read = client.ReadSessionFileAsync("main", "a.txt", client.SessionMutationConnectionEpoch!.Value, cancellation.Token);
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(StepTimeout));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
     public async Task SessionFileRead_CancellationBeforeDispatchSendsNothing()
     {
         using var server = new LoopbackWebSocketServer();
