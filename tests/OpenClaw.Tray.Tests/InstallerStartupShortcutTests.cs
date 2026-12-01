@@ -36,6 +36,15 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     public void Remove_MissingStartupDirectoryDoesNotThrow() =>
         InstallerStartupShortcut.Remove(Path.Combine(_startupDirectory, "missing"), Name);
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative-startup")]
+    public void UnresolvedStartupDirectoryIsNeitherTouchedNorReportedAbsent(string startupDirectory)
+    {
+        Assert.Throws<IOException>(() => InstallerStartupShortcut.Remove(startupDirectory, Name));
+        Assert.True(InstallerStartupShortcut.Exists(startupDirectory, Name));
+    }
+
     [Fact]
     public void Remove_UnqueryableShortcutThrowsAndStillReportsPresent()
     {

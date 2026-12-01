@@ -11,8 +11,12 @@ namespace OpenClawTray.Services;
 /// </example>
 internal static class InstallerStartupShortcut
 {
+    // An unresolved Startup folder arrives as an empty string; combining it would target a
+    // relative path, so it is reported as an unconfirmed shortcut instead.
     internal static string PathFor(string startupDirectory, string displayName) =>
-        Path.Combine(startupDirectory, displayName + ".lnk");
+        Path.IsPathFullyQualified(startupDirectory)
+            ? Path.Combine(startupDirectory, displayName + ".lnk")
+            : throw new IOException("The Windows Startup folder is unavailable.");
 
     // File.Exists reports false when the path cannot be queried; an unreadable shortcut
     // may still launch the app, so only confirmed absence counts as removed.
