@@ -10385,6 +10385,46 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Acompanhe o trabalho delegado desta conversa.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets e guias publicados por esta sessão.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Ainda não há painéis disponíveis para esta conversa.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Perguntar ao OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Acorde, meu amigo!</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>O OpenClaw não conseguiu concluir essa ação. Revise a pergunta atual antes de continuar.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Não foi possível conectar sua IA</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Cancelar</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Mensagem para o OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Pergunte sobre configuração, canais, modelos ou um problema</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Continuar</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Copiar código</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Conecte-se a um Gateway para pedir ajuda ao OpenClaw.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>O OpenClaw não conseguiu concluir a operação. Revise a conversa antes de continuar.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Ou digite sua própria resposta abaixo.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>Não foi possível carregar o histórico mais recente da conversa. Reconecte-se, se necessário, e selecione Tentar novamente antes de continuar.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>Não foi possível abrir o link.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Carregando a conversa…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>Não</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>Nenhum</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Sua mensagem não foi enviada. Verifique a conexão e tente novamente.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Abrir link</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Nenhuma opção está disponível para esta etapa. Abra a Control UI para continuar.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Abrir a Control UI</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Status de entrega desconhecido</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Não enviada</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>Não foi possível confirmar a resposta. Revise a conversa antes de enviar novamente; sua mensagem não será reenviada automaticamente.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>Não foi possível confirmar a resposta. Reconecte-se, se necessário, e selecione Tentar novamente para atualizar a conversa; sua mensagem não será reenviada.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Não foi possível restaurar a conversa após essa ação. Reconecte-se, se necessário, e selecione Tentar novamente para recarregá-la; a ação não será reenviada.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Tentar novamente</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Não foi possível iniciar o Ask OpenClaw. Reconecte-se, se necessário, e selecione Tentar novamente para iniciar uma nova conversa.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Digite o valor. Ele não será exibido.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Valor oculto enviado</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>O OpenClaw iniciou uma nova conversa. Envie sua mensagem novamente para continuar.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>Configurar IA</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Enviar</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Confirmar</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>Este Gateway não oferece suporte a Perguntar ao OpenClaw.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Esta etapa ainda não é compatível com o aplicativo do Windows. Continue na interface web de controle ou cancele-a.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Sim</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (recomendado)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>O código expira em {0} minutos.</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>Tarefas sugeridas</value>
   </data>

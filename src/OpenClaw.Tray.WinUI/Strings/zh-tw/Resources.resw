@@ -10332,6 +10332,46 @@
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>追蹤此對話中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此工作階段發布的小工具和索引標籤。</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此對話尚無可用的面板。</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>詢問 OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>醒醒，我的朋友！</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw 無法完成此操作。繼續之前，請查看目前的提示。</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>無法連線您的 AI</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>傳訊息給 OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>詢問設定、頻道、模型或遇到的問題</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>繼續</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>複製程式碼</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>連線到閘道以向 OpenClaw 尋求協助。</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw 無法完成此操作。繼續之前，請檢查對話。</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>或在下方輸入您自己的回答。</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>無法載入最新的對話記錄。如需重新連線，請先連線，然後選取「重試」再繼續。</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>無法開啟連結。</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>正在載入對話…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>否</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>無</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>您的訊息未送出。請檢查連線後再試一次。</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>開啟連結</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>此步驟沒有可用選項。請開啟 Control UI 以繼續。</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>開啟 Control UI</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>傳送狀態不明</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>未傳送</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>無法確認回覆。再次傳送之前，請檢查對話；系統不會自動重新傳送您的訊息。</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>無法確認回覆。如需重新連線，請先連線，然後選取「重試」以重新整理對話；系統不會重新傳送您的訊息。</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>此操作後無法還原對話。如需重新連線，請先連線，然後選取「重試」以重新載入；系統不會再次傳送此操作。</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>重試</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>無法啟動 Ask OpenClaw。如需重新連線，請先連線，然後選取「重試」以開始新的對話。</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>輸入值。該值不會顯示。</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>已傳送隱藏的值</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw 已開始新的對話。請重新傳送訊息以繼續。</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>設定 AI</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>傳送</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>提交</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>此閘道不支援詢問 OpenClaw。</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Windows 應用程式尚不支援此步驟。請在網頁控制介面中繼續，或取消此步驟。</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>是</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0}（建議）</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>代碼將在 {0} 分鐘後過期。</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>建議的工作</value>
   </data>

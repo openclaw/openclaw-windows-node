@@ -1082,6 +1082,37 @@ public class LocalizationValidationTests
     }
 
     [Fact]
+    public void WorkspaceHomeTabs_AllRuntimeReferencesResolveInEveryLocale()
+    {
+        var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var cardsSource = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorAskOpenClawCards.cs"));
+        // Text() prefixes WorkspaceShell_, so a key owned elsewhere renders as its raw name.
+        var keys = Regex.Matches(source, """(?<![\w.])Text\("(?<key>\w+)"\)""")
+            .Select(match => "WorkspaceShell_" + match.Groups["key"].Value)
+            .Concat(Regex.Matches(source, """LocalizationHelper\.GetString\("(?<key>[^"]+)"\)""")
+                .Select(match => match.Groups["key"].Value))
+            .Concat(Regex.Matches(cardsSource, """\bL\("(?<key>[^"]+)"\s*,""")
+                .Select(match => match.Groups["key"].Value))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Contains("WorkspaceShell_HomeTab_AskOpenClaw", keys);
+        Assert.Contains("AskOpenClaw_ComposerPlaceholder", keys);
+        Assert.Contains("AskOpenClaw_NotSentLabel", keys);
+        var failures = new List<string>();
+        foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
+        {
+            var locale = Path.GetFileName(localeDir);
+            var resources = LoadResw(Path.Combine(localeDir, "Resources.resw"));
+            failures.AddRange(keys
+                .Where(key => !resources.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value))
+                .Select(key => $"{locale}: missing {key}"));
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    [Fact]
     public void NoLocale_HasDuplicateKeys()
     {
         var stringsDir = GetStringsDirectory();

@@ -4,6 +4,10 @@ namespace OpenClawTray.Chat;
 
 internal static class ChatComposerSubmissionPolicy
 {
+    /// <summary>The message the composer sends for a draft: trimmed, with LF line endings.</summary>
+    public static string NormalizeMessage(string draft) =>
+        draft.Trim().Replace("\r\n", "\n").Replace('\r', '\n');
+
     public static bool ShouldClearInput(long submittedRevision, long currentRevision) =>
         submittedRevision == currentRevision;
 

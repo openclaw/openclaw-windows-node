@@ -173,6 +173,11 @@ public record class SettingsData
     /// </summary>
     public Dictionary<string, List<string>>? PinnedPagesByGateway { get; set; }
     /// <summary>
+    /// Last Home tab the user selected, keyed like <see cref="PinnedPagesByGateway"/>. Values are tab tags
+    /// ("home" or "ask-openclaw"); a missing or unknown value opens the Home tab.
+    /// </summary>
+    public Dictionary<string, string>? HomeTabByGateway { get; set; }
+    /// <summary>
     /// Legacy flag (replaced by EnableMcpServer + the EnableNodeMode pair).
     /// Kept for one-time migration on Load; not written on Save.
     /// </summary>
