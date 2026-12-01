@@ -6442,7 +6442,7 @@
                 "id": "inbox-populated-tabs-primary",
                 "component": "SelectorBar",
                 "props": {
-                  "first": "All",
+                  "first": "All 1",
                   "second": "Approvals"
                 },
                 "layout": {
@@ -6480,7 +6480,7 @@
                   "color": "ink"
                 },
                 "children": [
-                  "System"
+                  "System 1"
                 ]
               }
             ]
@@ -6518,7 +6518,7 @@
                   "color": "nativeTertiary"
                 },
                 "children": [
-                  "1"
+                  "1 waiting"
                 ]
               }
             ]
@@ -6528,7 +6528,7 @@
     },
     {
       "name": "NotificationFlyoutEmpty",
-      "note": "Current Controls/InboxView.xaml flyout composition at 0d74aee5f7235472c85298d51af974dc08e29297, hosted by WorkspacePaneFooter. Replaces the retired NotificationFlyoutContent reference, not a new notification subsystem. Native content width 400/maxheight 480, 8-DIP rows, Inbox title/Dismiss shown/32-DIP Settings, All/Approvals/Mentions/Automations/System SelectorBar, independently expandable InboxItems and Open Inbox/count footer. Empty state is Nothing waiting / New requests and alerts land here, 20-DIP card padding and 6-DIP text gap. Browser is a static local reference with working disclosure only. Tabs/actions do not filter, approve, dismiss, open settings or mutate data. Native popup constraints, focus, grouped automation names and negative SelectorBar margins are not simulated; browser fills its host.",
+      "note": "Current Controls/InboxView.xaml flyout composition at 0d74aee5f7235472c85298d51af974dc08e29297, hosted by WorkspacePaneFooter. Replaces the retired NotificationFlyoutContent reference, not a new notification subsystem. Native content width 400/maxheight 480, 8-DIP rows, Inbox title/32-DIP Settings, All/Approvals/Mentions/Automations/System SelectorBar and Open Inbox footer. For an empty inbox, Dismiss shown is hidden and the count is blank. Empty state is Nothing waiting / New requests and alerts land here, 20-DIP card padding and 6-DIP text gap. Browser is a static local reference with working disclosure only. Tabs/actions do not filter, approve, dismiss, open settings or mutate data. Native popup constraints, focus, grouped automation names and negative SelectorBar margins are not simulated; browser fills its host.",
       "root": {
         "id": "inbox-empty-presenter",
         "el": "section",
@@ -6585,13 +6585,6 @@
                 ],
                 "layout": {
                   "grow": true
-                }
-              },
-              {
-                "id": "inbox-empty-dismiss-shown",
-                "component": "HyperlinkButton",
-                "props": {
-                  "children": "Dismiss shown"
                 }
               },
               {
@@ -6728,17 +6721,6 @@
                 "layout": {
                   "grow": true
                 }
-              },
-              {
-                "id": "inbox-empty-count",
-                "el": "span",
-                "appearance": {
-                  "textStyle": "caption",
-                  "color": "nativeTertiary"
-                },
-                "children": [
-                  "0"
-                ]
               }
             ]
           }
