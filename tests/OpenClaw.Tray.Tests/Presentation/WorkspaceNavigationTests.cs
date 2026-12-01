@@ -1601,6 +1601,17 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("ContentHost.Visibility == Visibility.Visible", homeTabs);
         // Scope comes from the registry, so the client must belong to that same Gateway.
         Assert.Contains("CurrentApp.ConnectionManager?.CurrentSnapshot.GatewayId == CurrentApp.Registry?.ActiveGatewayId", homeTabs);
+        // Text typed for one Gateway must not stay in the mounted composer after a scope switch.
+        var applyDraft = homeTabs[homeTabs.IndexOf("private void ApplyAskDraft", StringComparison.Ordinal)..
+            homeTabs.IndexOf("private void HandleAskAction", StringComparison.Ordinal)];
+        AssertInOrder(applyDraft, "if (!string.Equals(_askComposerScope, scope, StringComparison.Ordinal))",
+            "chat.ClearComposerDraft();", "chat.TryPrefillDraft(snapshot.Draft);");
+        // Inbox "Open chat" opens the agent's main chat (where exec approvals live), never the remembered tab.
+        var inbox = workspace[workspace.IndexOf("private void OpenGatewayInboxRoute", StringComparison.Ordinal)..
+            workspace.IndexOf("private void OnBack(", StringComparison.Ordinal)];
+        AssertInOrder(inbox, "string.Equals(route, \"chat\", StringComparison.OrdinalIgnoreCase)",
+            "Navigate(new WorkspaceDestination(WorkspacePageId.Home, HomeKey()), preserveConversation: false);");
+        Assert.DoesNotContain("NavigateHome", inbox);
 
         static void AssertInOrder(string source, params string[] fragments)
         {
