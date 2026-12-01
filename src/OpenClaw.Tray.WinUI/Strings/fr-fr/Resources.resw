@@ -3814,7 +3814,7 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
     <value>Inspect local diagnostics</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Header" xml:space="preserve">
-    <value>Connection event timeline</value>
+    <value>Chronologie des événements de connexion</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Description" xml:space="preserve">
     <value>Live state-machine events, websocket frames, credential resolution, and pairing handshakes.</value>
@@ -3949,25 +3949,25 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
     <value>Back to Diagnostics</value>
   </data>
   <data name="SettingsRow_AutoStart_Description.Text" xml:space="preserve">
-    <value>Launch OpenClaw automatically when you sign in.</value>
+    <value>Lancer OpenClaw automatiquement à l’ouverture de session.</value>
   </data>
   <data name="SettingsRow_GlobalHotkey_Description.Text" xml:space="preserve">
-    <value>Enable global hotkeys (Ctrl+Alt+Shift+V for voice, Ctrl+Alt+; for settings).</value>
+    <value>Activer les raccourcis globaux (Ctrl+Alt+Shift+V pour la voix, Ctrl+Alt+; pour les paramètres).</value>
   </data>
   <data name="SettingsRow_LegacyChat_Description.Text" xml:space="preserve">
-    <value>When on, Chat hosts the gateway's web chat instead of the native Windows experience.</value>
+    <value>Lorsque cette option est activée, Chat affiche le chat web de la passerelle au lieu de l’expérience Windows native.</value>
   </data>
   <data name="SettingsRow_Notifications_Description.Text" xml:space="preserve">
-    <value>Show toast notifications for events you've subscribed to below.</value>
+    <value>Afficher des notifications pour les événements auxquels vous êtes abonné ci-dessous.</value>
   </data>
   <data name="SettingsRow_NotifSound_Description.Text" xml:space="preserve">
-    <value>Notification sound played alongside the toast.</value>
+    <value>Son émis avec la notification.</value>
   </data>
   <data name="SettingsRow_ScreenRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the screen via screen.* commands.</value>
+    <value>Permet aux agents de capturer l’écran via les commandes screen.*.</value>
   </data>
   <data name="SettingsRow_CamRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the camera via camera.* commands.</value>
+    <value>Permet aux agents de capturer la caméra via les commandes camera.*.</value>
   </data>
   <data name="SettingsRow_Location_Description.Text" xml:space="preserve">
     <value>Permet aux agents de lire la localisation de l’appareil via les commandes location.*.</value>
@@ -6176,7 +6176,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
     <value>À propos</value>
   </data>
   <data name="SettingsPage_GatewayInfoExpander.Header" xml:space="preserve">
-    <value>Gateway info</value>
+    <value>Infos sur la passerelle</value>
   </data>
   <data name="SettingsPage_GatewayInfoLabel_Version.Text" xml:space="preserve">
     <value>Version</value>
@@ -7143,7 +7143,7 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="WorkspaceShell_ProjectMetrics" xml:space="preserve"><value>Project metrics</value></data>
   <data name="WorkspaceShell_Priorities" xml:space="preserve"><value>Priorities</value></data>
   <data name="WorkspaceShell_Title" xml:space="preserve"><value>Workspace</value></data>
-  <data name="WorkspaceShell_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_Home" xml:space="preserve"><value>Accueil</value></data>
   <data name="WorkspaceShell_Agents" xml:space="preserve"><value>Agents</value></data>
   <data name="WorkspaceShell_AgentDetail" xml:space="preserve"><value>Agent</value></data>
   <data name="WorkspaceShell_WriterDetail" xml:space="preserve"><value>Agent</value></data>
@@ -7172,8 +7172,8 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="WorkspaceShell_Permissions" xml:space="preserve"><value>Permissions</value></data>
   <data name="WorkspaceShell_Sandbox" xml:space="preserve"><value>Sandbox</value></data>
   <data name="WorkspaceShell_Debug" xml:space="preserve"><value>Diagnostics</value></data>
-  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>Settings</value></data>
-  <data name="WorkspaceShell_About" xml:space="preserve"><value>About OpenClaw</value></data>
+  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>Paramètres</value></data>
+  <data name="WorkspaceShell_About" xml:space="preserve"><value>À propos d’OpenClaw</value></data>
   <data name="WorkspaceShell_AgentsDescription" xml:space="preserve"><value>Your gateway agents and their recent conversations.</value></data>
   <data name="WorkspaceShell_AgentDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
   <data name="WorkspaceShell_WriterDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
@@ -7191,7 +7191,7 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="WorkspaceShell_MeetingsDescription" xml:space="preserve"><value>Meeting workflows provided by your gateway.</value></data>
   <data name="WorkspaceShell_NoAgents" xml:space="preserve"><value>No agents loaded</value></data>
   <data name="WorkspaceShell_SelectAssistant" xml:space="preserve"><value>Select assistant</value></data>
-  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>No conversations to show.</value></data>
+  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>Aucune conversation à afficher.</value></data>
   <data name="WorkspaceShell_ConnectionRequired" xml:space="preserve"><value>Connect a gateway to load agents and conversations.</value></data>
   <data name="WorkspaceShell_ConnectionInfo.Message" xml:space="preserve"><value>Connect a gateway to load live workspace data.</value></data>
   <data name="WorkspaceShell_SessionFailed" xml:space="preserve"><value>The gateway could not create a new session. Refresh the list before retrying.</value></data>
@@ -7260,16 +7260,16 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="WorkspaceShell_AgentSettings" xml:space="preserve"><value>Agent settings</value></data>
   <data name="WorkspaceShell_AgentFiles" xml:space="preserve"><value>Workspace files</value></data>
   <data name="WorkspaceShell_ManageConnection" xml:space="preserve"><value>Manage connection</value></data>
-  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>Connection event timeline</value></data>
+  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>Chronologie des événements de connexion</value></data>
   <data name="WorkspaceShell_PairedDevices" xml:space="preserve"><value>Paired devices</value></data>
-  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>Pair a device</value></data>
+  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>Jumeler un appareil</value></data>
   <data name="WorkspaceShell_OpenDashboard" xml:space="preserve"><value>Open gateway dashboard</value></data>
-  <data name="WorkspaceShell_Help" xml:space="preserve"><value>Help &amp; about</value></data>
+  <data name="WorkspaceShell_Help" xml:space="preserve"><value>Aide et à propos</value></data>
   <data name="WorkspaceShell_Documentation" xml:space="preserve"><value>Documentation</value></data>
   <data name="WorkspaceShell_Support" xml:space="preserve"><value>Obtenir de l’assistance</value></data>
   <data name="WorkspaceShell_Community" xml:space="preserve"><value>Community</value></data>
   <data name="WorkspaceShell_ReleaseNotes" xml:space="preserve"><value>Release notes</value></data>
-  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>Get apps</value></data>
+  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>Obtenir les applications</value></data>
   <data name="WorkspaceShell_AccountNoGateway" xml:space="preserve"><value>Aucune passerelle</value></data>
   <data name="WorkspaceShell_AccountGatewayVersionFormat" xml:space="preserve"><value>{0} · v{1}</value></data>
   <data name="WorkspaceShell_AccountCurrentGateway" xml:space="preserve"><value>Passerelle actuelle</value></data>
@@ -7449,11 +7449,11 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>La réponse n'a pas été confirmée. Vérification de son état.</value></data>
   <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Impossible de lire une question de l'agent. Ouvrez le chat web pour répondre.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Terminé</value></data>
-  <data name="Chat_Run_Approval" xml:space="preserve"><value>En attente d'approbation</value></data>
+  <data name="Chat_Run_Approval" xml:space="preserve"><value>En attente d’approbation…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>En attente de votre réponse</value></data>
   <data name="Chat_Run_Compacting" xml:space="preserve"><value>Compactage du contexte</value></data>
   <data name="Chat_Run_CompactionRetry" xml:space="preserve"><value>Nouvelle tentative après compactage du contexte</value></data>
-  <data name="Chat_Run_Retry" xml:space="preserve"><value>Nouvelle tentative de requête au modèle</value></data>
+  <data name="Chat_Run_Retry" xml:space="preserve"><value>Nouvelle tentative…</value></data>
   <data name="Chat_Run_RetryIn" xml:space="preserve"><value>Nouvelle tentative dans {0} s</value></data>
   <data name="Chat_History_UnavailableTitle" xml:space="preserve"><value>Impossible de charger cette conversation</value></data>
   <data name="Chat_History_UnavailableBody" xml:space="preserve"><value>Réessayez pour charger ses messages.</value></data>
@@ -7463,7 +7463,8 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Run_Working" xml:space="preserve"><value>Travail en cours</value></data>
   <data name="Chat_Run_Tool" xml:space="preserve"><value>Exécution de {0}</value></data>
   <data name="Chat_Questions_NoLongerAvailable" xml:space="preserve"><value>Question indisponible</value></data>
-  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0:N0} jetons de sortie</value></data>
+  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0} jetons de sortie</value></data>
+  <data name="Chat_Run_OutputTokenOne" xml:space="preserve"><value>1 jeton de sortie</value></data>
   <data name="Chat_Questions_OtherPlaceholder" xml:space="preserve"><value>Saisissez votre propre réponse ici</value></data>
   <data name="Chat_Questions_KeyboardHint" xml:space="preserve"><value>Entrée ajoute une ligne / Ctrl+Entrée pour continuer</value></data>
   <data name="Chat_Questions_Expand" xml:space="preserve"><value>Développer la question</value></data>
@@ -8117,7 +8118,11 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>Aucun sous-agent dans la liste actuelle des sessions.</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>Sous-agents : {0} en cours, {1} terminés</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>En cours</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>En pause</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>En arrière-plan</value></data>
+  <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>En cours en arrière-plan</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>En attente</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>En attente d’approbation</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>Terminé</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>Arrêté</value></data>
   <data name="Chat_Subagents_Failed" xml:space="preserve"><value>Échec</value></data>
@@ -10320,4 +10325,109 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Suivez le travail délégué depuis cette conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets et onglets publiés par cette session.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Aucun panneau n'est encore disponible pour cette conversation.</value></data>
+  <data name="Chat_Tasks_Title" xml:space="preserve">
+    <value>Tâches suggérées</value>
+  </data>
+  <data name="Chat_Tasks_RefreshFailed" xml:space="preserve">
+    <value>Impossible d’actualiser les tâches suggérées.</value>
+  </data>
+  <data name="Chat_Tasks_Refresh" xml:space="preserve">
+    <value>Actualiser les tâches</value>
+  </data>
+  <data name="Chat_Tasks_Instructions" xml:space="preserve">
+    <value>Afficher les instructions</value>
+  </data>
+  <data name="Chat_Tasks_Copied" xml:space="preserve">
+    <value>Instructions copiées</value>
+  </data>
+  <data name="Chat_Tasks_Copy" xml:space="preserve">
+    <value>Copier les instructions</value>
+  </data>
+  <data name="Chat_Tasks_CopyFailed" xml:space="preserve">
+    <value>Impossible de copier les instructions.</value>
+  </data>
+  <data name="Chat_Tasks_Started" xml:space="preserve">
+    <value>Tâche démarrée. Retrouvez-la dans les sessions.</value>
+  </data>
+  <data name="Chat_Tasks_Starting" xml:space="preserve">
+    <value>Démarrage de la tâche...</value>
+  </data>
+  <data name="Chat_Tasks_Unconfirmed" xml:space="preserve">
+    <value>Le démarrage de la tâche n’a pas été confirmé. Réessayer vérifie la même tâche, sans en créer une nouvelle. Après reconnexion, consultez les sessions ou le chat web.</value>
+  </data>
+  <data name="Chat_Tasks_Retry" xml:space="preserve">
+    <value>Réessayer la même tâche</value>
+  </data>
+  <data name="Chat_Tasks_Local" xml:space="preserve">
+    <value>Démarrer dans une nouvelle session</value>
+  </data>
+  <data name="Chat_Tasks_Options" xml:space="preserve">
+    <value>Choisir où démarrer la tâche</value>
+  </data>
+  <data name="Chat_Tasks_Session" xml:space="preserve">
+    <value>Démarrer dans cette session</value>
+  </data>
+  <data name="Chat_Tasks_Repository" xml:space="preserve">
+    <value>Chemin du dépôt sur la passerelle</value>
+  </data>
+  <data name="Chat_Tasks_Worktree" xml:space="preserve">
+    <value>Démarrer dans un nouvel arbre de travail</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfile" xml:space="preserve">
+    <value>Identifiant du profil cloud configuré</value>
+  </data>
+  <data name="Chat_Tasks_Cloud" xml:space="preserve">
+    <value>Démarrer dans le cloud</value>
+  </data>
+  <data name="Chat_Tasks_Dismiss" xml:space="preserve">
+    <value>Ignorer la tâche</value>
+  </data>
+  <data name="Chat_Tasks_Compatibility" xml:space="preserve">
+    <value>Mettez à jour la passerelle ou utilisez le chat web pour lancer cette tâche.</value>
+  </data>
+  <data name="Chat_Tasks_RepositoryRequired" xml:space="preserve">
+    <value>Saisissez un chemin absolu vers un dépôt avec un commit sur la passerelle. La tâche n’a pas démarré.</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfileRequired" xml:space="preserve">
+    <value>Choisissez un profil cloud configuré. La tâche n’a pas démarré.</value>
+  </data>
+  <data name="Chat_Tasks_HideInstructions" xml:space="preserve"><value>Masquer les instructions</value></data>
+  <data name="Chat_Tasks_Hide" xml:space="preserve"><value>Masquer localement</value></data>
+  <data name="Chat_Tasks_HideHelp" xml:space="preserve"><value>Masquez cet avis localement. Le résultat de la tâche reste inconnu.</value></data>
+  <data name="Chat_Tasks_AdministratorRequired" xml:space="preserve"><value>Un accès administrateur à la passerelle est requis pour démarrer les tâches suggérées.</value></data>
+  <data name="Chat_Tasks_DismissFailed" xml:space="preserve"><value>La tâche n’a pas pu être ignorée. Réessayez.</value></data>
+  <data name="Chat_Tasks_IdentityUnavailable" xml:space="preserve"><value>Les tâches suggérées nécessitent une identité d’opérateur vérifiée par la passerelle. Vérifiez votre accès à la passerelle, puis réessayez.</value></data>
+  <data name="Chat_Tasks_Eyebrow" xml:space="preserve"><value>Tâche suggérée · dans {0}</value></data>
+  <data name="Chat_Tasks_DismissTitle" xml:space="preserve"><value>Ignorer {0}</value></data>
+  <data name="Chat_Tasks_Previous" xml:space="preserve"><value>Tâche suggérée précédente</value></data>
+  <data name="Chat_Tasks_Next" xml:space="preserve"><value>Tâche suggérée suivante</value></data>
+  <data name="Chat_Tasks_ChooseRepository" xml:space="preserve"><value>Choisir un dépôt</value></data>
+  <data name="Chat_Tasks_Cancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="Chat_Tasks_Summary" xml:space="preserve"><value>Résumé de la tâche suggérée</value></data>
+  <data name="Chat_Activity_RawDetails" xml:space="preserve"><value>Détails bruts</value></data>
+  <data name="Chat_Activity_BlockedCount" xml:space="preserve"><value>Blocages : {0}</value></data>
+  <data name="Chat_Activity_SkippedCount" xml:space="preserve"><value>Opérations ignorées : {0}</value></data>
+  <data name="Chat_Activity_UnknownCount" xml:space="preserve"><value>Résultats inconnus : {0}</value></data>
+  <data name="Chat_Activity_Blocked" xml:space="preserve"><value>Bloqué</value></data>
+  <data name="Chat_Activity_Skipped" xml:space="preserve"><value>Ignoré</value></data>
+  <data name="Chat_Activity_Unknown" xml:space="preserve"><value>Résultat inconnu</value></data>
+  <data name="Chat_Run_Phrase_shelling" xml:space="preserve"><value>Décorticage</value></data>
+  <data name="Chat_Run_Phrase_scuttling" xml:space="preserve"><value>Déplacement en crabe</value></data>
+  <data name="Chat_Run_Phrase_clawing" xml:space="preserve"><value>Coups de pinces</value></data>
+  <data name="Chat_Run_Phrase_pinching" xml:space="preserve"><value>Pincement</value></data>
+  <data name="Chat_Run_Phrase_molting" xml:space="preserve"><value>Mue</value></data>
+  <data name="Chat_Run_Phrase_bubbling" xml:space="preserve"><value>Bouillonnement</value></data>
+  <data name="Chat_Run_Phrase_tiding" xml:space="preserve"><value>Au gré des marées</value></data>
+  <data name="Chat_Run_Phrase_reefing" xml:space="preserve"><value>Exploration des récifs</value></data>
+  <data name="Chat_Run_Phrase_cracking" xml:space="preserve"><value>Craquement</value></data>
+  <data name="Chat_Run_Phrase_sifting" xml:space="preserve"><value>Tamisage</value></data>
+  <data name="Chat_Run_Phrase_brining" xml:space="preserve"><value>Saumurage</value></data>
+  <data name="Chat_Run_Phrase_nautiling" xml:space="preserve"><value>Navigation en nautile</value></data>
+  <data name="Chat_Run_Phrase_krilling" xml:space="preserve"><value>Nage de krill</value></data>
+  <data name="Chat_Run_Phrase_barnacling" xml:space="preserve"><value>Fixation de balanes</value></data>
+  <data name="Chat_Run_Phrase_lobstering" xml:space="preserve"><value>Pêche au homard</value></data>
+  <data name="Chat_Run_Phrase_tidepooling" xml:space="preserve"><value>Exploration des mares de marée</value></data>
+  <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Recherche de perles</value></data>
+  <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Claquement de pinces</value></data>
+  <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Remontée à la surface</value></data>
 </root>

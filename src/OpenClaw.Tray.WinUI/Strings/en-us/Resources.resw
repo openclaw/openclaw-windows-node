@@ -7520,11 +7520,11 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>The answer was not confirmed. Checking its status.</value></data>
   <data name="Chat_Questions_Invalid" xml:space="preserve"><value>An agent question could not be read. Open web chat to respond.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Finished</value></data>
-  <data name="Chat_Run_Approval" xml:space="preserve"><value>Waiting for approval</value></data>
+  <data name="Chat_Run_Approval" xml:space="preserve"><value>Waiting for approval…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Waiting for your answer</value></data>
   <data name="Chat_Run_Compacting" xml:space="preserve"><value>Compacting context</value></data>
   <data name="Chat_Run_CompactionRetry" xml:space="preserve"><value>Retrying after context compaction</value></data>
-  <data name="Chat_Run_Retry" xml:space="preserve"><value>Retrying the model request</value></data>
+  <data name="Chat_Run_Retry" xml:space="preserve"><value>Retrying…</value></data>
   <data name="Chat_Run_RetryIn" xml:space="preserve"><value>Retrying in {0}s</value></data>
   <data name="Chat_History_UnavailableTitle" xml:space="preserve"><value>Couldn't load this conversation</value></data>
   <data name="Chat_History_UnavailableBody" xml:space="preserve"><value>Try again to load its messages.</value></data>
@@ -7534,7 +7534,8 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Run_Working" xml:space="preserve"><value>Working</value></data>
   <data name="Chat_Run_Tool" xml:space="preserve"><value>Running {0}</value></data>
   <data name="Chat_Questions_NoLongerAvailable" xml:space="preserve"><value>Question no longer available</value></data>
-  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0:N0} output tokens</value></data>
+  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0} output tokens</value></data>
+  <data name="Chat_Run_OutputTokenOne" xml:space="preserve"><value>1 output token</value></data>
   <data name="Chat_Questions_OtherPlaceholder" xml:space="preserve"><value>Type your own answer here</value></data>
   <data name="Chat_Questions_KeyboardHint" xml:space="preserve"><value>Enter adds a line / Ctrl+Enter to continue</value></data>
   <data name="Chat_Questions_Expand" xml:space="preserve"><value>Expand question</value></data>
@@ -8188,7 +8189,11 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>No subagents in the current session list.</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>Subagents: {0} running, {1} finished</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>Running</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>Paused</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>Background</value></data>
+  <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>Running in background</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>Queued</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>Waiting for approval</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>Done</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>Stopped</value></data>
   <data name="Chat_Subagents_Failed" xml:space="preserve"><value>Failed</value></data>
@@ -10391,4 +10396,109 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Follow delegated work from this conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets and tabs this session published.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>No panels are available for this conversation yet.</value></data>
+  <data name="Chat_Tasks_Title" xml:space="preserve">
+    <value>Suggested tasks</value>
+  </data>
+  <data name="Chat_Tasks_RefreshFailed" xml:space="preserve">
+    <value>Suggested tasks could not be refreshed.</value>
+  </data>
+  <data name="Chat_Tasks_Refresh" xml:space="preserve">
+    <value>Refresh tasks</value>
+  </data>
+  <data name="Chat_Tasks_Instructions" xml:space="preserve">
+    <value>Show instructions</value>
+  </data>
+  <data name="Chat_Tasks_Copied" xml:space="preserve">
+    <value>Instructions copied</value>
+  </data>
+  <data name="Chat_Tasks_Copy" xml:space="preserve">
+    <value>Copy instructions</value>
+  </data>
+  <data name="Chat_Tasks_CopyFailed" xml:space="preserve">
+    <value>Instructions could not be copied.</value>
+  </data>
+  <data name="Chat_Tasks_Started" xml:space="preserve">
+    <value>Task started. Find it in Sessions.</value>
+  </data>
+  <data name="Chat_Tasks_Starting" xml:space="preserve">
+    <value>Starting task...</value>
+  </data>
+  <data name="Chat_Tasks_Unconfirmed" xml:space="preserve">
+    <value>The task start was not confirmed. Retrying checks the same task, not a new task. After reconnecting, check Sessions or web chat.</value>
+  </data>
+  <data name="Chat_Tasks_Retry" xml:space="preserve">
+    <value>Retry same task</value>
+  </data>
+  <data name="Chat_Tasks_Local" xml:space="preserve">
+    <value>Start in a new session</value>
+  </data>
+  <data name="Chat_Tasks_Options" xml:space="preserve">
+    <value>Choose where to start the task</value>
+  </data>
+  <data name="Chat_Tasks_Session" xml:space="preserve">
+    <value>Start in this session</value>
+  </data>
+  <data name="Chat_Tasks_Repository" xml:space="preserve">
+    <value>Repository path on Gateway</value>
+  </data>
+  <data name="Chat_Tasks_Worktree" xml:space="preserve">
+    <value>Start in a new worktree</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfile" xml:space="preserve">
+    <value>Configured cloud profile ID</value>
+  </data>
+  <data name="Chat_Tasks_Cloud" xml:space="preserve">
+    <value>Start in cloud</value>
+  </data>
+  <data name="Chat_Tasks_Dismiss" xml:space="preserve">
+    <value>Dismiss task</value>
+  </data>
+  <data name="Chat_Tasks_Compatibility" xml:space="preserve">
+    <value>Update the Gateway or use web chat to launch this task.</value>
+  </data>
+  <data name="Chat_Tasks_RepositoryRequired" xml:space="preserve">
+    <value>Enter an absolute repository path on the Gateway with a commit. The task has not started.</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfileRequired" xml:space="preserve">
+    <value>Choose a configured cloud profile. The task has not started.</value>
+  </data>
+  <data name="Chat_Tasks_HideInstructions" xml:space="preserve"><value>Hide instructions</value></data>
+  <data name="Chat_Tasks_Hide" xml:space="preserve"><value>Hide locally</value></data>
+  <data name="Chat_Tasks_HideHelp" xml:space="preserve"><value>Hide this notice locally. The task outcome remains unknown.</value></data>
+  <data name="Chat_Tasks_AdministratorRequired" xml:space="preserve"><value>Administrator access to the Gateway is required to start suggested tasks.</value></data>
+  <data name="Chat_Tasks_DismissFailed" xml:space="preserve"><value>The task could not be dismissed. Try again.</value></data>
+  <data name="Chat_Tasks_IdentityUnavailable" xml:space="preserve"><value>Suggested tasks need a verified Gateway operator identity. Check your Gateway access, then retry.</value></data>
+  <data name="Chat_Tasks_Eyebrow" xml:space="preserve"><value>Suggested task · in {0}</value></data>
+  <data name="Chat_Tasks_DismissTitle" xml:space="preserve"><value>Dismiss {0}</value></data>
+  <data name="Chat_Tasks_Previous" xml:space="preserve"><value>Previous suggested task</value></data>
+  <data name="Chat_Tasks_Next" xml:space="preserve"><value>Next suggested task</value></data>
+  <data name="Chat_Tasks_ChooseRepository" xml:space="preserve"><value>Choose repository</value></data>
+  <data name="Chat_Tasks_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Chat_Tasks_Summary" xml:space="preserve"><value>Suggested task summary</value></data>
+  <data name="Chat_Activity_RawDetails" xml:space="preserve"><value>Raw details</value></data>
+  <data name="Chat_Activity_BlockedCount" xml:space="preserve"><value>{0} blocked</value></data>
+  <data name="Chat_Activity_SkippedCount" xml:space="preserve"><value>{0} skipped</value></data>
+  <data name="Chat_Activity_UnknownCount" xml:space="preserve"><value>{0} unknown</value></data>
+  <data name="Chat_Activity_Blocked" xml:space="preserve"><value>Blocked</value></data>
+  <data name="Chat_Activity_Skipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="Chat_Activity_Unknown" xml:space="preserve"><value>Outcome unknown</value></data>
+  <data name="Chat_Run_Phrase_shelling" xml:space="preserve"><value>Shelling</value></data>
+  <data name="Chat_Run_Phrase_scuttling" xml:space="preserve"><value>Scuttling</value></data>
+  <data name="Chat_Run_Phrase_clawing" xml:space="preserve"><value>Clawing</value></data>
+  <data name="Chat_Run_Phrase_pinching" xml:space="preserve"><value>Pinching</value></data>
+  <data name="Chat_Run_Phrase_molting" xml:space="preserve"><value>Molting</value></data>
+  <data name="Chat_Run_Phrase_bubbling" xml:space="preserve"><value>Bubbling</value></data>
+  <data name="Chat_Run_Phrase_tiding" xml:space="preserve"><value>Tiding</value></data>
+  <data name="Chat_Run_Phrase_reefing" xml:space="preserve"><value>Reefing</value></data>
+  <data name="Chat_Run_Phrase_cracking" xml:space="preserve"><value>Cracking</value></data>
+  <data name="Chat_Run_Phrase_sifting" xml:space="preserve"><value>Sifting</value></data>
+  <data name="Chat_Run_Phrase_brining" xml:space="preserve"><value>Brining</value></data>
+  <data name="Chat_Run_Phrase_nautiling" xml:space="preserve"><value>Nautiling</value></data>
+  <data name="Chat_Run_Phrase_krilling" xml:space="preserve"><value>Krilling</value></data>
+  <data name="Chat_Run_Phrase_barnacling" xml:space="preserve"><value>Barnacling</value></data>
+  <data name="Chat_Run_Phrase_lobstering" xml:space="preserve"><value>Lobstering</value></data>
+  <data name="Chat_Run_Phrase_tidepooling" xml:space="preserve"><value>Tidepooling</value></data>
+  <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Pearling</value></data>
+  <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Snapping</value></data>
+  <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Surfacing</value></data>
 </root>

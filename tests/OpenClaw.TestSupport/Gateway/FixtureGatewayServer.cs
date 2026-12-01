@@ -653,6 +653,10 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         lock (_sync) _readResponses[method] = response;
     }
 
+    /// <summary>Inject a producer FORBIDDEN reply without exposing test-internal exception types.</summary>
+    public void ForbidProfileRead() => OverrideProfileRead(_ =>
+        throw new FixtureRequestException("FORBIDDEN", "Synthetic profile access failure."));
+
     public void OverrideSessionListRead(Func<JsonElement, object> response)
     {
         lock (_sync) _sessionListRead = response;
@@ -830,6 +834,14 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         {
             ReleaseConnections(targets);
         }
+    }
+
+    /// <summary>Definite synthetic resolution for task-card/question-row layout proof.</summary>
+    public Task PublishTaskProofQuestionResolvedAsync(string id)
+    {
+        if (_scenario.TaskSuggestions is null) throw new InvalidOperationException("Task layout fixture required.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return BroadcastAsync("question.resolved", new { id, status = "answered" });
     }
 
     public Task NotifySessionsChangedAsync(CancellationToken cancellationToken = default) =>
