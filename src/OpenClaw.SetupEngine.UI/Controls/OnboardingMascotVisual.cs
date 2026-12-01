@@ -394,7 +394,9 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
             using var animation = _c.CreatePathKeyFrameAnimation(); animation.Duration = Duration;
             animation.InsertKeyFrame(0, path(0)); animation.InsertKeyFrame(1, path(1), _c.CreateLinearEasingFunction());
             geometry.StartAnimation("Path", animation); _bindings.Add((geometry, "Path"));
-            var controller = Own(geometry.TryGetAnimationController("Path")); controller.Pause();
+            // The animation owns this controller. Closing it leaves Composition a destroyed object to
+            // rebuild on its next commit, which fail-fasts the process (0xC0000409).
+            var controller = geometry.TryGetAnimationController("Path"); controller.Pause();
             Bind(controller, "Progress", progress);
         }
         public void Dispose()
