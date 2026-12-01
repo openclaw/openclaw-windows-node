@@ -14,8 +14,10 @@ internal sealed record ChatBrowserTab(
     ControlUiLinkReaderDescriptor? Reader = null,
     ChatLinkReaderDocument? ReaderDocument = null,
     bool ReaderLoading = false,
-    string? ReaderError = null);
+    string? ReaderError = null,
+    bool OpenedByPopup = false);
 internal sealed record ChatLinkReaderOpenResult(ChatBrowserTab Tab, bool ShouldLoad);
+internal sealed record ChatBrowserPopupOpenResult(ChatBrowserTab? Tab, bool TabLimitReached);
 
 /// <summary>UI-thread-owned tab selection and layout for one mounted conversation.</summary>
 internal sealed class ChatConversationPanelState
@@ -286,6 +288,24 @@ internal sealed class ChatConversationPanelState
         SelectedBrowserTabId = tab.Id;
         Show(BrowserSlot);
         return true;
+    }
+
+    internal ChatBrowserPopupOpenResult OpenBrowserPopup(Uri uri, long expectedRevision)
+    {
+        if (Revision != expectedRevision || _session is null ||
+            !_browserProfileVerified || _browserProfileId is null ||
+            !ChatBrowserNavigationPolicy.IsAllowed(uri))
+            return new(null, false);
+
+        if (_browserTabs.Count(tab => tab.Reader is null) >= MaximumBrowserTabs)
+            return new(null, true);
+
+        var tab = new ChatBrowserTab(
+            $"chat-browser-{++_nextBrowserTabId}", uri, null, OpenedByPopup: true);
+        _browserTabs.Add(tab);
+        SelectedBrowserTabId = tab.Id;
+        Show(BrowserSlot);
+        return new(tab, false);
     }
 
     internal bool DeferBrowserOpen(
@@ -590,6 +610,16 @@ internal sealed class ChatConversationPanelState
             current.Title == title)
             return true;
         _browserTabs[index] = current with { Uri = uri, Title = title };
+        Changed?.Invoke();
+        return true;
+    }
+
+    internal bool CompleteBrowserPopupAssignment(string id)
+    {
+        var index = _browserTabs.FindIndex(tab => tab.Id == id && tab.Reader is null && tab.OpenedByPopup);
+        if (index < 0)
+            return false;
+        _browserTabs[index] = _browserTabs[index] with { OpenedByPopup = false };
         Changed?.Invoke();
         return true;
     }

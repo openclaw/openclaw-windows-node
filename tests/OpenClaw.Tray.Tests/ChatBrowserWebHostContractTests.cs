@@ -374,14 +374,16 @@ public sealed class ChatBrowserWebHostContractTests
     }
 
     [Fact]
-    public void BrowserHost_ShowsAnExternalFallbackWhenPopupTabLimitIsReached()
+    public void BrowserHost_PreservesPopupOpenerAndShowsFallbackAtTabLimit()
     {
         var source = File.ReadAllText(Path.Combine(
             TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Chat", "ChatBrowserWebHost.cs"));
 
+        Assert.Contains("args.GetDeferral()", source, StringComparison.Ordinal);
+        Assert.Contains("args.NewWindow = newWindowCore;", source, StringComparison.Ordinal);
+        Assert.Contains(".WaitAsync(PopupCoreReadyTimeout", source, StringComparison.Ordinal);
         Assert.Contains("Chat_Browser_TabLimitReached", source, StringComparison.Ordinal);
-        Assert.Contains("ChatConversationPanelState.MaximumBrowserTabs", source, StringComparison.Ordinal);
         Assert.Contains("ChatBrowserNavigationPolicy.ShouldShowPopupTabLimitNotice(", source, StringComparison.Ordinal);
     }
 
@@ -482,10 +484,43 @@ public sealed class ChatBrowserWebHostContractTests
             TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Chat", "ChatBrowserWebHost.cs"));
 
-        Assert.Contains("Navigate(tab.View.CoreWebView2, InitialNavigationUri(tab));", source, StringComparison.Ordinal);
+        Assert.Contains("if (!tab.AwaitingWindowAssignment)", source, StringComparison.Ordinal);
+        Assert.Contains("Navigate(core, InitialNavigationUri(tab));", source, StringComparison.Ordinal);
         Assert.Contains("private static Uri InitialNavigationUri(BrowserTab tab)", source, StringComparison.Ordinal);
         Assert.Contains("Uri.TryCreate(tab.AddressSubmissionTargetUri, UriKind.Absolute", source, StringComparison.Ordinal);
         Assert.Contains("if (tab.View.CoreWebView2 is { } core)", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BrowserHost_PopupAssignmentIsTransientAndControlsWaitForWebViewHandoff()
+    {
+        var root = TestRepositoryPaths.GetRepositoryRoot();
+        var source = File.ReadAllText(Path.Combine(
+            root, "src", "OpenClaw.Tray.WinUI", "Chat", "ChatBrowserWebHost.cs"));
+        var panelState = File.ReadAllText(Path.Combine(
+            root, "src", "OpenClaw.Tray.WinUI", "Chat", "ChatConversationPanelState.cs"));
+        var panelHost = File.ReadAllText(Path.Combine(
+            root, "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorConversationPanelHost.cs"));
+        var popupCompletion = source.IndexOf(
+            "_popupAssignmentCompleted?.Invoke(popupTab.Model.Id);", StringComparison.Ordinal);
+        var windowAssignment = source.IndexOf("args.NewWindow = newWindowCore;", StringComparison.Ordinal);
+        var readyAwait = source.IndexOf("var newWindowCore = await coreReady.Task", StringComparison.Ordinal);
+        var assignmentGuard = source.IndexOf("!popupTab.AwaitingWindowAssignment", StringComparison.Ordinal);
+        Assert.True(windowAssignment >= 0 && popupCompletion > windowAssignment);
+        Assert.True(readyAwait >= 0 && assignmentGuard > readyAwait && windowAssignment > assignmentGuard);
+
+        Assert.Contains("if (tab.Model.OpenedByPopup)", source, StringComparison.Ordinal);
+        Assert.Contains("if (tab.AwaitingWindowAssignment && !model.OpenedByPopup)", source, StringComparison.Ordinal);
+        Assert.Contains("if (popupAssignmentCompleted is not null)", source, StringComparison.Ordinal);
+        Assert.Contains("_popupAssignmentCompleted = popupAssignmentCompleted;", source, StringComparison.Ordinal);
+        Assert.Equal(2, source.Split(
+            "_pageChanged ?? ((_, _, _) => { }), _popupAssignmentCompleted);",
+            StringSplitOptions.None).Length - 1);
+        Assert.Contains("id => state.CompleteBrowserPopupAssignment(id)", panelHost, StringComparison.Ordinal);
+        Assert.Contains("with { OpenedByPopup = false }", panelState, StringComparison.Ordinal);
+        Assert.Contains("var canInteract = _profileVerified && selected?.AwaitingWindowAssignment != true;", source,
+            StringComparison.Ordinal);
+        Assert.Contains("if (!_profileVerified ||", source, StringComparison.Ordinal);
     }
 
     [Fact]

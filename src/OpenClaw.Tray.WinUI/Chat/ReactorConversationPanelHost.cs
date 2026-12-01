@@ -264,7 +264,9 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
                             id => state.SelectBrowserTab(id),
                             id => state.CloseBrowserTab(id),
                             uri => state.OpenBrowser(uri, newTab: true, state.Revision),
-                            (id, uri, title) => state.UpdateBrowserTab(id, uri, title))),
+                            uri => state.OpenBrowserPopup(uri, state.Revision),
+                            (id, uri, title) => state.UpdateBrowserTab(id, uri, title),
+                            id => state.CompleteBrowserPopupAssignment(id))),
                     ChatConversationPanelState.FileSlot => state.File is { } file
                         ? Component<ReactorChatWorkspaceFile, ReactorChatWorkspaceFileProps>(new(file, Props.LoadWorkspaceFile))
                         : TextBlock(Text("Unavailable")).TextWrapping(TextWrapping.Wrap).Margin(16),

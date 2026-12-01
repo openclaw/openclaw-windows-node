@@ -84,22 +84,26 @@ internal static class ChatLinkReaderPolicy
         if (!IsReaderUriAllowed(uri) || uri!.AbsoluteUri.Length > MaximumReaderUrlLength)
             return false;
 
+        string host;
+        try
+        {
+            host = uri.IdnHost;
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+        if (string.IsNullOrEmpty(host))
+            return false;
+
         foreach (var reader in readers)
         {
-            if (!reader.Hosts.Contains(uri.Host, StringComparer.Ordinal))
+            if (!reader.Hosts.Contains(host, StringComparer.Ordinal))
                 continue;
-            try
+            if (ControlUiLinkReaderAdvertisement.IsPathPatternMatch(uri.AbsolutePath, reader.PathPattern))
             {
-                if (Regex.IsMatch(uri.AbsolutePath, reader.PathPattern,
-                        RegexOptions.CultureInvariant, PatternTimeout))
-                {
-                    descriptor = reader;
-                    return true;
-                }
-            }
-            catch (RegexMatchTimeoutException)
-            {
-                continue;
+                descriptor = reader;
+                return true;
             }
         }
         return false;

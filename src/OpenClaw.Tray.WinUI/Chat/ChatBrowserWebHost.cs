@@ -19,6 +19,7 @@ internal sealed class ChatBrowserWebHost : ContentControl
         internal required ChatBrowserTab Model { get; set; }
         internal required WebView2 View { get; init; }
         internal required TabViewItem Item { get; init; }
+        internal TaskCompletionSource<CoreWebView2>? NewWindowCoreReady { get; init; }
         internal CancellationTokenSource Initialization { get; } = new();
         internal string? RequestedUri { get; set; }
         internal Uri? PendingUri { get; set; }
@@ -27,9 +28,16 @@ internal sealed class ChatBrowserWebHost : ContentControl
         internal string? AddressSubmissionTargetUri { get; set; }
         internal ulong? AddressNavigationId { get; set; }
         internal bool InitializationStarted { get; set; }
+        internal bool AwaitingWindowAssignment { get; set; }
         internal bool IsClosed { get; set; }
     }
 
+    private const string PopupCoreReadyTimeoutEnvironmentVariable = "OPENCLAW_CHAT_BROWSER_POPUP_READY_TIMEOUT_MS";
+    private const int DefaultPopupCoreReadyTimeoutMs = 15000;
+    private static TimeSpan PopupCoreReadyTimeout =>
+        int.TryParse(Environment.GetEnvironmentVariable(PopupCoreReadyTimeoutEnvironmentVariable), out var timeoutMs)
+            ? TimeSpan.FromMilliseconds(Math.Clamp(timeoutMs, 1000, 60000))
+            : TimeSpan.FromMilliseconds(DefaultPopupCoreReadyTimeoutMs);
     private static readonly Dictionary<string, Task<CoreWebView2Environment>> Environments = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, CoreWebView2Profile> Profiles = new(StringComparer.Ordinal);
     private static readonly SemaphoreSlim EnvironmentLifecycleGate = new(1, 1);
@@ -58,7 +66,9 @@ internal sealed class ChatBrowserWebHost : ContentControl
     private Action<string>? _selectTab;
     private Action<string>? _closeTab;
     private Func<Uri, bool>? _openTab;
+    private Func<Uri, ChatBrowserPopupOpenResult>? _openPopupTab;
     private Action<string, Uri, string?>? _pageChanged;
+    private Action<string>? _popupAssignmentCompleted;
     private (string Text, string TargetUri)? _pendingAddressSubmission;
     private Uri? _activeUri;
     private bool _profileVerified;
@@ -114,10 +124,13 @@ internal sealed class ChatBrowserWebHost : ContentControl
         Action<string> selectTab,
         Action<string> closeTab,
         Func<Uri, bool> openTab,
-        Action<string, Uri, string?> pageChanged)
+        Func<Uri, ChatBrowserPopupOpenResult> openPopupTab,
+        Action<string, Uri, string?> pageChanged,
+        Action<string>? popupAssignmentCompleted = null)
     {
         _selectionGate.DuringReconciliation(() =>
-            UpdateCore(tabs, selectedId, profileId, profileVerified, selectTab, closeTab, openTab, pageChanged));
+            UpdateCore(tabs, selectedId, profileId, profileVerified, selectTab, closeTab, openTab, openPopupTab,
+                pageChanged, popupAssignmentCompleted));
     }
 
     private void UpdateCore(
@@ -128,12 +141,17 @@ internal sealed class ChatBrowserWebHost : ContentControl
         Action<string> selectTab,
         Action<string> closeTab,
         Func<Uri, bool> openTab,
-        Action<string, Uri, string?> pageChanged)
+        Func<Uri, ChatBrowserPopupOpenResult> openPopupTab,
+        Action<string, Uri, string?> pageChanged,
+        Action<string>? popupAssignmentCompleted)
     {
         _selectTab = selectTab;
         _closeTab = closeTab;
         _openTab = openTab;
+        _openPopupTab = openPopupTab;
         _pageChanged = pageChanged;
+        if (popupAssignmentCompleted is not null)
+            _popupAssignmentCompleted = popupAssignmentCompleted;
         _profileVerified = profileVerified;
         if (!string.Equals(_profileId, profileId, StringComparison.Ordinal))
         {
@@ -146,26 +164,7 @@ internal sealed class ChatBrowserWebHost : ContentControl
         foreach (var stale in _tabs.Keys.Where(id => !current.ContainsKey(id)).ToArray())
             RemoveTab(stale);
         foreach (var model in tabs)
-        {
-            if (!_tabs.TryGetValue(model.Id, out var tab))
-            {
-                tab = CreateTab(model);
-                _tabs.Add(model.Id, tab);
-                _tabView.TabItems.Add(tab.Item);
-            }
-            tab.Model = model;
-            tab.Item.Header = DisplayTitle(model);
-            if (!ChatBrowserNavigationPolicy.IsAllowed(model.Uri))
-                continue;
-            var requested = model.Uri.AbsoluteUri;
-            if (!string.Equals(tab.RequestedUri, requested, StringComparison.Ordinal))
-            {
-                tab.RequestedUri = requested;
-                if (tab.View.CoreWebView2 is { } core)
-                    Navigate(core, model.Uri);
-            }
-            StartInitializationIfReady(tab);
-        }
+            EnsureTab(model);
 
         _models = tabs;
         _selectedId = selectedId;
@@ -182,12 +181,40 @@ internal sealed class ChatBrowserWebHost : ContentControl
         UpdateActiveControls(selected);
     }
 
+    private BrowserTab EnsureTab(ChatBrowserTab model)
+    {
+        if (!_tabs.TryGetValue(model.Id, out var tab))
+        {
+            tab = CreateTab(model);
+            _tabs.Add(model.Id, tab);
+            _tabView.TabItems.Add(tab.Item);
+        }
+
+        tab.Model = model;
+        if (tab.AwaitingWindowAssignment && !model.OpenedByPopup)
+            tab.AwaitingWindowAssignment = false;
+        tab.Item.Header = DisplayTitle(model);
+        if (!tab.AwaitingWindowAssignment && ChatBrowserNavigationPolicy.IsAllowed(model.Uri))
+        {
+            var requested = model.Uri.AbsoluteUri;
+            if (!string.Equals(tab.RequestedUri, requested, StringComparison.Ordinal))
+            {
+                tab.RequestedUri = requested;
+                if (tab.View.CoreWebView2 is { } core)
+                    Navigate(core, model.Uri);
+            }
+        }
+        StartInitializationIfReady(tab);
+        return tab;
+    }
+
     protected override void OnApplyTemplate()
     {
         base.OnApplyTemplate();
         Update(_models, _selectedId, _profileId, _profileVerified,
             _selectTab ?? (_ => { }), _closeTab ?? (_ => { }), _openTab ?? (_ => false),
-            _pageChanged ?? ((_, _, _) => { }));
+            _openPopupTab ?? (_ => new ChatBrowserPopupOpenResult(null, false)),
+            _pageChanged ?? ((_, _, _) => { }), _popupAssignmentCompleted);
     }
 
     private static Button Button(string key, string fallback)
@@ -219,7 +246,16 @@ internal sealed class ChatBrowserWebHost : ContentControl
             IsClosable = true,
             Tag = model.Id,
         };
-        return new BrowserTab { Model = model, View = view, Item = item };
+        return new BrowserTab
+        {
+            Model = model,
+            View = view,
+            Item = item,
+            NewWindowCoreReady = model.OpenedByPopup
+                ? new TaskCompletionSource<CoreWebView2>(TaskCreationOptions.RunContinuationsAsynchronously)
+                : null,
+            AwaitingWindowAssignment = model.OpenedByPopup,
+        };
     }
 
     private void StartInitializationIfReady(BrowserTab tab)
@@ -245,10 +281,14 @@ internal sealed class ChatBrowserWebHost : ContentControl
                 return;
             }
             Configure(tab);
-            Navigate(tab.View.CoreWebView2, InitialNavigationUri(tab));
+            var core = tab.View.CoreWebView2;
+            tab.NewWindowCoreReady?.TrySetResult(core);
+            if (!tab.AwaitingWindowAssignment)
+                Navigate(core, InitialNavigationUri(tab));
         }
         catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or COMException)
         {
+            tab.NewWindowCoreReady?.TrySetException(ex);
             if (!tab.IsClosed)
             {
                 tab.InitializationStarted = false;
@@ -523,22 +563,11 @@ internal sealed class ChatBrowserWebHost : ContentControl
             tab.Item.Header = DisplayTitle(tab.Model);
             _pageChanged?.Invoke(tab.Model.Id, uri, core.DocumentTitle);
         };
-        core.NewWindowRequested += (_, args) =>
+        core.NewWindowRequested += (_sender, args) =>
         {
+            var deferral = args.GetDeferral();
             args.Handled = true;
-            if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) ||
-                !ChatBrowserNavigationPolicy.IsAllowedPopup(args.IsUserInitiated, uri))
-                return;
-
-            var panelAccepted = _openTab?.Invoke(uri) == true;
-            var tabLimitReached = _models.Count(tab => tab.Reader is null) >=
-                ChatConversationPanelState.MaximumBrowserTabs;
-            if (ChatBrowserNavigationPolicy.ShouldShowPopupTabLimitNotice(
-                    args.IsUserInitiated, uri, panelAccepted, tabLimitReached))
-                ShowNotice(
-                    "Chat_Browser_TabLimitReached",
-                    "The in-app browser supports up to 10 tabs. Open this page in your default browser.",
-                    uri);
+            _ = CompleteNewWindowRequestAsync(args, deferral.Complete);
         };
         core.DownloadStarting += (_, args) =>
         {
@@ -577,17 +606,22 @@ internal sealed class ChatBrowserWebHost : ContentControl
 
     private void UpdateActiveControls(BrowserTab? selected)
     {
+        var canInteract = _profileVerified && selected?.AwaitingWindowAssignment != true;
         _activeUri = selected is null
             ? null
             : ChatBrowserNavigationPolicy.ActiveAddressUri(
                 selected.PendingUri, selected.RequestedUri, selected.Model.Uri);
         UpdateAddressTextIfUnfocused(_activeUri);
         var core = selected?.View.CoreWebView2;
-        _back.IsEnabled = _profileVerified && core?.CanGoBack == true;
-        _forward.IsEnabled = _profileVerified && core?.CanGoForward == true;
-        _reload.IsEnabled = _profileVerified && core is not null;
-        _external.IsEnabled = _profileVerified && _activeUri is not null;
-        _copy.IsEnabled = _profileVerified && _activeUri is not null;
+        _toolbar.IsEnabled = canInteract;
+        _addressBar.IsHitTestVisible = canInteract;
+        _address.IsEnabled = canInteract;
+        _go.IsEnabled = canInteract;
+        _back.IsEnabled = canInteract && core?.CanGoBack == true;
+        _forward.IsEnabled = canInteract && core?.CanGoForward == true;
+        _reload.IsEnabled = canInteract && core is not null;
+        _external.IsEnabled = canInteract && _activeUri is not null;
+        _copy.IsEnabled = canInteract && _activeUri is not null;
     }
 
     private void UpdateAddressTextIfUnfocused(Uri? uri)
@@ -613,6 +647,80 @@ internal sealed class ChatBrowserWebHost : ContentControl
         }
     }
 
+    private async Task CompleteNewWindowRequestAsync(
+        CoreWebView2NewWindowRequestedEventArgs args,
+        Action completeDeferral)
+    {
+        BrowserTab? popupTab = null;
+        Uri? popupUri = null;
+        try
+        {
+            if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) ||
+                !ChatBrowserNavigationPolicy.IsAllowedPopup(args.IsUserInitiated, uri))
+                return;
+            popupUri = uri;
+
+            var result = _openPopupTab?.Invoke(uri) ?? new ChatBrowserPopupOpenResult(null, false);
+            if (result.Tab is not { } model)
+            {
+                if (ChatBrowserNavigationPolicy.ShouldShowPopupTabLimitNotice(
+                        args.IsUserInitiated, uri, panelAccepted: false, tabLimitReached: result.TabLimitReached))
+                    ShowNotice(
+                        "Chat_Browser_TabLimitReached",
+                        "The in-app browser supports up to 10 tabs. Open this page in your default browser.",
+                        uri);
+                return;
+            }
+
+            popupTab = EnsureTab(model);
+            _selectedId = popupTab.Model.Id;
+            _selectionGate.DuringReconciliation(() => _tabView.SelectedItem = popupTab.Item);
+            UpdateActiveControls(popupTab);
+
+            if (popupTab.NewWindowCoreReady is not { } coreReady)
+                throw new InvalidOperationException("The popup tab did not create an uninitialized WebView.");
+            var newWindowCore = await coreReady.Task
+                .WaitAsync(PopupCoreReadyTimeout, popupTab.Initialization.Token)
+                .ConfigureAwait(true);
+            if (popupTab.IsClosed ||
+                !popupTab.AwaitingWindowAssignment ||
+                !_tabs.TryGetValue(popupTab.Model.Id, out var currentTab) ||
+                !ReferenceEquals(currentTab, popupTab))
+                return;
+
+            popupTab.RequestedUri = uri.AbsoluteUri;
+            popupTab.AwaitingWindowAssignment = false;
+            args.NewWindow = newWindowCore;
+            _popupAssignmentCompleted?.Invoke(popupTab.Model.Id);
+        }
+        catch (OperationCanceledException) when (popupTab?.Initialization.IsCancellationRequested == true)
+        {
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or
+            IOException or COMException or TimeoutException)
+        {
+            if (popupTab is not null && !popupTab.IsClosed)
+                _closeTab?.Invoke(popupTab.Model.Id);
+            if (popupTab?.NewWindowCoreReady?.Task.IsFaulted != true)
+            {
+                Logger.Warn($"[ChatBrowser] Popup WebView initialization failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                ShowNotice(
+                    "Chat_Browser_InitFailed", "The in-app browser could not start.", popupTab?.Model.Uri ?? popupUri);
+            }
+        }
+        finally
+        {
+            try
+            {
+                completeDeferral();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException)
+            {
+                Logger.Warn($"[ChatBrowser] Popup request deferral could not be completed: {ex.GetType().Name}");
+            }
+        }
+    }
+
     private void OnTabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
     {
         if (args.Tab.Tag is string id)
@@ -630,6 +738,10 @@ internal sealed class ChatBrowserWebHost : ContentControl
 
     private void NavigateAddress()
     {
+        if (!_profileVerified ||
+            _tabs.GetValueOrDefault(_selectedId ?? string.Empty)?.AwaitingWindowAssignment == true)
+            return;
+
         var submittedText = _address.Text;
         var value = submittedText.Trim();
         _pendingAddressSubmission = null;
@@ -708,15 +820,21 @@ internal sealed class ChatBrowserWebHost : ContentControl
     {
         Update(_models, _selectedId, _profileId, _profileVerified,
             _selectTab ?? (_ => { }), _closeTab ?? (_ => { }), _openTab ?? (_ => false),
-            _pageChanged ?? ((_, _, _) => { }));
+            _openPopupTab ?? (_ => new ChatBrowserPopupOpenResult(null, false)),
+            _pageChanged ?? ((_, _, _) => { }), _popupAssignmentCompleted);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
         void CloseIfStillUnloaded()
         {
-            if (ChatBrowserNavigationPolicy.ShouldCloseTabsAfterUnload(IsLoaded))
-                CloseTabs();
+            if (!ChatBrowserNavigationPolicy.ShouldCloseTabsAfterUnload(IsLoaded))
+                return;
+
+            foreach (var tab in _tabs.Values.ToArray())
+                if (tab.Model.OpenedByPopup)
+                    _popupAssignmentCompleted?.Invoke(tab.Model.Id);
+            CloseTabs();
         }
 
         var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
@@ -730,6 +848,7 @@ internal sealed class ChatBrowserWebHost : ContentControl
             return;
         tab.IsClosed = true;
         tab.Initialization.Cancel();
+        tab.NewWindowCoreReady?.TrySetCanceled(tab.Initialization.Token);
         _tabView.TabItems.Remove(tab.Item);
         tab.View.Close();
         tab.Initialization.Dispose();

@@ -71,11 +71,23 @@ internal static class ChatLinkReaderResponseParser
 
     private static bool MatchesRequestedResource(string responseUrl, Uri requestedUri)
     {
-        if (!Uri.TryCreate(responseUrl, UriKind.Absolute, out var responseUri))
+        if (!Uri.TryCreate(responseUrl, UriKind.Absolute, out var responseUri) ||
+            responseUri.UserInfo.Length > 0 ||
+            requestedUri.UserInfo.Length > 0)
             return false;
-        var responseWithoutFragment = new UriBuilder(responseUri) { Fragment = string.Empty }.Uri.AbsoluteUri;
-        var requestedWithoutFragment = new UriBuilder(requestedUri) { Fragment = string.Empty }.Uri.AbsoluteUri;
-        return string.Equals(responseWithoutFragment, requestedWithoutFragment, StringComparison.Ordinal);
+
+        try
+        {
+            return string.Equals(responseUri.Scheme, requestedUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(responseUri.IdnHost, requestedUri.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+                responseUri.Port == requestedUri.Port &&
+                string.Equals(responseUri.AbsolutePath, requestedUri.AbsolutePath, StringComparison.Ordinal) &&
+                string.Equals(responseUri.Query, requestedUri.Query, StringComparison.Ordinal);
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
     }
 
     private static bool ReadString(JsonElement value, string name, int maximumLength, out string text)

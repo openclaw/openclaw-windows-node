@@ -65,6 +65,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private readonly object _sessionsLock = new();
     private const int DefaultSessionRefreshWindowMs = 250;
     private const int PluginUiDescriptorsTimeoutMs = 12000;
+    private const int PluginUiDescriptorsRetryDelayMs = 250;
     private readonly object _pluginCapabilityRefreshLock = new();
     private long _pluginCapabilityRefreshSequence;
     private long _lastPluginChangeGeneration = -1;
@@ -5665,35 +5666,93 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     {
         try
         {
-            var response = await SendPluginUiDescriptorsRequestOnConnectionAsync(
-                connectionGeneration, PluginUiDescriptorsTimeoutMs).ConfigureAwait(false);
-            lock (_pluginCapabilityRefreshLock)
+            for (var staleRetryCount = 0; ; staleRetryCount++)
             {
-                if (sequence != _pluginCapabilityRefreshSequence ||
-                    !CanRefreshPluginCapabilities(connectionGeneration))
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+                }
+
+                JsonElement response;
+                try
+                {
+                    response = await SendPluginUiDescriptorsRequestOnConnectionAsync(
+                        connectionGeneration, PluginUiDescriptorsTimeoutMs).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    lock (_pluginCapabilityRefreshLock)
+                    {
+                        if (sequence != _pluginCapabilityRefreshSequence ||
+                            !CanRefreshPluginCapabilities(connectionGeneration))
+                            return;
+                    }
+
+                    await Task.Delay(PluginUiDescriptorsRetryDelayMs).ConfigureAwait(false);
+                    lock (_pluginCapabilityRefreshLock)
+                    {
+                        if (sequence != _pluginCapabilityRefreshSequence ||
+                            !CanRefreshPluginCapabilities(connectionGeneration))
+                            return;
+                    }
+
+                    response = await SendPluginUiDescriptorsRequestOnConnectionAsync(
+                        connectionGeneration, PluginUiDescriptorsTimeoutMs).ConfigureAwait(false);
+                }
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+                }
+
+                if (!TryParsePluginUiDescriptors(
+                        response, AdvertisedServerMethods, out var methods, out var readers, out var descriptorGeneration))
+                {
+                    _logger.Warn("Plugin UI descriptor refresh returned an invalid response.");
+                    ClearPluginLinkReadersIfRefreshCurrent(connectionGeneration, sequence);
                     return;
-            }
+                }
 
-            if (!TryParsePluginUiDescriptors(
-                    response, AdvertisedServerMethods, out var methods, out var readers, out var descriptorGeneration))
-            {
-                _logger.Warn("Plugin UI descriptor refresh returned an invalid response.");
-                return;
-            }
+                var staleDescriptorGeneration = false;
+                var supersededByAppliedGeneration = false;
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
 
-            lock (_pluginCapabilityRefreshLock)
-            {
-                if (sequence != _pluginCapabilityRefreshSequence ||
-                    !CanRefreshPluginCapabilities(connectionGeneration) ||
-                    descriptorGeneration is { } returnedGeneration &&
-                    ((sourceGeneration is { } eventGeneration && returnedGeneration < eventGeneration) ||
-                     returnedGeneration < _pluginUiDescriptorsGeneration))
+                    if (descriptorGeneration is { } returnedGeneration)
+                    {
+                        supersededByAppliedGeneration = returnedGeneration < _pluginUiDescriptorsGeneration;
+                        staleDescriptorGeneration = !supersededByAppliedGeneration &&
+                            ((sourceGeneration is { } eventGeneration && returnedGeneration < eventGeneration) ||
+                             returnedGeneration < _lastPluginChangeGeneration);
+                    }
+                    if (!staleDescriptorGeneration && !supersededByAppliedGeneration)
+                    {
+                        Volatile.Write(ref _advertisedServerMethods, methods);
+                        ReplaceControlUiLinkReaders(readers);
+                        if (descriptorGeneration is { } generation)
+                            _pluginUiDescriptorsGeneration = generation;
+                    }
+                }
+
+                if (supersededByAppliedGeneration)
                     return;
-
-                Volatile.Write(ref _advertisedServerMethods, methods);
-                ReplaceControlUiLinkReaders(readers);
-                if (descriptorGeneration is { } generation)
-                    _pluginUiDescriptorsGeneration = generation;
+                if (staleDescriptorGeneration)
+                {
+                    if (staleRetryCount == 0)
+                    {
+                        await Task.Delay(PluginUiDescriptorsRetryDelayMs).ConfigureAwait(false);
+                        continue;
+                    }
+                    _logger.Warn("Plugin UI descriptor refresh remained stale after retry; keeping the current catalog.");
+                    return;
+                }
+                break;
             }
 
             PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
@@ -5701,6 +5760,30 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         catch (Exception ex)
         {
             _logger.Warn($"Plugin UI descriptor refresh failed: {ex.GetType().Name}");
+        }
+    }
+
+    private void ClearPluginLinkReadersIfRefreshCurrent(long connectionGeneration, long sequence)
+    {
+        lock (_pluginCapabilityRefreshLock)
+        {
+            if (sequence != _pluginCapabilityRefreshSequence ||
+                !CanRefreshPluginCapabilities(connectionGeneration))
+                return;
+
+            if (Volatile.Read(ref _advertisedControlUiLinkReaders).Length == 0)
+                return;
+
+            ReplaceControlUiLinkReaders([]);
+        }
+
+        try
+        {
+            PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Plugin capability invalidation notification failed: {ex.GetType().Name}");
         }
     }
 

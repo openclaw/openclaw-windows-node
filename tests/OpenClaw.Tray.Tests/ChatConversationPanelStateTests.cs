@@ -1029,6 +1029,50 @@ public sealed class ChatConversationPanelStateTests
     }
 
     [Fact]
+    public void PopupTabs_AreAlwaysFreshAndShareTheBrowserTabLimit()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var uri = new Uri("https://example.com/popup");
+
+        var first = state.OpenBrowserPopup(uri, state.Revision);
+        var second = state.OpenBrowserPopup(uri, state.Revision);
+
+        Assert.NotNull(first.Tab);
+        Assert.NotNull(second.Tab);
+        Assert.NotEqual(first.Tab!.Id, second.Tab!.Id);
+        Assert.True(first.Tab.OpenedByPopup);
+        Assert.True(second.Tab.OpenedByPopup);
+
+        for (var index = 2; index < ChatConversationPanelState.MaximumBrowserTabs; index++)
+            Assert.NotNull(state.OpenBrowserPopup(new Uri($"https://example.com/popup/{index}"), state.Revision).Tab);
+
+        var overflow = state.OpenBrowserPopup(new Uri("https://example.com/popup/overflow"), state.Revision);
+
+        Assert.Null(overflow.Tab);
+        Assert.True(overflow.TabLimitReached);
+        Assert.Equal(ChatConversationPanelState.MaximumBrowserTabs,
+            state.BrowserTabs.Count(tab => tab.Reader is null));
+    }
+
+    [Fact]
+    public void PopupAssignment_ClearsTransientProvenanceForBrowserHostRestoration()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var uri = new Uri("https://example.com/popup");
+        var popup = state.OpenBrowserPopup(uri, state.Revision).Tab!;
+
+        Assert.True(popup.OpenedByPopup);
+        Assert.True(state.CompleteBrowserPopupAssignment(popup.Id));
+
+        var restored = Assert.Single(state.BrowserTabs);
+        Assert.False(restored.OpenedByPopup);
+        Assert.Equal(uri, restored.Uri);
+        Assert.False(state.CompleteBrowserPopupAssignment(popup.Id));
+    }
+
+    [Fact]
     public void ReaderTabs_AreCappedAtTenAndDuplicateResourcesStillReuseExistingTabs()
     {
         var state = new ChatConversationPanelState();

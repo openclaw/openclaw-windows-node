@@ -170,6 +170,80 @@ public sealed class ChatLinkReaderPolicyTests
         Assert.Same(Reader, match);
     }
 
+    [Fact]
+    public void TryResolveReader_MatchesInternationalizedHostsByTheirPunycodeHostname()
+    {
+        var reader = Reader with { Hosts = ["xn--bcher-kva.example"] };
+
+        Assert.True(ChatLinkReaderPolicy.TryResolveReader(
+            new Uri("https://bücher.example/owner/repo/pull/42"), [reader], out var match));
+        Assert.Same(reader, match);
+    }
+
+    [Fact]
+    public void TryResolveReader_SupportsJavaScriptUnicodeCodePointAndCategoryEscapes()
+    {
+        var reader = Reader with { PathPattern = @"^/\u{61}pi/\p{General_Category=Letter}+$" };
+
+        Assert.True(ChatLinkReaderPolicy.TryResolveReader(
+            new Uri("https://github.com/api/item"), [reader], out var match));
+        Assert.Same(reader, match);
+    }
+
+    [Fact]
+    public void TryResolveReader_MatchesLatinScriptAgainstEncodedUriPath()
+    {
+        var reader = Reader with { PathPattern = @"^/owner/repo/pull/\p{Script=Latin}+$" };
+
+        Assert.True(ChatLinkReaderPolicy.TryResolveReader(
+            new Uri("https://github.com/owner/repo/pull/review"), [reader], out var match));
+        Assert.Same(reader, match);
+
+        Assert.False(ChatLinkReaderPolicy.TryResolveReader(
+            new Uri("https://github.com/owner/repo/pull/café"), [reader], out _));
+    }
+
+    [Theory]
+    [InlineData(@"^/[\p{ASCII}-z]+$")]
+    [InlineData(@"^/[\p{Script=Latin}-z]+$")]
+    public void TryResolveReader_FallsBackWhenAdvertisedReaderHasInvalidPropertyRange(string pathPattern)
+    {
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            controlUiLinkReaders = new[]
+            {
+                new
+                {
+                    pluginId = "github",
+                    id = "reader",
+                    label = "Reader",
+                    linkReader = new
+                    {
+                        hosts = new[] { "github.com" },
+                        pathPattern,
+                        detailMethod = "controlUi.reader",
+                    },
+                },
+            },
+        }));
+        var readers = ControlUiLinkReaderAdvertisement.Parse(json.RootElement);
+
+        Assert.Empty(readers);
+        var uri = new Uri("https://github.com/abc");
+        Assert.False(ChatLinkReaderPolicy.TryResolveReader(uri, readers, out _));
+        Assert.False(ChatLinkReaderPolicy.TryResolveReader(
+            uri, [Reader with { PathPattern = pathPattern }], out _));
+    }
+
+    [Fact]
+    public void TryResolveReader_RejectsInvalidIdnHostWithoutThrowing()
+    {
+        Assert.True(Uri.TryCreate(
+            "https://a\uFFFDb.example/owner/repo/pull/42", UriKind.Absolute, out var uri));
+
+        Assert.False(ChatLinkReaderPolicy.TryResolveReader(uri, [Reader], out _));
+    }
+
     [Theory]
     [InlineData("http://github.com/owner/repo/pull/42")]
     [InlineData("https://github.com:444/owner/repo/pull/42")]
@@ -414,5 +488,20 @@ public sealed class ChatLinkReaderPolicyTests
         Assert.False(ChatLinkReaderResponseParser.TryParseDocument(wrongUrl.RootElement, requested, out _));
         Assert.False(ChatLinkReaderResponseParser.TryParseDocument(wrongQuery.RootElement, requested, out _));
         Assert.False(ChatLinkReaderResponseParser.TryParseDocument(tooLarge.RootElement, requested, out _));
+    }
+
+    [Fact]
+    public void ReaderResponses_AcceptEquivalentInternationalizedHostSpellings()
+    {
+        var requested = new Uri("https://bücher.example/item/1?view=full#details");
+        using var document = JsonDocument.Parse("""
+            {"url":"https://xn--bcher-kva.example/item/1?view=full","title":"Article","body":"Content"}
+            """);
+        using var preview = JsonDocument.Parse("""
+            {"url":"https://xn--bcher-kva.example/item/1?view=full","title":"Article","description":"Summary"}
+            """);
+
+        Assert.True(ChatLinkReaderResponseParser.TryParseDocument(document.RootElement, requested, out _));
+        Assert.True(ChatLinkReaderResponseParser.TryParsePreview(preview.RootElement, requested, out _));
     }
 }
