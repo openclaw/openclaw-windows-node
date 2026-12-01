@@ -1036,6 +1036,13 @@ internal sealed class ChatHistoryLoader : IDisposable
                             message.Ts,
                             isCall: true);
                     }
+                    var toolCallMetadata = toolBlock.ToolName == "sessions_yield" && message.Ts > 0
+                        ? entryMetadata with
+                        {
+                            HandoffStartTimestampMs = message.Ts,
+                            HandoffStartFromTranscript = true,
+                        }
+                        : entryMetadata;
                     timeline = Apply(
                         timeline,
                         new ChatToolStartEvent(
@@ -1052,7 +1059,7 @@ internal sealed class ChatHistoryLoader : IDisposable
                             ParentCallId: !string.IsNullOrWhiteSpace(toolBlock.CallId)
                                 ? toolBlock.ParentCallId : null,
                             ActivityFacts: toolBlock.ActivityFacts),
-                        entryMetadata);
+                        toolCallMetadata);
                     continue;
                 }
 
