@@ -70,6 +70,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     private readonly Dictionary<int, ActiveConnection> _authenticatedConnections = [];
     private readonly Dictionary<string, TaskCompletionSource> _historyGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource> _responseGates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<JsonElement>> _interceptedRequests = new(StringComparer.Ordinal);
     private TaskCompletionSource? _sessionMutationGate;
     private TaskCompletionSource? _agentsListGate;
     private JsonElement? _agentsRoster;
@@ -564,6 +565,22 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                 throw new InvalidOperationException($"Responses for {method} are not held.");
             gate.TrySetResult();
         }
+    }
+
+    /// <summary>
+    /// Takes the next request for one method before the scenario applies it and never replies.
+    /// The test decides when the Gateway applies it, for example after a disconnect loses the reply.
+    /// </summary>
+    public Task<JsonElement> InterceptNextRequest(string method)
+    {
+        var intercepted = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (!_interceptedRequests.TryAdd(method, intercepted))
+                throw new InvalidOperationException($"A {method} request is already intercepted.");
+        }
+        return intercepted.Task;
     }
 
     /// <summary>Replaces only the synthetic agents.list response; authentication remains unchanged.</summary>
@@ -1191,6 +1208,14 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             {
                 if (parameters.ValueKind != JsonValueKind.Object)
                     throw new FixtureRequestException("INVALID_PARAMS", "params must be an object.");
+                TaskCompletionSource<JsonElement>? intercepted;
+                lock (_sync) _interceptedRequests.Remove(method, out intercepted);
+                if (intercepted is not null)
+                {
+                    Complete(requestIndex, "intercepted");
+                    intercepted.TrySetResult(parameters.Clone());
+                    return;
+                }
                 if (method == "exec.approval.resolve" && Interactive is null)
                 {
                     var approvalId = ReadString(parameters, "id");
