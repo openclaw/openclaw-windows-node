@@ -5384,6 +5384,15 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>jeton d’appareil</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>compte Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Se connecter avec mon compte Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>Le chat et le tableau de bord agissent en tant que votre utilisateur Tailscale, et non en tant que propriétaire partagé. Companion n’envoie plus le jeton partagé de cette passerelle pour eux.</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>inconnu</value>
   </data>

@@ -5384,6 +5384,15 @@
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>设备令牌</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>Tailscale 账户</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>使用我的 Tailscale 账户登录</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>聊天和仪表板将以你的 Tailscale 用户身份操作，而不是共享所有者。Companion 不再为它们发送此网关的共享令牌。</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>未知</value>
   </data>

@@ -675,7 +675,7 @@ public sealed class GatewayConnectionManager :
                     if (currentRecord is not null)
                     {
                         GatewayCredential? currentHttpFallback = null;
-                        if (string.IsNullOrWhiteSpace(currentRecord.SharedGatewayToken))
+                        if (string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
                         {
                             currentHttpFallback = _credentialResolver.ResolveOperator(
                                 currentRecord,
@@ -2789,7 +2789,7 @@ public sealed class GatewayConnectionManager :
 
             var currentRecord = _registry.GetById(gatewayRecordId);
             if (currentRecord is null ||
-                !string.IsNullOrWhiteSpace(currentRecord.SharedGatewayToken))
+                !string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
             {
                 return;
             }

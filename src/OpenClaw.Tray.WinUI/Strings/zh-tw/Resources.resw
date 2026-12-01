@@ -5384,6 +5384,15 @@
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>裝置權杖</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>Tailscale 帳戶</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>使用我的 Tailscale 帳戶登入</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>聊天和儀表板將以你的 Tailscale 使用者身分操作，而不是共用擁有者。Companion 不再為它們傳送此閘道的共用權杖。</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>未知</value>
   </data>

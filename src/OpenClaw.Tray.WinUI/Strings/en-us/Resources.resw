@@ -5392,6 +5392,15 @@ Open Channels in the web dashboard.</value>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>device token</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>Tailscale account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Sign in with my Tailscale account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>Chat and the Dashboard act as your Tailscale user, not as the shared owner. Companion stops sending this Gateway's shared token for them.</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>unknown</value>
   </data>

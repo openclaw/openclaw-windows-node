@@ -5385,6 +5385,15 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>apparaattoken</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>Tailscale-account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Aanmelden met mijn Tailscale-account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>Chat en het dashboard werken als je Tailscale-gebruiker, niet als de gedeelde eigenaar. Companion stuurt het gedeelde token van deze Gateway daarvoor niet meer mee.</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>onbekend</value>
   </data>
