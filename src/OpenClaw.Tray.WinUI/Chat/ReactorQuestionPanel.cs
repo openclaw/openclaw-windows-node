@@ -71,7 +71,7 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
                 .IsVisible(visible));
         }
         foreach (var terminal in prompts.Where(prompt => prompt.Request.Status is not ("pending" or "answered")))
-            children.Add(Summary(terminal.Request));
+            children.Add(Summary(terminal, snapshot.Connected));
         if (children.Count == 0)
             return Empty();
         return ScrollViewer(VStack(8, children.ToArray()))
@@ -89,9 +89,15 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
 
     // Mirrors the web Control UI question summary: each question with "Header: outcome".
     // Answers are not retained, so only unanswered outcomes are summarized here.
-    private static Element Summary(GatewayQuestionRequest request)
+    // A local deadline is not the Gateway's outcome: an answer may still have landed, so it stays unconfirmed.
+    private static Element Summary(ChatQuestionPrompt prompt, bool connected)
     {
-        var outcome = StatusText(request.Status);
+        var request = prompt.Request;
+        var unconfirmed = !(prompt.LocallyExpired && prompt.NeedsRefresh) ? null
+            : !connected ? L("Chat_Questions_Unavailable", "This question is expired or disconnected.")
+            : prompt.Error is { } error ? ErrorText(error)
+            : L("Chat_Questions_Checking", "Checking question status.");
+        var outcome = unconfirmed ?? StatusText(request.Status);
         var rows = request.Questions.Select(question => (Element)VStack(2,
                 TextBlock(question.Text).Set(ChatVisuals.StylePrimaryText).FontSize(13)
                     .TextWrapping(TextWrapping.Wrap),
@@ -104,7 +110,7 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
             // Border has no automation peer; expose the terminal result as a named group.
             .Semantics(role: "group")
             .AccessibilityView(AccessibilityView.Content)
-            .AutomationName(ResultText(request.Status))
+            .AutomationName(unconfirmed ?? ResultText(request.Status))
             .AutomationId("ChatQuestionResult_" + request.Id).LiveRegion(AutomationLiveSetting.Polite);
     }
 

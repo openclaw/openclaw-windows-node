@@ -197,7 +197,7 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
-    public void UnsupportedList_StopsRetryingLocallyExpiredQuestion()
+    public void UnsupportedList_StopsRetryingLocallyExpiredQuestionAndBoundsRetention()
     {
         var clock = new ManualTimeProvider();
         var gateway = new Gateway
@@ -220,6 +220,12 @@ public sealed class ChatQuestionCoordinatorTests
         clock.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(lists, gateway.Lists);
         Assert.Equal(0, gateway.Reads);
+
+        // Once no recovery is possible, the local expiry counts toward the terminal history limit.
+        for (var index = 2; index <= 4; index++)
+            gateway.Request(Request($"request-{index}") with { Status = "answered", CreatedAtMs = index * 1000 });
+        Assert.Equal(["request-2", "request-3", "request-4"],
+            owner.Snapshot().Prompts.Select(prompt => prompt.Request.Id));
     }
 
     [Fact]
@@ -551,6 +557,27 @@ public sealed class ChatQuestionCoordinatorTests
         await owner.SubmitAsync("session-a", "main", "request-1", null);
         Assert.Equal("cancelled", Assert.Single(owner.Snapshot().Prompts).Request.Status);
         Assert.Equal(2, gateway.Resolutions);
+    }
+
+    [Fact]
+    public async Task LocalExpiry_DropsSubmitErrorThatNoLongerApplies()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => Task.FromException<string>(new GatewayRequestNotSentException("not sent")),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal("Could not submit your answer. Try again.", Assert.Single(owner.Snapshot().Prompts).Error);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        Assert.True(expired.NeedsRefresh);
+        Assert.Null(expired.Error);
     }
 
     [Fact]

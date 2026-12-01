@@ -615,28 +615,38 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
         }
     }
 
-    [Fact]
-    public async Task LocallyExpiredQuestion_RendersSummaryWithoutRefreshControl()
+    [Theory]
+    [InlineData("answered")]
+    [InlineData("expired")]
+    public async Task LocallyExpiredQuestion_StaysUnconfirmedUntilReconnectReadsOutcome(string outcome)
     {
         await ui.ResetContainerAsync();
-        var gateway = new QuestionGateway();
+        var recovery = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new QuestionGateway { Recovery = recovery };
         var clock = new ManualTimeProvider();
         using var coordinator = new ChatQuestionCoordinator(gateway, clock);
         coordinator.Start();
         gateway.Request(new("expired-refresh", "proof", "main", "run", 0, 2000,
             "pending", [new("platform", "Platform", "Which platform?", [], false, true, false,
                 false, false, [], null, false)]));
-        gateway.SetConnected(false);
-        clock.Advance(TimeSpan.FromSeconds(3));
-        gateway.SetConnected(true);
-        await coordinator.RefreshAsync();
-        var recovered = Assert.Single(coordinator.Snapshot().Prompts);
-        Assert.Equal("expired", recovered.Request.Status);
-        Assert.False(recovered.NeedsRefresh);
-        Assert.Equal(1, gateway.Reads);
 
         ReactorHostControl? host = null;
         ChatThemeProofScope? scope = null;
+        async Task AssertUnconfirmedAsync(string text, string capture)
+        {
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                () => FindDescendants<ScrollViewer>(host!).Any(panel =>
+                    AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel"
+                    && FindSummaryPeer(panel, "ChatQuestionResult_expired-refresh")?.GetName() == text),
+                $"unconfirmed question summary: {text}"));
+            await ui.RunOnUIAsync(async () =>
+            {
+                var panel = Control<ScrollViewer>(host!, "ChatQuestionPanel");
+                AssertSummary(panel, "expired-refresh", text, "Which platform?", "Platform: " + text);
+                Assert.Empty(FindDescendants<Button>(panel));
+                await VisualTestCapture.CaptureAsync(panel, capture);
+            });
+        }
         try
         {
             await ui.RunOnUIAsync(() =>
@@ -648,20 +658,49 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 ui.Container.Children.Add(host);
             });
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
-                () => FindDescendants<ScrollViewer>(host!).Any(panel =>
-                    AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel"
-                    && FindSummaryPeer(panel, "ChatQuestionResult_expired-refresh") is not null),
-                "locally expired question result render"));
-            await ui.RunOnUIAsync(async () =>
+                () => FindDescendants<Border>(host!).Any(card =>
+                    AutomationProperties.GetAutomationId(card) == "ChatQuestion_expired-refresh"),
+                "pending question card render"));
+
+            gateway.SetConnected(false);
+            clock.Advance(TimeSpan.FromSeconds(3));
+            await AssertUnconfirmedAsync("This question is expired or disconnected.",
+                "Reactor-question-local-expiry-disconnected");
+
+            // The Gateway read is held so the reconnected state is observable before its outcome.
+            gateway.SetConnected(true);
+            await AssertUnconfirmedAsync("Checking question status.", "Reactor-question-local-expiry-checking");
+            Assert.Equal(1, gateway.Reads);
+
+            recovery.SetResult(outcome);
+            if (outcome == "answered")
             {
-                var panel = Control<ScrollViewer>(host!, "ChatQuestionPanel");
-                AssertSummary(panel, "expired-refresh", "Question expired", "Which platform?", "Platform: Expired");
-                Assert.Empty(FindDescendants<Button>(panel));
-                await VisualTestCapture.CaptureAsync(panel, "Reactor-question-local-expiry-summary");
-            });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => !FindDescendants<FrameworkElement>(host!).Any(element =>
+                        AutomationProperties.GetAutomationId(element).StartsWith("ChatQuestion", StringComparison.Ordinal)),
+                    "recovered answer removes the question panel"));
+                Assert.Equal("answered", Assert.Single(coordinator.Snapshot().Prompts).Request.Status);
+            }
+            else
+            {
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => FindDescendants<ScrollViewer>(host!).Any(panel =>
+                        AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel"
+                        && FindSummaryPeer(panel, "ChatQuestionResult_expired-refresh")?.GetName() == "Question expired"),
+                    "recovered expiry summary"));
+                await ui.RunOnUIAsync(async () =>
+                {
+                    var panel = Control<ScrollViewer>(host!, "ChatQuestionPanel");
+                    AssertSummary(panel, "expired-refresh", "Question expired", "Which platform?", "Platform: Expired");
+                    Assert.Empty(FindDescendants<Button>(panel));
+                    await VisualTestCapture.CaptureAsync(panel, "Reactor-question-local-expiry-summary");
+                });
+            }
+            Assert.Equal(1, gateway.Reads);
         }
         finally
         {
+            recovery.TrySetCanceled();
             await ui.RunOnUIAsync(() =>
             {
                 ui.Container.Children.Clear();
@@ -755,11 +794,13 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
         internal TaskCompletionSource<string> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal IReadOnlyDictionary<string, string[]>? Answers { get; private set; }
         internal int Reads { get; private set; }
+        internal TaskCompletionSource<string>? Recovery { get; init; }
         public Task<GatewayQuestionList> ListQuestionsAsync() => Task.FromResult(new GatewayQuestionList(true, []));
-        public Task<GatewayQuestionRequest> GetQuestionAsync(string id)
+        public async Task<GatewayQuestionRequest> GetQuestionAsync(string id)
         {
             Reads++;
-            return Task.FromResult(_requests[id] with { Status = "expired" });
+            var status = Recovery is null ? "expired" : await Recovery.Task;
+            return _requests[id] with { Status = status };
         }
         public Task<string> ResolveQuestionAsync(string id, IReadOnlyDictionary<string, string[]>? answers)
         {

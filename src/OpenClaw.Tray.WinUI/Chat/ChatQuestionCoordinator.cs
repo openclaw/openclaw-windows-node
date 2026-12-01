@@ -418,7 +418,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         while (_resolved.Count > 256)
             _resolved.Remove(_resolved.MinBy(pair => pair.Value.Revision).Key);
         foreach (var prompt in _prompts.Values.Where(prompt => prompt.Request.Status != "pending"
-                     && !prompt.NeedsRefresh && !prompt.LocallyExpired && !prompt.AwaitingResolution)
+                     && !prompt.NeedsRefresh && !prompt.AwaitingResolution)
                      .OrderByDescending(prompt => prompt.Request.CreatedAtMs).Skip(3).ToArray())
             _prompts.Remove(prompt.Request.Id);
     }
@@ -472,10 +472,12 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     || pair.Value.Request.ExpiresAtMs > _clock.GetUtcNow().ToUnixTimeMilliseconds())
                     continue;
                 // Local clock expiry is not an authoritative terminal tombstone.
+                // Submit-time errors no longer apply; an uncertain answer keeps its checking notice.
                 _prompts[pair.Key] = pair.Value with
                 {
                     Request = pair.Value.Request with { Status = "expired" },
                     Submitting = false, NeedsRefresh = true, LocallyExpired = true, Revision = ++_revision,
+                    Error = pair.Value.AwaitingResolution ? pair.Value.Error : null,
                 };
                 changed = true;
             }
