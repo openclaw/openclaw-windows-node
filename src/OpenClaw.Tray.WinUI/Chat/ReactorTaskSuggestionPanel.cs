@@ -554,7 +554,8 @@ internal sealed class ReactorTaskSuggestionCard : Component<ReactorTaskSuggestio
     private static ButtonElement IconButton(string glyph, string label, string id, Action click) => Button(Glyph(glyph), click)
         .SubtleButton().Width(32).Height(32).Padding(0).ThemedCorner(8).AutomationId(id).AutomationName(label)
         .Set(KeepFocusInside).ToolTip(label);
-    private static ButtonElement Primary(string label, Action click, bool play = false, bool accent = true) => Button(play ? HStack(5, Glyph(FluentIconCatalog.TaskStart, 12), TextBlock(label)) : TextBlock(label), click)
+    private static ButtonElement Primary(string label, Action click, bool play = false, bool accent = true) => Button(play ? HStack(5,
+            Glyph(FluentIconCatalog.TaskStart, 12).VAlign(VerticalAlignment.Center), TextBlock(label).VAlign(VerticalAlignment.Center)) : TextBlock(label), click)
         .AutomationName(label).MinHeight(34).Padding(12, 0).Set(button => StylePrimary(button, accent)).Set(KeepFocusInside);
     private static ButtonElement PrimaryGlyph(string glyph, string label, string id, bool accent) => Button(Glyph(glyph, 12), null)
         .AutomationName(label).AutomationId(id).MinHeight(34).Padding(0).Set(button => StylePrimary(button, accent)).Set(KeepFocusInside);
