@@ -191,6 +191,12 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
         return new ChatHelperComposerState(hidden, placeholder);
     }
 
+    /// <summary>A masked value gets its own input only where typed text is accepted; buttons answer other steps.</summary>
+    internal static bool ShowsSecretInput(AskOpenClawSnapshot snapshot) =>
+        snapshot.SensitiveInput && (snapshot.Step is null
+            ? snapshot.Question is not { AllowsFreeText: false }
+            : snapshot.Step.Kind == SystemAgentChatStepKind.Text);
+
     private void OnConversationChanged(object? sender, EventArgs e)
     {
         // Publishing under one lock keeps snapshots ordered when the conversation raises from several threads.

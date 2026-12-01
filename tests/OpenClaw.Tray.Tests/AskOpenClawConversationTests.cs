@@ -337,6 +337,22 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Fact]
+    public async Task InferenceUnavailableAfterAnUnknownTurn_ShowsAiUnavailableAndKeepsTheRowUnknown()
+    {
+        var f = await Fixture.ReadyAsync();
+        f.Wire.Chat.Enqueue(Throw(Detail(GatewayRequestErrors.SystemAgentSessionInvalidated)));
+        f.Wire.Chat.Enqueue(Throw(Detail(GatewayRequestErrors.SystemAgentInferenceUnavailable)));
+
+        Assert.False(await f.Conversation.SendMessageAsync("Fix WhatsApp"));
+
+        Assert.Equal(["history", "welcome", "message", "welcome"], f.Wire.Kinds());
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal(AskOpenClawNotice.AiUnavailable, snapshot.Notice);
+        Assert.True(snapshot.CanRetry);
+        Assert.Contains(snapshot.Entries, entry => entry.Text == "Fix WhatsApp" && entry.OutcomeUnknown);
+    }
+
+    [Fact]
     public async Task SessionInvalidatedRefusal_ReturnsTheAnswerAndMintsANewIdOnce()
     {
         var f = await Fixture.ReadyAsync(TextStep);
@@ -711,19 +727,21 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Theory]
-    [InlineData("""{"reply":"Hi"}""", false, "Ask")]
-    [InlineData("""{"reply":"Name?","step":{"id":"n","type":"text","placeholder":"Your name"}}""", false, "Your name")]
-    [InlineData("""{"reply":"Key?","step":{"id":"k","type":"text","sensitive":true,"placeholder":"sk-..."}}""", true, "Ask")]
-    [InlineData("""{"reply":"Pick","step":{"id":"s","type":"select","options":[{"value":"a","label":"A"}]}}""", true, "Ask")]
-    [InlineData("""{"reply":"Q","question":{"id":"q","header":"H","question":"Q?","options":[{"label":"Yes"}]}}""", true, "Ask")]
-    [InlineData("""{"reply":"Q","question":{"id":"q","header":"H","question":"Q?","options":[{"label":"Yes"}],"isOther":true}}""", false, "Ask")]
-    public async Task ChatProvider_ComposerGivesWayToCardsButKeepsFreeText(string welcome, bool hidden, string placeholder)
+    [InlineData("""{"reply":"Hi"}""", false, "Ask", false)]
+    [InlineData("""{"reply":"Name?","step":{"id":"n","type":"text","placeholder":"Your name"}}""", false, "Your name", false)]
+    [InlineData("""{"reply":"Key?","step":{"id":"k","type":"text","sensitive":true,"placeholder":"sk-..."}}""", true, "Ask", true)]
+    [InlineData("""{"reply":"Token?","sensitive":true}""", true, "Ask", true)]
+    [InlineData("""{"reply":"Pick","step":{"id":"s","type":"select","options":[{"value":"a","label":"A"}]}}""", true, "Ask", false)]
+    [InlineData("""{"reply":"Pick","step":{"id":"s","type":"select","sensitive":true,"options":[{"value":"a","label":"A"}]}}""", true, "Ask", false)]
+    [InlineData("""{"reply":"Q","question":{"id":"q","header":"H","question":"Q?","options":[{"label":"Yes"}]}}""", true, "Ask", false)]
+    [InlineData("""{"reply":"Q","question":{"id":"q","header":"H","question":"Q?","options":[{"label":"Yes"}],"isOther":true}}""", false, "Ask", false)]
+    public async Task ChatProvider_ComposerGivesWayToCardsButKeepsFreeText(string welcome, bool hidden, string placeholder, bool secret)
     {
         var f = await Fixture.ReadyAsync(welcome);
+        var snapshot = f.Conversation.Snapshot();
 
-        Assert.Equal(
-            new ChatHelperComposerState(hidden, placeholder),
-            AskOpenClawChatDataProvider.ComposerState(f.Conversation.Snapshot(), "Ask"));
+        Assert.Equal(new ChatHelperComposerState(hidden, placeholder), AskOpenClawChatDataProvider.ComposerState(snapshot, "Ask"));
+        Assert.Equal(secret, AskOpenClawChatDataProvider.ShowsSecretInput(snapshot));
     }
 
     [Theory]

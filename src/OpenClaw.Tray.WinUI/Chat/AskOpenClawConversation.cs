@@ -644,8 +644,8 @@ public sealed class AskOpenClawConversation
                 _sync = SyncNeed.Rejoin;
             return restarted;
         }
-        if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable &&
-            _notice != AskOpenClawNotice.ReplyUnknown)
+        // Set up AI outranks ReplyUnknown; the row's own marker keeps that turn's uncertainty.
+        if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable)
         {
             _notice = AskOpenClawNotice.AiUnavailable;
             _failureOperation = AskOpenClawFailureOperation.None;

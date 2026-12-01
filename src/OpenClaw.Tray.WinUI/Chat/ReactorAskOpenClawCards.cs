@@ -91,7 +91,7 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
             cards.Add(StepCard(conversation, snapshot, step, ready, picked, setPicked, linkFailed, setLinkFailed,
                     props.OnOpenControlUi)
                 .WithKey("step-" + step.Id));
-        if (snapshot.SensitiveInput || snapshot.Step is { Kind: SystemAgentChatStepKind.Text, Sensitive: true })
+        if (AskOpenClawChatDataProvider.ShowsSecretInput(snapshot))
         {
             async Task SendSensitiveInputAsync(string value, string sessionId, string contextKey)
             {
