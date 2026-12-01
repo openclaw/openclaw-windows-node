@@ -891,10 +891,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         foreach (var session in sessions)
             byKey.TryAdd(session.Key, session);
         var keys = sessions.Select(session => session.Key).ToList();
-        DependencyObject? focusedRow = Root.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as Control : null;
-        while (focusedRow is not null and not NavigationViewItem)
-            focusedRow = VisualTreeHelper.GetParent(focusedRow);
-        var shown = rows.Sync(NavView.MenuItems, start, keys,
+        var shown = ReconcileRowsKeepingFocus(Root.XamlRoot, focusedRow => rows.Sync(NavView.MenuItems, start, keys,
             key => CreateSessionItem(byKey[key], automationPrefix),
             (key, row) =>
             {
@@ -903,13 +900,36 @@ public sealed partial class WorkspaceWindow : WindowEx
                 item.IsSelected = false;
                 AutomationProperties.SetAutomationId(item, $"{automationPrefix}:{key}");
                 ApplySessionItem(item, byKey[key]);
-            }, keepMounted: focusedRow);
+            }, keepMounted: focusedRow));
         foreach (var (key, row) in keys.Distinct(StringComparer.Ordinal).Zip(shown))
         {
             if (row is not NavigationViewItem item) continue;
             if (!Equals(item.Tag, byKey[key])) ApplySessionItem(item, byKey[key]);
             _sessionActionVisibility[item]();
         }
+    }
+
+    /// <summary>
+    /// Runs a sidebar row reconciliation without letting it take focus held outside the rows.
+    /// NavigationView's ItemsRepeater learns of focus changes from asynchronous focus events, so removing
+    /// a row it still records as focused moves focus to a neighboring row, even when focus left that row
+    /// earlier in the same dispatcher turn (for example for Archive's Undo). The reconciliation receives
+    /// the row that contains focus, if any, so it can keep that row mounted.
+    /// </summary>
+    internal static T ReconcileRowsKeepingFocus<T>(XamlRoot? root, Func<NavigationViewItem?, T> reconcile)
+    {
+        if (root is null) return reconcile(null);
+        var focused = FocusManager.GetFocusedElement(root) as Control;
+        DependencyObject? row = focused;
+        while (row is not null and not NavigationViewItem)
+            row = VisualTreeHelper.GetParent(row);
+        var state = focused?.FocusState ?? FocusState.Unfocused;
+        var result = reconcile(row as NavigationViewItem);
+        // Focus inside a removed row must move on, so only focus held outside the rows is restored.
+        if (row is null && focused is not null && state != FocusState.Unfocused
+            && !ReferenceEquals(FocusManager.GetFocusedElement(root), focused))
+            focused.Focus(state);
+        return result;
     }
 
     private NavigationViewItem CreateSessionItem(WorkspaceSession session, string automationPrefix)

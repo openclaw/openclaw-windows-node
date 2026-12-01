@@ -136,9 +136,11 @@ InfoBar; Undo restores the archived row and its pinned flag, not its previous
 position or the open conversation. When Archive is pressed from the keyboard,
 focus moves to that Undo button because the focused row is removed. Focus waits
 for the new button to load, so a fast Gateway reply cannot leave focus on the
-first navigation item. A Gateway connection
-change or replacement notice invalidates the Undo action. Each Undo can be used
-once; a late result cannot dismiss a newer notice. If an earlier Undo fails
+first navigation item. Removing a row also restores focus held outside the rows,
+because NavigationView moves focus to a neighboring row when the row it last saw
+focused is removed in the same dispatcher turn that Undo takes focus. A Gateway
+connection change or replacement notice invalidates the Undo action. Each Undo
+can be used once; a late result cannot dismiss a newer notice. If an earlier Undo fails
 after a newer notice appears, its error goes to the in-app Inbox instead. A
 timeout means the outcome is unknown. The action buttons have
 localized accessible names and tooltips.

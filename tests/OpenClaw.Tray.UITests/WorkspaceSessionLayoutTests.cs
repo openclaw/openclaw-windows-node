@@ -385,6 +385,54 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
     }
 
     [Fact]
+    public async Task RemovingTheArchivedRowKeepsKeyboardFocusThatAlreadyMovedToUndo()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var archive = new Button { Content = "Archive" };
+            var archived = new NavigationViewItem
+            {
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = "Archived" }, archive } },
+            };
+            var nav = new NavigationView
+            {
+                PaneDisplayMode = NavigationViewPaneDisplayMode.Left, IsSettingsVisible = false, IsPaneToggleButtonVisible = false,
+                IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed, Width = 900, Height = 600,
+            };
+            nav.MenuItems.Add(new NavigationViewItem { Content = "Home" });
+            nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Sessions" });
+            nav.MenuItems.Add(archived);
+            nav.MenuItems.Add(new NavigationViewItem { Content = "Research" });
+            var undo = new Button { Content = "Undo" };
+            nav.Content = new InfoBar { Message = "Archived", ActionButton = undo, IsOpen = true };
+            ui.Container.Children.Add(nav);
+            try
+            {
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => undo.IsLoaded && archive.IsLoaded && archive.ActualWidth > 0 && archive.Focus(FocusState.Keyboard),
+                    "Archive takes keyboard focus");
+                // Let NavigationView record the archived row as its focused row.
+                await ui.YieldToRenderAsync();
+                await ui.YieldToRenderAsync();
+
+                // The Archive continuation focuses Undo, and the sessions reply removes the row in the same turn.
+                Assert.True(undo.Focus(FocusState.Keyboard));
+                WorkspaceWindow.ReconcileRowsKeepingFocus(nav.XamlRoot, focusedRow =>
+                {
+                    Assert.Null(focusedRow);
+                    return nav.MenuItems.Remove(archived);
+                });
+
+                for (var i = 0; i < 3; i++)
+                    await ui.YieldToRenderAsync();
+                Assert.Same(undo, Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(nav.XamlRoot));
+                Assert.Equal(FocusState.Keyboard, undo.FocusState);
+            }
+            finally { ui.Container.Children.Remove(nav); }
+        });
+    }
+
+    [Fact]
     public async Task OverflowingTitleInkRunsToTheSlotEdgeBeforeFading()
     {
         if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
