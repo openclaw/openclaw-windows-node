@@ -21,7 +21,17 @@ public static class GatewayRequestErrors
         Cron.CronProtocol.JobChangedCode, Cron.CronProtocol.JobNotFoundCode,
         SessionFileNotFound, SessionFileExpired, SessionFileTooLarge,
         SessionParticipationRequired,
+        SystemAgentInferenceUnavailable, SystemAgentSessionInvalidated,
     };
+
+    /// <summary><c>openclaw.chat</c> cannot run because no usable model is configured (Gateway <c>error.details.code</c>).</summary>
+    public const string SystemAgentInferenceUnavailable = "system_agent_inference_unavailable";
+
+    /// <summary>
+    /// The <c>openclaw.chat</c> session is gone or belongs to another caller (reset, evicted, wizard step with no
+    /// live session, or lost to an inference failure mid-turn); mint a new session id (Gateway <c>error.details.code</c>).
+    /// </summary>
+    public const string SystemAgentSessionInvalidated = "system_agent_session_invalidated";
 
     /// <summary>The caller is no longer allowed to read the session (Gateway <c>error.details.code</c>).</summary>
     public const string SessionParticipationRequired = "SESSION_PARTICIPATION_REQUIRED";

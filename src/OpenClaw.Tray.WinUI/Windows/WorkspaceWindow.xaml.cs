@@ -172,6 +172,7 @@ public sealed partial class WorkspaceWindow : WindowEx
             (Environment.GetEnvironmentVariable("OPENCLAW_ACCESSIBILITY_TEST_SESSIONS") == "1"
             && Environment.GetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR") is { Length: > 0 }));
         WirePins();
+        WireHomeTabs();
     }
 
     internal static string Text(string key) => LocalizationHelper.GetString($"WorkspaceShell_{key}");
@@ -188,6 +189,8 @@ public sealed partial class WorkspaceWindow : WindowEx
     internal bool TryNavigate(WorkspaceDestination destination, bool preserveConversation = true)
     {
         if (IsClosed) return false;
+        // Older or disconnected Gateways do not offer the helper; deep links and MCP report the refusal.
+        if (destination.Page == WorkspacePageId.AskOpenClaw && !HelperAvailable()) return false;
         if (preserveConversation && destination is { Page: WorkspacePageId.Home, SessionKey: null })
             destination = _navigation.ChatDestination;
         if (_deferred.ShouldDefer(destination != Destination) && DeferWhileModalOpen(() => Navigate(destination, preserveConversation)))
@@ -215,7 +218,9 @@ public sealed partial class WorkspaceWindow : WindowEx
             ? _settings?.IsSectionShown(destination.CompanionTag ?? "settings") == true
             : destination.Page == WorkspacePageId.Home
                 ? ContentHost.Children.Contains(_chat)
-                : ContentHost.Children.FirstOrDefault() is NotificationsPage);
+                : destination.Page == WorkspacePageId.AskOpenClaw
+                    ? IsAskOpenClawShown()
+                    : ContentHost.Children.FirstOrDefault() is NotificationsPage);
 
     internal void OpenCompanion(CompanionPageId page, string? agentId = null) =>
         OpenSettings(WorkspaceNavigation.CompanionTag(page, agentId ?? SelectedAgentId ?? "main"));
@@ -345,9 +350,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         Navigate(new(WorkspacePageId.Home, sessionKey));
 
     private void NavigateHome() =>
-        Navigate(new(WorkspacePageId.Home,
-            WorkspaceProjection.HomeSessionKey(_state.Sessions, SelectedAgentId, CurrentApp.GatewayClient?.MainSessionKey)),
-            preserveConversation: false);
+        Navigate(ResolveHomeDestination(), preserveConversation: false);
 
     private void OnChatSessionSelected(string sessionKey, string? previousSessionKey)
     {
@@ -475,6 +478,10 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (destination.Page == WorkspacePageId.Home)
         {
             ContentHost.Children.Add(_chat);
+        }
+        else if (destination.Page == WorkspacePageId.AskOpenClaw)
+        {
+            ContentHost.Children.Add(EnsureAskHost());
         }
         else
         {
@@ -627,6 +634,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (DeferWhileModalOpen(ExitSettings)) return;
         _sidebarInvoked = false;
         // Like Back/Forward, never return to a pinned Gateway page that is no longer available.
+        if (!HelperAvailable())
+            _navigation.PruneAskOpenClaw(ResolveHomeDestination());
         PruneUnavailableGatewayHistory();
         var destination = _navigation.AppDestination;
         Navigate(destination);
@@ -744,6 +753,8 @@ public sealed partial class WorkspaceWindow : WindowEx
             var selected = Destination.Page == WorkspacePageId.Home
                 ? items.FirstOrDefault(item => item.Tag is WorkspaceSession session && session.Key == Destination.SessionKey)
                     ?? HomeItem
+                : Destination.Page == WorkspacePageId.AskOpenClaw
+                    ? HomeItem
                 : Destination is { Page: WorkspacePageId.Settings, Embedded: true }
                     ? items.FirstOrDefault(item => item.Tag is PinnedPageTag pin && IsPinDestination(pin))
                     : null;
@@ -1120,11 +1131,15 @@ public sealed partial class WorkspaceWindow : WindowEx
         var wasCurrent = _navigation.RemoveSession(key, next?.Key);
         if (wasChatDestination)
             _chat.ClearRemovedSession(key);
+        else
+            _chat.DiscardSessionDraft(key);
         if (wasCurrent)
             RenderDestination();
         UpdateNavigationSelection();
         UpdateHistoryButtons();
     }
+
+    internal void OnSessionDeleted(string key) => LeaveSession(key);
 
     private void OnStateChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -1142,7 +1157,10 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (e.PropertyName == nameof(AppState.Status) && _state.Status == ConnectionStatus.Connected)
             _ = RefreshAsync();
         if (e.PropertyName == nameof(AppState.Status))
+        {
             UpdateConnectionStatus(CurrentApp.ConnectionManager?.CurrentSnapshot, _state.Status);
+            OnHomeTabsConnectionChanged();
+        }
         if (e.PropertyName == nameof(AppState.UpdateInfo))
             UpdateAvailableBadge();
     }
@@ -1373,7 +1391,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         }
         if (string.Equals(route, "chat", StringComparison.OrdinalIgnoreCase))
         {
-            NavigateHome();
+            // "Open chat" means the agent's main chat, even when Home remembers the Ask OpenClaw tab.
+            Navigate(new WorkspaceDestination(WorkspacePageId.Home, HomeKey()), preserveConversation: false);
             return;
         }
         try
@@ -1676,7 +1695,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         var title = session is null ? "" : SessionTitleFormatter.Format(session, _state.Sessions);
         SessionTitleText.Text = title;
         ToolTipService.SetToolTip(SessionTitleText, title);
-        SessionTitleHost.Visibility = string.IsNullOrWhiteSpace(title) ? Visibility.Collapsed : Visibility.Visible;
+        if (!ApplyHomeTabsTitle())
+            SessionTitleHost.Visibility = string.IsNullOrWhiteSpace(title) ? Visibility.Collapsed : Visibility.Visible;
         _titleRow.Update(_sidePanel, IsChatSurfaceShown() && !OperationInfo.IsOpen && !_chat.HasBannerAboveChat,
             // Expanded tabs also leave the session title and reopen-sidebar button clear.
             NavView.IsPaneOpen ? 0 : PaneToggleChrome.ActualWidth);
@@ -2105,6 +2125,7 @@ public sealed partial class WorkspaceWindow : WindowEx
             footer.Close();
         _gatewayStatusFlyout.Hide();
         ContentHost.Children.Clear();
+        UnwireHomeTabs();
         _preparedSettings?.Dispose();
         _preparedSettings = null;
         if (_settings is { } settings)

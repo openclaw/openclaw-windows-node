@@ -280,6 +280,12 @@ internal sealed class ChatHistoryState
                         ParentCallId: entry.ToolParentCallId, ActivityFacts: entry.ToolActivityFacts));
                 entries.Add(KeepToolResultFacts(enriched.Entries.Single(), entry));
                 reunitedTools.Add(current.Id);
+                if (detail is not null &&
+                    (detail.HandoffStartTimestampMs is not null || detail.HandoffStartFromProducer))
+                {
+                    var liveMetadata = metadata.GetValueOrDefault(current.Id) ?? new(null, null);
+                    metadata[current.Id] = liveMetadata.MergeHandoffTimingFrom(detail);
+                }
                 continue;
             }
             if (detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
@@ -460,6 +466,15 @@ internal sealed class ChatHistoryState
                 rebuiltMetadata[retained.Id] = metadata;
             return retained;
         }
+        void PreserveHandoffTiming(string historyEntryId, ChatEntryMetadata? liveMetadata)
+        {
+            if (liveMetadata is null ||
+                liveMetadata.HandoffStartTimestampMs is null && !liveMetadata.HandoffStartFromProducer)
+                return;
+
+            var historyMetadata = rebuiltMetadata.GetValueOrDefault(historyEntryId) ?? new(null, null);
+            rebuiltMetadata[historyEntryId] = historyMetadata.MergeHandoffTimingFrom(liveMetadata);
+        }
         foreach (var entry in prior.Entries)
         {
             priorMetadata.TryGetValue(entry.Id, out var metadata);
@@ -503,6 +518,8 @@ internal sealed class ChatHistoryState
                 {
                     entries[toolIndex] = KeepToolResultFacts(entries[toolIndex], entry);
                 }
+                if (entry.ToolName == "sessions_yield")
+                    PreserveHandoffTiming(persisted.Id, metadata);
                 // Live tool rows carry timestamps, so a same-label sibling must not content-match this row.
                 if (contentTimestamps.TryGetValue(ContentKey(persisted.Kind, persisted.Text), out var persistedTimes))
                     persistedTimes.RemoveAll(value => value.Entry.Id == persisted.Id);

@@ -163,5 +163,6 @@ internal sealed class SettingsStore : ISettingsStore
         public bool OpenChatLinksExternally { set => _settings.OpenChatLinksExternally = value; }
         public bool ShowChatLinkPreviews { set => _settings.ShowChatLinkPreviews = value; }
         public void SetPagePinned(string scopeKey, string tag, bool pinned) => _settings.TogglePinnedPage(scopeKey, tag, pinned);
+        public void SetHomeTab(string? scopeKey, WorkspaceHomeTab tab) => _settings.SetHomeTab(scopeKey, WorkspaceHomeTabs.Tag(tab));
     }
 }

@@ -556,7 +556,7 @@ x-colophon:
       accentText:
         resource: AccentTextFillColorPrimaryBrush
         themes: { dark: "#99ebff", highContrast: "#ffffff" }
-        usage: Outlined accent badge text and border, and chat picker accent text. Native SystemAccentColorDark2 in light, Light3 in dark, and SystemColorWindowTextColor in high contrast; not AccentFillColorDefaultBrush.
+        usage: Outlined accent badge text and border, chat picker accent text, and waiting-for-answer or waiting-for-approval labels in inline handoff rows. Native SystemAccentColorDark2 in light, Light3 in dark, and SystemColorWindowTextColor in high contrast; not AccentFillColorDefaultBrush.
       setupCardFill:
         resource: CardBackgroundFillColorDefaultBrush
         themes: { dark: "#ffffff0d", highContrast: "#000000" }
@@ -1160,7 +1160,7 @@ Personality: native, trustworthy, calm, precise.
 - **line** {colors.line}: Borders, dividers. Fluent CardStrokeColorDefault / DividerStroke.
 - **accent** {colors.accent}: Primary actions, links, selection, focus. Follows SystemAccentColor (default AccentDark1 on light).
 - **accentInk** {colors.accentInk}: Text/glyphs on accent fills.
-- **accentText** {colors.accentText}: `AccentTextFillColorPrimaryBrush` for outlined accent badge text and border, and chat picker accent text. It uses Dark2 in light and Light3 in dark, not the primary button fill palette.
+- **accentText** {colors.accentText}: `AccentTextFillColorPrimaryBrush` for outlined accent badge text and border, chat picker accent text, and waiting-for-answer or waiting-for-approval labels in inline handoff rows. It uses Dark2 in light and Light3 in dark, not the primary button fill palette.
 - **Settings cards:** {colors.setupCardFill} and {colors.setupCardStroke} preserve `CardBackgroundFillColorDefaultBrush` and `CardStrokeColorDefaultBrush`, including their alpha. The frame owns the single backplate and 1px border. Actionable expander headers have separate hover/pressed layers; ordinary settings rows and expanded children stay static around their action controls. The setup wizard no longer paints this backplate: its rows are transparent and separated by `setupHairline`. The `setup*` token names are retained because Settings still binds these native resources.
 - **Setup window:** {colors.setupHairline} (`DividerStrokeColorDefault`) separates setup rows and groups. {colors.setupTile} (`SubtleFillColorSecondary`) fills resting 40px glyph and provider tiles, and {colors.setupTileSelected} marks the selected choice's tile. The companion pane uses {colors.setupBubble} and {colors.setupBubbleInk} for the speech bubble, and the brand decoration {colors.setupGlow}, {colors.setupMascotShadow} and {colors.setupBackdropTint}, which is transparent in high contrast. The step timeline uses {colors.setupStepFuture} rings, {colors.setupStepConnector} connectors and {colors.setupStepDoneGlyph} checks on `positive` circles.
 - **Automations agenda:** measure the agenda's own width. Its columns stack below 820 DIPs; below 1000 DIPs the collapsed upcoming budget is four rows (at most three per group) and the earlier-runs budget is three. Wider agendas use six upcoming rows (at most four per group) and five earlier runs. A lone row stays visible regardless of budget. Expansion state survives resizing, and each automation uses an independent native Expander with Windows-owned animation and reduced-motion behavior. Only an explicit reveal scrolls and focuses a row.

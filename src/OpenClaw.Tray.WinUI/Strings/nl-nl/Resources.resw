@@ -5385,6 +5385,15 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>apparaattoken</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>Tailscale-account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Aanmelden met mijn Tailscale-account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>Chat en het dashboard werken als je Tailscale-gebruiker, niet als de gedeelde eigenaar. Companion stuurt het gedeelde token van deze Gateway daarvoor niet meer mee.</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>onbekend</value>
   </data>
@@ -8142,7 +8151,11 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>Geen subagenten in de huidige sessielijst.</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>Subagenten: {0} actief, {1} klaar</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>Actief</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>Gepauzeerd</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>Op de achtergrond</value></data>
+  <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>Actief op de achtergrond</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>In wachtrij</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>Wachten op goedkeuring</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>Klaar</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>Gestopt</value></data>
   <data name="Chat_Subagents_Failed" xml:space="preserve"><value>Mislukt</value></data>
@@ -10345,6 +10358,46 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Volg gedelegeerd werk vanuit dit gesprek.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets en tabbladen die deze sessie heeft gepubliceerd.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Er zijn nog geen panelen beschikbaar voor dit gesprek.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Vraag het OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Word wakker, mijn vriend!</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw kon deze actie niet voltooien. Controleer de huidige vraag voordat u doorgaat.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Kan uw AI niet verbinden</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Annuleren</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Bericht aan OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Vraag naar installatie, kanalen, modellen of een probleem</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Doorgaan</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Code kopiëren</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Maak verbinding met een Gateway om OpenClaw om hulp te vragen.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw kon de bewerking niet voltooien. Controleer het gesprek voordat u doorgaat.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Of typ hieronder uw eigen antwoord.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>De nieuwste gespreksgeschiedenis kan niet worden geladen. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen voordat u verdergaat.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>De link kan niet worden geopend.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Gesprek laden…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>Nee</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>Geen</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Uw bericht is niet verzonden. Controleer de verbinding en probeer het opnieuw.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Link openen</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Er zijn geen opties beschikbaar voor deze stap. Open de Control UI om verder te gaan.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Control UI openen</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Bezorgstatus onbekend</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Niet verzonden</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Controleer het gesprek voordat u opnieuw verzendt; uw bericht wordt niet automatisch opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het gesprek te vernieuwen; uw bericht wordt niet opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Het gesprek kon na deze actie niet worden hersteld. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het opnieuw te laden; de actie wordt niet opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Ask OpenClaw kon niet worden gestart. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om een nieuw gesprek te starten.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Voer de waarde in. Deze wordt niet weergegeven.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Verborgen waarde verzonden</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw is een nieuw gesprek begonnen. Stuur uw bericht opnieuw om door te gaan.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>AI instellen</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Verzenden</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Bevestigen</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>Deze Gateway ondersteunt Vraag het OpenClaw niet.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Deze stap wordt nog niet ondersteund in de Windows-app. Ga verder in de webbeheerinterface of annuleer de stap.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Ja</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (aanbevolen)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>De code verloopt over {0} minuten.</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>Voorgestelde taken</value>
   </data>

@@ -55,4 +55,5 @@ public sealed record ChatTimelinePresentationContext(
     string? ActiveReasoningId = null,
     // Provider-lifetime learned-skill Undo state; null hides Undo.
     ChatSkillUndoTracker? SkillUndo = null,
-    string? ActiveToolActivityKey = null);
+    string? ActiveToolActivityKey = null,
+    Func<string, bool>? CanOpenHandoffSession = null);

@@ -7,7 +7,8 @@ namespace OpenClawTray.Chat;
 
 public sealed record ChatRunProgressPresentation(
     DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, string Label, bool Active, bool Waiting,
-    long? OutputTokens = null, DateTimeOffset? RetryAt = null, string? RunId = null)
+    long? OutputTokens = null, DateTimeOffset? RetryAt = null, string? RunId = null,
+    ChatSubagentWaitPresentation? SubagentWait = null)
 {
     /// <summary>A yielded parent may still be waiting for work, even though its own turn is inactive.</summary>
     public bool IsInProgress => Active || Waiting;
@@ -19,7 +20,8 @@ internal static class ChatRunProgressProjection
     internal const int StatusSwapMilliseconds = 220;
 
     internal static bool NeedsClock(ChatRunProgressPresentation progress, DateTimeOffset now) =>
-        progress.IsInProgress && (progress.RetryAt > now ||
+        progress.IsInProgress &&
+        (progress.RetryAt > now || progress.SubagentWait is not null ||
             progress.StartedAt.HasValue && (progress.Waiting || !progress.EndedAt.HasValue));
 
     /// <summary>
@@ -30,8 +32,12 @@ internal static class ChatRunProgressProjection
         startedAtMs is { } started && nowMs - started < StatusSwapMilliseconds;
 
     internal static ChatRunProgressPresentation? Project(ChatTimelineState timeline, bool awaitingQuestion = false,
-        bool awaitingSubagents = false, IReadOnlyDictionary<string, ChatEntryMetadata>? metadata = null)
+        bool awaitingSubagents = false, IReadOnlyDictionary<string, ChatEntryMetadata>? metadata = null,
+        ChatSubagentWaitPresentation? subagentWait = null)
     {
+        awaitingSubagents = subagentWait is { } wait
+            ? !timeline.TurnActive || timeline.RunUsage?.RunId == wait.RunId
+            : awaitingSubagents && !timeline.TurnActive;
         var waiting = awaitingQuestion || timeline.PendingPermission is not null
             || timeline.ProgressText == "Waiting for approval" || awaitingSubagents;
         if (!timeline.TurnActive && !waiting)
@@ -51,6 +57,10 @@ internal static class ChatRunProgressProjection
             : "Working";
         var retryAt = label == RetryLabel && timeline.ProgressRetryAtMs is { } retryAtMs
             ? DateTimeOffset.FromUnixTimeMilliseconds(retryAtMs) : (DateTimeOffset?)null;
+        if (label == "Waiting for subagents")
+            return new(subagentWait?.WaitStartedAt ?? timeline.TurnStartedAt,
+                timeline.TurnEndedAt, label, timeline.TurnActive, waiting,
+                RunId: timeline.RunUsage?.RunId, SubagentWait: subagentWait);
         var request = RequestUsage(timeline, metadata);
         var started = request is { } aggregate && (timeline.TurnStartedAt is null || aggregate.Start < timeline.TurnStartedAt)
             ? aggregate.Start : timeline.TurnStartedAt;

@@ -41,6 +41,27 @@ public sealed record OpenClawReactorChatRootProps(
 
     /// <summary>Side-panel state for this mount, shared with window chrome such as the title-bar toggle.</summary>
     internal ChatConversationPanelState Panels { get; init; } = new();
+
+    /// <summary>The Gateway offers Ask OpenClaw, so the empty chat leaves system health to that tab.</summary>
+    internal bool AskOpenClawAvailable { get; init; }
+
+    /// <summary>
+    /// Helper conversations (Ask OpenClaw) render their live cards in the question slot above the
+    /// composer, given the viewport width and height. A helper mount shows no welcome or placement pickers.
+    /// </summary>
+    internal Func<double, double, Element>? HelperAccessory { get; init; }
+
+    /// <summary>
+    /// Read at each render: hides the composer while the helper waits for a card answer or a secret,
+    /// and supplies its connected placeholder (the helper's prompt or a text step's hint).
+    /// </summary>
+    internal Func<ChatHelperComposerState>? HelperComposer { get; init; }
+
+    /// <summary>Assistant identity for providers without a roster or identity source.</summary>
+    internal ChatAgentIdentity? AssistantIdentityOverride { get; init; }
+
+    /// <summary>Text-only composer: no attachments, voice, model or command controls.</summary>
+    internal bool MinimalComposer { get; init; }
 }
 
 /// <summary>
@@ -352,7 +373,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         var mode = historyFailed && isEmptyConversation
             ? ReactorChatTimelineMode.HistoryUnavailable
             : effectiveThread is null
-                   || (isEmptyConversation && !emptyConversationIsAuthoritative)
+                   || (isEmptyConversation && !emptyConversationIsAuthoritative && props.HelperAccessory is null)
             ? ReactorChatTimelineMode.Loading
             : isEmptyConversation
                 ? ReactorChatTimelineMode.Empty
@@ -461,7 +482,12 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 effectiveThread is not null && questionSnapshot?.Prompts.Any(prompt =>
                     prompt.Request.Status == "pending" && ChatQuestionCoordinator.Matches(
                         prompt.Request, effectiveThread.Id, effectiveThread.AgentId)) == true,
-                awaitingSubagents: isGatewayConnected && effectiveThread?.WaitingForSubagents == true, metadata: entryMetadata),
+                awaitingSubagents: isGatewayConnected && effectiveThread?.WaitingForSubagents == true,
+                metadata: entryMetadata,
+                subagentWait: isGatewayConnected
+                    ? ChatSubagentPresentation.ProjectWait(
+                        effectiveThread, timeline, snapshot.Threads, entryMetadata, questionSnapshot, snapshot.Timelines)
+                    : null),
             fileDownloader,
             Session: effectiveThread,
             ShowReasoning: showChatThinking &&
@@ -482,8 +508,17 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             ChildThreads: subagentChildren,
             OnOpenWorkspaceFile: nativeProvider is not null && _panels.AreSubagentsReady && panelSession is { } fileSession
                 ? path => _panels.OpenFile(new(fileSession, path), panelRevision) : null,
-            CanOpenSession: isGatewayConnected && panelSession is { } parentSession
-                ? key => ChatToolRowLinks.IsOpenableSubagent(snapshot.Threads, parentSession, key)
+            CanOpenSession: isGatewayConnected && panelSession is { } toolParentSession
+                ? key => latestSnapshot.Current is { } current &&
+                    string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) &&
+                    ChatToolRowLinks.IsOpenableSubagent(
+                        current.Threads, selectedIdRef.Current, toolParentSession, key)
+                : null,
+            CanOpenHandoffSession: isGatewayConnected && panelSession is { } handoffParentSession
+                ? key => latestSnapshot.Current is { } current &&
+                    string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) &&
+                    ChatToolRowLinks.IsOpenableHandoffChild(
+                        current.Threads, selectedIdRef.Current, handoffParentSession, key)
                 : null,
             OnOpenSession: isGatewayConnected
                 ? key => props.ComposerSession.Controller.TrySelectSession(key) : null,
@@ -555,7 +590,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 }
             }
         }), assistantAgentId, isGatewayConnected, (object?)identitySource ?? this, selectedRosterAgent ?? (object)this);
-        var assistantIdentity = selectedRosterAgent?.ToChatAgentIdentity() ??
+        var assistantIdentity = props.AssistantIdentityOverride ?? selectedRosterAgent?.ToChatAgentIdentity() ??
             (string.Equals(loadedAssistantIdentity?.AgentId, assistantAgentId, StringComparison.Ordinal)
                 ? loadedAssistantIdentity
                 : null);
@@ -919,7 +954,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             prompt.Request.Status == "pending"
             && ChatQuestionCoordinator.Matches(prompt.Request, effectiveThread.Id, effectiveThread.AgentId));
         var questionCollapsed = pendingQuestion is not null && collapsedQuestionId == pendingQuestion.Request.Id;
-        var composerVisible = pendingQuestion is null || questionCollapsed;
+        var helperComposer = props.HelperComposer?.Invoke();
+        var composerVisible = (pendingQuestion is null || questionCollapsed) && helperComposer?.Hidden != true;
         Element composerElement;
         if (effectiveThread is null)
         {
@@ -945,7 +981,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 ShowPlacementPickers = !props.Compact && placementHistoryReady
                     && mode == ReactorChatTimelineMode.Empty
                     && draft?.UsesGatewayDefaultAgent != true
-                    && props.AgentRosterSource?.AgentsListUnsupported != true,
+                    && props.AgentRosterSource?.AgentsListUnsupported != true
+                    && props.HelperAccessory is null,
                 PlacementTargetIsEmpty = isEmptyConversation,
                 PlacementHistoryReady = placementHistoryReady,
                 PlacementTargetIsNew = isComposeOnly,
@@ -961,17 +998,21 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 snapshot,
                 () => setScrollToBottomToken(scrollToBottomToken + 1),
                 Compact: props.Compact,
-                Throughput: props.Provider as IChatThroughputSource));
+                Throughput: props.Provider as IChatThroughputSource,
+                Minimal: props.MinimalComposer,
+                PlaceholderOverride: helperComposer?.Placeholder));
         }
 
-        var questions = props.Provider is OpenClawChatDataProvider { Questions: { } questionCoordinator }
+        var questions = props.HelperAccessory is { } helperAccessory
+            ? helperAccessory(viewportWidth, viewportHeight)
+            : props.Provider is OpenClawChatDataProvider { Questions: { } questionCoordinator }
             && effectiveThread is not null
                 ? Component<ReactorQuestionPanel, ReactorQuestionPanelProps>(
                     new(questionCoordinator, effectiveThread.Id, effectiveThread.AgentId, viewportWidth, viewportHeight,
                         collapsed => setCollapsedQuestionId(collapsed ? pendingQuestion?.Request.Id : null), questionCollapsed))
                 : Empty();
         var composerAreaRef = this.UseElementRef<ChatMotionHost>();
-        var showWelcome = !props.Compact && mode == ReactorChatTimelineMode.Empty;
+        var showWelcome = !props.Compact && mode == ReactorChatTimelineMode.Empty && props.HelperAccessory is null;
         var taskWelcomeMode = UseRef(showWelcome);
         taskWelcomeMode.Current = showWelcome;
         var ensureTaskComposerVisible = UseMemo<Action>(() => () =>
@@ -1012,7 +1053,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 showWelcome
                     ? ReactorChatWelcome.Secondary(
                             ChatWelcomePresentation.RecentChats(snapshot.Threads, effectiveThread?.Id, effectiveThread?.AgentId),
-                            key => props.ComposerSession.Controller.TrySelectSession(key), onSuggestionPicked, firstSendInFlight)
+                            key => props.ComposerSession.Controller.TrySelectSession(key), onSuggestionPicked, firstSendInFlight,
+                            props.AskOpenClawAvailable)
                         .Margin(ChatVisuals.Gutter(viewportWidth), 12, ChatVisuals.Gutter(viewportWidth), 24)
                         .Grid(row: 1)
                     : Empty().Grid(row: 1))

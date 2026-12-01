@@ -466,7 +466,77 @@ review, for example on disconnect, also forgets an open dialog so a returning
 review never reopens it. The card fades in over 140 ms when it appears. The native card never acknowledges or resumes the run;
 continuation remains a web-chat action.
 
-Child-agent status instead opens through the **Subagents** pill above the
+While the parent waits after a confirmed `sessions_yield`, the inline run status
+names the known direct child sessions involved in that handoff, including
+non-subagent children, with status badges and links where navigation is
+available. It follows the pinned
+[web subagent-wait projection](https://github.com/openclaw/openclaw/blob/9607124398c5b900b6fffe96d8ca3a08b7a53974/ui/src/pages/chat/chat-subagent-wait.ts)
+for attention-first status order, paused, background, running and settled
+states. Web also promotes an active Gateway `agentStatus.attention` note;
+Windows does not yet project that session field, so its attention-first rows
+come from matched pending questions and pending child approvals. A pending
+question is projected as **Waiting for your answer** only when its request names
+that child's exact session and any supplied agent ID matches. Questions are
+session-scoped and can outlive a
+transcript turn, so their optional run ID is not compared with the child's
+latest-run identity. Rows follow the web's attention-first status order; within
+each status, Windows preserves session-created order using the Gateway's
+write-once session creation time, then the run start time for older rows, with
+session ID as the final fallback. Rows keep stable session-ID child order while
+their grid positions, tab indices, and set positions follow visible status
+order. This preserves a focused child across status changes; native screen
+reader traversal order remains unverified. A local tab-navigation scope and
+per-row tab indices keep keyboard traversal in visible order without imposing
+those indices on surrounding chat controls.
+Waiting-for-answer and waiting-for-approval labels use native accent text;
+failures keep the critical brush and other statuses use secondary text.
+Background rows say Running in background, matching Web without changing the
+separate Subagents tab label. Nested waits are labeled Running, and unknown
+ended rows Done, also matching Web. UI Automation set positions expose the
+visible order. Native screen-reader traversal remains unverified. A handoff
+session link is rendered only while the latest selection and snapshot still
+identify the same unarchived direct child. Existing tool-row links remain
+limited to direct subagents.
+
+The handoff uses the timestamp on the assistant transcript message containing
+the matching yield call, matching the pinned web projection. Timestamps from a
+live producer `start` or non-transcript chat frame are provisional until that
+transcript timestamp is available; duplicate live starts cannot move it, and a
+later start cannot replace transcript timing. Neither path uses a preparatory
+tool-input timestamp or local fallback. The roster includes queued or unfinished
+direct children and children paused on a yield, including runs that start after
+the parent's persisted `EndedAt`; current waits have no upper bound from that
+parent timestamp. Other settled children appear only when their `EndedAt` is at
+or after the handoff start. This uses the
+current Gateway session snapshot, not an exhaustive child query, so the wait
+does not advertise a total count. The parent's active-subagent flag establishes
+the wait; when it is false, only original direct-child lifecycle facts
+classified as yielded or background can establish it, not merely an active or
+queued child. Pending question and approval labels do not erase that lifecycle
+evidence. A later user message, assistant response or different parent run supersedes the yield even
+when the session snapshot still reports waiting. Pending approvals are read from
+each child's own timeline and shown in that child's handoff status.
+Missing or unmatched run identity, receipt or usable handoff timestamp leaves
+the generic waiting message
+rather than guessing which children are involved. An inactive timeline ignores
+stale usage from a previous run; an active timeline still requires a matching
+run identity before naming children.
+
+Windows elapsed time starts at the parent's persisted `EndedAt` and remains
+visible even if every listed yielded child is paused without background work,
+because the Windows session snapshot is not exhaustive and cannot prove that no
+other child is working. Unlike Windows, the pinned web working-indicator
+renderer omits elapsed time while `waitingSubagents` is active. Its `pausedOnly`
+projection describes the roster but does not control timer visibility. Settled
+rows alone do not keep a wait visible after the parent's active-subagent flag
+clears. This is display guidance, not a deadline, and Gateway/client clock skew
+can affect the duration. The parent's output-token count is not shown while
+waiting on children. Question and approval prompts take precedence, and
+resuming the parent or disconnecting removes the inline child roster. When a
+generic wait has no verified child projection, its elapsed indicator keeps the
+parent turn's start time.
+
+The broader child-agent status list opens through the **Subagents** pill above the
 composer. The pill appears while any of the selected chat's non-archived direct
 subagents in the Gateway's current session snapshot is running, waiting, or
 queued, and stays while the Subagents tab is open. Once every subagent has
@@ -1371,6 +1441,22 @@ upgrade is required. Clicking a suggestion sends its displayed text through the
 normal chat send path. Copy uses the app's startup UI language and the existing
 Windows resource fallback, independently of the connected Gateway version.
 
+When the connected Gateway offers Ask OpenClaw, Workspace chat welcomes omit the
+**Check system health** starter, because the Ask OpenClaw tab on Home owns setup
+and repair. Chat surfaces outside Workspace keep all four prompts. When Ask OpenClaw
+hands off to an agent with its hatch draft, Workspace opens that agent's main
+chat and prefills the draft only if the same session is still showing and its
+composer is empty. Otherwise the draft is skipped and nothing is sent.
+
+The Ask OpenClaw tab renders on this same chat surface: the same timeline
+bubbles, assistant avatar, thinking row and composer as an agent chat, with the
+OpenClaw identity. Its composer is text only, with no attachments, voice, model
+or command controls, and Send stays disabled while a reply is pending. The
+helper's questions, wizard steps, hidden-value input and notices render as
+cards in the slot above the composer. The composer gives way to them when an
+answer must come from a card or a secret, and returns for free text. The tab
+shows no welcome starters or Environment and Workspace pickers.
+
 An authoritative empty chat also shows **Environment** and **Workspace** pickers
 above the writing surface. They use the same native toolbar chrome and searchable,
 single-selection flyouts as the model picker. Labels shrink at narrow widths;
@@ -1394,7 +1480,12 @@ the Gateway response, and only then sends the message. Abandoning an unsent draf
 creates no Gateway session. Drafts and explicit location choices survive composer
 remounts while the same Gateway client remains authoritative; switching Gateways
 discards those local identities. Older sessions and explicit forks do not inherit
-draft state. If `agents.list` is explicitly unsupported, new chats defer a
+draft state. Removing a session discards only its conversation draft and fences
+its pending pre-dispatch send; selecting it again starts with a fresh draft.
+Removing the active session also hides but retains the mounted composer host,
+preserving other conversations' drafts. Delayed voice and attachment
+completions follow the current local-to-Gateway draft mapping, and failed sends
+restore submitted text before any newer follow-up text. If `agents.list` is explicitly unsupported, new chats defer a
 Gateway-default `sessions.create` request until Send and use only its confirmed
 returned key. This compatibility path does not offer unverified location pickers.
 Discovery and preparation failures preserve the draft and attachments.
@@ -1442,6 +1533,34 @@ A completed `/new` request cannot override a newer session or page navigation;
 the successful session remains discoverable without pulling the user back into chat.
 
 Workspace's sidebar owns session selection; the composer has no session picker.
+Draft text and attachments belong to their conversation for the lifetime of the
+mounted chat host, unless that conversation is removed. Removing any session
+discards only its draft; removing the active session also hides the host,
+preserving drafts for other conversations. Switching conversations shows that conversation's draft,
+initially empty, and returning restores its unsent content. A new chat retains
+the same draft when its local identity becomes a Gateway session. Attachment
+picker and clipboard results are applied to the conversation active when the
+operation began, even if navigation changes before the result is ready. If a
+Gateway session already has a separate draft when the local identity is
+materialized, the drafts remain separate until the first message is accepted.
+Promotion then merges any remaining local follow-up text and attachments into
+the Gateway draft, preserving its existing content and attachments. Voice
+transcripts are applied to the conversation where recording began.
+Once Send is admitted locally, the submitted text and attachments leave the
+editor before any new-chat preparation and without waiting for the Gateway
+acknowledgement. This is a local presentation change, not confirmation of
+delivery. Lifecycle commands leave the editor only after they succeed. Text
+typed before the editor clears is kept; when it extends the submitted text, only
+the submitted prefix is removed. If the text was otherwise edited, it remains
+intact to avoid discarding the user's changes. A failed, refused or uncertain
+send, including failed new-chat preparation, restores its submitted
+text before any newer follow-up text, separated by a newline, and restores only
+submitted attachments still present at dispatch, ahead of later additions,
+always in the originating conversation. The attempted message also remains
+visible in its failed queue row. Cancelled lifecycle commands retain the
+original input. Legacy WebChat mode keeps
+the native composer mounted while any
+conversation has a draft or a send is active.
 The footer has a leading Attach ("+") action followed by the Node Sandbox shield,
 one model-name picker, and quiet secondary actions beside the primary
 Send/Stop action. Every control stays
