@@ -28,4 +28,65 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     [Fact]
     public void Remove_MissingShortcutDoesNotThrow() =>
         InstallerStartupShortcut.Remove(_startupDirectory, "OpenClaw Companion");
+
+    [Fact]
+    public void Remove_LockedShortcutThrowsAndStillReportsPresent()
+    {
+        var path = WriteShortcut();
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() => InstallerStartupShortcut.Remove(_startupDirectory, Name));
+            Assert.True(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+        }
+    }
+
+    [Fact]
+    public void RemoveAfter_FailedCleanupStillRemovesShortcutAndRethrows()
+    {
+        WriteShortcut();
+        var failure = new InvalidOperationException("task");
+
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            InstallerStartupShortcut.RemoveAfter(() => throw failure, _startupDirectory, Name));
+
+        Assert.Same(failure, thrown);
+        Assert.False(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+    }
+
+    [Fact]
+    public void RemoveAfter_LockedShortcutRunsCleanupFirstAndReportsFailure()
+    {
+        var path = WriteShortcut();
+        var cleaned = false;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() =>
+                InstallerStartupShortcut.RemoveAfter(() => cleaned = true, _startupDirectory, Name));
+        }
+
+        Assert.True(cleaned);
+        Assert.True(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+    }
+
+    [Fact]
+    public void RemoveAfter_BothFailingKeepsTheCleanupFailure()
+    {
+        var path = WriteShortcut();
+        var failure = new InvalidOperationException("task");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var thrown = Assert.Throws<InvalidOperationException>(() =>
+                InstallerStartupShortcut.RemoveAfter(() => throw failure, _startupDirectory, Name));
+            Assert.Same(failure, thrown);
+        }
+    }
+
+    private const string Name = "OpenClaw Companion";
+
+    private string WriteShortcut()
+    {
+        var path = InstallerStartupShortcut.PathFor(_startupDirectory, Name);
+        File.WriteAllText(path, "shortcut");
+        return path;
+    }
 }
