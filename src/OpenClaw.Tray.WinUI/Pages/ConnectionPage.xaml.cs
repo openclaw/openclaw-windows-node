@@ -1670,6 +1670,8 @@ public sealed partial class ConnectionPage : Page
 
     private static string InferAuthModeLabel(GatewayRecord rec)
     {
+        if (rec.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale)
+            return LocalizationHelper.GetString("ConnectionPage_AuthModeTailscale");
         if (!string.IsNullOrEmpty(rec.BootstrapToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeBootstrap");
         if (!string.IsNullOrEmpty(rec.SharedGatewayToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeSharedToken");
         // No credential on the record itself → likely paired (device token
@@ -1920,6 +1922,20 @@ public sealed partial class ConnectionPage : Page
         var openDashboard = new MenuFlyoutItem { Text = LocalizationHelper.GetString("ConnectionPage_OpenDashboard"), Tag = row.Id };
         openDashboard.Click += OnSavedRowOpenDashboard;
         flyout.Items.Add(openDashboard);
+        if (_gatewayRegistry?.GetById(row.Id) is { } rowRecord &&
+            (rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ||
+             IsTailscaleServeUrl(rowRecord.Url)))
+        {
+            var tailscaleSignIn = new ToggleMenuFlyoutItem
+            {
+                Text = LocalizationHelper.GetString("ConnectionPage_TailscaleSignIn"),
+                IsChecked = rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale,
+                Tag = row.Id,
+            };
+            ToolTipService.SetToolTip(tailscaleSignIn, LocalizationHelper.GetString("ConnectionPage_TailscaleSignInHint"));
+            tailscaleSignIn.Click += OnSavedRowTailscaleSignIn;
+            flyout.Items.Add(tailscaleSignIn);
+        }
         if (row.HasHostTerminal)
         {
             var openTerminal = new MenuFlyoutItem { Text = row.HostTerminalLabel, Tag = row.Id };
@@ -2010,7 +2026,6 @@ public sealed partial class ConnectionPage : Page
         ClearAddGatewaySshFields();
         // Direct is default — make sure the selector is on Direct.
         // Pre-fill the most common local gateway URL.
-        DirectOperatorAuthentication.SelectedIndex = 0;
         DirectUrlBox.Text = "ws://127.0.0.1:18789";
         DirectTokenBox.Text = "";
         DirectNameBox.Text = "";
@@ -2550,7 +2565,6 @@ public sealed partial class ConnectionPage : Page
         _userIntent = UserIntent.AddingGateway;
         DirectUrlBox.Text = rec.Url;
         DirectTokenBox.Text = rec.SharedGatewayToken ?? "";
-        DirectOperatorAuthentication.SelectedIndex = rec.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ? 1 : 0;
         DirectNameBox.Text = rec.FriendlyName ?? "";
         if (rec.SshTunnel != null)
         {
@@ -2654,22 +2668,16 @@ public sealed partial class ConnectionPage : Page
         if (sender is not MenuFlyoutItem item || item.Tag is not string gwId) return;
         var rec = _gatewayRegistry?.GetById(gwId);
         if (rec == null) return;
-        if (rec.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale)
-        {
-            if (!await ((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedPersonalGatewayId: gwId))
-                CurrentApp.ShowTransientConnectionError(LocalizationHelper.GetString("PersonalDashboard_Unavailable"));
-            return;
-        }
         try
         {
-            if (!string.IsNullOrWhiteSpace(rec.SharedGatewayToken))
+            if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
             {
                 var provenanceService = CurrentApp.ManagedLocalPortProvenance;
                 if (provenanceService is null)
                     return;
                 _ = await provenanceService.InspectAsync(rec);
                 var candidate = new GatewayCredential(
-                    rec.SharedGatewayToken!,
+                    rec.OperatorSharedGatewayToken!,
                     IsBootstrapToken: false,
                     CredentialResolver.SourceSharedGatewayToken);
                 if (CurrentApp.InteractiveEndpointAuthorizer?.IsCredentialAllowed(rec, candidate) != true)
@@ -2683,8 +2691,8 @@ public sealed partial class ConnectionPage : Page
             if (!GatewayDashboardUrlBuilder.TryBuild(
                     rec.Url,
                     path: null,
-                    rec.SharedGatewayToken,
-                    appendSharedGatewayToken: !string.IsNullOrWhiteSpace(rec.SharedGatewayToken),
+                    rec.OperatorSharedGatewayToken,
+                    appendSharedGatewayToken: !string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken),
                     out var url,
                     out _))
             {
@@ -2701,6 +2709,32 @@ public sealed partial class ConnectionPage : Page
         }
     }
 
+    // Tailscale Serve is the only route that carries a verified Tailscale person.
+    private static bool IsTailscaleServeUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) &&
+        uri.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
+
+    private void OnSavedRowTailscaleSignIn(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            () => OnSavedRowTailscaleSignInAsync(sender),
+            new AppLogger(),
+            nameof(OnSavedRowTailscaleSignIn));
+
+    private async Task OnSavedRowTailscaleSignInAsync(object sender)
+    {
+        if (sender is not ToggleMenuFlyoutItem item || item.Tag is not string gwId || _gatewayRegistry is null) return;
+        var mode = item.IsChecked
+            ? OperatorAuthenticationMode.PersonalTailscale
+            : OperatorAuthenticationMode.GatewayCredential;
+        if (_gatewayRegistry.UpdateAndSave(gwId, record => record with { OperatorAuthentication = mode }) is null)
+            return;
+        // Credentials are resolved per connect, so the active Gateway switches identity on reconnect.
+        if (_connectionManager is not null &&
+            string.Equals(_gatewayRegistry.ActiveGatewayId, gwId, StringComparison.Ordinal))
+            await _connectionManager.ReconnectAsync();
+    }
+
     private void OnSavedRowEdit(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuFlyoutItem item || item.Tag is not string gwId) return;
@@ -2711,7 +2745,6 @@ public sealed partial class ConnectionPage : Page
         _userIntent = UserIntent.AddingGateway;
         DirectUrlBox.Text = rec.Url;
         DirectTokenBox.Text = rec.SharedGatewayToken ?? "";
-        DirectOperatorAuthentication.SelectedIndex = rec.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ? 1 : 0;
         DirectNameBox.Text = rec.FriendlyName ?? "";
         if (rec.SshTunnel != null)
         {
@@ -2799,16 +2832,6 @@ public sealed partial class ConnectionPage : Page
         UpdateRemoteSetupAdvice();
     }
 
-    private void OnDirectOperatorAuthenticationChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (DirectTokenBox is null || DirectAuthHintText is null || DirectPersonalHint is null) return;
-        var personal = DirectOperatorAuthentication.SelectedIndex == 1;
-        DirectTokenBox.Visibility = personal ? Visibility.Collapsed : Visibility.Visible;
-        DirectAuthHintText.Visibility = personal ? Visibility.Collapsed : Visibility.Visible;
-        DirectPersonalHint.Visibility = personal ? Visibility.Visible : Visibility.Collapsed;
-        if (AddResultText is not null) AddResultText.Text = string.Empty;
-    }
-
     private void OnDirectUrlLostFocus(object sender, RoutedEventArgs e)
     {
         var url = DirectUrlBox.Text?.Trim();
@@ -2820,7 +2843,6 @@ public sealed partial class ConnectionPage : Page
 
     private void AutoFillTokenForUrl(string? url, bool force = false)
     {
-        if (DirectOperatorAuthentication?.SelectedIndex == 1) return;
         if (string.IsNullOrWhiteSpace(url) || (!force && !string.IsNullOrEmpty(DirectTokenBox.Text)))
             return;
         var match = _gatewayRegistry?.GetAll().FirstOrDefault(g =>
@@ -2952,8 +2974,7 @@ public sealed partial class ConnectionPage : Page
         if (_gatewayDirectConnectService is null) return;
 
         var url = DirectUrlBox.Text?.Trim();
-        var personal = DirectOperatorAuthentication.SelectedIndex == 1;
-        var token = personal ? null : DirectTokenBox.Text?.Trim();
+        var token = DirectTokenBox.Text?.Trim();
         var friendly = DirectNameBox.Text?.Trim();
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -2961,11 +2982,6 @@ public sealed partial class ConnectionPage : Page
             return;
         }
 
-        if (personal && !GatewayPersonalAuthenticationPolicy.TryNormalizeGatewayUrl(url, out _, out _))
-        {
-            AddResultText.Text = LocalizationHelper.GetString("ConnectionPage_PersonalRouteRequired");
-            return;
-        }
         url = GatewayUrlHelper.NormalizeForWebSocket(url);
 
         if (!TryBuildAddSshTunnelConfig(out var sshConfig, out var sshError))
@@ -2974,11 +2990,6 @@ public sealed partial class ConnectionPage : Page
             return;
         }
 
-        if (personal && sshConfig is not null)
-        {
-            AddResultText.Text = LocalizationHelper.GetString("ConnectionPage_PersonalRouteRequired");
-            return;
-        }
         AddSaveButton.IsEnabled = false;
         AddResultText.Text = sshConfig is null
             ? LocalizationHelper.GetString("ConnectionPage_Connecting")
@@ -3007,20 +3018,17 @@ public sealed partial class ConnectionPage : Page
                         friendly,
                         sshConfig,
                         _editingGatewayId,
-                        PreserveExistingSharedTokenWhenMissing: true,
-                        OperatorAuthentication: personal ? OperatorAuthenticationMode.PersonalTailscale : OperatorAuthenticationMode.GatewayCredential)
+                        PreserveExistingSharedTokenWhenMissing: true)
                     : new GatewayDirectConnectRequest(
                         url,
                         submittedToken,
                         friendly,
                         sshConfig,
                         _editingGatewayId,
-                        PreserveExistingSharedTokenWhenMissing: personal,
-                        OperatorAuthentication: personal ? OperatorAuthenticationMode.PersonalTailscale : OperatorAuthenticationMode.GatewayCredential));
+                        PreserveExistingSharedTokenWhenMissing: false));
             if (result.Outcome == GatewayDirectConnectOutcome.Failed)
             {
-                var errorKey = GatewayPersonalErrorPresentation.ResourceKey(result.ErrorKind, result.RollbackIncomplete);
-                AddResultText.Text = $"✗ {(errorKey is null ? result.Error : LocalizationHelper.GetString(errorKey))}";
+                AddResultText.Text = $"✗ {result.Error}";
                 return;
             }
 

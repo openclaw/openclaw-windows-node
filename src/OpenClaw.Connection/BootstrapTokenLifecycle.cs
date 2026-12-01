@@ -228,8 +228,7 @@ internal sealed class BootstrapTokenLifecycle
         var selected = resolved;
         lock (_stateLock)
         {
-            if (record.OperatorAuthentication == OperatorAuthenticationMode.GatewayCredential &&
-                _forceBootstrapForGatewayRecordId == record.Id &&
+            if (_forceBootstrapForGatewayRecordId == record.Id &&
                 !string.IsNullOrWhiteSpace(record.BootstrapToken))
             {
                 var credential = new GatewayCredential(
@@ -391,7 +390,7 @@ internal sealed class BootstrapTokenLifecycle
         }
 
         var record = _registry.GetById(attempt.GatewayRecordId);
-        if (record is null || record.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale)
+        if (record is null)
             return false;
 
         var hasSharedToken = !string.IsNullOrWhiteSpace(record.SharedGatewayToken);

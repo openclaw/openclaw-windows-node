@@ -13,21 +13,6 @@ public class CredentialResolverTests
         _resolver = new CredentialResolver(_mockReader);
     }
 
-    [Fact]
-    public void PersonalOperatorIgnoresStoredOperatorCredentialsAndPreservesNodeResolution()
-    {
-        var record = new GatewayRecord { Id = "personal", Url = "wss://fixture.example.ts.net",
-            OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
-            SharedGatewayToken = "shared", BootstrapToken = "bootstrap" };
-        _mockReader.OperatorReadResult = DeviceTokenReadResult.Corrupt("must not be used");
-        _mockReader.NodeToken = "node-token";
-        var personal = Assert.IsType<GatewayCredential>(_resolver.ResolveOperator(record, "/fixture"));
-        Assert.Empty(personal.Token);
-        Assert.Equal(OperatorAuthenticationMode.PersonalTailscale, personal.OperatorAuthentication);
-        Assert.Equal("node-token", _resolver.ResolveNode(record, "/fixture")!.Token);
-        Assert.Equal("shared", record.SharedGatewayToken);
-    }
-
     // ─── Operator resolution ───
 
     [Fact]
@@ -68,6 +53,26 @@ public class CredentialResolverTests
         Assert.Equal("shared", result.Token);
         Assert.False(result.IsBootstrapToken);
         Assert.Equal(CredentialResolver.SourceSharedGatewayToken, result.Source);
+    }
+
+    [Fact]
+    public void TailscaleSignIn_NeverHandsTheSharedTokenToTheOperatorOrDashboard()
+    {
+        var record = new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "wss://gateway.tail1.ts.net",
+            SharedGatewayToken = "shared",
+            OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
+        };
+        _mockReader.OperatorToken = null;
+
+        Assert.Null(_resolver.ResolveOperator(record, "/id"));
+        // The node connection keeps the shared token.
+        Assert.Equal("shared", _resolver.ResolveNode(record, "/id")?.Token);
+
+        var paired = new GatewayCredential("paired-tok", false, CredentialResolver.SourceDeviceToken);
+        Assert.Equal(paired, InteractiveGatewayCredentialResolver.ResolveForAssistantMediaHttpSurface(record, paired));
     }
 
     [Fact]

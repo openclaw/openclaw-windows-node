@@ -3128,14 +3128,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             title = LocalizationHelper.GetString("AppNotification_GatewayConnectionFailed_Title");
             var rawError = snapshot.OperatorError;
-            var personalErrorKey = GatewayPersonalErrorPresentation.ResourceKey(snapshot.OperatorErrorKind);
-            message = personalErrorKey is not null
-                ? LocalizationHelper.GetString(personalErrorKey)
-                : string.IsNullOrWhiteSpace(rawError)
-                    ? LocalizationHelper.GetString("AppNotification_GatewayConnectionFailed_DefaultMessage")
-                    : rawError;
+            message = string.IsNullOrWhiteSpace(rawError)
+                ? LocalizationHelper.GetString("AppNotification_GatewayConnectionFailed_DefaultMessage")
+                : rawError;
             severity = AppNotificationSeverity.Error;
-            key = $"operator-error:{personalErrorKey ?? rawError ?? "default"}";
+            key = $"operator-error:{rawError ?? "default"}";
             return true;
         }
 
@@ -4335,20 +4332,19 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }, new AppLogger(), nameof(OpenNativeSetupCompletion));
     }
 
-    private void OpenDashboard(string? path = null, string? expectedPersonalGatewayId = null)
+    private void OpenDashboard(string? path = null)
     {
-        AsyncEventHandlerGuard.Run(async () => await TryOpenDashboardAsync(path, expectedPersonalGatewayId),
+        AsyncEventHandlerGuard.Run(async () => await TryOpenDashboardAsync(path),
             new AppLogger(), nameof(OpenDashboard));
     }
 
-    private Task<bool> TryOpenDashboardAsync(string? path, string? expectedPersonalGatewayId = null)
+    private Task<bool> TryOpenDashboardAsync(string? path)
     {
         var launcher = CreateDashboardLauncher(
             () => AsyncEventHandlerGuard.Run(
                 () => _windowManager?.ShowDashboardLaunchFailureAsync(
-                    () => OpenDashboard(path, expectedPersonalGatewayId))
-                    ?? Task.CompletedTask, new AppLogger(), "Dashboard launch error"),
-            expectedPersonalGatewayId: expectedPersonalGatewayId);
+                    () => OpenDashboard(path))
+                    ?? Task.CompletedTask, new AppLogger(), "Dashboard launch error"));
         return launcher.OpenAsync(path);
     }
 
@@ -4370,26 +4366,19 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     }
 
     private GatewayDashboardLauncher CreateDashboardLauncher(
-        Action reportFailure, SetupNativeCompletion? setupCompletion = null,
-        string? expectedPersonalGatewayId = null) => new(
+        Action reportFailure, SetupNativeCompletion? setupCompletion = null) => new(
         EnsureSshTunnelConfigured,
         () => TryResolveChatCredentials(out var url, out var token, out var source, out var bootstrap, setupCompletion)
             ? new InteractiveGatewayCredential(url, token, bootstrap, source) : null,
         new DashboardBrowser(
             async url => await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url)), Logger.Info).OpenAsync,
         reportFailure,
-        () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId),
-        isPersonalMode: () => expectedPersonalGatewayId is not null ||
-            _gatewayRegistry?.GetActive()?.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale,
-        openPersonalDashboard: setupCompletion is null
-            ? target => _windowManager?.ShowPersonalDashboardAsync(target, expectedPersonalGatewayId) ?? Task.FromResult(false)
-            : null);
+        () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId));
 
     // ── IAppCommands implementation ─────────────────────────────────────
 
     void IAppCommands.OpenDashboard(string? path) => OpenDashboard(path);
-    Task<bool> IAppCommands.TryOpenDashboardAsync(string? path, string? expectedPersonalGatewayId) =>
-        TryOpenDashboardAsync(path, expectedPersonalGatewayId);
+    Task<bool> IAppCommands.TryOpenDashboardAsync(string? path) => TryOpenDashboardAsync(path);
     void IAppCommands.Navigate(string pageTag) => ShowHub(pageTag);
     Task<bool> IAppCommands.TryNavigateAsync(string pageTag, string? chatSessionKey) =>
         _windowManager?.TryShowHubAsync(pageTag, chatSessionKey) ?? Task.FromResult(false);

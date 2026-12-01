@@ -96,8 +96,8 @@ internal sealed class GatewayConnectionValidator(
                     identity.OperatorCredential is null && !identity.OperatorTokenRecoveryAttempted &&
                     GatewayCredentialRecoveryPolicy.IsTransportSafe(candidate))
                 {
-                    var fallback = !string.IsNullOrWhiteSpace(candidate.SharedGatewayToken)
-                        ? new GatewayCredential(candidate.SharedGatewayToken, false, CredentialResolver.SourceSharedGatewayToken)
+                    var fallback = !string.IsNullOrWhiteSpace(candidate.OperatorSharedGatewayToken)
+                        ? new GatewayCredential(candidate.OperatorSharedGatewayToken, false, CredentialResolver.SourceSharedGatewayToken)
                         : !string.IsNullOrWhiteSpace(candidate.BootstrapToken)
                             ? new GatewayCredential(candidate.BootstrapToken, true, CredentialResolver.SourceBootstrapToken)
                             : null;
@@ -151,8 +151,7 @@ internal sealed class GatewayConnectionValidator(
             ignoreStoredDeviceToken: credential.Source != CredentialResolver.SourceDeviceToken,
             persistHandshakeDeviceTokens: false,
             ephemeralOperatorCredential: ephemeralOperatorCredential,
-            useBoundedBootstrapScopes: useBoundedBootstrapScopes,
-            operatorAuthentication: credential.OperatorAuthentication)
+            useBoundedBootstrapScopes: useBoundedBootstrapScopes)
         {
             UseV2Signature = record.IsLocal || record.RequiresV2Signature || credential.IsBootstrapToken
         };
@@ -166,27 +165,8 @@ internal sealed class GatewayConnectionValidator(
         OpenClawGatewayClient client, CancellationToken cancellationToken)
     {
         var completion = new TaskCompletionSource<SetupCodeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void Handshake(object? sender, EventArgs e) => _ = VerifyHandshakeAsync();
-        async Task VerifyHandshakeAsync()
-        {
-            try
-            {
-                if (client.IsPersonalTailscaleAuthentication)
-                {
-                    if (client.PersonalHandshakeConnectionEpoch is not { } epoch)
-                        throw new InvalidOperationException();
-                    var self = await client.ReadPersonalIdentityAsync(epoch).ConfigureAwait(false);
-                    if (!GatewayPersonalAuthenticationPolicy.TryGetCanonicalProfileId(self, out var profile))
-                        throw new InvalidOperationException();
-                    client.VerifyPersonalIdentity(profile, epoch);
-                }
-                completion.TrySetResult(new(SetupCodeOutcome.Success));
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or OperationCanceledException)
-            {
-                completion.TrySetResult(AuthenticationFailure("Personal Tailscale identity could not be verified."));
-            }
-        }
+        void Handshake(object? sender, EventArgs e) =>
+            completion.TrySetResult(new(SetupCodeOutcome.Success));
         void AuthenticationFailed(object? sender, string message) =>
             completion.TrySetResult(AuthenticationFailure(message));
         // Pairing is reported before the Gateway closes the socket. Preserve it as the first result.

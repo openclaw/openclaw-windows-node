@@ -28,8 +28,7 @@ public sealed class GatewayClientFactory : IGatewayClientFactory
             bootstrapPairAsNode: false,
             identityPath: identityPath,
             ignoreStoredDeviceToken: credential.IsBootstrapToken,
-            assistantMediaAuthToken: credential.InteractiveHttpToken,
-            operatorAuthentication: credential.OperatorAuthentication)
+            assistantMediaAuthToken: credential.InteractiveHttpToken)
         {
             SupportsExecApprovals = SupportsExecApprovals,
             ClientIdentity = ClientIdentity,

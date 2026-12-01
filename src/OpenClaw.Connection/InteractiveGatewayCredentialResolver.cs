@@ -13,10 +13,9 @@ public static class InteractiveGatewayCredentialResolver
     internal static GatewayCredential? ResolveForAssistantMediaHttpSurface(
         GatewayRecord record,
         GatewayCredential? fallback) =>
-        record.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ? null :
-        !string.IsNullOrWhiteSpace(record.SharedGatewayToken)
+        !string.IsNullOrWhiteSpace(record.OperatorSharedGatewayToken)
             ? new GatewayCredential(
-                record.SharedGatewayToken!,
+                record.OperatorSharedGatewayToken!,
                 IsBootstrapToken: false,
                 CredentialResolver.SourceSharedGatewayToken)
             : fallback is
@@ -61,11 +60,6 @@ public static class InteractiveGatewayCredentialResolver
         var active = registry?.GetActive();
         if (active != null && !string.IsNullOrWhiteSpace(active.Url))
         {
-            if (active.OperatorAuthentication != OperatorAuthenticationMode.GatewayCredential)
-            {
-                credential = null;
-                return false;
-            }
             if (active.NativePackageFamilyName is not null && authorizeCredential is null)
             {
                 credential = null;
@@ -74,10 +68,11 @@ public static class InteractiveGatewayCredentialResolver
             // For HTTP surfaces (chat), prefer SharedGatewayToken over DeviceToken.
             // DeviceToken is for WebSocket auth (auth.deviceToken); SharedGatewayToken
             // is for HTTP ?token= auth which the chat/dashboard endpoints expect.
-            if (!string.IsNullOrWhiteSpace(active.SharedGatewayToken))
+            // Tailscale sign-in never hands out the shared token.
+            if (!string.IsNullOrWhiteSpace(active.OperatorSharedGatewayToken))
             {
                 var sharedCredential = new GatewayCredential(
-                    active.SharedGatewayToken!,
+                    active.OperatorSharedGatewayToken!,
                     IsBootstrapToken: false,
                     CredentialResolver.SourceSharedGatewayToken);
                 if (authorizeCredential is not null &&
@@ -88,7 +83,7 @@ public static class InteractiveGatewayCredentialResolver
                 }
                 credential = new InteractiveGatewayCredential(
                     active.Url,
-                    active.SharedGatewayToken!,
+                    active.OperatorSharedGatewayToken!,
                     false,
                     CredentialResolver.SourceSharedGatewayToken);
                 return true;

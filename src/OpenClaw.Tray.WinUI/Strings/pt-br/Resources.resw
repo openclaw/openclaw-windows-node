@@ -5361,6 +5361,15 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>token do dispositivo</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>conta Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Entrar com minha conta Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>O chat e o painel agem como seu usuário Tailscale, não como o proprietário compartilhado. O Companion deixa de enviar o token compartilhado deste Gateway para eles.</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>desconhecida</value>
   </data>

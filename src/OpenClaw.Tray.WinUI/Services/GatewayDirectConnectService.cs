@@ -18,8 +18,7 @@ internal sealed record GatewayDirectConnectRequest(
     string? EditingGatewayId = null,
     bool PreserveExistingSharedTokenWhenMissing = false,
     string? BootstrapToken = null,
-    bool NativeSetup = false,
-    OperatorAuthenticationMode OperatorAuthentication = OperatorAuthenticationMode.GatewayCredential);
+    bool NativeSetup = false);
 
 internal sealed record GatewayDirectConnectResult(
     GatewayDirectConnectOutcome Outcome,
@@ -27,8 +26,7 @@ internal sealed record GatewayDirectConnectResult(
     bool GatewayCommitted,
     string? Error = null,
     bool RollbackIncomplete = false,
-    string? EndpointBinding = null,
-    GatewayErrorKind? ErrorKind = null);
+    string? EndpointBinding = null);
 
 /// <summary>
 /// Owns the direct-connect commit/rollback workflow. WinUI surfaces provide input and render the
@@ -73,14 +71,6 @@ internal sealed class GatewayDirectConnectService
         CancellationToken cancellationToken = default,
         GatewayValidationIdentity? preparedIdentity = null)
     {
-        if (!Enum.IsDefined(request.OperatorAuthentication) ||
-            request.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale &&
-            (request.NativeSetup || request.SshTunnel is not null ||
-             !string.IsNullOrWhiteSpace(request.SharedToken) || !string.IsNullOrWhiteSpace(request.BootstrapToken) ||
-             !GatewayPersonalAuthenticationPolicy.TryNormalizeGatewayUrl(request.GatewayUrl, out _, out _)))
-            return Failed(GatewayConnectionSnapshot.Idle, false,
-                "Personal Tailscale authentication requires a direct credential-free wss:// host.ts.net route.");
-
         if (!GatewayUrlHelper.IsValidGatewayUrl(request.GatewayUrl))
         {
             return Failed(
@@ -123,7 +113,6 @@ internal sealed class GatewayDirectConnectService
         var settingsMutated = false;
         var connectionAttemptStarted = false;
         var previousConnectionStopped = false;
-        GatewayErrorKind? connectionFailureKind = null;
         DeviceIdentityReplacementTransaction? candidateIdentityCreation = null;
         GatewayValidationIdentity? validationIdentity = null;
         DeviceIdentityReplacementTransaction? nativeIdentityRollback = null;
@@ -191,7 +180,6 @@ internal sealed class GatewayDirectConnectService
             cancellationToken.ThrowIfCancellationRequested();
             if (snapshot.OperatorState == RoleConnectionState.Error)
             {
-                connectionFailureKind = snapshot.OperatorErrorKind;
                 throw new InvalidOperationException(
                     snapshot.OperatorError ??
                     snapshot.NodeError ??
@@ -299,8 +287,7 @@ internal sealed class GatewayDirectConnectService
                 error,
                 rollbackIncomplete: !string.IsNullOrWhiteSpace(cleanupError) ||
                     !string.IsNullOrWhiteSpace(rollback.Error) ||
-                    !string.IsNullOrWhiteSpace(connectionRestoreError),
-                errorKind: connectionFailureKind);
+                    !string.IsNullOrWhiteSpace(connectionRestoreError));
         }
         finally
         {
@@ -386,7 +373,6 @@ internal sealed class GatewayDirectConnectService
         {
             Id = recordId,
             Url = request.GatewayUrl,
-            OperatorAuthentication = request.OperatorAuthentication,
             FriendlyName = string.IsNullOrWhiteSpace(request.FriendlyName)
                 ? existing?.FriendlyName
                 : request.FriendlyName,
@@ -732,15 +718,13 @@ internal sealed class GatewayDirectConnectService
         GatewayConnectionSnapshot snapshot,
         bool gatewayCommitted,
         string error,
-        bool rollbackIncomplete = false,
-        GatewayErrorKind? errorKind = null) =>
+        bool rollbackIncomplete = false) =>
         new(
             GatewayDirectConnectOutcome.Failed,
             snapshot,
             gatewayCommitted,
             error,
-            rollbackIncomplete,
-            ErrorKind: errorKind);
+            rollbackIncomplete);
 
     private sealed record ConnectionSettingsSnapshot(
         string GatewayUrl,

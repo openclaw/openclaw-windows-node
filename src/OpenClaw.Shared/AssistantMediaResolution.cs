@@ -36,7 +36,4 @@ public enum AssistantFileDownloadStatus
 internal readonly record struct GatewayConnectionLease(
     Guid ClientId,
     long Generation,
-    Uri HttpBaseUri)
-{
-    internal object? PersonalAuthority { get; init; }
-}
+    Uri HttpBaseUri);
