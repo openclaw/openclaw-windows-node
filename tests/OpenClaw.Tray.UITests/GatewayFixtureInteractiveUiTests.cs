@@ -215,6 +215,34 @@ public sealed partial class GatewayFixtureUiTests
 
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
+    public async Task InteractiveChatLinkOpensInConversationSidePanel()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
+            run.Gateway.Interactive!.Playback.Select("nested-tools");
+            await run.InvokeAsync("app.chat.send", new { threadId = GatewayScenario.EmptySessionKey, message = "Synthetic chat link proof." });
+            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "FIXTURE INTERACTIVE COMPLETE"), "answer with links");
+            var linkCondition = new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.Hyperlink);
+            System.Windows.Automation.AutomationElement? link = null;
+            await WaitUiAsync(run, () => (link = FindFirstSnapshotMatch(run, linkCondition,
+                element => element.Cached.Name == "CI attempt 2")) is not null, "rendered chat link");
+            Assert.Null(FindById(run, "ConversationPanelTabs"));
+            Invoke(link!);
+            await WaitUiAsync(run, () => FindById(run, "ConversationPanelTabs") is { } tabs &&
+                tabs.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.SelectionItemPattern.IsSelectedProperty, true)) is { } selected &&
+                selected.Current.Name is { Length: > 0 } name && name is not ("Files" or "Subagents" or "Dashboard"),
+                "link opened as the selected side-panel tab");
+            await CaptureIfRequestedAsync(run, "interactive-chat-link-side-panel.png");
+        }, scenario: GatewayScenario.CreateInteractive());
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
     public async Task InteractiveChatShowsStreamedAnswerAndGatewayApproval()
     {
         await WithAppAsync(async run =>
