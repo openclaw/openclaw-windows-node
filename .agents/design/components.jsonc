@@ -6748,7 +6748,7 @@
     },
     {
       "name": "WorkspaceShell",
-      "note": "Current full-bleed WorkspaceWindow.xaml reference at 0d74aee5f7235472c85298d51af974dc08e29297. The 256-DIP sidebar starts at the top; content is square with only a 1px left divider, not a rounded top corner or horizontal top stroke. The branded 32-DIP title row has been removed. Native TitleBar overlays the content column only, with a 56-DIP drag band and Windows-owned caption controls; this browser crop intentionally does not imitate those controls. Sidebar toolbar keeps Back/Forward/Search in a trailing 40-DIP row with 8-DIP gaps. Search opens the shared NavigationSearchPopup example. Native pane supports 192-480 width, a 4-DIP splitter, collapse/reopen and a 480-DIP content minimum; none is implemented by this fixed browser reference. Owner, Dashboard and Notifications share the footer. Empty/error data is synthetic. Browser navigation buttons do not connect, resize, launch apps or select agents. Native Mica, ComboBox template, drag regions and side-panel passthrough remain production-owned.",
+      "note": "Current full-bleed WorkspaceWindow.xaml reference at 0d74aee5f7235472c85298d51af974dc08e29297. The 256-DIP sidebar starts at the top; content is square with only a 1px left divider, not a rounded top corner or horizontal top stroke. The branded 32-DIP title row has been removed. Native TitleBar overlays the content column only, with a 56-DIP drag band and Windows-owned caption controls; this browser crop intentionally does not imitate those controls. Sidebar toolbar shows the pane toggle at the leading edge and Back/Forward/Search in a trailing 40-DIP row with 8-DIP gaps. Search opens the shared NavigationSearchPopup example. Native pane supports 192-480 width, a 4-DIP splitter, collapse/reopen and a 480-DIP content minimum; none is implemented by this fixed browser reference. Owner, Dashboard and Notifications share the footer. Empty/error data is synthetic. Browser navigation buttons do not connect, resize, launch apps or select agents. Native Mica, ComboBox template, drag regions and side-panel passthrough remain production-owned.",
       "props": {
         "owner": "Owner",
         "status": "Error",
@@ -6809,6 +6809,22 @@
                           "height": 40
                         },
                         "children": [
+                          {
+                            "id": "workspace-pane-toggle",
+                            "component": "SubtleButton",
+                            "props": {
+                              "label": "\uE90C",
+                              "accessibleName": "Toggle sidebar"
+                            },
+                            "layout": {
+                              "width": 40,
+                              "height": 40,
+                              "padding": "0"
+                            },
+                            "appearance": {
+                              "textStyle": "chatIcon"
+                            }
+                          },
                           {
                             "id": "workspace-toolbar-spacer",
                             "el": "span",

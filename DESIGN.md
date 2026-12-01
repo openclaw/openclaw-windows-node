@@ -779,8 +779,8 @@ x-colophon:
         usage: Setup uses SystemAccentColorDark1 / Light2, not the primary button's AccentFillColorDefaultBrush. Blue preview palette only.
       setupAccentTransparent:
         resource: SetupStepGlowBrush
-        themes: { dark: "#99ebff00", highContrast: transparent }
-        usage: Exact transparent end stop of the step radial glow. The native start is SetupAccentBrush.
+        themes: { dark: "#60cdff00", highContrast: transparent }
+        usage: "Transparent end stop of the step radial glow. Native XAML uses #00005FB8 in light and #0060CDFF in dark; the native start is SetupAccentBrush."
       setupStepGlow:
         resource: SetupStepGlowBrush
         themes: { dark: "#99ebff", highContrast: transparent }
@@ -1731,8 +1731,8 @@ glyphs, centered in a 56-DIP native title-bar band to align with the pane toggle
 The right-header footer adds no trailing margin; the stock TitleBar retains
 its minimum drag region and system-caption inset.
 The window's title and icon remain available to Windows task switching. The older screenshot
-and WorkspaceShell browser reference below retain their historical title-row
-geometry and are not current full-bleed chrome proof.
+retains its historical title-row geometry. The WorkspaceShell browser reference
+below uses the current full-bleed geometry; neither establishes native pixel parity.
 
 The native workspace sidebar starts at 256 DIPs. Its trailing 4-DIP splitter
 (spacing step `1`) has no visible grip, stays within the pane's trailing inset,
