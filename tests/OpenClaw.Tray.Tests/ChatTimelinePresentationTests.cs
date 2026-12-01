@@ -20,6 +20,17 @@ public sealed class ChatTimelinePresentationTests
     }
 
     [Fact]
+    public void GatewayChatWebView_AcceptsExternalFileDrops()
+    {
+        var document = System.Xml.Linq.XDocument.Load(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Pages", "ChatPage.xaml"));
+        System.Xml.Linq.XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var webView = document.Descendants().Single(element =>
+            element.Name.LocalName == "WebView2" && (string?)element.Attribute(x + "Name") == "WebView");
+        Assert.Equal("True", (string?)webView.Attribute("AllowDrop"));
+    }
+
+    [Fact]
     public void GatewayDashboard_StaysInConnectionStatusActionsNotChatOrASeparateCard()
     {
         var pages = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Pages");
