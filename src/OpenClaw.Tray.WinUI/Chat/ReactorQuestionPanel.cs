@@ -93,7 +93,7 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
     private static Element Summary(ChatQuestionPrompt prompt, bool connected)
     {
         var request = prompt.Request;
-        var unconfirmed = !prompt.Unconfirmed ? null
+        var unconfirmed = !prompt.LocallyExpired ? null
             : !connected ? L("Chat_Questions_Unavailable", "This question is expired or disconnected.")
             : prompt.Error is { } error ? ErrorText(error)
             : L("Chat_Questions_Checking", "Checking question status.");

@@ -3,13 +3,10 @@ using OpenClawTray.Services;
 
 namespace OpenClawTray.Chat;
 
+// LocallyExpired: the local deadline passed, but the Gateway outcome is still unknown.
 internal sealed record ChatQuestionPrompt(
     GatewayQuestionRequest Request, bool Submitting = false, string? Error = null,
-    bool NeedsRefresh = false, long Revision = 0, bool AwaitingResolution = false, bool LocallyExpired = false)
-{
-    /// <summary>The local deadline passed, but the Gateway outcome is still unknown.</summary>
-    internal bool Unconfirmed => LocallyExpired && (NeedsRefresh || Error is not null);
-}
+    bool NeedsRefresh = false, long Revision = 0, bool AwaitingResolution = false, bool LocallyExpired = false);
 internal sealed record ChatQuestionSnapshot(IReadOnlyList<ChatQuestionPrompt> Prompts, bool Connected, string? Error);
 
 /// <summary>
@@ -116,10 +113,11 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     {
                         if (!prompt.NeedsRefresh || prompt.Submitting)
                             continue;
-                        // A local expiry stops polling but keeps any read error, which stays unconfirmed.
-                        _prompts[id] = prompt.LocallyExpired && !prompt.AwaitingResolution
-                            ? prompt with { NeedsRefresh = false }
-                            : prompt with { Error = ReadError };
+                        // Polling stops. A local expiry becomes bounded history whose outcome stays unconfirmed.
+                        _prompts[id] = prompt with
+                        {
+                            Error = ReadError, NeedsRefresh = !prompt.LocallyExpired || prompt.AwaitingResolution,
+                        };
                     }
                     Trim();
                     retryAllowed = false;
@@ -157,7 +155,9 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                         _failedRefreshes = 0;
                     else if (++_failedRefreshes >= FailuresBeforeNotice)
                         foreach (var (id, prompt) in _prompts.ToArray())
-                            if (prompt is { NeedsRefresh: true, Submitting: false, AwaitingResolution: false })
+                            // Prompts stored during this refresh were read successfully.
+                            if (prompt is { NeedsRefresh: true, Submitting: false, AwaitingResolution: false }
+                                && prompt.Revision <= revision)
                                 _prompts[id] = prompt with { Error = ReadError };
                     var needsRecovery = _prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
                     _refreshTask = null;
@@ -407,7 +407,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         var pending = request.Status == "pending";
         _prompts[request.Id] = new(request,
             Submitting: pending && previous?.Submitting == true,
-            Error: pending && (!recovered || awaitingResolution) ? previous?.Error : null,
+            Error: (pending && !recovered) || awaitingResolution ? previous?.Error : null,
             // A pending read past the local deadline waits for the Gateway's own expiry.
             NeedsRefresh: locallyExpired || awaitingResolution
                 || (pending && !recovered && previous?.NeedsRefresh == true),

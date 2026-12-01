@@ -215,6 +215,8 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal("expired", expired.Request.Status);
         Assert.True(expired.LocallyExpired);
         Assert.False(expired.NeedsRefresh);
+        // The outcome was never read, so the panel must not present this as a final expiry.
+        Assert.Equal(ChatQuestionCoordinator.ReadError, expired.Error);
 
         var lists = gateway.Lists;
         clock.Advance(TimeSpan.FromMinutes(1));
@@ -599,8 +601,51 @@ public sealed class ChatQuestionCoordinatorTests
         var expired = Assert.Single(owner.Snapshot().Prompts);
         Assert.Equal(3, gateway.Lists);
         Assert.True(expired.AwaitingResolution);
-        Assert.True(expired.Unconfirmed);
+        Assert.True(expired.LocallyExpired);
         Assert.Equal("The answer was not confirmed. Checking its status.", expired.Error);
+
+        // A later pending read past the deadline still has not confirmed the answer.
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request() with { ExpiresAtMs = 1500 }]));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        var overdue = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal(4, gateway.Lists);
+        Assert.True(overdue.AwaitingResolution);
+        Assert.True(overdue.NeedsRefresh);
+        Assert.Equal("The answer was not confirmed. Checking its status.", overdue.Error);
+    }
+
+    [Fact]
+    public void ReadErrors_MarkOnlyUnreadQuestionsAfterConsecutiveFailures()
+    {
+        var clock = new ManualTimeProvider();
+        clock.Advance(TimeSpan.FromSeconds(3));
+        var gateway = new Gateway { Get = _ => Task.FromException<GatewayQuestionRequest>(new TimeoutException()) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request("unread"));
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request("overdue") with { ExpiresAtMs = 2000 }]));
+        gateway.Status(false);
+        gateway.Status(true);
+        ChatQuestionPrompt Prompt(string id) => owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == id);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(3, gateway.Reads);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Prompt("unread").Error);
+        // The overdue question was read in every attempt, so the failure notice is not its own.
+        Assert.True(Prompt("overdue").NeedsRefresh);
+        Assert.Null(Prompt("overdue").Error);
+
+        gateway.Get = id => Task.FromResult(Request(id));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Null(Prompt("unread").Error);
+
+        // A complete refresh resets the count, so one new failure does not show the notice.
+        gateway.Get = _ => Task.FromException<GatewayQuestionRequest>(new TimeoutException());
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(5, gateway.Reads);
+        Assert.True(Prompt("unread").NeedsRefresh);
+        Assert.Null(Prompt("unread").Error);
     }
 
     [Fact]
@@ -651,7 +696,7 @@ public sealed class ChatQuestionCoordinatorTests
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal("expired", Unread().Request.Status);
         Assert.False(Unread().NeedsRefresh);
-        Assert.True(Unread().Unconfirmed);
+        Assert.True(Unread().LocallyExpired);
         Assert.Equal(ChatQuestionCoordinator.ReadError, Unread().Error);
         // Polling stopped, so it is bounded history and the oldest entry is trimmed.
         Assert.Equal(["answered-2", "answered-3", "request-1"],
@@ -680,14 +725,15 @@ public sealed class ChatQuestionCoordinatorTests
 
         // Unconfirmed prompts do not count toward the terminal history limit.
         Assert.Equal("expired", Overdue()!.Request.Status);
-        Assert.True(Overdue()!.Unconfirmed);
+        Assert.True(Overdue()!.LocallyExpired);
+        Assert.True(Overdue()!.NeedsRefresh);
         Assert.Equal(4, owner.Snapshot().Prompts.Count);
 
         // The Gateway still reports it pending, so polling continues until its own timer expires it.
         var lists = gateway.Lists;
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(lists + 1, gateway.Lists);
-        Assert.True(Overdue()!.Unconfirmed);
+        Assert.True(Overdue()!.LocallyExpired);
 
         // Once the Gateway confirms expiry, the prompt is ordinary history and the oldest entry is trimmed.
         gateway.List = () => Task.FromResult(new GatewayQuestionList(true, []));
