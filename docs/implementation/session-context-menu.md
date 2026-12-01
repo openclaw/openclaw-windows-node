@@ -133,7 +133,7 @@ Out of scope (unchanged, per plan): Icon & color, Move to group, Assign to, Open
 - `RenderDestination`: fires `AcknowledgeReadAsync` for unread sessions on navigation (list refresh does not re-trigger it, so "Mark as unread" on the open session persists until re-navigation).
 - Session switch is asynchronous: `RenderDestination` commits history, sidebar, `_chat.QueueSession(key)` and selection synchronously, then `QueueChatApply` schedules one Low-priority `ApplyQueuedChat` (coalesced, latest queued key wins) that calls `_chat.Initialize` and `SignalContentReady`. `ChatPage` no longer resolves gateway credentials on the UI thread: the native surface skips resolution entirely; the legacy WebView surface resolves through `ApplyWebViewSurfaceAsync` on the thread pool. The static `s_chatCredentialGate` still serializes overlapping applies and recreated Workspace pages (concurrent `NativeGatewayRuntime.Inspect` calls deny each other); `_surfaceGeneration` drops stale work after a newer apply or unload.
 - Session creation split into `CreateAndSelectSessionAsync` shared by `NewSessionAsync` and `ForkSessionAsync`; `LeaveSession(key)` selects the next non-key session or returns to Home; `ShowInfo(message, severity)` added, `ShowError` now sets `InfoBarSeverity.Error` explicitly.
-- Strings use all six locales (`en-us`, `fr-fr`, `nl-nl`, `pt-br`, `zh-cn`, `zh-tw`). The Settings archive strings are translated; the earlier Workspace strings retain their deferred English parity. No em dashes.
+- Strings use all seven locales (`en-us`, `fr-fr`, `nl-nl`, `pt-br`, `zh-cn`, `zh-tw`, `ru-ru`). The Settings archive strings are translated; the earlier Workspace strings retain their deferred English parity. No em dashes.
 
 ## Plan deviation (contingency applied)
 
