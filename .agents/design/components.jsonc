@@ -387,7 +387,7 @@
               ]
             },
             { "id": "inbox-item-detail", "el": "div", "layout": { "mode": "vertical", "gap": "2", "padding": "4", "width": "fill" }, "children": [
-              { "id": "inbox-item-message", "el": "p", "margin": "0", "appearance": { "textStyle": "body", "color": "ink" }, "children": ["Synthetic notification.\nNo pending request or approval is represented."] },
+              { "id": "inbox-item-message", "el": "p", "attrs": { "style": "white-space:pre-line;" }, "margin": "0", "appearance": { "textStyle": "body", "color": "ink" }, "children": ["Synthetic notification.\nNo pending request or approval is represented."] },
               { "id": "inbox-item-action", "component": "ButtonStandard", "props": { "children": "Open Connection" } }
             ] }
           ] },
