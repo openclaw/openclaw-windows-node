@@ -1096,12 +1096,11 @@ public class LocalizationValidationTests
                 .Select(match => match.Groups["key"].Value))
             .Concat(Regex.Matches(cardsSource, """\bL\("(?<key>[^"]+)"\s*,""")
                 .Select(match => match.Groups["key"].Value))
-            .Append("AskOpenClaw_OutcomeUnknownLabel")
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         Assert.Contains("WorkspaceShell_HomeTab_AskOpenClaw", keys);
         Assert.Contains("AskOpenClaw_ComposerPlaceholder", keys);
-        Assert.Contains("AskOpenClaw_OutcomeUnknownLabel", keys);
+        Assert.Contains("AskOpenClaw_NotSentLabel", keys);
         var failures = new List<string>();
         foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
         {

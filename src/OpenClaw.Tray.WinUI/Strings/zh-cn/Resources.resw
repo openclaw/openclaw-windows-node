@@ -10342,6 +10342,7 @@
   <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>此步骤没有可用选项。请打开 Control UI 继续。</value></data>
   <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>打开 Control UI</value></data>
   <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>送达状态未知</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>未发送</value></data>
   <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>无法确认回复。再次发送之前，请检查对话；系统不会自动重新发送您的消息。</value></data>
   <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>无法确认回复。如需重新连接，请先连接，然后选择“重试”以刷新对话；系统不会重新发送您的消息。</value></data>
   <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>此操作后无法恢复对话。如需重新连接，请先连接，然后选择“重试”以重新加载；系统不会再次发送此操作。</value></data>

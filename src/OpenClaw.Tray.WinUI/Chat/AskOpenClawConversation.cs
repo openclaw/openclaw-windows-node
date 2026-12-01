@@ -41,7 +41,7 @@ public enum AskOpenClawEntryKind
 
 /// <summary>One transcript row. Text is empty for kinds the view localizes (sensitive and step echoes).</summary>
 public sealed record AskOpenClawEntry(
-    long Id, AskOpenClawEntryKind Kind, string Text, bool IsHistory, bool OutcomeUnknown = false);
+    long Id, AskOpenClawEntryKind Kind, string Text, bool IsHistory, bool OutcomeUnknown = false, bool NotSent = false);
 
 public enum AskOpenClawPhase
 {
@@ -463,14 +463,14 @@ public sealed class AskOpenClawConversation
         if (ex is NotSupportedException or GatewayRequestNotSentException)
         {
             // Nothing was transmitted: undo the optimistic row and give the text back.
-            RemoveEntryAndRestoreDraftLocked(entry, plan);
+            ReturnUnsentTurnLocked(entry, plan);
             _notice = AskOpenClawNotice.NotSent;
             _failureOperation = AskOpenClawFailureOperation.None;
         }
         else if (detail == GatewayRequestErrors.SystemAgentInferenceUnavailable)
         {
             // The Gateway checks inference before it creates a session, so this turn never ran.
-            RemoveEntryAndRestoreDraftLocked(entry, plan);
+            ReturnUnsentTurnLocked(entry, plan);
             _notice = AskOpenClawNotice.AiUnavailable;
             _failureOperation = AskOpenClawFailureOperation.None;
             _sync = SyncNeed.Welcome;
@@ -484,7 +484,7 @@ public sealed class AskOpenClawConversation
             if (mayHaveRun)
                 MarkOutcomeUnknownLocked(entry);
             else
-                RemoveEntryAndRestoreDraftLocked(entry, plan);
+                ReturnUnsentTurnLocked(entry, plan);
             if (RestartSessionLocked(notify: true) && mayHaveRun)
                 _notice = AskOpenClawNotice.ReplyUnknown;
         }
@@ -503,7 +503,7 @@ public sealed class AskOpenClawConversation
             // INVALID_REQUEST refuses before the turn runs, so its text goes back to the composer.
             // Hide the controls that produced it and rejoin without input so the current step is shown.
             if (GatewayRequestErrors.Code(ex) == "INVALID_REQUEST")
-                RemoveEntryAndRestoreDraftLocked(entry, plan);
+                ReturnUnsentTurnLocked(entry, plan);
             _notice = AskOpenClawNotice.Failed;
             _failureOperation = AskOpenClawFailureOperation.Action;
             ClearLiveControlsLocked();
@@ -720,7 +720,7 @@ public sealed class AskOpenClawConversation
 
     private void ReplaceHistoryLocked(IReadOnlyList<SystemAgentChatHistoryTurn> turns)
     {
-        var unconfirmedEntries = _entries.Where(entry => entry.OutcomeUnknown).ToArray();
+        var unconfirmedEntries = _entries.Where(entry => entry.OutcomeUnknown || entry.NotSent).ToArray();
         var entries = new List<AskOpenClawEntry>(turns.Count);
         foreach (var turn in turns)
         {
@@ -733,16 +733,19 @@ public sealed class AskOpenClawConversation
                 redacted ? string.Empty : turn.Text,
                 IsHistory: true));
         }
-        // History has no request identity, so preserve the uncertain row even if it duplicates a logbook turn.
+        // History has no request identity, so preserve uncertain rows even if they duplicate a logbook turn.
+        // Refused rows are not in history; keep them so their text is not lost.
         entries.AddRange(unconfirmedEntries);
         _entries = entries;
     }
 
-    private void MarkOutcomeUnknownLocked(AskOpenClawEntry entry)
+    private void MarkOutcomeUnknownLocked(AskOpenClawEntry entry) => ReplaceEntryLocked(entry with { OutcomeUnknown = true });
+
+    private void ReplaceEntryLocked(AskOpenClawEntry entry)
     {
         var index = _entries.FindIndex(candidate => candidate.Id == entry.Id);
         if (index >= 0)
-            _entries[index] = entry with { OutcomeUnknown = true };
+            _entries[index] = entry;
     }
 
     /// <summary>A live step or question came from the old connection; rejoin re-reads it before input is trusted.</summary>
@@ -803,10 +806,19 @@ public sealed class AskOpenClawConversation
         return entry;
     }
 
-    private void RemoveEntryAndRestoreDraftLocked(AskOpenClawEntry entry, TurnPlan plan)
+    /// <summary>
+    /// Undoes a refused turn. Its text goes back to an empty composer; if the composer already holds
+    /// newer text or a secret prompt, the row stays marked Not sent so neither text is lost.
+    /// </summary>
+    private void ReturnUnsentTurnLocked(AskOpenClawEntry entry, TurnPlan plan)
     {
-        _entries = _entries.Where(existing => existing.Id != entry.Id).ToList();
-        if (plan.RestoreDraft is { } text && _draft.Length == 0 && !_sensitive)
+        if (plan.RestoreDraft is not null && (_draft.Length > 0 || _sensitive))
+        {
+            ReplaceEntryLocked(entry with { NotSent = true });
+            return;
+        }
+        _entries.RemoveAll(existing => existing.Id == entry.Id);
+        if (plan.RestoreDraft is { } text)
             SetDraftLocked(text);
     }
 

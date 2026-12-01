@@ -87,7 +87,7 @@ public sealed partial class WorkspaceWindow
         var provider = new AskOpenClawChatDataProvider(
             conversation,
             ReactorAskOpenClawCards.EchoText,
-            () => ReactorAskOpenClawCards.L("AskOpenClaw_OutcomeUnknownLabel", "Delivery status unknown"));
+            ReactorAskOpenClawCards.StatusText);
         var placeholder = LocalizationHelper.GetString("AskOpenClaw_ComposerPlaceholder");
         Action onSetUpAi = () => ((IAppCommands)CurrentApp).ShowLocalAiSetup();
         Action onOpenControlUi = () => OpenDashboard();

@@ -11,6 +11,7 @@ public sealed class AskOpenClawConversationTests
 {
     private const string TextStep = """{"reply":"Name?","step":{"id":"name","type":"text"}}""";
     private const string OutcomeUnknownLabel = "Delivery status unknown";
+    private const string NotSentLabel = "Not sent";
     private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
@@ -152,7 +153,7 @@ public sealed class AskOpenClawConversationTests
         var localEntry = Assert.Single(snapshot.Entries, entry =>
             entry.Kind == AskOpenClawEntryKind.User && entry.Text == "Fix WhatsApp" &&
             !entry.IsHistory && entry.OutcomeUnknown);
-        var projected = AskOpenClawChatDataProvider.Project(snapshot, _ => string.Empty, () => OutcomeUnknownLabel)
+        var projected = AskOpenClawChatDataProvider.Project(snapshot, _ => string.Empty, Status)
             .Timelines[AskOpenClawChatDataProvider.ThreadId].Entries;
         var userRow = Assert.Single(projected, item => item.Id == "ask-" + localEntry.Id);
         var userIndex = projected.IndexOf(userRow);
@@ -271,6 +272,43 @@ public sealed class AskOpenClawConversationTests
         Assert.True(snapshot.DraftRevision > revision);
         Assert.DoesNotContain(snapshot.Entries, entry => entry.Kind == AskOpenClawEntryKind.User);
         Assert.True(snapshot.InputEnabled);
+    }
+
+    [Theory]
+    [InlineData("not-written")]
+    [InlineData("invalid-request")]
+    [InlineData("inference-unavailable")]
+    [InlineData("session-invalidated")]
+    public async Task RefusedTurn_WhenTheComposerHoldsNewerText_KeepsBothAsANotSentRow(string refusal)
+    {
+        var f = await Fixture.ReadyAsync();
+        var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Wire.Chat.Enqueue(_ => reply.Task);
+
+        var send = f.Conversation.SendMessageAsync("Fix WhatsApp");
+        f.Conversation.UpdateDraft("Newer question");
+        reply.SetException(refusal switch
+        {
+            "not-written" => new GatewayRequestNotSentException("closed"),
+            "invalid-request" => GatewayRequestErrors.Create("stale", "INVALID_REQUEST", null),
+            "inference-unavailable" => Detail(GatewayRequestErrors.SystemAgentInferenceUnavailable),
+            _ => GatewayRequestErrors.Create("helper error", "INVALID_REQUEST", GatewayRequestErrors.SystemAgentSessionInvalidated),
+        });
+        Assert.False(await send);
+
+        var snapshot = f.Conversation.Snapshot();
+        Assert.Equal("Newer question", snapshot.Draft);
+        var refused = Assert.Single(snapshot.Entries, entry => entry.Text == "Fix WhatsApp");
+        Assert.True(refused.NotSent);
+        Assert.False(refused.IsHistory || refused.OutcomeUnknown);
+        Assert.Single(f.Wire.Sent, sent => sent.Params.ContainsKey("message"));
+
+        var projected = AskOpenClawChatDataProvider.Project(snapshot, _ => string.Empty, Status)
+            .Timelines[AskOpenClawChatDataProvider.ThreadId].Entries;
+        var row = projected.IndexOf(Assert.Single(projected, item => item.Id == "ask-" + refused.Id));
+        Assert.Equal(
+            (ChatTimelineItemKind.Status, ChatTone.Warning, NotSentLabel),
+            (projected[row + 1].Kind, projected[row + 1].Tone, projected[row + 1].Text));
     }
 
     [Fact]
@@ -722,7 +760,7 @@ public sealed class AskOpenClawConversationTests
         f.Wire.History.Enqueue(Turns(("user", "hi"), ("user", AskOpenClawConversation.RedactedSecretMarker), ("assistant", "hello")));
         await f.Conversation.ActivateAsync();
         await using var provider = new AskOpenClawChatDataProvider(
-            f.Conversation, kind => $"echo:{kind}", () => OutcomeUnknownLabel);
+            f.Conversation, kind => $"echo:{kind}", Status);
 
         var snapshot = await provider.LoadAsync();
 
@@ -744,7 +782,7 @@ public sealed class AskOpenClawConversationTests
         Assert.False(timeline.TurnActive);
 
         var offline = f.Conversation.Snapshot() with { Phase = AskOpenClawPhase.Disconnected };
-        Assert.False(AskOpenClawChatDataProvider.Project(offline, _ => string.Empty, () => OutcomeUnknownLabel)
+        Assert.False(AskOpenClawChatDataProvider.Project(offline, _ => string.Empty, Status)
             .ComposeTarget.IsReady);
         Assert.True(AskOpenClawChatDataProvider.ComposerState(offline, "Ask").Hidden);
     }
@@ -753,7 +791,7 @@ public sealed class AskOpenClawConversationTests
     public async Task ChatProvider_RejectsMessagesTheConversationRefuses()
     {
         var f = await Fixture.ReadyAsync("""{"reply":"?","step":{"id":"u","type":"hologram"}}""");
-        await using var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty, () => OutcomeUnknownLabel);
+        await using var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty, Status);
 
         await Assert.ThrowsAsync<ChatSendRejectedException>(
             () => provider.SendMessageAsync(AskOpenClawChatDataProvider.ThreadId, "free text"));
@@ -765,7 +803,7 @@ public sealed class AskOpenClawConversationTests
     public async Task ChatProvider_AdmitsTurnPublishesThinkingAndStopsAfterDispose()
     {
         var f = await Fixture.ReadyAsync();
-        var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty, () => OutcomeUnknownLabel);
+        var provider = new AskOpenClawChatDataProvider(f.Conversation, _ => string.Empty, Status);
         var published = new List<ChatDataSnapshot>();
         provider.Changed += (_, e) => { lock (published) published.Add(e.Snapshot); };
         var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -842,6 +880,9 @@ public sealed class AskOpenClawConversationTests
         }.ToJsonString()));
 
     private static Func<JsonObject, Task<JsonElement>> Throw(Exception error) => _ => Task.FromException<JsonElement>(error);
+
+    private static string? Status(AskOpenClawEntry entry) =>
+        entry.OutcomeUnknown ? OutcomeUnknownLabel : entry.NotSent ? NotSentLabel : null;
 
     private static Exception Detail(string detailCode) => GatewayRequestErrors.Create("helper error", "UNAVAILABLE", detailCode);
 

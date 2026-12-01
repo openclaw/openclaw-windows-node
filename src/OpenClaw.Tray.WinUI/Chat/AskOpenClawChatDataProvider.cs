@@ -8,7 +8,7 @@
 // Usage:
 //   var provider = new AskOpenClawChatDataProvider(conversation,
 //       kind => ReactorAskOpenClawCards.EchoText(kind),
-//       () => ReactorAskOpenClawCards.L("AskOpenClaw_OutcomeUnknownLabel", "Delivery status unknown"));
+//       ReactorAskOpenClawCards.StatusText);
 //   window.MountReactorChat(host, provider, composer, initialThreadId: AskOpenClawChatDataProvider.ThreadId,
 //       configure: props => props with
 //       {
@@ -34,18 +34,19 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
 
     private readonly AskOpenClawConversation _conversation;
     private readonly Func<AskOpenClawEntryKind, string> _echoText;
-    private readonly Func<string> _outcomeUnknownText;
+    private readonly Func<AskOpenClawEntry, string?> _statusText;
     private readonly object _publishGate = new();
     private bool _disposed;
 
+    /// <param name="statusText">Warning shown under a row whose delivery is unknown or that was not sent; null for none.</param>
     public AskOpenClawChatDataProvider(
         AskOpenClawConversation conversation,
         Func<AskOpenClawEntryKind, string> echoText,
-        Func<string> outcomeUnknownText)
+        Func<AskOpenClawEntry, string?> statusText)
     {
         _conversation = conversation ?? throw new ArgumentNullException(nameof(conversation));
         _echoText = echoText ?? throw new ArgumentNullException(nameof(echoText));
-        _outcomeUnknownText = outcomeUnknownText ?? throw new ArgumentNullException(nameof(outcomeUnknownText));
+        _statusText = statusText ?? throw new ArgumentNullException(nameof(statusText));
         _conversation.Changed += OnConversationChanged;
     }
 
@@ -61,7 +62,7 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
     }
 
     public Task<ChatDataSnapshot> LoadAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(Project(_conversation.Snapshot(), _echoText, _outcomeUnknownText));
+        Task.FromResult(Project(_conversation.Snapshot(), _echoText, _statusText));
 
     /// <summary>
     /// Admits the message to the conversation. A synchronous refusal (busy, syncing, retry needed or a
@@ -109,7 +110,7 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
     internal static ChatDataSnapshot Project(
         AskOpenClawSnapshot snapshot,
         Func<AskOpenClawEntryKind, string> echoText,
-        Func<string> outcomeUnknownText)
+        Func<AskOpenClawEntry, string?> statusText)
     {
         var entries = ImmutableList.CreateBuilder<ChatTimelineItem>();
         foreach (var entry in snapshot.Entries)
@@ -121,12 +122,8 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
                 _ => (ChatTimelineItemKind.User, echoText(entry.Kind)),
             };
             entries.Add(new ChatTimelineItem("ask-" + entry.Id, kind, text));
-            if (entry.OutcomeUnknown)
-                entries.Add(new ChatTimelineItem(
-                    $"ask-{entry.Id}-outcome-unknown",
-                    ChatTimelineItemKind.Status,
-                    outcomeUnknownText(),
-                    Tone: ChatTone.Warning));
+            if (statusText(entry) is { } status)
+                entries.Add(new ChatTimelineItem($"ask-{entry.Id}-status", ChatTimelineItemKind.Status, status, Tone: ChatTone.Warning));
         }
         var thinking = snapshot.Phase == AskOpenClawPhase.Thinking;
         var timeline = ChatTimelineState.Initial() with
@@ -205,7 +202,7 @@ internal sealed class AskOpenClawChatDataProvider : IChatDataProvider
             if (_disposed)
                 return;
             Changed?.Invoke(this, new ChatDataChangedEventArgs(
-                Project(_conversation.Snapshot(), _echoText, _outcomeUnknownText)));
+                Project(_conversation.Snapshot(), _echoText, _statusText)));
         }
     }
 }

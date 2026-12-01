@@ -10343,6 +10343,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Er zijn geen opties beschikbaar voor deze stap. Open de Control UI om verder te gaan.</value></data>
   <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Control UI openen</value></data>
   <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Bezorgstatus onbekend</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Niet verzonden</value></data>
   <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Controleer het gesprek voordat u opnieuw verzendt; uw bericht wordt niet automatisch opnieuw verzonden.</value></data>
   <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het gesprek te vernieuwen; uw bericht wordt niet opnieuw verzonden.</value></data>
   <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Het gesprek kon na deze actie niet worden hersteld. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het opnieuw te laden; de actie wordt niet opnieuw verzonden.</value></data>

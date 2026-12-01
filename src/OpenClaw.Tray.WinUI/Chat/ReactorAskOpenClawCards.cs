@@ -188,6 +188,12 @@ internal sealed class ReactorAskOpenClawCards : Component<ReactorAskOpenClawCard
         _ => string.Empty,
     };
 
+    /// <summary>Warning under a local row whose delivery is unknown or that the Gateway refused.</summary>
+    internal static string? StatusText(AskOpenClawEntry entry) =>
+        entry.OutcomeUnknown ? L("AskOpenClaw_OutcomeUnknownLabel", "Delivery status unknown")
+        : entry.NotSent ? L("AskOpenClaw_NotSentLabel", "Not sent")
+        : null;
+
     private static Element Busy(string text) =>
         HStack(8,
                 ChatVisuals.SubagentSpinner(SpinnerSize).VAlign(VerticalAlignment.Center),
