@@ -431,6 +431,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                     prompt.Request.Status == "pending" && ChatQuestionCoordinator.Matches(
                         prompt.Request, effectiveThread.Id, effectiveThread.AgentId)) == true,
                 awaitingSubagents: isGatewayConnected && effectiveThread?.WaitingForSubagents == true,
+                metadata: entryMetadata,
                 subagentWait: isGatewayConnected
                     ? ChatSubagentPresentation.ProjectWait(
                         effectiveThread, timeline, snapshot.Threads, entryMetadata, questionSnapshot, snapshot.Timelines)

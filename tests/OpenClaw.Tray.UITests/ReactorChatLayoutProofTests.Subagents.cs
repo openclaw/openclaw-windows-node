@@ -153,6 +153,18 @@ public sealed partial class ReactorChatLayoutProofTests
                     }
                 });
                 await CaptureAsync(surface, $"SubagentWait-{width}");
+                context = context with
+                {
+                    RunProgress = new(now.AddMinutes(-1), null, "Working", true, false, RunId: "resumed-run"),
+                };
+                await ui.RunOnUIAsync(() => host!.Mount(_ =>
+                    Microsoft.UI.Reactor.Factories.Component<ReactorChatTimeline, ReactorChatTimelineProps>(
+                        new(ReactorChatTimelineMode.Timeline, context))));
+                await UntilAsync(() =>
+                    FindOptional<StackPanel>(surface, "ChatSubagentWait") is null &&
+                    FindOptional<TextBlock>(surface, "ChatRunProgressText") is { } details &&
+                    details.Text.EndsWith("\u2026", StringComparison.Ordinal),
+                    "resumed activity keeps its session-seeded working phrase");
             }
             finally
             {

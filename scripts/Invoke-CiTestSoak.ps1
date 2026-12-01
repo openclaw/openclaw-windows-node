@@ -176,6 +176,17 @@ try {
             continue
         }
         Write-Host ("Built {0} in {1:0.0} s." -f $project.project, $build.Elapsed.TotalSeconds)
+        if ($project.ui) {
+            # The first run must not pay the job's cold WinUI load inside the fixture's 90 s budget.
+            # The warm-up takes its share of what is left of the step, not of the whole step.
+            . (Join-Path $PSScriptRoot 'CiUiWarmup.ps1')
+            $warmupMinutes = if ($stepTimeoutMinutes -gt 0) { [int][Math]::Floor(($limit - $stepBudget.Elapsed.TotalSeconds) / 60) } else { 0 }
+            if ($stepTimeoutMinutes -gt 0 -and $warmupMinutes -lt 1) {
+                Write-Host 'CI UI warm-up: skipped (the soak step budget is nearly used).'
+            } else {
+                Invoke-CiUiWarmup -Project $project.project -Configuration Debug -Runtime $project.runtime -StepTimeoutMinutes $warmupMinutes
+            }
+        }
         $names = @($project.tests | ForEach-Object fullyQualifiedName)
         $filter = '(' + (($names | ForEach-Object { "FullyQualifiedName=$_" }) -join '|') + ')&' + $laneExclusions
         $subsets = Get-SoakSubsets ([bool]$project.ui)

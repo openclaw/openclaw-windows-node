@@ -12,7 +12,7 @@ namespace OpenClawTray.Chat;
 
 internal sealed record ReactorChatSubagentWaitProps(
     ChatRunProgressPresentation Progress, Func<string, bool>? CanOpenHandoffSession,
-    Action<string>? OnOpenSession);
+    Action<string>? OnOpenSession, string? SessionId = null);
 
 /// <summary>Names the known children involved in this wait beside their current status.</summary>
 internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWaitProps>
@@ -22,7 +22,7 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
         var wait = Props.Progress.SubagentWait;
 
         return VStack(ChatVisuals.CompactGap,
-            Component<ReactorRunProgress, ReactorRunProgressProps>(new(Props.Progress)),
+            Component<ReactorRunProgress, ReactorRunProgressProps>(new(Props.Progress, Props.SessionId)),
             wait is { Sessions.Count: > 0 }
                 ? Border(WaitRows(wait.Sessions))
                 .BorderBrush(Theme.Ref("ChatStrokeBrush")).BorderThickness(1, 0, 0, 0)
