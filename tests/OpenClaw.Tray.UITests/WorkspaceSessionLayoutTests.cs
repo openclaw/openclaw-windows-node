@@ -358,24 +358,40 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
                 var title = Assert.Single(row.Children.OfType<TextBlock>());
                 await TestSupport.WaitForRenderedConditionAsync(() => title.IsLoaded && title.ActualWidth > 0 &&
                     TitleInk(title) is LinearGradientBrush, "overflowing title is laid out with its fade");
-                var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
-                await bitmap.RenderAsync(title);
-                var pixels = (await bitmap.GetPixelsAsync()).ToArray();
-                // Highest alpha in a pixel column: 'W' glyphs cover the whole line, so solid text has ink everywhere.
-                byte Ink(double fraction)
+                async Task<(byte[] Pixels, int Width, int Height)> RenderAsync()
                 {
-                    var x = Math.Clamp((int)(fraction * bitmap.PixelWidth), 0, bitmap.PixelWidth - 1);
-                    byte max = 0;
-                    for (var y = 0; y < bitmap.PixelHeight; y++)
-                        max = Math.Max(max, pixels[(y * bitmap.PixelWidth + x) * 4 + 3]);
-                    return max;
+                    var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+                    await bitmap.RenderAsync(title);
+                    return ((await bitmap.GetPixelsAsync()).ToArray(), bitmap.PixelWidth, bitmap.PixelHeight);
                 }
-                var solid = Ink(0.25);
-                Assert.True(solid > 128, $"No text ink near the start ({solid}).");
-                // Just before the fade begins the text must still be fully drawn.
-                var beforeFade = 1 - (TitleFade.FadeWidth + 4) / title.ActualWidth;
-                Assert.True(Ink(beforeFade) > solid * 0.8, $"Text already faded at {beforeFade:P0}: ink {Ink(beforeFade)} vs {solid}.");
-                Assert.True(Ink(0.995) < solid * 0.35, $"Text not faded at the edge: ink {Ink(0.995)} vs {solid}.");
+                var faded = await RenderAsync();
+                // Redraw the same laid-out glyphs solid, so glyph shape and pixel snapping cancel out at any DPI.
+                var fade = Assert.IsType<LinearGradientBrush>(TitleInk(title));
+                Assert.IsType<Run>(Assert.Single(title.Inlines)).Foreground = new SolidColorBrush(fade.GradientStops[0].Color);
+                var solid = await RenderAsync();
+                Assert.Equal((faded.Width, faded.Height), (solid.Width, solid.Height));
+                // Faded ink relative to solid ink between two DIP offsets: the fade's mean opacity there.
+                double Opacity(double fromDip, double toDip)
+                {
+                    var perDip = solid.Width / title.ActualWidth;
+                    long fadedInk = 0, solidInk = 0;
+                    for (var x = (int)Math.Round(fromDip * perDip); x < Math.Min(solid.Width, (int)Math.Round(toDip * perDip)); x++)
+                        for (var y = 0; y < solid.Height; y++)
+                        {
+                            fadedInk += faded.Pixels[(y * solid.Width + x) * 4 + 3];
+                            solidInk += solid.Pixels[(y * solid.Width + x) * 4 + 3];
+                        }
+                    Assert.True(solidInk > 0, $"No text ink between {fromDip:F1} and {toDip:F1} DIPs.");
+                    return (double)fadedInk / solidInk;
+                }
+                var fadeStart = title.ActualWidth - TitleFade.FadeWidth;
+                var beforeFade = Opacity(0, fadeStart - 2);
+                Assert.True(beforeFade > 0.95, $"Text faded before the last {TitleFade.FadeWidth} DIPs: opacity {beforeFade:F2}.");
+                // Halfway through the fade the ink is about half strength, so the fade sits on the slot edge at any scale.
+                var midFade = Opacity(fadeStart + 6, fadeStart + 10);
+                Assert.InRange(midFade, 0.3, 0.7);
+                var edge = Opacity(title.ActualWidth - 3, title.ActualWidth);
+                Assert.True(edge < 0.25, $"Text not faded at the edge: opacity {edge:F2}.");
             }
             finally { ui.Container.Children.Remove(host); }
         });
