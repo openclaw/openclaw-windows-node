@@ -217,16 +217,66 @@ public sealed class WorkspaceNavigationTests
     }
 
     [Fact]
-    public void Workspace_OnlyHomeAndFooterNotificationsHaveRoutableDestinations()
+    public void Workspace_OnlyHomeTabsAndFooterNotificationsHaveRoutableDestinations()
     {
-        Assert.Equal(new[] { WorkspacePageId.Home, WorkspacePageId.Notifications, WorkspacePageId.Settings },
+        Assert.Equal(new[] { WorkspacePageId.Home, WorkspacePageId.Notifications, WorkspacePageId.Settings, WorkspacePageId.AskOpenClaw },
             Enum.GetValues<WorkspacePageId>());
-        Assert.Equal(new[] { "home", "notifications" }, WorkspaceNavigation.Routes.Keys);
+        Assert.Equal(new[] { "home", "notifications", "ask-openclaw" }, WorkspaceNavigation.Routes.Keys);
         foreach (var (tag, page) in WorkspaceNavigation.Routes)
         {
             Assert.True(WorkspaceNavigation.TryResolveWorkspace($"workspace:{tag}", out var destination));
             Assert.Equal(page, destination.Page);
         }
+    }
+
+    [Fact]
+    public void AskTab_IsAnAppDestinationThatNeverReplacesTheRememberedChat()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+        history.Navigate(WorkspaceDestination.Settings("connection"));
+
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.AppDestination.Page);
+        Assert.Equal("agent:main:main", history.ChatDestination.SessionKey);
+        Assert.True(history.GoBack());
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.Current.Page);
+        Assert.True(history.GoBack());
+        Assert.Equal("agent:main:main", history.Current.SessionKey);
+        Assert.True(history.GoForward());
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.Current.Page);
+    }
+
+    [Fact]
+    public void SelectingAChatWhileAskTabIsShown_RemembersItWithoutLeavingTheTab()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+
+        history.SelectChatSession("agent:main:other");
+
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.Current.Page);
+        Assert.Equal("agent:main:other", history.ChatDestination.SessionKey);
+    }
+
+    [Fact]
+    public void PruningAskTab_FallsBackWithoutHistoryEntryAndDropsBackForwardEntries()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+
+        Assert.True(history.PruneAskOpenClaw(new(WorkspacePageId.Home, "agent:main:main")));
+
+        Assert.Equal(WorkspacePageId.Home, history.Current.Page);
+        Assert.Equal(WorkspacePageId.Home, history.AppDestination.Page);
+        // Collapsing the pruned history leaves no Back entry that repeats the page already shown.
+        while (history.GoBack())
+            Assert.NotEqual(WorkspacePageId.AskOpenClaw, history.Current.Page);
+        Assert.False(history.PruneAskOpenClaw(new(WorkspacePageId.Home)));
     }
 
     public static IEnumerable<object[]> RemovedRoutes() =>
@@ -1561,7 +1611,31 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("Navigate(destination);", exit);
         // A deferred exit resolves its target after the dialog; unavailable pinned pages are pruned first.
         AssertInOrder(exit, "if (DeferWhileModalOpen(ExitSettings)) return;",
+            "if (!HelperAvailable())", "_navigation.PruneAskOpenClaw(ResolveHomeDestination());",
             "PruneUnavailableGatewayHistory();", "var destination = _navigation.AppDestination;");
+
+        var homeTabs = File.ReadAllText(Source("Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var actionChange = homeTabs[homeTabs.IndexOf("private void OnAskConversationChanged", StringComparison.Ordinal)..
+            homeTabs.IndexOf("private void ApplyAskDraft", StringComparison.Ordinal)];
+        Assert.Contains("conversation.TakePendingAction() is { } action && IsAskOpenClawShown()", actionChange);
+        Assert.Contains("Destination.Page == WorkspacePageId.AskOpenClaw", homeTabs);
+        Assert.Contains("ContentHost.Visibility == Visibility.Visible", homeTabs);
+        // Set up AI must reach the active Gateway's model setup; Local AI setup refuses a remote Gateway.
+        Assert.Contains("Action onSetUpAi = () => OpenCompanion(CompanionPageId.DefaultModel);", homeTabs);
+        Assert.DoesNotContain("ShowLocalAiSetup", homeTabs);
+        // Scope comes from the registry, so the client must belong to that same Gateway.
+        Assert.Contains("CurrentApp.ConnectionManager?.CurrentSnapshot.GatewayId == CurrentApp.Registry?.ActiveGatewayId", homeTabs);
+        // Text typed for one Gateway must not stay in the mounted composer after a scope switch.
+        var applyDraft = homeTabs[homeTabs.IndexOf("private void ApplyAskDraft", StringComparison.Ordinal)..
+            homeTabs.IndexOf("private void HandleAskAction", StringComparison.Ordinal)];
+        AssertInOrder(applyDraft, "if (!string.Equals(_askComposerScope, scope, StringComparison.Ordinal))",
+            "chat.ClearComposerDraft();", "chat.TryPrefillDraft(snapshot.Draft);");
+        // Inbox "Open chat" opens the agent's main chat (where exec approvals live), never the remembered tab.
+        var inbox = workspace[workspace.IndexOf("private void OpenGatewayInboxRoute", StringComparison.Ordinal)..
+            workspace.IndexOf("private void OnBack(", StringComparison.Ordinal)];
+        AssertInOrder(inbox, "string.Equals(route, \"chat\", StringComparison.OrdinalIgnoreCase)",
+            "Navigate(new WorkspaceDestination(WorkspacePageId.Home, HomeKey()), preserveConversation: false);");
+        Assert.DoesNotContain("NavigateHome", inbox);
 
         static void AssertInOrder(string source, params string[] fragments)
         {

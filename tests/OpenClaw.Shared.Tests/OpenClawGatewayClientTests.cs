@@ -14,6 +14,66 @@ namespace OpenClaw.Shared.Tests;
 
 public class OpenClawGatewayClientTests
 {
+    [Fact]
+    public void ReviewRegression_UnpairedActivitySurvivesHistoryParsingAndRecordReplacement()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+            {"messages":[{"role":"assistant","content":[{"type":"toolCall","id":"call","name":"read","arguments":{}}],
+             "activity":[{"itemId":"item","toolCallId":"call","kind":"tool","phase":"end","title":"Read file","unpairedCall":true}]}]}
+            """);
+        var facts = Assert.Single(Assert.Single(history.Messages).ToolContent).ActivityFacts!;
+        using var persisted = JsonDocument.Parse(JsonSerializer.Serialize(facts));
+        Assert.True(persisted.RootElement.GetProperty("UnpairedCall").GetBoolean());
+        using var replacement = JsonDocument.Parse("""{"itemId":"item","kind":"tool","phase":"end","title":"Read file","status":"completed"}""");
+        var merged = ChatToolActivityFacts.Merge(facts, ChatToolActivityFacts.Read(replacement.RootElement))!;
+        using var replaced = JsonDocument.Parse(JsonSerializer.Serialize(merged));
+        Assert.NotEqual(JsonValueKind.True, replaced.RootElement.GetProperty("UnpairedCall").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("title")]
+    [InlineData("meta")]
+    [InlineData("summary")]
+    public void ReviewRegression_ActivityHeadlineTextIsSingleLineWithoutWeakeningRedaction(string field)
+    {
+        var json = "{\"itemId\":\"item\",\"kind\":\"tool\",\"phase\":\"start\",\"title\":\"Step\",\"" + field + "\":\"Inspect\\nfile\\tlist\"}";
+        using var doc = JsonDocument.Parse(json);
+        var facts = ChatToolActivityFacts.Read(doc.RootElement, requireCanonical: true)!;
+        var value = field switch { "title" => facts.Title, "meta" => facts.Meta, _ => facts.Summary };
+        Assert.Equal("Inspect file list", value);
+        using var secret = JsonDocument.Parse("""{"itemId":"item","kind":"tool","phase":"start","title":"OPENAI_API_KEY=sk-synthetic-private-value\\nInspect"}""");
+        Assert.DoesNotContain("sk-synthetic-private-value", ChatToolActivityFacts.Read(secret.RootElement)!.Title);
+    }
+
+    [Fact]
+    public void AuthoritativeAbsentActivity_ReplacesPreviouslyVisibleCanonicalFacts()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+            {"messages":[{"role":"assistant","content":[{"type":"toolCall","id":"call","name":"exec","arguments":{}}],"activity":[]}]}
+            """);
+        var absent = Assert.Single(Assert.Single(history.Messages).ToolContent).ActivityFacts;
+        var live = ChatToolActivityFacts.Read(JsonDocument.Parse("""
+            {"itemId":"live","kind":"tool","phase":"end","title":"Inspect","status":"completed"}
+            """).RootElement);
+        Assert.True(ChatToolActivityFacts.Merge(live, absent)!.HideFromChannelProgress);
+    }
+
+    [Fact]
+    public void ActivityFacts_PersistSelectedAndRetainedCanonicalRecordsWithoutRecursivePayloads()
+    {
+        var first = ChatToolActivityFacts.Read(JsonDocument.Parse("""{"itemId":"first","kind":"tool","phase":"start","title":"Inspect"}""").RootElement)!;
+        var second = ChatToolActivityFacts.Read(JsonDocument.Parse("""{"itemId":"second","kind":"tool","phase":"end","title":"Internal","suppressChannelProgress":true}""").RootElement)!;
+        var selected = ChatToolActivityFacts.Merge(first, second)!;
+        var json = JsonSerializer.Serialize(selected);
+        var restored = JsonSerializer.Deserialize<ChatToolActivityFacts>(json)!;
+        Assert.Equal("Inspect", restored.Title);
+        Assert.Equal(2, restored.Records.Length);
+        Assert.All(restored.Records, record => Assert.True(record.Records.IsDefaultOrEmpty));
+        Assert.NotEmpty(JsonSerializer.Serialize(new ChatToolActivityFacts()));
+    }
+
     [Theory]
     [InlineData("""{"hasActiveRun":false,"lastRunId":"r","status":"done"}""", "final")]
     [InlineData("""{"hasActiveRun":false,"lastRunId":"r","status":"timeout"}""", "error")]
@@ -56,6 +116,51 @@ public class OpenClawGatewayClientTests
         Assert.Equal("r", terminal.RunId);
         Assert.Equal(authoritativeEmpty, terminal.HasNoQueuedInputs);
         Assert.Equal(legacyHint, terminal.LegacyQueueAppearsEmpty);
+    }
+
+    [Fact]
+    public void ParseChatHistoryPayload_ToolActivityFactsUseCanonicalCallIdentityAndTypedFlags()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+        {"messages":[{"role":"assistant","content":[
+          {"type":"toolCall","id":"command","name":"custom.calendar","arguments":{}},
+          {"type":"toolCall","id":"hidden","name":"exec","arguments":{}},
+          {"type":"toolCall","id":"legacy","name":"read","arguments":{}}],
+          "__openclaw":{"id":"message"},"activity":[
+            {"kind":"tool","phase":"end","title":"Step","itemId":"unrelated","commandBearing":true},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"item-1","toolCallId":"command","commandBearing":true},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"hidden","hideFromChannelProgress":true,"suppressChannelProgress":false},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"legacy","commandBearing":"true"}]}]}
+        """);
+        var calls = Assert.Single(history.Messages).ToolContent;
+        Assert.Equal(true, calls[0].ActivityFacts!.CommandBearing);
+        Assert.Equal(true, calls[1].ActivityFacts!.HideFromChannelProgress);
+        Assert.Equal(false, calls[1].ActivityFacts!.SuppressChannelProgress);
+        Assert.Null(calls[2].ActivityFacts!.CommandBearing);
+    }
+
+    [Fact]
+    public void ParseChatHistoryPayload_ActivitySidecarUsesMessageIdentityAndFiltersSuppressionBeforeDeduplication()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+        {"messages":[
+          {"role":"assistant","__openclaw":{"id":"first"},"content":[
+            {"type":"toolCall","id":"reused","name":"custom.calendar","arguments":{}}]},
+          {"role":"assistant","messageId":"second","__openclaw":{"id":"other"},"content":[
+            {"type":"toolCall","id":"reused","name":"exec","arguments":{}}]}],
+         "activity":[
+          {"messageId":"unrelated","items":[{"kind":"tool","phase":"end","title":"Step","itemId":"reused","hideFromChannelProgress":true}]},
+          {"messageId":"first","items":[
+            {"kind":"tool","phase":"end","title":"Step","itemId":"a","toolCallId":"reused","commandBearing":true},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"b","toolCallId":"reused","suppressChannelProgress":true}]},
+          {"messageId":"second","items":[
+            {"kind":"tool","phase":"end","title":"Step","itemId":"reused","hideFromChannelProgress":false},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"reused","hideFromChannelProgress":true}]}]}
+        """);
+        Assert.Equal(true, history.Messages[0].ToolContent[0].ActivityFacts!.CommandBearing);
+        Assert.Equal(true, history.Messages[1].ToolContent[0].ActivityFacts!.HideFromChannelProgress);
     }
 
     [Fact]
@@ -897,6 +1002,39 @@ public class OpenClawGatewayClientTests
         Apply("""{"status":"idle"}""", fullList: true);
         Assert.Null(session.ProviderReview);
         Assert.Null(session.HasActiveSubagentRun);
+    }
+
+    [Fact]
+    public void SessionSubagentRunState_SparseUpdatesPreserveAndFullListOmissionClears()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        var session = new SessionInfo();
+        var populate = typeof(OpenClawGatewayClient).GetMethod("PopulateSessionFromObject",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        void Apply(string json, bool fullList = false)
+        {
+            using var document = JsonDocument.Parse(json);
+            populate.Invoke(client, [session, document.RootElement, fullList]);
+        }
+
+        Apply("""{"subagentRunState":"paused","backgroundProcessCount":2}""");
+        Apply("""{"status":"done"}""");
+        Assert.Equal("paused", session.SubagentRunState);
+        Assert.Equal(2, session.BackgroundProcessCount);
+
+        Apply("""{"subagentRunState":"interrupted","backgroundProcessCount":1}""");
+        Assert.Equal("interrupted", session.SubagentRunState);
+        Assert.Equal(1, session.BackgroundProcessCount);
+
+        Apply("""{"backgroundProcessCount":0,"subagentRunState":null}""");
+        Assert.Null(session.SubagentRunState);
+        Assert.Null(session.BackgroundProcessCount);
+
+        Apply("""{"subagentRunState":"paused","backgroundProcessCount":2}""");
+        Apply("""{"status":"done"}""", fullList: true);
+        Assert.Null(session.SubagentRunState);
+        Assert.Null(session.BackgroundProcessCount);
     }
 
     [Fact]
@@ -2079,6 +2217,7 @@ public class OpenClawGatewayClientTests
     [Theory]
     [InlineData("delete")]
     [InlineData("wizard")]
+    [InlineData("bounded")]
     [InlineData("config.patch")]
     public async Task ConfirmedMutation_RefusesCapturedEpochAfterConnectionChanged(string request)
     {
@@ -2095,9 +2234,10 @@ public class OpenClawGatewayClientTests
         {
             "delete" => client.DeleteSessionConfirmedAsync("agent:test:session", stale),
             "wizard" => client.SendWizardRequestOnConnectionAsync("config.get", new { }, stale),
+            "bounded" => client.SendBoundedRequestOnConnectionAsync("openclaw.chat", new { }, stale, TimeSpan.FromSeconds(5)),
             _ => client.PatchConfigOnConnectionAsync(emptyConfig.RootElement, "h1", stale),
         };
-        if (request is "delete" or "wizard")
+        if (request is "delete" or "wizard" or "bounded")
             await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => send);
         else
             await Assert.ThrowsAsync<InvalidOperationException>(() => send);
@@ -2696,6 +2836,149 @@ public class OpenClawGatewayClientTests
         Assert.False(createResult.OutcomeUncertain);
         Assert.Contains("could be sent", createResult.Error);
         Assert.Contains("could be sent", sendException.Message);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    private sealed class BoundedProbeGatewayClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        private int _chatFrames;
+        public int ChatFrames => Volatile.Read(ref _chatFrames);
+        // When set, the write is held until the request token fires and is then reported as not started.
+        public Func<CancellationToken, Task>? HoldBeforeWrite { get; set; }
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message, long generation, CancellationToken cancellationToken)
+        {
+            if (HoldBeforeWrite is { } hold)
+            {
+                await hold(cancellationToken);
+                return GenerationBoundSendOutcome.NotSent;
+            }
+            using (var frame = JsonDocument.Parse(message))
+            {
+                if (frame.RootElement.TryGetProperty("method", out var method) && method.GetString() == "openclaw.chat")
+                    Interlocked.Increment(ref _chatFrames);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
+    private static async Task<(LoopbackWebSocketServer Server, TempDirectory Identity, BoundedProbeGatewayClient Client, GatewayClientTestHelper Helper)> ConnectBoundedProbeAsync()
+    {
+        var server = new LoopbackWebSocketServer();
+        var identity = new TempDirectory("bounded-request-");
+        await server.StartAsync();
+        var client = new BoundedProbeGatewayClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        return (server, identity, client, helper);
+    }
+
+    [Fact]
+    public async Task BoundedRequest_DeadlineAfterWrite_ReportsUnknownOutcomeWithoutResending()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        var clock = new ManualTimeProvider();
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(190), clock, CancellationToken.None);
+        await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        clock.Advance(TimeSpan.FromSeconds(189));
+        Assert.False(send.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(GatewayRequestOutcomeUnknownReason.DeadlineExpired, unknown.Reason);
+        Assert.Equal(1, client.ChatFrames);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_DeadlineWhileQueuedBeforeWrite_ReportsNotSent()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        var clock = new ManualTimeProvider();
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HoldBeforeWrite = async token =>
+        {
+            queued.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            catch (OperationCanceledException) { }
+        };
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(5), clock, CancellationToken.None);
+        await queued.Task.WaitAsync(StepTimeout);
+        clock.Advance(TimeSpan.FromSeconds(5));
+
+        var notSent = await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => send.WaitAsync(StepTimeout));
+        Assert.Contains("deadline", notSent.Message);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_ClosedAfterReadinessCheck_ReportsNotSent()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        helper.ClearPendingRequests();
+
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, client.ChatFrames);
+    }
+
+    [Theory]
+    [InlineData(GatewayRequestOutcomeUnknownReason.Cancelled)]
+    [InlineData(GatewayRequestOutcomeUnknownReason.ConnectionLost)]
+    public async Task BoundedRequest_InterruptedAfterWrite_ReportsUnknownOutcome(GatewayRequestOutcomeUnknownReason reason)
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        using var caller = new CancellationTokenSource();
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromMinutes(5), TimeProvider.System, caller.Token);
+        await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        if (reason == GatewayRequestOutcomeUnknownReason.Cancelled)
+            caller.Cancel();
+        else
+            await server.CloseSocketAsync(0);
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(reason, unknown.Reason);
+        Assert.Equal(1, client.ChatFrames);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_GatewayRejection_KeepsSystemAgentDetailCode()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromMinutes(5));
+        var id = ReadRequestId(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id, ok = false,
+            error = new { code = "UNAVAILABLE", message = "No model", details = new { code = "system_agent_inference_unavailable" } },
+        }));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => send.WaitAsync(StepTimeout));
+        Assert.True(GatewayRequestErrors.TryGetCodes(error, out var code, out var detail));
+        Assert.Equal("UNAVAILABLE", code);
+        Assert.Equal(GatewayRequestErrors.SystemAgentInferenceUnavailable, detail);
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
 

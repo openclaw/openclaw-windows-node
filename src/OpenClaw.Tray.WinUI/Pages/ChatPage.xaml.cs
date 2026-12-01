@@ -43,6 +43,7 @@ public sealed partial class ChatPage : Page
     private ChatDashboardBinding? _dashboards;
     private string _userDisplayName = "";
     private Microsoft.UI.Xaml.Media.ImageSource? _userProfilePicture;
+    private bool _askOpenClawAvailable;
     private IChatDataProvider? _mountedProvider;
     private IChatDataProvider? _accessibilityTestProvider;
     private string? _mountedThreadId;
@@ -77,6 +78,13 @@ public sealed partial class ChatPage : Page
         _userDisplayName = displayName;
         _userProfilePicture = profilePicture;
         _reactorHost?.ApplyUserIdentity(displayName, profilePicture);
+    }
+
+    /// <summary>Workspace mirrors whether the Gateway offers Ask OpenClaw, which owns the system-health starter.</summary>
+    internal void ApplyAskOpenClawAvailable(bool available)
+    {
+        _askOpenClawAvailable = available;
+        _reactorHost?.ApplyAskOpenClawAvailable(available);
     }
 
     private void RequireNativeSetupOwner()
@@ -501,6 +509,9 @@ public sealed partial class ChatPage : Page
 
     private bool HasUnsentComposerContent => _reactorHost?.HasUnsentComposerContent == true;
 
+    /// <summary>Fills an empty composer without sending or focusing it; false when the composer is absent or in use.</summary>
+    internal bool TryPrefillComposerDraft(string text) => _reactorHost?.TryPrefillDraft(text) == true;
+
     private void OnComposerChanged(IChatDataProvider sourceProvider)
     {
         if (!_pageActive ||
@@ -790,7 +801,8 @@ public sealed partial class ChatPage : Page
             userDisplayName: _userDisplayName,
             userProfilePicture: _userProfilePicture,
             agentRosterSource: app?.AppState,
-            dashboards: _dashboards);
+            dashboards: _dashboards,
+            askOpenClawAvailable: _askOpenClawAvailable);
         _reactorHost = mountedHost;
         _mountedProvider = provider;
         _mountedThreadId = threadIdToMount;

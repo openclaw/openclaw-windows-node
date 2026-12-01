@@ -182,7 +182,9 @@ public static class ReactorChatHostExtensions
         string userDisplayName = "",
         ImageSource? userProfilePicture = null,
         ChatDashboardBinding? dashboards = null,
-        bool compact = false)
+        bool compact = false,
+        bool askOpenClawAvailable = false,
+        Func<OpenClawReactorChatRootProps, OpenClawReactorChatRootProps>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(composerSession);
         MountedReactorChat? mounted = null;
@@ -215,7 +217,10 @@ public static class ReactorChatHostExtensions
                 Compact: compact)
             {
                 Dashboards = dashboards,
+                AskOpenClawAvailable = askOpenClawAvailable,
             };
+            if (configure is not null)
+                props = configure(props);
             var host = new ReactorHostControl();
             mounted = new MountedReactorChat(target, host, callbacks, props);
             host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
@@ -260,6 +265,15 @@ public sealed class MountedReactorChat(
         host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
     }
 
+    internal void ApplyAskOpenClawAvailable(bool available)
+    {
+        if (_disposed != 0 || props.AskOpenClawAvailable == available)
+            return;
+
+        props = props with { AskOpenClawAvailable = available };
+        host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
+    }
+
     internal string? CurrentThreadId => session.ViewModel.Inputs?.CurrentThread.Id;
     internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
 
@@ -281,6 +295,24 @@ public sealed class MountedReactorChat(
     internal void SetHostVisible(bool visible) => session.SetHostVisible(visible);
 
     internal void FocusInput() => session.RequestInputFocus();
+
+    /// <summary>
+    /// Best-effort composer prefill: never replaces text or attachments the user already has, never sends,
+    /// and never moves focus. Returns false when nothing was written.
+    /// </summary>
+    internal bool TryPrefillDraft(string text)
+    {
+        if (_disposed != 0 || string.IsNullOrWhiteSpace(text) || HasUnsentComposerContent)
+            return false;
+        session.ViewModel.SetDraft(text);
+        return true;
+    }
+
+    internal void ClearComposerDraft()
+    {
+        if (_disposed == 0)
+            session.ViewModel.ClearDraft();
+    }
 
     public void AttachFiles(IReadOnlyList<ChatAttachment> attachments) =>
         callbacks.AttachFiles?.Invoke(attachments);

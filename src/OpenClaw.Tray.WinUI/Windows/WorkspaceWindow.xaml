@@ -39,11 +39,26 @@
                     <Border x:Name="SessionTitleHost" Margin="16,0,8,0" Height="48"
                             HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed"
                             TitleBar.IsDragRegion="False" SizeChanged="OnSessionTitleSizeChanged">
-                        <TextBlock x:Name="SessionTitleText" MaxWidth="200" VerticalAlignment="Center"
-                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                   AutomationProperties.AutomationId="WorkspaceSessionTitle"/>
+                        <Grid TitleBar.IsDragRegion="False">
+                            <TextBlock x:Name="SessionTitleText" MaxWidth="200" VerticalAlignment="Center"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.AutomationId="WorkspaceSessionTitle"/>
+                            <!-- Home's two tabs replace the session title on the main chat and the helper. Like the
+                                 web hub tabs, they are quiet text with an accent bar under the selected one. The
+                                 negative margin hangs the first item's padding into the gutter so its label lines
+                                 up with the session title it replaces. -->
+                            <SelectorBar x:Name="HomeTabs" Visibility="Collapsed" VerticalAlignment="Center"
+                                         Margin="-12,0,0,0" Padding="0" TitleBar.IsDragRegion="False"
+                                         SelectionChanged="OnHomeTabSelectionChanged"
+                                         AutomationProperties.AutomationId="WorkspaceHomeTabs">
+                                <SelectorBarItem x:Name="HomeTabHome"
+                                                 AutomationProperties.AutomationId="WorkspaceHomeTab_Home"/>
+                                <SelectorBarItem x:Name="HomeTabAskOpenClaw"
+                                                 AutomationProperties.AutomationId="WorkspaceHomeTab_AskOpenClaw"/>
+                            </SelectorBar>
+                        </Grid>
                     </Border>
                     <!-- Tracks the side panel's tab list so it stays clickable; the rest of the bar stays draggable. -->
                     <Canvas x:Name="TitleBarPassthroughCanvas">
