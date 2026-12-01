@@ -108,7 +108,9 @@ public static class InteractiveGatewayCredentialResolver
                 return true;
             }
 
+            // Legacy settings hold the shared token, which Tailscale sign-in never hands out.
             if (active.NativePackageFamilyName is not null ||
+                active.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ||
                 !string.Equals(active.Url, effectiveGatewayUrl, StringComparison.OrdinalIgnoreCase))
             {
                 credential = null;

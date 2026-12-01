@@ -69,7 +69,10 @@ public class CredentialResolverTests
 
         var operatorResolution = _resolver.ResolveOperatorDetailed(record, "/id");
         Assert.Null(operatorResolution.Credential);
-        Assert.Equal(CredentialResolver.PersonalSignInNeedsPairingDetail, operatorResolution.Detail);
+        // The user sees how to recover, not advice to add the shared token this mode ignores.
+        Assert.Equal(
+            $"No operator credential available. {CredentialResolver.PersonalSignInNeedsPairingDetail}",
+            CredentialResolutionFailureFormatter.Format(ConnectionCredentialRole.Operator, operatorResolution));
         // The node connection keeps the shared token.
         Assert.Equal("shared", _resolver.ResolveNode(record, "/id")?.Token);
 
