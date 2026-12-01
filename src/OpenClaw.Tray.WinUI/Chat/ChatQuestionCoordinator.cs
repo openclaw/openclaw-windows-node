@@ -326,27 +326,28 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     ScheduleRetryLocked(generation);
                 }
         }
+        // Nothing was written in either case, so a local expiry no longer has an uncertain answer.
         catch (GatewayQuestionInvalidAnswerException)
         {
             lock (_gate)
-                if (Current(generation) && !_resolved.ContainsKey(id)
-                    && _prompts.TryGetValue(id, out var prompt) && prompt.Request.Status == "pending")
-                    _prompts[id] = prompt with
-                    {
-                        Submitting = false, NeedsRefresh = false, Revision = ++_revision,
-                        Error = "Choose a valid answer for each question.",
-                    };
+                if (Current(generation) && !_resolved.ContainsKey(id) && _prompts.TryGetValue(id, out var prompt))
+                    _prompts[id] = prompt.Request.Status != "pending" ? prompt with { AwaitingResolution = false }
+                        : prompt with
+                        {
+                            Submitting = false, NeedsRefresh = false, AwaitingResolution = false, Revision = ++_revision,
+                            Error = "Choose a valid answer for each question.",
+                        };
         }
         catch (GatewayRequestNotSentException)
         {
-            // The transport confirmed nothing was written, so the Gateway state is unchanged.
             lock (_gate)
-                if (Current(generation) && _prompts.TryGetValue(id, out var prompt) && prompt.Request.Status == "pending")
-                    _prompts[id] = prompt with
-                    {
-                        Submitting = false, Revision = ++_revision,
-                        Error = "Could not submit your answer. Try again.",
-                    };
+                if (Current(generation) && _prompts.TryGetValue(id, out var prompt))
+                    _prompts[id] = prompt.Request.Status != "pending" ? prompt with { AwaitingResolution = false }
+                        : prompt with
+                        {
+                            Submitting = false, AwaitingResolution = false, Revision = ++_revision,
+                            Error = "Could not submit your answer. Try again.",
+                        };
         }
         catch (Exception ex)
         {
@@ -355,7 +356,9 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             {
                 if (!Current(generation))
                     return;
-                if (_prompts.TryGetValue(id, out var prompt) && prompt.Request.Status == "pending")
+                // A local expiry during the request leaves the answer just as unconfirmed.
+                if (_prompts.TryGetValue(id, out var prompt)
+                    && (prompt.Request.Status == "pending" || prompt.AwaitingResolution))
                     _prompts[id] = prompt with
                     {
                         Submitting = false,
@@ -492,10 +495,12 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     continue;
                 // Local clock expiry is not an authoritative terminal tombstone.
                 // Submit-time errors no longer apply; uncertain answers and unread questions keep their notice.
+                // An answer still in flight is uncertain until its reply or a Gateway read settles it.
                 _prompts[pair.Key] = pair.Value with
                 {
                     Request = pair.Value.Request with { Status = "expired" },
                     Submitting = false, NeedsRefresh = true, LocallyExpired = true, Revision = ++_revision,
+                    AwaitingResolution = pair.Value.AwaitingResolution || pair.Value.Submitting,
                     Error = pair.Value.AwaitingResolution || pair.Value.Error == ReadError ? pair.Value.Error : null,
                 };
                 changed = true;

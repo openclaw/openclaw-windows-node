@@ -1030,7 +1030,9 @@ public sealed class ChatQuestionCoordinatorTests
         // The Gateway accepted the answer, but its reply never arrived.
         reply.SetException(new TimeoutException());
         await submission;
-        Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+        var unconfirmed = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("expired", unconfirmed.Request.Status);
+        Assert.Equal("The answer was not confirmed. Checking its status.", unconfirmed.Error);
         Assert.Equal(0, gateway.Reads);
         // Local expiry armed the first recovery retry, which reads the Gateway one second later.
         clock.Advance(TimeSpan.FromSeconds(1));
@@ -1041,6 +1043,72 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.False(recovered.LocallyExpired);
         Assert.Equal(1, gateway.Resolutions);
         Assert.Equal(1, gateway.Reads);
+    }
+
+    [Fact]
+    public async Task LocallyExpiredInFlightSubmission_PendingReadCannotSendSecondAnswer()
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway { Resolve = (_, _) => reply.Task };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+        var answers = new Dictionary<string, string[]> { ["choice"] = ["win"] };
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.True(Assert.Single(owner.Snapshot().Prompts).LocallyExpired);
+
+        // After a local clock correction, the Gateway still reports the question as pending.
+        var current = Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 600_000 };
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [current]));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var pending = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("pending", pending.Request.Status);
+        Assert.True(pending.NeedsRefresh);
+
+        var second = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        Assert.Equal(1, gateway.Resolutions);
+
+        reply.SetResult("answered");
+        await Task.WhenAll(submission, second);
+        Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocallyExpiredUnwrittenAnswer_CanBeSubmittedAfterPendingRead(bool invalidAnswer)
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway { Resolve = (_, _) => reply.Task };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+        var answers = new Dictionary<string, string[]> { ["choice"] = ["win"] };
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        reply.SetException(invalidAnswer
+            ? new GatewayQuestionInvalidAnswerException()
+            : new GatewayRequestNotSentException("not sent"));
+        await submission;
+
+        var current = Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 600_000 };
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [current]));
+        gateway.Resolve = (_, _) => Task.FromResult("answered");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var pending = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("pending", pending.Request.Status);
+        Assert.False(pending.NeedsRefresh);
+
+        await owner.SubmitAsync("session-a", "main", "request-1", answers);
+        Assert.Equal(2, gateway.Resolutions);
+        Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
     }
 
     [Fact]
