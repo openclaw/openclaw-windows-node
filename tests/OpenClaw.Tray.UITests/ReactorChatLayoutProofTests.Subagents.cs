@@ -330,8 +330,10 @@ public sealed partial class ReactorChatLayoutProofTests
                     var worker = FindControl<Button>(surface, "ChatSubagentWaitLink_worker");
                     var rowContainer = Assert.IsType<Grid>(VisualTreeHelper.GetParent(
                         FindControl<Grid>(surface, "ChatSubagentWaitRow_question")));
-                    Assert.Equal(KeyboardNavigationMode.Local,
-                        rowContainer.ReadLocalValue(UIElement.TabFocusNavigationProperty));
+                    DependencyObject? tabScope = rowContainer;
+                    while (tabScope is not null and not Control)
+                        tabScope = VisualTreeHelper.GetParent(tabScope);
+                    Assert.False(Assert.IsType<ChatSubagentWaitTabScope>(tabScope).IsTabStop);
                     Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(question));
                     Assert.Equal("Running", AutomationProperties.GetItemStatus(other));
                     Assert.Equal(new[] { 0, 1, 2 }, new[] { question.TabIndex, worker.TabIndex, other.TabIndex });

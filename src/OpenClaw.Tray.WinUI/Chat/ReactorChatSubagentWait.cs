@@ -2,9 +2,11 @@
 // Usage: mount with the run projection and the timeline's existing guarded session navigation.
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Wrappers;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using OpenClaw.Chat;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -24,7 +26,7 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
         return VStack(ChatVisuals.CompactGap,
             Component<ReactorRunProgress, ReactorRunProgressProps>(new(Props.Progress, Props.SessionId)),
             wait is { Sessions.Count: > 0 }
-                ? Border(WaitRows(wait.Sessions))
+                ? Border(ChatSubagentWaitTabScopeElement.ChatSubagentWaitTabScope(content: WaitRows(wait.Sessions)))
                 .BorderBrush(Theme.Ref("ChatStrokeBrush")).BorderThickness(1, 0, 0, 0)
                 .Padding(ChatVisuals.BlockGap, 0, 0, 0)
                 .Margin(ChatVisuals.ToolRowTitleInset, 0, 0, ChatVisuals.CompactGap)
@@ -43,11 +45,7 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
                 .WithKey(row.Child.Id))
             .ToArray();
         return Grid([GridSize.Star()], Enumerable.Repeat(GridSize.Auto, sessions.Count).ToArray(), rows)
-            .Set(grid =>
-            {
-                grid.RowSpacing = ChatVisuals.CompactGap;
-                grid.TabFocusNavigation = KeyboardNavigationMode.Local;
-            });
+            .Set(grid => grid.RowSpacing = ChatVisuals.CompactGap);
     }
 
     private Element Row(ChatThread child, int displayIndex, int rowCount)
@@ -103,3 +101,22 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
             .ItemStatus(label);
     }
 }
+
+/// <summary>
+/// Scopes the links' display-order TabIndex. WinUI compares a Panel's descendants with the
+/// surrounding default-index controls, so neighbors would skip the links; a Control is one tab stop.
+/// It is transparent to layout, focus and UI Automation.
+/// </summary>
+internal sealed class ChatSubagentWaitTabScope : ContentControl
+{
+    public ChatSubagentWaitTabScope()
+    {
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        IsTabStop = false;
+        AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
+    }
+}
+
+[GenerateReactorWrapper(typeof(ChatSubagentWaitTabScope), AutoDiscover = false, RegisterAssembly = false)]
+[WrapContent(nameof(ContentControl.Content))]
+internal sealed partial record ChatSubagentWaitTabScopeElement;
