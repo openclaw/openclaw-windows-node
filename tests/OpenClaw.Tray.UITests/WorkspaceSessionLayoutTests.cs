@@ -409,18 +409,28 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task FailedParentWithWorkingChildAnnouncesTheVisibleStatus(bool awaitingAnswer)
+    public async Task FailedParentWithWorkingChildShowsAndAnnouncesItsStatus(bool awaitingAnswer)
     {
         await ui.RunOnUIAsync(() =>
         {
             var row = Assert.Single(WorkspaceProjection.Sessions(
                 [new SessionInfo { Key = "agent:test:child", HasActiveRun = false, Status = "failed", HasActiveSubagentRun = true }],
-                null, new WorkspaceSessionOrder())) with { IsAwaitingAnswer = awaitingAnswer };
+                null, new WorkspaceSessionOrder())) with { IsAwaitingAnswer = awaitingAnswer, IsUnread = true };
             var item = new NavigationViewItem();
             WorkspaceWindow.ApplySessionAccessibility(item, row);
             var status = Microsoft.UI.Xaml.Automation.AutomationProperties.GetItemStatus(item);
-            Assert.Equal(awaitingAnswer ? LocalizationHelper.GetString("Chat_Run_Answer") :
-                $"{LocalizationHelper.GetString("SessionsHub_StoppedWithError")}, {WorkspaceWindow.Text("SessionWorking")}", status);
+            // The run hides the unread mark, so the status still announces it.
+            var unread = WorkspaceWindow.Text("SessionUnread");
+            Assert.Equal(awaitingAnswer ? $"{LocalizationHelper.GetString("Chat_Run_Answer")}, {unread}" :
+                $"{LocalizationHelper.GetString("SessionsHub_StoppedWithError")}, {WorkspaceWindow.Text("SessionWorking")}, {unread}", status);
+
+            var indicator = Assert.Single(WorkspaceWindow.BuildSessionContent(row).Children.OfType<WorkspaceSessionIndicator>());
+            Visibility Shown(string name) => ((FrameworkElement)indicator.FindName(name)).Visibility;
+            Assert.Equal(awaitingAnswer ? Visibility.Visible : Visibility.Collapsed, Shown("WaitingHand"));
+            Assert.Equal(awaitingAnswer ? Visibility.Collapsed : Visibility.Visible, Shown("RunError"));
+            Assert.Equal(awaitingAnswer ? Visibility.Collapsed : Visibility.Visible, Shown("Ring"));
+            Assert.Equal(Visibility.Collapsed, Shown("Unread"));
+            Assert.Equal(Visibility.Collapsed, Shown("UnreadBadge"));
         });
     }
 
