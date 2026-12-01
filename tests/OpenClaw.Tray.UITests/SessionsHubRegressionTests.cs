@@ -1158,6 +1158,10 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
             Assert.Null(notice.Action);
             Assert.Equal(detailsRemainOpen, harness.Controller.State.ExpandedKeys.Contains(Harness.Key));
             if (result == "preserved")
+                Assert.Equal(Harness.Key, Assert.Single(harness.DeletedSessionKeys));
+            else
+                Assert.Empty(harness.DeletedSessionKeys);
+            if (result == "preserved")
                 Assert.Contains("feature", notice.Message);
             else
                 Assert.DoesNotContain("Deleted 1 session", notice.Message);
@@ -1998,6 +2002,7 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
         public string? GatewayName { get; set; } = "Fixture Gateway";
         public JsonElement? AgentsList => null;
         public ElementTheme ActualTheme => _theme?.ElementTheme ?? ElementTheme.Default;
+        public List<string> DeletedSessionKeys { get; } = [];
         public bool ShowCompletedSessions
         {
             get => _showCompleted;
@@ -2011,6 +2016,7 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
         public List<string> OpenedDashboards { get; } = [];
         public void OpenConnection() { }
         public void OpenDashboard() { }
+        public void SessionDeleted(string sessionKey) => DeletedSessionKeys.Add(sessionKey);
 
         public static async Task<Harness> CreateAsync(
             UIThreadFixture thread, bool mount = false, double width = 1200,

@@ -661,7 +661,12 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             Assert.Empty(provider.SentMessages);
             Assert.Equal(0, gateway.Preparations);
             await CaptureAsync(surface, $"ChatNewSessionDefaults-{width}");
-            await ui.RunOnUIAsync(async () => Assert.True(await session.Controller.SendAsync()));
+            await ui.RunOnUIAsync(async () =>
+            {
+                Assert.Empty(session.ViewModel.Draft);
+                session.ViewModel.SetDraft(Draft);
+                Assert.True(await session.Controller.SendAsync());
+            });
             Assert.Equal(1, gateway.Preparations);
             Assert.Equal("local:gateway", gateway.Selection?.Environment.Id);
             Assert.Equal("/gateway/workspace", gateway.Selection?.Workspace.Path);
@@ -885,7 +890,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                     Assert.True(session.Placement!.State.Preparing);
                     Assert.Null(session.Placement.State.Error);
                     Assert.False(sending!.IsCompleted);
-                    Assert.Equal(Draft, FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                    Assert.Empty(FindControl<TextBox>(surface, "ChatComposerInput").Text);
                     Assert.Empty(provider.SentMessages);
                 });
                 await CaptureAsync(surface, $"MaterializationHistoryPending-{remainsEmpty}");
@@ -1124,7 +1129,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 Assert.Equal(recents[^1].Id, session.ViewModel.Inputs?.CurrentThread.Id);
                 Assert.Equal(recents[^1].Id, selectedByHost);
-                Assert.Equal(Draft, FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                Assert.Empty(FindControl<TextBox>(surface, "ChatComposerInput").Text);
                 Assert.Contains(FindDescendants<RichTextBlock>(host), text =>
                     CollectText(text) == $"History for {recents[^1].Title}");
                 Assert.Empty(provider.SentMessages);
@@ -1387,8 +1392,12 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 Assert.DoesNotContain(FindDescendants<TextBlock>(host), text => text.Text == visibleText);
                 Invoke(FindControl<Button>(host, "ChatQueuedMessageCancel_other-queue"));
                 Assert.Equal(("other", "other-queue"), provider.LastCanceledMessage);
-                Assert.Equal(Draft, FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                Assert.Empty(FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                Assert.True(session.Controller.TrySelectSession("proof"));
             });
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                () => FindControl<TextBox>(surface, "ChatComposerInput").Text == Draft,
+                "returning to the original conversation restores its draft"));
         });
     }
 
@@ -1689,10 +1698,10 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 sendTask = session.Controller.SendAsync();
             });
 
-            var renderRevisionAfterEdit = await ui.RunOnUIAsync(() =>
+            var draftRevisionAfterEdit = await ui.RunOnUIAsync(() =>
             {
                 session.ViewModel.SetDraft(edited);
-                return Task.FromResult(session.ViewModel.RenderRevision);
+                return Task.FromResult(session.ViewModel.DraftRevision);
             });
             try
             {
@@ -1709,7 +1718,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 Assert.Equal(new[] { ("proof", submitted) }, provider.SentMessages);
                 Assert.Equal(edited, session.ViewModel.Draft);
-                Assert.Equal(renderRevisionAfterEdit + 2, session.ViewModel.RenderRevision);
+                Assert.Equal(draftRevisionAfterEdit, session.ViewModel.DraftRevision);
                 Assert.Equal(edited, FindControl<TextBox>(surface, "ChatComposerInput").Text);
             });
             await CaptureAsync(surface, "Composer-inflight-edit-preserved");
@@ -3857,7 +3866,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 session = new ChatComposerFactory(new WinUIDispatcher(ui.Dispatcher), settingsStore,
                     sandboxStatus ?? new SandboxStatusStore()).Create(
                     renderProvider ?? provider,
-                    new ChatComposerHostActions(null, () => { }, voiceRequest ?? ((_, _) => Task.FromResult<string?>(null)), _ => { },
+                    new ChatComposerHostActions(null, _ => { }, voiceRequest ?? ((_, _) => Task.FromResult<string?>(null)), _ => { },
                         SessionSelected: (key, _) => onSessionSelected?.Invoke(key),
                         SandboxSettingsNavigation: onSandboxSettings ?? (() => { })),
                     initialSpeakerMuted: false);

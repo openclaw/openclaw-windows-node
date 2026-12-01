@@ -114,6 +114,9 @@ public interface ISettingsEditor
     /// store update so disjoint edits are never lost. UI-only: never requires a runtime capability reload.
     /// </summary>
     void SetPagePinned(string scopeKey, string tag, bool pinned);
+
+    /// <summary>Remembers the Home tab the user selected for a saved-Gateway scope. UI-only.</summary>
+    void SetHomeTab(string? scopeKey, WorkspaceHomeTab tab);
 }
 
 /// <summary>
@@ -171,6 +174,8 @@ public sealed record SettingsSnapshot
         PinnedPagesByGateway = data.PinnedPagesByGateway?.ToImmutableDictionary(
             entry => entry.Key, entry => entry.Value.ToImmutableArray(), StringComparer.Ordinal) ??
             ImmutableDictionary<string, ImmutableArray<string>>.Empty,
+        HomeTabByGateway = data.HomeTabByGateway?.ToImmutableDictionary(StringComparer.Ordinal) ??
+            ImmutableDictionary<string, string>.Empty,
     };
 
     public OpenClaw.Shared.SystemRunFilesystemScope? SystemRunFilesystemScope { get; init; }
@@ -230,4 +235,10 @@ public sealed record SettingsSnapshot
 
     public System.Collections.Immutable.ImmutableArray<string> PinnedPagesFor(string? gatewayId) =>
         PinnedPagesByGateway.TryGetValue(PinnedPages.ScopeKey(gatewayId), out var pins) ? pins : PinnedPages.DefaultPins;
+
+    /// <summary>Last user-selected Home tab keyed by Gateway scope (raw tags; unknown tags read as Home).</summary>
+    public ImmutableDictionary<string, string> HomeTabByGateway { get; init; } = ImmutableDictionary<string, string>.Empty;
+
+    public WorkspaceHomeTab HomeTabFor(string? gatewayId) =>
+        WorkspaceHomeTabs.Parse(HomeTabByGateway.TryGetValue(PinnedPages.ScopeKey(gatewayId), out var tag) ? tag : null);
 }
