@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace OpenClaw.SetupEngine.Tests;
 
 /// <summary>Retire these lifecycle wiring guards when an in-process WinUI control test host covers them.</summary>
@@ -52,17 +54,23 @@ public sealed class OnboardingMascotSourceContractTests
     [Fact]
     public void Visual_StopsButNeverClosesMorphAnimationControllers()
     {
+        // Closing this controller crashes the next DirectComposition commit, so its only uses are pause and bind.
         var visual = File.ReadAllText(RepoPath("src", "OpenClaw.SetupEngine.UI", "Controls", "OnboardingMascotVisual.cs"));
-        var morph = System.Text.RegularExpressions.Regex.Match(visual,
-            @"private void Morph\([^)]*\)\s*\{(?<body>.*?)\n        \}",
-            System.Text.RegularExpressions.RegexOptions.Singleline);
-        Assert.True(morph.Success);
-        var body = morph.Groups["body"].Value;
-        Assert.Contains("TryGetAnimationController(\"Path\")", body);
-        Assert.Contains("Bind(controller, \"Progress\", progress);", body);
-        Assert.DoesNotContain("Own(", body);
-        Assert.DoesNotContain("Dispose", body);
-        Assert.DoesNotContain("Close", body);
+        var morph = MethodBody(visual, "private void Morph(");
+        Assert.Contains("_bindings.Add((geometry, \"Path\"));", morph);
+        Assert.Equal(
+            ["var controller = geometry.TryGetAnimationController(\"Path\");", "controller.Pause();", "Bind(controller, \"Progress\", progress);"],
+            Regex.Matches(morph, @"[^;{}]*\bcontroller\b[^;]*;").Select(match => match.Value.Trim()));
+        var dispose = MethodBody(visual, "public void Dispose(");
+        var stop = dispose.IndexOf("foreach (var (target, property) in _bindings) target.StopAnimation(property);", StringComparison.Ordinal);
+        Assert.InRange(stop, 0, dispose.IndexOf("_root.Children.RemoveAll();", StringComparison.Ordinal));
+    }
+
+    private static string MethodBody(string source, string signature)
+    {
+        var match = Regex.Match(source, Regex.Escape(signature) + @"[^)]*\)\s*\{(?<body>.*?)\n        \}", RegexOptions.Singleline);
+        Assert.True(match.Success, signature);
+        return Regex.Replace(match.Groups["body"].Value, @"//[^\n]*", "");
     }
 
     [Fact]
