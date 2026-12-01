@@ -113,14 +113,8 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             var sessionKey = replyKey;
             if (dedicated)
             {
-                sessionKey = await _dedicatedSessions.GetOrCreateAsync(gatewayId, async () =>
-                {
-                    var result = await provider.ExecuteLifecycleCommandAsync(
-                        snapshot.ComposeTarget.SessionKey!, ChatLifecycleCommandKind.New);
-                    if (!result.Succeeded || result.NewSessionKey is null)
-                        throw new InvalidOperationException("The dedicated conversation could not be created.");
-                    return result.NewSessionKey;
-                }, ct);
+                sessionKey = await _dedicatedSessions.GetOrCreateAsync(gatewayId,
+                    () => provider.CreateQuickChatSessionAsync(snapshot.ComposeTarget.AgentId, ct), ct);
             }
             ct.ThrowIfCancellationRequested();
             if (!ReferenceEquals(provider, _app?.ChatProvider) || gatewayId != _app?.Registry?.GetActive()?.Id)

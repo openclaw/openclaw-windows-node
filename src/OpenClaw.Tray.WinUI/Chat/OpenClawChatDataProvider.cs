@@ -1149,6 +1149,22 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     internal Task<SessionCreateResult> CreateDefaultDraftSessionAsync(CancellationToken cancellationToken) =>
         CreateDraftSessionAsync(agentId: null, cancellationToken);
 
+    /// <summary>
+    /// Creates the floating claw's independent quick-chat conversation as a root session.
+    /// It must not name the compose target as a parent: a fresh Gateway advertises its main
+    /// key before storing that session and rejects an unknown parent (#2316).
+    /// </summary>
+    internal async Task<string> CreateQuickChatSessionAsync(
+        string? agentId, CancellationToken cancellationToken)
+    {
+        var result = await CreateDraftSessionAsync(agentId, cancellationToken).ConfigureAwait(false);
+        if (!result.IsSupported || !result.Ok || string.IsNullOrWhiteSpace(result.Key))
+            throw new InvalidOperationException(result.Error ?? "The dedicated conversation could not be created.");
+        try { await _bridge.RequestSessionsAsync().ConfigureAwait(false); }
+        catch (Exception ex) { Logger.Warn($"ChatDataProvider: quick chat session list refresh failed: {ex.Message}"); }
+        return result.Key.Trim();
+    }
+
     internal Task<SessionCreateResult> CreateDraftSessionAsync(
         string? agentId, CancellationToken cancellationToken)
     {
