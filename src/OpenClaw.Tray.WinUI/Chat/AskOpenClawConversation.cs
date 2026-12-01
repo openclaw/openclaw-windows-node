@@ -305,7 +305,7 @@ public sealed class AskOpenClawConversation
         if (_step is not null || _question is { AllowsFreeText: false })
             return null;
         var message = _sensitive ? text : text.Trim();
-        // The composer gets back exactly what was typed; only the transcript echo hides a config value.
+        // The request and a restored draft keep the trimmed text; only the transcript echo is masked.
         return new TurnPlan(
             SystemAgentChatRequest.ForMessage(_sessionId, message),
             _sensitive ? AskOpenClawEntryKind.SensitiveReply : AskOpenClawEntryKind.User,
@@ -378,17 +378,15 @@ public sealed class AskOpenClawConversation
         _step is { } step && step.Id == stepId && kinds.Contains(step.Kind) ? step : null;
 
     /// <summary>
-    /// A typed <c>config set</c> may carry a secret, so its echo always hides the value. This follows the
-    /// command grammar and logbook text of openclaw src/system-agent/operations-parse.ts; a path that is
-    /// missing or embeds <c>=</c> is hidden too.
+    /// A typed <c>config set</c> may carry a secret in its value or, when mistyped, in its path, so the
+    /// local echo hides both. This is deliberately stricter than the Gateway logbook. U+FEFF counts as a
+    /// separator because the Gateway parser treats it as white space and .NET does not.
     /// </summary>
     private static string RedactConfigSetEcho(string message) =>
-        ConfigSetCommand.Match(message) is { Success: true } command
-            ? $"config set {(command.Groups["path"].Success ? command.Groups["path"].Value : "<invalid path>")} {RedactedSecretMarker}"
-            : message;
+        ConfigSetCommand.IsMatch(message) ? $"config set {RedactedSecretMarker}" : message;
 
     private static readonly Regex ConfigSetCommand = new(
-        @"^(?:config\s+set|set\s+config)\s+(?:(?<path>[^\s=]+)\s+\S|\S)",
+        @"^[\s\uFEFF]*(?:config[\s\uFEFF]+set|set[\s\uFEFF]+config)[\s\uFEFF]+[^\s\uFEFF]",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private TurnPlan Plan(SystemAgentChatRequest request, AskOpenClawEntryKind kind, string display) =>
@@ -502,7 +500,10 @@ public sealed class AskOpenClawConversation
         else
         {
             // The Gateway refused the turn (for example a stale step answer) or sent a malformed reply.
+            // INVALID_REQUEST refuses before the turn runs, so its text goes back to the composer.
             // Hide the controls that produced it and rejoin without input so the current step is shown.
+            if (GatewayRequestErrors.Code(ex) == "INVALID_REQUEST")
+                RemoveEntryAndRestoreDraftLocked(entry, plan);
             _notice = AskOpenClawNotice.Failed;
             _failureOperation = AskOpenClawFailureOperation.Action;
             ClearLiveControlsLocked();

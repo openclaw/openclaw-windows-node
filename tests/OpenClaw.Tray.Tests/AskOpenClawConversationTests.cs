@@ -122,6 +122,9 @@ public sealed class AskOpenClawConversationTests
         Assert.Equal(AskOpenClawFailureOperation.RejoinConversation, snapshot.FailureOperation);
         Assert.True(snapshot.CanRetry);
         Assert.Equal(1, f.Wire.Sent.Count(sent => sent.Params.ContainsKey("message")));
+        // INVALID_REQUEST refuses before the turn runs, so the text returns to the composer.
+        Assert.Equal("old answer", snapshot.Draft);
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.Text == "old answer");
 
         await f.Conversation.RetryAsync();
 
@@ -529,9 +532,13 @@ public sealed class AskOpenClawConversationTests
     }
 
     [Theory]
-    [InlineData("config set models.providers.openai.apiKey sk-test", "config set models.providers.openai.apiKey <redacted secret>")]
-    [InlineData("Set Config a.b=sk-test", "config set <invalid path> <redacted secret>")]
+    [InlineData("config set models.providers.openai.apiKey sk-test", "config set <redacted secret>")]
+    [InlineData("Set Config a.b=sk-test", "config set <redacted secret>")]
+    [InlineData("config set gateway.auth.tokensk-test please", "config set <redacted secret>")]
+    [InlineData("\uFEFFconfig set a.b sk-test", "config set <redacted secret>")]
+    [InlineData("config\uFEFFset a.b sk-test", "config set <redacted secret>")]
     [InlineData("config set-ref a.b env:KEY", "config set-ref a.b env:KEY")]
+    [InlineData("how do I config set a.b", "how do I config set a.b")]
     public async Task ConfigSetEcho_HidesTheValueButSendsTheTypedCommand(string typed, string echo)
     {
         var f = await Fixture.ReadyAsync();
@@ -547,7 +554,7 @@ public sealed class AskOpenClawConversationTests
     public async Task ConfigSetEcho_StaysHiddenOnAnUnknownRowAndReturnsTypedWhenNotSent()
     {
         const string command = "config set channels.telegram.botToken 123:abc";
-        const string echo = "config set channels.telegram.botToken <redacted secret>";
+        const string echo = "config set <redacted secret>";
         var unknown = await Fixture.ReadyAsync();
         unknown.Wire.Chat.Enqueue(Throw(new GatewayRequestOutcomeUnknownException(
             SystemAgentChatClient.ChatMethod, GatewayRequestOutcomeUnknownReason.DeadlineExpired)));
@@ -693,6 +700,7 @@ public sealed class AskOpenClawConversationTests
         Assert.Equal(AskOpenClawNotice.Failed, snapshot.Notice);
         Assert.Null(snapshot.Step);
         Assert.True(snapshot.InputEnabled);
+        Assert.Equal("Bo", snapshot.Draft);
     }
 
     [Fact]
