@@ -320,6 +320,17 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                         Error = "Choose a valid answer for each question.",
                     };
         }
+        catch (GatewayRequestNotSentException)
+        {
+            // The transport confirmed nothing was written, so the Gateway state is unchanged.
+            lock (_gate)
+                if (Current(generation) && _prompts.TryGetValue(id, out var prompt) && prompt.Request.Status == "pending")
+                    _prompts[id] = prompt with
+                    {
+                        Submitting = false, Revision = ++_revision,
+                        Error = "Could not submit your answer. Try again.",
+                    };
+        }
         catch (Exception ex)
         {
             Logger.Warn($"[ChatQuestions] Submission failed: {ex.GetType().Name}");

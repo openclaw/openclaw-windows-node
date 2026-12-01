@@ -126,6 +126,7 @@ internal sealed class ReactorQuestionPanel : Component<ReactorQuestionPanelProps
     {
         "This question is expired or disconnected." => L("Chat_Questions_Unavailable", error),
         "The answer was not confirmed. Checking its status." => L("Chat_Questions_Unconfirmed", error),
+        "Could not submit your answer. Try again." => L("Chat_Questions_SendFailed", error),
         "This question is being resolved. Checking its status." => L("Chat_Questions_Resolving", error),
         "Choose a valid answer for each question." => L("Chat_Questions_InvalidAnswer", error),
         "An agent question could not be read. Open web chat to respond." => L("Chat_Questions_Invalid", error),

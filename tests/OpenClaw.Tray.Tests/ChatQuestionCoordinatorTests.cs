@@ -525,6 +525,35 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
+    public async Task UnsentAnswer_CanBeSubmittedAgainWithoutWaitingForStatus()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => Task.FromException<string>(new GatewayRequestNotSentException("not sent")),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("pending", prompt.Request.Status);
+        Assert.False(prompt.Submitting);
+        Assert.False(prompt.NeedsRefresh);
+        Assert.False(prompt.AwaitingResolution);
+        Assert.Equal("Could not submit your answer. Try again.", prompt.Error);
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(lists, gateway.Lists);
+
+        gateway.Resolve = (_, _) => Task.FromResult("cancelled");
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal("cancelled", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+        Assert.Equal(2, gateway.Resolutions);
+    }
+
+    [Fact]
     public async Task WrongConversationOrAgent_CannotRespond()
     {
         var gateway = new Gateway();
