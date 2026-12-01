@@ -6450,6 +6450,31 @@ Open Kanalen in het webdashboard.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 bericht in wachtrij</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Gekopieerd</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Kopiëren mislukt</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Openen in de standaardbrowser</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Openen in zijpaneel</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Link kopiëren</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Webbrowser</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Linkvoorbeeld laden</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Dit voorbeeld is niet beschikbaar</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Opgeslagen informatie wordt getoond</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Terug</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Vooruit</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Opnieuw laden</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Openen in de standaardbrowser</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Link kopiëren</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Ga</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>De browser in de app kan niet worden gestart.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>De browser in de app reageert niet meer. Open de pagina in de standaardbrowser.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Downloads zijn niet beschikbaar in de browser in de app. Open de pagina in de standaardbrowser om te downloaden.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>De browser in de app ondersteunt maximaal 10 tabbladen. Open deze pagina in de standaardbrowser.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Voer een HTTP- of HTTPS-adres in.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows kan de link niet openen.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>De link kan niet worden gekopieerd.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Links openen in de standaardbrowser</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Chatlinks buiten Companion openen in plaats van in het zijpaneel.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Linkvoorbeelden tonen bij aanwijzen</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Een klein voorbeeld ophalen en tonen nadat je een chatlink aanwijst.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Denkinspanning</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Sneller</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Grondiger</value></data>

@@ -6449,6 +6449,31 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 message en attente</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Copié</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Échec de la copie</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Ouvrir dans le navigateur par défaut</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Ouvrir dans le panneau latéral</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Copier le lien</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Navigateur</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Chargement de l’aperçu du lien</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Cet aperçu n’est pas disponible</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Informations enregistrées affichées</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Précédent</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Suivant</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Actualiser</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Ouvrir dans le navigateur par défaut</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Copier le lien</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Accéder</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>Le navigateur intégré n’a pas pu démarrer.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>Le navigateur intégré ne répond plus. Ouvrez la page dans votre navigateur par défaut.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Les téléchargements ne sont pas disponibles dans le navigateur intégré. Ouvrez la page dans votre navigateur par défaut pour télécharger le fichier.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>Le navigateur intégré prend en charge jusqu’à 10 onglets. Ouvrez cette page dans votre navigateur par défaut.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Entrez une adresse HTTP ou HTTPS.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows n’a pas pu ouvrir le lien.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>Le lien n’a pas pu être copié.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Ouvrir les liens dans le navigateur par défaut</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Ouvrir les liens de discussion hors de Companion plutôt que dans le panneau latéral.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Afficher les aperçus au survol</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Récupérer et afficher un petit aperçu après le survol d’un lien de discussion.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Niveau d'effort</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Plus rapide</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Plus approfondi</value></data>

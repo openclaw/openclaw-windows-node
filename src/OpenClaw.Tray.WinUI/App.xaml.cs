@@ -2597,7 +2597,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
         else
         {
-            _chatCoordinator?.SetOperatorClient(null);
+            _chatCoordinator?.SetOperatorClient(null, null);
             _pairingApprovalCoordinator?.Reset();
         }
 

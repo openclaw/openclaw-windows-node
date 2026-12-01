@@ -6521,6 +6521,31 @@ Open Channels in the web dashboard.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 queued message</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Copied</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Copy failed</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Open in default browser</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Open in side panel</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Copy link</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Browser</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Loading link preview</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>This preview is unavailable</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Showing saved information</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Back</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Forward</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Reload</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Open in default browser</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Copy link</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Go</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>The in-app browser could not start.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>The in-app browser stopped responding. Open the page in your default browser.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Downloads are not available in the in-app browser. Open the page in your default browser to download it.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>The in-app browser supports up to 10 tabs. Open this page in your default browser.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Enter an HTTP or HTTPS address.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows could not open the link.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>The link could not be copied.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Open links in default browser</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Open chat links outside Companion instead of in the side panel.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Show link previews on hover</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Fetch and show a small preview after hovering over a chat link.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Effort</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Faster</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Smarter</value></data>

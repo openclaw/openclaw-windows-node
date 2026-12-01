@@ -537,6 +537,42 @@ UTF-8 content show the existing non-previewable state; unavailable reads offer
 an explicit retry. Reopening, cancellation and connection/session retirement
 use the same File tab lifecycle as workspace reads.
 
+Plain clicks on chat web links open a matching advertised plugin reader in its
+own tab in the shared conversation panel when its detail method is available
+and authorized; otherwise they open a page in the Browser tab. Reader tabs
+deduplicate by reader and URL, can be closed individually, and receive only the
+requested URL and applicable session context. Their bounded Markdown uses the
+existing safe renderer, with raw HTML and images inert. Ctrl, Shift, Alt or
+middle-click, or the **Open links in default browser** setting, opens the link externally.
+Right-click and Shift+F10 offer **Open in side panel**, **Open in default
+browser** and **Copy link**. If the panel cannot accept the open, the click
+falls back to the default browser. File previews and attachment downloads keep
+their separate routes.
+
+While a Browser navigation is pending, its current source drives the address,
+copy and external-open controls; a failed navigation restores the prior
+committed address. Reader refreshes keep cached content for retryable failures,
+but clear it when the Gateway explicitly denies access or identity.
+
+The Browser tab uses a WebView2 profile scoped to the saved Gateway and its
+authenticated `users.self` profile. A transient disconnect or identity
+revalidation gap keeps existing tabs and their profile key but cancels active
+reader requests and disables Browser interactions until profile verification
+completes; existing tabs stay mounted. A verified principal change selects a
+fresh profile and clears the previous profile when WebView2 still exposes it.
+Removed or inactive profiles, including hashed Gateway directories, are pruned
+on a later browser initialization when their WebView2 environment is no longer
+in use. The Browser supports up to 10 tabs; duplicate URLs reuse a tab, and an
+overflow popup offers to open the page in the default browser. It admits only
+HTTP(S) navigation, routes user-initiated allowed popups to another panel tab,
+blocks downloads and web permissions, and exposes no host objects, web messages
+or DevTools. No Gateway credentials are passed to page content. Link previews
+on hover are off by default. When enabled, a preview waits 250 ms and uses an
+advertised reader preview method or the Gateway's public-page preview method;
+unsupported or ineligible links show no preview.
+A failed or empty hover preview is not retried while the pointer remains over
+that link; leaving the link or changing its preview source permits another attempt.
+
 `ChatConversationPanelState` and `ReactorConversationPanelHost` own the shared
 resizing, 440-DIP initial width and compact layout below 652 DIPs. The native
 `TabView` keeps its default drag reordering, and the state adopts the dragged
@@ -551,9 +587,14 @@ The strip shares `ChatCanvasBrush` with its parent instead of painting a solid
 band over the window tint. Each 32-DIP rounded header sits inside a 40-DIP item
 with 4-DIP top/bottom insets and no extra strip padding, keeping both corners
 inside the native scrolling viewport, including in the caption row.
-The five reusable slots (Details, Subagents, Dashboard, Files and File) replace
-their own content when reopened, rather than adding an unbounded set of tabs.
-There is no second subagent split/focus owner. Compact presentation retains the hidden main
+The fixed-content slots (Details, Subagents, Dashboard, Files, File and Browser)
+replace their own content when reopened. Reader tabs are separate, individually
+closable entries in the same strip. Selecting one keeps the Browser host mounted
+so its WebView tabs and navigation state survive. If the host is actually
+unloaded, it recreates WebView2 instances from each tab's URL and profile and
+restores the selected tab; native back/forward history and form state are not
+retained. There is no second subagent
+split/focus owner. Compact presentation retains the hidden main
 conversation and uses the existing composer-visibility guard. The composer and question dock
 measure the remaining conversation column, not the full shell.
 
@@ -1660,7 +1701,12 @@ the existing sanitization policy.
 
 Assistant links follow the web chat's anchor policy: Markdown links, bare
 `http(s)://` and `www.` URLs become native WinUI hyperlinks in the Windows
-accent color without an underline, and open in the default browser. Inline
+accent color without an underline. Plain clicks route through the side-panel
+link reader/browser policy; modifier-clicks, middle-clicks and the external-
+browser setting use the default browser. Right-click a web link, or focus it
+and press Shift+F10, to choose the side panel, default browser or copy its
+address rather than its display text. File previews and downloads keep their
+separate actions. Inline
 code keeps its monospace run. A text highlighter uses the
 `ControlFillColorSecondary` color for the chat element's theme, even when it
 differs from the app theme; a Gateway theme paints that chip with its `InlineCode`

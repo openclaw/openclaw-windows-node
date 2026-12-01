@@ -6502,6 +6502,31 @@ Abrir Canais no painel web.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 mensagem na fila</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Copiado</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Falha ao copiar</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Abrir no navegador padrão</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Abrir no painel lateral</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Copiar link</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Navegador</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Carregando prévia do link</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Esta prévia não está disponível</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Tentar novamente</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Exibindo informações salvas</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Voltar</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Avançar</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Recarregar</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Abrir no navegador padrão</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Copiar link</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Abrir</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>Não foi possível iniciar o navegador no aplicativo.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>O navegador no aplicativo parou de responder. Abra a página no navegador padrão.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Downloads não estão disponíveis no navegador no aplicativo. Abra a página no navegador padrão para baixar.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>O navegador no aplicativo aceita até 10 abas. Abra esta página no navegador padrão.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Insira um endereço HTTP ou HTTPS.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>O Windows não conseguiu abrir o link.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>Não foi possível copiar o link.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Abrir links no navegador padrão</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Abrir links do chat fora do Companion em vez de no painel lateral.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Mostrar prévias ao passar o mouse</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Buscar e mostrar uma pequena prévia após passar o mouse sobre um link do chat.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Esforço</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Mais rápido</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Mais detalhado</value></data>

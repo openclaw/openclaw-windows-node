@@ -160,6 +160,8 @@ internal sealed class SettingsStore : ISettingsStore
         public bool VoiceTtsEnabled { set => _settings.VoiceTtsEnabled = value; }
         public bool ShowChatToolCalls { set => _settings.ShowChatToolCalls = value; }
         public bool ShowChatThinking { set => _settings.ShowChatThinking = value; }
+        public bool OpenChatLinksExternally { set => _settings.OpenChatLinksExternally = value; }
+        public bool ShowChatLinkPreviews { set => _settings.ShowChatLinkPreviews = value; }
         public void SetPagePinned(string scopeKey, string tag, bool pinned) => _settings.TogglePinnedPage(scopeKey, tag, pinned);
     }
 }
