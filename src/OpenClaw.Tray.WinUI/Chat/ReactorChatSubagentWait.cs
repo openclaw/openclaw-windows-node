@@ -36,6 +36,7 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
     private Element WaitRows(IReadOnlyList<ChatThread> sessions)
     {
         var rows = sessions.Select((child, displayIndex) => (Child: child, DisplayIndex: displayIndex))
+            // Keep Reactor's keyed child order stable; status changes only move Grid rows, preserving focus.
             .OrderBy(row => row.Child.Id, StringComparer.Ordinal)
             .Select(row => Row(row.Child, row.DisplayIndex, sessions.Count)
                 .Grid(row: row.DisplayIndex)
@@ -56,6 +57,8 @@ internal sealed class ReactorChatSubagentWait : Component<ReactorChatSubagentWai
         {
             ChatSubagentStatus.Queued or ChatSubagentStatus.Working or ChatSubagentStatus.AwaitingSubagents =>
                 ReactorQuestionPanel.L("Chat_Subagents_Running", "Running"),
+            ChatSubagentStatus.Background =>
+                ReactorQuestionPanel.L("Chat_SubagentWait_Background", "Running in background"),
             ChatSubagentStatus.Ended => ReactorChatSubagents.StatusText(ChatSubagentStatus.Done),
             _ => ReactorChatSubagents.StatusText(status),
         };

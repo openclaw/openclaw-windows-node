@@ -299,20 +299,21 @@ transcript turn, so their optional run ID is not compared with the child's
 latest-run identity. Rows follow the web's attention-first status order; within
 each status, Windows preserves session-created order using the Gateway's
 write-once session creation time, then the run start time for older rows, with
-session ID as the final fallback. Rows use that visible order while keyed
-controls retain stable session-ID order; Grid placement changes instead of
-detaching a focused child when status changes. A local tab-navigation scope and
+session ID as the final fallback. Rows keep stable session-ID child order while
+their grid positions, tab indices, and set positions follow visible status
+order. This preserves a focused child across status changes; native screen
+reader traversal order remains unverified. A local tab-navigation scope and
 per-row tab indices keep keyboard traversal in visible order without imposing
-those indices on surrounding chat controls. Waiting-for-answer and
-waiting-for-approval labels use native accent text; failures keep the critical
-brush and other statuses use secondary text. Nested waits are labeled Running,
-and unknown ended rows Done, matching Web. UI Automation set positions expose
-the visible order. Screen-reader traversal remains unverified; a custom
-automation peer is deferred pending native UIA/Narrator verification, so visible
-order is not claimed for screen readers. A handoff session link is
-rendered only while the latest selection and snapshot still identify the same
-unarchived direct child. Existing tool-row links remain limited to direct
-subagents.
+those indices on surrounding chat controls.
+Waiting-for-answer and waiting-for-approval labels use native accent text;
+failures keep the critical brush and other statuses use secondary text.
+Background rows say Running in background, matching Web without changing the
+separate Subagents tab label. Nested waits are labeled Running, and unknown
+ended rows Done, also matching Web. UI Automation set positions expose the
+visible order. Native screen-reader traversal remains unverified. A handoff
+session link is rendered only while the latest selection and snapshot still
+identify the same unarchived direct child. Existing tool-row links remain
+limited to direct subagents.
 
 The handoff uses the timestamp on the assistant transcript message containing
 the matching yield call, matching the pinned web projection. Timestamps from a

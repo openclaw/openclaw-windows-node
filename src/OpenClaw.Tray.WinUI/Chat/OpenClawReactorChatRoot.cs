@@ -456,7 +456,10 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             OnOpenWorkspaceFile: nativeProvider is not null && _panels.AreSubagentsReady && panelSession is { } fileSession
                 ? path => _panels.OpenFile(new(fileSession, path), panelRevision) : null,
             CanOpenSession: isGatewayConnected && panelSession is { } toolParentSession
-                ? key => ChatToolRowLinks.IsOpenableSubagent(snapshot.Threads, toolParentSession, key)
+                ? key => latestSnapshot.Current is { } current &&
+                    string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) &&
+                    ChatToolRowLinks.IsOpenableSubagent(
+                        current.Threads, selectedIdRef.Current, toolParentSession, key)
                 : null,
             CanOpenHandoffSession: isGatewayConnected && panelSession is { } handoffParentSession
                 ? key => latestSnapshot.Current is { } current &&
