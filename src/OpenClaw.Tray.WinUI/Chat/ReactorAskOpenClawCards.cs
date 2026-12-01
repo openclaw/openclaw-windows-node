@@ -8,7 +8,7 @@
 //   props with
 //   {
 //       HelperAccessory = (width, height) => Component<ReactorAskOpenClawCards, ReactorAskOpenClawCardsProps>(
-//           new(conversation, OnSetUpAi: () => app.ShowLocalAiSetup(), OnOpenControlUi: openControlUi, width, height)),
+//           new(conversation, OnSetUpAi: () => OpenCompanion(CompanionPageId.DefaultModel), OnOpenControlUi: openControlUi, width, height)),
 //   }
 
 using Microsoft.UI.Input;

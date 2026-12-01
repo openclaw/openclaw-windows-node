@@ -89,7 +89,9 @@ public sealed partial class WorkspaceWindow
             ReactorAskOpenClawCards.EchoText,
             ReactorAskOpenClawCards.StatusText);
         var placeholder = LocalizationHelper.GetString("AskOpenClaw_ComposerPlaceholder");
-        Action onSetUpAi = () => ((IAppCommands)CurrentApp).ShowLocalAiSetup();
+        // Models sets up the active Gateway's providers, remote or local; Local AI setup refuses a
+        // Gateway this app did not install.
+        Action onSetUpAi = () => OpenCompanion(CompanionPageId.DefaultModel);
         Action onOpenControlUi = () => OpenDashboard();
         ChatComposerSession? composer = null;
         ChatComposerSession? draftSource = null;
