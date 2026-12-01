@@ -122,23 +122,26 @@ public sealed partial class GatewayFixtureUiTests
     {
         await WaitForElementByIdAsync(run, id, id);
         var viewport = await WaitForElementByIdAsync(run, "GeneralSettingsScroll", "General settings scrolling surface");
+        var window = LobsterdexSettingsWindow(run);
         var scroll = (ScrollPattern)viewport.GetCurrentPattern(ScrollPattern.Pattern);
         scroll.SetScrollPercent(ScrollPattern.NoScroll, 0);
-        await WaitUiAsync(run, () =>
+        await WaitUiAsync(run, () => OwnedWindowCapture.WithPhysicalCoordinates(() =>
         {
             var target = FindById(run, id);
             if (target is null)
                 return false;
             var bounds = target.Current.BoundingRectangle;
-            var visible = viewport.Current.BoundingRectangle;
+            // The ScrollViewer's UIA bounds can extend above the window as its content scrolls.
+            var visible = System.Windows.Rect.Intersect(viewport.Current.BoundingRectangle,
+                OwnedWindowCapture.ReadOwnedClientBounds(run, window));
             // Leave room beneath the name for its two date labels and for capture clipping at the desktop edge.
-            if (!target.Current.IsOffscreen && !bounds.IsEmpty && bounds.Top >= visible.Top
+            if (!target.Current.IsOffscreen && !bounds.IsEmpty && !visible.IsEmpty && bounds.Top >= visible.Top
                 && bounds.Bottom <= visible.Top + visible.Height * .72)
                 return true;
             if (scroll.Current.VerticallyScrollable && scroll.Current.VerticalScrollPercent < 100)
                 scroll.Scroll(ScrollAmount.NoAmount, ScrollAmount.SmallIncrement);
             return false;
-        }, $"{id} fully visible in General settings");
+        }), $"{id} fully visible in General settings");
     }
 
     private static bool LobsterdexTextIsVisible(GatewayFixtureRun run, string prefix) =>
