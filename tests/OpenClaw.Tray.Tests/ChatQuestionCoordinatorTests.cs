@@ -1002,6 +1002,40 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
+    public async Task LocallyExpiredInFlightSubmission_FailedReplyRecoversGatewayAnswerWhileConnected()
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => reply.Task,
+            Get = id => Task.FromResult(Request(id) with { Status = "answered" }),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1",
+            new Dictionary<string, string[]> { ["choice"] = ["win"] });
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+
+        // The Gateway accepted the answer, but its reply never arrived.
+        reply.SetException(new TimeoutException());
+        await submission;
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("answered", recovered.Request.Status);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.False(recovered.LocallyExpired);
+        Assert.Null(recovered.Error);
+        Assert.Equal(1, gateway.Resolutions);
+        Assert.Equal(1, gateway.Reads);
+    }
+
+    [Fact]
     public async Task LocallyExpiredPrompts_ExceedingTerminalLimitRemainRecoverable()
     {
         var clock = new ManualTimeProvider();
