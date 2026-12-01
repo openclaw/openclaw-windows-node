@@ -55,6 +55,8 @@ public sealed partial class WorkspaceWindow : WindowEx
     // Sidebar rows keyed by session key; SyncSessionItems keeps MenuItems in step with these.
     private readonly KeyedMenuRows _sessionItems = new(poolRetiredRows: true);
     private readonly Dictionary<NavigationViewItem, Action> _sessionActionVisibility = [];
+    // Counts key and pointer presses so a slow Archive does not take focus the user already moved.
+    private int _userInputCount;
     private bool _updating;
     private bool _creatingSession;
     // Session switches commit sidebar/navigation state synchronously; the chat surface is
@@ -175,6 +177,9 @@ public sealed partial class WorkspaceWindow : WindowEx
         var navigationPointerHandler = new Microsoft.UI.Xaml.Input.PointerEventHandler(OnNavigationPointerChanged);
         Root.AddHandler(UIElement.PointerPressedEvent, navigationPointerHandler, handledEventsToo: true);
         Root.AddHandler(UIElement.PointerMovedEvent, navigationPointerHandler, handledEventsToo: true);
+        // Preview runs before a Button turns Enter into Click, so Click captures a count that includes its own key.
+        Root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, _) => _userInputCount++), handledEventsToo: true);
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _userInputCount++), handledEventsToo: true);
         // The no-gateway accessibility fixture publishes its explicit roster before this window exists.
         RefreshSidebar(rosterUpdated:
             _state.AgentsListUnsupported ||
@@ -1044,15 +1049,18 @@ public sealed partial class WorkspaceWindow : WindowEx
             {
                 if (item.Tag is not WorkspaceSession current || current.Key != session.Key)
                     return;
-                // Archive removes the focused row, so a keyboard user continues at its Undo.
+                // Archive removes the focused row, so a keyboard user continues at its Undo,
+                // unless they press a key or the pointer before Undo appears.
                 var focusUndo = entry.Action == WorkspaceSessionMenuAction.ToggleArchive && !current.IsArchived
                     && button.FocusState == FocusState.Keyboard;
+                var input = _userInputCount;
                 AsyncEventHandlerGuard.Run(async () =>
                 {
                     await _sessionMenu.ExecuteRowActionAsync(entry.Action, current);
                     if (focusUndo && !IsClosed && _sessionMenu.OffersArchiveUndo(current.Key)
                         && (EmbeddedOperationInfo.IsOpen ? EmbeddedOperationInfo : OperationInfo) is { ActionButton: Button undo } info)
-                        FocusWhenLoaded(undo, () => !IsClosed && info.IsOpen && ReferenceEquals(info.ActionButton, undo));
+                        FocusWhenLoaded(undo, () => !IsClosed && input == _userInputCount
+                            && info.IsOpen && ReferenceEquals(info.ActionButton, undo));
                 }, new AppLogger(), $"WorkspaceSessionAction{entry.Action}");
             };
             actions.Children.Insert(index, button);
@@ -1279,7 +1287,7 @@ public sealed partial class WorkspaceWindow : WindowEx
     {
         if (target.IsLoaded)
         {
-            target.Focus(FocusState.Keyboard);
+            if (isCurrent()) target.Focus(FocusState.Keyboard);
             return;
         }
         void OnLoaded(object sender, RoutedEventArgs args)

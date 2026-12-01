@@ -1394,6 +1394,42 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
                 "Enter on Undo restored the pinned conversation");
 
+            // A slow Archive must not take focus back from where the user moved it while the reply was pending.
+            const string otherKey = GatewayScenario.OtherSessionKey;
+            var otherArchiveId = $"WorkspaceSessionActionToggleArchive:{otherKey}";
+            neighbor = await WaitForElementByIdAsync(run, neighborId, "neighbor row to archive slowly");
+            neighbor.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, neighborId)?.Current.HasKeyboardFocus == true,
+                "neighbor focused before its slow archive");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSessionActionTogglePin:{otherKey}")?.Current.HasKeyboardFocus == true,
+                "Tab reaches the neighbor's Pin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus == true,
+                "Tab reaches the neighbor's Archive");
+            int[] movedTo;
+            run.Gateway.HoldResponses("sessions.patch");
+            try
+            {
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+                await run.WaitForAsync(() => Task.FromResult(run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == otherKey && request.Outcome == "pending")),
+                    "held neighbor archive");
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+                await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus != true
+                    && AutomationElement.FocusedElement is not null, "Tab leaves Archive while its reply is held");
+                movedTo = AutomationElement.FocusedElement.GetRuntimeId();
+            }
+            finally { run.Gateway.ReleaseResponses("sessions.patch"); }
+            await WaitUiAsync(run, () => FindById(run, neighborId) is null
+                && FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true }
+                && run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == otherKey && request.Outcome == "ok"),
+                "slow archive finishes and offers Undo");
+            Assert.False(FindById(run, "WorkspaceArchiveUndo")?.Current.HasKeyboardFocus == true,
+                "A slow Archive took keyboard focus after the user moved on.");
+            Assert.Equal(movedTo, AutomationElement.FocusedElement.GetRuntimeId());
+
             Assert.True(run.Gateway.Requests.Count(request =>
                 request.Method == "sessions.patch" && request.SessionKey == key)
                 >= patchCount + 3);

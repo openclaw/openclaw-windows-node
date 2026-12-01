@@ -347,9 +347,11 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task KeyboardArchiveFocusesUndoOnceItLoadsAfterTheFocusedRowIsRemoved(bool stillCurrent)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task KeyboardArchiveFocusesUndoOnlyWhileTheHandoffIsStillCurrent(bool stillCurrent, bool undoLoadsFirst)
     {
         await ui.RunOnUIAsync(async () =>
         {
@@ -367,6 +369,9 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
                 info.IsOpen = true;
                 panel.Children.Remove(row);
                 Assert.False(undo.IsLoaded);
+                // A slow reply finds Undo already loaded, after the user may have moved on.
+                if (undoLoadsFirst)
+                    await TestSupport.WaitForRenderedConditionAsync(() => undo.IsLoaded, "Undo loads before the reply");
 
                 WorkspaceWindow.FocusWhenLoaded(undo, () => stillCurrent);
 
@@ -399,8 +404,8 @@ public sealed class WorkspaceSessionLayoutTests(UIThreadFixture ui)
                 PaneDisplayMode = NavigationViewPaneDisplayMode.Left, IsSettingsVisible = false, IsPaneToggleButtonVisible = false,
                 IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed, Width = 900, Height = 600,
             };
-            // No NavigationViewItemHeader: the first header realized in this process fixes the header text style
-            // for later ones, and under these test resources that style ignores the app theme font.
+            // No NavigationViewItemHeader: in this process the first realized header appears to fix the header
+            // text style for later ones, and under these test resources that style ignored the app theme font.
             nav.MenuItems.Add(new NavigationViewItem { Content = "Home" });
             nav.MenuItems.Add(archived);
             nav.MenuItems.Add(new NavigationViewItem { Content = "Research" });
