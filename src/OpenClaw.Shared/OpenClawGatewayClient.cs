@@ -70,6 +70,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private static TimeSpan SessionRefreshWindow => TimeSpan.FromMilliseconds(
         int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_SESSION_REFRESH_WINDOW_MS"), out var milliseconds)
         && milliseconds is > 0 and <= 5000 ? milliseconds : DefaultSessionRefreshWindowMs);
+    private readonly object _agentRosterRefreshLock = new();
+    private CancellationTokenSource? _agentRosterRefreshCancellation;
+    private bool _agentRosterRefreshDirty;
     private readonly DeviceIdentity _deviceIdentity;
     private sealed record SigningIdentity(string RequestId, long Generation, string DeviceId);
     private SigningIdentity? _pendingSigningIdentity;
@@ -326,6 +329,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     {
         Volatile.Write(ref _startupRejection, null);
         CancelScheduledSessionRefresh();
+        CancelScheduledAgentRosterRefresh();
         lock (_sessionsLock)
         {
             _sessionThinkingDefaults = null;
@@ -383,6 +387,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     protected override void OnDisconnected()
     {
         CancelScheduledSessionRefresh();
+        CancelScheduledAgentRosterRefresh();
         // Invalidate the handshake snapshot — the next hello-ok must
         // re-establish the canonical session key, scopes, etc. Without this,
         // a reconnect-after-server-restart could leave the tray sending to a
@@ -408,6 +413,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     {
         Volatile.Write(ref _startupRejection, null);
         CancelScheduledSessionRefresh();
+        CancelScheduledAgentRosterRefresh();
         Volatile.Write(ref _pendingSigningIdentity, null);
         Volatile.Write(ref _authenticatedSigningIdentity, null);
         _pendingRequests.Drain();
@@ -442,6 +448,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler? ConfigurationChanged;
     /// <summary>Machine inventory may have changed (presence, pairing, runner inventory or config). Argument is the event name.</summary>
     public event EventHandler<string>? SystemsInventoryChanged;
+    /// <summary>The Gateway pushed <c>plugins.changed</c> or <c>users.prefs.changed</c>. Argument is the event name.</summary>
+    public event EventHandler<string>? ThemeCatalogInvalidated;
     /// <summary>A node published new host statistics (<c>node.hostStats</c>).</summary>
     public event EventHandler<Systems.NodeHostStatsEvent>? NodeHostStatsReceived;
     public event EventHandler<JsonElement>? ConfigSchemaUpdated;
@@ -542,10 +550,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private long GetReadyConnectionGeneration(string method)
     {
         if (!IsConnected)
-            throw new InvalidOperationException("Gateway connection is not open");
+            throw new GatewayRequestNotSentException("Gateway connection is not open");
 
         if (!TryGetReadyConnectionGeneration(out var connectionGeneration))
-            throw new InvalidOperationException($"{HandshakePendingError}; refusing to send '{method}'");
+            throw new GatewayRequestNotSentException($"{HandshakePendingError}; refusing to send '{method}'");
 
         return connectionGeneration;
     }
@@ -559,6 +567,16 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     protected override void OnReconnectAuthorizationDenied(
         ReconnectAuthorizationResult authorization)
     {
+        RaiseConnectionFailure(authorization.FailureKind);
+    }
+
+    // Operator transport failures already publish their kind; a deferred handoff matches them.
+    // A deferral opens no socket, so a retained startup retry hint would otherwise keep
+    // replacing the growing backoff with its short delay on every authorization attempt.
+    protected override void OnReconnectAuthorizationDeferred(
+        ReconnectAuthorizationResult authorization)
+    {
+        Volatile.Write(ref _startupRejection, null);
         RaiseConnectionFailure(authorization.FailureKind);
     }
 
@@ -595,7 +613,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         _ephemeralOperatorCredential = ephemeralOperatorCredential;
         _useBoundedBootstrapScopes = useBoundedBootstrapScopes;
         _assistantMediaHttpClient = assistantMediaHandler is null
-            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
             : new HttpClient(assistantMediaHandler, disposeHandler: true);
         SetAssistantMediaAuthToken(assistantMediaAuthToken);
         _currentGatewayUrl = gatewayUrl;
@@ -731,13 +749,27 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         try
         {
             var connectionGeneration = GetReadyConnectionGeneration("chat.send");
-            var sent = await SendRawAsync(
-                    JsonSerializer.Serialize(req),
-                    connectionGeneration,
-                    CancellationToken)
-                .ConfigureAwait(false);
-            if (!sent)
-                throw new InvalidOperationException("Gateway connection changed before chat.send could be sent.");
+            GenerationBoundSendOutcome sendOutcome;
+            try
+            {
+                sendOutcome = await SendRawWithOutcomeAsync(
+                        JsonSerializer.Serialize(req),
+                        connectionGeneration,
+                        CancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (System.Net.WebSockets.WebSocketException ex)
+            {
+                throw new GatewayConnectionLostException(RemoteCloseStatusCode, ex.Message);
+            }
+
+            if (sendOutcome == GenerationBoundSendOutcome.NotSent)
+                throw new GatewayRequestNotSentException(
+                    "Gateway connection changed before chat.send could be sent.");
+            if (sendOutcome == GenerationBoundSendOutcome.Unconfirmed && !pending.Task.IsCompleted)
+                throw new GatewayConnectionLostException(
+                    RemoteCloseStatusCode,
+                    RemoteCloseStatusDescription);
             var result = await WaitForGatewayResponseAsync(
                 pending.Task,
                 TimeSpan.FromSeconds(30),
@@ -781,6 +813,15 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             timeoutMs);
 
         return ParseChatHistory(payload, effectiveSessionKey);
+    }
+
+    public async Task<ChatHistoryTerminalRun?> RequestChatHistoryQueueConfirmationAsync(string sessionKey,
+        string sessionId, long connectionEpoch, CancellationToken cancellationToken)
+    {
+        var payload = await SendResponseRequestAsync("chat.history", new { sessionKey },
+            ChatMessageReadTimeoutMs, connectionEpoch, cancellationToken).ConfigureAwait(false);
+        return payload.ValueKind == JsonValueKind.Object && ReadFirstString(payload, "sessionKey") == sessionKey &&
+            ReadFirstString(payload, "sessionId") == sessionId ? ParseTerminalHistoryRun(payload, sessionId) : null;
     }
 
     private const int ChatMessageReadTimeoutMs = 15000;
@@ -858,6 +899,61 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         if (history.Messages.Count != 1)
             throw new InvalidDataException("chat.message.get returned no displayable message.");
         return new(ChatMessageReadStatus.Available, history.Messages[0]);
+    }
+
+    private const string SkillWorkshopUndoMethod = "skills.workshop.undo";
+    private const string SkillWorkshopUndoScope = "operator.admin";
+    private const int SkillWorkshopUndoTimeoutMs = 15000;
+    private const string SkillWorkshopUndoTimeoutEnvironmentVariable = "OPENCLAW_SKILL_WORKSHOP_UNDO_TIMEOUT_MS";
+
+    /// <summary>True when the ready connection advertises <c>skills.workshop.undo</c> and holds <c>operator.admin</c>.</summary>
+    public bool CanUndoSkillWorkshopReview =>
+        IsConnectedToGateway &&
+        AdvertisedServerMethods.Contains(SkillWorkshopUndoMethod, StringComparer.Ordinal) &&
+        GrantedOperatorScopes.Contains(SkillWorkshopUndoScope, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Reverts one Skill Workshop review as a unit on the captured connection. The Gateway answers a repeated
+    /// Undo for the same run with <c>already-undone</c>, so a caller may offer a manual retry after a timeout or
+    /// disconnect left the outcome unknown. This method never retries by itself.
+    /// </summary>
+    public async Task<SkillWorkshopUndoStatus> UndoSkillWorkshopReviewAsync(
+        string agentId, string runId, long expectedConnectionEpoch, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (SessionMutationConnectionEpoch != expectedConnectionEpoch)
+            throw new InvalidOperationException(ConnectionChangedBeforeSendError);
+        if (!CanUndoSkillWorkshopReview)
+            return SkillWorkshopUndoStatus.Unsupported;
+
+        JsonElement payload;
+        try
+        {
+            var timeoutMs = int.TryParse(Environment.GetEnvironmentVariable(SkillWorkshopUndoTimeoutEnvironmentVariable),
+                out var configuredTimeout) && configuredTimeout > 0
+                ? configuredTimeout : SkillWorkshopUndoTimeoutMs;
+            payload = await SendResponseRequestAsync(
+                SkillWorkshopUndoMethod, new { agentId, runId }, timeoutMs,
+                expectedConnectionEpoch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (IsUnknownMethodError(ex.Message))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (SessionMutationConnectionEpoch != expectedConnectionEpoch)
+                throw new InvalidOperationException($"The Gateway connection changed during {SkillWorkshopUndoMethod}.");
+            return SkillWorkshopUndoStatus.Unsupported;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        // A reply that crosses a reconnect cannot be attributed to the notice's connection.
+        if (SessionMutationConnectionEpoch != expectedConnectionEpoch)
+            throw new InvalidOperationException($"The Gateway connection changed during {SkillWorkshopUndoMethod}.");
+        return payload.ValueKind == JsonValueKind.Object &&
+            ReadFirstString(payload, "status") is "undone" or "already-undone"
+            ? SkillWorkshopUndoStatus.Undone
+            : throw new InvalidDataException($"Malformed {SkillWorkshopUndoMethod} response.");
     }
 
     /// <summary>
@@ -1024,12 +1120,18 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             info.OlderCursor = cursor.GetString();
             info.HasMore = true;
         }
-        info.InFlightRun = ParseActiveInFlightRun(payload, sessionKey);
         info.TerminalRun = ParseTerminalHistoryRun(payload, info.SessionId);
+        info.InFlightRun = ParseActiveInFlightRun(payload, sessionKey);
 
         if (!payload.TryGetProperty("messages", out var msgs) || msgs.ValueKind != JsonValueKind.Array)
             return info;
 
+        var activityByMessage = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (payload.TryGetProperty("activity", out var sidecar) && sidecar.ValueKind == JsonValueKind.Array)
+            foreach (var group in sidecar.EnumerateArray())
+                if (group.ValueKind == JsonValueKind.Object && ReadFirstString(group, "messageId") is { } messageId &&
+                    group.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+                    activityByMessage[messageId] = items;
         var list = new List<ChatMessageInfo>(msgs.GetArrayLength());
         foreach (var source in msgs.EnumerateArray())
         {
@@ -1049,12 +1151,17 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
             // Content can include text and structured tool call/result blocks.
             string text = ExtractMessageText(m, role);
-            var toolContent = ExtractToolContent(m, role, text);
+            var activityMessageId = ReadFirstString(m, "messageId") ?? openClawMetadata.Id;
+            var toolContent = ExtractToolContent(m, role, text,
+                activityMessageId is not null && activityByMessage.TryGetValue(activityMessageId, out var activityItems)
+                    ? activityItems : null);
             var contentParts = AppendOpenClawHistoryMedia(
                 m,
                 ExtractOrderedMessageContent(m, role, toolContent));
+            var presentation = ReadChatPresentation(m);
             if (string.IsNullOrEmpty(text)
                 && toolContent.Count == 0
+                && !presentation.HasStructuredNotice
                 && contentParts.All(static part => part.Kind is not (ChatMessageContentPartKind.Media or ChatMessageContentPartKind.Reasoning)))
             {
                 continue;
@@ -1071,8 +1178,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             list.Add(new ChatMessageInfo
             {
                 SessionKey = sessionKey,
-                Presentation = ReadChatPresentation(m),
-                RunId = ReadChatPresentation(m).RunId,
+                Presentation = presentation,
+                RunId = presentation.RunId,
+                PersistedRunId = ReadPersistedRunId(m),
                 Role = role,
                 Text = text,
                 ToolContent = toolContent,
@@ -1186,7 +1294,46 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             "killed" => "aborted",
             _ => null,
         };
-        return state is null ? null : new(runId, state, ReadFirstString(session, "lastRunError"));
+        if (state is null)
+            return null;
+        var empty = HistoryQueueAppearsEmpty(payload, out var hasQueueObservation);
+        return new(runId, state, ReadFirstString(session, "lastRunError"), HasNoQueuedInputs: empty && hasQueueObservation)
+        {
+            LegacyQueueAppearsEmpty = empty && !hasQueueObservation,
+        };
+    }
+
+    private static bool HistoryQueueAppearsEmpty(JsonElement payload, out bool hasQueueObservation)
+    {
+        hasQueueObservation = false;
+        if (!payload.TryGetProperty("pendingInputs", out var pending) || pending.ValueKind != JsonValueKind.Object ||
+            !pending.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array ||
+            !pending.TryGetProperty("total", out var total) || total.ValueKind != JsonValueKind.Number ||
+            !total.TryGetInt32(out var count) || count < items.GetArrayLength())
+            return false;
+
+        hasQueueObservation = pending.TryGetProperty("hasQueuedInput", out var queueObservation);
+        if (hasQueueObservation && queueObservation.ValueKind != JsonValueKind.False ||
+            pending.TryGetProperty("queuedCount", out var queued) &&
+            (queued.ValueKind != JsonValueKind.Number || !queued.TryGetInt32(out var queuedCount) || queuedCount != 0))
+            return false;
+
+        var hasContinuation = pending.TryGetProperty("nextBefore", out var next) && next.ValueKind != JsonValueKind.Null;
+        if (hasContinuation && (next.ValueKind != JsonValueKind.Number || !next.TryGetInt64(out var cursor) || cursor <= 0))
+            return false;
+        // Separate legacy pages do not share a storage snapshot.
+        if (!hasQueueObservation && (hasContinuation || count != items.GetArrayLength()))
+            return false;
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || ReadFirstString(item, "id") is not { Length: > 0 } id ||
+                ReadFirstString(item, "state") is not ("cancelled" or "interrupted") ||
+                item.TryGetProperty("queued", out var isQueued) && isQueued.ValueKind != JsonValueKind.False || !ids.Add(id))
+                return false;
+        }
+        return true;
     }
 
     private static JsonElement ProjectAssistantDisplayContent(JsonElement message)
@@ -1268,7 +1415,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private static IReadOnlyList<ChatToolContentInfo> ExtractToolContent(
         JsonElement message,
         string role,
-        string messageText)
+        string messageText,
+        JsonElement? activityItems = null)
     {
         var blocks = new List<ChatToolContentInfo>();
         var messageTruncation = ReadChatTruncation(message);
@@ -1325,6 +1473,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 {
                     Kind = kind.Value,
                     CallId = callId,
+                    ActivityFacts = ReadToolActivityFacts(message, callId, activityItems),
                     ParentCallId = kind == ChatToolContentKind.Call
                         ? ReadFirstString(item, "parentToolCallId")
                         : null,
@@ -1383,6 +1532,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 IsError = ReadBoolean(message, "isError", "is_error"),
                 HandoffReceipt = fallbackHandoff,
                 ResultDiffFacts = ChatToolResultDiffFacts.Read(message),
+                ActivityFacts = ReadToolActivityFacts(message, ReadFirstString(message, "callId", "tool_call_id", "toolCallId", "tool_use_id", "toolUseId"), activityItems),
             });
         }
 
@@ -1393,6 +1543,30 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 block.Args = null;
         }
         return blocks;
+    }
+
+    private static ChatToolActivityFacts? ReadToolActivityFacts(
+        JsonElement message, string? callId, JsonElement? activityItems = null)
+    {
+        if (string.IsNullOrWhiteSpace(callId))
+            return null;
+        var activity = activityItems ?? (message.TryGetProperty("activity", out var attached) ? attached : default);
+        if (activity.ValueKind != JsonValueKind.Array)
+            return null;
+        ChatToolActivityFacts? facts = null;
+        foreach (var item in activity.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                ReadFirstString(item, "toolCallId", "itemId") != callId)
+                continue;
+            var candidate = ChatToolActivityFacts.Read(item, requireCanonical: true);
+            if (candidate is null) continue;
+            // Retain distinct item identities across history/live handoff, then select the
+            // last nonsuppressed record for this invocation. Hiding applies to that selection.
+            facts = ChatToolActivityFacts.Merge(facts, candidate);
+        }
+        // An authoritative list with no valid matching record must not invent legacy activity.
+        return facts ?? new ChatToolActivityFacts(HideFromChannelProgress: true, AuthoritativeAbsence: true);
     }
 
     private static (bool? Truncated, string? Reason) ReadChatTruncation(JsonElement message)
@@ -1575,7 +1749,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         }
 
         var mimeType = ReadFirstString(item, "mimeType", "mime_type", "contentType")?.Trim().ToLowerInvariant();
-        var hasMediaShape = normalizedType is "image" or "audio" or "video" or "file" or "attachment"
+        // OpenAI-style input_image / image_url blocks carry the image under image_url.
+        var isImageBlock = normalizedType is "image" or "inputimage" or "imageurl";
+        var hasMediaShape = isImageBlock
+            || normalizedType is "audio" or "video" or "file" or "attachment"
             || !string.IsNullOrWhiteSpace(mimeType)
             || ReadFirstString(item, "artifactId", "artifact_id") is not null
             || ReadFirstString(item, "url") is not null;
@@ -1584,7 +1761,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         var kind = (declaredKind ?? normalizedType) switch
         {
-            "image" => ChatMediaContentKind.Image,
+            "image" or "inputimage" or "imageurl" => ChatMediaContentKind.Image,
             "audio" => ChatMediaContentKind.Audio,
             "video" => ChatMediaContentKind.Video,
             "document" => ChatMediaContentKind.File,
@@ -1594,6 +1771,30 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         var url = ReadFirstString(item, "url");
         var artifactId = ReadFirstString(item, "artifactId", "artifact_id")
             ?? TryCreateManagedArtifactId(url, kind);
+        string? inlineDataUrl = null;
+        if (isImageBlock && artifactId is null)
+        {
+            var reference = ReadImageBlockReference(item, mimeType)?.Trim();
+            if (reference?.StartsWith(InlineDataUrlScheme, StringComparison.OrdinalIgnoreCase) == true)
+            {
+                // Data URLs never become a fetchable or displayable Url. An unsupported one
+                // still yields an image part so the timeline shows it as unavailable.
+                url = null;
+                if (TryParseInlineImageDataUrl(reference, out var inlineMimeType, out _))
+                {
+                    inlineDataUrl = reference;
+                    mimeType ??= inlineMimeType;
+                }
+            }
+            else
+            {
+                url = reference;
+            }
+        }
+        artifactId ??= TryCreateManagedArtifactId(url, kind);
+        // A Gateway artifact remains the authoritative source when one is available.
+        if (artifactId is not null)
+            inlineDataUrl = null;
 
         media = new ChatMediaContentInfo
         {
@@ -1619,8 +1820,69 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 "transcode" => ChatMediaPlaybackMode.Transcode,
                 _ => null,
             },
+            InlineDataUrl = inlineDataUrl,
         };
         return true;
+    }
+
+    /// <summary>
+    /// Reads the image reference from an image-like block in the shapes the Gateway and
+    /// providers emit: <c>image_url</c> (string or <c>{ url }</c>), <c>url</c>,
+    /// <c>source</c> (string, <c>{ url }</c>, or base64 <c>{ data, media_type }</c>), or
+    /// bare base64 <c>data</c>. Base64 payloads are returned as data URLs.
+    /// </summary>
+    private static string? ReadImageBlockReference(JsonElement item, string? declaredMimeType)
+    {
+        if (item.TryGetProperty("image_url", out var imageUrl) || item.TryGetProperty("imageUrl", out imageUrl))
+        {
+            if (imageUrl.ValueKind == JsonValueKind.String)
+            {
+                var imageUrlText = imageUrl.GetString();
+                if (!string.IsNullOrWhiteSpace(imageUrlText))
+                    return imageUrlText;
+            }
+            if (imageUrl.ValueKind == JsonValueKind.Object && ReadFirstString(imageUrl, "url") is { } nestedUrl)
+                return nestedUrl;
+        }
+
+        if (ReadFirstString(item, "url") is { } url)
+            return url;
+
+        if (item.TryGetProperty("source", out var source))
+        {
+            if (source.ValueKind == JsonValueKind.String)
+            {
+                var sourceText = source.GetString();
+                if (!string.IsNullOrWhiteSpace(sourceText))
+                    return sourceText;
+            }
+            if (source.ValueKind == JsonValueKind.Object)
+            {
+                if (ReadFirstString(source, "url") is { } sourceUrl)
+                    return sourceUrl;
+                if (ReadFirstString(source, "data") is { } sourceData)
+                {
+                    return BuildInlineImageDataUrl(
+                        sourceData,
+                        ReadFirstString(source, "media_type", "mediaType", "mimeType") ?? declaredMimeType);
+                }
+            }
+        }
+
+        return ReadFirstString(item, "data") is { } data
+            ? BuildInlineImageDataUrl(data, ReadFirstString(item, "mediaType", "media_type") ?? declaredMimeType)
+            : null;
+    }
+
+    private static string BuildInlineImageDataUrl(string data, string? mimeType)
+    {
+        var payload = data.Trim();
+        if (payload.StartsWith(InlineDataUrlScheme, StringComparison.OrdinalIgnoreCase))
+            return payload;
+        // Oversized payloads are rejected before a second copy of the base64 text is made.
+        if (payload.Length > MaximumInlineImageDataUrlChars)
+            return InlineDataUrlScheme;
+        return $"{InlineDataUrlScheme}{mimeType?.Trim() ?? DefaultInlineImageMimeType};base64,{payload}";
     }
 
     private static ChatMediaContentKind ClassifyMediaMimeType(
@@ -1757,10 +2019,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         foreach (var propertyName in propertyNames)
         {
             if (value.TryGetProperty(propertyName, out var property)
-                && property.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(property.GetString()))
+                && property.ValueKind == JsonValueKind.String)
             {
-                return property.GetString();
+                var text = property.GetString();
+                if (!string.IsNullOrWhiteSpace(text))
+                    return text;
             }
         }
 
@@ -1838,7 +2101,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         requestToken.ThrowIfCancellationRequested();
         var connectionGeneration = GetReadyConnectionGeneration(method);
         if (expectedConnectionEpoch.HasValue && connectionGeneration != expectedConnectionEpoch.Value)
-            throw new InvalidOperationException(ConnectionChangedBeforeSendError);
+            throw new GatewayRequestNotSentException(ConnectionChangedBeforeSendError);
 
         // #1418: wizard requests are application RPCs (models.list,
         // device.pair.list, pairing approvals, update.status, chat.abort,
@@ -1848,7 +2111,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         // fallback, media resolution, payload reads) already catch
         // InvalidOperationException and degrade gracefully.
         if (!HasHandshakeSnapshot)
-            throw new InvalidOperationException($"{HandshakePendingError}; refusing to send '{method}'");
+            throw new GatewayRequestNotSentException($"{HandshakePendingError}; refusing to send '{method}'");
 
         _logger.Info($"[GatewayClient] Sending frame: {method}");
         var requestId = (searchRead ? SearchRequestIdPrefix : "") + Guid.NewGuid().ToString();
@@ -1856,14 +2119,28 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         try
         {
-            var sent = await SendRawAsync(
-                    SerializeRequest(requestId, method, parameters),
-                    connectionGeneration,
-                    requestToken)
-                .WaitAsync(requestToken)
-                .ConfigureAwait(false);
-            if (!sent)
-                throw new InvalidOperationException($"Gateway connection changed before {method} could be sent.");
+            GenerationBoundSendOutcome sendOutcome;
+            try
+            {
+                sendOutcome = await SendRawWithOutcomeAsync(
+                        SerializeRequest(requestId, method, parameters),
+                        connectionGeneration,
+                        requestToken)
+                    .WaitAsync(requestToken)
+                    .ConfigureAwait(false);
+            }
+            catch (System.Net.WebSockets.WebSocketException ex)
+            {
+                throw new GatewayConnectionLostException(RemoteCloseStatusCode, ex.Message);
+            }
+
+            if (sendOutcome == GenerationBoundSendOutcome.NotSent)
+                throw new GatewayRequestNotSentException(
+                    $"Gateway connection changed before {method} could be sent.");
+            if (sendOutcome == GenerationBoundSendOutcome.Unconfirmed && !pending.Task.IsCompleted)
+                throw new GatewayConnectionLostException(
+                    RemoteCloseStatusCode,
+                    RemoteCloseStatusDescription);
             return await pending.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), requestToken);
         }
         catch (TimeoutException ex)
@@ -2782,9 +3059,20 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 if (root.TryGetProperty("ok", out var okChatProp) &&
                     okChatProp.ValueKind == JsonValueKind.False)
                 {
+                    var failedResult = ParseChatSendResult(root);
+                    if (!string.IsNullOrWhiteSpace(failedResult.RunId) &&
+                        ChatSendResult.IsFailureStatus(failedResult.Status))
+                    {
+                        pendingChatSend.TryComplete(failedResult);
+                        return;
+                    }
+
                     var message = TryGetErrorMessage(root) ?? "request failed";
                     _logger.Warn($"chat.send failed: {message}");
-                    pendingChatSend.TryFault(new InvalidOperationException(message));
+                    pendingChatSend.TryFault(GatewayRequestErrors.Create(
+                        message,
+                        TryGetErrorTopLevelCode(root),
+                        TryGetErrorDetailCode(root)));
                     return;
                 }
 
@@ -3159,6 +3447,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 error = TryReadJsonValueAsString(payloadErrorProp);
             else if (payload.TryGetProperty("message", out var payloadMessageProp) && ChatSendResult.IsFailureStatus(status))
                 error = TryReadJsonValueAsString(payloadMessageProp);
+            else if (payload.TryGetProperty("summary", out var payloadSummaryProp) && ChatSendResult.IsFailureStatus(status))
+                error = TryReadJsonValueAsString(payloadSummaryProp);
         }
 
         if (root.TryGetProperty("status", out var rootStatusProp))
@@ -3993,7 +4283,15 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 // Re-request the full sessions list so we pick up model/thinking changes.
                 var changed = root.TryGetProperty("payload", out var changedPayload)
                     && changedPayload.ValueKind == JsonValueKind.Object
-                    ? new SessionListChange(GetString(changedPayload, "reason"), GetString(changedPayload, "sessionKey"))
+                    ? new SessionListChange(
+                        GetString(changedPayload, "reason"),
+                        GetString(changedPayload, "sessionKey"),
+                        GetString(changedPayload, "agentId"),
+                        TranscriptInvalidated: GetString(changedPayload, "phase") == "message" &&
+                            !changedPayload.TryGetProperty("message", out _) &&
+                            !changedPayload.TryGetProperty("messageId", out _) &&
+                            !changedPayload.TryGetProperty("messageSeq", out _),
+                        SessionId: GetString(changedPayload, "sessionId"))
                     : new SessionListChange(null, null);
                 SessionListChanged?.Invoke(this, changed);
                 ScheduleSessionRefresh(sourceConnectionGeneration);
@@ -4002,9 +4300,21 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 ConfigurationChanged?.Invoke(this, EventArgs.Empty);
                 ModelCatalogInvalidated?.Invoke(this, EventArgs.Empty);
                 SystemsInventoryChanged?.Invoke(this, "config.changed");
+                // Config writes (agents.update, set-identity) change names/avatars, as in the web UI.
+                ScheduleAgentRosterRefresh(sourceConnectionGeneration);
+                break;
+            case "agent.identity.changed":
+                // Event is an invalidation hint; agents.list plus agent.identity.get are authoritative.
+                ScheduleAgentRosterRefresh(sourceConnectionGeneration);
+                break;
+            case "plugins.changed":
+            case "users.prefs.changed":
+                // Plugin themes and the profile's imported themes may have changed.
+                ThemeCatalogInvalidated?.Invoke(this, eventType!);
                 break;
             case "board.changed":
             case "board.command":
+            case "progressCard.changed":
                 HandleBoardEvent(eventType!, root);
                 break;
             case "chat.metadata.changed":
@@ -4546,6 +4856,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             eventType.ValueKind == JsonValueKind.String &&
             eventType.GetString() == "session.message";
         var eventState = ReadFirstString(payload, "state");
+        var transcriptSessionId = isTranscriptSnapshot ? ReadFirstString(payload, "sessionId") : null;
+        var transcriptIdleHint = transcriptSessionId is not null &&
+            payload.TryGetProperty("hasActiveRun", out var active) && active.ValueKind == JsonValueKind.False &&
+            ReadFirstString(payload, "status") is "done" or "failed" or "timeout" or "killed";
         var isTerminal = eventState is "final" or "error" or "aborted";
         var yielded = payload.TryGetProperty("yielded", out var yieldedProperty) &&
             yieldedProperty.ValueKind == JsonValueKind.True;
@@ -4603,8 +4917,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             var contentParts = ExtractOrderedMessageContent(message, role, toolContent);
             var replacesStreamText = payload.TryGetProperty("replace", out var replace) &&
                 replace.ValueKind == JsonValueKind.True;
+            var presentation = ReadChatPresentation(message, payload);
             if (string.IsNullOrEmpty(text) && !isTerminal
                 && !(replacesStreamText && role == "assistant")
+                && !presentation.HasStructuredNotice
                 && contentParts.All(static part => part.Kind is not (ChatMessageContentPartKind.Media or ChatMessageContentPartKind.Tool or ChatMessageContentPartKind.Reasoning)))
             {
                 return;
@@ -4635,11 +4951,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 messageOpenClawMetadata.TokensAfter ?? payloadOpenClawMetadata.TokensAfter,
                 contentParts,
                 runId,
-                ReadChatPresentation(message, payload),
+                presentation,
                 replacesStreamText: replacesStreamText,
                 outputTruncated: ReadChatTruncation(message).Truncated ?? false,
                 truncationReason: ReadChatTruncation(message).Reason,
                 isTranscriptSnapshot: isTranscriptSnapshot,
+                transcriptSessionId: transcriptSessionId,
+                transcriptIdleHint: transcriptIdleHint,
+                persistedRunId: isTranscriptSnapshot ? ReadPersistedRunId(message) : null,
                 hasDisplayContentOverride: hasDisplayOverride, yielded: yielded, errorMessage: errorMessage);
 
             if (notify && role == "assistant" && string.Equals(state, "final", StringComparison.OrdinalIgnoreCase))
@@ -4689,6 +5008,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                     runId,
                     ReadChatPresentation(payload),
                     isTranscriptSnapshot: isTranscriptSnapshot,
+                    transcriptSessionId: transcriptSessionId,
+                    transcriptIdleHint: transcriptIdleHint,
+                    persistedRunId: isTranscriptSnapshot ? ReadPersistedRunId(payload) : null,
                     yielded: yielded, errorMessage: errorMessage);
 
                 if (notify && role == "assistant" &&
@@ -4784,7 +5106,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         bool isTranscriptSnapshot = false,
         bool hasDisplayContentOverride = false,
         bool yielded = false,
-        string? errorMessage = null)
+        string? errorMessage = null,
+        string? transcriptSessionId = null,
+        bool transcriptIdleHint = false,
+        string? persistedRunId = null)
     {
         if (ChatMessageInfo.IsSilentAssistantDirective(role, text))
             return false;
@@ -4807,6 +5132,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 Presentation = presentation ?? new(),
                 StopReason = presentation?.StopReason,
                 IsTranscriptSnapshot = isTranscriptSnapshot,
+                TranscriptSessionId = transcriptSessionId,
+                TranscriptIdleHint = transcriptIdleHint,
+                PersistedRunId = persistedRunId,
                 HasDisplayContentOverride = hasDisplayContentOverride,
                 Yielded = yielded,
                 ErrorMessage = errorMessage,
@@ -4924,12 +5252,30 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             }
         }
         var stop = Text(message, "stopReason");
+        var deliveryMirror = Object(message, "openclawDeliveryMirror");
+        var skillChanges = ReadSkillChangeNotice(deliveryMirror);
+        var legacyKey = Text(message, "idempotencyKey") ?? Text(metadata, "idempotencyKey");
+        var legacySkillNotice = skillChanges is null && role == "assistant" &&
+            Text(message, "provider") == "openclaw" && Text(message, "model") == "delivery-mirror" &&
+            legacyKey?.StartsWith(LegacySkillNoticeKeyPrefix, StringComparison.Ordinal) == true &&
+            legacyKey.Length > LegacySkillNoticeKeyPrefix.Length;
+        var sourceTool = Text(provenance, "sourceTool");
+        string? pluginSteeringName = null;
+        if (sourceTool?.StartsWith("plugin:", StringComparison.Ordinal) == true)
+        {
+            var steering = Object(metadata, "pluginSteering");
+            pluginSteeringName = Text(steering, "pluginName") is { } name && !string.IsNullOrWhiteSpace(name)
+                ? name
+                : Text(steering, "pluginId") is { } pluginId && !string.IsNullOrWhiteSpace(pluginId)
+                    ? pluginId
+                    : null;
+        }
         return new(
             Phase: phase, RunId: runId,
             MessageId: Identity(metadata, "id") ?? Identity(envelope, "messageId"),
             TurnBoundary: True(metadata, "turnBoundary"),
             SteerTargetRunId: Identity(metadata, "steerTargetRunId"),
-            ProvenanceKind: Text(provenance, "kind"), SourceTool: Text(provenance, "sourceTool"),
+            ProvenanceKind: Text(provenance, "kind"), SourceTool: sourceTool,
             SourceSessionKey: Text(provenance, "sourceSessionKey"), JobId: Text(provenance, "jobId"),
             ProvenanceRunId: Text(provenance, "runId"),
             AutomationKind: Text(automation, "kind"), AutomationJobId: Text(automation, "jobId"),
@@ -4944,8 +5290,107 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             SenderLabel: Identity(sender, "label"),
             SourceRole: role,
             IsImported: !canonicalPosition && (Identity(metadata, "importedFrom") is not null ||
-                Identity(metadata, "cliSessionId") is not null || Identity(metadata, "externalId") is not null));
+                Identity(metadata, "cliSessionId") is not null || Identity(metadata, "externalId") is not null),
+            SkillChanges: skillChanges,
+            LegacySkillNotice: legacySkillNotice,
+            ModelFallback: role == "assistant" ? ReadModelFallbackNotice(deliveryMirror) : null,
+            RunFailure: ReadRunFailureNotice(Object(message, "openclawRunError")),
+            PluginSteeringName: pluginSteeringName);
     }
+
+    private const string LegacySkillNoticeKeyPrefix = "skill-workshop-notice:";
+
+    // Mirrors openclaw src/shared/skill-workshop-change-notice.ts: any malformed skill rejects the notice.
+    private static ChatSkillChangeNotice? ReadSkillChangeNotice(JsonElement marker)
+    {
+        if (marker.ValueKind != JsonValueKind.Object ||
+            !IsString(marker, "kind", "plugin-notice") ||
+            !IsString(marker, "pluginId", "skill-workshop") ||
+            !IsString(marker, "type", "skills-changed") ||
+            !marker.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
+            NonEmptyString(data, "agentId") is not { } agentId ||
+            NonEmptyString(data, "runId") is not { } runId ||
+            !data.TryGetProperty("skills", out var skillsElement) ||
+            skillsElement.ValueKind != JsonValueKind.Array || skillsElement.GetArrayLength() == 0)
+            return null;
+
+        var skills = new List<ChatSkillChange>(skillsElement.GetArrayLength());
+        foreach (var skill in skillsElement.EnumerateArray())
+        {
+            if (skill.ValueKind != JsonValueKind.Object ||
+                NonEmptyString(skill, "name") is not { } name ||
+                NonEmptyString(skill, "action") switch
+                {
+                    "created" => ChatSkillChangeAction.Created,
+                    "updated" => ChatSkillChangeAction.Updated,
+                    "archived" => ChatSkillChangeAction.Archived,
+                    "restored" => ChatSkillChangeAction.Restored,
+                    _ => (ChatSkillChangeAction?)null,
+                } is not { } action)
+                return null;
+            skills.Add(new ChatSkillChange(name, action, NonEmptyString(skill, "summary")));
+        }
+        return new ChatSkillChangeNotice(agentId, runId, skills);
+    }
+
+    // Mirrors openclaw src/shared/model-fallback-notice.ts bounds.
+    private static ChatModelFallbackNotice? ReadModelFallbackNotice(JsonElement marker)
+    {
+        if (marker.ValueKind != JsonValueKind.Object || !IsString(marker, "kind", "model-fallback"))
+            return null;
+        var restored = false;
+        if (marker.TryGetProperty("phase", out var phase))
+        {
+            if (phase.ValueKind != JsonValueKind.String || phase.GetString() != "restored")
+                return null;
+            restored = true;
+        }
+        string? reason = null;
+        if (marker.TryGetProperty("reason", out var reasonElement))
+        {
+            if (reasonElement.ValueKind != JsonValueKind.String || reasonElement.GetString()!.Length > 256)
+                return null;
+            reason = reasonElement.GetString() is { Length: > 0 } value ? value : null;
+        }
+        return NonEmptyString(marker, "runId") is { Length: <= 4096 } runId &&
+            NonEmptyString(marker, "fromModel") is { Length: <= 512 } fromModel &&
+            NonEmptyString(marker, "toModel") is { Length: <= 512 } toModel
+                ? new ChatModelFallbackNotice(runId, fromModel, toModel, reason, restored)
+                : null;
+    }
+
+    // Mirrors openclaw src/shared/run-failure-notice.ts with the desktop audience.
+    private static ChatRunFailureNotice? ReadRunFailureNotice(JsonElement notice)
+    {
+        if (NonEmptyString(notice, "runId") is not { } runId || string.IsNullOrWhiteSpace(runId) ||
+            NonEmptyString(notice, "summary") is not { } summary || string.IsNullOrWhiteSpace(summary))
+            return null;
+        if (NonEmptyString(notice, "desktopSummary") is { } desktopSummary && !string.IsNullOrWhiteSpace(desktopSummary))
+            summary = desktopSummary;
+        static string? CauseField(JsonElement cause, string key) =>
+            NonEmptyString(cause, key) is { Length: <= 120 } value && value.Trim() is { Length: > 0 } trimmed
+                ? trimmed
+                : null;
+        var cause = notice.TryGetProperty("cause", out var causeElement) && causeElement.ValueKind == JsonValueKind.Object
+            ? causeElement
+            : default;
+        var provider = CauseField(cause, "provider");
+        return new ChatRunFailureNotice(
+            runId,
+            summary,
+            provider,
+            provider is null ? null : CauseField(cause, "failoverReason"));
+    }
+
+    private static bool IsString(JsonElement value, string key, string expected) =>
+        value.TryGetProperty(key, out var child) && child.ValueKind == JsonValueKind.String &&
+        child.GetString() == expected;
+
+    private static string? NonEmptyString(JsonElement value, string key) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var child) &&
+        child.ValueKind == JsonValueKind.String && child.GetString() is { Length: > 0 } text
+            ? text
+            : null;
 
     /// <summary>Resolves the optional assistant phase using the Gateway event wrapper precedence.</summary>
     public static string? ReadAssistantEventPhase(JsonElement data)
@@ -4960,6 +5405,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 return phase;
         return ReadChatPresentation(data).Phase;
     }
+
+    private static string? ReadPersistedRunId(JsonElement node) =>
+        node.ValueKind == JsonValueKind.Object && node.TryGetProperty("__openclaw", out var metadata) &&
+        metadata.ValueKind == JsonValueKind.Object ? ReadFirstString(metadata, "runId") : null;
 
     private static (
         string? Id,
@@ -5182,6 +5631,74 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             var cancellation = _sessionRefreshCancellation;
             _sessionRefreshCancellation = null;
             _sessionRefreshDirty = false;
+            cancellation?.Cancel();
+        }
+    }
+
+    // Coalesces agent.identity.changed / config.changed bursts into one agents.list per window.
+    private void ScheduleAgentRosterRefresh(long sourceConnectionGeneration)
+    {
+        lock (_agentRosterRefreshLock)
+        {
+            if (IsDisposed || _operatorReadScopeUnavailable || _agentsListUnsupported
+                || !TryGetReadyConnectionGeneration(out var generation)
+                || generation != sourceConnectionGeneration)
+                return;
+
+            if (_agentRosterRefreshCancellation is not null)
+            {
+                _agentRosterRefreshDirty = true;
+                return;
+            }
+            var cancellation = new CancellationTokenSource();
+            _agentRosterRefreshCancellation = cancellation;
+            _agentRosterRefreshDirty = false;
+            _ = RefreshAgentRosterAfterWindowAsync(sourceConnectionGeneration, cancellation);
+        }
+    }
+
+    private async Task RefreshAgentRosterAfterWindowAsync(long generation, CancellationTokenSource cancellation)
+    {
+        try
+        {
+            await Task.Delay(SessionRefreshWindow, cancellation.Token).ConfigureAwait(false);
+            lock (_agentRosterRefreshLock)
+            {
+                if (!ReferenceEquals(_agentRosterRefreshCancellation, cancellation)) return;
+                _agentRosterRefreshDirty = false;
+            }
+            if (_operatorReadScopeUnavailable || _agentsListUnsupported || cancellation.IsCancellationRequested) return;
+            await SendTrackedRequestAsync("agents.list", null, generation).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            // Disconnect/disposal canceled this connection's pending refresh.
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Agent roster event refresh failed: {ex.GetType().Name}");
+        }
+        finally
+        {
+            lock (_agentRosterRefreshLock)
+            {
+                if (ReferenceEquals(_agentRosterRefreshCancellation, cancellation))
+                {
+                    _agentRosterRefreshCancellation = null;
+                    if (_agentRosterRefreshDirty) ScheduleAgentRosterRefresh(generation);
+                }
+                cancellation.Dispose();
+            }
+        }
+    }
+
+    private void CancelScheduledAgentRosterRefresh()
+    {
+        lock (_agentRosterRefreshLock)
+        {
+            var cancellation = _agentRosterRefreshCancellation;
+            _agentRosterRefreshCancellation = null;
+            _agentRosterRefreshDirty = false;
             cancellation?.Cancel();
         }
     }

@@ -9,6 +9,7 @@ public static class ChatTimelineReducer
     private const int MaxPendingToolRecords = 256;
     private const int MaxTerminalToolCorrelations = 768;
     private const int MaxRetainedToolTurns = 2;
+    private const int MaxObservedRunUsage = 64;
 
     public static bool CanApplyRetainedToolEvent(ChatTimelineState state, ChatEvent? evt)
     {
@@ -105,7 +106,8 @@ public static class ChatTimelineReducer
             ChatToolErrorEvent e => ApplyToolError(state, e),
             ChatToolReplayResetEvent => ClearToolReplayState(state),
             ChatErrorEvent e => PushEntry(ApplyTurnEnd(state), ChatTimelineItemKind.Status, e.Text, ChatTone.Error),
-            ChatStatusEvent e => PushEntry(state, ChatTimelineItemKind.Status, e.Text, e.Tone),
+            ChatStatusEvent e => PushEntry(e.StartsTurn ? ClearStreamingAtTurnBoundary(state) : state,
+                ChatTimelineItemKind.Status, e.Text, e.Tone, startsTurn: e.StartsTurn),
             ChatRestoredEvent e => PushEntry(state, ChatTimelineItemKind.Status, e.Text, ChatTone.Info),
             ChatContextChangedEvent => state,
             ChatModelChangedEvent e => PushEntry(state, ChatTimelineItemKind.Status, $"Model -> {e.Model}", ChatTone.Success),
@@ -115,6 +117,7 @@ public static class ChatTimelineReducer
         };
         if (!state.TurnActive && next.TurnActive)
         {
+            next = next with { TurnGeneration = state.TurnGeneration + 1 };
             if (timestamp is not null)
                 next = next with { TurnStartedAt = timestamp, TurnEndedAt = null };
             if (evt is not ChatThinkingEvent started || string.IsNullOrWhiteSpace(started.RunId))
@@ -141,6 +144,18 @@ public static class ChatTimelineReducer
         if (!ReferenceEquals(state, next) && evt is ChatMessageDeltaEvent or ChatMessageEvent
             or ChatReasoningDeltaEvent or ChatReasoningStreamEvent or ChatToolStartEvent or ChatToolProgressEvent)
             next = next with { ProgressText = null, ProgressRetryAtMs = null };
+        if (next.RunUsage is { } currentUsage)
+        {
+            var observed = next.ObservedRunUsage ?? ImmutableList<ChatRunUsage>.Empty;
+            var index = observed.FindIndex(usage => usage.RunId == currentUsage.RunId);
+            if (index < 0 || currentUsage.Sequence >= observed[index].Sequence && observed[index] != currentUsage)
+            {
+                if (index >= 0) observed = observed.RemoveAt(index);
+                observed = observed.Add(currentUsage);
+                if (observed.Count > MaxObservedRunUsage) observed = observed.RemoveAt(0);
+                next = next with { ObservedRunUsage = observed };
+            }
+        }
         return next;
     }
 
@@ -177,7 +192,7 @@ public static class ChatTimelineReducer
 
     private static ChatTimelineState ApplyRunUsage(ChatTimelineState state, ChatRunUsageEvent evt) =>
         state.RunUsage is { } usage && usage.RunId == evt.RunId
-        && evt.OutputTokens >= 0 && evt.Sequence > usage.Sequence
+        && (evt.OutputTokens is null or >= 0) && evt.Sequence > usage.Sequence
             ? state with { RunUsage = usage with { OutputTokens = evt.OutputTokens, Sequence = evt.Sequence } }
             : state;
 
@@ -251,6 +266,7 @@ public static class ChatTimelineReducer
         // User message = hard turn boundary. Must apply BEFORE appending the
         // new user entry so a future reconcile-flagged final can't fast-path-
         // overwrite the prior turn's assistant reply.
+        var turnGeneration = state.TurnGeneration + (state.TurnActive ? 0 : 1);
         state = ClearStreamingAtTurnBoundary(state);
 
         var id = $"e{state.NextId}";
@@ -270,6 +286,7 @@ public static class ChatTimelineReducer
             LocalNonces = localNonces.Add(nonce),
             NextId = state.NextId + 1,
             TurnActive = true,
+            TurnGeneration = turnGeneration,
             TurnStartedAt = timestamp,
             TurnEndedAt = null,
             ProgressText = null,
@@ -283,12 +300,22 @@ public static class ChatTimelineReducer
     public static ChatTimelineState BeginLocalUserTurn(ChatTimelineState state, DateTimeOffset? timestamp)
     {
         state = ClearStreamingAtTurnBoundary(state);
-        return state with { TurnActive = true, TurnStartedAt = timestamp, TurnEndedAt = null, ProgressText = null, ProgressRetryAtMs = null };
+        return state with
+        {
+            TurnActive = true,
+            TurnGeneration = state.TurnGeneration + 1,
+            TurnStartedAt = timestamp,
+            TurnEndedAt = null,
+            ProgressText = null,
+            ProgressRetryAtMs = null
+        };
     }
 
-    // Hard turn boundary cleanup shared by both user-message entry points
-    // (AddLocalUser for typed input, ApplyUserMessage for gateway-injected
-    // events). Clears ActiveAssistantId/ActiveReasoningId and demotes any
+    private static bool IsUserTurnBoundary(ChatTimelineItem entry) =>
+        entry.Kind == ChatTimelineItemKind.User || entry is { Kind: ChatTimelineItemKind.Status, StartsTurn: true };
+
+    // Hard turn boundary cleanup shared by user messages and turn-starting
+    // system notices. Clears ActiveAssistantId/ActiveReasoningId and demotes any
     // still-streaming assistant entry so the next reconcile-flagged final
     // cannot silently overwrite the prior turn's reply when ChatTurnEndEvent
     // is dropped or delayed by the gateway.
@@ -347,7 +374,7 @@ public static class ChatTimelineReducer
     {
         if (string.IsNullOrWhiteSpace(runId))
             return state;
-        var start = state.Entries.FindLastIndex(entry => entry.Kind == ChatTimelineItemKind.User) + 1;
+        var start = state.Entries.FindLastIndex(IsUserTurnBoundary) + 1;
         var retiredIds = state.Entries.Skip(start)
             .Where(entry => entry.Kind == ChatTimelineItemKind.Assistant &&
                 entry.Presentation is { MessageId: null, StreamItemId: null } presentation && presentation.RunId == runId)
@@ -474,6 +501,7 @@ public static class ChatTimelineReducer
             return state with { LocalNonces = state.LocalNonces.Remove(nonce) };
         }
 
+        var turnGeneration = state.TurnGeneration + (state.TurnActive ? 1 : 0);
         // User message = hard turn boundary (see ClearStreamingAtTurnBoundary).
         state = ClearStreamingAtTurnBoundary(state);
 
@@ -482,7 +510,8 @@ public static class ChatTimelineReducer
         {
             Entries = state.Entries.Add(new(id, ChatTimelineItemKind.User, e.Text)),
             NextId = state.NextId + 1,
-            TurnActive = true
+            TurnActive = true,
+            TurnGeneration = turnGeneration
         };
     }
 
@@ -524,7 +553,8 @@ public static class ChatTimelineReducer
                     e.ToolArgs,
                     ActivatesTurn: state.TurnActive,
                     RunId: e.RunId,
-                    InputDetails: e.InputDetails);
+                    InputDetails: e.InputDetails,
+                    ActivityFacts: e.ActivityFacts);
                 var updated = ApplyToolPresentation(state, presentation);
                 if (e.ParentCallId is { Length: > 0 } && updated.Entries[existingIndex].ToolParentCallId is null)
                     updated = updated with
@@ -555,6 +585,7 @@ public static class ChatTimelineReducer
         var identityStrength = e.IdentityStrength;
         var toolArgs = CloneToolArgs(e.ToolArgs);
         var inputDetails = e.InputDetails;
+        var activityFacts = e.ActivityFacts;
         var correlationIds = System.Collections.Immutable.ImmutableHashSet<string>.Empty;
 
         if (e.ToolCallId is { } tcId && correlationKey is { } parentKey)
@@ -571,6 +602,7 @@ public static class ChatTimelineReducer
                     inputDetails = pending.InputDetails ?? inputDetails;
                 }
                 inputDetails ??= pending.InputDetails;
+                activityFacts = OpenClaw.Shared.ChatToolActivityFacts.Merge(pending.ActivityFacts, activityFacts);
                 toolArgs = MergeToolArgs(toolArgs, pending.ToolArgs);
                 correlationIds = MergeToolCorrelationIds(correlationIds, pending.CorrelationIds);
                 foreach (var correlationId in pending.CorrelationIds)
@@ -598,6 +630,7 @@ public static class ChatTimelineReducer
             ToolLegacyTurn: correlationKey?.LegacyTurn ?? state.ToolLegacyTurn,
             HandoffInput: e.ToolCallId is { Length: > 0 } ? e.HandoffInput : null,
             ToolInputDetails: inputDetails,
+            ToolActivityFacts: activityFacts,
             ToolParentCallId: e.ToolCallId is { Length: > 0 } && e.ParentCallId is { Length: > 0 } ? e.ParentCallId : null);
         entry = ApplyToolFeedback(entry, e.Feedback);
         if (correlationKey is { } outcomeParentKey)
@@ -731,6 +764,7 @@ public static class ChatTimelineReducer
                         ToolName = toolName,
                         IdentityStrength = strength,
                         ToolArgs = MergeToolArgs(existing.ToolArgs, e.ToolArgs),
+                        ActivityFacts = OpenClaw.Shared.ChatToolActivityFacts.Merge(existing.ActivityFacts, e.ActivityFacts),
                         InputDetails = e.ToolName == toolName && e.IdentityStrength >= existing.IdentityStrength
                             ? e.InputDetails ?? existing.InputDetails : existing.InputDetails,
                         CorrelationIds = MergeToolCorrelationIds(existing.CorrelationIds, correlationIds)
@@ -751,7 +785,7 @@ public static class ChatTimelineReducer
                         CloneToolArgs(e.ToolArgs),
                         correlationIds,
                         state.NextToolCorrelationSequence,
-                        e.InputDetails));
+                        e.InputDetails, e.ActivityFacts));
             }
 
             var terminalCorrelations = state.TerminalToolCorrelations
@@ -785,6 +819,7 @@ public static class ChatTimelineReducer
             ToolName = identityIsStronger ? e.ToolName : entry.ToolName,
             ToolIdentityStrength = identityIsStronger ? e.IdentityStrength : entry.ToolIdentityStrength,
             ToolArgs = MergeToolArgs(entry.ToolArgs, e.ToolArgs),
+            ToolActivityFacts = OpenClaw.Shared.ChatToolActivityFacts.Merge(entry.ToolActivityFacts, e.ActivityFacts),
             ToolInputDetails = identityIsStronger || e.ToolName == entry.ToolName
                 ? e.InputDetails ?? entry.ToolInputDetails : entry.ToolInputDetails,
             ToolCorrelationIds = mergedCorrelationIds
@@ -831,7 +866,7 @@ public static class ChatTimelineReducer
     static ChatTimelineState ApplyToolOutput(ChatTimelineState state, ChatToolOutputEvent e) =>
         ApplyToolOutcome(state, e.Text, e.ToolCallId, e.RunId, ChatToolCallStatus.Success,
             handoffReceipt: e.ToolCallId is { Length: > 0 } ? e.HandoffReceipt : null,
-            resultReference: e.ResultReference, diffFacts: e.DiffFacts);
+            resultReference: e.ResultReference, diffFacts: e.DiffFacts, activityFacts: e.ActivityFacts);
 
     static ChatTimelineState ApplyToolProgress(ChatTimelineState state, ChatToolProgressEvent e)
     {
@@ -861,7 +896,7 @@ public static class ChatTimelineReducer
     static ChatTimelineState ApplyToolError(ChatTimelineState state, ChatToolErrorEvent e) =>
         ApplyToolOutcome(
             state, e.Text, e.ToolCallId, e.RunId, ChatToolCallStatus.Error, e.ErrorTextQuality,
-            resultReference: e.ResultReference);
+            resultReference: e.ResultReference, activityFacts: e.ActivityFacts);
 
     static ChatTimelineState ApplyToolOutcome(
         ChatTimelineState state,
@@ -872,10 +907,11 @@ public static class ChatTimelineReducer
         ChatToolErrorTextQuality errorTextQuality = ChatToolErrorTextQuality.Unspecified,
         OpenClaw.Shared.ChatToolHandoffReceipt? handoffReceipt = null,
         ChatToolResultReference? resultReference = null,
-        OpenClaw.Shared.ChatToolResultDiffFacts? diffFacts = null)
+        OpenClaw.Shared.ChatToolResultDiffFacts? diffFacts = null,
+        OpenClaw.Shared.ChatToolActivityFacts? activityFacts = null)
     {
         var sequence = state.NextToolOutcomeSequence;
-        var incoming = new ChatPendingToolOutcome(text, status, sequence, errorTextQuality, handoffReceipt, resultReference, diffFacts);
+        var incoming = new ChatPendingToolOutcome(text, status, sequence, errorTextQuality, handoffReceipt, resultReference, diffFacts, activityFacts);
         var key = toolCallId is { Length: > 0 }
             ? ResolveBufferedCorrelationKey(state, runId, toolCallId)
             : default(ChatToolCorrelationKey?);
@@ -939,6 +975,8 @@ public static class ChatTimelineReducer
         string? incomingRunId = null,
         bool recoverLegacyReplay = false)
     {
+        if (incoming.ActivityFacts is not null && incoming.Sequence >= entry.ToolOutcomeSequence)
+            entry = entry with { ToolActivityFacts = OpenClaw.Shared.ChatToolActivityFacts.Merge(entry.ToolActivityFacts, incoming.ActivityFacts) };
         var currentStatus = entry.ToolResult ?? ChatToolCallStatus.InProgress;
         var currentPrecedence = ToolOutcomePrecedence(currentStatus);
         var incomingPrecedence = ToolOutcomePrecedence(incoming.Status);
@@ -1013,7 +1051,10 @@ public static class ChatTimelineReducer
         ChatPendingToolOutcome incoming)
     {
         var selected = SelectPendingOutcome(existing, incoming);
-        var other = ReferenceEquals(selected, incoming) ? existing : incoming;
+        selected = selected with { ActivityFacts = OpenClaw.Shared.ChatToolActivityFacts.Merge(
+            existing.Sequence <= incoming.Sequence ? existing.ActivityFacts : incoming.ActivityFacts,
+            existing.Sequence <= incoming.Sequence ? incoming.ActivityFacts : existing.ActivityFacts) };
+        var other = selected.Sequence == incoming.Sequence ? existing : incoming;
         // A later duplicate success without result details must not discard earlier diff facts.
         return selected is { Status: ChatToolCallStatus.Success, DiffFacts: null } &&
             other is { Status: ChatToolCallStatus.Success, DiffFacts: { } facts }
@@ -1338,7 +1379,7 @@ public static class ChatTimelineReducer
         text ??= string.Empty;
         if (replacesStreamText && presentation?.RunId is { } replacementRun)
         {
-            var start = state.Entries.FindLastIndex(entry => entry.Kind == ChatTimelineItemKind.User ||
+            var start = state.Entries.FindLastIndex(entry => IsUserTurnBoundary(entry) ||
                 entry.Presentation is { TurnBoundary: true } or { IsIndependent: true } ||
                 (entry.Presentation?.RunId ?? entry.ToolRunId) is { } run && run != replacementRun) + 1;
             var replaced = state.Entries.Skip(start).Where(entry =>
@@ -1364,7 +1405,7 @@ public static class ChatTimelineReducer
             state.Entries.LastOrDefault(entry => entry.Kind == ChatTimelineItemKind.Assistant)?.Presentation?.Phase
                 is { } lastPhase && lastPhase != presentation.Phase)
         {
-            var start = state.Entries.FindLastIndex(entry => entry.Kind == ChatTimelineItemKind.User ||
+            var start = state.Entries.FindLastIndex(entry => IsUserTurnBoundary(entry) ||
                 entry.Presentation is { TurnBoundary: true } or { IsIndependent: true } ||
                 (entry.Presentation?.RunId ?? entry.ToolRunId) is { } run && run != presentation.RunId) + 1;
             var incomingText = text.Trim();
@@ -1420,7 +1461,7 @@ public static class ChatTimelineReducer
             for (var index = state.Entries.Count - 1; index >= 0; index--)
             {
                 var candidate = state.Entries[index];
-                if (candidate.Kind == ChatTimelineItemKind.User)
+                if (IsUserTurnBoundary(candidate))
                     break;
                 var adoptsPreamble = candidate.Presentation is
                     { MessageId: null, StreamItemId: not null, RunId: not null, IsImported: false } live &&
@@ -1572,10 +1613,8 @@ public static class ChatTimelineReducer
                         })
                     };
                 }
-                // Stop scanning once we hit a User entry — that's a turn
-                // boundary, the assistant entry above it belongs to a
-                // previous turn and must not be reconciled into.
-                if (candidate.Kind == ChatTimelineItemKind.User ||
+                // A user row or turn-starting notice separates the previous reply.
+                if (IsUserTurnBoundary(candidate) ||
                     candidate.Presentation is { TurnBoundary: true } or { IsIndependent: true })
                     break;
             }
@@ -1660,7 +1699,7 @@ public static class ChatTimelineReducer
         // Only the current turn can be peeled. Earlier turns' runs must not disable
         // the duplicate-resend no-op for this turn's own saved reply.
         if (presentation?.RunId is not null &&
-            entries.Skip(entries.FindLastIndex(entry => entry.Kind == ChatTimelineItemKind.User) + 1)
+            entries.Skip(entries.FindLastIndex(IsUserTurnBoundary) + 1)
                 .Any(entry => entry.Kind == ChatTimelineItemKind.Assistant &&
                     entry.Presentation?.RunId is { } run && run != presentation.RunId))
             return text;
@@ -1746,8 +1785,8 @@ public static class ChatTimelineReducer
         // A1.Text + A2.Text + A3.Text instead of just A3.Text).
         //
         // Iterate prior assistants in chronological order (oldest-first)
-        // within the current turn and peel each in sequence. The User
-        // entry marks the start of the turn.
+        // within the current turn and peel each in sequence. A user row or
+        // turn-starting system notice marks the start of the turn.
         //
         // DUPLICATE-RESEND DETECTION: when the gateway re-emits an
         // unchanged final chat.message after appending more tool calls,
@@ -1761,7 +1800,7 @@ public static class ChatTimelineReducer
         var turnStart = 0;
         for (var i = entries.Count - 1; i >= 0; i--)
         {
-            if (entries[i].Kind == ChatTimelineItemKind.User)
+            if (IsUserTurnBoundary(entries[i]))
             {
                 turnStart = i + 1;
                 break;
@@ -1857,12 +1896,13 @@ public static class ChatTimelineReducer
         };
     }
 
-    static ChatTimelineState PushEntry(ChatTimelineState state, ChatTimelineItemKind kind, string text, ChatTone? tone = null)
+    static ChatTimelineState PushEntry(ChatTimelineState state, ChatTimelineItemKind kind, string text,
+        ChatTone? tone = null, bool startsTurn = false)
     {
         var id = $"e{state.NextId}";
         return state with
         {
-            Entries = state.Entries.Add(new(id, kind, text, Tone: tone)),
+            Entries = state.Entries.Add(new(id, kind, text, Tone: tone, StartsTurn: startsTurn)),
             NextId = state.NextId + 1
         };
     }

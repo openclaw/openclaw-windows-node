@@ -1182,6 +1182,26 @@ Personality: native, trustworthy, calm, precise.
 
 Colors are preview swatches only. Bind each color's mapped `resource` key (in `x-colophon.tokens.colors`) rather than the hex, so light, dark, and high-contrast themes stay correct. Never put gray text on a colored background.
 
+## Appearance
+
+The color swatches above, the radii in [Shapes](#shapes), and the brush, Mica and radius figures in [Chat surface](#chat-surface) describe the Windows default look with **Mica backdrop** on. General settings can change that look:
+
+- **Gateway theme** applies an OpenClaw dashboard theme: a built-in resolved from the connected Gateway's served Control UI stylesheets, with the Companion's bundled table as fallback, or a plugin or imported theme from the connected Gateway. The Gateway can supply built-ins absent from the table. Plugin and imported themes whose text contrast is below 3:1 are never offered or applied.
+- **Follow Gateway theme** reads the dashboard's selected theme and the person's saved accent and background preferences without changing them. A saved hex accent overrides the theme's accent. An unknown preference read keeps the last followed preferences; an unset or theme accent restores the theme's own. A dashboard theme the Companion can't render leaves the last renderable followed theme, then the manual theme, in effect. While following, the manual theme and background controls are disabled; turning it off restores the Companion's own choices.
+- A theme supplies its colors and accent, three fonts (UI, chat prose including the user's bubble, and chat code), and corner radii. Resource-bound colors and fonts switch live in open windows and dialogs.
+- Outside High Contrast, a theme paints opaque surfaces in both light and dark, as the dashboard does, so Mica never shows through it. **Mica backdrop** affects only the Windows default look; with it off, windows and dialogs paint the opaque Fluent canvas.
+- App-managed windows take light or dark from **App theme**, even when following the dashboard. Standalone dialogs managed by `BackdropPolicy` keep the application's default Windows mode. A theme with only a light or only a dark palette pins both to that mode.
+- Native controls take the corner radii of the theme in effect when the Companion starts and keep them until it restarts, because a WinUI control style keeps the radius it resolved for its first control. If **App theme** or a one-palette theme shows a window in the opposite light or dark mode to Windows, its controls keep Fluent's corners. Chat surfaces follow every theme change.
+- **High Contrast always wins.** Its system colors replace the theme's, chat surfaces use Fluent corners, and windows show the system backdrop, or with **Mica backdrop** off, the opaque High Contrast window color. Starting in High Contrast also keeps native controls on Fluent corners for the session. The theme's fonts still apply.
+
+Complete built-in probe results are cached per Gateway build id or stylesheet hash and reused for that build and offline startup. Disconnecting keeps the current palettes; startup uses the last cached palettes before fixing native control geometry. A failed resolution on a new connection uses the bundled table, and a rejected individual theme falls back to its table entry. A result with an unread theme stylesheet is used only for that connection, not cached. An id neither source can render falls back to the Windows default look.
+
+Chat background artwork comes only from bundled assets, never a fetched dashboard image. It is hidden for Windows default, High Contrast, or Windows transparency effects off. Built-ins without bundled artwork and custom dashboard images leave the plain theme canvas. Theme branding changes the Companion's designated brand spots and working indicator, not window, taskbar, tray or package icons.
+
+Theme fonts load from typefaces the Companion bundles. Other supported family names rely on Windows font resolution, with Segoe UI Variable Text as the UI/prose fallback and Cascadia Mono plus Consolas as code fallbacks. Bind semantic resources and the named type-ramp styles, as [Colors](#colors) and [Typography](#typography) require: a theme recolors them and changes their fonts, while hard-coded colors and font names keep their existing values. Non-chat monospace text keeps its own font choices. New Mica windows and dialogs must take their backdrop through `BackdropPolicy`; the `gateway-theme-application` row gives the call order.
+
+The `gateway-builtin-theme-resolution`, `gateway-theme-*` and `chat-theme-*` rows in the [architecture ledger](docs/ARCHITECTURE.md#ledger) own these mechanics and list the themed surfaces. [Theme resources](docs/CHAT_VISUAL_DESIGN.md#theme-resources) maps the chat brushes to their Windows default sources; a theme recolors those brushes.
+
 ## Typography
 
 The reference follows the nine text styles in the WinUI Gallery Typography page. Sizes and line heights are effective pixels (epx), equivalent to XAML device-independent units; Colophon previews them as CSS pixels. Regular is weight 400 and SemiBold is weight 600. Bind the named WinUI `TextBlock` style in native XAML, for example `Style="{StaticResource BodyTextBlockStyle}"`, rather than recreating it with individual setters.
@@ -1220,6 +1240,26 @@ Subagents and Tool details use the same native conversation tab strip and split
 owner, `ChatConversationPanelState` / `ReactorConversationPanelHost`: 440-DIP
 initial panel width, 280-DIP minimum, 800-DIP maximum, 360-DIP conversation
 minimum and a 12-DIP splitter. Below 652 DIPs the selected tab shows in place.
+Conversation tabs share the available strip width, capped at 200 DIPs per tab.
+Long titles use ellipsis; the full title remains available in the native tooltip.
+The strip uses `ChatCanvasBrush` so it shares the window's native layer and tint,
+instead of painting an opaque rectangular band. Tabs are 32-DIP floating
+rounded rectangles with `OverlayCornerRadius` (radius `md`), 2-DIP horizontal and
+4-DIP internal vertical insets inside 40-DIP tab items, a 16-DIP semantic icon and
+13-DIP text. The strip has no extra browser-tab top padding, leaving both rounded
+edges fully inside its scrolling viewport. Inactive tabs are
+transparent with secondary text; selection uses `SubtleFillColorSecondary` and
+primary text instead of an accent outline or a browser-tab baseline.
+High contrast uses the system highlight fill and highlight text. Native close,
+hover, pressed, keyboard focus and tab interactions are retained.
+Overflow stays in one row with WinUI's horizontal scroll arrows and keyboard tab
+selection, rather than wrapping tabs or expanding the panel.
+The Workspace caption row shows the active session title in `bodyStrong` primary
+text, capped at 200 DIPs with ellipsis and a full-title tooltip. Expanded panel tabs
+reserve its measured width; collapsing the sidebar also leaves its reopen button
+clear. The title is hidden outside chat or while no session title is available.
+The title receives pointer hover for its tooltip; only the unused caption area
+acts as a window drag region.
 The Subagents pill above the composer is 28 DIPs tall, fully rounded, with a
 14-DIP spinner or robot glyph, 13-DIP primary label followed by a secondary-text
 count, `ChatCardBrush` fill and
@@ -1268,9 +1308,13 @@ These are Colophon defaults, not a claim that production has been ported.
 
 Use the `rounded` tokens for corner radii: `sm` for buttons and inputs, `md` for cards and flyouts, `lg` for grouped panels, `bubble` (12px) for the user chat bubble and code surfaces (assistant prose is bubbleless), `composer` (20px) for the chat writing surface, and `pill` for status badges and toggles.
 
+These are the Windows default radii; a Gateway theme can change them (see [Appearance](#appearance)).
+
 ## Chat surface
 
 The chat transcript and composer ship via Reactor and follow the native chat visual system in [`docs/CHAT_VISUAL_DESIGN.md`](docs/CHAT_VISUAL_DESIGN.md). They align to the reading rhythm of the released web chat without replacing Windows chrome, native input, or gateway contracts.
+
+The brush colors, Mica layering and corner radii below describe the Windows default look with **Mica backdrop** on; see [Appearance](#appearance) for what a Gateway theme or that setting changes.
 
 - **Semantic brushes.** Chat binds the chat-local resources in `Themes/ChatResources.xaml` (Default/Light/HighContrast), not raw palette hex: `ChatCanvasBrush` (transparent; system window in HC), `ChatComposerBrush` and `ChatCardBrush` (`CardBackgroundFillColorDefault`), `ChatStrokeBrush` (`ControlStrokeColorDefault`), `ChatTextBrush` (`TextFillColorPrimary`), `ChatSecondaryTextBrush` (`TextFillColorSecondary`, used for code text), `ChatUserBrush` (accent at low opacity for the user bubble), `ChatUserTextBrush` (`TextFillColorPrimary`), and `ChatCopySuccessBrush` (`SystemFillColorSuccess`). `ChatPickerAccentTextStyle` binds `AccentTextFillColorPrimaryBrush` directly so picker values and checks use the native readable accent in their own theme, including high contrast.
 - **History navigation.** The existing right-gutter native AnnotatedScrollBar uses always-visible ordinal message ticks rather than gallery text labels. Follow the web position rail at `10285cd35ca7d696957430bbc6c8556f55af79fe`: normal ticks are 8x2px with 1px corners, in `ChatHistoryTickBrush` (40% `ChatSecondaryTextBrush`); messages in the viewport use full `ChatSecondaryTextBrush`. Hover and press use `ChatTextBrush` and a 32px tick, with three neighbors at 24/16/12px. Keep expansion inside the gutter, clamping on narrow windows, and preserve full system text contrast in High Contrast. No accent ghost or hover-only rail visibility. The rail grows at 10px per interval with 8px vertical and 4px horizontal insets, capped at the transcript viewport; capped ticks stay equidistant rather than following message pixel heights. Dense histories sample messages evenly, retaining the first and last, with at least 4 logical pixels of clear vertical space between rendered ticks, including display-scale rounding. The tick budget adapts when the rail resizes. A native tooltip with 12px corners presents sender identity and a 240-character, three-line preview within 280px. Hover and press resolve the same sampled keyed message; keyboard navigation retains every message. Keyboard navigation and keyed message jumps preserve the virtualized transcript and the centered composer.
@@ -1285,6 +1329,10 @@ The chat transcript and composer ship via Reactor and follow the native chat vis
 Tool disclosures use the shared 32px minimum header target. Their icons and inline status are vertically centered, with no stock-template header or content inset. Expanded **Worked** commentary stays on the prose column even above the avatar breakpoint; it does not reserve avatar space inside an already aligned disclosure.
 
 Expanded tool cards show input and output without visible section headings.
+A quiet 12px `ChatSecondaryTextBrush` line-count label sits inside the card
+under the output/notes and before the outcome footer, with the same 12px side
+insets. It is informational, not another action; the top side-panel button
+opens the full reader.
 A one-pixel `ChatStrokeBrush` line separates them only when both are present.
 The sections retain 12,8 padding, selectable monospace text and accessible
 input/output/error names. The existing outcome footer keeps its own divider.
@@ -1460,6 +1508,15 @@ Full Settings retains its separate navigation layout.
 
 ### Desktop lobster quick chat
 
+The desktop and setup mascot share a native `AnimatedVisualPlayer` backed by
+handwritten Composition geometry and motion expressions. The player supplies
+progress; Windows evaluates the expressions without a managed frame timer,
+Lottie asset or generated renderer. Preserve the canonical coral artwork, optical size and motion
+gutter, pointer gaze, headwear, reduced-motion still poses and system-color
+high-contrast treatment. Native desktop entrance/exit remains a separate
+window-owned transition. See [artwork and motion](docs/ONBOARDING_WIZARD.md#artwork-and-motion)
+for the source and validation workflow.
+
 Left-click opens a speech bubble containing the shared Reactor timeline and
 composer, focusing the message field when it is ready so typing can start
 immediately. Clicking the message field transfers keyboard input from other
@@ -1479,6 +1536,20 @@ The editor grows vertically as text wraps, up to its existing 200-DIP limit. It
 shrinks to the monitor work area and retains the mascot's bottom-right anchor.
 Desktop lobster settings use a native settings expander with its independent
 enable toggle in the header and a size dropdown in the expanded child row.
+An additional toggle, "Only show when other OpenClaw windows are minimized",
+uses a native SettingsCard child and ToggleSwitch. Both lobster settings default
+on when absent; explicitly saved choices are preserved. When enabled,
+any visible, non-minimized Workspace or setup window hides the lobster and its
+bubble. Closed or hidden windows do not block it. Restoring any of those windows
+hides it again without turning off Desktop lobster, losing its quick-chat draft,
+moving its desktop anchor or replaying notifications received while hidden.
+The option observes app-owned windows, not external browser dashboards.
+On appearance the mascot rises through its transparent overlay's bottom frame,
+and on automatic hiding it tucks back below that frame. The native transform
+uses a 180ms cubic ease-out entrance and ease-in exit, without bounce or a new
+decorative border. A restore reverses an in-flight exit without moving the window
+or stealing focus. Windows animations off makes both transitions immediate,
+including an animation already in flight.
 The lobster is enabled by default unless the user has explicitly saved it off.
 The options menu's Desktop lobster settings action opens General settings
 instead of hiding the lobster. Its settings toggle remains the visibility control.

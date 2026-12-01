@@ -2,12 +2,14 @@ using Microsoft.UI;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OpenClaw.Chat;
 using OpenClaw.Shared;
+using OpenClaw.Shared.Themes;
 using OpenClawTray.Helpers;
 using OpenClawTray.Services;
 using System;
@@ -27,7 +29,6 @@ public sealed record OpenClawReactorChatRootProps(
     string? InitialThreadId = null,
     Func<string, Task>? OnReadAloud = null,
     Action? OnStopSpeaking = null,
-    Action<string>? OnOpenCheckpoints = null,
     Func<string, bool>? TryCopyText = null,
     bool InitialThreadIsExplicitSelection = true,
     IChatAgentRosterSource? AgentRosterSource = null,
@@ -49,6 +50,7 @@ public sealed record OpenClawReactorChatRootProps(
 public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootProps>
 {
     private static bool s_showToolCalls = true;
+    private const int WelcomeComposerSlideMilliseconds = 260;
     private static bool s_showChatThinking = true;
     private static int s_toolCallsCollapseVersion;
     private static event EventHandler? ToolCallsVisibilityChanged;
@@ -86,8 +88,17 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
     public override Element Render()
     {
         var props = Props;
+        var placementController = props.ComposerSession.Placement;
         var (snapshot, setSnapshot) = UseState<ChatDataSnapshot?>(null, threadSafe: true);
         var latestSnapshot = UseRef<ChatDataSnapshot?>(null);
+        var (_, setDraftRevision) = UseState(0L, threadSafe: true);
+        UseEffect((Func<Action>)(() =>
+        {
+            long revision = 0;
+            void Changed() => setDraftRevision(++revision);
+            props.ComposerSession.Controller.DraftChanged += Changed;
+            return () => props.ComposerSession.Controller.DraftChanged -= Changed;
+        }), props.ComposerSession);
         var (_, setPanelRevision) = UseState(0L, threadSafe: true);
         UseEffect((Func<Action>)(() =>
         {
@@ -117,6 +128,13 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 dashboardBinding.PendingOpenChanged -= Changed;
             };
         }), (object?)dashboardBinding ?? this);
+        var (_, setArtworkRevision) = UseState(ChatBackgroundArtwork.Revision, threadSafe: true);
+        UseEffect((Func<Action>)(() =>
+        {
+            void Changed() => setArtworkRevision(ChatBackgroundArtwork.Revision);
+            ChatBackgroundArtwork.Changed += Changed;
+            return () => ChatBackgroundArtwork.Changed -= Changed;
+        }), this);
         var (viewportWidth, setViewportWidth) = UseState(800d);
         var (viewportHeight, setViewportHeight) = UseState(620d);
         var (collapsedQuestionId, setCollapsedQuestionId) = UseState<string?>(null);
@@ -155,6 +173,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         {
             EventHandler visibilityChanged = (_, _) =>
             {
+                // Collapse-all and show or hide tools reflow the transcript; rows glide to their new places.
+                ChatTranscriptReflow.CaptureAll();
                 setShowToolCalls(s_showToolCalls);
                 setShowChatThinking(s_showChatThinking);
                 setToolCallsCollapseVersion(s_toolCallsCollapseVersion);
@@ -224,6 +244,9 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
 
         var effectiveThread = selectedMaterializedThread
             ?? CreateComposeOnlyThread(props.Provider, snapshot, props.Compact ? selectedId : null);
+        var draft = props.ComposerSession.Controller.FindDraft(effectiveThread?.Id);
+        if (draft is not null && effectiveThread is not null)
+            effectiveThread = draft.Project(effectiveThread);
         if (selectedMaterializedThread is { } selected && string.Equals(_pendingSelectedThreadId, selected.Id, StringComparison.Ordinal))
             _pendingSelectedThreadId = null;
 
@@ -266,15 +289,15 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         var isComposeOnly = effectiveThread is not null && selectedMaterializedThread is null;
         var placementHistoryReady = isGatewayConnected
             && (isComposeOnly
-                ? snapshot.ComposeTarget.IsReady
+                ? draft is not null || placementController?.IsKnownCreatedSession(effectiveThread!.Id) == true
+                    || snapshot.ComposeTarget.IsReady
                     && string.Equals(snapshot.ComposeTarget.SessionKey, effectiveThread?.Id, StringComparison.Ordinal)
                 : effectiveThread is not null
                     && snapshot.CurrentHistoryThreads?.Contains(effectiveThread.Id) == true);
         var welcomeEligible = isEmptyConversation
             && isGatewayConnected
             && (
-                (isComposeOnly && snapshot.ComposeTarget.IsReady
-                    && snapshot.ComposeTarget.SessionKey == effectiveThread?.Id)
+                (isComposeOnly && placementHistoryReady)
                 || (!isComposeOnly && timeline.HistoryLoaded));
         var welcomeEligibilityKey = welcomeEligible
             ? $"{effectiveThread?.Id}|{isComposeOnly}|{timeline.HistoryLoaded}"
@@ -407,7 +430,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 effectiveThread is not null && questionSnapshot?.Prompts.Any(prompt =>
                     prompt.Request.Status == "pending" && ChatQuestionCoordinator.Matches(
                         prompt.Request, effectiveThread.Id, effectiveThread.AgentId)) == true,
-                awaitingSubagents: isGatewayConnected && effectiveThread?.WaitingForSubagents == true),
+                awaitingSubagents: isGatewayConnected && effectiveThread?.WaitingForSubagents == true, metadata: entryMetadata),
             fileDownloader,
             Session: effectiveThread,
             ShowReasoning: showChatThinking &&
@@ -438,7 +461,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                     ChatAssistantMediaRenderer.DisplayName(media), media.Reference.ArtifactId, media.Reference.AgentId,
                     media.MimeType ?? media.Reference.MimeType, media.Reference.SizeBytes), panelRevision)
                 : null,
-            ActiveReasoningId: timeline.ActiveReasoningId);
+            ActiveReasoningId: timeline.ActiveReasoningId,
+            SkillUndo: dataProvider?.SkillUndo);
         var identitySource = props.Provider as IChatAgentIdentitySource;
         var assistantAgentId = effectiveThread?.AgentId ?? "main";
         var avatarCacheRef = UseRef<AgentAvatarImageCache?>(null);
@@ -512,7 +536,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             _pendingSelectedThreadId = threadId;
             selectedIdRef.Current = threadId;
             setSelectedId(threadId);
-            if (!props.Compact && props.Provider is OpenClawChatDataProvider native)
+            if (!props.Compact && props.ComposerSession.Controller.FindDraft(threadId) is null
+                && props.Provider is OpenClawChatDataProvider native)
                 native.RememberSelectedThread(threadId);
         }
 
@@ -535,8 +560,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 {
                     try
                     {
-                        await props.ComposerSession.Controller.SendCoreAsync(
-                            suggestionThread.Id, suggestionThread.Title, suggestion, Array.Empty<ChatAttachment>());
+                        await props.ComposerSession.Controller.SendSuggestionAsync(
+                            suggestionThread.Id, suggestionThread.Title, suggestion);
                     }
                     finally
                     {
@@ -547,10 +572,15 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             };
         }
 
+        // The first send from an authoritatively empty conversation mounts the transcript fresh;
+        // its first rows are new messages, not loaded history, so they keep their entrance.
+        var emptyConversationId = UseRef<string?>(null);
+        var admitInitialEntrances = mode == ReactorChatTimelineMode.Timeline && effectiveThread is not null
+            && string.Equals(emptyConversationId.Current, effectiveThread.Id, StringComparison.Ordinal);
+        emptyConversationId.Current = mode == ReactorChatTimelineMode.Empty ? effectiveThread?.Id : null;
         var timelineElement = Component<ReactorChatTimeline, ReactorChatTimelineProps>(new(
             mode,
             timelineProps,
-            OnOpenCheckpoints: props.OnOpenCheckpoints,
             HistoryRevision: historyRevision,
             TryCopyText: props.TryCopyText,
             HistoryFailed: historyFailed,
@@ -561,7 +591,11 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             AssistantAgentId: assistantAgentId,
             AssistantCatalog: props.ComposerSession.Placement?.State.Catalog,
             AssistantAvatarImageSource: avatarCache,
-            AssistantRosterAgent: selectedRosterAgent));
+            AssistantRosterAgent: selectedRosterAgent,
+            ViewportWidth: viewportWidth,
+            AdmitInitialEntrances: admitInitialEntrances,
+            HistoryNavigationScope: effectiveThread is not null && nativeProvider is not null
+                ? nativeProvider.GetHistoryNavigationScope(effectiveThread.Id) : default));
 
         var pendingQuestion = effectiveThread is null ? null : questionSnapshot?.Prompts.FirstOrDefault(prompt =>
             prompt.Request.Status == "pending"
@@ -581,7 +615,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 CurrentThread: effectiveThread,
                 AvailableModels: snapshot.AvailableModels,
                 ModelChoices: snapshot.ModelChoices,
-                MessageOptionsDisabled: timeline.TurnActive || hasPendingQueuedSend,
+                MessageOptionsDisabled: hasPendingQueuedSend,
                 QueuedMessages: queuedMessages,
                 AvailableCommands: snapshot.AvailableCommands,
                 CommandsSupported: snapshot.CommandsSupported,
@@ -590,10 +624,15 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 ModelCatalogRevision: nativeProvider?.ModelCatalogRevision ?? 0)
             {
                 IsVisible = composerVisible,
-                ShowPlacementPickers = !props.Compact && placementHistoryReady && mode == ReactorChatTimelineMode.Empty,
+                ShowPlacementPickers = !props.Compact && placementHistoryReady
+                    && mode == ReactorChatTimelineMode.Empty
+                    && draft?.UsesGatewayDefaultAgent != true
+                    && props.AgentRosterSource?.AgentsListUnsupported != true,
                 PlacementTargetIsEmpty = isEmptyConversation,
                 PlacementHistoryReady = placementHistoryReady,
                 PlacementTargetIsNew = isComposeOnly,
+                PlacementRequiresCreation = draft is { UsesGatewayDefaultAgent: false },
+                PlacementDraft = draft,
                 AgentIdentity = assistantIdentity,
                 AgentRosterPresentation = selectedRosterAgent,
                 ContextUsage = contextUsage
@@ -603,7 +642,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 composerInputs,
                 snapshot,
                 () => setScrollToBottomToken(scrollToBottomToken + 1),
-                Compact: props.Compact));
+                Compact: props.Compact,
+                Throughput: props.Provider as IChatThroughputSource));
         }
 
         var questions = props.Provider is OpenClawChatDataProvider { Questions: { } questionCoordinator }
@@ -613,9 +653,20 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                         collapsed => setCollapsedQuestionId(collapsed ? pendingQuestion?.Request.Id : null), questionCollapsed))
                 : Empty();
         var showWelcome = !props.Compact && mode == ReactorChatTimelineMode.Empty;
+        // The first send moves the composer from the centered welcome block to the bottom.
+        // Measure its input box (the same control in both layouts, unlike the welcome block
+        // around it) where it is now; after layout it slides from there, without moving focus.
+        var composerContentRef = this.UseElementRef<Grid>();
+        var composerAreaRef = this.UseElementRef<ChatMotionHost>();
+        var composerWasWelcome = UseRef(false);
+        if (composerWasWelcome.Current && !showWelcome
+            && composerContentRef.Current is { } composerContent && composerAreaRef.Current is { } composerScroller
+            && ChatMotion.FindByAutomationId(composerContent, "ChatComposerInput") is { } composerInput)
+            ChatMotion.SlideFromCurrentPosition(composerInput, composerScroller, WelcomeComposerSlideMilliseconds);
+        composerWasWelcome.Current = showWelcome;
         // Keep the composer at the same tree position across the first send. Moving
         // the control into a different parent would lose focus, caret and flyouts.
-        var composerArea = ScrollViewer(
+        var composerArea = ChatMotion.Host(ScrollViewer(
             Grid([GridSize.Star()], [GridSize.Auto, GridSize.Auto],
                 composerElement.WithKey("chat-composer").Grid(row: 0),
                 showWelcome
@@ -626,7 +677,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                         .Grid(row: 1)
                     : Empty().Grid(row: 1))
                 .Margin(0, showWelcome ? 24 : 0, 0, 0)
-                .VAlign(showWelcome ? VerticalAlignment.Center : VerticalAlignment.Top))
+                .VAlign(showWelcome ? VerticalAlignment.Center : VerticalAlignment.Top)
+                .Ref(composerContentRef))
             .Set(scroll =>
             {
                 scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
@@ -636,19 +688,27 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             })
             .MaxHeight(props.Compact ? 260 : double.PositiveInfinity)
             .IsVisible(composerVisible)
-            .AutomationId("ChatComposerArea")
+            .AutomationId("ChatComposerArea"))
+            .Ref(composerAreaRef)
+            .OnUnmountAdd(ChatMotion.Reset)
             .WithKey("chat-composer-area");
         var conversation = Grid(
             [GridSize.Star()],
             [showWelcome ? GridSize.Auto : props.Compact ? (isEmptyConversation ? GridSize.Auto : GridSize.Star()) : GridSize.Star(),
                 GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Auto, showWelcome ? GridSize.Star() : GridSize.Auto],
+            // Theme artwork behind everything else, as the dashboard draws it behind its new-session page and chats.
+            (props.Compact
+                    ? Empty()
+                    : ChatBackgroundArtwork.Render(showWelcome ? ThemeBackgroundSurface.NewSession : ThemeBackgroundSurface.Conversation))
+                .WithKey("chat-background-artwork").Grid(row: 0, rowSpan: 6),
             showWelcome || (props.Compact && isEmptyConversation)
                 ? Empty().Grid(row: 0)
                 : props.Compact
                     ? Border(timelineElement).Grid(row: 0)
                     : timelineElement.Grid(row: 0),
             Border(questions).WithKey("chat-question-area").Grid(row: 1),
-            ReactorChatPendingMessages.Render(timelineProps, viewportWidth, viewportHeight)
+            // A stable wrapper keeps the panel's own mount and unmount (and its fade) inside this slot.
+            Border(ReactorChatPendingMessages.Render(timelineProps, viewportWidth, viewportHeight))
                 .WithKey("chat-pending-messages").Grid(row: 2),
             Component<ReactorChatProviderReview, ReactorChatProviderReviewProps>(
                     new(isGatewayConnected ? effectiveThread?.ProviderReview : null, viewportWidth))

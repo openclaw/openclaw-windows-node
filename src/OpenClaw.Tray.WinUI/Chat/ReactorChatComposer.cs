@@ -33,7 +33,8 @@ internal sealed record ReactorChatComposerViewProps(
     ChatComposerInputs Inputs,
     ChatDataSnapshot InputSnapshot,
     Action OnSendRequested,
-    bool Compact = false);
+    bool Compact = false,
+    IChatThroughputSource? Throughput = null);
 
 /// <summary>
 /// Declarative Reactor view for the composer. It owns control construction, popup/
@@ -224,7 +225,9 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         var selectedModel = catalogModels.FirstOrDefault(
             model => model.MatchesModel(inputs.CurrentThread.Model, inputs.CurrentThread.ModelProvider));
         var thinkingLevels = vm.ThinkingProfile?.Levels?.ToArray() ?? [];
-        var canChangeThinking = inputs.CanChangeSessionOptions
+        var canChangeSessionOptions = inputs.CanChangeSessionOptions
+            && !controller.IsSendInProgress;
+        var canChangeThinking = canChangeSessionOptions
             && modelCatalogStatus is not ChatModelCatalogStatus.Loading
                 and not ChatModelCatalogStatus.Unavailable
             && (thinkingLevels.Length > 0 || !string.IsNullOrEmpty(inputs.CurrentThread.ThinkingLevel));
@@ -670,12 +673,12 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 modelPickerLabel,
                 $"{Localized("Chat_Composer_Accessibility_Model", "Model")}: {modelPickerLabel}. {Localized("Chat_Composer_Accessibility_Reasoning", "Reasoning")}: {thinkingLabel}",
                 "ChatComposerModelPicker",
-                inputs.CanChangeSessionOptions
+                    canChangeSessionOptions
                     && modelCatalogStatus is not ChatModelCatalogStatus.Loading
                         and not ChatModelCatalogStatus.Unavailable,
                 200),
             catalogModels, inputs.CurrentThread.Model, inputs.CurrentThread.ModelProvider,
-            inputs.CanChangeSessionOptions
+                canChangeSessionOptions
                 && modelCatalogStatus is not ChatModelCatalogStatus.Loading
                     and not ChatModelCatalogStatus.Unavailable,
             choice => controller.SetModel(choice.SelectionId),
@@ -755,7 +758,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                         sandboxAnchor.Current?.Flyout?.Hide();
                         props.Session.HostActions.SandboxSettingsNavigation?.Invoke();
                     })
-                    .SubtleButton().MinHeight(36).Padding(12, 8).CornerRadius(8).Margin(4)
+                    .SubtleButton().MinHeight(36).Padding(12, 8).ThemedCorner(8).Margin(4)
                     .AutomationId("ChatSandboxOpenSettings")
                     .AutomationName(sandboxSettingsLabel)
                     .IsEnabled(props.Session.HostActions.SandboxSettingsNavigation is not null)
@@ -822,7 +825,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
 
         Element leading = HStack(4, attachButton, sandboxButton).VAlign(VerticalAlignment.Center);
         var contextRing = Component<ChatContextUsageIndicator, ChatContextUsageIndicatorProps>(
-            new(inputs.ContextUsage, viewportWidth));
+            new(inputs.ContextUsage, viewportWidth, props.Throughput, inputs.CurrentThread.Id, inputs.TurnActive));
         var pickers = Grid(
             [GridSize.Star(), GridSize.Auto],
             [GridSize.Auto],
@@ -862,6 +865,12 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             composerChildren.Add(TextBlock(Localized("Chat_Placement_Preparing", "Preparing chat location..."))
                 .FontSize(12).Foreground(Theme.Ref("ChatSecondaryTextBrush"))
                 .AutomationId("ChatPlacementProgress")
+                .LiveRegion(AutomationLiveSetting.Polite));
+        if (placement?.State.DraftStatusMessage is { Length: > 0 } draftStatusMessage)
+            composerChildren.Add(TextBlock(draftStatusMessage)
+                .FontSize(12).TextWrapping(TextWrapping.Wrap)
+                .Foreground(Theme.Ref("ChatSecondaryTextBrush"))
+                .AutomationId("ChatDraftSendStatus")
                 .LiveRegion(AutomationLiveSetting.Polite));
         if (imageTiles.Length + filePills.Length > 0)
         {
@@ -912,7 +921,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             VStack(props.Compact ? ChatVisuals.CompactGap : 8, composerChildren.ToArray())
             .Padding(props.Compact ? new Thickness(8) : new Thickness(ChatVisuals.ProseInset, 12, ChatVisuals.ProseInset, 8)))
             .BorderThickness(1)
-            .CornerRadius(ChatVisuals.ComposerRadius)
+            .ThemedCorner(() => ChatVisuals.ComposerRadius)
             .MinHeight(props.Compact ? 50 : ChatVisuals.ComposerMinHeight)
             .Background(Theme.Ref("ChatComposerBrush"))
             .BorderBrush(Theme.Ref("ChatStrokeBrush"))
@@ -1128,14 +1137,14 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 () => onPick(choice))
             .Padding(8, 7, 8, 7)
             .HAlign(HorizontalAlignment.Stretch)
-            .CornerRadius(6)
+            .ThemedCorner(6)
             .AutomationName($"Choose {label} for {command.DisplayName()}")
             .Resources(resources => resources
                 .Set("ButtonBackground", background)
                 .Set("ButtonBorderBrush", Theme.Ref("SubtleFillColorTransparentBrush")))
             .HorizontalContentAlignment(HorizontalAlignment.Left)
             .BorderThickness(0)
-            .OnMount(element =>
+            .OnMountAdd(element =>
             {
                 if (selected)
                     element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
@@ -1146,7 +1155,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
     {
         return Border(child)
             .Padding(4)
-            .CornerRadius(8)
+            .ThemedCorner(8)
             .Background(Theme.Ref("AcrylicBackgroundFillColorDefaultBrush"))
             .WithBorder(Theme.Ref("SurfaceStrokeColorFlyoutBrush"), 1)
             .Translation(0, 0, 32)
@@ -1221,14 +1230,14 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 () => onPick(command))
             .Padding(8, 7, 8, 7)
             .HAlign(HorizontalAlignment.Stretch)
-            .CornerRadius(6)
+            .ThemedCorner(6)
             .AutomationName($"Insert {command.DisplayName()}")
             .Resources(resources => resources
                 .Set("ButtonBackground", background)
                 .Set("ButtonBorderBrush", Theme.Ref("SubtleFillColorTransparentBrush")))
             .HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .BorderThickness(0)
-            .OnMount(element =>
+            .OnMountAdd(element =>
             {
                 if (selected)
                     element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
@@ -1373,6 +1382,29 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         menu.Items.Add(pasteItem);
         menu.Items.Add(selectAllSeparator);
         menu.Items.Add(selectAllItem);
+        // The editor owns shortcuts outside the flyout. Inside the open menu,
+        // scope them to its native presenter so its advertised shortcuts work
+        // without leaving another editing route active after dismissal.
+        menu.Opened += (_, _) =>
+        {
+            DependencyObject? presenter = pasteItem;
+            while (presenter is not null && presenter is not MenuFlyoutPresenter)
+                presenter = VisualTreeHelper.GetParent(presenter);
+            SetMenuAccelerators(presenter);
+        };
+        menu.Closed += (_, _) => SetMenuAccelerators(null);
+
+        void SetMenuAccelerators(DependencyObject? scopeOwner)
+        {
+            foreach (var item in menu.Items.OfType<MenuFlyoutItem>())
+            foreach (var accelerator in ((Microsoft.UI.Xaml.Input.StandardUICommand)item.Command).KeyboardAccelerators)
+            {
+                if (scopeOwner is not null)
+                    accelerator.ScopeOwner = scopeOwner;
+                accelerator.IsEnabled = scopeOwner is not null;
+            }
+        }
+
         menu.Opening += (_, _) =>
         {
             var state = ChatComposerContextMenuState.Project(
@@ -1401,6 +1433,10 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         Action execute)
     {
         var command = new Microsoft.UI.Xaml.Input.StandardUICommand(kind);
+        // Keep native shortcut hints, but do not enable menu shortcuts until
+        // the opened flyout can bind them to its own native presenter.
+        foreach (var accelerator in command.KeyboardAccelerators)
+            accelerator.IsEnabled = false;
         command.CanExecuteRequested += (_, args) => args.CanExecute = true;
         command.ExecuteRequested += (_, _) => execute();
         return new MenuFlyoutItem
