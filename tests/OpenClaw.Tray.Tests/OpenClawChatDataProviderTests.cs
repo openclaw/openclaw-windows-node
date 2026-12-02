@@ -11037,8 +11037,36 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal("agent:main:new-session", key);
         var request = Assert.Single(bridge.CreateSessionRequests);
         Assert.Null(request.ParentSessionKey);
-        Assert.Equal("main", request.AgentId);
+        Assert.Null(request.AgentId);
         Assert.True(bridge.RequestSessionsCallCount > 0);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_UnstoredMainWithPendingTimeline_CreatesRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "agent:main:main",
+            Role = "assistant",
+            State = "final",
+            Text = "pending reply",
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            OpenClawId = "pending-main-message",
+        });
+        var snap = await provider.LoadAsync();
+        Assert.Contains(snap.Threads, t => t.Id == "agent:main:main");
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
     }
 
     [Fact]
