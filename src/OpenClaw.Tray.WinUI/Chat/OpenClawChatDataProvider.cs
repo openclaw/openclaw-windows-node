@@ -1163,31 +1163,69 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     /// A stored parent beyond the roster's row limit gets a root session without hooks, not a failure.
     /// If the Gateway still definitively rejects the parent as unknown (for example after it was
     /// removed), quick chat retries once as a root session; timeouts and other errors do not retry.
+    /// A create that may have committed (timeout or lost connection) throws
+    /// <see cref="QuickChatCreationUncertainException"/> so the caller keeps the attempt and
+    /// reconciles it from a refreshed roster instead of sending a duplicate create.
     /// </summary>
     internal async Task<string> CreateQuickChatSessionAsync(
         ChatDataSnapshot snapshot, CancellationToken cancellationToken)
     {
         var target = snapshot.ComposeTarget;
-        if (target.SessionKey is { Length: > 0 } parentKey &&
-            (_bridge.GetSessionList() ?? []).Any(s =>
-                s.IsGatewayListed && string.Equals(s.Key, parentKey, StringComparison.Ordinal)))
+        var knownKeys = (_bridge.GetSessionList() ?? [])
+            .Where(s => s.IsGatewayListed).Select(s => s.Key).ToHashSet(StringComparer.Ordinal);
+        if (target.SessionKey is { Length: > 0 } parentKey && knownKeys.Contains(parentKey))
         {
             var lifecycle = await ExecuteLifecycleCommandAsync(
                     parentKey, ChatLifecycleCommandKind.New, claimFailure: IsUnknownParentRejection)
                 .ConfigureAwait(false);
             if (lifecycle.Succeeded && lifecycle.NewSessionKey is { } newSessionKey)
                 return newSessionKey;
+            if (lifecycle.OutcomeUncertain)
+                throw await QuickChatCreationUncertainAsync(knownKeys, parentKey).ConfigureAwait(false);
             if (!IsUnknownParentRejection(lifecycle))
                 throw new InvalidOperationException("The dedicated conversation could not be created.");
         }
 
         // Null lets the Gateway choose its default agent; the projector's "main" is a fallback.
         var result = await CreateDraftSessionAsync(agentId: null, cancellationToken).ConfigureAwait(false);
+        if (result.OutcomeUncertain)
+            throw await QuickChatCreationUncertainAsync(knownKeys, target.SessionKey).ConfigureAwait(false);
         if (!result.IsSupported || !result.Ok || string.IsNullOrWhiteSpace(result.Key))
             throw new InvalidOperationException(result.Error ?? "The dedicated conversation could not be created.");
+        await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+        return result.Key.Trim();
+    }
+
+    /// <summary>
+    /// Adopts an uncertain quick-chat create once the roster lists exactly one new session that is
+    /// a root or a child of the quick-chat parent. Otherwise refreshes the roster and returns null.
+    /// </summary>
+    internal string? TryReconcileQuickChatSession(QuickChatCreationUncertainException pending)
+    {
+        var created = (_bridge.GetSessionList() ?? [])
+            .Where(s => s.IsGatewayListed && !pending.KnownSessionKeys.Contains(s.Key) &&
+                        (s.ParentSessionKey is null ||
+                         string.Equals(s.ParentSessionKey, pending.ParentSessionKey, StringComparison.Ordinal)))
+            .Select(s => s.Key).Distinct(StringComparer.Ordinal).ToArray();
+        if (created.Length == 1)
+            return created[0];
+        _ = RefreshQuickChatSessionsAsync();
+        return null;
+    }
+
+    private async Task<QuickChatCreationUncertainException> QuickChatCreationUncertainAsync(
+        HashSet<string> knownKeys, string? parentKey)
+    {
+        if (parentKey is { Length: > 0 })
+            knownKeys.Add(parentKey);
+        await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+        return new QuickChatCreationUncertainException(knownKeys, parentKey);
+    }
+
+    private async Task RefreshQuickChatSessionsAsync()
+    {
         try { await _bridge.RequestSessionsAsync().ConfigureAwait(false); }
         catch (Exception ex) { Logger.Warn($"ChatDataProvider: quick chat session list refresh failed: {ex.Message}"); }
-        return result.Key.Trim();
     }
 
     private static bool IsUnknownParentRejection(ChatLifecycleCommandResult result) =>
@@ -2999,4 +3037,12 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             InvokeNotificationSubscribers(notification)?.Throw());
     }
 
+}
+
+/// <summary>A quick-chat create may have committed; reconcile it from the roster before creating another.</summary>
+internal sealed class QuickChatCreationUncertainException(IReadOnlySet<string> knownSessionKeys, string? parentSessionKey)
+    : InvalidOperationException("The Gateway may have created the quick chat before the request failed.")
+{
+    internal IReadOnlySet<string> KnownSessionKeys { get; } = knownSessionKeys;
+    internal string? ParentSessionKey { get; } = parentSessionKey;
 }

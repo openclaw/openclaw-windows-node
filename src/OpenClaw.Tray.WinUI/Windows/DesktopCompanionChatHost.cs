@@ -113,8 +113,10 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             var sessionKey = replyKey;
             if (dedicated)
             {
+                // The shared create outlives this window: its token cancels only this caller's wait.
                 sessionKey = await _dedicatedSessions.GetOrCreateAsync(gatewayId,
-                    () => provider.CreateQuickChatSessionAsync(snapshot, ct), ct);
+                    () => provider.CreateQuickChatSessionAsync(snapshot, CancellationToken.None), ct,
+                    provider.TryReconcileQuickChatSession);
             }
             ct.ThrowIfCancellationRequested();
             if (!ReferenceEquals(provider, _app?.ChatProvider) || gatewayId != _app?.Registry?.GetActive()?.Id)

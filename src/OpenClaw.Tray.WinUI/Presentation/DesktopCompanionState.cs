@@ -1,3 +1,4 @@
+using OpenClawTray.Chat;
 using OpenClawTray.Services;
 
 namespace OpenClawTray.Presentation;
@@ -59,13 +60,24 @@ internal sealed class DesktopCompanionChatSessions
 {
     private readonly Dictionary<string, Task<string>> _sessions = new(StringComparer.Ordinal);
 
-    public Task<string> GetOrCreateAsync(string gatewayId, Func<Task<string>> create, CancellationToken ct)
+    /// <summary>
+    /// An uncertain create stays retained, so reopening never creates again; it is replaced only when
+    /// <paramref name="reconcile"/> finds the session it may have created.
+    /// </summary>
+    public Task<string> GetOrCreateAsync(string gatewayId, Func<Task<string>> create, CancellationToken ct,
+        Func<QuickChatCreationUncertainException, string?>? reconcile = null)
     {
         ct.ThrowIfCancellationRequested();
-        Task<string> session;
+        Task<string>? session;
         lock (_sessions)
         {
-            if (!_sessions.TryGetValue(gatewayId, out session!))
+            if (_sessions.TryGetValue(gatewayId, out session))
+            {
+                if (session.Exception?.InnerException is QuickChatCreationUncertainException pending &&
+                    reconcile?.Invoke(pending) is { Length: > 0 } adopted)
+                    _sessions[gatewayId] = session = Task.FromResult(adopted);
+            }
+            else
             {
                 var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 session = completion.Task;
@@ -93,9 +105,12 @@ internal sealed class DesktopCompanionChatSessions
         }
         catch (Exception ex)
         {
-            lock (_sessions)
-                if (_sessions.TryGetValue(gatewayId, out var current) && ReferenceEquals(current, completion.Task))
-                    _sessions.Remove(gatewayId);
+            if (ex is not QuickChatCreationUncertainException)
+            {
+                lock (_sessions)
+                    if (_sessions.TryGetValue(gatewayId, out var current) && ReferenceEquals(current, completion.Task))
+                        _sessions.Remove(gatewayId);
+            }
             completion.TrySetException(ex);
         }
     }

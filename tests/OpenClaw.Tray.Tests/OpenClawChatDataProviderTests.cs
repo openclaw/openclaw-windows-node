@@ -3036,9 +3036,15 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public Task<SessionCreateResult> CreateSessionAsync(SessionCreateRequest request)
         {
             CreateSessionRequests.Add(request);
+            if (PendingCreateSession is { } pending)
+            {
+                PendingCreateSession = null;
+                return pending.Task;
+            }
             return Task.FromResult(CreateSessionResultQueue.TryDequeue(out var queued) ? queued : CreateSessionResult);
         }
         public Queue<SessionCreateResult> CreateSessionResultQueue { get; } = new();
+        public TaskCompletionSource<SessionCreateResult>? PendingCreateSession { get; set; }
 
         public Task<bool> ResetSessionAsync(string sessionKey)
         {
@@ -11147,10 +11153,80 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         });
         var snap = await provider.LoadAsync();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        var failure = await Assert.ThrowsAnyAsync<InvalidOperationException>(
             () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
 
+        Assert.Equal(uncertain, failure is QuickChatCreationUncertainException);
         Assert.Equal("agent:main:main", Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+    }
+
+    [Fact]
+    public async Task QuickChat_UncertainRootCreate_ReopenAdoptsRosterSessionWithoutCreatingAgain()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, OutcomeUncertain = true,
+            Error = "The gateway did not respond before session creation timed out.",
+        });
+        var snap = await provider.LoadAsync();
+        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
+        Task<string> Open() => sessions.GetOrCreateAsync("gateway",
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), default,
+            provider.TryReconcileQuickChatSession);
+
+        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
+        Assert.True(bridge.RequestSessionsCallCount > 0);
+        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
+        Assert.Single(bridge.CreateSessionRequests);
+
+        bridge.RaiseSessions([
+            new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" },
+            new SessionInfo { Key = "agent:main:child", Status = "active", ParentSessionKey = "agent:main:other" },
+            new SessionInfo { Key = "agent:main:quick", Status = "active" },
+        ]);
+
+        Assert.Equal("agent:main:quick", await Open());
+        Assert.Single(bridge.CreateSessionRequests);
+    }
+
+    [Fact]
+    public async Task QuickChat_CloseAndReopenWhileParentedCreatePending_JoinsTheSameCreate()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var parented = new TaskCompletionSource<SessionCreateResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bridge.PendingCreateSession = parented;
+        var snap = await provider.LoadAsync();
+        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
+        // Mirrors DesktopCompanionChatHost: the window token cancels only the caller's wait.
+        Task<string> Open(CancellationToken ct) => sessions.GetOrCreateAsync("gateway",
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), ct,
+            provider.TryReconcileQuickChatSession);
+
+        using var closing = new CancellationTokenSource();
+        var first = Open(closing.Token);
+        closing.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        var reopened = Open(default);
+        parented.SetResult(new SessionCreateResult
+        {
+            Ok = false, Error = "INVALID_REQUEST unknown parent session: agent:main:main",
+        });
+
+        Assert.Equal("agent:main:new-session", await reopened);
+        Assert.Collection(bridge.CreateSessionRequests,
+            request => Assert.Equal("agent:main:main", request.ParentSessionKey),
+            request => Assert.Null(request.ParentSessionKey));
     }
 
     [Fact]
