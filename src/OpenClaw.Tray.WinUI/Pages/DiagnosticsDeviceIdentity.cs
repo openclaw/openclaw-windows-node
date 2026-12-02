@@ -1,32 +1,31 @@
-using System.Text.Json;
+// Read the active Gateway's existing identity for Diagnostics, without creating or changing it.
+using OpenClaw.Shared;
 
 namespace OpenClawTray.Pages;
 
 /// <summary>
 /// Fields the Diagnostics page may copy from the active gateway identity.
-/// The private key is never read.
+/// The private key is read to validate the keypair, but only public values are returned.
 /// </summary>
-public static class DiagnosticsDeviceIdentity
+internal static class DiagnosticsDeviceIdentity
 {
-    public const string FileName = "device-key-ed25519.json";
+    public readonly record struct CopyFields(string DeviceId, string PublicKey);
 
-    public readonly record struct CopyFields(string? DeviceId, string? PublicKey);
-
-    public static string IdentityFilePath(string identityDirectory) =>
-        Path.Combine(identityDirectory, FileName);
-
-    public static CopyFields ReadCopyFields(string json)
+    public static bool TryReadCopyFields(string identityDirectory, out CopyFields fields)
     {
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        return new(ReadString(root, "DeviceId"), ReadString(root, "PublicKeyBase64"));
+        var identity = new DeviceIdentity(identityDirectory);
+        if (!identity.TryLoadExistingUnderWriterLock())
+        {
+            fields = default;
+            return false;
+        }
+        var publicKey = identity.PublicKeyBase64Url.Replace('-', '+').Replace('_', '/');
+        fields = new(identity.DeviceId, publicKey.PadRight((publicKey.Length + 3) / 4 * 4, '='));
+        return true;
     }
 
     public static string Shorten(string deviceId) =>
         deviceId.Length > 24
             ? string.Concat(deviceId.AsSpan(0, 16), "…", deviceId.AsSpan(deviceId.Length - 6))
             : deviceId;
-
-    private static string? ReadString(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var value) ? value.GetString() : null;
 }
