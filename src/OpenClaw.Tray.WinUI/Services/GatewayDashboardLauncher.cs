@@ -28,8 +28,8 @@ internal sealed class GatewayDashboardLauncher(
                 ?? throw new InvalidOperationException("The Gateway credential is unavailable.");
             var url = GatewayDashboardUrlBuilder.Build(credential.GatewayUrl, path, credential.Token,
                 !credential.IsBootstrapToken && credential.Source == CredentialResolver.SourceSharedGatewayToken);
-            if (!await IsForwardSafeAsync(url))
-                throw new InvalidOperationException("The Gateway tunnel forward is not ready.");
+            url = await ResolveForwardSafeUrlAsync(url)
+                ?? throw new InvalidOperationException("The Gateway tunnel forward is not ready.");
             authorizeDispatch?.Invoke();
             if (!await launchBrowser(url))
                 throw new InvalidOperationException("Windows did not open the Dashboard.");
@@ -51,25 +51,33 @@ internal sealed class GatewayDashboardLauncher(
     /// <summary>
     /// A local dashboard URL behind an SSH tunnel carries the token to the local forward port.
     /// ssh binds only 127.0.0.1:LocalPort, so allow a local URL only when it names that endpoint
-    /// and the current ssh process owns it. Other local addresses (127.0.0.2, ::1, 0.0.0.0) fail closed.
+    /// and the current ssh process owns it, and send the browser to the literal 127.0.0.1 so a
+    /// localhost lookup cannot reach a [::1] listener ssh does not own. Other local addresses
+    /// (127.0.0.2, ::1, 0.0.0.0) fail closed. Returns the URL to open, or null to refuse.
     /// Residual risk: ownership is checked before the browser connects. If ssh exits and another
-    /// process binds the port (or [::1] for localhost) in that window, it could receive the URL.
+    /// process binds 127.0.0.1:LocalPort in that window, it could receive the URL.
     /// </summary>
-    private async Task<bool> IsForwardSafeAsync(string dashboardUrl)
+    private async Task<string?> ResolveForwardSafeUrlAsync(string dashboardUrl)
     {
         if (resolveSshTunnel?.Invoke() is not { } tunnel)
-            return true;
+            return dashboardUrl;
         if (!Uri.TryCreate(dashboardUrl, UriKind.Absolute, out var uri))
-            return false;
+            return null;
 
-        return ClassifyHost(uri) switch
+        switch (ClassifyHost(uri))
         {
-            DashboardHost.Remote => true,
-            DashboardHost.TunnelForward => uri.Port == tunnel.LocalPort &&
+            case DashboardHost.Remote:
+                return dashboardUrl;
+            case DashboardHost.TunnelForward when uri.Port == tunnel.LocalPort &&
                 waitForOwnedForward is not null &&
-                await waitForOwnedForward(tunnel),
-            _ => false,
-        };
+                await waitForOwnedForward(tunnel):
+                var hostPrefix = $"{uri.Scheme}://{uri.IdnHost}";
+                return dashboardUrl.StartsWith(hostPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? $"{uri.Scheme}://127.0.0.1{dashboardUrl[hostPrefix.Length..]}"
+                    : null;
+            default:
+                return null;
+        }
     }
 
     private enum DashboardHost { Remote, TunnelForward, UnownedLocal }

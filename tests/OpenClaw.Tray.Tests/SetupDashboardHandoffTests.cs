@@ -168,10 +168,10 @@ public sealed class SetupDashboardHandoffTests
     private static readonly SshTunnelConfig DashboardTunnel = new("user", "ssh.example", 18789, 19001);
 
     private static GatewayDashboardLauncher ForwardLauncher(
-        string gatewayUrl, List<string> steps, bool forwardOwned, Action reportFailure) =>
+        string gatewayUrl, List<string> steps, bool forwardOwned, Action reportFailure, List<string>? opened = null) =>
         new(() => { steps.Add("tunnel"); return true; },
             () => { steps.Add("credential"); return new(gatewayUrl, "shared", false, CredentialResolver.SourceSharedGatewayToken); },
-            _ => { steps.Add("browser"); return Task.FromResult(true); },
+            url => { steps.Add("browser"); opened?.Add(url); return Task.FromResult(true); },
             reportFailure,
             resolveSshTunnel: () => DashboardTunnel,
             waitForOwnedForward: tunnel =>
@@ -216,14 +216,23 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(1, failures);
     }
 
-    [Fact]
-    public async Task OwnedTunnelForward_IsVerifiedBeforeTheBrowserOpens()
+    // ssh owns only 127.0.0.1, so a localhost name must not let the browser try a [::1] listener.
+    [Theory]
+    [InlineData("ws://localhost:19001")]
+    [InlineData("ws://LOCALHOST.:19001")]
+    [InlineData("ws://\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54:19001")]
+    [InlineData("ws://dash.localhost:19001")]
+    [InlineData("ws://127.1:19001")]
+    [InlineData("ws://127.0.0.1.:19001")]
+    public async Task OwnedTunnelForward_OpensTheExactSshEndpointAfterVerification(string gatewayUrl)
     {
         var steps = new List<string>();
-        var launcher = ForwardLauncher("ws://localhost:19001", steps, forwardOwned: true,
-            () => throw new InvalidOperationException("Unexpected failure"));
+        var opened = new List<string>();
+        var launcher = ForwardLauncher(gatewayUrl + "/chat", steps, forwardOwned: true,
+            () => throw new InvalidOperationException("Unexpected failure"), opened);
         Assert.True(await launcher.OpenAsync());
         Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
+        Assert.Equal("http://127.0.0.1:19001/chat#token=shared", Assert.Single(opened));
     }
 
     [Fact]

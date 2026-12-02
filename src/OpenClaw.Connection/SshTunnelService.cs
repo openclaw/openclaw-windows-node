@@ -608,13 +608,25 @@ public sealed class SshTunnelService : ISshTunnelManager
                 process.Id,
                 processStartTimeUtc,
                 ct).ConfigureAwait(false);
-            return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
         {
             _logger.Warn($"SSH forward on local port {normalizedConfig.LocalPort} is not owned by the tunnel: {ex.Message}");
             return false;
         }
+
+        // The snapshot proves ownership at capture time; confirm the same ssh is still current.
+        lock (_stateLock)
+        {
+            if (generation == _lifecycleGeneration &&
+                ReferenceEquals(_process, process) &&
+                IsRunningLocked())
+            {
+                return true;
+            }
+        }
+        _logger.Warn($"SSH tunnel changed after its local port {normalizedConfig.LocalPort} ownership check.");
+        return false;
     }
 
     public async Task<SshTunnelStartResult> StartOwnedAsync(
