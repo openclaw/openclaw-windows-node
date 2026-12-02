@@ -23,11 +23,7 @@ public sealed partial class GatewayFixtureUiTests
             const string PaneId = "ChatSessionDetailsPane";
             await run.InvokeAsync("app.navigate", new { page = "chat" });
             var window = await WaitForHubAsync(run, "workspace window");
-            var windowPattern = (WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern);
-            windowPattern.SetWindowVisualState(WindowVisualState.Normal);
-            await WaitUiAsync(run, () => windowPattern.Current.WindowVisualState == WindowVisualState.Normal,
-                "normal workspace window");
-            var scale = OwnedWindowCapture.OwnedDpiScale(run, window);
+            var scale = await RestoreWorkspaceAsync(run, window);
 
             async Task<AutomationElement> VisibleAsync(string id, string description)
             {
@@ -36,18 +32,7 @@ public sealed partial class GatewayFixtureUiTests
                 return element!;
             }
 
-            async Task ResizeAsync(int width, int height)
-            {
-                var handle = new IntPtr(window.Current.NativeWindowHandle);
-                var work = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(
-                    Microsoft.UI.Win32Interop.GetWindowIdFromWindow(handle),
-                    Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
-                // Anchor at the work-area origin so the right-edge title-bar toggle stays on screen.
-                Assert.True(SetWindowPos(handle, IntPtr.Zero, work.X, work.Y, (int)Math.Round(width * scale),
-                    Math.Min(work.Height, (int)Math.Round(height * scale)), SetWindowPosNoZOrder | SetWindowPosNoActivate));
-                await WaitUiAsync(run, () => Math.Abs(OwnedWindowCapture.ReadOwnedBounds(run, window).Width / scale - width) <= 2,
-                    $"{width} DIP workspace window");
-            }
+            Task ResizeAsync(int width, int height) => ResizeWorkspaceAsync(run, window, scale, width, height);
 
             static bool IsOn(AutomationElement element) =>
                 element.TryGetCurrentPattern(TogglePattern.Pattern, out var pattern) &&
@@ -224,5 +209,63 @@ public sealed partial class GatewayFixtureUiTests
             }, "last child from the second Gateway page");
             await CaptureAsync("session-details-all-subagents.png", ToggleId, "ChatSubagentsPane", LastPagedChild);
         }, scenario: GatewayScenario.CreateSessionDetails(additionalChildren: 105));
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task SessionDetails_PagedOnlySubagentRowOpensItsHistory()
+    {
+        await WithAppAsync(async run =>
+        {
+            const string RowId = "ChatSessionDetailsSubagent-0";
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            var window = await WaitForHubAsync(run, "workspace window");
+            var scale = await RestoreWorkspaceAsync(run, window);
+            await ResizeWorkspaceAsync(run, window, scale, 1600, 900);
+            await SelectSessionAsync(run, GatewayScenario.MainTitle, GatewayScenario.MainSessionKey);
+
+            // The child is absent from the live session list, so only its spawned-session page can open it.
+            await WaitUiAsync(run, () => FindById(run, RowId) is { Current.IsOffscreen: false } row &&
+                row.Current.Name.Contains(GatewayScenario.SessionDetailsPagedOnlyChildTitle, StringComparison.Ordinal),
+                "paged-only subagent row");
+            await InvokeWhenEnabledAsync(run, RowId, "paged-only subagent row");
+            const string ChildHistory = "Synthetic child session.";
+            await WaitUiAsync(run, () =>
+                run.Gateway.Requests.Any(request => request.Method == "chat.history" &&
+                    request.SessionKey == GatewayScenario.SessionDetailsPagedOnlyChildKey) &&
+                FindText(run, ChildHistory) is not null,
+                "paged-only subagent history");
+            if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") == "1")
+                await WaitUiAsync(run, () =>
+                {
+                    if (FindText(run, ChildHistory) is not { Current.IsOffscreen: false } history) return false;
+                    Marshal.ThrowExceptionForHR(DwmFlush());
+                    OwnedWindowCapture.Save(run, window, "session-details-paged-subagent.png", history);
+                    return true;
+                }, "capture paged-only subagent history");
+        }, scenario: GatewayScenario.CreateSessionDetailsWithPagedOnlySubagent());
+    }
+
+    private static async Task<double> RestoreWorkspaceAsync(GatewayFixtureRun run, AutomationElement window)
+    {
+        var windowPattern = (WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern);
+        windowPattern.SetWindowVisualState(WindowVisualState.Normal);
+        await WaitUiAsync(run, () => windowPattern.Current.WindowVisualState == WindowVisualState.Normal,
+            "normal workspace window");
+        return OwnedWindowCapture.OwnedDpiScale(run, window);
+    }
+
+    private static async Task ResizeWorkspaceAsync(
+        GatewayFixtureRun run, AutomationElement window, double scale, int width, int height)
+    {
+        var handle = new IntPtr(window.Current.NativeWindowHandle);
+        var work = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(
+            Microsoft.UI.Win32Interop.GetWindowIdFromWindow(handle),
+            Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+        // Anchor at the work-area origin so the right-edge title-bar toggle stays on screen.
+        Assert.True(SetWindowPos(handle, IntPtr.Zero, work.X, work.Y, (int)Math.Round(width * scale),
+            Math.Min(work.Height, (int)Math.Round(height * scale)), SetWindowPosNoZOrder | SetWindowPosNoActivate));
+        await WaitUiAsync(run, () => Math.Abs(OwnedWindowCapture.ReadOwnedBounds(run, window).Width / scale - width) <= 2,
+            $"{width} DIP workspace window");
     }
 }

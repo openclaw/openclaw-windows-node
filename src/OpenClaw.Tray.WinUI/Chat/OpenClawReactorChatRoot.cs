@@ -99,6 +99,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
     private string? _pendingSelectedThreadId;
     private bool _initialSelectionApplied;
     private PagedSubagentSelection? _pagedSubagentSelection;
+    // The composer controller keeps the first render's SelectThread, so selection reads the latest paged roster here.
+    private Func<string, PagedSubagentSelection?>? _resolvePagedSubagent;
     private ChatConversationPanelState _panels => Props.Panels;
     private readonly ChatSessionFilesState _files = new();
     private readonly ChatSessionDetailsReader _sessionDetails = new();
@@ -659,12 +661,12 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 ? loadedAssistantIdentity
                 : null);
 
-        void SelectThread(string threadId)
+        _resolvePagedSubagent = threadId =>
         {
             var pagedChild = pagedSubagents.FirstOrDefault(child =>
                 child.Id == threadId && child.IsSubagent && !child.IsArchived
                 && child.ParentSessionKey == panelSession);
-            _pagedSubagentSelection = pagedChild is not null
+            return pagedChild is not null
                 && nativeProvider is not null
                 && panelSession is { } parentSessionKey
                 && panelSessionId is { } parentSessionId
@@ -673,6 +675,11 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                     ? new(nativeProvider, pagedChild, parentSessionKey, parentSessionId,
                         panelResetGeneration, panelConnection, connectionEpoch, panelProfile)
                     : null;
+        };
+
+        void SelectThread(string threadId)
+        {
+            _pagedSubagentSelection = _resolvePagedSubagent?.Invoke(threadId);
             if (selectedIdRef.Current != threadId) _panels.Invalidate();
             props.Dashboards?.CancelPendingOpenExcept(threadId);
             _pendingSelectedThreadId = threadId;

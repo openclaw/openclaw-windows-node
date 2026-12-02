@@ -188,6 +188,39 @@ public sealed partial class GatewayScenario
         return scenario;
     }
 
+    /// <summary>The finished subagent that <see cref="CreateSessionDetailsWithPagedOnlySubagent"/> keeps.</summary>
+    public const string SessionDetailsPagedOnlyChildKey = "agent:main:fixture-child-5";
+    public const string SessionDetailsPagedOnlyChildTitle = "Summarize notes";
+
+    /// <summary>
+    /// Session details whose only subagent is older than 100 unrelated sessions. The Gateway lists sessions
+    /// newest first in 100-row pages, so the live session list omits the child and only the
+    /// spawned-session page reports it.
+    /// </summary>
+    public static GatewayScenario CreateSessionDetailsWithPagedOnlySubagent()
+    {
+        const int RecentSessions = 100;
+        var details = CreateSessionDetails();
+        var recent = Enumerable.Range(0, RecentSessions).Select(index => CreateSession(
+            $"agent:main:fixture-recent-{index:D3}", $"Recent session {index:D3}", "main", "browse", 300 + index,
+            ["Synthetic recent session."]));
+        var child = details._sessions.Single(session => session.Key == SessionDetailsPagedOnlyChildKey);
+        var childRow = JsonNode.Parse(child.Row.GetRawText())!.AsObject();
+        var olderThanRecent = Epoch.AddMinutes(-(300 + RecentSessions)).ToUnixTimeMilliseconds();
+        childRow["updatedAt"] = olderThanRecent;
+        var scenario = new GatewayScenario(
+            [
+                .. details._sessions.Where(session => !session.Row.TryGetProperty("spawnedBy", out _)),
+                .. recent,
+                child with { UpdatedAt = olderThanRecent, Row = JsonSerializer.SerializeToElement(childRow) },
+            ],
+            details._reads,
+            cronJobs: [.. details._cronJobs!.Values],
+            boards: new FixtureBoards());
+        scenario._sessionDetailsResetSupported = true;
+        return scenario;
+    }
+
     private JsonElement ReadSessionDetailsDiff()
     {
         var attempt = Interlocked.Increment(ref _sessionDetailsDiffCalls);
