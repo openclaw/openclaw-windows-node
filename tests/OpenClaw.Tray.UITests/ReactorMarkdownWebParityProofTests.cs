@@ -80,11 +80,15 @@ public sealed class ReactorMarkdownWebParityProofTests(UIThreadFixture ui)
                 Assert.Equal([destination], launches);
 
                 var run = Assert.IsType<Run>(Assert.Single(links[1].Inlines));
-                var a = run.ContentStart.GetPositionAtOffset(1, LogicalDirection.Forward).GetCharacterRect(LogicalDirection.Forward);
-                var b = run.ContentStart.GetPositionAtOffset(2, LogicalDirection.Forward).GetCharacterRect(LogicalDirection.Forward);
-                var point = new Point((a.Left + b.Left) / 2, (a.Top + a.Bottom) / 2);
-                Assert.False(ChatMarkdownLinkActions.ShowMenuAt(rich, new Point(rich.ActualWidth - 1, point.Y)));
-                Assert.True(ChatMarkdownLinkActions.ShowMenuAt(rich, point));
+                Point GlyphPoint()
+                {
+                    var a = run.ContentStart.GetPositionAtOffset(1, LogicalDirection.Forward).GetCharacterRect(LogicalDirection.Forward);
+                    var b = run.ContentStart.GetPositionAtOffset(2, LogicalDirection.Forward).GetCharacterRect(LogicalDirection.Forward);
+                    return new Point((a.Left + b.Left) / 2, (a.Top + a.Bottom) / 2);
+                }
+                // The click can leave a layout pass pending under CPU contention; re-read glyph geometry until it settles.
+                await WaitForRenderedConditionAsync(() => ChatMarkdownLinkActions.ShowMenuAt(rich, GlyphPoint()), "right-click on the link glyph opens its menu");
+                Assert.False(ChatMarkdownLinkActions.ShowMenuAt(rich, new Point(rich.ActualWidth - 1, GlyphPoint().Y)));
                 MenuFlyoutItem? CopyItem() => VisualTreeHelper.GetOpenPopupsForXamlRoot(rich.XamlRoot)
                     .SelectMany(popup => FindDescendants<MenuFlyoutItem>(popup.Child))
                     .SingleOrDefault(item => item.Text == ChatMarkdownPresentation.Localized("Chat_Link_Copy", "Copy link"));
