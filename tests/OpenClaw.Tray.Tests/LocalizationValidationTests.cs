@@ -652,14 +652,14 @@ public class LocalizationValidationTests
         ["Automations_Field_RunDate"] = ["fr-fr"],
         ["Automations_Field_WebhookUrl"] = ["zh-cn", "zh-tw"],
         ["Automations_Kind_Every"] = ["nl-nl"],
-        ["Automations_Notice_JobMessage"] = ["nl-nl", "pt-br"],
+        ["Automations_Notice_JobMessage"] = ["nl-nl", "pt-br", "ru-ru"],
         ["Automations_Payload_Script"] = ["fr-fr", "nl-nl", "pt-br"],
         ["Automations_Relative_Days"] = ["nl-nl", "pt-br"],
         ["Automations_Relative_Hours"] = ["fr-fr", "pt-br"],
         ["Automations_Relative_Minutes"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Review_SummaryEnd"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Review_SummaryJoin"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Schedule_WithTimezone"] = ["fr-fr", "nl-nl", "pt-br", "zh-tw"],
+        ["Automations_Review_SummaryEnd"] = ["fr-fr", "nl-nl", "pt-br", "ru-ru"],
+        ["Automations_Review_SummaryJoin"] = ["fr-fr", "nl-nl", "pt-br", "ru-ru"],
+        ["Automations_Schedule_WithTimezone"] = ["fr-fr", "nl-nl", "pt-br", "zh-tw", "ru-ru"],
         ["Automations_Session_Named"] = ["fr-fr"],
         ["Automations_State_Active"] = ["fr-fr"],
         ["Automations_Unit_Minutes"] = ["fr-fr"],
@@ -840,7 +840,7 @@ public class LocalizationValidationTests
     public void AllSupportedLocaleDirectories_Exist()
     {
         var stringsDir = GetStringsDirectory();
-        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
+        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ru-ru"];
 
         foreach (var locale in expected)
         {
@@ -1335,7 +1335,7 @@ public class LocalizationValidationTests
                     // Dutch uses the English loanword for the web's subagent count.
                     "Chat_Activity_SubagentOne" or "Chat_Activity_SubagentMany" => ["nl-nl"],
                     // Key-cap label printed on those locales' keyboards; French keyboards print "Échap".
-                    "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw"],
+                    "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru"],
                     _ => [],
                 };
                 if (AutomationsIdenticalLocales.TryGetValue(key, out var automationsLocales))
