@@ -26,9 +26,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$resultPath = Join-Path $AppRoot 'uninstall-gateway-result.json'
-$errorPath = Join-Path $AppRoot 'uninstall-gateway-error.log'
-$wslLogPath = Join-Path $AppRoot 'uninstall-gateway-wsl.log'
+$resultPath = $null
+$errorPath = $null
+$wslLogPath = $null
 $cleanupWarnings = New-Object 'System.Collections.Generic.List[string]'
 
 if ($DataDirectoryName -notmatch '^[A-Za-z0-9._-]+$') {
@@ -111,11 +111,49 @@ function Ensure-AppRoot {
     }
 }
 
+function Get-UninstallDiagnosticDir {
+    if (Test-GeneratedDataRoot) {
+        return $AppRoot
+    }
+
+    return Resolve-LocalDataDir
+}
+
+function Initialize-UninstallDiagnosticPaths {
+    # Fill only paths the caller has not already chosen.
+    $needsResult = [string]::IsNullOrWhiteSpace($script:resultPath)
+    $needsError = [string]::IsNullOrWhiteSpace($script:errorPath)
+    $needsLog = [string]::IsNullOrWhiteSpace($script:wslLogPath)
+    if (-not ($needsResult -or $needsError -or $needsLog)) {
+        return
+    }
+
+    $dir = Get-UninstallDiagnosticDir
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+
+    if ($needsResult) {
+        $script:resultPath = Join-Path $dir 'uninstall-gateway-result.json'
+    }
+
+    if ($needsError) {
+        $script:errorPath = Join-Path $dir 'uninstall-gateway-error.log'
+    }
+
+    if ($needsLog) {
+        $script:wslLogPath = Join-Path $dir 'uninstall-gateway-wsl.log'
+    }
+}
+
 function Write-GatewayLog {
     param([string]$Message)
 
     try {
-        Ensure-AppRoot
+        # A set log path belongs to the caller. Do not replace it.
+        if ([string]::IsNullOrWhiteSpace($wslLogPath)) {
+            Initialize-UninstallDiagnosticPaths
+        }
         "[$(Get-Date -Format 'o')] $Message" | Out-File -LiteralPath $wslLogPath -Encoding UTF8 -Append -Force
     } catch {
         Write-Verbose "Failed to write gateway uninstall log: $($_.Exception.Message)"
@@ -138,7 +176,9 @@ function Write-GatewayResult {
     )
 
     try {
-        Ensure-AppRoot
+        if ([string]::IsNullOrWhiteSpace($resultPath) -or [string]::IsNullOrWhiteSpace($errorPath)) {
+            Initialize-UninstallDiagnosticPaths
+        }
         [ordered]@{
             timestamp = (Get-Date).ToString('o')
             succeeded = $Succeeded
@@ -912,7 +952,12 @@ try {
 } catch {
     $message = $_.Exception.Message
     Write-GatewayLog "Local gateway cleanup failed: $message"
-    try { "[$(Get-Date -Format 'o')] $message" | Out-File -LiteralPath $errorPath -Encoding UTF8 -Force } catch {}
+    try {
+        if ([string]::IsNullOrWhiteSpace($errorPath)) {
+            Initialize-UninstallDiagnosticPaths
+        }
+        "[$(Get-Date -Format 'o')] $message" | Out-File -LiteralPath $errorPath -Encoding UTF8 -Force
+    } catch {}
     $failureExitCode = if ($script:MigrationAdmissionPhase) { 2 } else { 1 }
     Write-GatewayResult -Succeeded $false -ExitCode $failureExitCode -Message $message
     Write-Warning $message

@@ -202,6 +202,8 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("Start-Sleep -Seconds 2", script);
         Assert.Contains("Remove-GatewayDirectory", script);
         Assert.Contains("function Test-GeneratedDataRoot", script);
+        Assert.Contains("function Get-UninstallDiagnosticDir", script);
+        Assert.Contains("Join-Path $dir 'uninstall-gateway-result.json'", script);
         Assert.Contains("install directory is not the generated-data root; leaving wsl\\$DistroName in place.", script);
         Assert.Contains("Remove-WindowsGatewayArtifacts", script);
         Assert.Contains("gateways.json", script);
