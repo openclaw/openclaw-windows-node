@@ -171,6 +171,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         _chat.SessionSelected += OnChatSessionSelected;
         _chat.SessionPromoted += OnChatSessionPromoted;
         _chat.ConversationPanelsChanged += OnChatPanelsChanged;
+        _chat.RenderedSessionChanged += QueueTitleRowLayout;
         Closed += OnClosed;
         Root.Loaded += OnLoaded;
         // Additional mouse-button presses arrive as moves while another button is held.
@@ -1987,9 +1988,10 @@ public sealed partial class WorkspaceWindow : WindowEx
     {
         var key = Destination.Page == WorkspacePageId.Home
             ? Destination.SessionKey ?? _chat.CurrentSessionKey : null;
-        var session = _agentSelection.HasSessionAccess
-            ? _state.Sessions.FirstOrDefault(session => session.Key == key) : null;
-        var title = session is null ? "" : SessionTitleFormatter.Format(session, _state.Sessions);
+        var title = !_agentSelection.HasSessionAccess ? ""
+            : _state.Sessions.FirstOrDefault(candidate => candidate.Key == key) is { } session
+                ? SessionTitleFormatter.Format(session, _state.Sessions)
+                : _chat.RenderedSubagentTitle(key) ?? "";
         SessionTitleText.Text = title;
         ToolTipService.SetToolTip(SessionTitleText, title);
         if (!ApplyHomeTabsTitle())

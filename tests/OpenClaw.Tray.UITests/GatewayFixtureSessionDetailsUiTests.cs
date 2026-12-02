@@ -235,6 +235,10 @@ public sealed partial class GatewayFixtureUiTests
                     request.SessionKey == GatewayScenario.SessionDetailsPagedOnlyChildKey) &&
                 FindText(run, ChildHistory) is not null,
                 "paged-only subagent history");
+            // The title bar names the child although the session list never paged it in.
+            await WaitUiAsync(run, () => FindById(run, "WorkspaceSessionTitle") is { Current.IsOffscreen: false } title &&
+                title.Current.Name == GatewayScenario.SessionDetailsPagedOnlyChildTitle,
+                "paged-only subagent title");
             if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") == "1")
                 await WaitUiAsync(run, () =>
                 {
