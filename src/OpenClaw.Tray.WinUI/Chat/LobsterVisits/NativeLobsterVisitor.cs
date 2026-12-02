@@ -5,14 +5,15 @@
 // right-click offers Dismiss or Dismiss and don't show again, which turns the device-local setting off.
 // Windows behavior: decorative and pointer-only like upstream (Raw accessibility view, never focusable); hidden in High
 // Contrast; calm and stationary when Windows animation effects are off; acts and loops pause while the window is
-// minimized or hidden and stop when the composer unmounts.
+// minimized or hidden, the whole visit holds while full Settings hides the composer (LobsterVisitorPresence), and
+// everything stops when the composer unmounts.
 // OpenClaw 4cffd43ee043275f6a4c693aaacee8d8e5a61288: ui/src/components/lobster-pet.tsx, lobster-pet-scene-view.tsx,
 // lobster-pet-dismiss-menu.tsx and ui/src/styles/lobster-pet.css (MIT; see THIRD_PARTY_NOTICES.md).
 //
 // Usage (the composer overlays the writing surface's grid cell):
 //   NativeLobsterVisitorElement.NativeLobsterVisitor()
 //       .Set(visitor => visitor.Update(new LobsterVisitorInputs(thread.Id, connected, runs, enabled,
-//           session.DisableLobsterVisits)));
+//           session.DisableLobsterVisits, vm.LobsterVisitorSurfaceVisible)));
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.UI;
@@ -42,12 +43,14 @@ internal partial record NativeLobsterVisitorElement;
 /// <param name="Runs">Every session's run state, for busy mode and run reactions.</param>
 /// <param name="VisitsEnabled">The device-local Lobster visits setting.</param>
 /// <param name="DisableVisits">Persists "Dismiss and don't show again".</param>
+/// <param name="SurfaceVisible">False while full Settings hides the retained composer; the visit holds until it shows.</param>
 internal sealed record LobsterVisitorInputs(
     string ThreadId,
     bool Connected,
     IReadOnlyList<LobsterSessionRun> Runs,
     bool VisitsEnabled,
-    Action? DisableVisits);
+    Action? DisableVisits,
+    bool SurfaceVisible);
 
 /// <summary>Runs the owner's timers on the UI dispatcher.</summary>
 internal sealed class DispatcherLobsterScheduler(DispatcherQueue queue) : ILobsterVisitScheduler
@@ -131,7 +134,7 @@ internal sealed class NativeLobsterVisitor : Control
     private readonly List<FrameworkElement> _watched = [];
 
     private LobsterVisitorInputs? _inputs;
-    private DispatcherLobsterScheduler? _scheduler;
+    private LobsterVisitorPresence? _presence;
     private LobsterVisitOwner? _owner;
     private LobsterOfflineTracker? _offline;
     private LobsterVisitInputs? _applied;
@@ -140,7 +143,10 @@ internal sealed class NativeLobsterVisitor : Control
     private UIElement? _pointerRoot;
     private Point _origin;
     private double _composerWidth;
-    private bool _loaded, _measureQueued, _animationsEnabled = true, _highContrast, _hostVisible = true;
+    private bool _loaded, _measureQueued, _animationsEnabled = true, _highContrast;
+    // The composer is on screen: its window is shown and full Settings is not hiding it. Mirrors
+    // LobsterVisitorPresence.IsShown for rendering and for anything that must count only what the user could see.
+    private bool _hostVisible = true;
     private string _accent = "#7f77dd", _accentHover = "#9a93e8";
     private (LobsterLook Look, bool Grumpy, bool Offline, string Accent)? _artKey;
     private LobsterArtworkCanvas? _art;
@@ -226,6 +232,13 @@ internal sealed class NativeLobsterVisitor : Control
         _inputs = inputs;
         if (_owner is null)
             return;
+        if (_presence is { } presence && presence.SetSurfaceVisible(inputs.SurfaceVisible))
+        {
+            _hostVisible = presence.IsShown;
+            if (!inputs.SurfaceVisible)
+                _menu.Hide();
+            Render();
+        }
         if (!string.Equals(previous?.ThreadId, inputs.ThreadId, StringComparison.Ordinal))
             QueueMeasure();
         _offline?.Update(inputs.Connected);
@@ -241,11 +254,11 @@ internal sealed class NativeLobsterVisitor : Control
         _surface = (VisualTreeHelper.GetParent(this) as Panel)?.Children.OfType<FrameworkElement>()
             .FirstOrDefault(child => AutomationProperties.GetAutomationId(child) == "ChatWritingSurface");
         _opening = Random.Shared.NextDouble().ToString("R", CultureInfo.InvariantCulture);
-        _scheduler = new DispatcherLobsterScheduler(DispatcherQueue);
-        _offline = new LobsterOfflineTracker(_scheduler);
+        _presence = new LobsterVisitorPresence(new DispatcherLobsterScheduler(DispatcherQueue));
+        _offline = new LobsterOfflineTracker(_presence);
         _offline.Changed += ApplyInputs;
         var journal = LobsterVisitJournalFile.For(System.IO.Path.Combine(AppIdentity.ResolveLocalDataDirectory(), LobsterVisitJournalFile.FileName));
-        _owner = new LobsterVisitOwner(_scheduler, journal);
+        _owner = new LobsterVisitOwner(_presence, journal);
         _owner.Changed += Render;
         _owner.VisitsDisabled += () => _inputs?.DisableVisits?.Invoke();
 
@@ -256,15 +269,20 @@ internal sealed class NativeLobsterVisitor : Control
         // AccessibilitySettings.HighContrastChanged needs a CoreWindow and throws ERROR_NOT_FOUND in WinUI 3 desktop
         // windows; high-contrast and accent changes arrive through ColorValuesChanged, as ChatThemeChanges uses.
         _uiSettings.ColorValuesChanged += OnSystemSettingChanged;
+        var windowVisible = true;
         if (XamlRoot is { } root)
         {
-            _hostVisible = root.IsHostVisible;
+            windowVisible = root.IsHostVisible;
             root.Changed += OnXamlRootChanged;
             _pointerRoot = root.Content;
             _pointerRoot?.AddHandler(PointerMovedEvent, new PointerEventHandler(OnRootPointerMoved), handledEventsToo: true);
         }
         _owner.SetReducedMotion(!_animationsEnabled);
-        _owner.SetHostVisible(_hostVisible && !_highContrast);
+        _presence.SetWindowVisible(windowVisible);
+        _presence.SetHighContrast(_highContrast);
+        _presence.SetSurfaceVisible(_inputs?.SurfaceVisible ?? true);
+        _presence.Attach(_owner);
+        _hostVisible = _presence.IsShown;
         Watch(this, _surface);
         AllowOverflow();
         if (_inputs is { } inputs)
@@ -302,7 +320,7 @@ internal sealed class NativeLobsterVisitor : Control
         _owner = null;
         _offline?.Dispose();
         _offline = null;
-        _scheduler = null;
+        _presence = null;
         _applied = null;
         StopAll();
         _sprite.Visibility = Visibility.Collapsed;
@@ -410,22 +428,21 @@ internal sealed class NativeLobsterVisitor : Control
 
     private void OnSystemSettingChanged(UISettings sender, object args) => DispatcherQueue?.TryEnqueue(() =>
     {
-        if (!_loaded || _owner is not { } owner)
+        if (!_loaded || _owner is not { } owner || _presence is not { } presence)
             return;
         _animationsEnabled = _uiSettings.AnimationsEnabled;
         _highContrast = _accessibility.HighContrast;
         ReadAccent();
         owner.SetReducedMotion(!_animationsEnabled);
-        owner.SetHostVisible(_hostVisible && !_highContrast);
+        presence.SetHighContrast(_highContrast);
         Render();
     });
 
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
     {
-        if (sender.IsHostVisible == _hostVisible || _owner is not { } owner)
+        if (_presence is not { } presence || !presence.SetWindowVisible(sender.IsHostVisible))
             return;
-        _hostVisible = sender.IsHostVisible;
-        owner.SetHostVisible(_hostVisible && !_highContrast);
+        _hostVisible = presence.IsShown;
         Render();
     }
 
@@ -756,11 +773,11 @@ internal sealed class NativeLobsterVisitor : Control
 
     private void OnRootPointerMoved(object sender, PointerRoutedEventArgs args)
     {
-        if (_owner is not { } owner || _shown is not { Presence: LobsterPresence.In, Act: null } || _sprite.Visibility != Visibility.Visible)
+        if (_presence is not { } presence || _shown is not { Presence: LobsterPresence.In, Act: null } || _sprite.Visibility != Visibility.Visible)
             return;
         var pointerX = args.GetCurrentPoint(_stage).Position.X;
         var center = _sprite.TransformToVisual(_stage).TransformPoint(new Point(_sprite.Width / 2, 0)).X;
-        owner.HandlePointerMoved(pointerX, center);
+        presence.HandlePointerMoved(pointerX, center);
     }
 
     private static TextBlock Glyph(string text)

@@ -107,6 +107,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     private bool _systemRunEnabled = true;
     private bool _lobsterVisitsEnabled = true;
     private bool _showsLobsterVisitor;
+    private bool _lobsterVisitorSurfaceVisible = true;
     private string? _lobsterVisitSession;
     private SandboxStatus _sandboxAvailability = SandboxStatus.Checking;
 
@@ -153,6 +154,21 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
 
     /// <summary>Whether the composer hosts the lobster visitor; see <see cref="LobsterComposerVisits.ShowVisitor"/>.</summary>
     public bool ShowsLobsterVisitor => _showsLobsterVisitor;
+
+    /// <summary>
+    /// Whether the visitor's composer is on screen. Full Settings hides the retained chat surface without unmounting
+    /// it; the visitor holds its visit until this is true again.
+    /// </summary>
+    public bool LobsterVisitorSurfaceVisible => _lobsterVisitorSurfaceVisible;
+
+    /// <summary>Set by the composer session's visibility owner whenever the composer is shown or hidden.</summary>
+    public void SetLobsterVisitorSurfaceVisible(bool visible) => MutateIfChanged(() =>
+    {
+        if (visible == _lobsterVisitorSurfaceVisible)
+            return false;
+        _lobsterVisitorSurfaceVisible = visible;
+        return true;
+    });
 
     /// <summary>Re-evaluates the visitor from the committed composer inputs, keeping it sticky for an empty session.</summary>
     public void ApplyLobsterVisitorInputs(ChatComposerInputs inputs)

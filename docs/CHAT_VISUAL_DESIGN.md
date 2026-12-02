@@ -1308,10 +1308,14 @@ though the new-session chrome hides.
 It is decorative and pointer-only, as upstream's aria-hidden sprite is. It never takes focus,
 and its automation peer sits only in the Raw view. It is hidden in High Contrast. With
 Windows animation effects off, it still visits but never moves. Acts and loops stop while
-the window is minimized or hidden, and everything stops when the composer unmounts.
+the window is minimized or hidden. Full Settings hides the chat without unmounting the
+composer, so the whole visit holds there: nothing arrives, leaves, acts or reacts until the
+composer shows again, and the visit then resumes with the time it had left. Everything stops
+when the composer unmounts.
 The Hub draws only the top lane. Ledge passers, bottles, molts, twins, the Elder,
 sounds, theme critters and palette pattern loops are not ported. `LobsterVisitOwner` owns
-the visit state, and `NativeLobsterVisitor` owns rendering, input and Windows settings.
+the visit state, `LobsterVisitorPresence` decides when the visitor is on screen and holds its
+visit, and `NativeLobsterVisitor` owns rendering, input and Windows settings.
 Isolated runs may pin the cast with `OPENCLAW_LOBSTER_VISITS_SEED` (the fixture host's
 `--lobster-seed`).
 

@@ -72,6 +72,7 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\LobsterVisits\LobsterMotion.cs" Link="Chat\LobsterVisits\LobsterMotion.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\LobsterVisits\LobsterComposerVisits.cs" Link="Chat\LobsterVisits\LobsterComposerVisits.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\LobsterVisits\LobsterVisitJournalFile.cs" Link="Chat\LobsterVisits\LobsterVisitJournalFile.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\LobsterVisits\LobsterVisitorPresence.cs" Link="Chat\LobsterVisits\LobsterVisitorPresence.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\AssistantFileDownloadLauncher.cs" Link="Chat\AssistantFileDownloadLauncher.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSurfaceResolver.cs" Link="Chat\ChatSurfaceResolver.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\GatewayFixtureRenderObservation.cs" Link="Chat\GatewayFixtureRenderObservation.cs" />

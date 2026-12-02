@@ -119,8 +119,12 @@ public sealed class ChatComposerSession : IDisposable
         ApplyVisibility();
     }
 
-    private void ApplyVisibility() =>
-        Controller.SetComposerVisible(_hostVisible && _composerVisible && _conversationVisible);
+    private void ApplyVisibility()
+    {
+        var visible = _hostVisible && _composerVisible && _conversationVisible;
+        Controller.SetComposerVisible(visible);
+        ViewModel.SetLobsterVisitorSurfaceVisible(visible);
+    }
 
     /// <summary>Disposes the controller then the view model exactly once. Safe to
     /// call multiple times; repeated calls are a no-op.</summary>

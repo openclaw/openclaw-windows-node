@@ -997,7 +997,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                         string.Equals(inputs.ConnectionState, "connected", StringComparison.Ordinal),
                         LobsterComposerVisits.Runs(props.InputSnapshot.Threads),
                         vm.LobsterVisitsEnabled,
-                        props.Session.DisableLobsterVisits)))
+                        props.Session.DisableLobsterVisits,
+                        vm.LobsterVisitorSurfaceVisible)))
                     .AutomationId("ChatLobsterVisitor")
                 : Empty();
             surfaces.Add(Grid([GridSize.Star()], [GridSize.Auto],

@@ -64,6 +64,32 @@ public sealed class ChatComposerSessionTests
     }
 
     [Fact]
+    public void RetainedHostSuspension_HidesTheLobsterVisitorSurfaceUntilTheComposerShows()
+    {
+        var dispatcher = new RecordingUiDispatcher();
+        using var temp = new TempDirectory();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        using var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+            new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null),
+            initialSpeakerMuted: false);
+        session.ApplyInputs(MakeInputs("new-session"));
+        Assert.True(session.ViewModel.LobsterVisitorSurfaceVisible);
+
+        // Full Settings suspends the retained chat surface without unmounting the composer.
+        session.SetHostVisible(false);
+        Assert.False(session.ViewModel.LobsterVisitorSurfaceVisible);
+        session.ApplyInputs(MakeInputs("new-session"));
+        Assert.False(session.ViewModel.LobsterVisitorSurfaceVisible);
+
+        session.SetHostVisible(true);
+        Assert.True(session.ViewModel.LobsterVisitorSurfaceVisible);
+
+        session.ApplyInputs(MakeInputs("new-session") with { IsVisible = false });
+        Assert.False(session.ViewModel.LobsterVisitorSurfaceVisible);
+    }
+
+    [Fact]
     public void Dispose_DisposesViewModelAndControllerExactlyOnce()
     {
         var dispatcher = new RecordingUiDispatcher();
