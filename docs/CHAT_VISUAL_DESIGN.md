@@ -330,8 +330,11 @@ accept-modes capability and environment-profile read path are advertised; it
 reveals a configured-profile field before dispatch. While any acceptance is pending,
 localized accessible Starting feedback replaces launch/edit controls; the frozen
 attempt cannot be edited or dispatched again. Enabled launch buttons have no empty
-tooltip; disabled launch buttons retain their explicit reason. Non-admin launch controls
-stay disabled with an explicit native tooltip and explanation. Unknown starts
+tooltip; disabled launch buttons retain their explicit reason. On the current
+connection, a failed cloud-profile catalog read leaves a first launch editable
+because no acceptance was dispatched.
+A later preflight failure never unlocks an earlier uncertain acceptance.
+Non-admin launch controls stay disabled with an explicit native tooltip and explanation. Unknown starts
 replace launch choices with a same-task Retry and local Hide, preserving frozen
 identity and options. A safe structured repository-required error shows Choose
 repository, an editable path, Start in a new worktree and Cancel, not a new
