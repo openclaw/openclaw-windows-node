@@ -2,6 +2,7 @@ using OpenClaw.Connection;
 using OpenClaw.SetupEngine;
 using OpenClawTray.Helpers;
 using System.ComponentModel;
+using System.Net;
 using System.Runtime.InteropServices;
 
 namespace OpenClawTray.Services;
@@ -48,8 +49,11 @@ internal sealed class GatewayDashboardLauncher(
     }
 
     /// <summary>
-    /// A loopback dashboard URL behind an SSH tunnel carries the token to the local forward port.
-    /// Allow it only when that port is the tunnel's forward and the current ssh process owns it.
+    /// A local dashboard URL behind an SSH tunnel carries the token to the local forward port.
+    /// ssh binds only 127.0.0.1:LocalPort, so allow a local URL only when it names that endpoint
+    /// and the current ssh process owns it. Other local addresses (127.0.0.2, ::1, 0.0.0.0) fail closed.
+    /// Residual risk: ownership is checked before the browser connects. If ssh exits and another
+    /// process binds the port (or [::1] for localhost) in that window, it could receive the URL.
     /// </summary>
     private async Task<bool> IsForwardSafeAsync(string dashboardUrl)
     {
@@ -57,22 +61,35 @@ internal sealed class GatewayDashboardLauncher(
             return true;
         if (!Uri.TryCreate(dashboardUrl, UriKind.Absolute, out var uri))
             return false;
-        if (!IsLoopbackHost(uri))
-            return true;
 
-        return uri.Port == tunnel.LocalPort &&
-            waitForOwnedForward is not null &&
-            await waitForOwnedForward(tunnel);
+        return ClassifyHost(uri) switch
+        {
+            DashboardHost.Remote => true,
+            DashboardHost.TunnelForward => uri.Port == tunnel.LocalPort &&
+                waitForOwnedForward is not null &&
+                await waitForOwnedForward(tunnel),
+            _ => false,
+        };
     }
 
-    // Browsers resolve localhost, "localhost." and *.localhost to loopback even where Uri.IsLoopback does not.
-    private static bool IsLoopbackHost(Uri uri)
+    private enum DashboardHost { Remote, TunnelForward, UnownedLocal }
+
+    // Browsers drop a trailing dot and resolve localhost and *.localhost to loopback, which Uri.IsLoopback misses.
+    private static DashboardHost ClassifyHost(Uri uri)
     {
-        if (uri.IsLoopback)
-            return true;
         var host = uri.IdnHost.TrimEnd('.');
-        return host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+            return DashboardHost.TunnelForward;
+        if (!IPAddress.TryParse(host, out var address))
+            return uri.IsLoopback ? DashboardHost.UnownedLocal : DashboardHost.Remote;
+        if (address.Equals(IPAddress.Loopback))
+            return DashboardHost.TunnelForward;
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+        return IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)
+            ? DashboardHost.UnownedLocal
+            : DashboardHost.Remote;
     }
 
     private static bool IsExpectedLaunchFailure(Exception error) =>

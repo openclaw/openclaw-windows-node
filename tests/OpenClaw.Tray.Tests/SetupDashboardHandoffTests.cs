@@ -186,7 +186,9 @@ public sealed class SetupDashboardHandoffTests
     [InlineData("ws://LOCALHOST.:19001")]
     [InlineData("ws://\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54:19001")]
     [InlineData("ws://dash.localhost:19001")]
-    [InlineData("ws://[::1]:19001")]
+    [InlineData("ws://127.0.0.1.:19001")]
+    [InlineData("ws://127.1:19001")]
+    [InlineData("ws://2130706433:19001")]
     public async Task UnownedTunnelForward_NeverReceivesTheTokenUrl(string gatewayUrl)
     {
         var steps = new List<string>();
@@ -194,6 +196,23 @@ public sealed class SetupDashboardHandoffTests
         var launcher = ForwardLauncher(gatewayUrl, steps, forwardOwned: false, () => failures++);
         Assert.False(await launcher.OpenAsync());
         Assert.Equal(["tunnel", "credential", "forward"], steps);
+        Assert.Equal(1, failures);
+    }
+
+    // ssh binds only 127.0.0.1, so other local addresses on the forward port are never its listener.
+    [Theory]
+    [InlineData("ws://[::1]:19001")]
+    [InlineData("ws://127.0.0.2:19001")]
+    [InlineData("ws://[::ffff:127.0.0.1]:19001")]
+    [InlineData("ws://0.0.0.0:19001")]
+    [InlineData("ws://[::]:19001")]
+    public async Task LocalAddressTheForwardDoesNotBind_IsRejectedEvenWhenTheForwardIsOwned(string gatewayUrl)
+    {
+        var steps = new List<string>();
+        var failures = 0;
+        var launcher = ForwardLauncher(gatewayUrl, steps, forwardOwned: true, () => failures++);
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential"], steps);
         Assert.Equal(1, failures);
     }
 

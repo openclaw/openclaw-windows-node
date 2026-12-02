@@ -4396,6 +4396,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     private SshTunnelConfig? ResolveDashboardSshTunnel()
     {
+        // EnsureSshTunnelConfigured runs the settings tunnel regardless of the record, so keep it as the fallback.
         if (_gatewayRegistry?.GetActive()?.SshTunnel is { } activeTunnel)
             return activeTunnel;
         if (_settings is not { UseSshTunnel: true } settings)

@@ -395,33 +395,21 @@ public sealed class SshTunnelServiceTests
     }
 
     [Fact]
-    public async Task WaitForCurrentForwardReady_RejectsForeignListenerOnTheForwardPort()
+    public void ValidateListenerOwnership_RejectsForeignIpv6LoopbackBesideTheOwnedForward()
     {
-        if (!OperatingSystem.IsWindows() || !IsOnPath("ssh.exe"))
-            return;
+        // Browsers may try [::1] for localhost; a foreign listener there must fail the check.
+        var startedAt = DateTime.UtcNow;
+        var snapshot = new WindowsTcpListenerSnapshotResult(
+            [
+                new WindowsTcpListenerInfo(
+                    IPAddress.Loopback, 45678, 4321, "ssh", @"C:\Windows\System32\OpenSSH\ssh.exe", startedAt),
+                new WindowsTcpListenerInfo(
+                    IPAddress.IPv6Loopback, 45678, 9999, "other", @"C:\other.exe", startedAt)
+            ],
+            Ipv4Complete: true,
+            Ipv6Complete: true);
 
-        using var foreign = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        foreign.Start();
-        var localPort = ((IPEndPoint)foreign.LocalEndpoint).Port;
-        var unusedSshPort = ReserveUnusedPort();
-        using var service = new SshTunnelService(NullLogger.Instance);
-        var config = new SshTunnelConfig("user", "127.0.0.1", 18789, localPort, SshPort: unusedSshPort);
-
-        // EnsureStarted returns as soon as ssh launches, so it cannot prove the forward is owned.
-        service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort, false, config.SshPort);
-
-        Assert.False(await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None));
+        Assert.Throws<InvalidOperationException>(
+            () => SshTunnelService.ValidateListenerOwnership(snapshot, 45678, 4321, startedAt));
     }
-
-    private static int ReserveUnusedPort()
-    {
-        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        return ((IPEndPoint)probe.LocalEndpoint).Port;
-    }
-
-    private static bool IsOnPath(string fileName) =>
-        (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Any(directory => File.Exists(Path.Combine(directory, fileName)));
 }
