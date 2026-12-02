@@ -808,6 +808,42 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         return BroadcastAsync("users.prefs.changed", new { profileId = _scenario.AuthenticatedProfileId });
     }
 
+    public Task PublishCronChangedAsync(string jobId, string sessionKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        if (!_scenario.ReadMethods.Contains("cron.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no scheduler inventory.");
+        return BroadcastAsync("cron", new { action = "updated", jobId, sessionKey });
+    }
+
+    public Task PublishCronChangedAsync(string jobId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        if (!_scenario.ReadMethods.Contains("cron.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no scheduler inventory.");
+        return BroadcastAsync("cron", new { action = "updated", jobId });
+    }
+
+    public Task PublishCronInventoryChangedAsync()
+    {
+        if (!_scenario.ReadMethods.Contains("cron.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no scheduler inventory.");
+        return BroadcastAsync("cron.inventory.changed", new { });
+    }
+
+    public Task NotifySessionChangedAsync(
+        string? reason,
+        string? sessionKey,
+        string? agentId,
+        CancellationToken cancellationToken = default) =>
+        PublishEventAsync(new
+        {
+            type = "event",
+            @event = "sessions.changed",
+            payload = new { reason, sessionKey, agentId },
+        }, cancellationToken);
+
     public async Task PublishAgentEventAsync(
         string sessionKey,
         object data,
@@ -881,6 +917,21 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             type = "event",
             @event = "progressCard.changed",
             payload = new { sessionKey, revision },
+        }, cancellationToken);
+    }
+
+    public async Task CompleteProgressRefreshAsync(
+        string sessionKey,
+        CancellationToken cancellationToken = default)
+    {
+        var boards = _scenario.Boards
+            ?? throw new InvalidOperationException("The fixture server has no dashboard scenario.");
+        var completed = boards.CompleteProgressRefresh(sessionKey);
+        await PublishEventAsync(new
+        {
+            type = "event",
+            @event = "progressCard.changed",
+            payload = new { sessionKey = completed.SessionKey, revision = completed.Revision },
         }, cancellationToken);
     }
 

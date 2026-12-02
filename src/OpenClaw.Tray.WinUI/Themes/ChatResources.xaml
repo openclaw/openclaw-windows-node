@@ -11,6 +11,7 @@
             <SolidColorBrush x:Key="ChatTaskCardBrush" Color="{ThemeResource SolidBackgroundFillColorTertiary}" />
             <SolidColorBrush x:Key="ChatTaskPathBrush" Color="{ThemeResource SubtleFillColorSecondary}" />
             <SolidColorBrush x:Key="ChatTaskPromptBrush" Color="{ThemeResource SolidBackgroundFillColorBase}" />
+            <SolidColorBrush x:Key="ChatSessionDetailsSurfaceBrush" Color="{ThemeResource SolidBackgroundFillColorQuarternary}" />
             <SolidColorBrush x:Key="ChatStrokeBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
             <SolidColorBrush x:Key="ChatTextBrush" Color="{ThemeResource TextFillColorPrimary}" />
             <SolidColorBrush x:Key="ChatStrongTextBrush" Color="{ThemeResource TextFillColorPrimary}" />
@@ -87,6 +88,7 @@
             <SolidColorBrush x:Key="ChatTaskCardBrush" Color="{ThemeResource SolidBackgroundFillColorTertiary}" />
             <SolidColorBrush x:Key="ChatTaskPathBrush" Color="{ThemeResource SubtleFillColorSecondary}" />
             <SolidColorBrush x:Key="ChatTaskPromptBrush" Color="{ThemeResource SolidBackgroundFillColorBase}" />
+            <SolidColorBrush x:Key="ChatSessionDetailsSurfaceBrush" Color="{ThemeResource SolidBackgroundFillColorQuarternary}" />
             <SolidColorBrush x:Key="ChatStrokeBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
             <SolidColorBrush x:Key="ChatTextBrush" Color="{ThemeResource TextFillColorPrimary}" />
             <SolidColorBrush x:Key="ChatStrongTextBrush" Color="{ThemeResource TextFillColorPrimary}" />
@@ -161,6 +163,7 @@
             <SolidColorBrush x:Key="ChatTaskCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="ChatTaskPathBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
             <SolidColorBrush x:Key="ChatTaskPromptBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ChatSessionDetailsSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="ChatStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="ChatTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="ChatSecondaryTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
@@ -346,6 +349,9 @@
     <Style x:Key="ChatQueueDisabledIconStyle" TargetType="Path" BasedOn="{StaticResource ChatQueueIconStyle}">
         <Setter Property="Stroke" Value="{ThemeResource TextFillColorDisabledBrush}" />
     </Style>
+    <Style x:Key="ChatSessionDetailsSuccessIconStyle" TargetType="Path" BasedOn="{StaticResource ChatQueueIconStyle}">
+        <Setter Property="Stroke" Value="{ThemeResource ChatCopySuccessBrush}" />
+    </Style>
     <ControlTemplate x:Key="ChatWorkingClawTemplate" TargetType="Control">
         <ContentPresenter x:Name="ClawRoot" />
     </ControlTemplate>
@@ -423,6 +429,62 @@
         <Setter Property="MinHeight" Value="0" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
+    </Style>
+    <!-- The title bar's Details toggle, after the web chat's icon-only .chat-details-toggle, with the side
+         panel tabs' hover and selected fills. A ToggleButton raises combined CommonStates names. -->
+    <Style x:Key="ChatTitleBarToggleStyle" TargetType="ToggleButton">
+        <Setter Property="Background" Value="{ThemeResource SubtleButtonBackground}" />
+        <Setter Property="Foreground" Value="{ThemeResource SubtleButtonForeground}" />
+        <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-3" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <ContentPresenter x:Name="ContentPresenter" Background="{TemplateBinding Background}"
+                                      Foreground="{TemplateBinding Foreground}" CornerRadius="{TemplateBinding CornerRadius}"
+                                      Padding="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
+                                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                      AutomationProperties.AccessibilityView="Raw">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatToolActionHoverBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatToolActionHoverForegroundBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatToolActionHoverBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatToolActionHoverForegroundBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatPanelTabSelectedTextBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatPanelTabSelectedTextBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatPanelTabSelectedTextBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                    </ContentPresenter>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <Style x:Key="ChatQuestionOtherStyle" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource ChatQuestionOptionBrush}" />
