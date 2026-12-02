@@ -300,7 +300,8 @@ public sealed class NativeGatewayPackageClient
         var capabilities = ReadRecoveryCapabilities(root, package.Version, _logger);
         if (capabilities is not { Version: 1, PassiveStatus: true })
             throw UnsupportedRecovery();
-        RequireSuccess(root, result.ExitCode);
+        if (!IsPassiveInspectionLimit(root, result.ExitCode))
+            RequireSuccess(root, result.ExitCode);
 
         JsonElement host = RequiredObject(root, "host");
         if (RequiredInt(host, "version") != 1)
@@ -329,7 +330,10 @@ public sealed class NativeGatewayPackageClient
             (target is null || !target.Matches(operation.Target) ||
              operationId is null || operation.Id != operationId))
             throw UnsupportedRecovery();
+        // "lifecycle-busy" is either a lock that prevented this read, which carries no target or
+        // operation, or the recorded reason of an operation that was blocked at admission.
         if (reason == "lifecycle-busy" &&
+            operation is not { Outcome: "blocked", Reason: "lifecycle-busy" } &&
             (target is not null || operation is not null || operationId is not null))
             throw UnsupportedRecovery();
 
@@ -676,7 +680,8 @@ public sealed class NativeGatewayPackageClient
             "target-changed" or "operation-conflict" or "operation-not-found" or
             "worker-unconfirmed" or "planning-interrupted" or "planning-failed" or
             "mutation-surface-unsupported" or "stale-plan" or "invalid-options" or
-            "lifecycle-busy" or "start-disabled"
+            "lifecycle-busy" or "start-disabled" or "not-observed" or "journal-unreadable" or
+            "setup-required" or "cannot-inspect" or "operation-pending" or "recovery-blocked"
             ? reason
             : "unknown";
     }
@@ -796,6 +801,23 @@ public sealed class NativeGatewayPackageClient
 
     private static bool ReportsFailure(JsonElement root) =>
         root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False;
+
+    /// <summary>
+    /// Passive status reports what it could not inspect with exit code 1 and <c>ok=false</c>,
+    /// but still returns a typed host record. Only these documented reasons are status; any
+    /// other failure remains a command failure.
+    /// </summary>
+    private static bool IsPassiveInspectionLimit(JsonElement root, int exitCode) =>
+        exitCode == 1 &&
+        ReportsFailure(root) &&
+        root.TryGetProperty("host", out JsonElement host) &&
+        host.ValueKind == JsonValueKind.Object &&
+        host.TryGetProperty("observation", out JsonElement observation) &&
+        observation.ValueKind == JsonValueKind.String &&
+        observation.GetString() == "cannot-inspect" &&
+        host.TryGetProperty("reason", out JsonElement reason) &&
+        reason.ValueKind == JsonValueKind.String &&
+        reason.GetString() is "lifecycle-busy" or "journal-unreadable" or "setup-required" or "cannot-inspect";
 
     private static string? ReadFailureMessage(JsonElement root)
     {

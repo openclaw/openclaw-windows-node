@@ -5286,6 +5286,9 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
     <value>Het pakket heeft dit verzoek geblokkeerd. Een voltooid herstel is niet bevestigd. Controleer de bewerkingsstatus voordat u een andere herstelactie uitvoert.</value>
   </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedTargetChanged" xml:space="preserve">
+    <value>Er is nog een onvoltooid herstel van een eerder Gateway-pakket of een eerdere sessie vastgelegd. OpenClaw heeft het bewaard en geen nieuwe bewerking gestart. Voer clawctl collect-logs uit om Gateway-diagnostiek te verzamelen voordat u het opnieuw probeert.</value>
+  </data>
   <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
     <value>De herstelbewerking is mislukt. Het effect op Gateway-gegevens is niet bevestigd. Controleer de status voordat u een nieuwe bewerking start.</value>
   </data>

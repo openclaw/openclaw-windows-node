@@ -258,22 +258,18 @@ internal sealed record ConnectionPagePlan
             settings);
     }
 
+    /// <summary>
+    /// An operation for the current target is shown even when live Gateway state could not be
+    /// inspected. Without one, "no operation" is reported only for reasons where the package
+    /// read the target's journal; a busy lock, unreadable journal, unready setup, or unknown
+    /// reason stays uncertain.
+    /// </summary>
     internal static (
         string? OperationId,
         NativeGatewayRecoveryOperationResult? Operation,
         string? StatusResourceKey) ProjectNativeGatewayRecoveryStatus(
         NativeGatewayPassiveStatus status)
     {
-        if (status.Observation == "cannot-inspect")
-        {
-            return (
-                status.OperationId,
-                null,
-                status.Reason == "lifecycle-busy"
-                    ? "ConnectionPage_GatewayRecoveryBusy"
-                    : "ConnectionPage_GatewayRecoveryStatusUnavailable");
-        }
-
         if (status.Operation is { } operation)
         {
             return (
@@ -285,7 +281,16 @@ internal sealed record ConnectionPagePlan
         if (status.OperationId is { } operationId)
             return (operationId, null, "ConnectionPage_GatewayRecoveryUnknown");
 
-        return (null, null, "ConnectionPage_GatewayRecoveryNoOperation");
+        if (status.Observation == "observed" ||
+            status.Reason is "not-observed" or "start-disabled" or "cannot-inspect")
+            return (null, null, "ConnectionPage_GatewayRecoveryNoOperation");
+
+        return (
+            null,
+            null,
+            status.Reason == "lifecycle-busy"
+                ? "ConnectionPage_GatewayRecoveryBusy"
+                : "ConnectionPage_GatewayRecoveryStatusUnavailable");
     }
 
     /// <summary>
@@ -326,8 +331,14 @@ internal sealed record ConnectionPagePlan
                                AdmissionConfirmed: false,
                                StartConfirmed: false,
                            } => "ConnectionPage_GatewayRecoveryBlockedCoverage",
+            // Passive status reads only the current target, so it cannot reveal this blocker.
+            "blocked" when result.Reason == "target-changed" => "ConnectionPage_GatewayRecoveryBlockedTargetChanged",
             "blocked" => "ConnectionPage_GatewayRecoveryBlocked",
             "failed" => "ConnectionPage_GatewayRecoveryFailed",
+            // An earlier target's unfinished operation still blocks every new start.
+            "expired" when result.Reason == "target-changed" &&
+                           result.Operation?.Outcome is "queued" or "running"
+                => "ConnectionPage_GatewayRecoveryBlockedTargetChanged",
             "expired" or "not-found" => "ConnectionPage_GatewayRecoveryNoOperation",
             _ => "ConnectionPage_GatewayRecoveryUnknown",
         };

@@ -186,31 +186,119 @@ public sealed class NativeGatewayPackageClientTests
         new JsonObject
         {
             ["ok"] = ok, ["schemaVersion"] = 1, ["command"] = "gateway-service repair start",
-            ["integration"] = new JsonObject
-            {
-                ["kind"] = "isolated-session", ["version"] = 1,
-                ["gatewayRecovery"] = new JsonObject
-                {
-                    ["version"] = 1, ["repairOperations"] = true, ["passiveStatus"] = true,
-                    ["artifactPreparation"] = true, ["doctorUpdatePhaseProtocol"] = 1
-                }
-            },
+            ["integration"] = RecoveryIntegration(),
             ["outcome"] = outcome,
             ["reason"] = reason,
-            ["operation"] = new JsonObject
-            {
-                ["version"] = 1, ["id"] = operationId, ["phase"] = "doctor",
-                ["outcome"] = operationOutcome ?? outcome,
-                ["target"] = new JsonObject
-                {
-                    ["applicationId"] = "OpenClaw.Gateway_123456789abcd!App", ["sandboxId"] = "sandbox",
-                    ["generation"] = "1", ["packageVersion"] = packageVersion ?? s_package.Version,
-                    ["applicationDirectory"] = @"C:\package"
-                },
-                ["restart"] = false, ["startRevoked"] = false, ["backupVerified"] = false,
-                ["doctorCompleted"] = false, ["admissionConfirmed"] = false, ["startConfirmed"] = false
-            }
+            ["operation"] = RecoveryOperation(operationId, operationOutcome ?? outcome, packageVersion)
         }.ToJsonString();
+
+    [Theory]
+    [InlineData(0, "not-observed", null, null)]
+    [InlineData(1, "lifecycle-busy", null, null)]
+    [InlineData(1, "journal-unreadable", null, null)]
+    [InlineData(1, "setup-required", null, null)]
+    [InlineData(1, "cannot-inspect", "running", null)]
+    [InlineData(1, "lifecycle-busy", "blocked", "lifecycle-busy")]
+    public async Task PassiveStatusReadsDocumentedInspectionLimitsAsStatus(
+        int exitCode, string reason, string? operationOutcome, string? operationReason)
+    {
+        var client = new NativeGatewayPackageClient((_, args, _) =>
+        {
+            Assert.Equal(["status", "--passive", "--json"], args);
+            return Task.FromResult(new NativeGatewayCommandResult(exitCode,
+                PassiveStatusReceipt(exitCode == 0, "cannot-inspect", reason, operationOutcome, operationReason)));
+        });
+
+        var status = await client.GetPassiveRecoveryStatusAsync(s_package, default);
+
+        Assert.Equal("cannot-inspect", status.Observation);
+        Assert.Equal(reason, status.Reason);
+        Assert.Equal(operationOutcome is null ? null : InFlightOperationId, status.OperationId);
+        Assert.Equal(operationOutcome, status.Operation?.Outcome);
+        Assert.Equal(operationReason, status.Operation?.Reason);
+    }
+
+    [Theory]
+    [InlineData(1, false, "cannot-inspect", "not-observed")]
+    [InlineData(1, false, "cannot-inspect", "unrecognized")]
+    [InlineData(1, false, "observed", "lifecycle-busy")]
+    [InlineData(1, true, "cannot-inspect", "lifecycle-busy")]
+    [InlineData(2, false, "cannot-inspect", "lifecycle-busy")]
+    [InlineData(1, false, null, null)]
+    public async Task PassiveStatusFailureOutsideTheDocumentedInspectionLimitsRemainsACommandFailure(
+        int exitCode, bool ok, string? observation, string? reason)
+    {
+        var client = new NativeGatewayPackageClient((_, _, _) => Task.FromResult(
+            new NativeGatewayCommandResult(exitCode, PassiveStatusReceipt(ok, observation, reason))));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.GetPassiveRecoveryStatusAsync(s_package, default));
+    }
+
+    [Fact]
+    public async Task PassiveStatusRejectsABusyReadThatAlsoReportsAnUnfinishedOperation()
+    {
+        var client = new NativeGatewayPackageClient((_, _, _) => Task.FromResult(new NativeGatewayCommandResult(1,
+            PassiveStatusReceipt(false, "cannot-inspect", "lifecycle-busy", operationOutcome: "running"))));
+
+        await Assert.ThrowsAsync<NativeGatewayContractException>(() =>
+            client.GetPassiveRecoveryStatusAsync(s_package, default));
+    }
+
+    private static string PassiveStatusReceipt(
+        bool ok,
+        string? observation,
+        string? reason,
+        string? operationOutcome = null,
+        string? operationReason = null)
+    {
+        var root = new JsonObject
+        {
+            ["ok"] = ok, ["schemaVersion"] = 1, ["command"] = "status",
+            ["integration"] = RecoveryIntegration()
+        };
+        if (observation is null) return root.ToJsonString();
+
+        var host = new JsonObject
+        {
+            ["version"] = 1, ["sessionState"] = operationOutcome is null ? "unknown" : "recorded",
+            ["gatewayState"] = "unknown", ["observation"] = observation, ["reason"] = reason
+        };
+        if (operationOutcome is not null)
+        {
+            host["target"] = RecoveryTarget(packageVersion: null);
+            host["operationId"] = InFlightOperationId;
+            host["operation"] = RecoveryOperation(InFlightOperationId, operationOutcome, packageVersion: null);
+            if (operationReason is not null) host["operation"]!["reason"] = operationReason;
+        }
+        root["host"] = host;
+        return root.ToJsonString();
+    }
+
+    private static JsonObject RecoveryIntegration() => new()
+    {
+        ["kind"] = "isolated-session", ["version"] = 1,
+        ["gatewayRecovery"] = new JsonObject
+        {
+            ["version"] = 1, ["repairOperations"] = true, ["passiveStatus"] = true,
+            ["artifactPreparation"] = true, ["doctorUpdatePhaseProtocol"] = 1
+        }
+    };
+
+    private static JsonObject RecoveryOperation(string operationId, string outcome, string? packageVersion) => new()
+    {
+        ["version"] = 1, ["id"] = operationId, ["phase"] = "doctor", ["outcome"] = outcome,
+        ["target"] = RecoveryTarget(packageVersion),
+        ["restart"] = false, ["startRevoked"] = false, ["backupVerified"] = false,
+        ["doctorCompleted"] = false, ["admissionConfirmed"] = false, ["startConfirmed"] = false
+    };
+
+    private static JsonObject RecoveryTarget(string? packageVersion) => new()
+    {
+        ["applicationId"] = "OpenClaw.Gateway_123456789abcd!App", ["sandboxId"] = "sandbox",
+        ["generation"] = "1", ["packageVersion"] = packageVersion ?? s_package.Version,
+        ["applicationDirectory"] = @"C:\package"
+    };
 
     [Theory]
     [InlineData("status")]

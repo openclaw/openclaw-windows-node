@@ -5285,6 +5285,9 @@
   <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
     <value>包已阻止此请求。未确认修复完成。请先检查操作状态，再执行其他恢复操作。</value>
   </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedTargetChanged" xml:space="preserve">
+    <value>仍记录着来自先前 Gateway 包或会话的未完成恢复。OpenClaw 已保留该记录，且未启动任何新操作。请先运行 clawctl collect-logs 收集 Gateway 诊断信息，然后再重试。</value>
+  </data>
   <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
     <value>恢复操作失败。无法确认其对 Gateway 数据的影响。开始其他操作前请先检查状态。</value>
   </data>

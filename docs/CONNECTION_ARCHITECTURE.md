@@ -983,9 +983,30 @@ acknowledgment is uncertain, it queries that ID rather than replaying the
 request. An operation ID without a result body remains uncertain and keeps the
 start action disabled. Passive `status --passive --json` can recover the
 operation ID after a page or app restart. When a result body is present, its
-operation ID and target must match the passive snapshot. Its inability to
-inspect is shown as busy or unavailable, not as evidence that no operation
-exists.
+operation ID and target must match the passive snapshot. That operation is
+shown even when the package could not inspect live Gateway state. Passive status
+returns documented inspection limits (`lifecycle-busy`, `journal-unreadable`,
+`setup-required`, `cannot-inspect`) with exit code 1 and `ok: false`; Companion
+reads those as typed status, not as a command failure. A `lifecycle-busy` read
+carries no target or operation unless it reports the target's operation that was
+itself blocked with `lifecycle-busy` at admission. Without an operation, a
+busy lifecycle is shown as busy, and an unreadable journal, unready setup or
+unknown reason is shown as unavailable rather than as evidence that no operation
+exists. Only reasons for which the package read the current target's journal
+(`not-observed`, `start-disabled`, `cannot-inspect`) report that no operation is
+recorded.
+
+Passive status sees only the current package target. An unfinished operation
+from an earlier package or session is still in the journal, and blocks every new
+start, when `repair start` is blocked with `target-changed`, or when
+`repair status` reports `expired` with `target-changed` while that earlier
+operation is still queued or running. Companion shows dedicated guidance to keep
+it and run `clawctl collect-logs`; it stops tracking the ID and neither adopts
+nor deletes that operation. An `expired` result whose earlier operation is
+terminal, or that has no operation, is shown as no current operation. A later
+passive check cannot see the earlier target, so it replaces that guidance with
+no current operation even though new starts remain blocked; the package does not
+report that block through passive status.
 
 The UI reports completion only when the operation confirms a verified backup,
 completed Doctor work, confirmed admission, and confirmed Gateway start. A

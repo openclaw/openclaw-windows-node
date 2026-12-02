@@ -225,6 +225,120 @@ public sealed class ConnectionPageProtocolCompatibilityTests
     }
 
     [Theory]
+    [InlineData("cannot-inspect", "running", null)]
+    [InlineData("cannot-inspect", "blocked", null)]
+    [InlineData("lifecycle-busy", "blocked", "lifecycle-busy")]
+    public void PassiveGatewayRecoveryStatus_ShowsTheTargetsOperationWhenLiveStateCannotBeInspected(
+        string reason,
+        string outcome,
+        string? operationReason)
+    {
+        var operation = new NativeGatewayRecoveryOperationResult(
+            outcome,
+            RecoveryOperation(outcome, operationReason),
+            Reason: operationReason);
+
+        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(
+            PassiveCannotInspect(reason, "operation-2", operation));
+
+        Assert.Equal("operation-2", projection.OperationId);
+        Assert.Same(operation, projection.Operation);
+        Assert.Null(projection.StatusResourceKey);
+    }
+
+    [Theory]
+    [InlineData("not-observed", "ConnectionPage_GatewayRecoveryNoOperation")]
+    [InlineData("start-disabled", "ConnectionPage_GatewayRecoveryNoOperation")]
+    [InlineData("cannot-inspect", "ConnectionPage_GatewayRecoveryNoOperation")]
+    [InlineData("lifecycle-busy", "ConnectionPage_GatewayRecoveryBusy")]
+    [InlineData("journal-unreadable", "ConnectionPage_GatewayRecoveryStatusUnavailable")]
+    [InlineData("setup-required", "ConnectionPage_GatewayRecoveryStatusUnavailable")]
+    [InlineData("unknown", "ConnectionPage_GatewayRecoveryStatusUnavailable")]
+    public void PassiveGatewayRecoveryStatus_ReportsNoOperationOnlyWhenTheTargetsJournalWasRead(
+        string reason,
+        string expectedStatusResourceKey)
+    {
+        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(
+            PassiveCannotInspect(reason, operationId: null, operation: null));
+
+        Assert.Null(projection.OperationId);
+        Assert.Null(projection.Operation);
+        Assert.Equal(expectedStatusResourceKey, projection.StatusResourceKey);
+    }
+
+    private static readonly NativeGatewayRecoveryTarget CurrentRecoveryTarget =
+        new("app", "sandbox", "1", "1.0.0", @"C:\gateway");
+
+    private static NativeGatewayRecoveryOperation RecoveryOperation(
+        string outcome,
+        string? reason,
+        NativeGatewayRecoveryTarget? target = null) =>
+        new(
+            "operation-2",
+            target ?? CurrentRecoveryTarget,
+            Phase: "doctor",
+            Outcome: outcome,
+            Restart: false,
+            StartRevoked: false,
+            BackupVerified: false,
+            DoctorCompleted: false,
+            AdmissionConfirmed: false,
+            StartConfirmed: false,
+            Reason: reason);
+
+    // The package reports its target whenever it read that target's journal; a busy lock,
+    // unreadable journal, or unready setup reports none.
+    private static NativeGatewayPassiveStatus PassiveCannotInspect(
+        string reason,
+        string? operationId,
+        NativeGatewayRecoveryOperationResult? operation) =>
+        new(
+            Target: operation is not null || reason is "not-observed" or "start-disabled" or "cannot-inspect"
+                ? CurrentRecoveryTarget
+                : null,
+            ExpectedRunning: null,
+            SessionState: "recorded",
+            GatewayState: "unknown",
+            Observation: "cannot-inspect",
+            Reason: reason,
+            OperationId: operationId,
+            Operation: operation,
+            RecoveryCapabilities: new NativeGatewayRecoveryCapabilities(
+                1,
+                RepairOperations: true,
+                PassiveStatus: true,
+                ArtifactPreparation: true,
+                DoctorUpdatePhaseProtocol: 1));
+
+    [Theory]
+    [InlineData("blocked", null, "ConnectionPage_GatewayRecoveryBlockedTargetChanged")]
+    [InlineData("expired", "queued", "ConnectionPage_GatewayRecoveryBlockedTargetChanged")]
+    [InlineData("expired", "running", "ConnectionPage_GatewayRecoveryBlockedTargetChanged")]
+    [InlineData("expired", "completed", "ConnectionPage_GatewayRecoveryNoOperation")]
+    [InlineData("expired", null, "ConnectionPage_GatewayRecoveryNoOperation")]
+    public void GatewayRecoveryResult_ExplainsAnEarlierTargetsOperationWithoutTrackingIt(
+        string outcome,
+        string? earlierOperationOutcome,
+        string expectedStatusResourceKey)
+    {
+        var earlierOperation = earlierOperationOutcome is null
+            ? null
+            : RecoveryOperation(
+                earlierOperationOutcome,
+                reason: null,
+                new NativeGatewayRecoveryTarget("app", "sandbox", "0", "0.9.0", @"C:\gateway-earlier"));
+
+        // The package client returns an expired operation only for the ID that was queried, and
+        // removes an earlier target's operation from a blocked start.
+        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryResult(
+            new NativeGatewayRecoveryOperationResult(outcome, earlierOperation, Reason: "target-changed"),
+            currentOperationId: "operation-2");
+
+        Assert.Null(projection.OperationId);
+        Assert.Equal(expectedStatusResourceKey, projection.StatusResourceKey);
+    }
+
+    [Theory]
     [InlineData("queued", "operation-2", "ConnectionPage_GatewayRecoveryQueued")]
     [InlineData("running", "operation-2", "ConnectionPage_GatewayRecoveryRunning")]
     [InlineData("unknown", "operation-2", "ConnectionPage_GatewayRecoveryUnknown")]

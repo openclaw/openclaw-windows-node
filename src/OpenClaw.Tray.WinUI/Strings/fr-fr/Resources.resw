@@ -5285,6 +5285,9 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
     <value>Le package a bloqué cette demande. Il n’a pas confirmé la fin d’une réparation. Vérifiez l’état de l’opération avant toute autre action de récupération.</value>
   </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedTargetChanged" xml:space="preserve">
+    <value>Une récupération inachevée provenant d’un package ou d’une session Gateway antérieurs est toujours enregistrée. OpenClaw l’a conservée et n’a lancé aucune nouvelle opération. Exécutez clawctl collect-logs pour collecter les diagnostics du Gateway avant de réessayer.</value>
+  </data>
   <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
     <value>La récupération a échoué. Son effet sur les données du Gateway n’est pas confirmé. Vérifiez l’état avant de lancer une autre opération.</value>
   </data>
