@@ -201,6 +201,27 @@ public sealed class AccessibilityThemeResourceSourceTests
         Assert.Equal(expected, announcements);
     }
 
+    [Fact]
+    public void GatewayHostActions_AnnounceFinalResultsOnly()
+    {
+        var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
+        Assert.Contains("gateway in {accessPlan.DistroName}…\", announce: false);", source);
+        Assert.Contains("Reconnecting…\", announce: false);", source);
+        Assert.Contains("AutomationAnnouncer.Announce(this, $\"Gateway {PastTense(action)}.\");", source);
+    }
+
+    [Theory]
+    [InlineData("private void OnAddBack(")]
+    [InlineData("private async Task OnAddSaveAsync(")]
+    public void LeavingTheAddForm_StopsThePendingConnectivityProbe(string method)
+    {
+        var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
+        var start = source.IndexOf(method, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"{method} not found");
+        var end = source.IndexOf("\n    private ", start + method.Length, StringComparison.Ordinal);
+        Assert.Contains("StopConnectivityTest();", source[start..end]);
+    }
+
     private static string ReadSource(params string[] relativePathParts)
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();

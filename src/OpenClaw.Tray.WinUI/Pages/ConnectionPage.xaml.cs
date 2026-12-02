@@ -519,7 +519,8 @@ public sealed partial class ConnectionPage : Page
             _activeHostAccessPlan.TerminalLabel);
     }
 
-    private void SetGatewayHostActionStatus(string message, bool isError = false)
+    // Only final results are announced; pass announce: false for in-progress text.
+    private void SetGatewayHostActionStatus(string message, bool isError = false, bool announce = true)
     {
         _gatewayHostStatusGatewayId = string.IsNullOrWhiteSpace(message) ? null : _activeHostAccessPlan.GatewayId;
         GatewayHostActionStatusText.Text = message;
@@ -529,7 +530,8 @@ public sealed partial class ConnectionPage : Page
         GatewayHostActionStatusPanel.Visibility = string.IsNullOrWhiteSpace(message) && !_gatewayHostActionInProgress
             ? Visibility.Collapsed
             : Visibility.Visible;
-        AutomationAnnouncer.Announce(this, message, isError);
+        if (announce)
+            AutomationAnnouncer.Announce(this, message, isError);
     }
 
     private void ClearGatewayHostActionStatus()
@@ -2067,8 +2069,7 @@ public sealed partial class ConnectionPage : Page
     {
         _editingGatewayId = null;
         _userIntent = UserIntent.None;
-        // A probe finishing after the form closes must not announce a stale result.
-        _connectivityTestCts?.Cancel();
+        StopConnectivityTest();
         // Clear transient form state so re-entering is fresh
         AddResultText.Text = "";
         AddSetupCodeBox.Text = "";
@@ -2320,7 +2321,7 @@ public sealed partial class ConnectionPage : Page
         _gatewayHostActionInProgress = true;
         ApplyGatewayHostAccess(_currentPlan);
         var verb = WslGatewayControlCommandBuilder.ToVerb(action);
-        SetGatewayHostActionStatus($"{ActionInProgressLabel(action)} gateway in {accessPlan.DistroName}…");
+        SetGatewayHostActionStatus($"{ActionInProgressLabel(action)} gateway in {accessPlan.DistroName}…", announce: false);
 
         // Suppress managed-local auto-repair from STARTING a new repair while this manual action runs,
         // so the two paths don't kick off concurrent distro restarts (an already-in-flight repair is
@@ -2407,7 +2408,8 @@ public sealed partial class ConnectionPage : Page
                 return;
             }
 
-            SetGatewayHostActionStatus($"Gateway {PastTense(action)}. Reconnecting…");
+            SetGatewayHostActionStatus($"Gateway {PastTense(action)}. Reconnecting…", announce: false);
+            AutomationAnnouncer.Announce(this, $"Gateway {PastTense(action)}.");
             BeginReconnectMask();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -2857,6 +2859,14 @@ public sealed partial class ConnectionPage : Page
             DirectTokenBox.Text = "";
     }
 
+    // A probe finishing after the form is saved or closed must not show or announce a stale result.
+    private void StopConnectivityTest()
+    {
+        _connectivityTestCts?.Cancel();
+        AddTestResultText.Text = "";
+        AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+    }
+
     private void ScheduleConnectivityTest(string? rawUrl)
     {
         _connectivityTestCts?.Cancel();
@@ -2957,6 +2967,7 @@ public sealed partial class ConnectionPage : Page
     {
         var tag = ActiveAddPaneTag();
         AddResultText.Text = "";
+        StopConnectivityTest();
         try
         {
             switch (tag)
