@@ -17,6 +17,7 @@ internal sealed record ChatQuestionSnapshot(IReadOnlyList<ChatQuestionPrompt> Pr
 internal sealed class ChatQuestionCoordinator : IDisposable
 {
     internal const string ReadError = "An agent question could not be read. Open web chat to respond.";
+    private const string UnconfirmedError = "The answer was not confirmed. Checking its status.";
     private const int MaxRetryShift = 2;
     // Consecutive failed reads before the checking notice becomes a read error.
     private const int FailuresBeforeNotice = 3;
@@ -365,7 +366,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                         NeedsRefresh = true,
                         AwaitingResolution = true,
                         Revision = ++_revision,
-                        Error = "The answer was not confirmed. Checking its status.",
+                        Error = UnconfirmedError,
                     };
                 _retryAttempt = 0;
                 ScheduleRetryLocked(generation);
@@ -402,11 +403,12 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             request = request with { Status = terminal.Status };
         else if (request.Status != "pending")
             _resolved[request.Id] = (request.Status, _revision + 1);
-        // ALREADY_TERMINAL also covers in-flight or unknown Gateway commits.
-        // A pending read cannot make that answer safe to submit again.
-        var awaitingResolution = request.Status == "pending" && previous?.AwaitingResolution == true;
         var locallyExpired = request.Status == "pending"
             && request.ExpiresAtMs <= _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        // ALREADY_TERMINAL and a local expiry during submission both leave a Gateway commit unknown.
+        // A pending read cannot make that answer safe to submit again.
+        var awaitingResolution = request.Status == "pending"
+            && (previous?.AwaitingResolution == true || (locallyExpired && previous?.Submitting == true));
         if (locallyExpired)
             request = request with { Status = "expired" };
         var pending = request.Status == "pending";
@@ -461,6 +463,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 {
                     Submitting = false,
                     NeedsRefresh = pair.Value.Request.Status == "pending" || pair.Value.LocallyExpired,
+                    // A reply that could settle an uncertain answer is lost with this connection.
+                    Error = pair.Value.AwaitingResolution ? pair.Value.Error ?? UnconfirmedError : pair.Value.Error,
                     Revision = ++_revision,
                 };
         }
