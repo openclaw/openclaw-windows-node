@@ -389,6 +389,9 @@ try {
             [pscustomobject]@{ ProcessId = 19; ExecutablePath = $ps; CommandLine = "`"$ps`" -File $directory\cleanup.ps1 -Family $family"; CreationDate = 'c19' }
             [pscustomobject]@{ ProcessId = 20; ExecutablePath = $ps; CommandLine = "`"$ps`" -File `"$directory\cleanup.ps1.bak`" -Family $family"; CreationDate = 'c20' }
             [pscustomobject]@{ ProcessId = 21; ExecutablePath = $ps; CommandLine = "`"$ps`" -File `"$directory\cleanup.ps1`" -Family $($family.ToUpperInvariant())"; CreationDate = 'c21' }
+            # Text inside another argument is not a -File launch, and a host takes only the family argument.
+            [pscustomobject]@{ ProcessId = 22; ExecutablePath = $ps; CommandLine = "`"$ps`" -Command `"Get-Item -File $directory\cleanup.ps1 -Family $family -Force`""; CreationDate = 'c22' }
+            [pscustomobject]@{ ProcessId = 23; ExecutablePath = $hostExe; CommandLine = "`"$hostExe`" --other $family"; CreationDate = 'c23' }
         )
         # The live view is what Stop-CleanProcess revalidates against just before killing.
         $script:live = @{}
@@ -398,7 +401,15 @@ try {
             if ($Filter -match 'ProcessId = (\d+)') { $hit = $script:live[[int]$Matches[1]]; if ($hit) { $hit } ; return }
             $script:processes
         }
-        function Stop-Process { param($Id, [switch]$Force) $script:taskEvents.Add("kill:$Id") }
+        function Stop-Process { throw 'TEST FAILURE: workers must be killed through a held handle' }
+        function Open-CleanProcessHandle {
+            param($Id)
+            if (-not $script:live.ContainsKey([int]$Id)) { return $null }
+            $handle = [pscustomobject]@{ Id = $Id; HasExited = $false }
+            $handle | Add-Member ScriptMethod Kill { $script:taskEvents.Add("kill:$($this.Id)") }
+            $handle | Add-Member ScriptMethod Dispose { }
+            $handle
+        }
         Remove-CleanGatewayCleanupTask $entry
         Assert-True (($script:taskEvents -join ',') -eq 'stop,unregister,kill:11,kill:12,kill:17,kill:19') "Unexpected removal sequence: $($script:taskEvents -join ',')"
         $script:taskEvents.Clear()
@@ -502,10 +513,24 @@ try {
         Save-Receipt
         Assert-Throws { Get-CleanModels @((Get-Item $receiptFile)) } 'exact Hugging Face'
     }
-    Test-Case 'PID reuse never stops a replacement process' {
-        function Get-CimInstance { [pscustomobject]@{ ProcessId = 42; ExecutablePath = 'C:\other.exe'; CreationDate = 'new' } }
-        function Stop-Process { throw 'TEST FAILURE: a real stop was attempted' }
+    Test-Case 'PID reuse never stops a replacement process, and the PID is pinned before its identity is checked' {
+        $script:pidEvents = [Collections.Generic.List[string]]::new()
+        $script:liveIdentity = [pscustomobject]@{ ProcessId = 42; ExecutablePath = 'C:\other.exe'; CreationDate = 'new' }
+        function Get-CimInstance { $script:pidEvents.Add('check'); $script:liveIdentity }
+        function Stop-Process { throw 'TEST FAILURE: a stop by PID was attempted' }
+        function Open-CleanProcessHandle {
+            param($Id)
+            $script:pidEvents.Add("open:$Id")
+            $handle = [pscustomobject]@{ HasExited = $false }
+            $handle | Add-Member ScriptMethod Kill { $script:pidEvents.Add('kill') }
+            $handle | Add-Member ScriptMethod Dispose { $script:pidEvents.Add('close') }
+            $handle
+        }
         Assert-Throws { Stop-CleanProcess ([pscustomobject]@{ ProcessId = 42; ExecutablePath = 'C:\owned.exe'; CreationDate = 'old' }) } 'changed identity'
+        Assert-True (($script:pidEvents -join ',') -eq 'open:42,check,close') "A replacement was not refused through a held handle: $($script:pidEvents -join ',')"
+        $script:pidEvents.Clear()
+        Stop-CleanProcess $script:liveIdentity
+        Assert-True (($script:pidEvents -join ',') -eq 'open:42,check,kill,close') "The verified process was not killed through its held handle: $($script:pidEvents -join ',')"
     }
     Test-Case 'process ownership compares short and long paths without changing PID identity observations' {
         $fso = New-Object -ComObject Scripting.FileSystemObject
@@ -593,6 +618,7 @@ try {
         function Get-CimInstance { param($ClassName) Assert-True ($ClassName -eq 'Win32_Process') 'Unexpected live inventory.'; $state.Processes }
         function Get-CleanDistroRecords { $state.Distros }
         function Stop-Process { throw 'Isolated mode must not stop any process.' }
+        function Open-CleanProcessHandle { throw 'Isolated mode must not stop any process.' }
         function Remove-Item {
             [CmdletBinding()]
             param([string[]]$LiteralPath, [switch]$Recurse, [switch]$Force)
@@ -902,6 +928,15 @@ try {
         Assert-True (-not (Test-Path -LiteralPath $Directory) -or $script:cleanupLockHeld.Invoke($Directory)) 'Cleanup workers were stopped without holding the lock.'
         $script:workerScans.Add("$(Split-Path -Leaf $Directory)@$($script:events.Count)")
     }
+    # Records whether a late worker could still find owned.json at the moment the locks are released.
+    $script:ownedProbe = $null
+    $script:ownedAtRelease = [Collections.Generic.List[bool]]::new()
+    function Close-CleanLocks {
+        param($Locks)
+        if ($script:ownedProbe -and @($Locks).Count) { $script:ownedAtRelease.Add((Test-Path -LiteralPath $script:ownedProbe)) }
+        foreach ($lock in @($Locks)) { $lock.Dispose() }
+        $Locks.Clear()
+    }
     $script:cleanupLockHeld = {
         param($Directory)
         try { [IO.File]::Open("$Directory\cleanup.lock", 'OpenOrCreate', 'ReadWrite', 'None').Dispose(); return $false }
@@ -1012,7 +1047,10 @@ try {
         } finally { $worker.Dispose(); $env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS = $null }
         Assert-True ($events.Count -eq 0 -and $script:cleanupTasks.Count -eq 1 -and (Test-Path -LiteralPath "$store\owned.json")) 'A busy cleanup worker did not stop the run before mutation.'
         $script:workerScans.Clear()
+        $script:ownedProbe = "$store\owned.json"
         Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-task-reports"
+        $script:ownedProbe = $null
+        Assert-True ($script:ownedAtRelease.Count -gt 0 -and -not $script:ownedAtRelease[0]) 'owned.json was still present when the cleanup locks were released.'
         Assert-True ($script:cleanupTaskRemovedAfter -eq 1) 'Cleanup task must be removed after teardown and before package removal.'
         Assert-True (($script:workerScans -join ',') -eq 'OpenClawFoundation.OpenClaw_rfcbke2p71se2@1') "Workers were not stopped after teardown and before package removal: $($script:workerScans -join ',')"
         Assert-True (($events -join ',') -eq 'teardown,package') 'Unexpected lifecycle order.'

@@ -476,14 +476,25 @@ function Get-CleanProcesses([string[]]$OwnedRoots) {
     }
 }
 
+function Open-CleanProcessHandle([int]$Id) {
+    try { $process = [Diagnostics.Process]::GetProcessById($Id) } catch [ArgumentException] { return $null }
+    try { $null = $process.Handle } catch { $process.Dispose(); if ($_.Exception -is [InvalidOperationException]) { return $null }; throw }
+    $process
+}
+
 function Stop-CleanProcess($Expected) {
-    $current = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($Expected.ProcessId)" -ErrorAction Stop)
-    if ($current.Count -eq 0) { return }
-    if ($current.Count -ne 1 -or $current[0].ExecutablePath -ne $Expected.ExecutablePath -or
-        $current[0].CreationDate -ne $Expected.CreationDate) {
-        throw "PID $($Expected.ProcessId) changed identity. Cleanup stopped."
-    }
-    Stop-Process -Id $Expected.ProcessId -Force -ErrorAction Stop
+    # An open handle pins the PID, so the identity checked below is the process that is killed.
+    $process = Open-CleanProcessHandle $Expected.ProcessId
+    if (-not $process) { return }
+    try {
+        $current = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($Expected.ProcessId)" -ErrorAction Stop)
+        if ($current.Count -eq 0) { return }
+        if ($current.Count -ne 1 -or $current[0].ExecutablePath -ne $Expected.ExecutablePath -or
+            $current[0].CreationDate -ne $Expected.CreationDate) {
+            throw "PID $($Expected.ProcessId) changed identity. Cleanup stopped."
+        }
+        try { $process.Kill() } catch [InvalidOperationException] { if (-not $process.HasExited) { throw } }
+    } finally { $process.Dispose() }
 }
 
 function Invoke-CleanNativeCommand([string]$FilePath, [string]$Arguments, [int]$TimeoutMilliseconds = 240000) {
@@ -710,8 +721,11 @@ function Remove-CleanGatewayCleanupTask($Entry) {
 function Stop-CleanGatewayCleanupWorkers([string]$Directory) {
     $family = Split-Path -Leaf $Directory
     $powershell = Get-CleanFullPath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe')
-    $hostFamily = '\s' + [regex]::Escape($family) + '\s*$'
-    $script = '(?i)\s-File\s+"?' + [regex]::Escape("$Directory\cleanup.ps1") + '"?\s+-Family\s+(\S+)(?:\s|$)'
+    # Anchored at the executable token so text inside another argument (e.g. -Command) never matches.
+    $hostFamily = '^(?:"[^"]*"|\S+)\s+' + [regex]::Escape($family) + '\s*$'
+    $scriptPath = [regex]::Escape("$Directory\cleanup.ps1")
+    $script = '(?i)^(?:"[^"]*"|\S+)(?:\s+-(?:NoProfile|NonInteractive|NoLogo|WindowStyle\s+Hidden|ExecutionPolicy\s+Bypass))*' +
+        '\s+-File\s+(?:"' + $scriptPath + '"|' + $scriptPath + ')\s+-Family\s+(\S+)(?:\s|$)'
     foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
         $path = [string]$process.ExecutablePath
         if (-not $path -or $process.ProcessId -eq $PID) { continue }
@@ -1213,6 +1227,11 @@ function Invoke-OpenClawClean {
             }
         }
         foreach ($profile in $isolatedToRemove) { Remove-CleanIsolatedProfile $profile }
+        # A worker that started after the scan would act on owned.json once the lock is free, so retire it first.
+        foreach ($directory in $lockDirectories) {
+            $record = Join-Path $directory 'owned.json'
+            if (Test-Path -LiteralPath $record) { Remove-Item -LiteralPath $record -Force -ErrorAction Stop }
+        }
         # Tasks and their waiting workers are gone, so the lock files can be released and deleted with their folders.
         Close-CleanLocks $cleanupLocks
         foreach ($profile in $profiles) {
