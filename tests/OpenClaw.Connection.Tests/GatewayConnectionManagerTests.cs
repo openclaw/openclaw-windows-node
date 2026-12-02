@@ -2848,6 +2848,57 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_CommittedCallbackFailureRestoresEmptySettings()
+    {
+        _resolver.OperatorCredential = null;
+        var order = new List<string>();
+
+        var result = await _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                order.Add("commit");
+                throw new InvalidOperationException("settings persistence failed");
+            },
+            onNoActiveGateway: _ =>
+            {
+                order.Add("restore");
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Null(_registry.ActiveGatewayId);
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+        Assert.Equal(["commit", "restore"], order);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_EmptySettingsRollbackFailureKeepsTheCandidate()
+    {
+        _resolver.OperatorCredential = null;
+
+        var result = await _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+                throw new InvalidOperationException("settings persistence failed"),
+            onNoActiveGateway: _ =>
+                throw new InvalidOperationException("settings restore failed"));
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.True(result.GatewayCommitted);
+        Assert.Contains("The new gateway is still active", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("Open Connection settings", result.ErrorMessage, StringComparison.Ordinal);
+        var candidate = _registry.FindByUrl("wss://new.example");
+        Assert.NotNull(candidate);
+        Assert.Equal(candidate.Id, _registry.ActiveGatewayId);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_PostCommitConnectionFailureRestoresPreviousGateway()
     {
         _registry.AddOrUpdate(new GatewayRecord
@@ -2987,6 +3038,76 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(1, calls);
         Assert.Null(_registry.ActiveGatewayId);
         Assert.Null(_registry.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_SecondAttemptStartsAfterTheFirstRestoresSettings()
+    {
+        _resolver.OperatorCredential = null;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new List<string>();
+
+        var first = _manager.ConnectWithSharedTokenAsync(
+            "wss://a.example",
+            "rejected-a",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                lock (order) order.Add("a-commit");
+                return Task.CompletedTask;
+            },
+            onAttemptStarted: async _ =>
+            {
+                lock (order) order.Add("a-start");
+                firstStarted.TrySetResult();
+                await release.Task.ConfigureAwait(false);
+            },
+            onNoActiveGateway: _ =>
+            {
+                lock (order) order.Add("a-restore");
+                return Task.CompletedTask;
+            });
+
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = _manager.ConnectWithSharedTokenAsync(
+            "wss://b.example",
+            "rejected-b",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                lock (order) order.Add("b-commit");
+                return Task.CompletedTask;
+            },
+            onAttemptStarted: _ =>
+            {
+                lock (order) order.Add("b-start");
+                secondStarted.TrySetResult();
+                return Task.CompletedTask;
+            },
+            onNoActiveGateway: _ =>
+            {
+                lock (order) order.Add("b-restore");
+                return Task.CompletedTask;
+            });
+
+        // test-timing-exception: the queued call must stay behind the lifecycle lease
+        var finishedEarly = await Task.WhenAny(secondStarted.Task, Task.Delay(200));
+        Assert.NotSame(secondStarted.Task, finishedEarly);
+
+        release.TrySetResult();
+        var firstResult = await first.WaitAsync(TimeSpan.FromSeconds(30));
+        await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var secondResult = await second.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, firstResult.Outcome);
+        Assert.False(firstResult.GatewayCommitted);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
+        Assert.False(secondResult.GatewayCommitted);
+        Assert.Equal(
+            ["a-start", "a-commit", "a-restore", "b-start", "b-commit", "b-restore"],
+            order);
     }
 
     [Fact]

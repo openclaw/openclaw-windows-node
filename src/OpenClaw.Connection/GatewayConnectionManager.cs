@@ -1785,7 +1785,9 @@ public sealed class GatewayConnectionManager :
         string gatewayUrl,
         string token,
         SshTunnelConfig? sshTunnel,
-        Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted)
+        Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted,
+        Func<CancellationToken, Task>? onAttemptStarted = null,
+        Func<CancellationToken, Task>? onNoActiveGateway = null)
     {
         ThrowIfDisposed();
 
@@ -1803,6 +1805,9 @@ public sealed class GatewayConnectionManager :
             var transitionLockHeld = true;
             try
             {
+                if (onAttemptStarted is not null)
+                    await onAttemptStarted(CancellationToken.None).ConfigureAwait(false);
+
                 var existing = _registry.FindByUrl(gatewayUrl);
                 var recordId = existing?.Id ?? Guid.NewGuid().ToString();
                 var identityDir = _registry.GetIdentityDirectory(recordId);
@@ -1930,6 +1935,17 @@ public sealed class GatewayConnectionManager :
                                 $" The new gateway is still active. Open Connection settings and reconnect a valid gateway. {rollbackException.Message}";
                         }
                     }
+
+                    if (rollbackError is null && registryPersisted && _registry.GetActive() is null)
+                    {
+                        rollbackError = await RestoreEmptyGatewaySettingsAsync(
+                            record,
+                            recordId,
+                            onNoActiveGateway).ConfigureAwait(false);
+                        if (rollbackError is not null)
+                            gatewayCommitted = true;
+                    }
+
                     _logger.Warn($"[ConnMgr] Failed to persist shared-token gateway update: {ex.Message}");
                     return new SetupCodeResult(
                         SetupCodeOutcome.ConnectionFailed,
@@ -2008,6 +2024,7 @@ public sealed class GatewayConnectionManager :
                             previousActiveId,
                             restoreLiveGatewayId,
                             onGatewayCommitted,
+                            onNoActiveGateway,
                             failure,
                             gatewayCommitted).ConfigureAwait(false);
                     }
@@ -2021,6 +2038,7 @@ public sealed class GatewayConnectionManager :
                         previousActiveId,
                         restoreLiveGatewayId,
                         onGatewayCommitted,
+                        onNoActiveGateway,
                         ex.Message,
                         gatewayCommitted).ConfigureAwait(false);
                 }
@@ -2106,6 +2124,7 @@ public sealed class GatewayConnectionManager :
         string? previousActiveId,
         string? restoreLiveGatewayId,
         Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted,
+        Func<CancellationToken, Task>? onNoActiveGateway,
         string failure,
         bool gatewayCommitted)
     {
@@ -2114,7 +2133,8 @@ public sealed class GatewayConnectionManager :
             candidateId,
             previousRecord,
             previousActiveId,
-            onGatewayCommitted).ConfigureAwait(false);
+            onGatewayCommitted,
+            onNoActiveGateway).ConfigureAwait(false);
         if (rollbackError is null)
         {
             gatewayCommitted = false;
@@ -2147,7 +2167,8 @@ public sealed class GatewayConnectionManager :
         string candidateId,
         GatewayRecord? previousRecord,
         string? previousActiveId,
-        Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted)
+        Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted,
+        Func<CancellationToken, Task>? onNoActiveGateway)
     {
         if (previousRecord is null)
             _registry.Remove(candidateId);
@@ -2171,8 +2192,11 @@ public sealed class GatewayConnectionManager :
             return $" The new gateway is still active. Open Connection settings and reconnect a valid gateway. {rollbackException.Message}";
         }
 
-        if (onGatewayCommitted is not null && _registry.GetActive() is { } restored)
+        if (_registry.GetActive() is { } restored)
         {
+            if (onGatewayCommitted is null)
+                return null;
+
             try
             {
                 await onGatewayCommitted(restored, CancellationToken.None).ConfigureAwait(false);
@@ -2189,9 +2213,45 @@ public sealed class GatewayConnectionManager :
 
                 return $" The new gateway is still active. Open Connection settings and reconnect a valid gateway. {settingsException.Message}";
             }
+
+            return null;
         }
 
-        return null;
+        return await RestoreEmptyGatewaySettingsAsync(
+            candidate,
+            candidateId,
+            onNoActiveGateway).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Restores connection settings when a rejected shared token leaves no active gateway.
+    /// A restore that cannot finish puts the candidate back and reports that it is still active.
+    /// </summary>
+    private async Task<string?> RestoreEmptyGatewaySettingsAsync(
+        GatewayRecord candidate,
+        string candidateId,
+        Func<CancellationToken, Task>? onNoActiveGateway)
+    {
+        if (onNoActiveGateway is null)
+            return null;
+
+        try
+        {
+            await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception settingsException)
+        {
+            _registry.AddOrUpdate(candidate);
+            _registry.SetActive(candidateId);
+            try { _registry.Save(); }
+            catch (Exception persistException)
+            {
+                _logger.Warn($"[ConnMgr] Failed to keep the rejected shared-token gateway after settings rollback failed: {persistException.Message}");
+            }
+
+            return $" The new gateway is still active. Open Connection settings and reconnect a valid gateway. {settingsException.Message}";
+        }
     }
 
     private async Task<SetupCodeResult> ValidateSharedTokenBeforeReplacementAsync(
