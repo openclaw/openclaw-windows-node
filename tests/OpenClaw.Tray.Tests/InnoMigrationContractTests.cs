@@ -526,11 +526,16 @@ public sealed class InnoMigrationContractTests
             @"LocalGatewayCleanupSucceeded := True;\s+Log\('[^']*'\);\s+Exit;\s+end;",
             installer);
         Assert.Single(Regex.Matches(installer, @"LocalGatewayCleanupSucceeded\s*:=\s*True;"));
-        Assert.Matches(
-            @"procedure DeleteGeneratedAppState;\s+begin\s+" +
-            @"if not LocalGatewayCleanupSucceeded then\s+Exit;\s+" +
-            @"if DelTree\(ExpandConstant\('\{app\}'\), True, True, True\) then",
-            installer);
+        var deleteStart = installer.IndexOf("procedure DeleteGeneratedAppState;", StringComparison.Ordinal);
+        var deleteEnd = installer.IndexOf("procedure RemoveAppAutoStart;", deleteStart, StringComparison.Ordinal);
+        Assert.True(deleteStart >= 0 && deleteEnd > deleteStart);
+        var deleteGeneratedState = installer[deleteStart..deleteEnd];
+        Assert.Contains("if not LocalGatewayCleanupSucceeded then", deleteGeneratedState);
+        Assert.DoesNotContain("DelTree(ExpandConstant('{app}'), True, True, True)", deleteGeneratedState);
+        Assert.True(deleteGeneratedState.IndexOf("AddBackslash(ExpandConstant('{app}'))", StringComparison.Ordinal) <
+                    deleteGeneratedState.IndexOf("if CompareText(AppDir, GeneratedRoot) <> 0 then", StringComparison.Ordinal));
+        Assert.True(deleteGeneratedState.IndexOf("if CompareText(AppDir, GeneratedRoot) <> 0 then", StringComparison.Ordinal) <
+                    deleteGeneratedState.IndexOf("DeleteGeneratedChild('Logs', True);", StringComparison.Ordinal));
     }
 
     [Fact]

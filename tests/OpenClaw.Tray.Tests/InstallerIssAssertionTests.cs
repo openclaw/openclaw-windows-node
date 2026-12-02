@@ -134,7 +134,54 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("procedure RemoveAppAutoStart;", iss);
         Assert.Matches(@"    RemoveAppAutoStart;\r?\n    EnsureLocalGatewayCleanupChoice;", iss);
         Assert.Contains("CurUninstallStep = usPostUninstall", iss);
-        Assert.Contains("DelTree(ExpandConstant('{app}'), True, True, True)", iss);
+        Assert.DoesNotContain("DelTree(ExpandConstant('{app}'), True, True, True)", iss);
+        Assert.Contains("Ownership uncertain: {app} is not the generated-data root", iss);
+        Assert.Contains("ExpandConstant('{localappdata}\\{#MyInstallDir}')", iss);
+        Assert.Contains("if not MigrationPathIsOrdinary(ChildPath) then", iss);
+        Assert.Contains("if IsDirectory and DirExists(ChildPath) then", iss);
+        Assert.Contains("else if (not IsDirectory) and FileExists(ChildPath) then", iss);
+        foreach (var child in new[]
+        {
+            "Logs",
+            "wsl-keepalive",
+            "WebView2",
+            "canvas",
+            "native-cli",
+        })
+        {
+            Assert.Contains($"DeleteGeneratedChild('{child}', True);", iss);
+        }
+
+        foreach (var child in new[]
+        {
+            "setup-state.json",
+            "run.marker",
+            "exec-approvals.json",
+            "exec-policy.json",
+            "openclaw-tray.log",
+            "uninstall-gateway-result.json",
+            "uninstall-gateway-error.log",
+            "uninstall-gateway-wsl.log",
+        })
+        {
+            Assert.Contains($"DeleteGeneratedChild('{child}', False);", iss);
+        }
+
+        foreach (var preserved in new[]
+        {
+            "LocalAI",
+            "LocalAICache",
+            "windows-node-context.json",
+            "setup-managed-distro.json",
+            "last-chat-state.json",
+            "aborted-messages.json",
+            "tool-metadata.json",
+            "attachment-metadata.json",
+        })
+        {
+            Assert.DoesNotContain($"DeleteGeneratedChild('{preserved}'", iss);
+        }
+
         Assert.DoesNotContain("Start-Sleep -Seconds 3", iss);
         Assert.DoesNotContain("--uninstall --confirm-destructive", iss);
         Assert.DoesNotContain("[UninstallDelete]", iss);
