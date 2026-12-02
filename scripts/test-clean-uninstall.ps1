@@ -350,15 +350,14 @@ try {
     }
     Test-Case 'Gateway cleanup lock waits for a running worker and fails closed at its deadline' {
         $directory = "$fixture\cleanup-lock\OpenClawFoundation.OpenClaw_rfcbke2p71se2"
-        $entry = [pscustomobject]@{ Name = 'fixture cleanup task'; Directory = $directory }
-        Assert-True ($null -eq (Enter-CleanGatewayCleanupLock $entry)) 'A missing cleanup folder needs no lock.'
+        Assert-True ($null -eq (Enter-CleanGatewayCleanupLock $directory)) 'A missing cleanup folder needs no lock.'
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         $worker = [IO.File]::Open("$directory\cleanup.lock", 'OpenOrCreate', 'ReadWrite', 'None')
         $env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS = '1'
         try {
-            Assert-Throws { Enter-CleanGatewayCleanupLock $entry } 'cleanup worker is still running'
+            Assert-Throws { Enter-CleanGatewayCleanupLock $directory } 'cleanup worker is still running'
         } finally { $worker.Dispose(); $env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS = $null }
-        $lock = Enter-CleanGatewayCleanupLock $entry
+        $lock = Enter-CleanGatewayCleanupLock $directory
         try {
             Assert-Throws { [IO.File]::Open("$directory\cleanup.lock", 'OpenOrCreate', 'ReadWrite', 'None') } 'being used by another process'
         } finally { $lock.Dispose() }
@@ -372,15 +371,34 @@ try {
         function Export-ScheduledTask { 'reviewed XML' }
         function Stop-ScheduledTask { $script:taskEvents.Add('stop') }
         function Unregister-ScheduledTask { $script:taskEvents.Add('unregister') }
+        $ps = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+        $legacyArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$directory\cleanup.ps1`" -Family OpenClawFoundation.OpenClaw_rfcbke2p71se2"
+        $script:processes = @(
+            [pscustomobject]@{ ProcessId = 11; ExecutablePath = "$directory\cleanup-host-$('A' * 64).exe"; CommandLine = ''; CreationDate = 'c11' }
+            [pscustomobject]@{ ProcessId = 12; ExecutablePath = $ps; CommandLine = "`"$ps`" $legacyArgs"; CreationDate = 'c12' }
+            [pscustomobject]@{ ProcessId = 13; ExecutablePath = $ps; CommandLine = "`"$ps`" -File `"$directory\cleanup.ps1`" -Family x"; CreationDate = 'c13' }
+            [pscustomobject]@{ ProcessId = 14; ExecutablePath = $ps; CommandLine = "`"$ps`" -Command `"type '$directory\cleanup.ps1'`""; CreationDate = 'c14' }
+            [pscustomobject]@{ ProcessId = 15; ExecutablePath = "$directory\other.exe"; CommandLine = ''; CreationDate = 'c15' }
+            [pscustomobject]@{ ProcessId = $PID; ExecutablePath = $ps; CommandLine = "`"$ps`" $legacyArgs"; CreationDate = 'self' }
+            [pscustomobject]@{ ProcessId = 16; ExecutablePath = $null; CommandLine = $null; CreationDate = 'c16' }
+        )
+        # The live view is what Stop-CleanProcess revalidates against just before killing.
+        $script:live = @{}
+        foreach ($p in $script:processes) { $script:live[[int]$p.ProcessId] = $p }
         function Get-CimInstance {
-            [pscustomobject]@{ ProcessId = 11; Name = "cleanup-host-$('A' * 64).exe"; ExecutablePath = "$directory\cleanup-host-$('A' * 64).exe"; CommandLine = '' }
-            [pscustomobject]@{ ProcessId = 12; Name = 'powershell.exe'; ExecutablePath = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'; CommandLine = "powershell.exe -File `"$directory\cleanup.ps1`" -Family x" }
-            [pscustomobject]@{ ProcessId = 13; Name = 'powershell.exe'; ExecutablePath = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'; CommandLine = 'powershell.exe -File C:\other\cleanup.ps1' }
-            [pscustomobject]@{ ProcessId = 14; Name = 'System'; ExecutablePath = $null; CommandLine = $null }
+            param($ClassName, $Filter)
+            if ($Filter -match 'ProcessId = (\d+)') { $hit = $script:live[[int]$Matches[1]]; if ($hit) { $hit } ; return }
+            $script:processes
         }
         function Stop-Process { param($Id, [switch]$Force) $script:taskEvents.Add("kill:$Id") }
         Remove-CleanGatewayCleanupTask $entry
         Assert-True (($script:taskEvents -join ',') -eq 'stop,unregister,kill:11,kill:12') "Unexpected removal sequence: $($script:taskEvents -join ',')"
+        $script:taskEvents.Clear()
+        # PID 11 exited and was reused before the kill; PID 12 exited outright. Neither is killed and removal succeeds.
+        $script:live[11] = [pscustomobject]@{ ProcessId = 11; ExecutablePath = "$directory\cleanup-host-$('A' * 64).exe"; CommandLine = ''; CreationDate = 'reused' }
+        $script:live.Remove(12)
+        Remove-CleanGatewayCleanupTask $entry
+        Assert-True (($script:taskEvents -join ',') -eq 'stop,unregister') "A reused or exited PID was killed: $($script:taskEvents -join ',')"
         $script:taskEvents.Clear()
         function Export-ScheduledTask { 'Reviewed XML' }
         Assert-Throws { Remove-CleanGatewayCleanupTask $entry } 'Gateway cleanup task changed'
@@ -859,7 +877,9 @@ try {
     $script:cleanupTasks = @()
     $script:cleanupTaskRemovedAfter = $null
     $script:cleanupTaskRemovalFails = $false
-    function Get-CleanGatewayCleanupTasks { $script:cleanupTasks }
+    $script:lateTask = $null
+    # A late task appears only after teardown starts, as if Companion registered it after the plan was taken.
+    function Get-CleanGatewayCleanupTasks { $script:cleanupTasks; if ($script:lateTask -and $script:events -contains 'teardown') { $script:lateTask } }
     function Remove-CleanGatewayCleanupTask {
         param($Entry)
         Assert-True (-not (Test-Path -LiteralPath $Entry.Directory) -or $script:cleanupLockHeld.Invoke($Entry.Directory)) 'Cleanup task was removed without holding its lock.'
@@ -991,9 +1011,27 @@ try {
         Remove-Item -LiteralPath (Split-Path -Parent $root) -Recurse -Force
         $script:cleanupTasks = @($entry)
         $script:cleanupTaskRemovalFails = $true
-        Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-remains-reports" } 'Gateway cleanup task remains'
+        $script:registered = $true
+        $events.Clear()
+        Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-remains-reports" } 'Packages were not removed'
+        Assert-True ($script:registered -and ($events -join ',') -eq 'teardown') 'A surviving cleanup task did not stop package removal.'
         $script:cleanupTaskRemovalFails = $false
         $script:cleanupTasks = @()
+        $script:lateTask = $entry
+        $events.Clear()
+        Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-late-reports" } 'Packages were not removed'
+        Assert-True ($script:registered -and ($events -join ',') -eq 'teardown') 'A late cleanup task did not stop package removal.'
+        $script:lateTask = $null
+        New-Item -ItemType Directory -Path $store -Force | Out-Null
+        Set-Content -LiteralPath "$store\owned.json" -Value '{}'
+        $worker = [IO.File]::Open("$store\cleanup.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+        $env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS = '1'
+        $events.Clear()
+        try {
+            Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-taskless-reports" } 'cleanup worker is still running'
+        } finally { $worker.Dispose(); $env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS = $null }
+        Assert-True ($events.Count -eq 0 -and (Test-Path -LiteralPath "$store\owned.json")) 'A busy worker without a task did not stop the run before mutation.'
+        Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-final-reports"
         $events.Clear()
     }
     Test-Case 'WSL deletion is opt-in and exact, with dev distro preserved by default' {

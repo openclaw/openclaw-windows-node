@@ -678,15 +678,15 @@ function Get-CleanGatewayCleanupLockTimeoutSeconds {
 
 # The Gateway cleanup worker holds cleanup.lock for its whole run, including any WSL unregister.
 # Holding it here means no worker is mid-run, so the plan's preserved distros cannot be removed under us.
-function Enter-CleanGatewayCleanupLock($Entry) {
-    if (-not (Test-Path -LiteralPath $Entry.Directory -PathType Container)) { return $null }
-    $lockPath = Join-Path $Entry.Directory 'cleanup.lock'
+function Enter-CleanGatewayCleanupLock([string]$Directory) {
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $null }
+    $lockPath = Join-Path $Directory 'cleanup.lock'
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds((Get-CleanGatewayCleanupLockTimeoutSeconds))
     while ($true) {
         try { return [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
         catch [IO.IOException] {
             if ([DateTimeOffset]::UtcNow -ge $deadline) {
-                throw "A Gateway cleanup worker is still running. Nothing was removed; retry later: $($Entry.Name)"
+                throw "A Gateway cleanup worker is still running. Nothing was removed; retry later: $Directory"
             }
             Start-Sleep -Milliseconds 200
         }
@@ -701,13 +701,21 @@ function Remove-CleanGatewayCleanupTask($Entry) {
         Stop-ScheduledTask -InputObject $task[0] -ErrorAction Stop
         Unregister-ScheduledTask -InputObject $task[0] -Confirm:$false -ErrorAction Stop
     }
-    $worker = "$($Entry.Directory)\cleanup.ps1"
-    foreach ($process in Get-CimInstance Win32_Process -ErrorAction Stop) {
+    # Only the task's own action shapes match: the hosted exe, or legacy PowerShell running this folder's worker.
+    $powershell = Get-CleanFullPath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    $legacySuffix = " -File `"$($Entry.Directory)\cleanup.ps1`" -Family $(Split-Path -Leaf $Entry.Directory)"
+    foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
         $path = [string]$process.ExecutablePath
-        $hosted = $path -and (Split-Path -Parent $path) -ieq $Entry.Directory
-        $script = $process.Name -ieq 'powershell.exe' -and
-            ([string]$process.CommandLine).IndexOf($worker, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        if ($hosted -or $script) { Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop }
+        if (-not $path -or $process.ProcessId -eq $PID) { continue }
+        $hosted = (Split-Path -Parent $path) -ieq $Entry.Directory -and (Split-Path -Leaf $path) -match '^cleanup-host-[0-9A-Fa-f]{64}\.exe$'
+        $legacy = $path -ieq $powershell -and ([string]$process.CommandLine).EndsWith($legacySuffix, [StringComparison]::OrdinalIgnoreCase)
+        if (-not ($hosted -or $legacy)) { continue }
+        # Stop-CleanProcess revalidates the PID's path and creation time, so a reused PID is never killed.
+        try { Stop-CleanProcess $process }
+        catch {
+            $live = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)" -ErrorAction Stop)
+            if ($live.Count -gt 0 -and $live[0].CreationDate -eq $process.CreationDate) { throw }
+        }
     }
 }
 
@@ -1140,8 +1148,11 @@ function Invoke-OpenClawClean {
         Assert-CleanDistroStorage @(Get-CleanDistroRecords) $deletionTargets $selectedDistros
         foreach ($profile in $isolatedToRemove) { $null = Get-CleanIsolatedProfileForRemoval $profile }
         # Wait out any running cleanup worker before mutating; a failed run releases the locks and keeps tasks armed.
-        foreach ($entry in $cleanupTasks) {
-            $lock = Enter-CleanGatewayCleanupLock $entry
+        # Lock every selected cleanup folder, even one without a task, so no worker can start mid-run.
+        $lockDirectories = @(@($cleanupTasks | ForEach-Object { $_.Directory }) + @(Get-CleanGatewayCleanupProfiles $Dev) |
+            ForEach-Object { Get-CleanFullPath $_ } | Sort-Object -Unique)
+        foreach ($directory in $lockDirectories) {
+            $lock = Enter-CleanGatewayCleanupLock $directory
             if ($lock) { $cleanupLocks.Add($lock) }
         }
         foreach ($process in $processes) { Stop-CleanProcess $process }
@@ -1151,6 +1162,8 @@ function Invoke-OpenClawClean {
         }
         # An armed task reacts to package removal: it could race this run or unregister a preserved distro.
         foreach ($entry in $cleanupTasks) { Remove-CleanGatewayCleanupTask $entry }
+        # A task registered after the plan was taken would still react to package removal.
+        if (@(Get-CleanGatewayCleanupTasks $Dev).Count -gt 0) { throw 'A Gateway cleanup task remains. Packages were not removed.' }
         foreach ($package in @($gateways) + @($packages | Where-Object { $_ -notin $gateways })) {
             Write-Host "UNINSTALL: $($package.PackageFullName)"
             Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop
