@@ -17,6 +17,7 @@ public sealed partial class GatewayFixtureUiTests
     [Trait("Category", "GatewayFixture")]
     public async Task SessionDetails_TitleBarToggleDocksWideFloatsNarrowAndDismisses()
     {
+        var scenario = GatewayScenario.CreateSessionDetails(additionalChildren: 105);
         await WithAppAsync(async run =>
         {
             const string ToggleId = "WorkspaceSessionDetailsToggle";
@@ -136,8 +137,12 @@ public sealed partial class GatewayFixtureUiTests
             await CaptureAsync("session-details-progress.png", ToggleId, PaneId, "ChatSessionDetailsProgressToggle",
                 "ChatSessionDetailsProgressRefresh", "ChatSessionDetailsAllSubagents");
             await InvokeWhenEnabledAsync(run, "ChatSessionDetailsProgressRefresh", "progress refresh action");
-            await WaitUiAsync(run, () => run.Gateway.Requests.Count(request => request.Method == "progressCard.refresh") == 1,
+            // The request log records arrival; RefreshCalls counts only after the refresh is pending.
+            // A disabled Refresh shows the Refreshing render, so Clear is next enabled only after completion.
+            await WaitUiAsync(run, () => scenario.Boards!.RefreshCalls == 1 &&
+                FindById(run, "ChatSessionDetailsProgressRefresh") is { } refresh && !refresh.Current.IsEnabled,
                 "accepted progress refresh request");
+            Assert.Equal(1, run.Gateway.Requests.Count(request => request.Method == "progressCard.refresh"));
             await run.Gateway.CompleteProgressRefreshAsync(GatewayScenario.MainSessionKey);
             await InvokeWhenEnabledAsync(run, "ChatSessionDetailsProgressClear", "progress clear action");
             await WaitUiAsync(run, () => FindById(run, "ChatSessionDetailsProgressToggle") is null,
@@ -208,7 +213,7 @@ public sealed partial class GatewayFixtureUiTests
                 return false;
             }, "last child from the second Gateway page");
             await CaptureAsync("session-details-all-subagents.png", ToggleId, "ChatSubagentsPane", LastPagedChild);
-        }, scenario: GatewayScenario.CreateSessionDetails(additionalChildren: 105));
+        }, scenario: scenario);
     }
 
     [GatewayFixtureUiFact]
