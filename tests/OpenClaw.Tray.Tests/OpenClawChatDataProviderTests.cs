@@ -3036,8 +3036,9 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public Task<SessionCreateResult> CreateSessionAsync(SessionCreateRequest request)
         {
             CreateSessionRequests.Add(request);
-            return Task.FromResult(CreateSessionResult);
+            return Task.FromResult(CreateSessionResultQueue.TryDequeue(out var queued) ? queued : CreateSessionResult);
         }
+        public Queue<SessionCreateResult> CreateSessionResultQueue { get; } = new();
 
         public Task<bool> ResetSessionAsync(string sessionKey)
         {
@@ -11097,6 +11098,61 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task CreateQuickChatSession_UnknownParentRejection_RetriesOnceAsRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, Error = "INVALID_REQUEST unknown parent session: agent:main:main",
+        });
+        var snap = await provider.LoadAsync();
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        Assert.Collection(bridge.CreateSessionRequests,
+            parented => Assert.Equal("agent:main:main", parented.ParentSessionKey),
+            root =>
+            {
+                Assert.Null(root.ParentSessionKey);
+                Assert.Null(root.AgentId);
+                Assert.False(root.EmitCommandHooks);
+            });
+        Assert.DoesNotContain(
+            (await provider.LoadAsync()).Timelines["agent:main:main"].Entries,
+            entry => entry.Text?.Contains("unknown parent", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Theory]
+    [InlineData("The gateway did not respond before session creation timed out.", true)]
+    [InlineData("The Gateway did not confirm session creation before the request was interrupted.", true)]
+    [InlineData("INVALID_REQUEST session limit reached", false)]
+    public async Task CreateQuickChatSession_OtherParentedFailure_DoesNotRetry(string error, bool uncertain)
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, OutcomeUncertain = uncertain, Error = error,
+        });
+        var snap = await provider.LoadAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
+
+        Assert.Equal("agent:main:main", Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+    }
+
+    [Fact]
     public async Task CreateQuickChatSession_MainTrackedOnlyFromJobEvent_CreatesRootSession()
     {
         var (bridge, provider, _, _) = CreateProvider();
@@ -11118,6 +11174,21 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var request = Assert.Single(bridge.CreateSessionRequests);
         Assert.Null(request.ParentSessionKey);
         Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task LoadAsync_JobEventAddsUnlistedRowAfterRoster_KeepsComposeReady()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        var main = new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" };
+        bridge.RaiseSessions([main]);
+        bridge.RaiseSessions([main, new SessionInfo { Key = "agent:main:job", Status = "active" }], fromRoster: false);
+
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
     }
 
     [Fact]

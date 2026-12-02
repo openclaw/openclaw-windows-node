@@ -492,7 +492,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     internal async Task<ChatLifecycleCommandResult> ExecuteLifecycleCommandAsync(
         string threadId,
         ChatLifecycleCommandKind command,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<ChatLifecycleCommandResult, bool>? claimFailure = null)
     {
         ChatLifecycleCommandResult result;
         try
@@ -515,6 +516,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
         if (!result.Succeeded)
         {
+            // A caller that recovers from this failure owns it; do not report it in the thread.
+            if (claimFailure?.Invoke(result) == true)
+                return result;
             // For /new timeouts, refresh the session list so the user can see
             // whether a session was created server-side before the response
             // arrived. The sessions.create protocol has no idempotency key,
@@ -1157,6 +1161,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     /// Storage is read only from rows an authoritative Gateway roster returned: snapshot threads
     /// can include a local placeholder, and job or tool events add tracked rows for unstored keys.
     /// A stored parent beyond the roster's row limit gets a root session without hooks, not a failure.
+    /// If the Gateway still definitively rejects the parent as unknown (for example after it was
+    /// removed), quick chat retries once as a root session; timeouts and other errors do not retry.
     /// </summary>
     internal async Task<string> CreateQuickChatSessionAsync(
         ChatDataSnapshot snapshot, CancellationToken cancellationToken)
@@ -1166,11 +1172,13 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             (_bridge.GetSessionList() ?? []).Any(s =>
                 s.IsGatewayListed && string.Equals(s.Key, parentKey, StringComparison.Ordinal)))
         {
-            var lifecycle = await ExecuteLifecycleCommandAsync(parentKey, ChatLifecycleCommandKind.New)
+            var lifecycle = await ExecuteLifecycleCommandAsync(
+                    parentKey, ChatLifecycleCommandKind.New, claimFailure: IsUnknownParentRejection)
                 .ConfigureAwait(false);
-            if (!lifecycle.Succeeded || lifecycle.NewSessionKey is null)
+            if (lifecycle.Succeeded && lifecycle.NewSessionKey is { } newSessionKey)
+                return newSessionKey;
+            if (!IsUnknownParentRejection(lifecycle))
                 throw new InvalidOperationException("The dedicated conversation could not be created.");
-            return lifecycle.NewSessionKey;
         }
 
         // Null lets the Gateway choose its default agent; the projector's "main" is a fallback.
@@ -1181,6 +1189,10 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         catch (Exception ex) { Logger.Warn($"ChatDataProvider: quick chat session list refresh failed: {ex.Message}"); }
         return result.Key.Trim();
     }
+
+    private static bool IsUnknownParentRejection(ChatLifecycleCommandResult result) =>
+        !result.Succeeded &&
+        result.Error?.Contains("unknown parent session", StringComparison.OrdinalIgnoreCase) == true;
 
     internal Task<SessionCreateResult> CreateDraftSessionAsync(
         string? agentId, CancellationToken cancellationToken)
