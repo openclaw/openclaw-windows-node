@@ -890,13 +890,15 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 // Only the floating card is raised above the transcript it covers.
                 .Translation(0, 0, details.Docked ? 0 : 32)
                 .Set(card => card.Shadow ??= new Microsoft.UI.Xaml.Media.ThemeShadow())
+                // The collapsed card owns its vertical gap, so a closed card adds no height to auto rows.
+                .Margin(0, ChatSessionDetailsState.CardGap, 0, ChatSessionDetailsState.CardGap)
                 .IsVisible(details.Opened))
             .EnterWhenShown(details.Opened, new System.Numerics.Vector3((float)(ChatSessionDetailsState.CardWidth / 2), 0, 0),
                 ChatSessionDetailsState.MotionMilliseconds, animate: details.Animate)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(details.Docked ? VerticalAlignment.Stretch : VerticalAlignment.Top)
             .Width(ChatSessionDetailsState.WidthFor(viewportWidth))
-            .Margin(0, ChatSessionDetailsState.CardGap, ChatSessionDetailsState.InlineInset, ChatSessionDetailsState.CardGap)
+            .Margin(0, 0, ChatSessionDetailsState.InlineInset, 0)
             .WithKey("chat-session-details")
             .Grid(row: 0, column: 0, rowSpan: details.Docked || showWelcome ? 6 : 5, columnSpan: 2);
         var conversation = Grid(

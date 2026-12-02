@@ -1472,10 +1472,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             if (!changed)
                 return;
             identity = _identity;
-            if (_activeRead is not null)
-                _restartAfterRead = true;
-            else
-                start = identity is not null;
+            start = identity is not null;
         }
         Changed?.Invoke(this, EventArgs.Empty);
         if (start && identity is not null)
