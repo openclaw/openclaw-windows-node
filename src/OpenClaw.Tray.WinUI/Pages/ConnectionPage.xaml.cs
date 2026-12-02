@@ -2871,6 +2871,8 @@ public sealed partial class ConnectionPage : Page
     private void ScheduleConnectivityTest(string? rawUrl)
     {
         _connectivityTestCts?.Cancel();
+        // LostFocus can fire after a successful save closes the form; a probe then would announce a stale result.
+        if (_userIntent != UserIntent.AddingGateway) return;
         if (string.IsNullOrWhiteSpace(rawUrl))
         {
             AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -2884,18 +2886,16 @@ public sealed partial class ConnectionPage : Page
 
     private async Task RunConnectivityTestAsync(string rawUrl, System.Threading.CancellationToken ct, int delay = 0)
     {
-        if (delay > 0)
-        {
-            await Task.Delay(delay, ct);
-            if (ct.IsCancellationRequested) return;
-        }
-
-        AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
-        AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-        AddTestResultText.Text = LocalizationHelper.GetString("ConnectionPage_TestingConnection");
-
         try
         {
+            if (delay > 0)
+                await Task.Delay(delay, ct);
+            if (ct.IsCancellationRequested) return;
+
+            AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+            AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            AddTestResultText.Text = LocalizationHelper.GetString("ConnectionPage_TestingConnection");
+
             var url = GatewayUrlHelper.NormalizeForWebSocket(rawUrl);
             var httpUrl = url.Replace("ws://", "http://").Replace("wss://", "https://").TrimEnd('/');
 
@@ -3366,12 +3366,12 @@ public sealed partial class ConnectionPage : Page
         // Pre-fill the Direct pane and enter AddGateway mode. User types
         // the token there and clicks Save & connect.
         _editingGatewayId = null;
+        _userIntent = UserIntent.AddingGateway;
         DirectUrlBox.Text = url;
         DirectTokenBox.Text = "";
         DirectNameBox.Text = "";
         AddDirectItem.IsSelected = true;
         ShowAddPane("direct");
-        _userIntent = UserIntent.AddingGateway;
         RefreshFromSnapshot(_lastSnapshot);
     }
 

@@ -222,6 +222,21 @@ public sealed class AccessibilityThemeResourceSourceTests
         Assert.Contains("StopConnectivityTest();", source[start..end]);
     }
 
+    // LostFocus on the URL box can fire after a successful save closes the form.
+    [Fact]
+    public void ConnectivityProbe_IsOnlyScheduledWhileAddingAGateway()
+    {
+        var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
+        var method = "private void ScheduleConnectivityTest(";
+        var start = source.IndexOf(method, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"{method} not found");
+        var end = source.IndexOf("\n    private ", start + method.Length, StringComparison.Ordinal);
+        var body = source[start..end];
+        var guard = body.IndexOf("if (_userIntent != UserIntent.AddingGateway) return;", StringComparison.Ordinal);
+        Assert.True(guard >= 0, "ScheduleConnectivityTest must return when the Add form is not open.");
+        Assert.True(guard < body.IndexOf("new System.Threading.CancellationTokenSource()", StringComparison.Ordinal));
+    }
+
     // The URL box stays editable while saving, so an edit during the await can start a new probe.
     [Theory]
     [InlineData("private async Task DoDirectConnectFromAddFormAsync(")]
