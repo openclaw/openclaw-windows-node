@@ -237,6 +237,30 @@ public sealed class AccessibilityThemeResourceSourceTests
         Assert.True(guard < body.IndexOf("new System.Threading.CancellationTokenSource()", StringComparison.Ordinal));
     }
 
+    // Setting the URL fires TextChanged, which schedules a probe only if the form is already marked open.
+    [Fact]
+    public void AddDiscoveredGateway_OpensTheFormBeforeFillingInTheUrl()
+    {
+        var body = MethodBody("ConnectionPage.xaml.cs", "private void OnAddDiscoveredGateway(");
+        var intent = body.IndexOf("_userIntent = UserIntent.AddingGateway;", StringComparison.Ordinal);
+        var url = body.IndexOf("DirectUrlBox.Text = url;", StringComparison.Ordinal);
+        Assert.True(intent >= 0 && url >= 0, "Expected both the intent and URL assignments.");
+        Assert.True(intent < url, "_userIntent must be set before DirectUrlBox.Text.");
+    }
+
+    // A probe already in flight when the form closes must not announce its result.
+    [Fact]
+    public void ConnectivityProbe_AnnouncesOnlyWhileAddingAGateway()
+    {
+        var body = MethodBody("ConnectionPage.xaml.cs", "private async Task RunConnectivityTestAsync(");
+        const string announce = "AutomationAnnouncer.Announce(this, AddTestResultText.Text);";
+        var announces = body.Split(announce).Length - 1;
+        var guarded = System.Text.RegularExpressions.Regex.Matches(
+            body, @"if \(_userIntent == UserIntent\.AddingGateway\)\s*" + System.Text.RegularExpressions.Regex.Escape(announce)).Count;
+        Assert.Equal(2, announces);
+        Assert.Equal(announces, guarded);
+    }
+
     // The URL box stays editable while saving, so an edit during the await can start a new probe.
     [Theory]
     [InlineData("private async Task DoDirectConnectFromAddFormAsync(")]

@@ -2942,7 +2942,8 @@ public sealed partial class ConnectionPage : Page
                 AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
             }
             // This probe reruns while the URL is typed, so its result is announced politely.
-            AutomationAnnouncer.Announce(this, AddTestResultText.Text);
+            if (_userIntent == UserIntent.AddingGateway)
+                AutomationAnnouncer.Announce(this, AddTestResultText.Text);
         }
         // slopwatch-ignore: SW003 Shutdown cancellation or disposal is expected and the caller already preserves the safe state.
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* debounce or page nav */ }
@@ -2953,7 +2954,8 @@ public sealed partial class ConnectionPage : Page
                 Logger.Warn($"ConnectionPage: Gateway connectivity test failed for {GatewayUrlHelper.SanitizeForDisplay(rawUrl)}: {ex.Message}");
                 AddTestResultText.Text = "✗ Unable to test gateway connection. Check the URL and try again.";
                 AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
-                AutomationAnnouncer.Announce(this, AddTestResultText.Text);
+                if (_userIntent == UserIntent.AddingGateway)
+                    AutomationAnnouncer.Announce(this, AddTestResultText.Text);
             }
         }
     }
