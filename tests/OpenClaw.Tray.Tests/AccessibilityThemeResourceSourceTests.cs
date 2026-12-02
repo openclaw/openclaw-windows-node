@@ -229,7 +229,8 @@ public sealed class AccessibilityThemeResourceSourceTests
     public void ConnectivityTest_IsGatedOnTheAddForm()
     {
         var body = MethodBody("ConnectionPage.xaml.cs", "private void ScheduleConnectivityTest(");
-        Assert.Contains("isFormOpen: () => _userIntent == UserIntent.AddingGateway", body);
+        // IsLoaded: Unloaded keeps the Add intent, and a late LostFocus must not probe from a detached page.
+        Assert.Contains("isFormOpen: () => IsLoaded && _userIntent == UserIntent.AddingGateway", body);
     }
     // Setting the URL fires TextChanged, which schedules a probe only if the form is already marked open.
     [Fact]

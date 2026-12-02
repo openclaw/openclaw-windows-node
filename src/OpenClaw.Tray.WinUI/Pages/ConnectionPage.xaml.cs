@@ -2872,7 +2872,8 @@ public sealed partial class ConnectionPage : Page
     private void ScheduleConnectivityTest(string? rawUrl)
     {
         _connectivityTest ??= new AddGatewayConnectivityTest(
-            isFormOpen: () => _userIntent == UserIntent.AddingGateway,
+            // Unloaded keeps _userIntent, so a late LostFocus on the detached page must not start a test.
+            isFormOpen: () => IsLoaded && _userIntent == UserIntent.AddingGateway,
             onTesting: ShowConnectivityTesting,
             onCompleted: ShowConnectivityResult,
             warn: message => Logger.Warn($"ConnectionPage: {message}"));
