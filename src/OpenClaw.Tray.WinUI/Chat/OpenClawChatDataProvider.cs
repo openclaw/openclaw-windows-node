@@ -1191,7 +1191,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     }
 
     private static bool IsUnknownParentRejection(ChatLifecycleCommandResult result) =>
-        !result.Succeeded &&
+        !result.Succeeded && !result.OutcomeUncertain &&
         result.Error?.Contains("unknown parent session", StringComparison.OrdinalIgnoreCase) == true;
 
     internal Task<SessionCreateResult> CreateDraftSessionAsync(

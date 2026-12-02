@@ -11132,6 +11132,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     [InlineData("The gateway did not respond before session creation timed out.", true)]
     [InlineData("The Gateway did not confirm session creation before the request was interrupted.", true)]
     [InlineData("INVALID_REQUEST session limit reached", false)]
+    [InlineData("INVALID_REQUEST unknown parent session: agent:main:main", true)]
     public async Task CreateQuickChatSession_OtherParentedFailure_DoesNotRetry(string error, bool uncertain)
     {
         var (bridge, provider, _, _) = CreateProvider();
