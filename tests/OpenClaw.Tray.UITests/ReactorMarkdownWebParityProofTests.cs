@@ -87,7 +87,11 @@ public sealed class ReactorMarkdownWebParityProofTests(UIThreadFixture ui)
                     return new Point((a.Left + b.Left) / 2, (a.Top + a.Bottom) / 2);
                 }
                 // The click can leave a layout pass pending under CPU contention; re-read glyph geometry until it settles.
-                await WaitForRenderedConditionAsync(() => ChatMarkdownLinkActions.ShowMenuAt(rich, GlyphPoint()), "right-click on the link glyph opens its menu");
+                // Latch the first success: the wait can re-evaluate after success, and each hit opens another menu.
+                var opened = false;
+                await WaitForRenderedConditionAsync(
+                    () => opened || (opened = ChatMarkdownLinkActions.ShowMenuAt(rich, GlyphPoint())),
+                    "right-click on the link glyph opens its menu");
                 Assert.False(ChatMarkdownLinkActions.ShowMenuAt(rich, new Point(rich.ActualWidth - 1, GlyphPoint().Y)));
                 MenuFlyoutItem? CopyItem() => VisualTreeHelper.GetOpenPopupsForXamlRoot(rich.XamlRoot)
                     .SelectMany(popup => FindDescendants<MenuFlyoutItem>(popup.Child))
