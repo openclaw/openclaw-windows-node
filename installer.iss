@@ -1019,18 +1019,19 @@ begin
     Log('Ownership uncertain: generated child path is redirected or unreadable; leaving it in place: ' + ChildName);
     Exit;
   end;
-  if IsDirectory and DirExists(ChildPath) then
+  // A named directory can hold files the installer did not create.
+  // Leave the directory and log it instead of deleting its contents.
+  if IsDirectory then
   begin
-    if not DelTree(ChildPath, True, True, True) then
-      Log('Generated directory could not be deleted: ' + ChildName);
-  end
-  else if (not IsDirectory) and FileExists(ChildPath) then
+    if DirExists(ChildPath) then
+      Log('Ownership uncertain: generated directory may contain unrelated files; leaving it in place: ' + ChildName);
+    Exit;
+  end;
+  if FileExists(ChildPath) then
   begin
     if not DeleteFile(ChildPath) then
       Log('Generated file could not be deleted: ' + ChildName);
   end
-  else if DirExists(ChildPath) or FileExists(ChildPath) then
-    Log('Ownership uncertain: generated child has the wrong file type; leaving it in place: ' + ChildName);
 end;
 
 procedure DeleteGeneratedAppState;

@@ -634,7 +634,9 @@ public sealed class InnoMigrationContractTests
             @"function Enter-DestructivePhase \{\s+#[^\n]*\n\s+\$script:MigrationAdmissionPhase = \$false\s+\}",
             script);
         Assert.Matches(
-            @"function Remove-GatewayDirectory \{\s+Enter-DestructivePhase",
+            @"function Remove-GatewayDirectory \{\s+if \(-not \(Test-GeneratedDataRoot\)\) \{\s+" +
+            @"Write-GatewayLog ""Ownership uncertain: install directory is not the generated-data root; leaving wsl\\\$DistroName in place.""\s+" +
+            @"return\s+\}\s+Enter-DestructivePhase",
             script);
         Assert.Matches(
             @"Enter-DestructivePhase\s+\$unregisterResult = Invoke-Wsl -Arguments @\('--unregister'",

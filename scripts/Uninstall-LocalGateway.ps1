@@ -757,7 +757,18 @@ function Enter-DestructivePhase {
     $script:MigrationAdmissionPhase = $false
 }
 
+function Test-GeneratedDataRoot {
+    $generatedRoot = [IO.Path]::GetFullPath((Resolve-LocalDataDir)).TrimEnd('\')
+    $installRoot = [IO.Path]::GetFullPath($AppRoot).TrimEnd('\')
+    return [string]::Equals($generatedRoot, $installRoot, [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Remove-GatewayDirectory {
+    if (-not (Test-GeneratedDataRoot)) {
+        Write-GatewayLog "Ownership uncertain: install directory is not the generated-data root; leaving wsl\$DistroName in place."
+        return
+    }
+
     Enter-DestructivePhase
     $gatewayDirectory = Join-Path $AppRoot "wsl\$DistroName"
 
