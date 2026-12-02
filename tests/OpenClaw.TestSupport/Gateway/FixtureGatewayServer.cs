@@ -18,7 +18,8 @@ public sealed record GatewayFixtureRequest(
     string? ModelCatalogView = null,
     bool? IncludeModelDetails = null,
     string? AgentId = null,
-    bool IsUnscopedCronCatalogRead = false);
+    bool IsUnscopedCronCatalogRead = false,
+    bool IsChildSessionList = false);
 
 public sealed record GatewayFixtureEvent(string Event, int DeliveredConnections);
 
@@ -630,7 +631,10 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
-    /// <summary>Hold one listing snapshot while subsequent requests remain independent.</summary>
+    /// <summary>
+    /// Hold one listing snapshot while subsequent requests remain independent.
+    /// This hold skips child listings scoped by <c>spawnedBy</c>, which complete normally.
+    /// </summary>
     public Task HoldNextSessionList()
     {
         lock (_sync)
@@ -744,7 +748,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         string method,
         string? sessionKey = null,
         int occurrence = 1,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<GatewayFixtureRequest, bool>? match = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(occurrence);
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
@@ -756,6 +761,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                 var request = _requests
                     .Where(request => request.Method == method
                         && (sessionKey is null || request.SessionKey == sessionKey)
+                        && (match is null || match(request))
                         && request.Outcome != "pending")
                     .Skip(occurrence - 1)
                     .FirstOrDefault();
@@ -1116,6 +1122,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                     var parameters = root.TryGetProperty("params", out var p) ? p : EmptyParameters;
                     var key = ReadString(parameters, "sessionKey") ?? ReadString(parameters, "key")
                         ?? ReadString(parameters, "parentSessionKey");
+                    var childList = IsChildSessionList(method!, parameters);
                     var requestIndex = Record(
                         method!,
                         (_scenario.ContainsSession(key ?? "") || Interactive?.ContainsSession(key ?? "") == true) ? key : key is null ? null : "<unknown>",
@@ -1130,7 +1137,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                                 ? details.GetBoolean() : null,
                         // Agent scope is a synthetic fixture identifier, recorded to prove request scoping.
                         method!.StartsWith("cron.", StringComparison.Ordinal) ? ReadString(parameters, "agentId") : null,
-                        method == "cron.list" && IsUnscopedCronCatalog(parameters));
+                        method == "cron.list" && IsUnscopedCronCatalog(parameters),
+                        childList);
                     if (!authenticated || method == "connect")
                     {
                         try
@@ -1195,11 +1203,11 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                             : method == "agents.list" ? _agentsListGate?.Task
                             : method == "chat.send"
                                 ? _chatSendGate?.Task
-                            : method == "sessions.list" ? _nextSessionListGate?.Task
+                            : method == "sessions.list" && !childList ? _nextSessionListGate?.Task
                             : method == "chat.history" && key is not null && _historyGates.TryGetValue(key, out var held)
                                 ? held.Task : null;
                         abortOutcome = method == "chat.abort" ? _chatAbortGate?.Task : null;
-                        if (method == "sessions.list") _nextSessionListGate = null;
+                        if (method == "sessions.list" && !childList) _nextSessionListGate = null;
                         if (_responseGates.TryGetValue(method!, out var responseGate))
                         {
                             if (gate is not null)
@@ -1352,7 +1360,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             }
             if (method == "sessions.subscribe")
                 lock (_sync) _subscriptions.Add(connectionId);
-            if (method == "sessions.list" && gate is not null)
+            if (method == "sessions.list" && gate is not null && !IsChildSessionList(method, parameters))
                 lock (_sync) _sessionListCaptured?.TrySetResult();
             if (gate is not null)
                 await gate.WaitAsync(cancellationToken);
@@ -1447,13 +1455,15 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         string? modelCatalogView = null,
         bool? includeModelDetails = null,
         string? agentId = null,
-        bool isUnscopedCronCatalogRead = false)
+        bool isUnscopedCronCatalogRead = false,
+        bool isChildSessionList = false)
     {
         lock (_sync)
         {
             var index = _requests.Count;
             _requests.Add(new GatewayFixtureRequest(method, key, "pending", decision, approvalId,
-                advertisesExecApprovals, modelCatalogView, includeModelDetails, agentId, isUnscopedCronCatalogRead));
+                advertisesExecApprovals, modelCatalogView, includeModelDetails, agentId, isUnscopedCronCatalogRead,
+                isChildSessionList));
             SignalRequestChanged();
             return index;
         }
@@ -1505,6 +1515,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             : "<unknown>";
     }
 
+    private static bool IsChildSessionList(string method, JsonElement parameters) =>
+        method == "sessions.list" && !string.IsNullOrWhiteSpace(ReadString(parameters, "spawnedBy"));
     private static string? ReadString(JsonElement p, string name) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null;
