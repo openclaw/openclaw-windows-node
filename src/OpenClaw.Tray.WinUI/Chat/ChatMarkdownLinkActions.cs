@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -78,28 +77,39 @@ internal sealed class ChatMarkdownLinkActions
         internal bool PreserveRetryGuardOnClose;
     }
 
-    // A ConditionalWeakTable keyed by the projected Hyperlink loses entries when the GC collects
-    // the projection wrapper, and the next click then arrives on a new wrapper with no binding.
-    // Store the binding on the native element so every wrapper for the same Hyperlink finds it.
-    private static class Bindings
+    // A ConditionalWeakTable keyed by a projected WinUI object loses entries when the GC collects
+    // the projection wrapper, and the next event then arrives on a new wrapper with no state.
+    // Store state on the native element so every wrapper for the same object finds it.
+    private sealed class NativeSlot<T> where T : class
     {
-        private static readonly DependencyProperty Property = DependencyProperty.RegisterAttached(
-            "ChatLinkBinding", typeof(object), typeof(ChatMarkdownLinkActions), new PropertyMetadata(null));
+        private readonly DependencyProperty _property;
 
-        internal static bool TryGetValue(Hyperlink link, [NotNullWhen(true)] out Binding? binding) =>
-            (binding = link.GetValue(Property) as Binding) is not null;
+        internal NativeSlot(string name) => _property = DependencyProperty.RegisterAttached(
+            name, typeof(object), typeof(ChatMarkdownLinkActions), new PropertyMetadata(null));
 
-        internal static void AddOrUpdate(Hyperlink link, Binding binding) => link.SetValue(Property, binding);
+        internal bool TryGetValue(DependencyObject owner, [NotNullWhen(true)] out T? value) =>
+            (value = owner.GetValue(_property) as T) is not null;
 
-        internal static bool Remove(Hyperlink link)
+        internal T GetValue(DependencyObject owner, Func<T> create)
         {
-            if (!TryGetValue(link, out _)) return false;
-            link.ClearValue(Property);
+            if (TryGetValue(owner, out var value)) return value;
+            value = create();
+            owner.SetValue(_property, value);
+            return value;
+        }
+
+        internal void AddOrUpdate(DependencyObject owner, T value) => owner.SetValue(_property, value);
+
+        internal bool Remove(DependencyObject owner)
+        {
+            if (!TryGetValue(owner, out _)) return false;
+            owner.ClearValue(_property);
             return true;
         }
     }
 
-    private static readonly ConditionalWeakTable<FrameworkElement, PreviewState> PreviewStates = new();
+    private static readonly NativeSlot<Binding> Bindings = new("ChatLinkBinding");
+    private static readonly NativeSlot<PreviewState> PreviewStates = new("ChatLinkPreviewState");
 
     // The rich-text setter runs after Reactor reconciles the inlines. Bind here, not in
     // the deferred typography pass: a streamed replacement can already accept input.
@@ -229,7 +239,7 @@ internal sealed class ChatMarkdownLinkActions
             return;
         }
 
-        var state = PreviewStates.GetValue(scope, _ => new PreviewState());
+        var state = PreviewStates.GetValue(scope, static () => new PreviewState());
         if (state.RetryGuard.ShouldSuppress(
                 binding.Target, owner, previewCallbacks, previewCallbacks.PreviewSourceGeneration))
         {

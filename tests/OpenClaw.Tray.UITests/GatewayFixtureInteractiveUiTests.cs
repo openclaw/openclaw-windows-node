@@ -229,11 +229,15 @@ public sealed partial class GatewayFixtureUiTests
             var linkCondition = new System.Windows.Automation.PropertyCondition(
                 System.Windows.Automation.AutomationElement.ControlTypeProperty,
                 System.Windows.Automation.ControlType.Hyperlink);
-            System.Windows.Automation.AutomationElement? link = null;
-            await WaitUiAsync(run, () => (link = FindFirstSnapshotMatch(run, linkCondition,
-                element => element.Cached.Name == "CI attempt 2")) is not null, "rendered chat link");
             Assert.Null(FindById(run, "ConversationPanelTabs"));
-            Invoke(link!);
+            // Find and invoke together so a link replaced mid-render is found again, not invoked stale.
+            await WaitUiAsync(run, () =>
+            {
+                if (FindFirstSnapshotMatch(run, linkCondition, element => element.Cached.Name == "CI attempt 2") is not { } link)
+                    return false;
+                Invoke(link);
+                return true;
+            }, "rendered chat link invoked");
             await WaitUiAsync(run, () => FindById(run, "ConversationPanelTabs") is { } tabs &&
                 tabs.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(
                     System.Windows.Automation.SelectionItemPattern.IsSelectedProperty, true)) is { } selected &&
