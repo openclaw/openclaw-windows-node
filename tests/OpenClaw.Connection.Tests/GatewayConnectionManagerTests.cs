@@ -532,6 +532,47 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task NativeGateway_AuthFailureDuringMaintenanceKeepsDeviceTokenAndShowsRecovery()
+    {
+        SetupNativeGateway();
+        NativeGatewayMaintenanceException? maintenanceError = null;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeInspect = () =>
+            {
+                if (maintenanceError is not null)
+                    throw maintenanceError;
+            },
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        await manager.ConnectAsync();
+        var maintenance = new NativeGatewayMaintenanceNotice(
+            "older", [new NativeGatewayMaintenanceStore("state", 1, 2)], "repair");
+        var capabilities = new NativeGatewayRecoveryCapabilities(1, true, true, false, 1);
+        maintenanceError = new NativeGatewayMaintenanceException(maintenance, capabilities);
+        var inspectGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.InspectGate = inspectGate.Task;
+
+        // The client raises AuthenticationFailed and then Status=Error back-to-back, while the package
+        // inspection is still running. The queued status handler must not replace the recovery result.
+        var lifecycle = _factory.CreatedClients[0];
+        lifecycle.SimulateConnectionFailure(GatewayErrorKind.DeviceTokenMismatch);
+        lifecycle.SimulateAuthFailed("AUTH_DEVICE_TOKEN_MISMATCH");
+        lifecycle.SimulateStatusChanged(ConnectionStatus.Error);
+        inspectGate.SetResult();
+
+        await WaitUntilAsync(() => manager.CurrentSnapshot.OperatorState == RoleConnectionState.Error);
+        Assert.Equal(GatewayErrorKind.Network, manager.CurrentSnapshot.OperatorErrorKind);
+        Assert.Equal(maintenanceError.Message, manager.CurrentSnapshot.OperatorError);
+        Assert.Same(maintenance, manager.CurrentSnapshot.GatewayMaintenance);
+        Assert.Same(capabilities, manager.CurrentSnapshot.GatewayRecoveryCapabilities);
+        Assert.Single(_factory.CreatedClients);
+        maintenanceError = null;
+        await manager.DisconnectAsync().WaitAsync(StepTimeout);
+    }
+
+    [Fact]
     public async Task NativeGateway_AuthRecoveryHandlesWinRtResolverFailure()
     {
         await VerifyNativeInspectionFailureRecoveryAsync(resolverFailure: true);
@@ -889,6 +930,37 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.False(authorization.Allowed);
         Assert.Equal(1, runtime.StartCount);
         Assert.False(runtime.Running);
+    }
+
+    [Fact]
+    public async Task NativeGateway_ReconnectMaintenanceDenialKeepsRecoveryGuidance()
+    {
+        SetupNativeGateway();
+        NativeGatewayMaintenanceException? maintenanceError = null;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () =>
+            {
+                if (maintenanceError is not null)
+                    throw maintenanceError;
+            },
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        await manager.ConnectAsync();
+        var client = Assert.Single(_factory.CreatedClients).DataClient;
+        var maintenance = new NativeGatewayMaintenanceNotice(
+            "older", [new NativeGatewayMaintenanceStore("state", 1, 2)], "repair");
+        var capabilities = new NativeGatewayRecoveryCapabilities(1, true, true, false, 1);
+        maintenanceError = new NativeGatewayMaintenanceException(maintenance, capabilities);
+
+        var authorization = await client.ReconnectAuthorizationAsync!(CancellationToken.None);
+
+        Assert.False(authorization.Allowed);
+        Assert.False(authorization.Retryable);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+        Assert.Same(maintenance, manager.CurrentSnapshot.GatewayMaintenance);
+        Assert.Same(capabilities, manager.CurrentSnapshot.GatewayRecoveryCapabilities);
     }
 
     [Fact]
@@ -6200,6 +6272,8 @@ public class GatewayConnectionManagerTests : IDisposable
         public GatewayEndpointProvenanceFailureReason FailureReason { get; set; }
         public Action? BeforeEnsure { get; init; }
         public Action? BeforeInspect { get; init; }
+        /// <summary>When set, inspection completes asynchronously after this task, like the real package query.</summary>
+        public Task? InspectGate { get; set; }
         public Exception? StartException { get; set; }
         public Exception? StopException { get; set; }
         public bool Running { get; set; }
@@ -6227,11 +6301,22 @@ public class GatewayConnectionManagerTests : IDisposable
         public Task<GatewayEndpointProvenance> InspectAsync(GatewayRecord record, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            return InspectGate is { } gate ? InspectAfterAsync(gate) : Task.FromResult(InspectNow());
+        }
+
+        private async Task<GatewayEndpointProvenance> InspectAfterAsync(Task gate)
+        {
+            await gate.ConfigureAwait(false);
+            return InspectNow();
+        }
+
+        private GatewayEndpointProvenance InspectNow()
+        {
             BeforeInspect?.Invoke();
             InspectCount++;
-            return Task.FromResult(new GatewayEndpointProvenance(Kind, 18789,
+            return new GatewayEndpointProvenance(Kind, 18789,
                 ProcessId: StartCount, ProcessStartTimeUtc: DateTime.UnixEpoch.AddSeconds(StartCount),
-                FailureReason: FailureReason));
+                FailureReason: FailureReason);
         }
 
         public Task StopAsync(CancellationToken cancellationToken)

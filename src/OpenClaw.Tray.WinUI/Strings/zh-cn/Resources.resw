@@ -5222,6 +5222,84 @@
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>如果使用 SSH 隧道：确认其已启动。</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway 需要处理</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>检查存储的数据之前，此 Gateway 包无法启动。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>此 Gateway 无法启动的原因</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>存储数据的架构版本低于此 Gateway 包所需版本。请先查看恢复选项，再尝试启动。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>存储的数据由较新版本的 Gateway 包写入。请先更新 OpenClaw，再启动此 Gateway。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Gateway 无法验证存储数据的版本。它尚未尝试更改数据。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Gateway 无法安全确定所需的数据操作。此结果不支持自动修复。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryStart.Content" xml:space="preserve">
+    <value>检查恢复选项</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>检查状态</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmTitle" xml:space="preserve">
+    <value>检查 Gateway 恢复？</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmBody" xml:space="preserve">
+    <value>OpenClaw 将记录恢复请求，并可能准备本地包文件。只有在包验证了完整备份覆盖范围和执行许可后，才会更改 Gateway 数据。不会请求重启 Gateway。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmButton" xml:space="preserve">
+    <value>继续</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCancelButton" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryReady" xml:space="preserve">
+    <value>检查是否有现存的恢复请求，或开始一次明确的恢复检查。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryUnsupported" xml:space="preserve">
+    <value>此 Gateway 包未提供受支持的恢复操作。请在 Microsoft Store 中检查 OpenClaw 更新，然后重新连接。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryQueued" xml:space="preserve">
+    <value>恢复请求已接受并排队。尚未完成。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryRunning" xml:space="preserve">
+    <value>恢复仍在运行。请再次检查状态后再执行其他操作。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCompleted" xml:space="preserve">
+    <value>包已确认恢复和 Gateway 启动。请重新连接以验证当前连接。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCompletionUnconfirmed" xml:space="preserve">
+    <value>包报告操作已完成，但并未确认所有恢复和 Gateway 启动步骤。请先检查连接再依赖它。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedCoverage" xml:space="preserve">
+    <value>由于无法验证完整备份覆盖范围，自动恢复在修复 Gateway 数据或启动 Gateway 之前已停止。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
+    <value>包已阻止此请求。未确认修复完成。请先检查操作状态，再执行其他恢复操作。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
+    <value>恢复操作失败。无法确认其对 Gateway 数据的影响。开始其他操作前请先检查状态。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryUnknown" xml:space="preserve">
+    <value>OpenClaw 无法确认此恢复请求是否完成。请勿启动另一个恢复操作；请再次检查状态。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBusy" xml:space="preserve">
+    <value>Gateway 生命周期操作正在进行，因此目前无法检查恢复状态。请在操作完成后重试。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryStatusUnavailable" xml:space="preserve">
+    <value>Gateway 包无法确认状态。操作可能仍在运行；请勿立即开始另一个请求。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryNoOperation" xml:space="preserve">
+    <value>目前没有记录恢复操作。是否开始操作由你决定。</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH 隧道已断开。</value>
   </data>
