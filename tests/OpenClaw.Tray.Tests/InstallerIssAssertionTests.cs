@@ -73,7 +73,7 @@ public sealed class InstallerIssAssertionTests
     {
         var iss = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "installer.iss"));
         var start = iss.IndexOf("procedure MigrateLegacyBackgroundLaunch;", StringComparison.Ordinal);
-        var end = iss.IndexOf("procedure EnsureLocalGatewayCleanupChoice;", start, StringComparison.Ordinal);
+        var end = iss.IndexOf("procedure CurStepChanged(", start, StringComparison.Ordinal);
         var migration = iss[start..end];
         Assert.Contains("CompareText(RemoveQuotes(RunCommand), ExecutablePath) = 0", migration);
         Assert.Contains("Definition.Actions.Count <> 1", migration);
@@ -83,7 +83,7 @@ public sealed class InstallerIssAssertionTests
         Assert.DoesNotContain("/Create", migration);
         Assert.DoesNotContain("/ENABLE", migration);
         Assert.DoesNotContain(".Enabled", migration);
-        Assert.Contains("CurStep = ssPostInstall", migration);
+        Assert.Matches(@"procedure CurStepChanged\(CurStep: TSetupStep\);\r?\nbegin\r?\n  if CurStep = ssPostInstall then\r?\n    MigrateLegacyBackgroundLaunch;", iss);
     }
 
     [Fact]
