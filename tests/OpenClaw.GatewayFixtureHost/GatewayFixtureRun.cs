@@ -72,7 +72,8 @@ public sealed class GatewayFixtureRun : IAsyncDisposable
         Action? releasePendingResponses = null,
         string appTheme = "Light",
         Action<GatewayFixtureProfile>? configureProfile = null,
-        bool connectGateway = true)
+        bool connectGateway = true,
+        TimeSpan? interactionTimeout = null)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("The fixture app requires a Windows desktop.");
@@ -80,7 +81,8 @@ public sealed class GatewayFixtureRun : IAsyncDisposable
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         scenario ??= GatewayScenario.CreateBrowse(allowAgentCreation, requireAgentSelection, allowSessionMutations);
         var (gateway, control, foreign, foreignPort, foreignCountFile) = await StartGatewayAsync(
-            token, scenario, enableNodeBrowserProxy, foreignBrowserControl, cancellationToken);
+            token, scenario, enableNodeBrowserProxy, foreignBrowserControl, cancellationToken,
+            interactionTimeout: interactionTimeout);
         GatewayFixtureProfile profile;
         try
         {
@@ -460,12 +462,14 @@ public sealed class GatewayFixtureRun : IAsyncDisposable
         bool enableNodeBrowserProxy,
         bool foreignBrowserControl,
         CancellationToken cancellationToken,
-        Func<Process, string, CancellationToken, Task<bool>>? waitForForeignControlAsync = null)
+        Func<Process, string, CancellationToken, Task<bool>>? waitForForeignControlAsync = null,
+        TimeSpan? interactionTimeout = null)
     {
         for (var attempt = 0; attempt < 8; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var gateway = await FixtureGatewayServer.StartAsync(scenario, token, cancellationToken);
+            var gateway = await FixtureGatewayServer.StartAsync(scenario, token, cancellationToken,
+                interactionTimeout: interactionTimeout);
             LoopbackControlHost? control = null;
             Process? child = null;
             string? countFile = null;

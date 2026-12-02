@@ -102,7 +102,7 @@
     "tests/OpenClaw.Tray.UITests/ReactorChatLayoutProofTests.cs": 116,
     "tests/OpenClaw.Tray.UITests/ReactorMarkdownReadingRampProofTests.cs": 1,
     "tests/OpenClaw.Tray.UITests/ReactorMarkdownWebParityProofTests.cs": 2,
-    "tests/OpenClaw.Tray.UITests/ReactorQuestionProofTests.cs": 26,
+    "tests/OpenClaw.Tray.UITests/ReactorQuestionProofTests.cs": 23,
     "tests/OpenClaw.Tray.UITests/SessionTitleBehaviorProofTests.cs": 1,
     "tests/OpenClaw.Tray.UITests/SessionsHubRegressionTests.cs": 3,
     "tests/OpenClaw.Tray.UITests/StartupWindowUiTests.cs": 2,

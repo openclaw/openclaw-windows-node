@@ -1562,7 +1562,8 @@ question answers, expiry, and approval decisions remain responsive while paused.
 select the `disconnect` interaction with `-Interaction` to script it on a send.
 Restart the launcher for a completely fresh scenario/profile.
 
-`questions` lists synthetic question records. `resolve` submits JSON using the
+`questions` lists pending synthetic questions, like the Gateway's `question.list`.
+`resolve` submits JSON using the
 same fixture-side validation as the Gateway `question.resolve` RPC:
 
 ```text
@@ -1624,6 +1625,14 @@ fixture acknowledges the separate `question.resolve` RPC. Use `question-text`
 or `question-multi` in the host console before the next send to try other inputs.
 Protocol/provider tests do not by themselves prove question-panel rendering;
 verify the visible native controls separately.
+
+`InterceptNextRequest(method)` takes the next request for one method before the
+scenario applies it and sends no reply. A test can then disconnect and apply the
+captured parameters itself, for example through
+`Interactive.ResolveQuestionExternallyAsync`, to model a Gateway commit whose
+reply was lost. The request is recorded with outcome `intercepted`. Disposing the
+server cancels an unused interception. Intercepting a method that has a response
+gate fails the connection instead of skipping the gate.
 
 Runs are bounded to 256 sends and 100 sessions, transcripts to 1,000 entries,
 text input to 32,768 characters, and external questions to a five-minute timeout.

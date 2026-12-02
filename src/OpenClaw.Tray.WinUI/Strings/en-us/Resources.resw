@@ -7508,24 +7508,26 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
     <value>Location choices are unavailable. This chat will use the Gateway's default location.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Send a message to create this chat before using lifecycle commands.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Refresh questions</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Question answered</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Question cancelled</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Question expired</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Expired</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Checking question status.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>Waiting for your answer</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Open web chat to answer this question. It requires resource selection or secret-store controls.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Your answer</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Open question link</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>The question link could not be opened.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>The answer could not be sent. Refresh and try again.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnect and refresh questions before answering.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Could not submit your answer. Try again.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnect to try again.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Submitting...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Submit answer</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Cancel question</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Questions could not be refreshed. Retry or open web chat.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>This question is expired or disconnected. Refresh before answering.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>The answer was not confirmed. Refresh to check its status before retrying.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>An agent question could not be read. Refresh or open web chat to respond.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>This question is expired or disconnected.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>The answer was not confirmed. Checking its status.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>An agent question could not be read. Open web chat to respond.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Finished</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>Waiting for approval…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Waiting for your answer</value></data>
@@ -7901,7 +7903,7 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0}h {1}m {2}s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1}m {2}s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2}s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>This question is being resolved. Refresh to check its status.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>This question is being resolved. Checking its status.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Choose a valid answer for each question.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Search OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Search OpenClaw</value></data>

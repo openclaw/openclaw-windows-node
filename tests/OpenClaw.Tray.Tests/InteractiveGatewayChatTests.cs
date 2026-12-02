@@ -434,6 +434,68 @@ public sealed class InteractiveGatewayChatTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task QuestionResolvedDuringOutageAndExpiredLocally_ShowsGatewayAnswerAfterReconnect(bool answeredHere)
+    {
+        // question.list omits the answered question, so only a direct question.get can replace the local expiry.
+        // answeredHere: the Gateway takes this client's answer, but the disconnect loses its reply and event.
+        // Otherwise another operator answers while this client is offline.
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateInteractive(), token,
+            eventDelay: TimeSpan.FromMilliseconds(30));
+        server.Interactive!.Playback.Select("question-choice");
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, sessions) => { if (sessions.Length == 5) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        using var bridge = new GatewayClientChatBridge(client);
+        var clock = new ManualTimeProvider();
+        using var questions = new ChatQuestionCoordinator(bridge, clock);
+        questions.Start();
+        await client.SendChatMessageAsync("Synthetic reconnect proof.", GatewayScenario.EmptySessionKey);
+        await WaitAsync(() => questions.Snapshot().Prompts.Any(p => p.Request.Status == "pending"), HistoryMergeTimeout);
+        var request = Assert.Single(questions.Snapshot().Prompts).Request;
+        object answer = new { id = request.Id, answers = new { answers = new { fixture_choice = new[] { "Inspect" } } } };
+        Task? submit = null;
+        if (answeredHere)
+        {
+            var intercepted = server.InterceptNextRequest("question.resolve");
+            submit = questions.SubmitAsync(GatewayScenario.EmptySessionKey, "main", request.Id,
+                new Dictionary<string, string[]> { ["fixture_choice"] = ["Inspect"] });
+            answer = await intercepted.WaitAsync(HistoryMergeTimeout);
+        }
+
+        await server.GoOfflineAsync();
+        await WaitAsync(() => !questions.Snapshot().Connected, HistoryMergeTimeout);
+        if (submit is not null)
+            await submit.WaitAsync(HistoryMergeTimeout);
+        await server.Interactive.ResolveQuestionExternallyAsync(answer);
+        clock.Advance(TimeSpan.FromMilliseconds(request.ExpiresAtMs) + TimeSpan.FromSeconds(1));
+        var expired = Assert.Single(questions.Snapshot().Prompts);
+        Assert.Equal("expired", expired.Request.Status);
+        Assert.True(expired.LocallyExpired);
+
+        var reconnectRequests = server.Requests.Count;
+        server.GoOnline();
+        // The fixture holds only this question, so a successful get after reconnect read it.
+        // The fixture records that outcome after its reply, so wait for both sides.
+        await WaitAsync(() => questions.Snapshot().Prompts.SingleOrDefault()?.Request.Status == "answered"
+            && server.Requests.Skip(reconnectRequests).Any(r => r.Method == "question.get" && r.Outcome == "ok"), HistoryMergeTimeout);
+        var recovered = Assert.Single(questions.Snapshot().Prompts);
+        Assert.False(recovered.LocallyExpired);
+        Assert.Null(recovered.Error);
+        // Recovery only reads, so this client never sends its answer a second time.
+        Assert.Equal(answeredHere ? 1 : 0, server.Requests.Count(r => r.Method == "question.resolve"));
+        Assert.Empty(server.UnexpectedRequests);
+        server.Interactive.ThrowIfFaulted();
+        await client.DisconnectAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task LiveReplyRendersOneBubbleWithOrWithoutAgentAssistantText(bool chatOnlyAssistantText)
     {
         // The Tray's approval-capable profile advertises chat-only-assistant-text, so the fixture
@@ -1139,9 +1201,11 @@ public sealed class InteractiveGatewayChatTests
     private static ChatTimelineState? Latest(ConcurrentQueue<ChatDataSnapshot> snapshots, string key) =>
         snapshots.LastOrDefault()?.Timelines.GetValueOrDefault(key);
 
-    private static async Task WaitAsync(Func<bool> predicate)
+    private static Task WaitAsync(Func<bool> predicate) => WaitAsync(predicate, TimeSpan.FromSeconds(15));
+
+    private static async Task WaitAsync(Func<bool> predicate, TimeSpan timeout)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        while (!predicate()) await Task.Delay(20, timeout.Token);
+        using var deadline = new CancellationTokenSource(timeout);
+        while (!predicate()) await Task.Delay(20, deadline.Token);
     }
 }
