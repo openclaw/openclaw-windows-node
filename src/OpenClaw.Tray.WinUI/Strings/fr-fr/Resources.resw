@@ -5843,6 +5843,9 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copié dans le presse-papiers.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Vérifiez l’état de l’identité. En cas d’erreur, corrigez-la et rouvrez la section d’identité de l’appareil. Essayez ensuite de copier {0} à nouveau.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Sandbox du nœud indisponible: repli sur l'hôte</value>
   </data>

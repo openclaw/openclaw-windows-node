@@ -5843,6 +5843,9 @@
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} 已複製到剪貼簿。</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>檢查身分狀態。如果顯示錯誤，請解決錯誤並重新開啟裝置身分區段。然後再次嘗試複製 {0}。</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>節點沙箱無法使用: 回退到主機</value>
   </data>

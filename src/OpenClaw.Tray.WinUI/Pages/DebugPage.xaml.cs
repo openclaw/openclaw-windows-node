@@ -613,6 +613,7 @@ public sealed partial class DebugPage : Page
             StopCopyFeedbackTimer();
             CopyFeedbackInfoBar.IsOpen = false;
             CopyErrorInfoBar.Title = LocalizationHelper.GetString("Chat_Copy_Failed");
+            CopyErrorInfoBar.Message = LocalizationHelper.Format("DebugPage_CopyFailedRetryFormat", label);
             CopyErrorInfoBar.IsOpen = true;
             return;
         }

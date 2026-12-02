@@ -125,6 +125,7 @@ public sealed partial class GatewayFixtureUiTests
             var disclosure = await OpenDiagnosticsIdentityAsync(run);
             await WaitUiAsync(run, () => FindText(run, ShortIdentity(deviceId!)) is not null,
                 "offline Gateway identity");
+            await AssertIdentityCopyAsync(run, clipboard, "Device ID", deviceId!);
             AutomationElement? deviceCard = null;
             await WaitUiAsync(run, () => (deviceCard = FindById(run, "DeviceIdCard")) is { Current.IsEnabled: true },
                 "active device ID copy card");
@@ -135,7 +136,8 @@ public sealed partial class GatewayFixtureUiTests
             try
             {
                 Assert.True(writerAcquired.Wait(IdentityLockTimeout), "The identity writer did not acquire its lock.");
-                var beforeBusyCopy = clipboard is null ? 0u : GetClipboardSequenceNumber();
+                var beforeBusyCopy = clipboard is null ? (ClipboardSnapshot?)null
+                    : await CaptureOwnedClipboardAsync(run, clipboard, "clipboard before busy copy");
                 Invoke(deviceCard!);
                 await WaitUiAsync(run, () => FindById(run, "DeviceIdText")?.Current.Name == "Try again"
                     && FindById(run, "DeviceIdCard") is { Current.IsEnabled: true }
@@ -143,7 +145,12 @@ public sealed partial class GatewayFixtureUiTests
                     && FindById(run, "DiagnosticsCopyError") is { Current.IsOffscreen: false },
                     "busy identity offers a visible copy retry");
                 if (clipboard is not null)
-                    Assert.Equal(beforeBusyCopy, GetClipboardSequenceNumber());
+                {
+                    var afterBusyCopy = await CaptureOwnedClipboardAsync(run, clipboard, "clipboard after busy copy");
+                    Assert.Equal(beforeBusyCopy!.Value.Sequence, afterBusyCopy.Sequence);
+                    Assert.True(beforeBusyCopy.Value.Text == afterBusyCopy.Text,
+                        "A busy identity must not change the fixture clipboard.");
+                }
             }
             finally
             {
@@ -152,6 +159,9 @@ public sealed partial class GatewayFixtureUiTests
             }
             await WaitUiAsync(run, () => FindText(run, ShortIdentity(deviceId!)) is not null,
                 "identity recovers automatically after the writer releases its lock");
+            await WaitUiAsync(run, () => FindText(run,
+                    "Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying Device ID again.") is not null,
+                "copy failure explains how to retry");
             await AssertIdentityCopyAsync(run, clipboard, "Device ID", deviceId!);
             await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is null or { Current.IsOffscreen: true },
                 "successful retry clears the previous copy failure");
@@ -162,15 +172,23 @@ public sealed partial class GatewayFixtureUiTests
             var invalidIdentity = JsonNode.Parse(originalIdentity)!.AsObject();
             invalidIdentity["DeviceId"] = "not-a-device-id";
             File.WriteAllText(identityPath!, invalidIdentity.ToJsonString());
-            var beforeCorruptCopy = clipboard is null ? 0u : GetClipboardSequenceNumber();
+            var beforeCorruptCopy = clipboard is null ? (ClipboardSnapshot?)null
+                : await CaptureOwnedClipboardAsync(run, clipboard, "clipboard before invalid identity copy");
             Invoke(deviceCard!);
             await WaitUiAsync(run, () => FindById(run, "DeviceIdText")?.Current.Name.StartsWith("Error:") == true,
                 "identity corrupted while active");
             await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is { Current.IsOffscreen: false }
-                && FindText(run, "Copy failed") is not null, "visible copy-time identity validation failure");
+                && FindText(run, "Copy failed") is not null
+                && FindText(run, "Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying Device ID again.") is not null,
+                "visible copy-time identity validation failure with retry guidance");
             await WaitForUnavailableIdentityAsync(run);
             if (clipboard is not null)
-                Assert.Equal(beforeCorruptCopy, GetClipboardSequenceNumber());
+            {
+                var afterCorruptCopy = await CaptureOwnedClipboardAsync(run, clipboard, "clipboard after invalid identity copy");
+                Assert.Equal(beforeCorruptCopy!.Value.Sequence, afterCorruptCopy.Sequence);
+                Assert.True(beforeCorruptCopy.Value.Text == afterCorruptCopy.Text,
+                    "An invalid identity must not change the fixture clipboard.");
+            }
             await DismissDiagnosticsCopyErrorAsync(run);
 
             File.WriteAllText(identityPath!, originalIdentity);
@@ -293,8 +311,6 @@ public sealed partial class GatewayFixtureUiTests
         await WaitUiAsync(run, () => (card = FindButton(run, cardName)) is not null,
             $"{cardName} copy card");
         var previousSequence = clipboard is null ? 0u : GetClipboardSequenceNumber();
-        if (clipboard is not null)
-            Assert.NotEqual(0u, previousSequence);
         Invoke(card!);
         await WaitUiAsync(run, () => FindText(run, $"{cardName} copied to clipboard.") is not null,
             $"{cardName} copy confirmation");
@@ -305,25 +321,34 @@ public sealed partial class GatewayFixtureUiTests
     private static async Task AssertOwnedClipboardAsync(
         GatewayFixtureRun run, StaClipboard clipboard, uint previousSequence, string cardName, string expected)
     {
-        string? value = null;
-        await run.WaitForAsync(async () =>
-        {
-            value = await clipboard.InvokeAsync(() => ReadOwnedClipboard(run.AppProcessId, previousSequence));
-            return value is not null;
-        }, $"synthetic {cardName} clipboard update owned by the fixture app");
-        Assert.True(value == expected,
+        var snapshot = await CaptureOwnedClipboardAsync(run, clipboard,
+            $"synthetic {cardName} clipboard update owned by the fixture app", previousSequence);
+        Assert.True(snapshot.Text == expected,
             $"Copying {cardName} must produce the current synthetic identity.");
     }
 
-    private static string? ReadOwnedClipboard(int appProcessId, uint previousSequence)
+    private static async Task<ClipboardSnapshot> CaptureOwnedClipboardAsync(
+        GatewayFixtureRun run, StaClipboard clipboard, string description, uint? previousSequence = null)
+    {
+        ClipboardSnapshot? snapshot = null;
+        await run.WaitForAsync(async () =>
+        {
+            snapshot = await clipboard.InvokeAsync(() => ReadOwnedClipboard(run.AppProcessId));
+            return snapshot is { } current && (!previousSequence.HasValue || current.Sequence != previousSequence.Value);
+        }, description);
+        return snapshot ?? throw new InvalidOperationException("The fixture-owned clipboard was not captured.");
+    }
+
+    private readonly record struct ClipboardSnapshot(uint Sequence, string Text);
+
+    private static ClipboardSnapshot? ReadOwnedClipboard(int appProcessId)
     {
         if (!OpenClipboard(IntPtr.Zero))
             return null;
         try
         {
             var owner = GetClipboardOwner();
-            var sequence = GetClipboardSequenceNumber();
-            if (sequence == 0 || sequence == previousSequence || owner == IntPtr.Zero
+            if (owner == IntPtr.Zero
                 || GetWindowThreadProcessId(owner, out var processId) == 0
                 || processId != (uint)appProcessId)
                 return null;
@@ -331,10 +356,14 @@ public sealed partial class GatewayFixtureUiTests
             var data = GetClipboardData(13); // CF_UNICODETEXT
             if (data == IntPtr.Zero)
                 throw new InvalidOperationException("The fixture-owned clipboard does not contain Unicode text.");
+            // Delayed rendering may advance the sequence only when the data is requested.
+            var sequence = GetClipboardSequenceNumber();
+            if (sequence == 0)
+                return null;
             var text = GlobalLock(data);
             if (text == IntPtr.Zero)
                 throw new InvalidOperationException("The fixture-owned clipboard text could not be locked.");
-            try { return Marshal.PtrToStringUni(text) ?? string.Empty; }
+            try { return new ClipboardSnapshot(sequence, Marshal.PtrToStringUni(text) ?? string.Empty); }
             finally { GlobalUnlock(data); }
         }
         finally

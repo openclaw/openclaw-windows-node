@@ -5820,6 +5820,9 @@ Abrir Canais no painel web.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copiado para a área de transferência.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Verifique o status da identidade. Se houver um erro, resolva-o e reabra a seção de identidade do dispositivo. Depois, tente copiar {0} novamente.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Sandbox do Node indisponível: fallback para o host</value>
   </data>
