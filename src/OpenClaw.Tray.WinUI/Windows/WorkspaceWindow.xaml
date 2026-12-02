@@ -13,6 +13,16 @@
             <DataTemplate x:Key="AgentIdentityTemplate">
                 <controls:AgentIdentityBadge/>
             </DataTemplate>
+            <!-- Session row Pin/Archive: faded at rest like the web's muted actions; the subtle button's
+                 pointer-over and pressed states brighten them. -->
+            <Style x:Key="WorkspaceSessionActionButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}"/>
+                <Setter Property="Width" Value="24"/>
+                <Setter Property="Height" Value="24"/>
+                <Setter Property="MinWidth" Value="24"/>
+                <Setter Property="MinHeight" Value="24"/>
+                <Setter Property="Padding" Value="0"/>
+            </Style>
         </Grid.Resources>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="ShellLeadColumn" Width="256"/>
@@ -242,7 +252,7 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <Grid x:Name="ReopenPaneSlot" Height="56" Visibility="Collapsed"/>
-                <InfoBar x:Name="OperationInfo" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Error"
+                <InfoBar x:Name="OperationInfo" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Error" Closed="OnOperationClosed"
                          AutomationProperties.AutomationId="WorkspaceOperationFeedback"/>
                 <Grid x:Name="ContentHost" Grid.Row="2" AutomationProperties.AutomationId="WorkspaceContent"/>
             </Grid>
@@ -260,7 +270,7 @@
         <Grid x:Name="SettingsSection" Grid.ColumnSpan="2" Visibility="Collapsed"
               AutomationProperties.AutomationId="WorkspaceSettingsHost">
             <InfoBar x:Name="EmbeddedOperationInfo" Canvas.ZIndex="1" IsOpen="False" IsClosable="True"
-                     Severity="Error" VerticalAlignment="Top" Closed="OnEmbeddedOperationClosed"
+                     Severity="Error" VerticalAlignment="Top" Closed="OnOperationClosed"
                      AutomationProperties.AutomationId="WorkspaceEmbeddedOperationFeedback"/>
         </Grid>
         <!-- Opted-in page backdrops extend under this chrome; the pane buttons must stay above them. -->

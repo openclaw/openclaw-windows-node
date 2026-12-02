@@ -1,11 +1,12 @@
 using System.ComponentModel;
 using System.Collections.Immutable;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 using OpenClaw.Connection;
 using OpenClaw.SetupEngine;
 using OpenClaw.Shared;
@@ -39,6 +40,8 @@ public sealed partial class WorkspaceWindow : WindowEx
     private readonly InboxFeed _inbox;
     private readonly WorkspaceIdentitySource _identity;
     private readonly WorkspaceSessionMenuController _sessionMenu;
+    private OpenClawTray.Chat.ChatQuestionCoordinator? _questionCoordinator;
+    private int _questionRefreshQueued;
     private readonly WorkspaceNavigationHistory _navigation = new();
     private readonly WorkspaceSessionOrder _sessionOrder = new();
     private readonly ChatPage _chat = new();
@@ -51,6 +54,9 @@ public sealed partial class WorkspaceWindow : WindowEx
     private readonly FlyoutShowRequest _workspaceSearchShow;
     // Sidebar rows keyed by session key; SyncSessionItems keeps MenuItems in step with these.
     private readonly KeyedMenuRows _sessionItems = new(poolRetiredRows: true);
+    private readonly Dictionary<NavigationViewItem, Action> _sessionActionVisibility = [];
+    // Counts non-modifier key presses and pointer presses so a slow Archive does not take focus the user already moved.
+    private int _userInputCount;
     private bool _updating;
     private bool _creatingSession;
     // Session switches commit sidebar/navigation state synchronously; the chat surface is
@@ -111,7 +117,10 @@ public sealed partial class WorkspaceWindow : WindowEx
             ForkSessionAsync,
             LeaveSession,
             ShowInfo,
-            ReportError);
+            ReportError,
+            showArchiveUndo: ShowArchiveUndo,
+            clearArchiveUndo: ClearArchiveUndo,
+            archiveNotifications: _notifications);
         _gatewayStatusFlyout.Content = _gatewayStatusContent;
         _workspaceSearchShow = new FlyoutShowRequest(WorkspaceSearchFlyout, OpenCommandCenter);
         var searchLabel = LocalizationHelper.GetString("TitleSearchBox.PlaceholderText");
@@ -151,6 +160,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         ConfigureFooter(ChatFooter);
         ConfigureFooter(TitleBarFooter);
         _state.PropertyChanged += OnStateChanged;
+        CurrentApp.ChatProviderChanged += OnChatProviderChanged;
+        BindQuestionCoordinator();
         _inbox.Changed += OnNotificationsChanged;
         _chat.Loaded += (_, _) =>
         {
@@ -166,6 +177,13 @@ public sealed partial class WorkspaceWindow : WindowEx
         var navigationPointerHandler = new Microsoft.UI.Xaml.Input.PointerEventHandler(OnNavigationPointerChanged);
         Root.AddHandler(UIElement.PointerPressedEvent, navigationPointerHandler, handledEventsToo: true);
         Root.AddHandler(UIElement.PointerMovedEvent, navigationPointerHandler, handledEventsToo: true);
+        // Preview runs before a Button turns Enter into Click, so Click captures a count that includes its own key.
+        // A modifier alone moves nothing, so pressing Ctrl or Shift keeps a pending Undo handoff.
+        Root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (!IsModifierKey(e.Key)) _userInputCount++;
+        }), handledEventsToo: true);
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _userInputCount++), handledEventsToo: true);
         // The no-gateway accessibility fixture publishes its explicit roster before this window exists.
         RefreshSidebar(rosterUpdated:
             _state.AgentsListUnsupported ||
@@ -810,6 +828,7 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     private void RefreshSidebar(bool rosterUpdated = false)
     {
+        if (IsClosed) return;
         _updating = true;
         var rosterAgents = WorkspaceProjection.Agents(_state.AgentsList, _state.Sessions, _state.AgentIdentities);
         _agentSelection.Refresh(CurrentApp.ConnectionManager?.CurrentSnapshot.GatewayId,
@@ -839,11 +858,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         AssistantSelector.IsEnabled = _agentSelection.CanOpenAssistantMenu(_state.Status);
         RestoreAssistantSelection();
         AssistantSelector.PlaceholderText = Text(agents.Count == 0 ? "NoAgents" : "SelectAssistant");
-        IReadOnlyList<WorkspaceSession> sessions = _agentSelection.HasSessionAccess
-            ? WorkspaceProjection.Sessions(_state.Sessions, SelectedAgentId, _sessionOrder, CurrentApp.GatewayClient?.MainSessionKey) : [];
-        SyncSessionItems(_sessionItems, sessions, "WorkspaceSession", NavView.MenuItems.IndexOf(SessionsEmpty) + 1);
-        SessionsEmpty.Content = Text("NoSessions");
-        SessionsEmpty.Visibility = sessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSessionRows();
         NewAgentOption.IsEnabled = !_showingAgentCreation;
         var selectionRequired = !_agentSelection.IsReady;
         NewSessionButton.IsEnabled =
@@ -854,6 +869,16 @@ public sealed partial class WorkspaceWindow : WindowEx
         // Before layout, NavigationView is still minimal and selecting an item closes its pane.
         if (Root.IsLoaded)
             UpdateNavigationSelection();
+    }
+
+    private void RefreshSessionRows()
+    {
+        IReadOnlyList<WorkspaceSession> sessions = _agentSelection.HasSessionAccess
+            ? WorkspaceProjection.Sessions(_state.Sessions, SelectedAgentId, _sessionOrder,
+                CurrentApp.GatewayClient?.MainSessionKey, ConnectedQuestions()) : [];
+        SyncSessionItems(_sessionItems, sessions, "WorkspaceSession", NavView.MenuItems.IndexOf(SessionsEmpty) + 1);
+        SessionsEmpty.Content = Text("NoSessions");
+        SessionsEmpty.Visibility = sessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal static void UpdateAssistantItem(ComboBox selector, ComboBoxItem item, WorkspaceAgent agent)
@@ -886,7 +911,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         foreach (var session in sessions)
             byKey.TryAdd(session.Key, session);
         var keys = sessions.Select(session => session.Key).ToList();
-        var shown = rows.Sync(NavView.MenuItems, start, keys,
+        var shown = ReconcileRowsKeepingFocus(Root.XamlRoot, focusedRow => rows.Sync(NavView.MenuItems, start, keys,
             key => CreateSessionItem(byKey[key], automationPrefix),
             (key, row) =>
             {
@@ -895,90 +920,230 @@ public sealed partial class WorkspaceWindow : WindowEx
                 item.IsSelected = false;
                 AutomationProperties.SetAutomationId(item, $"{automationPrefix}:{key}");
                 ApplySessionItem(item, byKey[key]);
-            });
+            }, keepMounted: focusedRow));
         foreach (var (key, row) in keys.Distinct(StringComparer.Ordinal).Zip(shown))
         {
-            if (row is NavigationViewItem item && !Equals(item.Tag, byKey[key]))
-                ApplySessionItem(item, byKey[key]);
+            if (row is not NavigationViewItem item) continue;
+            if (!Equals(item.Tag, byKey[key])) ApplySessionItem(item, byKey[key]);
+            _sessionActionVisibility[item]();
         }
+    }
+
+    /// <summary>
+    /// Runs a sidebar row reconciliation without letting it take focus held outside the rows.
+    /// NavigationView's ItemsRepeater learns of focus changes from asynchronous focus events, so removing
+    /// a row it still records as focused moves focus to a neighboring row, even when focus left that row
+    /// earlier in the same dispatcher turn (for example for Archive's Undo). The reconciliation receives
+    /// the row that contains focus, if any, so it can keep that row mounted.
+    /// </summary>
+    internal static T ReconcileRowsKeepingFocus<T>(XamlRoot? root, Func<NavigationViewItem?, T> reconcile)
+    {
+        if (root is null) return reconcile(null);
+        var focused = FocusManager.GetFocusedElement(root) as Control;
+        DependencyObject? row = focused;
+        while (row is not null and not NavigationViewItem)
+            row = VisualTreeHelper.GetParent(row);
+        var state = focused?.FocusState ?? FocusState.Unfocused;
+        var result = reconcile(row as NavigationViewItem);
+        // Focus inside a removed row must move on, so only focus held outside the rows is restored.
+        if (row is null && focused is not null && state != FocusState.Unfocused
+            && !ReferenceEquals(FocusManager.GetFocusedElement(root), focused))
+            focused.Focus(state);
+        return result;
     }
 
     private NavigationViewItem CreateSessionItem(WorkspaceSession session, string automationPrefix)
     {
         var item = new NavigationViewItem();
         AutomationProperties.SetAutomationId(item, $"{automationPrefix}:{session.Key}");
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var grid = BuildSessionContent(session);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
+        item.Content = grid;
         ApplySessionItem(item, session);
+        WireSessionActionVisibility(item, actions);
         return item;
     }
 
     internal static Grid BuildSessionContent(WorkspaceSession session)
     {
-        var grid = new Grid { ColumnSpacing = 6 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
-        if (session.IsPinned)
-        {
-            var pin = FluentIconCatalog.Build(FluentIconCatalog.Pin, 12);
-            pin.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-            pin.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetAccessibilityView(pin, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            Grid.SetColumn(pin, 0);
-            grid.Children.Add(pin);
-        }
-        var title = new TextBlock
-        {
-            Text = session.Title,
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        UpdateSessionIndicator(grid, session);
+        var title = TitleFade.Create(session.Title);
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
-        if (session.IsWorking)
-        {
-            var busy = new ProgressRing
-            {
-                IsActive = true,
-                Width = 14,
-                Height = 14,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            AutomationProperties.SetAccessibilityView(busy, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            Grid.SetColumn(busy, 2);
-            grid.Children.Add(busy);
-        }
-        else if (session.IsUnread)
-        {
-            var dot = new Ellipse
-            {
-                Width = 8,
-                Height = 8,
-                Fill = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            AutomationProperties.SetAccessibilityView(dot, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            Grid.SetColumn(dot, 2);
-            grid.Children.Add(dot);
-        }
         return grid;
+    }
+
+    private static void UpdateSessionIndicator(Grid grid, WorkspaceSession session)
+    {
+        if (grid.Children.OfType<WorkspaceSessionIndicator>().FirstOrDefault() is { } previous)
+            grid.Children.Remove(previous);
+        if (session.IsAwaitingAnswer || session.IsWorking || session.IsUnread || session.HasRunError || session.Icon is not null)
+        {
+            var indicator = new WorkspaceSessionIndicator(session);
+            ToolTipService.SetToolTip(indicator, SessionStatusLabel(session));
+            grid.Children.Add(indicator);
+        }
+    }
+
+    private static string? SessionStatusLabel(WorkspaceSession session)
+    {
+        if (session.IsAwaitingAnswer) return LocalizationHelper.GetString("Chat_Run_Answer");
+        if (session.HasRunError)
+        {
+            var error = LocalizationHelper.GetString("SessionsHub_StoppedWithError");
+            return session.IsWorking ? $"{error}, {Text("SessionWorking")}" : error;
+        }
+        return session.IsQueued ? LocalizationHelper.GetString("SessionsHub_StatusQueued") :
+            session.IsWorking ? Text("SessionWorking") : session.IsUnread ? Text("SessionUnread") : null;
     }
 
     private void ApplySessionItem(NavigationViewItem item, WorkspaceSession session)
     {
+        if (item.Tag is WorkspaceSession && item.Content is Grid grid)
+        {
+            TitleFade.SetText(grid.Children.OfType<TextBlock>().Single(), session.Title);
+            UpdateSessionIndicator(grid, session);
+        }
         item.Tag = session;
-        item.Content = BuildSessionContent(session);
         item.ContextFlyout = _sessionMenu.CreateFlyout(session);
-        AutomationProperties.SetName(item, session.Title);
         ToolTipService.SetToolTip(item, session.Title);
+        ApplySessionAccessibility(item, session);
+    }
+
+    internal static void ApplySessionAccessibility(NavigationViewItem item, WorkspaceSession session)
+    {
+        AutomationProperties.SetName(item, session.Title);
         var statusParts = new[]
         {
             session.IsPinned ? Text("SessionPinned") : null,
-            session.IsWorking ? Text("SessionWorking") : null,
-            session.IsUnread ? Text("SessionUnread") : null,
+            SessionStatusLabel(session),
+            session.IsUnread && (session.IsWorking || session.HasRunError || session.IsAwaitingAnswer) ? Text("SessionUnread") : null,
         }.Where(part => part is not null).ToArray();
         // Always set: a reused row must clear a stale "Unread" or "Working" status.
         AutomationProperties.SetItemStatus(item, string.Join(", ", statusParts));
+    }
+
+    private void UpdateSessionActions(NavigationViewItem item, StackPanel actions, WorkspaceSession session)
+    {
+        var entries = _sessionMenu.BuildRowActions(session);
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var entry = entries[index];
+            var label = Text(entry.LabelKey);
+            var id = $"WorkspaceSessionAction{entry.Action}:{session.Key}";
+            if (index < actions.Children.Count && actions.Children[index] is Button existing &&
+                AutomationProperties.GetAutomationId(existing) == id)
+            {
+                if (AutomationProperties.GetName(existing) != label)
+                {
+                    AutomationProperties.SetName(existing, label);
+                    ToolTipService.SetToolTip(existing, label);
+                    ((SessionStrokeIcon)existing.Content).IsFilled = entry.Icon == WorkspaceSessionMenuIcon.Unpin;
+                }
+                continue;
+            }
+            var button = new Button
+            {
+                Content = new SessionStrokeIcon
+                {
+                    Kind = entry.Action == WorkspaceSessionMenuAction.TogglePin ? SessionStrokeIconKind.Pin : SessionStrokeIconKind.Archive,
+                    IconSize = 14, StrokeWidth = 1.6, IsFilled = entry.Icon == WorkspaceSessionMenuIcon.Unpin,
+                },
+                Style = (Style)Root.Resources["WorkspaceSessionActionButtonStyle"],
+            };
+            AutomationProperties.SetName(button, label);
+            AutomationProperties.SetAutomationId(button, id);
+            ToolTipService.SetToolTip(button, label);
+            button.Click += (_, _) =>
+            {
+                if (item.Tag is not WorkspaceSession current || current.Key != session.Key)
+                    return;
+                // Archive removes the focused row, so a keyboard user continues at its Undo,
+                // unless they press a non-modifier key or the pointer before Undo appears.
+                var focusUndo = entry.Action == WorkspaceSessionMenuAction.ToggleArchive && !current.IsArchived
+                    && button.FocusState == FocusState.Keyboard;
+                var input = _userInputCount;
+                AsyncEventHandlerGuard.Run(async () =>
+                {
+                    await _sessionMenu.ExecuteRowActionAsync(entry.Action, current);
+                    if (focusUndo && !IsClosed && _sessionMenu.OffersArchiveUndo(current.Key)
+                        && (EmbeddedOperationInfo.IsOpen ? EmbeddedOperationInfo : OperationInfo) is { ActionButton: Button undo } info)
+                        FocusWhenLoaded(undo, () => !IsClosed && input == _userInputCount
+                            && info.IsOpen && ReferenceEquals(info.ActionButton, undo));
+                }, new AppLogger(), $"WorkspaceSessionAction{entry.Action}");
+            };
+            actions.Children.Insert(index, button);
+        }
+        while (actions.Children.Count > entries.Count) actions.Children.RemoveAt(actions.Children.Count - 1);
+    }
+
+    private void WireSessionActionVisibility(NavigationViewItem item, StackPanel actions)
+    {
+        var pointerOver = false;
+        var key = ((WorkspaceSession)item.Tag).Key;
+        void Update()
+        {
+            var session = (WorkspaceSession)item.Tag;
+            if (key != session.Key)
+            {
+                key = session.Key;
+                pointerOver = false;
+            }
+            var focused = item.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
+            var visible = pointerOver || IsFocusVisible(focused) && IsVisualDescendantOrSelf(focused, item);
+            if (visible) UpdateSessionActions(item, actions, session);
+            actions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        _sessionActionVisibility[item] = Update;
+        item.Loaded += (_, _) => Update();
+        void SetPointerOver(bool value)
+        {
+            if (pointerOver == value) return;
+            pointerOver = value;
+            Update();
+        }
+        // The native presenter and its child controls can handle the pointer before the row.
+        // A move inside a newly mounted or rebound row must also restore its hover state.
+        PointerEventHandler enteredOrMoved = (_, _) => SetPointerOver(true);
+        item.AddHandler(UIElement.PointerEnteredEvent, enteredOrMoved, true);
+        item.AddHandler(UIElement.PointerMovedEvent, enteredOrMoved, true);
+        item.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, _) => SetPointerOver(false)), true);
+        item.Unloaded += (_, _) =>
+        {
+            if (item.IsLoaded) return;
+            pointerOver = false;
+            actions.Visibility = Visibility.Collapsed;
+        };
+        item.GotFocus += (_, _) => Update();
+        item.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(Update);
+        Update();
+    }
+
+    // Like the web's hover-or-focus-visible: a mouse click focuses the row, but the actions follow
+    // the pointer; keyboard and programmatic focus keep them visible.
+    private static bool IsFocusVisible(DependencyObject? element) =>
+        element switch
+        {
+            Control control => control.FocusState is FocusState.Keyboard or FocusState.Programmatic,
+            _ => false,
+        };
+
+    private static bool IsVisualDescendantOrSelf(DependencyObject? element, DependencyObject ancestor)
+    {
+        while (element is not null)
+        {
+            if (ReferenceEquals(element, ancestor))
+                return true;
+            element = VisualTreeHelper.GetParent(element);
+        }
+        return false;
     }
 
     internal async Task RefreshAsync()
@@ -1084,6 +1249,7 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     internal void ShowInfo(string message, InfoBarSeverity severity)
     {
+        _sessionMenu.ClearPendingArchiveUndo();
         Logger.Info($"[Workspace] {message}");
         if (IsClosed) return;
         ShowOperation(message, severity);
@@ -1091,26 +1257,84 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     internal void ShowError(string message)
     {
+        _sessionMenu.ClearPendingArchiveUndo();
         Logger.Warn($"[Workspace] {message}");
         if (IsClosed) return;
         ShowOperation(message, InfoBarSeverity.Error);
     }
 
     // An embedded Settings section covers the chat's InfoBar, so the same message also shows above it.
-    private void ShowOperation(string message, InfoBarSeverity severity)
+    private void ShowOperation(string message, InfoBarSeverity severity, Func<Task>? action = null)
     {
         OperationInfo.Severity = severity;
         OperationInfo.Message = message;
+        OperationInfo.ActionButton = action is null ? null : CreateArchiveUndoButton(action);
         OperationInfo.IsOpen = true;
         EmbeddedOperationInfo.Severity = severity;
         EmbeddedOperationInfo.Message = message;
+        EmbeddedOperationInfo.ActionButton = action is null ? null : CreateArchiveUndoButton(action);
         EmbeddedOperationInfo.IsOpen = OperationInfo.IsOpen && IsSettingsVisible && Destination.Embedded;
     }
 
-    // Only the user's close button dismisses the shared message; hiding the mirror must not.
-    private void OnEmbeddedOperationClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    private void ShowArchiveUndo(string message, Func<Task> undo)
     {
-        if (args.Reason == InfoBarCloseReason.CloseButton) OperationInfo.IsOpen = false;
+        Logger.Info($"[Workspace] {message}");
+        if (!IsClosed)
+            ShowOperation(message, InfoBarSeverity.Success, undo);
+    }
+
+    private static Button CreateArchiveUndoButton(Func<Task> undo)
+    {
+        var label = LocalizationHelper.GetString("SessionsHub_Undo");
+        var button = new Button { Content = label };
+        AutomationProperties.SetName(button, label);
+        AutomationProperties.SetAutomationId(button, "WorkspaceArchiveUndo");
+        button.Click += (_, args) =>
+        {
+            AsyncEventHandlerGuard.Run(undo, new AppLogger(), nameof(ShowArchiveUndo));
+        };
+        return button;
+    }
+
+    // A fast archive can finish before its new Undo enters the tree, where Focus fails and
+    // removing the row has already moved focus elsewhere. Focus once Undo loads, if still current.
+    internal static void FocusWhenLoaded(Control target, Func<bool> isCurrent)
+    {
+        if (target.IsLoaded)
+        {
+            if (isCurrent()) target.Focus(FocusState.Keyboard);
+            return;
+        }
+        void OnLoaded(object sender, RoutedEventArgs args)
+        {
+            target.Loaded -= OnLoaded;
+            if (isCurrent()) target.Focus(FocusState.Keyboard);
+        }
+        target.Loaded += OnLoaded;
+    }
+
+    private static bool IsModifierKey(global::Windows.System.VirtualKey key) => key is
+        global::Windows.System.VirtualKey.Shift or global::Windows.System.VirtualKey.Control or global::Windows.System.VirtualKey.Menu
+        or global::Windows.System.VirtualKey.LeftShift or global::Windows.System.VirtualKey.RightShift
+        or global::Windows.System.VirtualKey.LeftControl or global::Windows.System.VirtualKey.RightControl
+        or global::Windows.System.VirtualKey.LeftMenu or global::Windows.System.VirtualKey.RightMenu
+        or global::Windows.System.VirtualKey.LeftWindows or global::Windows.System.VirtualKey.RightWindows;
+
+    private void ClearArchiveUndo()
+    {
+        OperationInfo.ActionButton = null;
+        EmbeddedOperationInfo.ActionButton = null;
+    }
+
+    // Closing either visible copy dismisses the notice; layout may hide the mirror without dismissing it.
+    private void OnOperationClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (args.Reason == InfoBarCloseReason.CloseButton)
+        {
+            _sessionMenu.ClearPendingArchiveUndo();
+            OperationInfo.IsOpen = false;
+            EmbeddedOperationInfo.IsOpen = false;
+        }
     }
 
     // Set by a sidebar row invocation and consumed by the next Settings exit or render, so a row that is
@@ -1153,7 +1377,11 @@ public sealed partial class WorkspaceWindow : WindowEx
             RefreshSidebar(rosterUpdated: e.PropertyName == nameof(AppState.AgentsList) ||
                 e.PropertyName == nameof(AppState.AgentsListUnsupported) && _state.AgentsListUnsupported);
         if (e.PropertyName == nameof(AppState.Status))
+        {
+            _sessionMenu.ClearPendingArchiveUndo();
             RebuildPins();
+        }
+
         if (e.PropertyName == nameof(AppState.Status) && _state.Status == ConnectionStatus.Connected)
             _ = RefreshAsync();
         if (e.PropertyName == nameof(AppState.Status))
@@ -1164,6 +1392,52 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (e.PropertyName == nameof(AppState.UpdateInfo))
             UpdateAvailableBadge();
     }
+
+    private void OnChatProviderChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsClosed) return;
+            BindQuestionCoordinator();
+            RefreshSidebar();
+        });
+    }
+
+    private void BindQuestionCoordinator()
+    {
+        var next = CurrentApp.ChatProvider?.Questions;
+        if (ReferenceEquals(next, _questionCoordinator))
+            return;
+
+        if (_questionCoordinator is { } previous)
+            previous.Changed -= OnQuestionCoordinatorChanged;
+        _questionCoordinator = next;
+        if (next is not null)
+        {
+            next.Changed += OnQuestionCoordinatorChanged;
+            next.Start();
+        }
+    }
+
+    private void OnQuestionCoordinatorChanged(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _questionRefreshQueued, 1) != 0) return;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            Interlocked.Exchange(ref _questionRefreshQueued, 0);
+            if (IsClosed) return;
+            var prompts = ConnectedQuestions();
+            foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+            {
+                if (item.Tag is not WorkspaceSession row) continue;
+                var waiting = WorkspaceProjection.AwaitsAnswer(row.Key, row.AgentId, prompts);
+                if (row.IsAwaitingAnswer != waiting) ApplySessionItem(item, row with { IsAwaitingAnswer = waiting });
+            }
+        })) Interlocked.Exchange(ref _questionRefreshQueued, 0);
+    }
+
+    private IReadOnlyList<OpenClawTray.Chat.ChatQuestionPrompt>? ConnectedQuestions() =>
+        _questionCoordinator?.Snapshot() is { Connected: true } snapshot ? snapshot.Prompts : null;
 
     internal void UpdateConnectionStatus(GatewayConnectionSnapshot? snapshot, ConnectionStatus status)
     {
@@ -2112,6 +2386,12 @@ public sealed partial class WorkspaceWindow : WindowEx
     private void OnClosed(object sender, WindowEventArgs args)
     {
         IsClosed = true;
+        _sessionActionVisibility.Clear();
+        CurrentApp.ChatProviderChanged -= OnChatProviderChanged;
+        if (_questionCoordinator is { } questionCoordinator)
+            questionCoordinator.Changed -= OnQuestionCoordinatorChanged;
+        _questionCoordinator = null;
+        _sessionMenu.ClearPendingArchiveUndo();
         _paneAnimator.Cancel();
         WorkspaceSearchFlyout.Hide();
         _search.Dispose();
