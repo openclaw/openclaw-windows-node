@@ -701,15 +701,25 @@ function Remove-CleanGatewayCleanupTask($Entry) {
         Stop-ScheduledTask -InputObject $task[0] -ErrorAction Stop
         Unregister-ScheduledTask -InputObject $task[0] -Confirm:$false -ErrorAction Stop
     }
-    # Only the task's own action shapes match: the hosted exe, or legacy PowerShell running this folder's worker.
+    Stop-CleanGatewayCleanupWorkers $Entry.Directory
+}
+
+# Call only while holding the folder's cleanup.lock. Ends workers still waiting for it: the hosted exe
+# started for this family, or system PowerShell running this folder's cleanup.ps1 for this family,
+# whether launched by a task, the host, or Companion directly (which appends -CleanupHostPath and other switches).
+function Stop-CleanGatewayCleanupWorkers([string]$Directory) {
+    $family = Split-Path -Leaf $Directory
     $powershell = Get-CleanFullPath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe')
-    $legacySuffix = " -File `"$($Entry.Directory)\cleanup.ps1`" -Family $(Split-Path -Leaf $Entry.Directory)"
+    $hostFamily = '\s' + [regex]::Escape($family) + '\s*$'
+    $script = '(?i)\s-File\s+"?' + [regex]::Escape("$Directory\cleanup.ps1") + '"?\s+-Family\s+(\S+)(?:\s|$)'
     foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
         $path = [string]$process.ExecutablePath
         if (-not $path -or $process.ProcessId -eq $PID) { continue }
-        $hosted = (Split-Path -Parent $path) -ieq $Entry.Directory -and (Split-Path -Leaf $path) -match '^cleanup-host-[0-9A-Fa-f]{64}\.exe$'
-        $legacy = $path -ieq $powershell -and ([string]$process.CommandLine).EndsWith($legacySuffix, [StringComparison]::OrdinalIgnoreCase)
-        if (-not ($hosted -or $legacy)) { continue }
+        $commandLine = [string]$process.CommandLine
+        $hosted = (Split-Path -Parent $path) -ieq $Directory -and
+            (Split-Path -Leaf $path) -match '^cleanup-host-[0-9A-Fa-f]{64}\.exe$' -and $commandLine -cmatch $hostFamily
+        $worker = $path -ieq $powershell -and $commandLine -match $script -and $Matches[1] -ceq $family
+        if (-not ($hosted -or $worker)) { continue }
         # Stop-CleanProcess revalidates the PID's path and creation time, so a reused PID is never killed.
         try { Stop-CleanProcess $process }
         catch {
@@ -1162,6 +1172,8 @@ function Invoke-OpenClawClean {
         }
         # An armed task reacts to package removal: it could race this run or unregister a preserved distro.
         foreach ($entry in $cleanupTasks) { Remove-CleanGatewayCleanupTask $entry }
+        # Companion can start a worker directly, so a folder without a task can still have one waiting for its lock.
+        foreach ($directory in $lockDirectories) { Stop-CleanGatewayCleanupWorkers $directory }
         # A task registered after the plan was taken would still react to package removal.
         if (@(Get-CleanGatewayCleanupTasks $Dev).Count -gt 0) { throw 'A Gateway cleanup task remains. Packages were not removed.' }
         foreach ($package in @($gateways) + @($packages | Where-Object { $_ -notin $gateways })) {

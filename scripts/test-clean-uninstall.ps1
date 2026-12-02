@@ -372,15 +372,23 @@ try {
         function Stop-ScheduledTask { $script:taskEvents.Add('stop') }
         function Unregister-ScheduledTask { $script:taskEvents.Add('unregister') }
         $ps = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-        $legacyArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$directory\cleanup.ps1`" -Family OpenClawFoundation.OpenClaw_rfcbke2p71se2"
+        $family = 'OpenClawFoundation.OpenClaw_rfcbke2p71se2'
+        $legacyArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$directory\cleanup.ps1`" -Family $family"
+        $hostExe = "$directory\cleanup-host-$('A' * 64).exe"
         $script:processes = @(
-            [pscustomobject]@{ ProcessId = 11; ExecutablePath = "$directory\cleanup-host-$('A' * 64).exe"; CommandLine = ''; CreationDate = 'c11' }
+            [pscustomobject]@{ ProcessId = 11; ExecutablePath = $hostExe; CommandLine = "`"$hostExe`" $family"; CreationDate = 'c11' }
             [pscustomobject]@{ ProcessId = 12; ExecutablePath = $ps; CommandLine = "`"$ps`" $legacyArgs"; CreationDate = 'c12' }
             [pscustomobject]@{ ProcessId = 13; ExecutablePath = $ps; CommandLine = "`"$ps`" -File `"$directory\cleanup.ps1`" -Family x"; CreationDate = 'c13' }
             [pscustomobject]@{ ProcessId = 14; ExecutablePath = $ps; CommandLine = "`"$ps`" -Command `"type '$directory\cleanup.ps1'`""; CreationDate = 'c14' }
             [pscustomobject]@{ ProcessId = 15; ExecutablePath = "$directory\other.exe"; CommandLine = ''; CreationDate = 'c15' }
             [pscustomobject]@{ ProcessId = $PID; ExecutablePath = $ps; CommandLine = "`"$ps`" $legacyArgs"; CreationDate = 'self' }
             [pscustomobject]@{ ProcessId = 16; ExecutablePath = $null; CommandLine = $null; CreationDate = 'c16' }
+            # Companion's direct launch appends switches after the family.
+            [pscustomobject]@{ ProcessId = 17; ExecutablePath = $ps; CommandLine = "`"$ps`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$directory\cleanup.ps1`" -Family $family -CleanupHostPath `"$hostExe`" -Preserve"; CreationDate = 'c17' }
+            [pscustomobject]@{ ProcessId = 18; ExecutablePath = $hostExe; CommandLine = "`"$hostExe`" OpenClawFoundation.OpenClaw_otherfamily01"; CreationDate = 'c18' }
+            [pscustomobject]@{ ProcessId = 19; ExecutablePath = $ps; CommandLine = "`"$ps`" -File $directory\cleanup.ps1 -Family $family"; CreationDate = 'c19' }
+            [pscustomobject]@{ ProcessId = 20; ExecutablePath = $ps; CommandLine = "`"$ps`" -File `"$directory\cleanup.ps1.bak`" -Family $family"; CreationDate = 'c20' }
+            [pscustomobject]@{ ProcessId = 21; ExecutablePath = $ps; CommandLine = "`"$ps`" -File `"$directory\cleanup.ps1`" -Family $($family.ToUpperInvariant())"; CreationDate = 'c21' }
         )
         # The live view is what Stop-CleanProcess revalidates against just before killing.
         $script:live = @{}
@@ -392,11 +400,13 @@ try {
         }
         function Stop-Process { param($Id, [switch]$Force) $script:taskEvents.Add("kill:$Id") }
         Remove-CleanGatewayCleanupTask $entry
-        Assert-True (($script:taskEvents -join ',') -eq 'stop,unregister,kill:11,kill:12') "Unexpected removal sequence: $($script:taskEvents -join ',')"
+        Assert-True (($script:taskEvents -join ',') -eq 'stop,unregister,kill:11,kill:12,kill:17,kill:19') "Unexpected removal sequence: $($script:taskEvents -join ',')"
         $script:taskEvents.Clear()
         # PID 11 exited and was reused before the kill; PID 12 exited outright. Neither is killed and removal succeeds.
-        $script:live[11] = [pscustomobject]@{ ProcessId = 11; ExecutablePath = "$directory\cleanup-host-$('A' * 64).exe"; CommandLine = ''; CreationDate = 'reused' }
+        $script:live[11] = [pscustomobject]@{ ProcessId = 11; ExecutablePath = $hostExe; CommandLine = "`"$hostExe`" $family"; CreationDate = 'reused' }
         $script:live.Remove(12)
+        $script:live.Remove(17)
+        $script:live.Remove(19)
         Remove-CleanGatewayCleanupTask $entry
         Assert-True (($script:taskEvents -join ',') -eq 'stop,unregister') "A reused or exited PID was killed: $($script:taskEvents -join ',')"
         $script:taskEvents.Clear()
@@ -886,6 +896,12 @@ try {
         $script:cleanupTaskRemovedAfter = $script:events.Count
         if (-not $script:cleanupTaskRemovalFails) { $script:cleanupTasks = @() }
     }
+    $script:workerScans = [Collections.Generic.List[string]]::new()
+    function Stop-CleanGatewayCleanupWorkers {
+        param($Directory)
+        Assert-True (-not (Test-Path -LiteralPath $Directory) -or $script:cleanupLockHeld.Invoke($Directory)) 'Cleanup workers were stopped without holding the lock.'
+        $script:workerScans.Add("$(Split-Path -Leaf $Directory)@$($script:events.Count)")
+    }
     $script:cleanupLockHeld = {
         param($Directory)
         try { [IO.File]::Open("$Directory\cleanup.lock", 'OpenOrCreate', 'ReadWrite', 'None').Dispose(); return $false }
@@ -995,14 +1011,19 @@ try {
             Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-busy-reports" } 'cleanup worker is still running'
         } finally { $worker.Dispose(); $env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS = $null }
         Assert-True ($events.Count -eq 0 -and $script:cleanupTasks.Count -eq 1 -and (Test-Path -LiteralPath "$store\owned.json")) 'A busy cleanup worker did not stop the run before mutation.'
+        $script:workerScans.Clear()
         Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-task-reports"
         Assert-True ($script:cleanupTaskRemovedAfter -eq 1) 'Cleanup task must be removed after teardown and before package removal.'
+        Assert-True (($script:workerScans -join ',') -eq 'OpenClawFoundation.OpenClaw_rfcbke2p71se2@1') "Workers were not stopped after teardown and before package removal: $($script:workerScans -join ',')"
         Assert-True (($events -join ',') -eq 'teardown,package') 'Unexpected lifecycle order.'
         Assert-True (-not (Test-Path -LiteralPath $store)) 'Selected cleanup files remain.'
         Assert-True (Test-Path -LiteralPath "$dev\owned.json") 'Unselected Dev cleanup files were removed.'
         $plan = Get-Content -LiteralPath "$fixture\cleanup-task-reports\plan.json" -Raw | ConvertFrom-Json
         Assert-True (@($plan.gatewayCleanupTasks).Count -eq 1) 'Cleanup task was not recorded in the plan.'
+        $script:workerScans.Clear()
         Invoke-OpenClawClean -Apply $true -Dev $true -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-dev-reports"
+        # The Dev folder has no task, but Companion may have started a worker there directly.
+        Assert-True (@($script:workerScans -match '^OpenClawFoundation\.OpenClaw\.Dev_h1swxthnmjtwj@').Count -gt 0) "A cleanup folder without a task was not scanned for workers: $($script:workerScans -join ',')"
         Assert-True (-not (Test-Path -LiteralPath (Split-Path -Parent $root))) 'Empty Companion home remains.'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         Set-Content -LiteralPath "$(Split-Path -Parent $root)\unrelated.txt" -Value 'keep'
