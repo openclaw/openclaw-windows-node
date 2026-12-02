@@ -1083,7 +1083,7 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
-    public void TrackedSessionFromJobEvent_IsGatewayListedOnlyAfterSessionRoster()
+    public async Task TrackedSessionFromJobEvent_IsGatewayListedOnlyAfterSessionRosterOnCurrentConnection()
     {
         var helper = new GatewayClientTestHelper();
         using var client = helper.Client;
@@ -1095,6 +1095,13 @@ public class OpenClawGatewayClientTests
         helper.ParseSessionsPayload("""{"sessions":[{"key":"agent:main:main"}]}""");
 
         Assert.True(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+
+        await helper.OnConnectedAsync();
+        helper.ProcessRawMessage("""
+            {"type":"event","event":"agent","payload":{"sessionKey":"agent:main:main","stream":"job","data":{"state":"running"}}}
+            """);
+
+        Assert.False(Assert.Single(helper.GetSessionList()).IsGatewayListed);
     }
 
     private static readonly TimeSpan CloseHandshakeTimeout = TimeSpan.FromSeconds(3);

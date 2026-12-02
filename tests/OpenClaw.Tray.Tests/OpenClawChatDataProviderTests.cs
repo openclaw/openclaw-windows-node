@@ -3165,8 +3165,11 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
 
         public EventHandler<ConnectionStatus>? CaptureStatusChangedHandlers() => StatusChanged;
         public void RaiseStatus(ConnectionStatus s) { CurrentStatus = s; StatusChanged?.Invoke(this, s); }
-        public void RaiseSessions(SessionInfo[] s, bool hasAuthoritativeUsage = true, long? timestamp = null, bool hasTimestamp = true)
+        public void RaiseSessions(SessionInfo[] s, bool hasAuthoritativeUsage = true, long? timestamp = null, bool hasTimestamp = true, bool fromRoster = true)
         {
+            if (fromRoster)
+                foreach (var session in s)
+                    session.IsGatewayListed = true;
             Sessions = s;
             SessionsUpdated?.Invoke(this, s);
             if (hasAuthoritativeUsage)
@@ -11101,18 +11104,44 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.HasHandshakeSnapshot = true;
         bridge.MainSessionKey = "agent:main:main";
         bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
         // A job or tool event tracks the key client-side before any roster has stored it.
         bridge.RaiseSessions([new SessionInfo
         {
             Key = "agent:main:main", IsMain = true, Status = "active", CurrentActivity = "Job: running",
-        }]);
+        }], fromRoster: false);
         var snap = await provider.LoadAsync();
+        Assert.True(snap.ComposeTarget.IsReady);
 
         await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
 
         var request = Assert.Single(bridge.CreateSessionRequests);
         Assert.Null(request.ParentSessionKey);
         Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task LoadAsync_ReconnectJobEventWithoutRoster_KeepsQuickChatLocked()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
+
+        bridge.RaiseStatus(ConnectionStatus.Connecting);
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        // The client clears listed flags on reconnect; a job event republishes the cached row.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", CurrentActivity = "Job: running",
+        }], fromRoster: false);
+        Assert.False((await provider.LoadAsync()).ComposeTarget.IsReady);
+
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
     }
 
     [Fact]

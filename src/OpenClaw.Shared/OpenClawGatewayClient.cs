@@ -337,6 +337,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             {
                 session.ThinkingContext = null;
                 session.ThinkingDefaults = null;
+                session.IsGatewayListed = false;
             }
         }
         _handshakeChallengeGate.Reset(CurrentConnectionGeneration);
