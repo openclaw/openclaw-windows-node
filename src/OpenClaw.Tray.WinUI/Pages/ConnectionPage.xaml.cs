@@ -191,7 +191,7 @@ public sealed partial class ConnectionPage : Page
             _reconnectMaskTimer = null;
         }
         _gatewayHostActionCts?.Cancel();
-        _connectivityTest?.Stop();
+        StopConnectivityTest();
         if (!_gatewayHostActionInProgress)
         {
             _gatewayHostActionCts?.Dispose();

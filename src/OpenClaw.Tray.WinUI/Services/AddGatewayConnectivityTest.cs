@@ -58,14 +58,21 @@ public sealed class AddGatewayConnectivityTest
     /// <summary>Cancels any pending test and starts a new one. Returns false when nothing was scheduled.</summary>
     public bool Schedule(string? rawUrl)
     {
-        _cts?.Cancel();
+        Stop();
         if (!_isFormOpen() || string.IsNullOrWhiteSpace(rawUrl)) return false;
         _cts = new CancellationTokenSource();
         Current = RunAsync(rawUrl, _cts.Token);
         return true;
     }
 
-    public void Stop() => _cts?.Cancel();
+    // Cancel runs the token's callbacks before returning, so the in-flight test only reads its
+    // cancelled state afterwards, which stays valid once the source is disposed.
+    public void Stop()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+    }
 
     private bool ShouldReport(CancellationToken ct) => !ct.IsCancellationRequested && _isFormOpen();
 
@@ -84,10 +91,20 @@ public sealed class AddGatewayConnectivityTest
             using var http = _createClient();
 
             var response = await TryGetAsync(http, httpUrl, ct);
-            if (response == null || !response.IsSuccessStatusCode)
+            if (!ShouldReport(ct))
             {
                 response?.Dispose();
-                response = await TryGetAsync(http, $"{httpUrl}/health", ct);
+                return;
+            }
+            if (response == null || !response.IsSuccessStatusCode)
+            {
+                // Keep the base status if /health fails, so "Gateway responded with N" still reports it.
+                var health = await TryGetAsync(http, $"{httpUrl}/health", ct);
+                if (health != null)
+                {
+                    response?.Dispose();
+                    response = health;
+                }
             }
 
             using (response)

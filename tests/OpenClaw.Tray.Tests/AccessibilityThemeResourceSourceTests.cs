@@ -214,6 +214,7 @@ public sealed class AccessibilityThemeResourceSourceTests
     [InlineData("private void OnAddBack(")]
     [InlineData("private async Task OnAddSaveAsync(")]
     [InlineData("private async Task OnConnectSavedGatewayAsync(")]
+    [InlineData("private void OnPageUnloaded(")]
     public void LeavingTheAddForm_StopsThePendingConnectivityProbe(string method)
     {
         var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
@@ -242,15 +243,21 @@ public sealed class AccessibilityThemeResourceSourceTests
     }
 
     // The URL box stays editable while saving, so an edit during the await can start a new probe.
+    // Only a Stop after the save completes, on its success path, catches that probe.
     [Theory]
-    [InlineData("private async Task DoDirectConnectFromAddFormAsync(")]
-    [InlineData("private async Task DoApplySetupCodeFromAddFormAsync(")]
-    public void SuccessfulAddFormSave_StopsAProbeStartedDuringTheSave(string method)
+    [InlineData("private async Task DoDirectConnectFromAddFormAsync(", "await _gatewayDirectConnectService.ConnectAsync(", "_userIntent = UserIntent.None;")]
+    [InlineData("private async Task DoApplySetupCodeFromAddFormAsync(", "await _connectionManager.ApplySetupCodeAsync(code, sshConfig);", "if (result.Outcome == SetupCodeOutcome.Success)")]
+    public void SuccessfulAddFormSave_StopsAProbeStartedDuringTheSave(string method, string save, string success)
     {
         var body = MethodBody("ConnectionPage.xaml.cs", method);
-        var stop = body.IndexOf("StopConnectivityTest();", StringComparison.Ordinal);
-        var reload = body.IndexOf("LoadSavedGateways();", StringComparison.Ordinal);
-        Assert.True(stop >= 0 && reload > stop, $"{method} must stop the probe before reloading the gateway list");
+        var saved = body.IndexOf(save, StringComparison.Ordinal);
+        Assert.True(saved >= 0, $"{method}: save await not found");
+        var succeeded = body.IndexOf(success, saved, StringComparison.Ordinal);
+        Assert.True(succeeded > saved, $"{method}: success path must follow the save await");
+        var stop = body.IndexOf("StopConnectivityTest();", saved, StringComparison.Ordinal);
+        var reload = body.IndexOf("LoadSavedGateways();", saved, StringComparison.Ordinal);
+        Assert.True(stop > succeeded && reload > stop,
+            $"{method} must, after the save succeeds, stop the probe and then reload the gateway list");
     }
 
     private static string MethodBody(string page, string method)

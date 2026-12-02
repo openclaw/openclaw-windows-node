@@ -75,6 +75,24 @@ public sealed class AddGatewayConnectivityTestTests
         Assert.Equal(2, harness.Handler.RequestCount);
     }
 
+    // The /health fallback failing must not hide the base URL's own status code.
+    [Fact]
+    public async Task BaseErrorStatusThenHealthFailure_ReportsTheBaseStatus()
+    {
+        var results = new List<(GatewayProbeOutcome, int?)>();
+        var test = new AddGatewayConnectivityTest(
+            isFormOpen: () => true,
+            onTesting: () => { },
+            onCompleted: (outcome, status) => results.Add((outcome, status)),
+            createClient: () => new HttpClient(new BaseErrorThenHealthFailureHandler()),
+            debounce: TimeSpan.Zero);
+
+        Assert.True(test.Schedule(Url));
+        await test.Current.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal([(GatewayProbeOutcome.ErrorStatus, (int?)503)], results);
+    }
+
     private sealed class Harness
     {
         public Harness(TimeSpan? requestTimeout = null)
@@ -96,6 +114,8 @@ public sealed class AddGatewayConnectivityTestTests
     }
 
     // Holds every request until Release. Ignoring cancellation models a slow gateway that answers after Stop.
+    // The response is pre-buffered so HttpClient's own content read cannot observe the cancelled token; only
+    // the connection test's final check can keep a stopped test silent.
     private sealed class BlockingHandler(bool ignoreCancellation) : HttpMessageHandler
     {
         private readonly TaskCompletionSource<HttpStatusCode> _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -111,7 +131,17 @@ public sealed class AddGatewayConnectivityTestTests
             Interlocked.Increment(ref _requestCount);
             Entered.TrySetResult();
             var status = ignoreCancellation ? await _release.Task : await _release.Task.WaitAsync(cancellationToken);
-            return new HttpResponseMessage(status);
+            var response = new HttpResponseMessage(status) { Content = new ByteArrayContent([]) };
+            await response.Content.LoadIntoBufferAsync();
+            return response;
         }
+    }
+
+    private sealed class BaseErrorThenHealthFailureHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            request.RequestUri!.AbsolutePath == "/health"
+                ? throw new HttpRequestException("connection reset")
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
     }
 }
