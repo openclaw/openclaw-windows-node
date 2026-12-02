@@ -91,26 +91,26 @@ public sealed class AddGatewayConnectivityTest
             using var http = _createClient();
 
             var response = await TryGetAsync(http, httpUrl, ct);
+            int? baseErrorStatus = null;
+            if (response != null && !response.IsSuccessStatusCode)
+            {
+                // Keep the base status if /health fails, so "Gateway responded with N" still reports it.
+                baseErrorStatus = (int)response.StatusCode;
+                response.Dispose();
+                response = null;
+            }
             if (!ShouldReport(ct))
             {
                 response?.Dispose();
                 return;
             }
-            if (response == null || !response.IsSuccessStatusCode)
-            {
-                // Keep the base status if /health fails, so "Gateway responded with N" still reports it.
-                var health = await TryGetAsync(http, $"{httpUrl}/health", ct);
-                if (health != null)
-                {
-                    response?.Dispose();
-                    response = health;
-                }
-            }
+            response ??= await TryGetAsync(http, $"{httpUrl}/health", ct);
 
             using (response)
             {
                 if (!ShouldReport(ct)) return;
-                if (response == null) _onCompleted(GatewayProbeOutcome.Unreachable, null);
+                if (response == null && baseErrorStatus != null) _onCompleted(GatewayProbeOutcome.ErrorStatus, baseErrorStatus);
+                else if (response == null) _onCompleted(GatewayProbeOutcome.Unreachable, null);
                 else if (response.IsSuccessStatusCode) _onCompleted(GatewayProbeOutcome.Reachable, null);
                 else _onCompleted(GatewayProbeOutcome.ErrorStatus, (int)response.StatusCode);
             }

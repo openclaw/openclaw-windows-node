@@ -258,6 +258,17 @@ public sealed class AccessibilityThemeResourceSourceTests
         var reload = body.IndexOf("LoadSavedGateways();", saved, StringComparison.Ordinal);
         Assert.True(stop > succeeded && reload > stop,
             $"{method} must, after the save succeeds, stop the probe and then reload the gateway list");
+        Assert.DoesNotContain("}", body[succeeded..stop]);
+    }
+
+    // Stopping must also remove any "Testing connection…" or result text already on screen.
+    [Fact]
+    public void StopConnectivityTest_ClearsAndCollapsesTheResultText()
+    {
+        var body = MethodBody("ConnectionPage.xaml.cs", "private void StopConnectivityTest(");
+        Assert.Contains("_connectivityTest?.Stop();", body);
+        Assert.Contains("AddTestResultText.Text = \"\";", body);
+        Assert.Contains("AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;", body);
     }
 
     private static string MethodBody(string page, string method)

@@ -93,6 +93,30 @@ public sealed class AddGatewayConnectivityTestTests
         Assert.Equal([(GatewayProbeOutcome.ErrorStatus, (int?)503)], results);
     }
 
+    // Back or Save can stop the test while the /health fallback is pending after a base 503.
+    [Fact]
+    public async Task StoppedDuringHealthFallback_ShowsNothingAndDisposesTheBaseResponse()
+    {
+        var results = new List<(GatewayProbeOutcome, int?)>();
+        var handler = new BaseErrorThenHeldHealthHandler();
+        var test = new AddGatewayConnectivityTest(
+            isFormOpen: () => true,
+            onTesting: () => { },
+            onCompleted: (outcome, status) => results.Add((outcome, status)),
+            createClient: () => new HttpClient(handler, disposeHandler: false),
+            debounce: TimeSpan.Zero);
+
+        Assert.True(test.Schedule(Url));
+        await handler.HealthEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(handler.BaseContent.Disposed);
+
+        test.Stop();
+        handler.ReleaseHealth.TrySetResult();
+        await test.Current.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Empty(results);
+    }
+
     private sealed class Harness
     {
         public Harness(TimeSpan? requestTimeout = null)
@@ -143,5 +167,39 @@ public sealed class AddGatewayConnectivityTestTests
             request.RequestUri!.AbsolutePath == "/health"
                 ? throw new HttpRequestException("connection reset")
                 : Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+    }
+
+    // Base returns 503 at once; /health is held until released, ignoring cancellation, then returns 200.
+    private sealed class BaseErrorThenHeldHealthHandler : HttpMessageHandler
+    {
+        public TrackingContent BaseContent { get; } = new();
+        public TaskCompletionSource HealthEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseHealth { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath != "/health")
+            {
+                await BaseContent.LoadIntoBufferAsync();
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = BaseContent };
+            }
+
+            HealthEntered.TrySetResult();
+            await ReleaseHealth.Task;
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+            await response.Content.LoadIntoBufferAsync();
+            return response;
+        }
+    }
+
+    private sealed class TrackingContent() : ByteArrayContent([])
+    {
+        public bool Disposed { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
     }
 }
