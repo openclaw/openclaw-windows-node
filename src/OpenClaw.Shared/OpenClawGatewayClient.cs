@@ -5871,6 +5871,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                         }
 
                         session.ThinkingDefaults = _sessionThinkingDefaults;
+                        session.IsGatewayListed = true;
                         _sessions[sessionKey] = session;
                         incomingKeys.Add(sessionKey);
                     }
@@ -5916,6 +5917,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         PopulateSessionFromObject(session, item, authoritativeSessionList: true);
         session.ThinkingDefaults = _sessionThinkingDefaults;
+        session.IsGatewayListed = true;
 
         _sessions[session.Key] = session;
         return session.Key;

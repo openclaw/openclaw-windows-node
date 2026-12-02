@@ -1082,6 +1082,21 @@ public class OpenClawGatewayClientTests
         Assert.Null(session.EndedAt);
     }
 
+    [Fact]
+    public void TrackedSessionFromJobEvent_IsGatewayListedOnlyAfterSessionRoster()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        helper.ProcessRawMessage("""
+            {"type":"event","event":"agent","payload":{"sessionKey":"agent:main:main","stream":"job","data":{"state":"running"}}}
+            """);
+        Assert.False(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+
+        helper.ParseSessionsPayload("""{"sessions":[{"key":"agent:main:main"}]}""");
+
+        Assert.True(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+    }
+
     private static readonly TimeSpan CloseHandshakeTimeout = TimeSpan.FromSeconds(3);
     // Session-event regressions explicitly unset the refresh-window override.
     private static readonly TimeSpan SessionRefreshQuietInterval = TimeSpan.FromMilliseconds(600);

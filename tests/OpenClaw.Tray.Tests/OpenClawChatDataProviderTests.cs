@@ -11080,6 +11080,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.RaiseSessions([new SessionInfo
         {
             Key = "agent:main:main", IsMain = true, Status = "active", SessionId = "stored-main",
+            IsGatewayListed = true,
         }]);
         var snap = await provider.LoadAsync();
 
@@ -11090,6 +11091,28 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal("agent:main:main", request.ParentSessionKey);
         Assert.True(request.EmitCommandHooks);
         Assert.False(request.SucceedsParent);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_MainTrackedOnlyFromJobEvent_CreatesRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        // A job or tool event tracks the key client-side before any roster has stored it.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", CurrentActivity = "Job: running",
+        }]);
+        var snap = await provider.LoadAsync();
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
     }
 
     [Fact]

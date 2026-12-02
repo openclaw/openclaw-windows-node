@@ -1154,15 +1154,17 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     /// target is a stored session it runs <c>/new</c> from it, keeping the parent link and
     /// command hooks. A fresh Gateway advertises its main key before storing that session
     /// and rejects it as an unknown parent, so an unstored target gets a root session (#2316).
-    /// Storage is read from the Gateway session list, because snapshot threads can include a
-    /// local placeholder for an unstored main key.
+    /// Storage is read only from rows an authoritative Gateway roster returned: snapshot threads
+    /// can include a local placeholder, and job or tool events add tracked rows for unstored keys.
+    /// A stored parent beyond the roster's row limit gets a root session without hooks, not a failure.
     /// </summary>
     internal async Task<string> CreateQuickChatSessionAsync(
         ChatDataSnapshot snapshot, CancellationToken cancellationToken)
     {
         var target = snapshot.ComposeTarget;
         if (target.SessionKey is { Length: > 0 } parentKey &&
-            (_bridge.GetSessionList() ?? []).Any(s => string.Equals(s.Key, parentKey, StringComparison.Ordinal)))
+            (_bridge.GetSessionList() ?? []).Any(s =>
+                s.IsGatewayListed && string.Equals(s.Key, parentKey, StringComparison.Ordinal)))
         {
             var lifecycle = await ExecuteLifecycleCommandAsync(parentKey, ChatLifecycleCommandKind.New)
                 .ConfigureAwait(false);

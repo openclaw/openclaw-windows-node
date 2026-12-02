@@ -249,6 +249,9 @@ public class SessionInfo
     }
 
     public string Key { get; set; } = "";
+    /// <summary>True when an authoritative Gateway session roster returned this row, so the
+    /// Gateway has it stored. Rows tracked only from job or tool events remain false.</summary>
+    public bool IsGatewayListed { get; set; }
     public bool IsMain { get; set; }
     internal bool IsMainResolved { get; set; }
     public string? Label { get; set; }
