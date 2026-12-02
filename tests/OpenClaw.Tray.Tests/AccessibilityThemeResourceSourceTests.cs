@@ -188,7 +188,7 @@ public sealed class AccessibilityThemeResourceSourceTests
     [InlineData("PermissionsPage.xaml.cs", "private void OnCopyMcpUrl(", 1)]
     [InlineData("ConnectionPage.xaml.cs", "private void SetGatewayHostActionStatus(", 1)]
     [InlineData("ConnectionPage.xaml.cs", "private async Task OnApplyRepairCodeAsync(", 1)]
-    [InlineData("ConnectionPage.xaml.cs", "private async Task RunConnectivityTestAsync(", 2)]
+    [InlineData("ConnectionPage.xaml.cs", "private void ShowConnectivityResult(", 1)]
     public void ActionResultSurfaces_AnnounceTheirResultToScreenReaders(string page, string method, int expected)
     {
         // Retire when native UI tests can observe UIA notification events for these action results (#1946).
@@ -213,6 +213,7 @@ public sealed class AccessibilityThemeResourceSourceTests
     [Theory]
     [InlineData("private void OnAddBack(")]
     [InlineData("private async Task OnAddSaveAsync(")]
+    [InlineData("private async Task OnConnectSavedGatewayAsync(")]
     public void LeavingTheAddForm_StopsThePendingConnectivityProbe(string method)
     {
         var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
@@ -222,21 +223,13 @@ public sealed class AccessibilityThemeResourceSourceTests
         Assert.Contains("StopConnectivityTest();", source[start..end]);
     }
 
-    // LostFocus on the URL box can fire after a successful save closes the form.
+    // The behavioral gate lives in AddGatewayConnectivityTest; the page must feed it the Add-form state.
     [Fact]
-    public void ConnectivityProbe_IsOnlyScheduledWhileAddingAGateway()
+    public void ConnectivityTest_IsGatedOnTheAddForm()
     {
-        var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
-        var method = "private void ScheduleConnectivityTest(";
-        var start = source.IndexOf(method, StringComparison.Ordinal);
-        Assert.True(start >= 0, $"{method} not found");
-        var end = source.IndexOf("\n    private ", start + method.Length, StringComparison.Ordinal);
-        var body = source[start..end];
-        var guard = body.IndexOf("if (_userIntent != UserIntent.AddingGateway) return;", StringComparison.Ordinal);
-        Assert.True(guard >= 0, "ScheduleConnectivityTest must return when the Add form is not open.");
-        Assert.True(guard < body.IndexOf("new System.Threading.CancellationTokenSource()", StringComparison.Ordinal));
+        var body = MethodBody("ConnectionPage.xaml.cs", "private void ScheduleConnectivityTest(");
+        Assert.Contains("isFormOpen: () => _userIntent == UserIntent.AddingGateway", body);
     }
-
     // Setting the URL fires TextChanged, which schedules a probe only if the form is already marked open.
     [Fact]
     public void AddDiscoveredGateway_OpensTheFormBeforeFillingInTheUrl()
@@ -246,19 +239,6 @@ public sealed class AccessibilityThemeResourceSourceTests
         var url = body.IndexOf("DirectUrlBox.Text = url;", StringComparison.Ordinal);
         Assert.True(intent >= 0 && url >= 0, "Expected both the intent and URL assignments.");
         Assert.True(intent < url, "_userIntent must be set before DirectUrlBox.Text.");
-    }
-
-    // A probe already in flight when the form closes must not announce its result.
-    [Fact]
-    public void ConnectivityProbe_AnnouncesOnlyWhileAddingAGateway()
-    {
-        var body = MethodBody("ConnectionPage.xaml.cs", "private async Task RunConnectivityTestAsync(");
-        const string announce = "AutomationAnnouncer.Announce(this, AddTestResultText.Text);";
-        var announces = body.Split(announce).Length - 1;
-        var guarded = System.Text.RegularExpressions.Regex.Matches(
-            body, @"if \(_userIntent == UserIntent\.AddingGateway\)\s*" + System.Text.RegularExpressions.Regex.Escape(announce)).Count;
-        Assert.Equal(2, announces);
-        Assert.Equal(announces, guarded);
     }
 
     // The URL box stays editable while saving, so an edit during the await can start a new probe.
@@ -271,17 +251,6 @@ public sealed class AccessibilityThemeResourceSourceTests
         var stop = body.IndexOf("StopConnectivityTest();", StringComparison.Ordinal);
         var reload = body.IndexOf("LoadSavedGateways();", StringComparison.Ordinal);
         Assert.True(stop >= 0 && reload > stop, $"{method} must stop the probe before reloading the gateway list");
-    }
-
-    // An HttpClient timeout throws TaskCanceledException without cancelling ct; it must reach an announced result.
-    [Fact]
-    public void ConnectivityProbe_TreatsOnlyCallerCancellationAsSilent()
-    {
-        var body = MethodBody("ConnectionPage.xaml.cs", "private async Task RunConnectivityTestAsync(");
-        var allCatches = body.Split("catch (OperationCanceledException)").Length - 1;
-        var callerOnly = body.Split("catch (OperationCanceledException) when (ct.IsCancellationRequested)").Length - 1;
-        Assert.Equal(3, allCatches);
-        Assert.Equal(allCatches, callerOnly);
     }
 
     private static string MethodBody(string page, string method)

@@ -191,7 +191,7 @@ public sealed partial class ConnectionPage : Page
             _reconnectMaskTimer = null;
         }
         _gatewayHostActionCts?.Cancel();
-        _connectivityTestCts?.Cancel();
+        _connectivityTest?.Stop();
         if (!_gatewayHostActionInProgress)
         {
             _gatewayHostActionCts?.Dispose();
@@ -2634,6 +2634,7 @@ public sealed partial class ConnectionPage : Page
         try
         {
             _userIntent = UserIntent.None;
+            StopConnectivityTest();
             // Await the switch so any failure surfaces in the strip via the
             // catch below rather than becoming a silent unobserved task
             // exception. The state-change events that drive the rest of the
@@ -2829,7 +2830,7 @@ public sealed partial class ConnectionPage : Page
 
     // ─── Auto-test connectivity (debounced) ────────────────────────────
 
-    private System.Threading.CancellationTokenSource? _connectivityTestCts;
+    private AddGatewayConnectivityTest? _connectivityTest;
 
     private void OnDirectInputChanged(object sender, RoutedEventArgs e)
     {
@@ -2860,104 +2861,44 @@ public sealed partial class ConnectionPage : Page
             DirectTokenBox.Text = "";
     }
 
-    // A probe finishing after the form is saved or closed must not show or announce a stale result.
+    // A test finishing after the form is saved or closed must not show or announce a stale result.
     private void StopConnectivityTest()
     {
-        _connectivityTestCts?.Cancel();
+        _connectivityTest?.Stop();
         AddTestResultText.Text = "";
         AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
     }
 
     private void ScheduleConnectivityTest(string? rawUrl)
     {
-        _connectivityTestCts?.Cancel();
-        // LostFocus can fire after a successful save closes the form; a probe then would announce a stale result.
-        if (_userIntent != UserIntent.AddingGateway) return;
-        if (string.IsNullOrWhiteSpace(rawUrl))
-        {
+        _connectivityTest ??= new AddGatewayConnectivityTest(
+            isFormOpen: () => _userIntent == UserIntent.AddingGateway,
+            onTesting: ShowConnectivityTesting,
+            onCompleted: ShowConnectivityResult,
+            warn: message => Logger.Warn($"ConnectionPage: {message}"));
+        if (!_connectivityTest.Schedule(rawUrl) && string.IsNullOrWhiteSpace(rawUrl))
             AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
-            return;
-        }
-        _connectivityTestCts = new System.Threading.CancellationTokenSource();
-        var token = _connectivityTestCts.Token;
-        // Debounce 600ms so we don't hit the network on every keystroke
-        _ = RunConnectivityTestAsync(rawUrl, token, delay: 600);
     }
 
-    private async Task RunConnectivityTestAsync(string rawUrl, System.Threading.CancellationToken ct, int delay = 0)
+    private void ShowConnectivityTesting()
     {
-        try
+        AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        AddTestResultText.Text = LocalizationHelper.GetString("ConnectionPage_TestingConnection");
+    }
+
+    private void ShowConnectivityResult(GatewayProbeOutcome outcome, int? statusCode)
+    {
+        (AddTestResultText.Text, var brush) = outcome switch
         {
-            if (delay > 0)
-                await Task.Delay(delay, ct);
-            if (ct.IsCancellationRequested) return;
-
-            AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
-            AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-            AddTestResultText.Text = LocalizationHelper.GetString("ConnectionPage_TestingConnection");
-
-            var url = GatewayUrlHelper.NormalizeForWebSocket(rawUrl);
-            var httpUrl = url.Replace("ws://", "http://").Replace("wss://", "https://").TrimEnd('/');
-
-            using var httpClient = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            System.Net.Http.HttpResponseMessage? response = null;
-            Exception? firstProbeError = null;
-            try { response = await httpClient.GetAsync(httpUrl, ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                firstProbeError = ex;
-                Logger.Warn($"ConnectionPage: Gateway connectivity probe failed for {GatewayUrlHelper.SanitizeForDisplay(httpUrl)}: {ex.Message}");
-            }
-
-            if (ct.IsCancellationRequested) return;
-
-            if (response == null || !response.IsSuccessStatusCode)
-            {
-                var healthUrl = $"{httpUrl}/health";
-                try { response = await httpClient.GetAsync(healthUrl, ct); }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex)
-                {
-                    Logger.Warn($"ConnectionPage: Gateway /health connectivity probe failed for {GatewayUrlHelper.SanitizeForDisplay(httpUrl)}: {ex.Message}");
-                    firstProbeError ??= ex;
-                }
-            }
-
-            if (ct.IsCancellationRequested) return;
-
-            if (response != null && response.IsSuccessStatusCode)
-            {
-                AddTestResultText.Text = $"✓ {LocalizationHelper.GetString("ConnectionPage_GatewayReachable")}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
-            }
-            else if (response != null)
-            {
-                AddTestResultText.Text = $"⚠ {string.Format(LocalizationHelper.GetString("ConnectionPage_GatewayRespondedWith"), (int)response.StatusCode)}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
-            }
-            else
-            {
-                AddTestResultText.Text = $"✗ {LocalizationHelper.GetString("ConnectionPage_CannotReachGateway")}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
-            }
-            // This probe reruns while the URL is typed, so its result is announced politely.
-            if (_userIntent == UserIntent.AddingGateway)
-                AutomationAnnouncer.Announce(this, AddTestResultText.Text);
-        }
-        // slopwatch-ignore: SW003 Shutdown cancellation or disposal is expected and the caller already preserves the safe state.
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* debounce or page nav */ }
-        catch (Exception ex)
-        {
-            if (!ct.IsCancellationRequested)
-            {
-                Logger.Warn($"ConnectionPage: Gateway connectivity test failed for {GatewayUrlHelper.SanitizeForDisplay(rawUrl)}: {ex.Message}");
-                AddTestResultText.Text = "✗ Unable to test gateway connection. Check the URL and try again.";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
-                if (_userIntent == UserIntent.AddingGateway)
-                    AutomationAnnouncer.Announce(this, AddTestResultText.Text);
-            }
-        }
+            GatewayProbeOutcome.Reachable => ($"✓ {LocalizationHelper.GetString("ConnectionPage_GatewayReachable")}", "SystemFillColorSuccessBrush"),
+            GatewayProbeOutcome.ErrorStatus => ($"⚠ {string.Format(LocalizationHelper.GetString("ConnectionPage_GatewayRespondedWith"), statusCode)}", "SystemFillColorCautionBrush"),
+            GatewayProbeOutcome.Unreachable => ($"✗ {LocalizationHelper.GetString("ConnectionPage_CannotReachGateway")}", "SystemFillColorCriticalBrush"),
+            _ => ("✗ Unable to test gateway connection. Check the URL and try again.", "SystemFillColorCriticalBrush"),
+        };
+        AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[brush];
+        // This test reruns while the URL is typed, so its result is announced politely.
+        AutomationAnnouncer.Announce(this, AddTestResultText.Text);
     }
 
     private void OnAddSave(object sender, RoutedEventArgs e) =>
