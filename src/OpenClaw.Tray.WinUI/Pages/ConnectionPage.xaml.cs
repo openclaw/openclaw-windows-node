@@ -191,6 +191,7 @@ public sealed partial class ConnectionPage : Page
             _reconnectMaskTimer = null;
         }
         _gatewayHostActionCts?.Cancel();
+        _connectivityTestCts?.Cancel();
         if (!_gatewayHostActionInProgress)
         {
             _gatewayHostActionCts?.Dispose();
@@ -2902,7 +2903,7 @@ public sealed partial class ConnectionPage : Page
             System.Net.Http.HttpResponseMessage? response = null;
             Exception? firstProbeError = null;
             try { response = await httpClient.GetAsync(httpUrl, ct); }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 firstProbeError = ex;
@@ -2915,7 +2916,7 @@ public sealed partial class ConnectionPage : Page
             {
                 var healthUrl = $"{httpUrl}/health";
                 try { response = await httpClient.GetAsync(healthUrl, ct); }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     Logger.Warn($"ConnectionPage: Gateway /health connectivity probe failed for {GatewayUrlHelper.SanitizeForDisplay(httpUrl)}: {ex.Message}");
@@ -2944,7 +2945,7 @@ public sealed partial class ConnectionPage : Page
             AutomationAnnouncer.Announce(this, AddTestResultText.Text);
         }
         // slopwatch-ignore: SW003 Shutdown cancellation or disposal is expected and the caller already preserves the safe state.
-        catch (OperationCanceledException) { /* debounce or page nav */ }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* debounce or page nav */ }
         catch (Exception ex)
         {
             if (!ct.IsCancellationRequested)
@@ -3056,6 +3057,7 @@ public sealed partial class ConnectionPage : Page
 
             _editingGatewayId = null;
             _userIntent = UserIntent.None;
+            StopConnectivityTest();
             LoadSavedGateways();
             RefreshFromSnapshot(_lastSnapshot);
         }
@@ -3149,6 +3151,7 @@ public sealed partial class ConnectionPage : Page
                 {
                     _editingGatewayId = null;
                     _userIntent = UserIntent.None;
+                    StopConnectivityTest();
                     LoadSavedGateways();
                     RefreshFromSnapshot(_lastSnapshot);
                 }
