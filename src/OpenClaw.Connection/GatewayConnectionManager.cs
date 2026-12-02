@@ -1927,7 +1927,7 @@ public sealed class GatewayConnectionManager :
                             _registry.SetActive(recordId);
                             gatewayCommitted = true;
                             rollbackError =
-                                $" Registry rollback failed; the new gateway remains active: {rollbackException.Message}";
+                                $" The new gateway is still active. Open Connection settings and reconnect a valid gateway. {rollbackException.Message}";
                         }
                     }
                     _logger.Warn($"[ConnMgr] Failed to persist shared-token gateway update: {ex.Message}");
@@ -2126,7 +2126,7 @@ public sealed class GatewayConnectionManager :
             }
             catch (Exception ex)
             {
-                rollbackError = $" Failed to restore the previous gateway connection: {ex.Message}";
+                rollbackError = $" The previous gateway connection was not restored. Open Connection settings and reconnect a valid gateway. {ex.Message}";
             }
         }
 
@@ -2168,7 +2168,7 @@ public sealed class GatewayConnectionManager :
                 _logger.Warn($"[ConnMgr] Failed to keep the rejected shared-token gateway after rollback save failed: {persistException.Message}");
             }
 
-            return $" Registry rollback failed; the new gateway remains active: {rollbackException.Message}";
+            return $" The new gateway is still active. Open Connection settings and reconnect a valid gateway. {rollbackException.Message}";
         }
 
         if (onGatewayCommitted is not null && _registry.GetActive() is { } restored)
@@ -2187,7 +2187,7 @@ public sealed class GatewayConnectionManager :
                     _logger.Warn($"[ConnMgr] Failed to keep the rejected shared-token gateway after settings rollback failed: {persistException.Message}");
                 }
 
-                return $" Settings rollback failed; the new gateway remains active: {settingsException.Message}";
+                return $" The new gateway is still active. Open Connection settings and reconnect a valid gateway. {settingsException.Message}";
             }
         }
 

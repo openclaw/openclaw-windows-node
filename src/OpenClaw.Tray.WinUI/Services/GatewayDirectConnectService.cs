@@ -330,6 +330,15 @@ internal sealed class GatewayDirectConnectService
         return matches.FirstOrDefault(record => IsSameSshCredentialEndpoint(record.SshTunnel, request.SshTunnel))
             ?? matches.FirstOrDefault();
     }
+    internal ConnectionSettingsSnapshot CaptureConnectionSettings() =>
+        ConnectionSettingsSnapshot.Capture(_settings);
+
+    internal void RestoreConnectionSettings(ConnectionSettingsSnapshot snapshot)
+    {
+        snapshot.Restore(_settings);
+        _reconcileRuntimeTunnel();
+    }
+
     public void SynchronizeSettingsWithCommittedGateway(GatewayRecord committedGateway)
     {
         var active = _registry.GetActive()
@@ -726,7 +735,7 @@ internal sealed class GatewayDirectConnectService
             error,
             rollbackIncomplete);
 
-    private sealed record ConnectionSettingsSnapshot(
+    internal sealed record ConnectionSettingsSnapshot(
         string GatewayUrl,
         bool UseSshTunnel,
         string SshUser,

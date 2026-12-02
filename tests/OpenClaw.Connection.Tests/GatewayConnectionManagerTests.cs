@@ -2967,6 +2967,29 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_FirstGatewayRejectionRemovesTheCandidate()
+    {
+        _resolver.OperatorCredential = null;
+        var calls = 0;
+
+        var result = await _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                calls++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal(1, calls);
+        Assert.Null(_registry.ActiveGatewayId);
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_ConnectionFailureRestoresPreviousLiveConnection()
     {
         _registry.AddOrUpdate(new GatewayRecord

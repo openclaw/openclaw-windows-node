@@ -954,6 +954,35 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
     }
 
     [Fact]
+    public void RestoreConnectionSettings_PutsBackThePreAttemptSnapshot()
+    {
+        var service = CreateService();
+        _settings.GatewayUrl = "wss://before.example";
+        _settings.UseSshTunnel = true;
+        _settings.SshTunnelUser = "before-user";
+        _settings.SshTunnelHost = "before.example";
+        _settings.SshTunnelSshPort = 22;
+        _settings.SshTunnelRemotePort = 18789;
+        _settings.SshTunnelLocalPort = 18790;
+        var before = service.CaptureConnectionSettings();
+
+        _settings.GatewayUrl = "wss://candidate.example";
+        _settings.UseSshTunnel = false;
+        _settings.SshTunnelHost = "candidate.example";
+
+        service.RestoreConnectionSettings(before);
+
+        Assert.Equal("wss://before.example", _settings.PersistedGatewayUrl);
+        Assert.True(_settings.UseSshTunnel);
+        Assert.Equal("before-user", _settings.SshTunnelUser);
+        Assert.Equal("before.example", _settings.SshTunnelHost);
+        Assert.Equal(22, _settings.SshTunnelSshPort);
+        Assert.Equal(18789, _settings.SshTunnelRemotePort);
+        Assert.Equal(18790, _settings.SshTunnelLocalPort);
+        Assert.Equal(1, _tunnelReconcileCount);
+    }
+
+    [Fact]
     public async Task NativeCheck_DoesNotChangeSavedStateOrLiveConnection()
     {
         var previous = AddPreviousGateway();

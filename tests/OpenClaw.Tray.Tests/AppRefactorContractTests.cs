@@ -364,6 +364,9 @@ public sealed class AppRefactorContractTests
         Assert.Contains(
             "_gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(record)",
             capabilityHandlers);
+        Assert.Contains("CaptureConnectionSettings()", capabilityHandlers);
+        Assert.Contains("RestoreConnectionSettings(beforeSettings)", capabilityHandlers);
+        Assert.Contains("!result.GatewayCommitted && _gatewayRegistry?.GetActive() is null", capabilityHandlers);
         Assert.DoesNotContain("if (result.GatewayCommitted)", capabilityHandlers);
     }
 
