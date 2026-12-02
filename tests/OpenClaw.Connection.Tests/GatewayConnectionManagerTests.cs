@@ -2929,6 +2929,44 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_IdentityPersistenceFailureStaysOnTheNewGateway()
+    {
+        var timeoutVariable = GatewayConnectionManager.SharedTokenHandshakeTimeoutEnvironmentVariable;
+        var previousTimeout = Environment.GetEnvironmentVariable(timeoutVariable);
+        Environment.SetEnvironmentVariable(timeoutVariable, "2000");
+        try
+        {
+            _registry.AddOrUpdate(new GatewayRecord
+            {
+                Id = "gw-1",
+                Url = "wss://test1",
+                SharedGatewayToken = "old-shared",
+                BootstrapToken = "bootstrap-token",
+            });
+            _registry.SetActive("gw-1");
+            _resolver.OperatorCredential = new GatewayCredential(
+                "shared-token",
+                IsBootstrapToken: false,
+                CredentialResolver.SourceSharedGatewayToken);
+            _factory.FailNextHandshake = true;
+            _factory.NextHandshakeFailure = DeviceIdentityLoadException.RecoveryMessage;
+
+            var result = await _manager.ConnectWithSharedTokenAsync(
+                "wss://test1",
+                "shared-token");
+
+            Assert.Equal(SetupCodeOutcome.Success, result.Outcome);
+            Assert.True(result.GatewayCommitted);
+            Assert.Equal("shared-token", _registry.GetById("gw-1")?.SharedGatewayToken);
+            Assert.Null(_registry.GetById("gw-1")?.BootstrapToken);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(timeoutVariable, previousTimeout);
+        }
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_ConnectionFailureRestoresPreviousLiveConnection()
     {
         _registry.AddOrUpdate(new GatewayRecord
@@ -6368,6 +6406,7 @@ public class GatewayConnectionManagerTests : IDisposable
         public Exception? CreateException { get; set; }
         public bool FailNextCreate { get; set; }
         public bool FailNextHandshake { get; set; }
+        public string NextHandshakeFailure { get; set; } = "shared token rejected";
         public List<MockLifecycle> CreatedClients { get; } = [];
         public List<GatewayCredential> CreatedCredentials { get; } = [];
         public List<string> CreatedIdentityPaths { get; } = [];
@@ -6384,12 +6423,15 @@ public class GatewayConnectionManagerTests : IDisposable
             }
 
             var failHandshake = FailNextHandshake;
+            var handshakeFailure = NextHandshakeFailure;
             FailNextHandshake = false;
+            NextHandshakeFailure = "shared token rejected";
             var mock = new MockLifecycle(
                 gatewayUrl,
                 identityPath,
                 credential.InteractiveHttpToken,
-                failHandshake);
+                failHandshake,
+                handshakeFailure);
             CreatedClients.Add(mock);
             CreatedCredentials.Add(credential);
             CreatedIdentityPaths.Add(identityPath);
@@ -6439,14 +6481,17 @@ public class GatewayConnectionManagerTests : IDisposable
         private readonly MockGatewayClient _client;
 
         private readonly bool _failHandshake;
+        private readonly string _handshakeFailure;
 
         public MockLifecycle(
             string url,
             string identityPath,
             string? assistantMediaAuthToken = null,
-            bool failHandshake = false)
+            bool failHandshake = false,
+            string? handshakeFailure = null)
         {
             _failHandshake = failHandshake;
+            _handshakeFailure = handshakeFailure ?? "shared token rejected";
             _client = new MockGatewayClient(
                 url,
                 identityPath,
@@ -6462,7 +6507,7 @@ public class GatewayConnectionManagerTests : IDisposable
         public Task ConnectAsync(CancellationToken ct)
         {
             if (_failHandshake)
-                AuthenticationFailed?.Invoke(this, "shared token rejected");
+                AuthenticationFailed?.Invoke(this, _handshakeFailure);
             return Task.CompletedTask;
         }
 

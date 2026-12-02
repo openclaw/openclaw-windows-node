@@ -1991,7 +1991,11 @@ public sealed class GatewayConnectionManager :
                                     StringComparison.Ordinal));
                         }
 
-                        handshakeFailed = _stateMachine.Current.OperatorState == RoleConnectionState.Error;
+                        // A device-token write can fail after the gateway has already accepted
+                        // the shared token. That is not a rejected token, and disconnecting
+                        // here abandons the replacement pairing.
+                        handshakeFailed = _stateMachine.Current.OperatorState == RoleConnectionState.Error
+                            && !IsIdentityPersistenceFailure(_stateMachine.Current.OperatorError);
                     }
 
                     if (handshakeFailed)
@@ -2058,6 +2062,12 @@ public sealed class GatewayConnectionManager :
                 GatewayCommitted: gatewayCommitted);
         }
     }
+
+    private static bool IsIdentityPersistenceFailure(string? operatorError) =>
+        string.Equals(
+            operatorError,
+            DeviceIdentityLoadException.RecoveryMessage,
+            StringComparison.Ordinal);
 
     private static TimeSpan ReadSharedTokenHandshakeTimeout()
     {
