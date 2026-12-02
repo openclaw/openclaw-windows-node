@@ -102,7 +102,7 @@ internal sealed class WslLocalAiGatewayConfigurationTransport(
             "batch_file=\"$(mktemp)\"\n" +
             "trap 'rm -f \"$batch_file\"' EXIT\n" +
             $"printf '%s' '{encoded}' | base64 -d > \"$batch_file\"\n" +
-            "openclaw config set --batch-file \"$batch_file\" --dry-run\n" +
+            "OPENCLAW_SUPPRESS_NOTES=1 openclaw config set --batch-file \"$batch_file\" --dry-run --json\n" +
             (apply ? "openclaw config set --batch-file \"$batch_file\"\n" : string.Empty);
         return RunInManagedDistroAsync(
             ["/usr/bin/env", $"PATH={FixedPath}", "/bin/sh", "-s"],

@@ -199,7 +199,7 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
         (LocalAiEndpointLifecycleResult decided, ProviderShape shape) = await DecideShapeAsync(install, cancellationToken)
             .ConfigureAwait(false);
         if (!decided.Success)
-            return decided;
+            return decided with { PreserveEndpoint = _atomicConfiguration is not null && current.ProviderExists };
         if (current.ProviderExists)
         {
             // A Gateway that rejects effort metadata keeps its pre-effort route as is.
@@ -346,7 +346,7 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
             } },
         } };
         LocalAiEndpointLifecycleResult applied = await ApplyAtomicAsync(current, patch, ct).ConfigureAwait(false);
-        if (!applied.Success) return applied;
+        if (!applied.Success) return applied with { PreserveEndpoint = true };
         return await VerifyMigratedProviderAsync(install).ConfigureAwait(false);
     }
 
@@ -361,7 +361,8 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
                string.Equals(verified.PrimaryModel,
                    LocalAiGatewayProviderDefinition.BuildPrimaryModel(install), StringComparison.Ordinal)
             ? LocalAiEndpointLifecycleResult.Ok()
-            : Failed(Localized("LocalAi_GatewaySavedRouteVerification", "The saved Local AI route could not be verified. Preserve the endpoint and reconcile the original Gateway."));
+            : Failed(Localized("LocalAi_GatewaySavedRouteVerification", "The saved Local AI route could not be verified. Preserve the endpoint and reconcile the original Gateway."))
+                with { PreserveEndpoint = true };
     }
 
     private LocalAiEndpointLifecycleResult PublicationFailed(
@@ -534,18 +535,11 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
         else
         {
             // A dry-run validates against the installed schema without writing.
-            // A rejection counts only when it repeats and the pre-effort entry
-            // validates, so one failed CLI run cannot downgrade a working route.
+            // Only a completed schema check can justify the legacy shape.
             string fullBatch = LocalAiGatewayProviderDefinition.BuildProviderBatchJson(install);
             var full = await ValidateAsync(fullBatch, ct).ConfigureAwait(false);
             if (full.Failure is not null)
                 return (full.Failure, default);
-            if (!full.Accepted)
-            {
-                full = await ValidateAsync(fullBatch, ct).ConfigureAwait(false);
-                if (full.Failure is not null)
-                    return (full.Failure, default);
-            }
             effortMetadata = full.Accepted;
             if (!effortMetadata)
             {
@@ -575,7 +569,11 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
             return (false, Failed(outcome.Detail!));
         if (outcome.Result!.TimedOut || outcome.Result.OutcomeIndeterminate)
             return (false, Failed(ShapeCheckFailed()));
-        return (outcome.Result.Success, null);
+        if (outcome.Result.Success)
+            return (true, null);
+        return LocalAiGatewayValidation.IsSchemaRejection(outcome.Result.StandardOutput)
+            ? (false, null)
+            : (false, Failed(ShapeCheckFailed()));
     }
 
     private string ShapeCheckFailed() => Localized("LocalAi_GatewayProviderCheckFailed",

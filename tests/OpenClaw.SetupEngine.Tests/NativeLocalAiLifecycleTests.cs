@@ -2013,6 +2013,70 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeRecoveryPreservesRouteForReconciliationAfterSchemaOrReadbackFailure(bool failReadback)
+    {
+        using var fixture = new Fixture();
+        await SeedLegacyPublishedProviderAsync(fixture);
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        fixture.Rpc.FailSchema = !failReadback;
+        if (failReadback)
+        {
+            fixture.Rpc.ReadConfig = _ =>
+            {
+                if (fixture.Rpc.Writes > 0)
+                {
+                    fixture.Rpc.ReadConfig = null;
+                    throw new IOException("Readback connection interrupted.");
+                }
+                return Task.FromResult(JsonSerializer.SerializeToElement(new
+                { hash = fixture.Rpc.Revision.ToString(), config = fixture.Rpc.Config, valid = true }));
+            };
+        }
+
+        var failed = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(failed.Success);
+        Assert.True(failed.PreserveEndpoint);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Equal(failReadback ? 1 : 0, fixture.Rpc.Writes);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+        string provider = fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!.ToJsonString();
+        Assert.Equal(failReadback, LocalAiGatewayProviderDefinition.MatchesProviderJson(
+            provider, fixture.Install, fixture.Lifecycle.GetApiKey()));
+        Assert.Equal(fixture.Model,
+            fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+
+        fixture.Rpc.FailSchema = false;
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.Equal(1, fixture.Rpc.Writes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeMigrationUnconfirmedWriteRetainsRouteAndReceipt(bool persisted)
+    {
+        using var fixture = new Fixture();
+        await SeedLegacyPublishedProviderAsync(fixture);
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        fixture.Rpc.RejectMutationBeforeDispatch = !persisted;
+        fixture.Rpc.LoseReply = persisted;
+
+        var failed = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(failed.Success);
+        Assert.True(failed.PreserveEndpoint);
+        Assert.Equal(persisted ? 1 : 0, fixture.Rpc.Writes);
+        Assert.Equal(persisted, fixture.Store.Load()!.Pending);
+        Assert.NotNull(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.Equal(fixture.Model,
+            fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+    }
+
     private static async Task SeedLegacyPublishedProviderAsync(Fixture fixture)
     {
         await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
@@ -2102,9 +2166,12 @@ public sealed class NativeLocalAiLifecycleTests
         public long Generation => 1;
         public bool IsConnected { get; set; } = true;
         public bool OfferDetectedModel { get; set; }
+        public bool FailSchema { get; set; }
         public IReadOnlyCollection<string> Methods => OfferDetectedModel
             ? ["config.get", "config.patch", "openclaw.setup.verify", "openclaw.setup.detect", "openclaw.setup.activate"]
-            : ["config.get", "config.patch", "openclaw.setup.verify"];
+            : FailSchema
+                ? ["config.get", "config.patch", "openclaw.setup.verify", "config.schema"]
+                : ["config.get", "config.patch", "openclaw.setup.verify"];
         public IReadOnlyCollection<string> OperatorScopes => ["operator.admin"];
         public JsonObject Config { get; } = JsonNode.Parse("""
             {"models":{"providers":{}},"agents":{"defaults":{"model":{"primary":"cloud/model"},"models":{"cloud/model":{"alias":"keep"}}}}}
@@ -2137,6 +2204,8 @@ public sealed class NativeLocalAiLifecycleTests
         public Task<JsonElement> RequestAsync(string method, object parameters, int timeoutMs, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (method == "config.schema")
+                throw new IOException("Schema connection interrupted.");
             if (method == "config.get" && ReadConfig is { } readConfig) return readConfig(ct);
             if (method == "openclaw.setup.detect" && OfferDetectedModel)
                 return Task.FromResult(JsonSerializer.SerializeToElement(new

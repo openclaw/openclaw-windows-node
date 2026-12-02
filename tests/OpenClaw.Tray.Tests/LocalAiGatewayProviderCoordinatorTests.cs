@@ -74,6 +74,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
 
         // The write landed but its readback does not match: report it, never retry or withdraw the route.
         Assert.False(result.Success);
+        Assert.True(result.PreserveEndpoint);
         Assert.Equal("localized:LocalAi_GatewaySavedRouteVerification", result.Detail);
         Assert.Single(transport.Patches);
         Assert.Equal([LocalAiGatewayProviderDefinition.ProviderModelsPath], Assert.Single(transport.ReplacementPaths));
@@ -179,12 +180,11 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
 
         // Gateway 2026.6.1 admits protocol 4 but rejects thinkingLevelMap:
         // the working pre-effort route is current there, so nothing is withdrawn.
-        // The rejection is confirmed by a second dry-run before the fallback.
+        // The structured report confirms schema rejection before the fallback.
         Assert.True(result.Success, result.Detail);
-        Assert.Equal(3, commands.ValidatedBatches.Count);
+        Assert.Equal(2, commands.ValidatedBatches.Count);
         Assert.Contains("thinkingLevelMap", commands.ValidatedBatches[0], StringComparison.Ordinal);
-        Assert.Contains("thinkingLevelMap", commands.ValidatedBatches[1], StringComparison.Ordinal);
-        Assert.DoesNotContain("thinkingLevelMap", commands.ValidatedBatches[2], StringComparison.Ordinal);
+        Assert.DoesNotContain("thinkingLevelMap", commands.ValidatedBatches[1], StringComparison.Ordinal);
         Assert.DoesNotContain(commands.Calls, call => call.Contains("unset"));
         Assert.DoesNotContain(commands.Calls, call => call.Contains("restart"));
         Assert.Equal(-1, commands.FirstApplyIndex);
@@ -220,7 +220,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
         Assert.Equal(commands.ProviderJson, commands.ActiveProviderJson);
         Assert.Equal(managedPrimary, commands.PrimaryModel);
         // Publication decided the shape before its write.
-        Assert.Equal(3, commands.ValidatedBatches.Count);
+        Assert.Equal(2, commands.ValidatedBatches.Count);
         Assert.All(commands.ValidationCallIndexes,
             index => Assert.InRange(index, 0, commands.FirstApplyIndex - 1));
     }
@@ -258,7 +258,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
 
         Assert.False(published.Success);
         Assert.Equal("localized:LocalAi_GatewayProviderRejected", published.Detail);
-        Assert.Equal(3, commands.ValidatedBatches.Count);
+        Assert.Equal(2, commands.ValidatedBatches.Count);
         Assert.DoesNotContain(commands.Calls, call => call.Contains("unset"));
         Assert.DoesNotContain(commands.Calls, call => call.Contains("restart"));
         Assert.Equal(-1, commands.FirstApplyIndex);
@@ -267,26 +267,30 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
         Assert.Equal(managedPrimary, commands.PrimaryModel);
     }
 
-    [Fact]
-    public async Task WslPublish_OneFailedDryRunDoesNotDowngradeToTheLegacyShape()
+    [Theory]
+    [InlineData("")]
+    [InlineData("config file is locked")]
+    [InlineData("{bad json")]
+    [InlineData("""{"ok":false,"checks":{"schema":false},"errors":[{"kind":"schema"}]}""")]
+    [InlineData("""{"ok":false,"checks":{"schema":true},"errors":[{"kind":"schema"},{"kind":"io"}]}""")]
+    public async Task WslPublish_OperationalDryRunFailuresCannotDowngradeTheRoute(string report)
     {
         var install = Install(28_765);
         string managedPrimary = LocalAiGatewayProviderDefinition.BuildPrimaryModel(install);
         var commands = new FakeWslCommandRunner(RedactApiKey(LegacyProviderJson(install)), managedPrimary)
         {
             ApplyWritesBatch = true,
-            FailedValidations = [0],
+            FailedValidations = [0, 1],
+            ValidationFailureOutput = report,
         };
 
         var result = await CreateCoordinator(commands).PublishAsync(install);
 
-        // A Gateway that accepts effort metadata, with one unrelated CLI failure:
-        // the repeated dry-run passes and the current shape is published.
-        Assert.True(result.Success, result.Detail);
-        Assert.Equal(2, commands.ValidatedBatches.Count);
-        Assert.All(commands.ValidatedBatches,
-            batch => Assert.Contains("thinkingLevelMap", batch, StringComparison.Ordinal));
-        Assert.True(LocalAiGatewayProviderDefinition.MatchesProviderJson(commands.ProviderJson!, install));
+        Assert.False(result.Success);
+        Assert.Single(commands.ValidatedBatches);
+        Assert.DoesNotContain(commands.Calls, call => call.Contains("unset") || call.Contains("restart"));
+        Assert.Equal(-1, commands.FirstApplyIndex);
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(commands.ProviderJson!, install));
         Assert.Equal(commands.ProviderJson, commands.ActiveProviderJson);
     }
 
@@ -334,6 +338,24 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
     }
 
     [Fact]
+    public async Task RpcPublish_FailedSchemaReadPreservesOnlyAnAdmittedLegacyRoute()
+    {
+        var install = Install(28_765, "cloud/prior");
+        var transport = new AtomicTransport("{}") { FailSchema = true };
+        transport.SetManaged(install);
+        StripEffortMetadata((JsonObject)transport.Config["models"]!["providers"]!["llamacpp"]!["models"]![0]!);
+        string before = transport.Config.ToJsonString();
+
+        var result = await new LocalAiGatewayProviderCoordinator(
+            transport, () => "actual-local-secret", NullLogger.Instance).PublishAsync(install);
+
+        Assert.False(result.Success);
+        Assert.True(result.PreserveEndpoint);
+        Assert.Empty(transport.Patches);
+        Assert.Equal(before, transport.Config.ToJsonString());
+    }
+
+    [Fact]
     public async Task RpcEndpointCycle_WithdrawsWithoutSchemaCheckAndPublishWritesNothingWhenSchemaCannotBeRead()
     {
         var install = Install(28_765, "cloud/prior");
@@ -358,6 +380,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
             .PublishAsync(install);
 
         Assert.False(published.Success);
+        Assert.False(published.PreserveEndpoint);
         Assert.Equal("localized:LocalAi_GatewayProviderCheckFailed", published.Detail);
         Assert.DoesNotContain("sensitive", published.Detail);
         Assert.Equal(1, transport.SchemaChecks);
@@ -977,7 +1000,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
         Assert.Equal(2, commands.Calls.Count(call => call.Contains("/bin/sh")));
         string validation = Assert.IsType<string>(commands.StandardInputs[
             commands.Calls.FindIndex(call => call.Contains("/bin/sh"))]);
-        Assert.EndsWith("openclaw config set --batch-file \"$batch_file\" --dry-run\n", validation, StringComparison.Ordinal);
+        Assert.EndsWith("openclaw config set --batch-file \"$batch_file\" --dry-run --json\n", validation, StringComparison.Ordinal);
         Assert.Contains("thinkingLevelMap", Assert.Single(commands.ValidatedBatches), StringComparison.Ordinal);
         IReadOnlyList<string> apply = commands.Calls[commands.FirstApplyIndex];
         Assert.Equal("-s", apply[^1]);
@@ -989,7 +1012,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
         Assert.Contains("trap 'rm -f \"$batch_file\"' EXIT\n", script, StringComparison.Ordinal);
         Assert.Contains("| base64 -d > \"$batch_file\"\n", script, StringComparison.Ordinal);
         Assert.Contains(
-            "openclaw config set --batch-file \"$batch_file\" --dry-run\n" +
+            "openclaw config set --batch-file \"$batch_file\" --dry-run --json\n" +
             "openclaw config set --batch-file \"$batch_file\"\n",
             script, StringComparison.Ordinal);
         int publishIndex = commands.FirstApplyIndex;
@@ -1437,6 +1460,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
         public bool RejectEveryProvider { get; init; }
         /// <summary>Zero-based dry-run ordinals that fail once for a reason unrelated to the schema.</summary>
         public HashSet<int> FailedValidations { get; init; } = [];
+        public string ValidationFailureOutput { get; init; } = string.Empty;
         /// <summary>Persists the provider and primary from an applied batch instead of the preset values.</summary>
         public bool ApplyWritesBatch { get; init; }
         public Action<int>? CommandObserved { get; init; }
@@ -1479,8 +1503,11 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
                     ValidatedBatches.Add(batch);
                     ValidationCallIndexes.Add(Calls.Count - 1);
                     if (FailedValidations.Contains(ValidatedBatches.Count - 1))
-                        return Result(1, string.Empty, "config file is locked");
-                    return rejected ? Result(1, string.Empty, "Unrecognized key: \"thinkingLevelMap\"") : Result(0, string.Empty);
+                        return Result(1, ValidationFailureOutput, "config file is locked");
+                    Assert.Contains("--dry-run --json", standardInput, StringComparison.Ordinal);
+                    return rejected ? Result(1,
+                        """{"ok":false,"checks":{"schema":true},"errors":[{"kind":"schema"}]}""",
+                        "Unrecognized key: \"thinkingLevelMap\"") : Result(0, string.Empty);
                 }
                 if (rejected)
                     return Result(1, string.Empty, "Unrecognized key: \"thinkingLevelMap\"");

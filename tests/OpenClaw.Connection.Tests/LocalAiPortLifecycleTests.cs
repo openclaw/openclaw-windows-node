@@ -2173,6 +2173,83 @@ public sealed partial class LocalAiPortLifecycleTests
             events);
     }
 
+    [Theory]
+    [InlineData("start")]
+    [InlineData("refresh")]
+    [InlineData("restart")]
+    public async Task PublicationReconciliationRetainsVerifiedListenerUntilExplicitStop(string operation)
+    {
+        using var temp = new TempDirectory("local-ai-port-");
+        LocalAiPaths paths = await PrepareInstallAsync(temp);
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_778);
+        var lifecycle = new FakeLifecycle(events);
+        var client = new FakeClient(events, (path, count) => operation == "refresh" && count == 2
+            ? new(false, LocalAiModelAvailabilityState.Unknown, null, "The managed model is not ready.")
+            : ReadyProbe(path));
+        await using var runtime = CreateRuntime(paths, host, platform, client, lifecycle);
+        if (operation != "start")
+        {
+            Assert.Equal(LocalAiRuntimeState.Healthy, (await runtime.EnsureStartedAsync()).State);
+            if (operation == "refresh")
+                Assert.Equal(LocalAiRuntimeState.Starting, (await runtime.RefreshAsync()).State);
+        }
+        lifecycle.PublishHandler = (_, _) => Task.FromResult(
+            LocalAiEndpointLifecycleResult.Failed("Gateway publication requires reconciliation.")
+                with { PreserveEndpoint = true });
+        events.Clear();
+
+        var failed = await (operation switch
+        {
+            "refresh" => runtime.RefreshAsync(),
+            "restart" => runtime.RestartAsync(),
+            _ => runtime.EnsureStartedAsync(),
+        });
+
+        Assert.Equal(LocalAiRuntimeState.Failed, failed.State);
+        Assert.Equal(LocalAiOwnership.CompanionManaged, failed.Ownership);
+        Assert.Equal("Gateway publication requires reconciliation.", failed.Detail);
+        Assert.True(failed.GatewayRouteRequiresResolution);
+        Assert.False(host.Process!.HasExited);
+        Assert.DoesNotContain("quiesce:Teardown", events);
+        Assert.Equal(operation == "restart" ? 1 : 0, events.Count(item => item == "stop"));
+
+        events.Clear();
+        Assert.Equal(LocalAiRuntimeState.Stopped, (await runtime.StopAsync()).State);
+        Assert.True(host.Process.HasExited);
+        Assert.Equal(["quiesce:Teardown", "stop"], events);
+    }
+
+    [Fact]
+    public async Task RestartAfterPreservedPublicationStillCleansUpAnOrdinaryFailure()
+    {
+        using var temp = new TempDirectory("local-ai-port-");
+        LocalAiPaths paths = await PrepareInstallAsync(temp);
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_778);
+        var lifecycle = new FakeLifecycle(events)
+        {
+            PublishHandler = (_, _) => Task.FromResult(
+                LocalAiEndpointLifecycleResult.Failed("Reconcile the verified route.")
+                    with { PreserveEndpoint = true }),
+        };
+        await using var runtime = CreateRuntime(paths, host, platform, new FakeClient(events), lifecycle);
+        Assert.Equal(LocalAiRuntimeState.Failed, (await runtime.EnsureStartedAsync()).State);
+        Assert.False(host.Process!.HasExited);
+        lifecycle.PublishHandler = (_, _) => Task.FromResult(
+            LocalAiEndpointLifecycleResult.Failed("The replacement route is not safe."));
+        events.Clear();
+
+        var failed = await runtime.RestartAsync();
+
+        Assert.Equal(LocalAiRuntimeState.Failed, failed.State);
+        Assert.Equal(LocalAiOwnership.None, failed.Ownership);
+        Assert.True(host.Process!.HasExited);
+        Assert.Contains("quiesce:Teardown", events);
+    }
+
     [Fact]
     public async Task AutomaticPort_NeverProbesListenerWithoutMatchingProcessStartTime()
     {
