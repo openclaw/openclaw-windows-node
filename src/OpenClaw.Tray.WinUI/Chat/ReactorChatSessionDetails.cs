@@ -5,7 +5,7 @@
 //
 // Usage:
 //   Component<ReactorChatSessionDetails, ReactorChatSessionDetailsProps>(
-//       new(thread, reader.Snapshot, OnOpenArtifact: OpenArtifact, OnRetryDiff: reader.RetryDiff))
+//       new(thread, reader.Snapshot, OnOpenArtifact: OpenArtifact, OnRetry: reader.Retry))
 using System.Collections.Immutable;
 using System.Globalization;
 using Microsoft.UI.Dispatching;
@@ -23,6 +23,7 @@ using OpenClawTray.Presentation;
 using Windows.Foundation;
 using static Microsoft.UI.Reactor.Factories;
 using BoardStep = OpenClaw.Shared.Dashboards.BoardProgressStep;
+using DetailsSection = OpenClawTray.Chat.ChatSessionDetailsReader.DetailsSection;
 using StepStatus = OpenClaw.Shared.Dashboards.BoardProgressStepStatus;
 
 namespace OpenClawTray.Chat;
@@ -32,7 +33,7 @@ internal sealed record ReactorChatSessionDetailsProps(
     ChatSessionDetailsSnapshot? Details,
     Action<ChatSessionDetailsArtifact>? OnOpenArtifact = null,
     IChatAgentAvatarImageSource? AvatarImageSource = null,
-    Action? OnRetryDiff = null,
+    Action<DetailsSection>? OnRetry = null,
     bool Active = true,
     Action<string>? OnOpenSubagent = null,
     Action? OnOpenSubagents = null,
@@ -224,6 +225,7 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
                     items.Add(Note(F("Chat_SessionDetails_MoreParticipants", "{0} more participants", extra)));
                 items.AddRange(attributed.Select(AttributionRow));
                 if (message is not null) items.Add(Note(message));
+                items.AddRange(RetryButton(DetailsSection.People, section.State));
                 return VStack(0, items.ToArray());
             },
             count: !expanded && extra == 0 && identified.Count > 3 ? identified.Count : null,
@@ -242,9 +244,7 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
         var changed = diff.Value is { } value
             && (value.Additions > 0 || value.Deletions > 0 || value.ChangedPaths.Count > 0 || value.IsTruncated);
         var message = StateMessage(diff.State);
-        var retry = Props.OnRetryDiff is not null && diff.State is ChatSessionDetailsReadState.Pending
-            or ChatSessionDetailsReadState.Unavailable or ChatSessionDetailsReadState.Failed;
-        if (host is null && repository is null && branch is null && !changed && message is null && !retry)
+        if (host is null && repository is null && branch is null && !changed && message is null)
             return null;
         return Section("Environment", L("Chat_SessionDetails_Environment", "Environment"), IsExpanded("Environment", true), () =>
             {
@@ -263,14 +263,9 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
                 else if (diff.Value is not null)
                     items.Add(Row(RowLayout(Icon(DiffIcon), Label(L("Chat_SessionDetails_Changes", "Changes")))));
                 if (diff.Value is { } changes) items.Add(DiffCounts(changes));
-                if (diff.State != ChatSessionDetailsReadState.Loading && StateMessage(diff.State) is { } diffMessage)
-                    items.Add(Note(diffMessage));
-                if (Props.OnRetryDiff is { } retryDiff && retry)
-                {
-                    var retryLabel = L("Chat_SessionDetails_Retry", "Try again");
-                    items.Add(Button(TextBlock(retryLabel).FontSize(12), retryDiff).Resources(ChatVisuals.ToolbarButtonResources)
-                        .AutomationName(retryLabel).AutomationId("ChatSessionDetailsDiffRetry"));
-                }
+                if (diff.State != ChatSessionDetailsReadState.Loading && message is not null)
+                    items.Add(Note(message));
+                items.AddRange(RetryButton(DetailsSection.Diff, diff.State));
                 return VStack(0, items.ToArray());
             },
             meta: (host ?? branch) is { } summary ? Meta(summary) : null);
@@ -467,6 +462,7 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
                     items.Add(ReactorChatTimeline.BuildSafeMarkdown(markdown, compactSecondaryReading: true));
                 items.AddRange(steps.Select(step => StepRow(step, live)));
                 if (message is not null) items.Add(Note(message));
+                items.AddRange(RetryButton(DetailsSection.Progress, section.State));
                 var actionMessage = ProgressActionMessage(Props.ProgressActionState);
                 if (actionMessage is not null) items.Add(Note(actionMessage));
                 var actions = new List<Element>();
@@ -523,6 +519,7 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
             if (jobs.Count > AutomationLimit)
                 items.Add(ShowAllToggle("Automations", all, all ? ShowLess : L("Chat_SessionDetails_AutomationShowMore", "Show more")));
             if (message is not null) items.Add(Note(message));
+            items.AddRange(RetryButton(DetailsSection.Automations, section.State));
             return VStack(0, items.ToArray());
         });
     }
@@ -668,6 +665,16 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
         TextBlock(text).FontSize(12).TextTrimming(TextTrimming.CharacterEllipsis).Foreground(Theme.Ref(brush));
 
     private static Element Note(string text) => Meta(text).TextWrapping(TextWrapping.Wrap).Margin(0, 4, 0, 4);
+
+    /// <summary>Try again for a section whose read failed; the reader decides which states qualify.</summary>
+    private IEnumerable<Element> RetryButton(DetailsSection section, ChatSessionDetailsReadState state)
+    {
+        if (Props.OnRetry is not { } retry || !ChatSessionDetailsReader.CanRetry(section, state))
+            yield break;
+        var label = L("Chat_SessionDetails_Retry", "Try again");
+        yield return Button(TextBlock(label).FontSize(12), () => retry(section)).Resources(ChatVisuals.ToolbarButtonResources)
+            .AutomationName(label).AutomationId($"ChatSessionDetails{section}Retry");
+    }
 
     private static bool Hidden<T>(ChatSessionDetailsSection<T> section) where T : class =>
         section.State is ChatSessionDetailsReadState.Unsupported or ChatSessionDetailsReadState.Empty

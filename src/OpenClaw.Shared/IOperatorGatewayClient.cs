@@ -45,6 +45,11 @@ public interface IOperatorGatewayClient
     event EventHandler? SelfProfileChanged { add { } remove { } }
     /// <summary>The Gateway pushed <c>sessions.changed</c>; any Sessions page inventory may be stale.</summary>
     event EventHandler<SessionListChange>? SessionListChanged { add { } remove { } }
+    /// <summary>
+    /// The Gateway pushed <c>sessions.processes.changed</c> without <c>sessions.changed</c>. The event
+    /// may be dropped for slow clients, so <c>sessions.processes.list</c> remains authoritative.
+    /// </summary>
+    event EventHandler<SessionListChange>? SessionProcessesChanged { add { } remove { } }
     /// <summary>Raw <c>cron</c> Gateway event payload (job ran, changed, or was removed).</summary>
     event EventHandler<JsonElement>? CronEventReceived { add { } remove { } }
     /// <summary>The Gateway scheduler inventory changed and session-bound cron lists may be stale.</summary>

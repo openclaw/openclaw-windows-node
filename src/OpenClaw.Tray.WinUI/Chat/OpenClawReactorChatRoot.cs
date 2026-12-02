@@ -870,7 +870,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                             ? artifact => _panels.OpenFile(new(outputSession, artifact.Title, artifact.Id,
                                 effectiveThread?.AgentId, artifact.MimeType, artifact.SizeBytes), panelRevision)
                             : null,
-                        avatarCache, _sessionDetails.RetryDiff, details.Opened,
+                        avatarCache, _sessionDetails.Retry, details.Opened,
                         isGatewayConnected ? key => props.ComposerSession.Controller.TrySelectSession(key) : null,
                         _panels.AreSubagentsReady ? () => { _panels.OpenSubagents(panelRevision); } : null,
                         RunProgress: timelineProps.RunProgress,

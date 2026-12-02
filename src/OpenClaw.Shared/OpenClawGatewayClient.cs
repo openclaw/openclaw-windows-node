@@ -440,6 +440,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler<GatewaySelfInfo>? GatewaySelfUpdated;
     public event EventHandler? SelfProfileChanged;
     public event EventHandler<SessionListChange>? SessionListChanged;
+    public event EventHandler<SessionListChange>? SessionProcessesChanged;
     public event EventHandler<JsonElement>? CronEventReceived;
     public event EventHandler? CronInventoryChanged;
     public event EventHandler<JsonElement>? CronListUpdated;
@@ -4324,6 +4325,13 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 break;
             case "cron.inventory.changed":
                 CronInventoryChanged?.Invoke(this, EventArgs.Empty);
+                break;
+            case "sessions.processes.changed":
+                if (root.TryGetProperty("payload", out var processesPayload)
+                    && processesPayload.ValueKind == JsonValueKind.Object
+                    && GetString(processesPayload, "sessionKey") is { } processesSessionKey)
+                    SessionProcessesChanged?.Invoke(this,
+                        new SessionListChange("processes", processesSessionKey, GetString(processesPayload, "agentId")));
                 break;
             case "node.pair.requested":
             case "node.pair.resolved":

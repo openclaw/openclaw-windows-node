@@ -1941,7 +1941,9 @@ section is also hidden until it has content; sections with retained content keep
 showing it while refreshing. Where a section has a state-message path, it can
 show "Loading…", "Some details may be missing.", "Still being calculated.",
 "You don't have permission to view this.", "This information is unavailable."
-or "Couldn't load this information." Subagents, Processes and Outputs stay
+or "Couldn't load this information." People, Environment, Task progress and
+Automations follow an unavailable or failed message with **Try again**, which
+re-reads only that section. Subagents, Processes and Outputs stay
 hidden when they have no displayable rows.
 
 The node, repository and branch come from the selected chat thread.
@@ -1965,6 +1967,14 @@ session, reset generation, connection and profile revision. While reads are
 active, session-list, progress-card and cron events coalesce and reload only
 the affected section after the active read completes. A diff that the Gateway reports as computing is polled up to five
 times, 500 ms apart, before "Still being calculated." and **Try again** appear.
+A `sessions.processes.changed` event for the session, matched by agent-scoped
+key, invalidates Processes only. Because the Gateway may drop that event,
+Processes are also re-read one minute after each read while those conditions hold,
+including a read cut off by the 30-second budget
+(`OPENCLAW_SESSION_DETAILS_PROCESS_REFRESH_MS`, at least 250 ms, overrides the
+interval). As on the web, a failed re-read keeps the last rows, while a denial
+or missing method clears them and stops polling until another read. A response
+for a different session ID clears the rows.
 
 `ChatDashboardBinding` separately probes the session board to expose the
 Dashboard output row. Automatic reveal still follows the panel's passive

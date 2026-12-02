@@ -18,6 +18,9 @@ public sealed partial class GatewayScenario
 
     public bool SessionDetailsDiffRemainsPending { get; set; }
 
+    /// <summary>Fails process reads with this Gateway error code, such as a transient fault or FORBIDDEN.</summary>
+    public string? SessionDetailsProcessesErrorCode { get; set; }
+
     /// <summary>Fails every spawned-session page after the first, as a Gateway restart mid-pagination would.</summary>
     public bool FailLaterSpawnedSessionPages { get; set; }
 

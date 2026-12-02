@@ -151,7 +151,7 @@ internal sealed record ChatSessionDetailsSnapshot(
 /// </summary>
 internal sealed class ChatSessionDetailsReader : IDisposable
 {
-    private static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultReadBudget = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ProgressRefreshBudget = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan EventRefreshDebounce = TimeSpan.FromMilliseconds(250);
     private const int RequestTimeoutMs = 15_000;
@@ -160,20 +160,27 @@ internal sealed class ChatSessionDetailsReader : IDisposable
     private const int MaximumPages = 100;
     private static readonly TimeSpan DiffPollInterval = TimeSpan.FromMilliseconds(500);
     private const int MaximumDiffPollAttempts = 5;
+    // The web Processes panel re-reads every minute because process events may be dropped.
+    private const int DefaultProcessRefreshMs = 60_000;
+    private const string ProcessRefreshVariable = "OPENCLAW_SESSION_DETAILS_PROCESS_REFRESH_MS";
 
-    private enum DetailsSection { People, Children, Diff, Processes, Outputs, Progress, Automations }
+    internal enum DetailsSection { People, Children, Diff, Processes, Outputs, Progress, Automations }
 
+    private readonly TimeSpan _processRefreshInterval;
+    private readonly TimeSpan _readBudget;
     private readonly object _gate = new();
     private readonly int[] _sectionGenerations = new int[Enum.GetValues<DetailsSection>().Length];
     private readonly HashSet<DetailsSection> _pendingInvalidations = [];
     private readonly HashSet<DetailsSection> _deferredInvalidations = [];
     private CancellationTokenSource? _activeRead;
     private CancellationTokenSource? _invalidationDebounce;
+    private CancellationTokenSource? _processRefresh;
     private ChatSessionDetailsSnapshot? _snapshot;
     private string? _identity;
     private IOperatorGatewayClient? _eventOperatorClient;
     private IBoardGatewayClient? _eventBoardClient;
     private EventHandler<SessionListChange>? _sessionListChangedHandler;
+    private EventHandler<SessionListChange>? _sessionProcessesChangedHandler;
     private EventHandler<JsonElement>? _cronEventHandler;
     private EventHandler? _cronInventoryChangedHandler;
     private EventHandler<BoardProgressChangedEvent>? _progressChangedHandler;
@@ -182,6 +189,19 @@ internal sealed class ChatSessionDetailsReader : IDisposable
     private bool _visible;
     private bool _restartAfterRead;
     private bool _disposed;
+
+    /// <param name="processRefreshInterval">
+    /// Test seam; otherwise <c>OPENCLAW_SESSION_DETAILS_PROCESS_REFRESH_MS</c> (at least 250) or one minute.
+    /// </param>
+    /// <param name="readBudget">Test seam for the whole-read ceiling; otherwise 30 seconds.</param>
+    internal ChatSessionDetailsReader(TimeSpan? processRefreshInterval = null, TimeSpan? readBudget = null)
+    {
+        _processRefreshInterval = processRefreshInterval
+            ?? (int.TryParse(Environment.GetEnvironmentVariable(ProcessRefreshVariable), out var ms) && ms >= 250
+                ? TimeSpan.FromMilliseconds(ms)
+                : TimeSpan.FromMilliseconds(DefaultProcessRefreshMs));
+        _readBudget = readBudget ?? DefaultReadBudget;
+    }
 
     internal ChatSessionDetailsSnapshot? Snapshot
     {
@@ -264,6 +284,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
 
         CancellationTokenSource? cancel = null;
         CancellationTokenSource? cancelDebounce = null;
+        CancellationTokenSource? cancelRefresh = null;
         var start = false;
         lock (_gate)
         {
@@ -293,6 +314,8 @@ internal sealed class ChatSessionDetailsReader : IDisposable
                 _deferredInvalidations.Clear();
                 cancelDebounce = _invalidationDebounce;
                 _invalidationDebounce = null;
+                cancelRefresh = _processRefresh;
+                _processRefresh = null;
             }
             else if (current && visible && (!wasVisible || !sourceWasCurrent) && _snapshot is { } currentSnapshot)
             {
@@ -310,6 +333,8 @@ internal sealed class ChatSessionDetailsReader : IDisposable
                     _restartAfterRead = true;
                 cancelDebounce ??= _invalidationDebounce;
                 _invalidationDebounce = null;
+                cancelRefresh ??= _processRefresh;
+                _processRefresh = null;
                 _pendingInvalidations.Clear();
                 _deferredInvalidations.Clear();
             }
@@ -321,6 +346,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             }
         }
         Cancel(cancelDebounce);
+        Cancel(cancelRefresh);
         Cancel(cancel);
         if (cancel is not null) Changed?.Invoke(this, EventArgs.Empty);
         if (!start || provider is null || thread is null || client is null || epoch is null || identity is null)
@@ -338,7 +364,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         string identity,
         Func<bool> sourceCurrent)
     {
-        var lifetime = new CancellationTokenSource(ReadBudget);
+        var lifetime = new CancellationTokenSource(_readBudget);
         lock (_gate)
         {
             if (_disposed || !_visible || !string.Equals(_identity, identity, StringComparison.Ordinal)
@@ -411,8 +437,18 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         if (pending.Processes.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Processes,
                 ct => ReadProcessesAsync(client, thread, sessionId, epoch, ct),
-                (section, generation) => Set(identity, sourceCurrent, DetailsSection.Processes, generation,
-                    snapshot => snapshot with { Processes = section }),
+                (section, generation) =>
+                {
+                    // Like the web, a failed re-read keeps the last rows; only a denial clears them.
+                    Set(identity, sourceCurrent, DetailsSection.Processes, generation, snapshot => snapshot with
+                    {
+                        Processes = section is { Value: null, State: ChatSessionDetailsReadState.Failed
+                            or ChatSessionDetailsReadState.Unavailable }
+                            ? section with { Value = snapshot.Processes.Value }
+                            : section,
+                    });
+                    ScheduleProcessRefresh(identity, section.State);
+                },
                 slots, token));
         if (pending.Outputs.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Outputs,
@@ -600,8 +636,9 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             return Unsupported<ChatSessionDetailsProcesses>();
         var payload = await RequestAsync(client, "sessions.processes.list",
             SessionParameters("key", thread.Id, thread.AgentId), epoch, token).ConfigureAwait(false);
+        // Rows from a replaced session are not this session's rows, so they must not be kept.
         if (!string.Equals(ReadString(payload, "sessionId"), sessionId, StringComparison.Ordinal))
-            return new(ChatSessionDetailsReadState.Unavailable);
+            return new(ChatSessionDetailsReadState.Unavailable, new ChatSessionDetailsProcesses([], false));
         return ParseProcesses(payload);
     }
 
@@ -902,6 +939,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
     {
         var restart = false;
         var changed = false;
+        var resumeProcessPolling = false;
         lock (_gate)
         {
             if (ReferenceEquals(_activeRead, lifetime))
@@ -942,6 +980,8 @@ internal sealed class ChatSessionDetailsReader : IDisposable
                 }
                 else if (_visible && lifetime.IsCancellationRequested && HasUnsettled(snapshot))
                 {
+                    // An expired budget publishes no Processes result, so polling resumes here.
+                    resumeProcessPolling = snapshot.Processes.State == ChatSessionDetailsReadState.Loading;
                     _snapshot = MarkLoadingUnavailable(snapshot);
                     changed = true;
                 }
@@ -951,6 +991,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         }
         lifetime.Dispose();
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
+        if (resumeProcessPolling) ScheduleProcessRefresh(identity, ChatSessionDetailsReadState.Unavailable);
         if (restart) _ = Task.Run(() => StartPending(identity));
     }
 
@@ -981,6 +1022,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         IOperatorGatewayClient? oldOperator;
         IBoardGatewayClient? oldBoard;
         EventHandler<SessionListChange>? oldSessionHandler;
+        EventHandler<SessionListChange>? oldProcessesHandler;
         EventHandler<JsonElement>? oldCronHandler;
         EventHandler? oldCronInventoryHandler;
         EventHandler<BoardProgressChangedEvent>? oldProgressHandler;
@@ -992,6 +1034,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             oldOperator = _eventOperatorClient;
             oldBoard = _eventBoardClient;
             oldSessionHandler = _sessionListChangedHandler;
+            oldProcessesHandler = _sessionProcessesChangedHandler;
             oldCronHandler = _cronEventHandler;
             oldCronInventoryHandler = _cronInventoryChangedHandler;
             oldProgressHandler = _progressChangedHandler;
@@ -1000,6 +1043,9 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             _sessionListChangedHandler = operatorClient is null
                 ? null
                 : (_, change) => OnSessionListChanged(operatorClient, change);
+            _sessionProcessesChangedHandler = operatorClient is null
+                ? null
+                : (_, change) => OnSessionProcessesChanged(operatorClient, change);
             _cronEventHandler = operatorClient is null
                 ? null
                 : (_, change) => OnCronEvent(operatorClient, change);
@@ -1014,6 +1060,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         if (oldOperator is not null)
         {
             if (oldSessionHandler is not null) oldOperator.SessionListChanged -= oldSessionHandler;
+            if (oldProcessesHandler is not null) oldOperator.SessionProcessesChanged -= oldProcessesHandler;
             if (oldCronHandler is not null) oldOperator.CronEventReceived -= oldCronHandler;
             if (oldCronInventoryHandler is not null) oldOperator.CronInventoryChanged -= oldCronInventoryHandler;
         }
@@ -1022,6 +1069,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         if (operatorClient is not null)
         {
             operatorClient.SessionListChanged += _sessionListChangedHandler;
+            operatorClient.SessionProcessesChanged += _sessionProcessesChangedHandler;
             operatorClient.CronEventReceived += _cronEventHandler;
             operatorClient.CronInventoryChanged += _cronInventoryChangedHandler;
         }
@@ -1053,6 +1101,21 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             }
             : [DetailsSection.Children];
         ScheduleInvalidations(client, sections);
+    }
+
+    private void OnSessionProcessesChanged(IOperatorGatewayClient client, SessionListChange change)
+    {
+        string sessionKey;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_eventOperatorClient, client) || !_visible || _thread is not { } thread)
+                return;
+            sessionKey = ProgressCardSessionIdentity.ScopedSessionArtifactKey(thread.Id, thread.AgentId);
+        }
+        // Bare keys belong to their agent, as in the web's conversation match.
+        if (change.SessionKey is { } key && ProgressCardSessionIdentity.SameSession(
+                ProgressCardSessionIdentity.ScopedSessionArtifactKey(key, change.AgentId), sessionKey))
+            ScheduleInvalidations(client, [DetailsSection.Processes]);
     }
 
     private void OnCronInventoryChanged(IOperatorGatewayClient client)
@@ -1298,14 +1361,28 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         string? IdempotencyKey = null,
         int? ExpectedRevision = null);
 
-    internal void RetryDiff() =>
+    /// <summary>Whether the card offers Try again: failed reads, and a Diff whose checkpoint is still pending.</summary>
+    internal static bool CanRetry(DetailsSection section, ChatSessionDetailsReadState state) =>
+        state is ChatSessionDetailsReadState.Unavailable or ChatSessionDetailsReadState.Failed
+        || section == DetailsSection.Diff && state == ChatSessionDetailsReadState.Pending;
+
+    internal void Retry(DetailsSection section) =>
         InvalidateSection(
-            DetailsSection.Diff,
-            snapshot => snapshot.Diff.State is ChatSessionDetailsReadState.Pending
-                or ChatSessionDetailsReadState.Unavailable or ChatSessionDetailsReadState.Failed
-                    ? snapshot with { Diff = new(ChatSessionDetailsReadState.Loading) }
-                    : null,
+            section,
+            snapshot => CanRetry(section, State(snapshot, section)) ? MarkSectionLoading(snapshot, section) : null,
             () => _eventOperatorClient is not null && _sourceCurrent?.Invoke() == true);
+
+    private static ChatSessionDetailsReadState State(ChatSessionDetailsSnapshot snapshot, DetailsSection section) =>
+        section switch
+        {
+            DetailsSection.People => snapshot.People.State,
+            DetailsSection.Children => snapshot.Children.State,
+            DetailsSection.Diff => snapshot.Diff.State,
+            DetailsSection.Processes => snapshot.Processes.State,
+            DetailsSection.Outputs => snapshot.Outputs.State,
+            DetailsSection.Progress => snapshot.Progress.State,
+            _ => snapshot.Automations.State,
+        };
 
     private void InvalidateProgress(IBoardGatewayClient client) =>
         InvalidateSection(DetailsSection.Progress,
@@ -1460,6 +1537,53 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             () => ReferenceEquals(_eventOperatorClient, source) || ReferenceEquals(_eventBoardClient, source));
     }
 
+    /// <summary>
+    /// Re-reads Processes one interval after each settled read, because process events are droppable.
+    /// Like the web, a denial or missing method stops polling until another read is requested.
+    /// </summary>
+    private void ScheduleProcessRefresh(string identity, ChatSessionDetailsReadState state)
+    {
+        CancellationTokenSource? previous;
+        CancellationTokenSource? refresh = null;
+        lock (_gate)
+        {
+            if (_disposed || !_visible || !string.Equals(_identity, identity, StringComparison.Ordinal))
+                return;
+            previous = _processRefresh;
+            if (state is not (ChatSessionDetailsReadState.Denied or ChatSessionDetailsReadState.Unsupported))
+                refresh = new CancellationTokenSource();
+            _processRefresh = refresh;
+        }
+        Cancel(previous);
+        if (refresh is not null)
+            _ = RefreshProcessesAfterAsync(refresh);
+    }
+
+    private async Task RefreshProcessesAfterAsync(CancellationTokenSource refresh)
+    {
+        try
+        {
+            await Task.Delay(_processRefreshInterval, refresh.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested)
+        {
+            refresh.Dispose();
+            return;
+        }
+
+        // Hiding, rebinding, disposal and newer results replace the timer. The ownership check runs
+        // under the same lock as the invalidation, so a replaced timer cannot start a read.
+        InvalidateSections([DetailsSection.Processes],
+            () => ReferenceEquals(_processRefresh, refresh)
+                && _eventOperatorClient is not null && _sourceCurrent?.Invoke() == true);
+        lock (_gate)
+        {
+            if (ReferenceEquals(_processRefresh, refresh))
+                _processRefresh = null;
+        }
+        refresh.Dispose();
+    }
+
     private OpenClawChatDataProvider? _provider;
     private ChatThread? _thread;
     private string? _sessionId;
@@ -1553,6 +1677,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
     {
         CancellationTokenSource? cancel;
         CancellationTokenSource? cancelDebounce;
+        CancellationTokenSource? cancelRefresh;
         lock (_gate)
         {
             if (_disposed) return;
@@ -1563,6 +1688,8 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             _activeRead = null;
             cancelDebounce = _invalidationDebounce;
             _invalidationDebounce = null;
+            cancelRefresh = _processRefresh;
+            _processRefresh = null;
             _pendingInvalidations.Clear();
             _snapshot = null;
             _identity = null;
@@ -1573,6 +1700,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         }
         BindEventSources(null, null);
         Cancel(cancelDebounce);
+        Cancel(cancelRefresh);
         Cancel(cancel);
     }
 }

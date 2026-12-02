@@ -1046,6 +1046,8 @@ public sealed partial class GatewayScenario
                 throw new FixtureRequestException("INVALID_PARAMS", "Unknown fixture artifact session.");
             _ = RequiredString(p, "artifactId");
         }
+        if (method == "sessions.processes.list" && SessionDetailsProcessesErrorCode is { } processError)
+            throw new FixtureRequestException(processError, "Synthetic process read failure.");
         if (method == "sessions.diff")
             return ReadSessionDetailsDiff();
         if (method == "artifacts.download")

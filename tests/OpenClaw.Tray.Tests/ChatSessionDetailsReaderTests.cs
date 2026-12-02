@@ -140,7 +140,7 @@ public sealed class ChatSessionDetailsReaderTests
         Assert.All(sectionReads, method => Assert.Equal(1, Count(server, method)));
         Assert.Equal(1, Count(server, "sessions.diff"));
 
-        reader.RetryDiff();
+        reader.Retry(ChatSessionDetailsReader.DetailsSection.Diff);
         await WaitForAsync("the retried diff to settle", handler => reader.Changed += handler,
             handler => reader.Changed -= handler,
             () => reader.Snapshot?.Diff.State != ChatSessionDetailsReadState.Loading);
@@ -148,7 +148,7 @@ public sealed class ChatSessionDetailsReaderTests
         {
             Assert.Equal(ChatSessionDetailsReadState.Pending, reader.Snapshot?.Diff.State);
             scenario.SessionDetailsDiffRemainsPending = false;
-            reader.RetryDiff();
+            reader.Retry(ChatSessionDetailsReader.DetailsSection.Diff);
             await WaitForAsync("the pending diff to become available", handler => reader.Changed += handler,
                 handler => reader.Changed -= handler,
                 () => reader.Snapshot?.Diff.State == ChatSessionDetailsReadState.Available);
@@ -410,6 +410,167 @@ public sealed class ChatSessionDetailsReaderTests
             handler => reader.Changed -= handler,
             () => reader.ProgressActionState == ChatSessionDetailsProgressActionState.Idle
                 && reader.Snapshot?.Progress is { State: ChatSessionDetailsReadState.Available, Value.Revision: 2 });
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task ProcessEventsRefreshOnlyTheMatchingSessionProcesses()
+    {
+        var scenario = GatewayScenario.CreateSessionDetails();
+        await using var gateway = await DetailsGateway.StartAsync(scenario);
+        var (server, client, provider, thread) = gateway;
+
+        using var reader = new ChatSessionDetailsReader(Timeout.InfiniteTimeSpan);
+        reader.Bind(provider, thread, visible: true, () => true);
+        await WaitForAsync("initial details", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler, () => Settled(reader.Snapshot));
+        string[] otherReads = ["sessions.describe", "sessions.diff", "artifacts.list"];
+        var otherCounts = otherReads.Select(method => Count(server, method)).ToArray();
+        var processReads = Count(server, "sessions.processes.list");
+        var cronReads = Count(server, "cron.list");
+
+        // Both events share one debounce, so the scheduler read is a barrier for a wrongly accepted process event.
+        await server.PublishSessionProcessesChangedAsync(GatewayScenario.OtherSessionKey, "research");
+        await server.PublishCronInventoryChangedAsync();
+        await WaitForAsync("the barrier automation read", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => Count(server, "cron.list") > cronReads && Settled(reader.Snapshot));
+        Assert.Equal(processReads, Count(server, "sessions.processes.list"));
+
+        // A bare key belongs to its agent, as in the web's conversation match.
+        await server.PublishSessionProcessesChangedAsync("main", "main");
+        await WaitForAsync("the matching process refresh", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => Count(server, "sessions.processes.list") > processReads && Settled(reader.Snapshot));
+        Assert.Equal(otherCounts, otherReads.Select(method => Count(server, method)));
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task ProcessPollingKeepsRowsThroughFailuresAndStopsWhenDeniedOrHidden()
+    {
+        var scenario = GatewayScenario.CreateSessionDetails();
+        await using var gateway = await DetailsGateway.StartAsync(scenario);
+        var (server, client, provider, thread) = gateway;
+        var interval = TimeSpan.FromMilliseconds(300);
+
+        using var reader = new ChatSessionDetailsReader(interval);
+        reader.Bind(provider, thread, visible: true, () => true);
+        await WaitForAsync("initial details", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler, () => Settled(reader.Snapshot));
+        var rows = reader.Snapshot!.Processes.Value!.Rows;
+
+        scenario.SessionDetailsProcessesErrorCode = "FIXTURE_PROCESS_FAILURE";
+        await WaitForAsync("a failed poll", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Processes.State == ChatSessionDetailsReadState.Failed);
+        Assert.Equal(rows, reader.Snapshot!.Processes.Value!.Rows);
+
+        scenario.SessionDetailsProcessesErrorCode = null;
+        await WaitForAsync("polling to recover after the failure", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Processes.State == ChatSessionDetailsReadState.Available);
+
+        scenario.SessionDetailsProcessesErrorCode = "FORBIDDEN";
+        await WaitForAsync("a denied poll to clear the rows", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Processes is { State: ChatSessionDetailsReadState.Denied, Value: null });
+        scenario.SessionDetailsProcessesErrorCode = null;
+        var deniedReads = Count(server, "sessions.processes.list");
+        await Task.Delay(interval * 4); // test-timing-exception: negative probe that a denial stops the process poll
+        Assert.Equal(deniedReads, Count(server, "sessions.processes.list"));
+        Assert.Equal(ChatSessionDetailsReadState.Denied, reader.Snapshot!.Processes.State);
+
+        // An explicit invalidation still reads again after a denial.
+        await server.PublishSessionProcessesChangedAsync(GatewayScenario.MainSessionKey, "main");
+        await WaitForAsync("the event-driven read after denial", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Processes.State == ChatSessionDetailsReadState.Available);
+        Assert.Equal(rows, reader.Snapshot!.Processes.Value!.Rows);
+
+        // That read resumed polling. Hiding the card during the next poll read stops polling.
+        var polls = Count(server, "sessions.processes.list");
+        server.HoldResponses("sessions.processes.list");
+        var responsesHeld = true;
+        try
+        {
+            await server.WaitForRequestAsync("sessions.processes.list", occurrence: polls + 1).WaitAsync(StepTimeout);
+            reader.Bind(provider, thread, visible: false, () => true);
+            server.ReleaseResponses("sessions.processes.list");
+            responsesHeld = false;
+        }
+        finally
+        {
+            if (responsesHeld)
+                server.ReleaseResponses("sessions.processes.list");
+        }
+        var hiddenReads = Count(server, "sessions.processes.list");
+        await Task.Delay(interval * 4); // test-timing-exception: negative probe that a hidden card stops the process poll
+        Assert.Equal(hiddenReads, Count(server, "sessions.processes.list"));
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task ExpiredReadBudgetResumesProcessPolling()
+    {
+        var scenario = GatewayScenario.CreateSessionDetails();
+        await using var gateway = await DetailsGateway.StartAsync(scenario);
+        var (server, client, provider, thread) = gateway;
+
+        using var reader = new ChatSessionDetailsReader(TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(1));
+        server.HoldResponses("sessions.processes.list");
+        var responsesHeld = true;
+        try
+        {
+            reader.Bind(provider, thread, visible: true, () => true);
+            await WaitForAsync("the read budget to expire", handler => reader.Changed += handler,
+                handler => reader.Changed -= handler,
+                () => reader.Snapshot?.Processes.State == ChatSessionDetailsReadState.Unavailable);
+            server.ReleaseResponses("sessions.processes.list");
+            responsesHeld = false;
+        }
+        finally
+        {
+            if (responsesHeld)
+                server.ReleaseResponses("sessions.processes.list");
+        }
+
+        // No result was published for the expired read, so only resumed polling can recover the rows.
+        await WaitForAsync("the resumed process poll", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Processes is { State: ChatSessionDetailsReadState.Available, Value.Rows.Count: > 0 });
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task RetryRereadsAFailedSectionOnly()
+    {
+        var scenario = GatewayScenario.CreateSessionDetails();
+        scenario.CronListInvalidRequestMessage = "Synthetic scheduler failure.";
+        await using var gateway = await DetailsGateway.StartAsync(scenario);
+        var (server, client, provider, thread) = gateway;
+
+        using var reader = new ChatSessionDetailsReader(Timeout.InfiniteTimeSpan);
+        reader.Bind(provider, thread, visible: true, () => true);
+        await WaitForAsync("initial details", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler, () => Settled(reader.Snapshot));
+        Assert.Equal(ChatSessionDetailsReadState.Failed, reader.Snapshot!.Automations.State);
+        var cronReads = Count(server, "cron.list");
+        var describeReads = Count(server, "sessions.describe");
+
+        // An available section offers no retry, so the request is a no-op.
+        reader.Retry(ChatSessionDetailsReader.DetailsSection.People);
+        scenario.CronListInvalidRequestMessage = null;
+        reader.Retry(ChatSessionDetailsReader.DetailsSection.Automations);
+        await WaitForAsync("the retried automations", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Automations.State == ChatSessionDetailsReadState.Available);
+        Assert.Equal(cronReads + 1, Count(server, "cron.list"));
+        Assert.Equal(describeReads, Count(server, "sessions.describe"));
         Assert.Empty(server.UnexpectedRequests);
         await client.DisconnectAsync();
     }

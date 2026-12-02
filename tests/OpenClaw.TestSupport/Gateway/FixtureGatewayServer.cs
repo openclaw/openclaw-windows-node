@@ -832,6 +832,14 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         return BroadcastAsync("cron.inventory.changed", new { });
     }
 
+    public Task PublishSessionProcessesChangedAsync(string sessionKey, string? agentId = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        if (!_scenario.ReadMethods.Contains("sessions.processes.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no session process inventory.");
+        return BroadcastAsync("sessions.processes.changed", new { sessionKey, agentId });
+    }
+
     public Task NotifySessionChangedAsync(
         string? reason,
         string? sessionKey,
