@@ -583,9 +583,9 @@ Consequences to expect while both are installed:
 - Inno uninstall asks whether to also remove the local WSL gateway. **No** is the
   default and keeps it. A silent uninstall (`/SILENT`, `/VERYSILENT`), which is what
   `winget uninstall` runs by default, also keeps it unless `/RemoveLocalGateway=yes`
-  is passed. Uninstallers from v2026.11.3 and older, including the one the current
-  WinGet package runs, still remove it silently; uninstall those interactively and
-  choose **No** to keep it.
+  is passed. Uninstallers from earlier releases, including v2026.11.3 (which the
+  current WinGet package runs) and pre-releases up to v2026.11.12-alpha.1, still
+  remove it silently; uninstall those interactively and choose **No** to keep it.
 
 To make the Store build the one that runs, quit the Inno build and launch the
 Store entry, or uninstall the Inno build.
