@@ -724,8 +724,10 @@ function Stop-CleanGatewayCleanupWorkers([string]$Directory) {
     # Anchored at the executable token so text inside another argument (e.g. -Command) never matches.
     $hostFamily = '^(?:"[^"]*"|\S+)\s+' + [regex]::Escape($family) + '\s*$'
     $scriptPath = [regex]::Escape("$Directory\cleanup.ps1")
+    # An unquoted path containing whitespace would split into several arguments, so it is not this script.
+    $scriptArgument = if ("$Directory\cleanup.ps1" -match '\s') { '"' + $scriptPath + '"' } else { '(?:"' + $scriptPath + '"|' + $scriptPath + ')' }
     $script = '(?i)^(?:"[^"]*"|\S+)(?:\s+-(?:NoProfile|NonInteractive|NoLogo|WindowStyle\s+Hidden|ExecutionPolicy\s+Bypass))*' +
-        '\s+-File\s+(?:"' + $scriptPath + '"|' + $scriptPath + ')\s+-Family\s+(\S+)(?:\s|$)'
+        '\s+-File\s+' + $scriptArgument + '\s+-Family\s+(\S+)(?:\s|$)'
     foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
         $path = [string]$process.ExecutablePath
         if (-not $path -or $process.ProcessId -eq $PID) { continue }
@@ -1174,7 +1176,13 @@ function Invoke-OpenClawClean {
         # Wait out any running cleanup worker before mutating; a failed run releases the locks and keeps tasks armed.
         # Lock every selected cleanup folder, even one without a task, so no worker can start mid-run.
         $lockDirectories = @(@($cleanupTasks | ForEach-Object { $_.Directory }) + @(Get-CleanGatewayCleanupProfiles $Dev) |
-            ForEach-Object { Get-CleanFullPath $_ } | Sort-Object -Unique)
+            ForEach-Object { Assert-CleanPath $_ } | Sort-Object -Unique)
+        foreach ($directory in $lockDirectories) {
+            # A folder found now but absent from the preview was never shown to the user.
+            if ((Test-Path -LiteralPath $directory) -and $directory -notin $profiles) {
+                throw "Gateway cleanup folders changed. Preview again before cleanup: $directory"
+            }
+        }
         foreach ($directory in $lockDirectories) {
             $lock = Enter-CleanGatewayCleanupLock $directory
             if ($lock) { $cleanupLocks.Add($lock) }
@@ -1190,6 +1198,12 @@ function Invoke-OpenClawClean {
         foreach ($directory in $lockDirectories) { Stop-CleanGatewayCleanupWorkers $directory }
         # A task registered after the plan was taken would still react to package removal.
         if (@(Get-CleanGatewayCleanupTasks $Dev).Count -gt 0) { throw 'A Gateway cleanup task remains. Packages were not removed.' }
+        # Retire owned.json while still locked and before any removal: whether this run succeeds or fails,
+        # a worker that started after the scan then finds no record to act on once the locks are released.
+        foreach ($directory in $lockDirectories) {
+            $record = Join-Path $directory 'owned.json'
+            if (Test-Path -LiteralPath $record) { Remove-Item -LiteralPath $record -Force -ErrorAction Stop }
+        }
         foreach ($package in @($gateways) + @($packages | Where-Object { $_ -notin $gateways })) {
             Write-Host "UNINSTALL: $($package.PackageFullName)"
             Remove-AppxPackage -Package $package.PackageFullName -ErrorAction Stop
@@ -1227,11 +1241,6 @@ function Invoke-OpenClawClean {
             }
         }
         foreach ($profile in $isolatedToRemove) { Remove-CleanIsolatedProfile $profile }
-        # A worker that started after the scan would act on owned.json once the lock is free, so retire it first.
-        foreach ($directory in $lockDirectories) {
-            $record = Join-Path $directory 'owned.json'
-            if (Test-Path -LiteralPath $record) { Remove-Item -LiteralPath $record -Force -ErrorAction Stop }
-        }
         # Tasks and their waiting workers are gone, so the lock files can be released and deleted with their folders.
         Close-CleanLocks $cleanupLocks
         foreach ($profile in $profiles) {

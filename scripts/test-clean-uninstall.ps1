@@ -425,6 +425,37 @@ try {
         Assert-Throws { Remove-CleanGatewayCleanupTask $entry } 'Gateway cleanup task changed'
         Assert-True ($script:taskEvents.Count -eq 0) 'A changed cleanup task was stopped or unregistered.'
     }
+    Test-Case 'an unquoted cleanup script path containing spaces is not treated as the worker' {
+        $directory = "$fixture\cleanup stop\OpenClawFoundation.OpenClaw_rfcbke2p71se2"
+        $task = [pscustomobject]@{ TaskName = 'fixture cleanup task'; TaskPath = '\' }
+        $entry = [pscustomobject]@{ Name = 'fixture cleanup task'; Key = '\'; Value = 'reviewed XML'; Directory = $directory }
+        $script:taskEvents = [Collections.Generic.List[string]]::new()
+        function Get-ScheduledTask { $task }
+        function Export-ScheduledTask { 'reviewed XML' }
+        function Stop-ScheduledTask { }
+        function Unregister-ScheduledTask { }
+        $ps = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+        $family = 'OpenClawFoundation.OpenClaw_rfcbke2p71se2'
+        $script:processes = @(
+            [pscustomobject]@{ ProcessId = 31; ExecutablePath = $ps; CommandLine = "`"$ps`" -File `"$directory\cleanup.ps1`" -Family $family"; CreationDate = 'c31' }
+            # Windows would split this path at the space, so it runs some other script.
+            [pscustomobject]@{ ProcessId = 32; ExecutablePath = $ps; CommandLine = "`"$ps`" -File $directory\cleanup.ps1 -Family $family"; CreationDate = 'c32' }
+        )
+        function Get-CimInstance {
+            param($ClassName, $Filter)
+            if ($Filter -match 'ProcessId = (\d+)') { $script:processes | Where-Object { $_.ProcessId -eq [int]$Matches[1] }; return }
+            $script:processes
+        }
+        function Open-CleanProcessHandle {
+            param($Id)
+            $handle = [pscustomobject]@{ Id = $Id; HasExited = $false }
+            $handle | Add-Member ScriptMethod Kill { $script:taskEvents.Add("kill:$($this.Id)") }
+            $handle | Add-Member ScriptMethod Dispose { }
+            $handle
+        }
+        Remove-CleanGatewayCleanupTask $entry
+        Assert-True (($script:taskEvents -join ',') -eq 'kill:31') "Unexpected workers killed: $($script:taskEvents -join ',')"
+    }
     Test-Case 'tree inventory includes hidden files but refuses source checkout' {
         $tree = Join-Path $fixture 'tree'
         New-Item -ItemType Directory -Path $tree | Out-Null
@@ -913,6 +944,7 @@ try {
     $script:cleanupTasks = @()
     $script:cleanupTaskRemovedAfter = $null
     $script:cleanupTaskRemovalFails = $false
+    $script:packageRemovalFails = $false
     $script:lateTask = $null
     # A late task appears only after teardown starts, as if Companion registered it after the plan was taken.
     function Get-CleanGatewayCleanupTasks { $script:cleanupTasks; if ($script:lateTask -and $script:events -contains 'teardown') { $script:lateTask } }
@@ -950,6 +982,7 @@ try {
         $script:events.Add('package')
         Assert-True ($script:events[0] -eq 'teardown') 'Package removed before native teardown.'
         $script:registered = $false
+        if ($script:packageRemovalFails) { throw 'TEST package removal failed' }
     }
     function Start-Transcript { }
     function Stop-Transcript { }
@@ -1090,6 +1123,36 @@ try {
             Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-taskless-reports" } 'cleanup worker is still running'
         } finally { $worker.Dispose(); $env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS = $null }
         Assert-True ($events.Count -eq 0 -and (Test-Path -LiteralPath "$store\owned.json")) 'A busy worker without a task did not stop the run before mutation.'
+        # A failure after package removal began must not release the locks with owned.json intact.
+        $script:registered = $true
+        $script:packageRemovalFails = $true
+        $script:ownedAtRelease.Clear()
+        $script:ownedProbe = "$store\owned.json"
+        $events.Clear()
+        try {
+            Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-failed-removal-reports" } 'TEST package removal failed'
+        } finally { $script:packageRemovalFails = $false; $script:ownedProbe = $null }
+        Assert-True (($events -join ',') -eq 'teardown,package') "Unexpected lifecycle order: $($events -join ',')"
+        Assert-True ($script:ownedAtRelease.Count -gt 0 -and $script:ownedAtRelease -notcontains $true) 'owned.json survived a run that failed after package removal began.'
+        # A cleanup folder that appears after the preview was never shown, so the run stops before taking any lock.
+        $script:registered = $true
+        # Script-scoped names: the mocks run inside Invoke-OpenClawClean, whose locals would shadow test locals.
+        $script:lateFolder = "$root\OpenClawFoundation.OpenClaw_latefolder001"
+        function Start-Transcript { New-Item -ItemType Directory -Path $script:lateFolder -Force | Out-Null }
+        $events.Clear()
+        Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-late-folder-reports" } 'Preview again'
+        Assert-True ($events.Count -eq 0 -and $script:registered -and -not (Test-Path -LiteralPath "$script:lateFolder\cleanup.lock")) 'A cleanup folder added after the preview did not stop the run before mutation.'
+        Remove-Item -LiteralPath $script:lateFolder -Force
+        $script:junctionTarget = "$fixture\cleanup-junction-target"
+        New-Item -ItemType Directory -Path $script:junctionTarget -Force | Out-Null
+        Set-Content -LiteralPath "$script:junctionTarget\owned.json" -Value '{}'
+        $script:lateJunction = "$root\OpenClawFoundation.OpenClaw_latejunction1"
+        function Start-Transcript { New-Item -ItemType Junction -Path $script:lateJunction -Target $script:junctionTarget | Out-Null }
+        try {
+            Assert-Throws { Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-junction-reports" } 'reparse point'
+        } finally { if (Test-Path -LiteralPath $script:lateJunction) { [IO.Directory]::Delete($script:lateJunction) } }
+        Assert-True ($events.Count -eq 0 -and (Test-Path -LiteralPath "$script:junctionTarget\owned.json") -and -not (Test-Path -LiteralPath "$script:junctionTarget\cleanup.lock")) 'A junctioned cleanup folder was locked or changed.'
+        function Start-Transcript { }
         Invoke-OpenClawClean -Apply $true -Dev $false -Models $false -Wsl $false -Extra @() -Reports "$fixture\cleanup-final-reports"
         $events.Clear()
     }
