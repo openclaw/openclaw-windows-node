@@ -165,6 +165,69 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(1, failures);
     }
 
+    private static readonly SshTunnelConfig DashboardTunnel = new("user", "ssh.example", 18789, 19001);
+
+    private static GatewayDashboardLauncher ForwardLauncher(
+        string gatewayUrl, List<string> steps, bool forwardOwned, Action reportFailure) =>
+        new(() => { steps.Add("tunnel"); return true; },
+            () => { steps.Add("credential"); return new(gatewayUrl, "shared", false, CredentialResolver.SourceSharedGatewayToken); },
+            _ => { steps.Add("browser"); return Task.FromResult(true); },
+            reportFailure,
+            resolveSshTunnel: () => DashboardTunnel,
+            waitForOwnedForward: tunnel =>
+            {
+                Assert.Equal(DashboardTunnel, tunnel);
+                steps.Add("forward");
+                return Task.FromResult(forwardOwned);
+            });
+
+    [Theory]
+    [InlineData("ws://localhost:19001")]
+    [InlineData("ws://LOCALHOST.:19001")]
+    [InlineData("ws://\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54:19001")]
+    [InlineData("ws://dash.localhost:19001")]
+    [InlineData("ws://[::1]:19001")]
+    public async Task UnownedTunnelForward_NeverReceivesTheTokenUrl(string gatewayUrl)
+    {
+        var steps = new List<string>();
+        var failures = 0;
+        var launcher = ForwardLauncher(gatewayUrl, steps, forwardOwned: false, () => failures++);
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential", "forward"], steps);
+        Assert.Equal(1, failures);
+    }
+
+    [Fact]
+    public async Task OwnedTunnelForward_IsVerifiedBeforeTheBrowserOpens()
+    {
+        var steps = new List<string>();
+        var launcher = ForwardLauncher("ws://localhost:19001", steps, forwardOwned: true,
+            () => throw new InvalidOperationException("Unexpected failure"));
+        Assert.True(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
+    }
+
+    [Fact]
+    public async Task LoopbackUrlOffTheTunnelForwardPort_IsRejected()
+    {
+        var steps = new List<string>();
+        var failures = 0;
+        var launcher = ForwardLauncher("ws://127.0.0.1:19002", steps, forwardOwned: true, () => failures++);
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential"], steps);
+        Assert.Equal(1, failures);
+    }
+
+    [Fact]
+    public async Task RemoteUrlWithTunnel_DoesNotWaitForTheLocalForward()
+    {
+        var steps = new List<string>();
+        var launcher = ForwardLauncher(Gateway.Url, steps, forwardOwned: false,
+            () => throw new InvalidOperationException("Unexpected failure"));
+        Assert.True(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential", "browser"], steps);
+    }
+
     [Fact]
     public void EndpointBinding_ExcludesRotatingTokensButIncludesSshRealm()
     {

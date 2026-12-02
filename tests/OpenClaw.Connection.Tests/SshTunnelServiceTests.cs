@@ -383,4 +383,45 @@ public sealed class SshTunnelServiceTests
                 4321,
                 DateTime.UtcNow));
     }
+
+    [Fact]
+    public async Task WaitForCurrentForwardReady_IsFalseWithoutMatchingRunningTunnel()
+    {
+        using var service = new SshTunnelService(NullLogger.Instance);
+
+        Assert.False(await service.WaitForCurrentForwardReadyAsync(
+            new SshTunnelConfig("user", "host", 18789, 45678),
+            CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task WaitForCurrentForwardReady_RejectsForeignListenerOnTheForwardPort()
+    {
+        if (!OperatingSystem.IsWindows() || !IsOnPath("ssh.exe"))
+            return;
+
+        using var foreign = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        foreign.Start();
+        var localPort = ((IPEndPoint)foreign.LocalEndpoint).Port;
+        var unusedSshPort = ReserveUnusedPort();
+        using var service = new SshTunnelService(NullLogger.Instance);
+        var config = new SshTunnelConfig("user", "127.0.0.1", 18789, localPort, SshPort: unusedSshPort);
+
+        // EnsureStarted returns as soon as ssh launches, so it cannot prove the forward is owned.
+        service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort, false, config.SshPort);
+
+        Assert.False(await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None));
+    }
+
+    private static int ReserveUnusedPort()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
+
+    private static bool IsOnPath(string fileName) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Any(directory => File.Exists(Path.Combine(directory, fileName)));
 }

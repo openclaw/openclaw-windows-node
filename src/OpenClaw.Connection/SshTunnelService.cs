@@ -558,6 +558,65 @@ public sealed class SshTunnelService : ISshTunnelManager
     public async Task<string> StartAsync(SshTunnelConfig config, CancellationToken ct) =>
         (await StartOwnedAsync(config, ct).ConfigureAwait(false)).Url;
 
+    /// <summary>
+    /// Waits until the currently running ssh process forwards <paramref name="config"/>'s
+    /// destination and owns its local port. The browser-proxy flag is ignored because only the
+    /// main forward is checked. Returns false, without stopping the tunnel, when no matching
+    /// tunnel runs, another process holds the port, or ownership is not established in time.
+    /// </summary>
+    public async Task<bool> WaitForCurrentForwardReadyAsync(SshTunnelConfig config, CancellationToken ct)
+    {
+        var normalizedConfig = config with
+        {
+            User = config.User.Trim(),
+            Host = config.Host.Trim(),
+        };
+        Process process;
+        long generation;
+        DateTime processStartTimeUtc;
+        lock (_stateLock)
+        {
+            if (!IsRunningLocked() ||
+                _process is null ||
+                _currentConfig is not { } current ||
+                !Equals(
+                    current with { IncludeBrowserProxyForward = false },
+                    normalizedConfig with { IncludeBrowserProxyForward = false }))
+            {
+                return false;
+            }
+
+            process = _process;
+            generation = _lifecycleGeneration;
+            try
+            {
+                processStartTimeUtc = process.StartTime.ToUniversalTime();
+            }
+            catch (Exception ex)
+            {
+                _logger.Debug($"SSH forward ownership process inspection failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        try
+        {
+            await WaitForOwnedLocalListenerAsync(
+                normalizedConfig.LocalPort,
+                process,
+                generation,
+                process.Id,
+                processStartTimeUtc,
+                ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
+        {
+            _logger.Warn($"SSH forward on local port {normalizedConfig.LocalPort} is not owned by the tunnel: {ex.Message}");
+            return false;
+        }
+    }
+
     public async Task<SshTunnelStartResult> StartOwnedAsync(
         SshTunnelConfig config,
         CancellationToken ct)
