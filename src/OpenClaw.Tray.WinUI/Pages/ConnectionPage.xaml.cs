@@ -1926,7 +1926,18 @@ public sealed partial class ConnectionPage : Page
         var openDashboard = new MenuFlyoutItem { Text = LocalizationHelper.GetString("ConnectionPage_OpenDashboard"), Tag = row.Id };
         openDashboard.Click += OnSavedRowOpenDashboard;
         flyout.Items.Add(openDashboard);
-        if (_gatewayRegistry?.GetById(row.Id) is { } rowRecord &&
+        var gatewayRecord = _gatewayRegistry?.GetById(row.Id);
+        if (row.IsActive && GatewayTailscaleAuthUpgradePolicy.CanOffer(gatewayRecord))
+        {
+            var enableTailscaleAuth = new MenuFlyoutItem
+            {
+                Text = LocalizationHelper.GetString("ConnectionPage_TailscaleDashboardAuthMenu"),
+                Tag = row.Id,
+            };
+            enableTailscaleAuth.Click += OnEnableTailscaleDashboardAuth;
+            flyout.Items.Add(enableTailscaleAuth);
+        }
+        if (gatewayRecord is { } rowRecord &&
             (rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ||
              IsTailscaleServeUrl(rowRecord.Url)))
         {
@@ -2676,32 +2687,15 @@ public sealed partial class ConnectionPage : Page
         if (sender is not MenuFlyoutItem item || item.Tag is not string gwId) return;
         var rec = _gatewayRegistry?.GetById(gwId);
         if (rec == null) return;
+        var recordSnapshot = rec with { };
         try
         {
-            if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
-            {
-                var provenanceService = CurrentApp.ManagedLocalPortProvenance;
-                if (provenanceService is null)
-                    return;
-                _ = await provenanceService.InspectAsync(rec);
-                var candidate = new GatewayCredential(
-                    rec.OperatorSharedGatewayToken!,
-                    IsBootstrapToken: false,
-                    CredentialResolver.SourceSharedGatewayToken);
-                if (CurrentApp.InteractiveEndpointAuthorizer?.IsCredentialAllowed(rec, candidate) != true)
-                {
-                    CurrentApp.ShowTransientConnectionError(
-                        "Dashboard blocked because the saved gateway address is not owned by the verified managed gateway.");
-                    return;
-                }
-            }
-
             if (!GatewayDashboardUrlBuilder.TryBuild(
-                    rec.Url,
+                    recordSnapshot.Url,
                     path: null,
-                    rec.OperatorSharedGatewayToken,
-                    appendSharedGatewayToken: !string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken),
-                    out var url,
+                    sharedGatewayToken: null,
+                    appendSharedGatewayToken: false,
+                    out _,
                     out _))
             {
                 CurrentApp.ShowTransientConnectionError(
@@ -2709,12 +2703,94 @@ public sealed partial class ConnectionPage : Page
                 return;
             }
 
-            await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+            await CurrentApp.OpenDashboardFromLinkServiceAsync(new GatewayDashboardLinkRequest(
+                recordSnapshot.Url,
+                null,
+                recordSnapshot.OperatorSharedGatewayToken,
+                !string.IsNullOrWhiteSpace(recordSnapshot.OperatorSharedGatewayToken),
+                GatewayDashboardLinkService.GetTailscaleRevalidationId(recordSnapshot, recordSnapshot.Url)),
+                result => ValidateSavedDashboardFallbackAsync(recordSnapshot, result),
+                () => AsyncEventHandlerGuard.Run(
+                    () => OnSavedRowOpenDashboardAsync(sender),
+                    new AppLogger(),
+                    nameof(OnSavedRowOpenDashboard)));
         }
         catch (Exception ex)
         {
             Services.Logger.Warn($"[ConnectionPage] Failed to open saved gateway dashboard: {ex.Message}");
         }
+    }
+
+    private async Task<bool> ValidateSavedDashboardFallbackAsync(
+        GatewayRecord record,
+        GatewayDashboardLinkResult result)
+    {
+        if (!result.BrowserCredentialIncluded)
+        {
+            return true;
+        }
+
+        var provenanceService = CurrentApp.ManagedLocalPortProvenance;
+        if (provenanceService is null || string.IsNullOrWhiteSpace(record.OperatorSharedGatewayToken))
+        {
+            return false;
+        }
+
+        _ = await provenanceService.InspectAsync(record);
+        var candidate = new GatewayCredential(
+            record.OperatorSharedGatewayToken,
+            IsBootstrapToken: false,
+            CredentialResolver.SourceSharedGatewayToken);
+        if (CurrentApp.InteractiveEndpointAuthorizer?.IsCredentialAllowed(record, candidate) == true)
+        {
+            return true;
+        }
+
+        CurrentApp.ShowTransientConnectionError(
+            "Dashboard blocked because the saved gateway address is not owned by the verified managed gateway.");
+        return false;
+    }
+
+    private void OnEnableTailscaleDashboardAuth(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            () => OnEnableTailscaleDashboardAuthAsync(sender),
+            new AppLogger(),
+            nameof(OnEnableTailscaleDashboardAuth));
+
+    private async Task OnEnableTailscaleDashboardAuthAsync(object sender)
+    {
+        if (sender is not MenuFlyoutItem item ||
+            item.Tag is not string gatewayId ||
+            _connectionManager is null)
+        {
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = LocalizationHelper.GetString("ConnectionPage_TailscaleDashboardAuthTitle"),
+            Content = LocalizationHelper.GetString("ConnectionPage_TailscaleDashboardAuthBody"),
+            PrimaryButtonText = LocalizationHelper.GetString("ConnectionPage_TailscaleDashboardAuthEnable"),
+            CloseButtonText = LocalizationHelper.GetString("ConnectionPage_CancelAction"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        var result = await _connectionManager.EnableTailscaleDashboardAuthAsync(gatewayId);
+        if (result.IsSuccess)
+        {
+            var successKey = result.Outcome == GatewayTailscaleAuthUpgradeOutcome.AlreadyEnabled
+                ? "ConnectionPage_TailscaleDashboardAuthEnabled"
+                : "ConnectionPage_TailscaleDashboardAuthAccepted";
+            SetGatewayHostActionStatus(LocalizationHelper.GetString(successKey));
+            LoadSavedGateways();
+            return;
+        }
+
+        var messageKey = ConnectionPagePlan.TailscaleAuthFailureMessageResourceKey(result.Outcome);
+        SetGatewayHostActionStatus(LocalizationHelper.GetString(messageKey), isError: true);
     }
 
     // Tailscale Serve is the only route that carries a verified Tailscale person.
