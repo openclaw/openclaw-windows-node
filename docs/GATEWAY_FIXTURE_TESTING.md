@@ -1344,7 +1344,8 @@ values do not enter CI artifacts.
 
 When the identity writer is busy, Diagnostics retries up to 20 times per refresh
 at 250 ms intervals by default. The app accepts
-`OPENCLAW_DIAGNOSTICS_IDENTITY_RETRY_MS` to override the interval; fixture apps
+`OPENCLAW_DIAGNOSTICS_IDENTITY_RETRY_MS` to override the interval, capped at
+1,000 ms; fixture apps
 strip inherited overrides and use the default.
 
 The important controls are:

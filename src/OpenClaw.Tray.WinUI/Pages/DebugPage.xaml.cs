@@ -40,9 +40,12 @@ public sealed partial class DebugPage : Page
     private const double CompactLayoutWidth = 720;
     private const int IdentityRetryLimit = 20;
     private const string IdentityRetryIntervalVariable = "OPENCLAW_DIAGNOSTICS_IDENTITY_RETRY_MS";
+    private const int MaxIdentityRetryIntervalMilliseconds = 1000;
     private static readonly TimeSpan IdentityRetryInterval =
         int.TryParse(Environment.GetEnvironmentVariable(IdentityRetryIntervalVariable), out var retryMilliseconds)
-            && retryMilliseconds > 0 ? TimeSpan.FromMilliseconds(retryMilliseconds) : TimeSpan.FromMilliseconds(250);
+            && retryMilliseconds > 0
+            ? TimeSpan.FromMilliseconds(Math.Min(retryMilliseconds, MaxIdentityRetryIntervalMilliseconds))
+            : TimeSpan.FromMilliseconds(250);
     private static App CurrentApp => (App)Microsoft.UI.Xaml.Application.Current!;
 
     private AppState? _appState;
