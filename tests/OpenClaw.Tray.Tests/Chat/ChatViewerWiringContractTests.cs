@@ -27,7 +27,7 @@ public sealed class ChatViewerWiringContractTests
         // IsChatVisible is the visible, not minimized, not closed Home page (ChatVisibilityPolicy).
         var sync = Body(workspace, "private void SyncChatViewers()");
         Assert.Contains("CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible", sync);
-        Assert.Contains("ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, Destination.SessionKey,", sync);
+        Assert.Contains("ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,", sync);
         Assert.Contains("_chat.ViewedChatChanged += SyncChatViewers;", workspace);
         Assert.Contains("AppWindow.Changed += OnAppWindowChangedForChatViewers;", workspace);
         Assert.Contains("Activated += OnActivatedForChatViewers;", workspace);
@@ -66,6 +66,22 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains("onViewedChatChanged: _ =>", page);
         foreach (var owner in new[] { "internal void SuspendSurface()", "internal void Initialize(Window ownerWindow)" })
             Assert.Contains("ViewedChatChanged?.Invoke();", Body(page, owner));
+    }
+
+    [Fact]
+    public void ChatPage_RequestsTheNavigatedChat_UntilTheComposerRendersIt()
+    {
+        var page = Source("Pages", "ChatPage.xaml.cs");
+
+        Assert.Contains("_shownConversation.Request(sessionKey);", Body(page, "internal void QueueSession("));
+        Assert.Contains("_shownConversation.Clear();", Body(page, "internal void ClearRemovedSession("));
+        var promoted = Body(page, "private void OnComposerSessionPromoted(");
+        Assert.True(promoted.IndexOf("_shownConversation.Request(sessionKey);", StringComparison.Ordinal)
+            is var request and >= 0 && request < promoted.IndexOf("SessionPromoted?.Invoke(", StringComparison.Ordinal));
+        var surface = Body(page, "private void ShowReactorSurface()");
+        Assert.Contains("_shownConversation.HandedOff(pendingSessionKey!);", surface);
+        Assert.Contains("_shownConversation.HandedOff(pendingSessionKey);", surface);
+        Assert.Contains("_shownConversation.ComposerRendered();", surface);
     }
 
     [Fact]

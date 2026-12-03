@@ -13,26 +13,28 @@ internal static class ChatVisibilityPolicy
 
     /// <summary>
     /// The conversation a visible Workspace chat declares as on screen (<c>sessions.viewers.set</c>).
-    /// The web UI declares its route's session as soon as it navigates, so the destination's session wins
-    /// over the composer's last render and a switch never declares the chat being left. The composer's
-    /// chat is used when the destination names none. An uncreated new-chat draft is never declared.
+    /// While navigation has asked for a session the composer has not rendered yet, that session is what
+    /// the page shows (the web UI declares its route the same way), so a switch never declares the chat
+    /// being left. Otherwise the composer's rendered thread is, including the chat view's own fallback
+    /// when a conversation disappears. An uncreated new-chat draft is never declared. The agent, which
+    /// only scopes a key without an <c>agent:</c> prefix, is the rendered chat's own, else the selected one.
     /// </summary>
     public static ViewedChat? DeclaredChat(
         bool nativeConversationShown,
-        string? destinationSessionKey,
+        string? requestedSessionKey,
         ViewedChat? composerChat,
         Func<string, bool> isUncreatedDraft,
         string? selectedAgentId)
     {
         if (!nativeConversationShown)
             return null;
-        if (string.IsNullOrWhiteSpace(destinationSessionKey))
+        if (string.IsNullOrWhiteSpace(requestedSessionKey))
             return composerChat;
-        if (isUncreatedDraft(destinationSessionKey))
+        if (isUncreatedDraft(requestedSessionKey))
             return null;
-        var composerAgent = composerChat is { } shown && shown.SessionKey == destinationSessionKey
+        var ownAgent = composerChat is { } shown && shown.SessionKey == requestedSessionKey
             ? shown.AgentId
             : null;
-        return new ViewedChat(destinationSessionKey, selectedAgentId ?? composerAgent);
+        return new ViewedChat(requestedSessionKey, ownAgent ?? selectedAgentId);
     }
 }

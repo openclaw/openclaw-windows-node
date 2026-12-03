@@ -1,0 +1,55 @@
+// Which conversation a chat page shows, for the Gateway viewer declaration (sessions.viewers.set).
+// Navigation commits a session before the composer renders it, so for that short gap the requested
+// session is what the page shows (the web UI declares its route the same way). Once the composer has
+// rendered its answer to the request, the composer's thread is the truth again, including the chat
+// view's own fallback when a conversation disappears.
+//
+// Usage (ChatPage):
+//   _shown.Request(sessionKey);            // QueueSession or an active draft promotion
+//   _shown.HandedOff(sessionKey);          // the page asked the composer to show it
+//   _shown.ComposerRendered();             // the composer projected a different conversation
+//   ChatVisibilityPolicy.DeclaredChat(..., _shown.Requested, composerChat, ...);
+
+namespace OpenClawTray.Chat;
+
+/// <summary>Tracks a requested conversation until the composer has rendered its answer. UI thread only.</summary>
+internal sealed class ChatShownConversation
+{
+    private bool _handedOff;
+
+    /// <summary>The session navigation asked for and the composer has not rendered yet; null otherwise.</summary>
+    public string? Requested { get; private set; }
+
+    /// <summary>Navigation committed <paramref name="sessionKey"/>; the composer has not been asked yet.</summary>
+    public void Request(string? sessionKey)
+    {
+        Requested = string.IsNullOrWhiteSpace(sessionKey) ? null : sessionKey;
+        _handedOff = false;
+    }
+
+    /// <summary>The page asked the composer to show <paramref name="sessionKey"/> (selection or mount).</summary>
+    public void HandedOff(string sessionKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        Requested = sessionKey;
+        _handedOff = true;
+    }
+
+    /// <summary>
+    /// The composer projected another conversation. After a hand-off that projection is the answer to the
+    /// request (the root renders a requested chat at once, compose-only until it exists), so the request
+    /// ends; before the hand-off it is the previous chat and the request stands.
+    /// </summary>
+    public void ComposerRendered()
+    {
+        if (!_handedOff) return;
+        Requested = null;
+        _handedOff = false;
+    }
+
+    public void Clear()
+    {
+        Requested = null;
+        _handedOff = false;
+    }
+}

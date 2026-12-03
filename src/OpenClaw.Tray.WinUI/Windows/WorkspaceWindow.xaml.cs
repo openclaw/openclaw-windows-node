@@ -201,10 +201,10 @@ public sealed partial class WorkspaceWindow : WindowEx
     // Tells the Gateway which conversation is on screen (sessions.viewers.set) so it can load that chat's
     // model when the chat is opened, focused or returned to. ChatSessionViewers owns the timing rules and
     // ChatVisibilityPolicy.DeclaredChat picks the conversation; this window supplies its visibility,
-    // minimized state, page, navigation destination and activation.
+    // minimized state, page and activation, and re-syncs when navigation commits a session.
     private void SyncChatViewers() =>
         CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible
-            ? ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, Destination.SessionKey,
+            ? ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,
                 _chat.ComposerChat, _chat.IsUncreatedDraft, SelectedAgentId)
             : null);
 

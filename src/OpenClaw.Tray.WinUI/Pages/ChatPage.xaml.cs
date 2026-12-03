@@ -83,6 +83,11 @@ public sealed partial class ChatPage : Page
     /// <summary>The conversation the native composer last rendered; null for an uncreated draft.</summary>
     internal ViewedChat? ComposerChat => _reactorHost?.ViewedChat;
 
+    private readonly ChatShownConversation _shownConversation = new();
+
+    /// <summary>The session navigation asked this page to show and the composer has not rendered yet.</summary>
+    internal string? RequestedSessionKey => _shownConversation.Requested;
+
     /// <summary>True for a new-chat draft the Gateway has not created yet.</summary>
     internal bool IsUncreatedDraft(string sessionKey) =>
         (_pendingDrafts.TryGetValue(sessionKey, out var draft) && !draft.IsCompleted) ||
@@ -365,6 +370,7 @@ public sealed partial class ChatPage : Page
             InvalidateNativeSetupForNavigation();
         (App.Current as App)?.ChatSpeech?.SetSpeechTarget(sessionKey);
         _pendingSessionKey = sessionKey;
+        _shownConversation.Request(sessionKey);
         if (!string.IsNullOrEmpty(sessionKey))
             _sessionRemoved = false;
     }
@@ -432,6 +438,7 @@ public sealed partial class ChatPage : Page
         _sessionRemoved = true;
         _surfaceGeneration++;
         _pendingSessionKey = null;
+        _shownConversation.Clear();
         _pendingWebViewSessionKey = null;
         if (app is not null && app.PendingChatSessionKey == key)
             app.PendingChatSessionKey = null;
@@ -508,6 +515,9 @@ public sealed partial class ChatPage : Page
         var newlyKnown = !_knownCreatedSessionKeys.Contains(sessionKey);
         if (newlyKnown)
             RememberCreatedSession(currentProvider, sessionKey);
+        // The created conversation is what this page shows from now on, before the composer renders it.
+        if (isActivePromotion && !_sessionRemoved)
+            _shownConversation.Request(sessionKey);
         SessionPromoted?.Invoke(draftKey, sessionKey);
         if (!isActivePromotion || _sessionRemoved)
             return;
@@ -746,6 +756,7 @@ public sealed partial class ChatPage : Page
             && _reactorHost.TrySelectSession(pendingSessionKey!))
         {
             _mountedThreadId = pendingSessionKey;
+            _shownConversation.HandedOff(pendingSessionKey!);
             forceRemount = false;
         }
 
@@ -815,8 +826,9 @@ public sealed partial class ChatPage : Page
             onComposerChanged: () => OnComposerChanged(provider),
             onViewedChatChanged: _ =>
             {
-                if (ReferenceEquals(_reactorHost, mountedHost))
-                    ViewedChatChanged?.Invoke();
+                if (!ReferenceEquals(_reactorHost, mountedHost)) return;
+                _shownConversation.ComposerRendered();
+                ViewedChatChanged?.Invoke();
             });
         foreach (var draft in newDrafts)
             composerSession.Controller.RegisterDraft(draft);
@@ -840,7 +852,11 @@ public sealed partial class ChatPage : Page
         _mountedThreadId = threadIdToMount;
         _composerHadUnsentContent = mountedHost.HasUnsentComposerContent;
         ConversationPanelsChanged?.Invoke();
+        if (!string.IsNullOrEmpty(pendingSessionKey))
+            _shownConversation.HandedOff(pendingSessionKey);
         // The first projection may have run inside Mount, before this host became current.
+        if (mountedHost.ViewedChat is not null)
+            _shownConversation.ComposerRendered();
         ViewedChatChanged?.Invoke();
         CurrentApp.ChatSpeech?.SetSpeechTarget(_reactorHost?.CurrentThreadId ?? threadIdToMount);
 

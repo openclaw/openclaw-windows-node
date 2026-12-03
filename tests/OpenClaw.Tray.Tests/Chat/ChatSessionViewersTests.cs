@@ -279,8 +279,11 @@ public sealed class ChatSessionViewersTests
     }
 
     [Fact]
-    public void RetiredRequestFinishingInsideItsCancellation_DoesNotDisturbTheNewerDeclaration()
+    public void RetiredRequestFinishingInsideItsCancellation_IsIgnored()
     {
+        // Covers a retired request completing inline during Cancel(). The cross-thread case (a late
+        // completion disposing the source before the retirer cancels it) is prevented by construction:
+        // only the retirer disposes a retired attempt's source. No test pins that interleaving.
         using var harness = new Harness();
         harness.Wire.Reply = call =>
         {

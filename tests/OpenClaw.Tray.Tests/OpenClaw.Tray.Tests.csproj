@@ -31,6 +31,7 @@
     <Compile Include="../../src/OpenClaw.Tray.WinUI/Chat/GatewaySpeechPlayback.cs" Link="Chat/GatewaySpeechPlayback.cs" />
     <Compile Include="../../src/OpenClaw.Tray.WinUI/Chat/GatewaySpeechPresentation.cs" Link="Chat/GatewaySpeechPresentation.cs" />
     <Compile Include="../../src/OpenClaw.Tray.WinUI/Chat/ChatSessionViewers.cs" Link="Chat/ChatSessionViewers.cs" />
+    <Compile Include="../../src/OpenClaw.Tray.WinUI/Chat/ChatShownConversation.cs" Link="Chat/ChatShownConversation.cs" />
     <Compile Include="..\..\src\OpenClaw.Chat\ChatModels.cs" Link="Chat\ChatModels.cs" />
     <Compile Include="..\..\src\OpenClaw.Chat\ChatModelChoice.cs" Link="Chat\ChatModelChoice.cs" />
     <Compile Include="..\..\src\OpenClaw.Chat\ChatThinkingProfile.cs" Link="Chat\ChatThinkingProfile.cs" />

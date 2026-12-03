@@ -8,7 +8,7 @@ public sealed class ChatVisibilityPolicyTests
     private static readonly ViewedChat RenderedA = new("agent:main:a", "main");
 
     [Fact]
-    public void DeclaredChat_IsTheDestination_EvenBeforeTheComposerRendersIt()
+    public void DeclaredChat_IsTheRequestedChat_EvenBeforeTheComposerRendersIt()
     {
         // Opening chat B from a toast while A is still rendered must never declare A.
         Assert.Equal(new ViewedChat("agent:work:b", "work"),
@@ -18,10 +18,22 @@ public sealed class ChatVisibilityPolicyTests
     }
 
     [Fact]
-    public void DeclaredChat_UsesTheRenderedChat_WhenTheDestinationNamesNone()
+    public void DeclaredChat_IsTheRenderedChat_WhenNothingIsRequested()
     {
+        // After the composer answered (including its fallback when a chat disappeared elsewhere).
         Assert.Equal(RenderedA, ChatVisibilityPolicy.DeclaredChat(true, null, RenderedA, _ => false, "work"));
         Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, " ", null, _ => false, "work"));
+    }
+
+    [Fact]
+    public void DeclaredChat_ScopesABareKeyWithTheChatsOwnAgent_ElseTheSelectedOne()
+    {
+        var renderedGlobal = new ViewedChat("global", "work");
+
+        Assert.Equal(new ViewedChat("global", "work"),
+            ChatVisibilityPolicy.DeclaredChat(true, "global", renderedGlobal, _ => false, "main"));
+        Assert.Equal(new ViewedChat("global", "ops"),
+            ChatVisibilityPolicy.DeclaredChat(true, "global", RenderedA, _ => false, "ops"));
     }
 
     [Fact]
