@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Telemetry;
 using OpenClaw.Connection.NativeGateway;
@@ -81,6 +82,7 @@ public sealed class GatewayConnectionManager :
     private readonly object _operatorProtocolCompatibilityLock = new();
     private readonly object _connectionIntentLock = new();
     private readonly HashSet<string> _userDisconnectedGatewayIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, GatewayUpdateRunObservation> _gatewayUpdateRuns = new(StringComparer.Ordinal);
     // Shared exclusive lease serializing destructive gateway lifecycle operations (manual WSL
     // start/stop/restart vs auto-repair distro restart). _manualLeaseHolders counts manual holders so
     // the monitor can additionally suppress starting new repairs while a manual action runs.
@@ -767,7 +769,12 @@ public sealed class GatewayConnectionManager :
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 _ = HandleHandshakeSucceededAsync(gen);
+                ObserveBackgroundFault(
+                    ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId),
+                    "[ConnMgr] Could not reconcile the active gateway update");
             };
+            lifecycle.DataClient.UpdateRunChanged += (s, update) =>
+                ObserveGatewayUpdate(gen, subscribedGatewayId, update);
             lifecycle.DataClient.DeviceTokenReceived += (s, e) =>
             {
                 ObserveBackgroundFault(
@@ -1571,6 +1578,63 @@ public sealed class GatewayConnectionManager :
         {
             return !_userDisconnectedGatewayIds.Contains(gatewayId);
         }
+    }
+
+    public bool IsAutomaticGatewayRepairAllowed(string gatewayId)
+    {
+        if (string.IsNullOrWhiteSpace(gatewayId))
+            return false;
+
+        lock (_connectionIntentLock)
+        {
+            return !_userDisconnectedGatewayIds.Contains(gatewayId) &&
+                _gatewayUpdateRuns.GetValueOrDefault(gatewayId)?.IsRunning != true;
+        }
+    }
+
+    private void ObserveGatewayUpdate(long generation, string gatewayId, GatewayUpdateRunObservation update)
+    {
+        lock (_connectionIntentLock)
+        {
+            if (!IsCurrentGatewayAttempt(generation, gatewayId))
+                return;
+
+            var previous = _gatewayUpdateRuns.GetValueOrDefault(gatewayId);
+            if (previous is not null &&
+                (update.UpdatedAtMs < previous.UpdatedAtMs ||
+                 (!update.IsRunning && update.RunId != previous.RunId) ||
+                 (update.RunId == previous.RunId && update.IsRunning &&
+                  (!previous.IsRunning || update.UpdatedAtMs is null))))
+                return;
+
+            _gatewayUpdateRuns[gatewayId] = update;
+        }
+    }
+
+    private async Task ReconcileGatewayUpdateAsync(OpenClawGatewayClient client, long generation, string gatewayId)
+    {
+        const string method = "update.runs.get";
+        GatewayUpdateRunObservation? active;
+        lock (_connectionIntentLock)
+        {
+            active = _gatewayUpdateRuns.GetValueOrDefault(gatewayId);
+        }
+
+        if (active is not { IsRunning: true } ||
+            client.SessionMutationConnectionEpoch is not { } epoch ||
+            !client.AdvertisedServerMethods.Contains(method, StringComparer.Ordinal) ||
+            !client.GrantedOperatorScopes.Contains("operator.admin", StringComparer.Ordinal))
+            return;
+
+        // The Gateway can finish the run while the Tray is offline during the planned restart.
+        var response = await client.SendWizardRequestOnConnectionAsync(
+            method, new { runId = active.RunId }, epoch).ConfigureAwait(false);
+        if (client.SessionMutationConnectionEpoch == epoch &&
+            response.ValueKind == JsonValueKind.Object &&
+            response.TryGetProperty("run", out var run) &&
+            GatewayUpdateRunObservation.Parse(run) is { IsRunning: false } terminal &&
+            terminal.RunId == active.RunId)
+            ObserveGatewayUpdate(generation, gatewayId, terminal);
     }
 
     /// <summary>
@@ -2466,7 +2530,8 @@ public sealed class GatewayConnectionManager :
         GatewayCredential credential,
         CancellationToken cancellationToken,
         bool requireSshTunnelOwnership = false,
-        bool allowRuntimeStart = true)
+        bool allowRuntimeStart = true,
+        bool retryManagedUpdateStartup = false)
     {
         if (record.NativePackageFamilyName is not null)
         {
@@ -2534,6 +2599,22 @@ public sealed class GatewayConnectionManager :
             return EndpointCredentialAuthorization.AllowWithProof(
                 EndpointOwnershipProof.ForManagedGateway(provenance));
 
+        if (retryManagedUpdateStartup &&
+            (provenance.Kind == GatewayEndpointProvenanceKind.NoListener ||
+             provenance is
+             {
+                 Kind: GatewayEndpointProvenanceKind.UnknownListener,
+                 FailureReason: GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged
+                     or GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening,
+             }))
+        {
+            return new EndpointCredentialAuthorization(
+                false,
+                GatewayErrorKind.Network,
+                "Waiting for the managed WSL Gateway to own its listener after the update restart.",
+                Retryable: true);
+        }
+
         if (provenance.Kind == GatewayEndpointProvenanceKind.NoListener)
         {
             return new EndpointCredentialAuthorization(
@@ -2588,12 +2669,22 @@ public sealed class GatewayConnectionManager :
                     $"The active gateway endpoint, credentials, or SSH configuration changed before the {role} credential handoff.");
             }
 
+            // Only retry before opening a fresh socket. Ownership observed later
+            // cannot authorize a handshake on an already-open socket.
+            bool retryManagedUpdateStartup;
+            lock (_connectionIntentLock)
+            {
+                retryManagedUpdateStartup = allowRuntimeStart &&
+                    _gatewayUpdateRuns.GetValueOrDefault(currentRecord.Id)?.IsRunning == true;
+            }
+
             var authorization = await AuthorizeCredentialForEndpointAsync(
                     currentRecord,
                     credential,
                     linkedCts.Token,
                     requireSshTunnelOwnership: true,
-                    allowRuntimeStart: allowRuntimeStart)
+                    allowRuntimeStart: allowRuntimeStart,
+                    retryManagedUpdateStartup: retryManagedUpdateStartup)
                 .ConfigureAwait(false);
             if (!isCurrentAttempt())
             {

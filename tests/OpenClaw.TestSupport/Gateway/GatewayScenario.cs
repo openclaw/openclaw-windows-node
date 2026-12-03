@@ -180,6 +180,19 @@ public sealed partial class GatewayScenario
         _ => throw new ArgumentException("Unknown fixture scenario.", nameof(name))
     };
 
+    public static GatewayScenario CreateUpdateRestart(string runId)
+    {
+        var setup = CreateSystems(empty: false);
+        var reads = new Dictionary<string, JsonElement>(setup._reads, StringComparer.Ordinal)
+        {
+            ["update.runs.get"] = JsonSerializer.SerializeToElement(new
+            {
+                run = new { runId, status = "succeeded", updatedAtMs = 100L },
+            }),
+        };
+        return new(setup._sessions, reads, systems: setup._systems);
+    }
+
     /// <summary>Synthetic session dashboards: gallery rows, boards, widget documents, and a sandbox proxy.</summary>
     public static GatewayScenario CreateDashboards()
     {
@@ -643,6 +656,13 @@ public sealed partial class GatewayScenario
                         .Concat(_createdAgents).ToArray()
                 };
             }
+        }
+        if (method == "update.runs.get" && _reads.TryGetValue(method, out var updateRun))
+        {
+            ValidateProperties(parameters, "runId");
+            if (RequiredString(parameters, "runId") != updateRun.GetProperty("run").GetProperty("runId").GetString())
+                return new { run = (object?)null };
+            return updateRun;
         }
         if (method == "agent.identity.get")
             return AgentIdentity(parameters);

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using OpenClaw.Shared;
@@ -16,6 +17,121 @@ public class GatewayConnectionManagerTests : IDisposable
     private static readonly TimeSpan StepTimeout =
         int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_GATEWAY_STEP_TIMEOUT_SECONDS"), out var stepSeconds) && stepSeconds > 0
             ? TimeSpan.FromSeconds(stepSeconds) : TimeSpan.FromSeconds(15);
+
+    [Fact]
+    public async Task GatewayUpdateDefersAutomaticRepairButAllowsReconnectUntilTheSameRunFinishes()
+    {
+        const string gatewayId = "managed";
+        var runId = Guid.NewGuid().ToString();
+        var otherRunId = Guid.NewGuid().ToString();
+        SetupGateway(gatewayId, "ws://localhost:18789");
+        _resolver.OperatorCredential = new GatewayCredential("token", false, "test");
+        await _manager.ConnectAsync(gatewayId);
+        var client = Assert.Single(_factory.CreatedClients).DataClient;
+        var processMessage = typeof(OpenClawGatewayClient).GetMethod(
+            "ProcessMessage", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(processMessage);
+
+        void PublishUpdate(string id, string status, long revision) =>
+            processMessage.Invoke(client, [JsonSerializer.Serialize(new
+            {
+                type = "event",
+                @event = "update.run.changed",
+                payload = new { runId = id, phase = "restarting", status, updatedAtMs = revision }
+            })]);
+
+        void PublishShutdown(object payload) =>
+            processMessage.Invoke(client, [JsonSerializer.Serialize(new
+            {
+                type = "event",
+                @event = "shutdown",
+                payload
+            })]);
+
+        PublishShutdown(new { reason = "gateway restarting", restartExpectedMs = 1500 });
+        Assert.True(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        PublishShutdown(new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
+        Assert.False(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        PublishUpdate(runId, "running", 100);
+        Assert.True(_manager.IsAutomaticReconnectAllowed(gatewayId));
+        Assert.False(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        Assert.True(_manager.IsAutomaticGatewayRepairAllowed("another-gateway"));
+
+        PublishUpdate(otherRunId, "failed", 101);
+        PublishUpdate(runId, "succeeded", 99);
+        Assert.False(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+
+        PublishUpdate(runId, "succeeded", 102);
+        PublishUpdate(runId, "running", 100);
+        PublishShutdown(new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
+        Assert.True(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+    }
+
+    [Fact]
+    public async Task ManagedWslUpdateReconnectRechecksTransientOwnershipBeforeUsingSharedCredentials()
+    {
+        const string gatewayId = "managed-update";
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = gatewayId,
+            Url = "ws://localhost:18789",
+            IsLocal = true,
+            SetupManagedDistroName = "OpenClawGateway",
+            SharedGatewayToken = "shared-token",
+        });
+        _registry.SetActive(gatewayId);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "shared-token", false, CredentialResolver.SourceSharedGatewayToken);
+        var owned = new GatewayEndpointProvenance(
+            GatewayEndpointProvenanceKind.ExpectedManagedGateway, 18789, ProcessId: 42);
+        var provenance = owned;
+        using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            endpointProvenanceProbe: (_, _) => Task.FromResult(provenance));
+
+        await manager.ConnectAsync(gatewayId);
+        var client = Assert.Single(_factory.CreatedClients).DataClient;
+        var reconnect = client.ReconnectAuthorizationAsync!;
+        var changed = new GatewayEndpointProvenance(GatewayEndpointProvenanceKind.UnknownListener, 18789,
+            FailureReason: GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged);
+        provenance = changed;
+        Assert.False((await reconnect(CancellationToken.None)).Retryable);
+
+        var processMessage = typeof(OpenClawGatewayClient).GetMethod(
+            "ProcessMessage", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(processMessage);
+        processMessage.Invoke(client, [JsonSerializer.Serialize(new
+        {
+            type = "event",
+            @event = "shutdown",
+            payload = new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = Guid.NewGuid().ToString() }
+        })]);
+
+        foreach (var transient in new[]
+        {
+            changed,
+            changed with { FailureReason = GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening },
+            new GatewayEndpointProvenance(GatewayEndpointProvenanceKind.NoListener, 18789),
+        })
+        {
+            provenance = transient;
+            var decision = await reconnect(CancellationToken.None);
+            Assert.False(decision.Allowed);
+            Assert.True(decision.Retryable);
+            Assert.Equal(GatewayErrorKind.Network, decision.FailureKind);
+            var handshake = await client.HandshakeAuthorizationAsync!(CancellationToken.None);
+            Assert.False(handshake.Allowed);
+            Assert.False(handshake.Retryable);
+        }
+
+        provenance = changed with { FailureReason = GatewayEndpointProvenanceFailureReason.None };
+        var conflict = await reconnect(CancellationToken.None);
+        Assert.False(conflict.Allowed);
+        Assert.False(conflict.Retryable);
+        Assert.Equal(GatewayErrorKind.LocalPortConflict, conflict.FailureKind);
+        provenance = owned;
+        Assert.True((await reconnect(CancellationToken.None)).Allowed);
+    }
 
     [Fact]
     public async Task PublishedClientBindingRemainsTheOriginalRegistryTargetAfterLaterSwitch()

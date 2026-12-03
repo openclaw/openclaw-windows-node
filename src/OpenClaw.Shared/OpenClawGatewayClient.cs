@@ -489,6 +489,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler<DeviceTokenReceivedEventArgs>? DeviceTokenReceived;
     /// <summary>Raised when the hello-ok handshake completes successfully.</summary>
     public event EventHandler? HandshakeSucceeded;
+    public event EventHandler<GatewayUpdateRunObservation>? UpdateRunChanged;
     /// <summary>Raised after the WebSocket transport connects, before the gateway handshake begins.</summary>
     public event EventHandler? TransportConnected;
     /// <summary>Raised when the gateway requires pairing approval for this device.</summary>
@@ -4286,6 +4287,18 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 HandleConnectChallengeForConnection(
                     root,
                     sourceConnectionGeneration);
+                break;
+            case "update.run.changed":
+                if (IsCurrentConnectionGeneration(sourceConnectionGeneration) &&
+                    root.TryGetProperty("payload", out var updatePayload) &&
+                    GatewayUpdateRunObservation.Parse(updatePayload) is { } update)
+                    UpdateRunChanged?.Invoke(this, update);
+                break;
+            case "shutdown":
+                if (IsCurrentConnectionGeneration(sourceConnectionGeneration) &&
+                    root.TryGetProperty("payload", out var shutdownPayload) &&
+                    GatewayUpdateRunObservation.ParseShutdown(shutdownPayload) is { } updating)
+                    UpdateRunChanged?.Invoke(this, updating);
                 break;
             // Session subscribers receive tool lifecycle, including parent links,
             // through the Gateway's agent-payload mirror.
