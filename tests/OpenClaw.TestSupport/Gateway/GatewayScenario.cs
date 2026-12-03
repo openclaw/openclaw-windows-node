@@ -45,6 +45,7 @@ public sealed partial class GatewayScenario
     private static readonly DateTimeOffset Epoch = new(2026, 8, 20, 12, 0, 0, TimeSpan.Zero);
     private readonly Session[] _sessions;
     private readonly IReadOnlyDictionary<string, JsonElement> _reads;
+    private int _unavailableUpdateReceipt;
     private readonly Func<string, JsonElement, object>? _setup;
     private static readonly string[] SetupMethods =
     [
@@ -180,7 +181,7 @@ public sealed partial class GatewayScenario
         _ => throw new ArgumentException("Unknown fixture scenario.", nameof(name))
     };
 
-    public static GatewayScenario CreateUpdateRestart(string runId)
+    public static GatewayScenario CreateUpdateRestart(string runId, bool firstReceiptUnavailable = false)
     {
         var setup = CreateSystems(empty: false);
         var reads = new Dictionary<string, JsonElement>(setup._reads, StringComparer.Ordinal)
@@ -190,7 +191,10 @@ public sealed partial class GatewayScenario
                 run = new { runId, status = "succeeded", updatedAtMs = 100L },
             }),
         };
-        return new(setup._sessions, reads, systems: setup._systems);
+        return new(setup._sessions, reads, systems: setup._systems)
+        {
+            _unavailableUpdateReceipt = firstReceiptUnavailable ? 1 : 0,
+        };
     }
 
     /// <summary>Synthetic session dashboards: gallery rows, boards, widget documents, and a sandbox proxy.</summary>
@@ -662,6 +666,8 @@ public sealed partial class GatewayScenario
             ValidateProperties(parameters, "runId");
             if (RequiredString(parameters, "runId") != updateRun.GetProperty("run").GetProperty("runId").GetString())
                 return new { run = (object?)null };
+            if (Interlocked.Exchange(ref _unavailableUpdateReceipt, 0) != 0)
+                throw new FixtureRequestException("UNAVAILABLE", "Update receipt store is starting.");
             return updateRun;
         }
         if (method == "agent.identity.get")

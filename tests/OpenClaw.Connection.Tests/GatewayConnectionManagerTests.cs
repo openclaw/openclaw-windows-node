@@ -8,6 +8,7 @@ using OpenClaw.Shared.Telemetry;
 using OpenClaw.Connection;
 using OpenClaw.Connection.NativeGateway;
 using OpenClaw.TestSupport;
+using OpenClaw.TestSupport.Gateway;
 
 namespace OpenClaw.Connection.Tests;
 
@@ -65,6 +66,39 @@ public class GatewayConnectionManagerTests : IDisposable
         PublishUpdate(runId, "running", 100);
         PublishShutdown(new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
         Assert.True(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+    }
+
+    [Fact]
+    public async Task GatewayUpdate_ReconcilesTransientReceiptFailureWithoutAnotherHandshake()
+    {
+        const string gatewayId = "gateway-update-receipt";
+        const string runId = "b69f3fe7-4546-4cf6-8f02-dbc7d10d6437";
+        var token = Guid.NewGuid().ToString("N");
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreateUpdateRestart(runId, firstReceiptUnavailable: true), token);
+        SetupGateway(gatewayId, server.Endpoint.ToString());
+        _resolver.OperatorCredential = new GatewayCredential(
+            token, false, CredentialResolver.SourceSharedGatewayToken);
+        using var manager = new GatewayConnectionManager(
+            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance);
+        var handshakes = 0;
+        manager.OperatorClientChanged += (_, change) =>
+        {
+            if (change.NewClient is { } client)
+                client.HandshakeSucceeded += (_, _) => Interlocked.Increment(ref handshakes);
+        };
+
+        await manager.ConnectAsync(gatewayId);
+        await WaitUntilAsync(() => Volatile.Read(ref handshakes) == 1);
+        await server.PublishUpdateRestartAsync(runId);
+        await WaitUntilAsync(() => !manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        await server.CloseConnectionsAsync();
+        await WaitUntilAsync(() => manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+
+        Assert.Equal(2, Volatile.Read(ref handshakes));
+        Assert.Collection(server.Requests.Where(request => request.Method == "update.runs.get"),
+            request => Assert.NotEqual("ok", request.Outcome),
+            request => Assert.Equal("ok", request.Outcome));
     }
 
     [Fact]

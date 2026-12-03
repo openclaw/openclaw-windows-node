@@ -770,7 +770,7 @@ public sealed class GatewayConnectionManager :
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 _ = HandleHandshakeSucceededAsync(gen);
                 ObserveBackgroundFault(
-                    ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId),
+                    ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId, operatorOperationCancellation),
                     "[ConnMgr] Could not reconcile the active gateway update");
             };
             lifecycle.DataClient.UpdateRunChanged += (s, update) =>
@@ -1611,9 +1611,12 @@ public sealed class GatewayConnectionManager :
         }
     }
 
-    private async Task ReconcileGatewayUpdateAsync(OpenClawGatewayClient client, long generation, string gatewayId)
+    private async Task ReconcileGatewayUpdateAsync(
+        OpenClawGatewayClient client, long generation, string gatewayId, CancellationToken cancellationToken)
     {
         const string method = "update.runs.get";
+        const int maxAttempts = 3;
+        var requestBudget = TimeSpan.FromSeconds(5);
         GatewayUpdateRunObservation? active;
         lock (_connectionIntentLock)
         {
@@ -1626,15 +1629,45 @@ public sealed class GatewayConnectionManager :
             !client.GrantedOperatorScopes.Contains("operator.admin", StringComparer.Ordinal))
             return;
 
-        // The Gateway can finish the run while the Tray is offline during the planned restart.
-        var response = await client.SendWizardRequestOnConnectionAsync(
-            method, new { runId = active.RunId }, epoch).ConfigureAwait(false);
-        if (client.SessionMutationConnectionEpoch == epoch &&
-            response.ValueKind == JsonValueKind.Object &&
-            response.TryGetProperty("run", out var run) &&
-            GatewayUpdateRunObservation.Parse(run) is { IsRunning: false } terminal &&
-            terminal.RunId == active.RunId)
-            ObserveGatewayUpdate(generation, gatewayId, terminal);
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (cancellationToken.IsCancellationRequested ||
+                client.SessionMutationConnectionEpoch != epoch ||
+                !IsCurrentGatewayAttempt(generation, gatewayId))
+                return;
+
+            lock (_connectionIntentLock)
+            {
+                if (_gatewayUpdateRuns.GetValueOrDefault(gatewayId) is not { IsRunning: true } current ||
+                    current.RunId != active.RunId)
+                    return;
+            }
+
+            JsonElement response;
+            try
+            {
+                response = await client.SendBoundedRequestOnConnectionAsync(
+                    method, new { runId = active.RunId }, epoch, requestBudget, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (attempt < maxAttempts &&
+                !cancellationToken.IsCancellationRequested &&
+                (ex is GatewayRequestNotSentException or GatewayRequestOutcomeUnknownException ||
+                 GatewayRequestErrors.Code(ex) == "UNAVAILABLE"))
+            {
+                await _reconnectDelay(TimeSpan.FromMilliseconds(250 * attempt))
+                    .WaitAsync(cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            if (client.SessionMutationConnectionEpoch == epoch &&
+                response.ValueKind == JsonValueKind.Object &&
+                response.TryGetProperty("run", out var run) &&
+                GatewayUpdateRunObservation.Parse(run) is { IsRunning: false } terminal &&
+                terminal.RunId == active.RunId)
+                ObserveGatewayUpdate(generation, gatewayId, terminal);
+            return;
+        }
     }
 
     /// <summary>
