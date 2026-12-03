@@ -82,7 +82,14 @@ public sealed class GatewayConnectionManager :
     private readonly object _operatorProtocolCompatibilityLock = new();
     private readonly object _connectionIntentLock = new();
     private readonly HashSet<string> _userDisconnectedGatewayIds = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, GatewayUpdateRunObservation> _gatewayUpdateRuns = new(StringComparer.Ordinal);
+    // Planned-restart state per gateway: the last update run observed and when it was observed.
+    private readonly Dictionary<string, (GatewayUpdateRunObservation Run, DateTime ObservedAt)> _gatewayUpdateRuns =
+        new(StringComparer.Ordinal);
+    /// <summary>
+    /// How long a running update observation defers crash repair. A Gateway that has not come back
+    /// by then is treated as crashed, so a failed update cannot disable repair indefinitely.
+    /// </summary>
+    internal static readonly TimeSpan GatewayUpdateRestartWindow = TimeSpan.FromMinutes(5);
     // Shared exclusive lease serializing destructive gateway lifecycle operations (manual WSL
     // start/stop/restart vs auto-repair distro restart). _manualLeaseHolders counts manual holders so
     // the monitor can additionally suppress starting new repairs while a manual action runs.
@@ -1588,9 +1595,14 @@ public sealed class GatewayConnectionManager :
         lock (_connectionIntentLock)
         {
             return !_userDisconnectedGatewayIds.Contains(gatewayId) &&
-                _gatewayUpdateRuns.GetValueOrDefault(gatewayId)?.IsRunning != true;
+                !IsGatewayUpdateRestartPendingLocked(gatewayId);
         }
     }
+
+    private bool IsGatewayUpdateRestartPendingLocked(string gatewayId) =>
+        _gatewayUpdateRuns.TryGetValue(gatewayId, out var entry) &&
+        entry.Run.IsRunning &&
+        _clock.UtcNow - entry.ObservedAt < GatewayUpdateRestartWindow;
 
     private void ObserveGatewayUpdate(long generation, string gatewayId, GatewayUpdateRunObservation update)
     {
@@ -1599,18 +1611,25 @@ public sealed class GatewayConnectionManager :
             if (!IsCurrentGatewayAttempt(generation, gatewayId))
                 return;
 
-            var previous = _gatewayUpdateRuns.GetValueOrDefault(gatewayId);
-            if (previous is not null &&
-                (update.UpdatedAtMs < previous.UpdatedAtMs ||
-                 (!update.IsRunning && update.RunId != previous.RunId) ||
-                 (update.RunId == previous.RunId && update.IsRunning &&
-                  (!previous.IsRunning || update.UpdatedAtMs is null))))
-                return;
+            if (_gatewayUpdateRuns.TryGetValue(gatewayId, out var entry))
+            {
+                var previous = entry.Run;
+                if (update.UpdatedAtMs < previous.UpdatedAtMs ||
+                    (!update.IsRunning && update.RunId != previous.RunId) ||
+                    (update.RunId == previous.RunId && update.IsRunning &&
+                     (!previous.IsRunning || update.UpdatedAtMs is null)))
+                    return;
+            }
 
-            _gatewayUpdateRuns[gatewayId] = update;
+            _gatewayUpdateRuns[gatewayId] = (update, _clock.UtcNow);
         }
     }
 
+    /// <summary>
+    /// Runs after each handshake. The Gateway is back, so the planned-restart state survives only
+    /// when its receipt still reports the same run as running. A missing method or scope, a failed
+    /// lookup or an unknown run clears it, so a later outage takes the crash path.
+    /// </summary>
     private async Task ReconcileGatewayUpdateAsync(
         OpenClawGatewayClient client, long generation, string gatewayId, CancellationToken cancellationToken)
     {
@@ -1620,28 +1639,23 @@ public sealed class GatewayConnectionManager :
         GatewayUpdateRunObservation? active;
         lock (_connectionIntentLock)
         {
-            active = _gatewayUpdateRuns.GetValueOrDefault(gatewayId);
+            active = _gatewayUpdateRuns.TryGetValue(gatewayId, out var entry) && entry.Run.IsRunning
+                ? entry.Run
+                : null;
         }
 
-        if (active is not { IsRunning: true } ||
-            client.SessionMutationConnectionEpoch is not { } epoch ||
-            !client.AdvertisedServerMethods.Contains(method, StringComparer.Ordinal) ||
-            !client.GrantedOperatorScopes.Contains("operator.admin", StringComparer.Ordinal))
+        if (active is null || client.SessionMutationConnectionEpoch is not { } epoch)
             return;
 
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        var receipt = active with { IsRunning = false };
+        var canQuery = client.AdvertisedServerMethods.Contains(method, StringComparer.Ordinal) &&
+            client.GrantedOperatorScopes.Contains("operator.admin", StringComparer.Ordinal);
+        for (var attempt = 1; canQuery && attempt <= maxAttempts; attempt++)
         {
             if (cancellationToken.IsCancellationRequested ||
                 client.SessionMutationConnectionEpoch != epoch ||
                 !IsCurrentGatewayAttempt(generation, gatewayId))
                 return;
-
-            lock (_connectionIntentLock)
-            {
-                if (_gatewayUpdateRuns.GetValueOrDefault(gatewayId) is not { IsRunning: true } current ||
-                    current.RunId != active.RunId)
-                    return;
-            }
 
             JsonElement response;
             try
@@ -1659,15 +1673,22 @@ public sealed class GatewayConnectionManager :
                     .WaitAsync(cancellationToken).ConfigureAwait(false);
                 continue;
             }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.Warn($"[ConnMgr] Could not read the gateway update receipt: {ex.Message}");
+                break;
+            }
 
-            if (client.SessionMutationConnectionEpoch == epoch &&
-                response.ValueKind == JsonValueKind.Object &&
+            if (response.ValueKind == JsonValueKind.Object &&
                 response.TryGetProperty("run", out var run) &&
-                GatewayUpdateRunObservation.Parse(run) is { IsRunning: false } terminal &&
-                terminal.RunId == active.RunId)
-                ObserveGatewayUpdate(generation, gatewayId, terminal);
-            return;
+                GatewayUpdateRunObservation.Parse(run) is { } parsed &&
+                parsed.RunId == active.RunId)
+                receipt = parsed;
+            break;
         }
+
+        if (!cancellationToken.IsCancellationRequested && client.SessionMutationConnectionEpoch == epoch)
+            ObserveGatewayUpdate(generation, gatewayId, receipt);
     }
 
     /// <summary>
@@ -2708,7 +2729,7 @@ public sealed class GatewayConnectionManager :
             lock (_connectionIntentLock)
             {
                 retryManagedUpdateStartup = allowRuntimeStart &&
-                    _gatewayUpdateRuns.GetValueOrDefault(currentRecord.Id)?.IsRunning == true;
+                    IsGatewayUpdateRestartPendingLocked(currentRecord.Id);
             }
 
             var authorization = await AuthorizeCredentialForEndpointAsync(

@@ -102,6 +102,69 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task GatewayUpdate_ReconnectWithoutRunningReceiptRestoresCrashRepair()
+    {
+        const string gatewayId = "gateway-update-unknown-receipt";
+        var token = Guid.NewGuid().ToString("N");
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreateUpdateRestart(Guid.NewGuid().ToString()), token);
+        SetupGateway(gatewayId, server.Endpoint.ToString());
+        _resolver.OperatorCredential = new GatewayCredential(
+            token, false, CredentialResolver.SourceSharedGatewayToken);
+        using var manager = new GatewayConnectionManager(
+            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance);
+        var handshakes = 0;
+        manager.OperatorClientChanged += (_, change) =>
+        {
+            if (change.NewClient is { } client)
+                client.HandshakeSucceeded += (_, _) => Interlocked.Increment(ref handshakes);
+        };
+
+        await manager.ConnectAsync(gatewayId);
+        await WaitUntilAsync(() => Volatile.Read(ref handshakes) == 1);
+        // The reconnected Gateway has no receipt for this run, so it cannot confirm the update
+        // is still running. A later outage must take the crash path.
+        await server.PublishUpdateRestartAsync(Guid.NewGuid().ToString());
+        await WaitUntilAsync(() => !manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        await server.CloseConnectionsAsync();
+        await WaitUntilAsync(() => manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+
+        Assert.Equal(2, Volatile.Read(ref handshakes));
+        Assert.Single(server.Requests, request => request.Method == "update.runs.get");
+    }
+
+    [Fact]
+    public async Task GatewayUpdateThatDoesNotReturnFallsBackToCrashRepair()
+    {
+        const string gatewayId = "managed";
+        var clock = new ManualClock();
+        SetupGateway(gatewayId, "ws://localhost:18789");
+        _resolver.OperatorCredential = new GatewayCredential("token", false, "test");
+        using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, clock: clock);
+        await manager.ConnectAsync(gatewayId);
+        var client = Assert.Single(_factory.CreatedClients).DataClient;
+        typeof(OpenClawGatewayClient)
+            .GetMethod("ProcessMessage", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(client, [JsonSerializer.Serialize(new
+            {
+                type = "event",
+                @event = "shutdown",
+                payload = new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = Guid.NewGuid().ToString() }
+            })]);
+
+        clock.UtcNow += GatewayConnectionManager.GatewayUpdateRestartWindow - TimeSpan.FromSeconds(1);
+        Assert.False(manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        clock.UtcNow += TimeSpan.FromSeconds(1);
+        Assert.True(manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+    }
+
+    private sealed class ManualClock : IClock
+    {
+        public DateTime UtcNow { get; set; } = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    }
+
+    [Fact]
     public async Task ManagedWslUpdateReconnectRechecksTransientOwnershipBeforeUsingSharedCredentials()
     {
         const string gatewayId = "managed-update";
