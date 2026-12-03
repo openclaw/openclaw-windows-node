@@ -800,6 +800,12 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("reconnect", 0)]
     [InlineData("reconnect", 2)]
     [InlineData("reconnect", 3)]
+    [InlineData("disconnect", 2)]
+    [InlineData("disconnect", 3)]
+    [InlineData("setup-code", 2)]
+    [InlineData("setup-code", 3)]
+    [InlineData("shared-token", 2)]
+    [InlineData("shared-token", 3)]
     // blockAt: 0 abandons during the backoff; 2 and 3 block the retry's endpoint preflight and its
     // later HTTP-credential preflight, both while the retry holds the transition semaphore.
     public async Task NativeGateway_InitialRetryIsAbandonedWhenIntentChanges(string change, int blockAt)
@@ -856,6 +862,11 @@ public class GatewayConnectionManagerTests : IDisposable
                 "gateway-switch" => manager.SwitchGatewayAsync("remote"),
                 "newer-connect" => manager.ConnectAsync(),
                 "reconnect" => manager.ReconnectAsync(),
+                "disconnect" => manager.DisconnectAsync(),
+                "setup-code" => manager.ApplySetupCodeAsync(
+                    BuildSetupCode("wss://remote.example:443", "bootstrap-token")),
+                "shared-token" => manager.ConnectWithSharedTokenAsync(
+                    "wss://remote.example:443", "shared-token"),
                 "cancellation" => Task.Run(cts.Cancel),
                 _ => manager.DisposeAsync().AsTask(),
             };

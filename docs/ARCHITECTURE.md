@@ -731,9 +731,12 @@ any client exists, a retryable denial of the initial connect is retried by
 attempt; a newer connect, Gateway switch, user disconnect, cancellation or
 disposal abandons it, and terminal denials are never retried. Each retry
 attempt owns a fresh cancellation source that also cancels its ownership
-preflight; connect, reconnect, disconnect, switch and disposal cancel it before
-waiting on the transition semaphore, so an in-flight retry cannot hold them for
-a startup wait. A command rejected up front (an already-cancelled connect, a
+preflight; every user-initiated transition (connect, reconnect, disconnect,
+user disconnect, switch, setup code, shared-token connect) and disposal cancel
+it before waiting on the transition semaphore, so an in-flight retry cannot hold
+them for a startup wait. Automatic repair, SSH tunnel recovery or restart,
+node-only connect and the setup-completion conditional disconnect do not change
+the retried Gateway's operator intent and do not cancel it. A command rejected up front (an already-cancelled connect, a
 disconnect of another Gateway, or a switch to a missing record) leaves the
 retry running. The source is released only after every ownership preflight finishes,
 just before the client is created, and that handoff is mutually exclusive with

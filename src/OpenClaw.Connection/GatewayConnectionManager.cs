@@ -1173,6 +1173,7 @@ public sealed class GatewayConnectionManager :
     public async Task DisconnectAsync()
     {
         ThrowIfDisposed();
+        CancelEndpointAuthorizationRetry();
         await _transitionSemaphore.WaitAsync();
         try
         {
@@ -1862,6 +1863,7 @@ public sealed class GatewayConnectionManager :
         if (!GatewayUrlHelper.IsValidGatewayUrl(gatewayUrl))
             return new SetupCodeResult(SetupCodeOutcome.InvalidUrl, "Invalid gateway URL");
 
+        CancelEndpointAuthorizationRetry();
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await _transitionSemaphore.WaitAsync();
         try
@@ -1963,6 +1965,7 @@ public sealed class GatewayConnectionManager :
         ISshTunnelManager? isolatedValidationTunnel = null;
         SshTunnelConfig? isolatedValidationConfig = null;
         var gatewayCommitted = false;
+        CancelEndpointAuthorizationRetry();
 
         try
         {
