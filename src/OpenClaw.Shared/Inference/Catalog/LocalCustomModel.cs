@@ -126,7 +126,7 @@ public static partial class LocalCustomModel
             CustomRecipe: recipe);
     }
 
-    /// <summary>Catalog context tiers the model was trained for, largest first, F16 before Q8_0.</summary>
+    /// <summary>Custom context profiles in descending order, F16 before Q8_0 at each size.</summary>
     public static IReadOnlyList<LocalInferenceRunProfile> GetProfiles(LocalCustomModelRecipe recipe)
     {
         ArgumentNullException.ThrowIfNull(recipe);
@@ -137,21 +137,34 @@ public static partial class LocalCustomModel
             (LocalModelCatalog.ReducedContextTokens, LocalModelCatalog.ReducedContextWorkspaceReserveBytes),
             (LocalModelCatalog.MinimumContextTokens, LocalModelCatalog.MinimumContextWorkspaceReserveBytes),
         ];
-        var profiles = new List<LocalInferenceRunProfile>(tiers.Length * 2);
+        int[] shorterContexts = [32_768, 16_384, 8_192, 4_096];
+        var profiles = new List<LocalInferenceRunProfile>((tiers.Length + shorterContexts.Length) * 2);
         foreach ((int tokens, long workspace) in tiers)
         {
             if (tokens > recipe.TrainedContextTokens)
                 continue;
-            profiles.Add(Profile(tokens, KvCachePrecision.F16, workspace));
-            profiles.Add(Profile(tokens, KvCachePrecision.Q8_0, workspace));
+            AddProfiles(tokens, workspace);
         }
+
+        const long minimumReserve = LocalModelCatalog.MinimumContextWorkspaceReserveBytes;
         if (profiles.Count == 0)
         {
             int context = Math.Max(1024, recipe.TrainedContextTokens / 1024 * 1024);
-            profiles.Add(Profile(context, KvCachePrecision.F16, LocalModelCatalog.MinimumContextWorkspaceReserveBytes));
-            profiles.Add(Profile(context, KvCachePrecision.Q8_0, LocalModelCatalog.MinimumContextWorkspaceReserveBytes));
+            AddProfiles(context, minimumReserve);
+        }
+
+        foreach (int context in shorterContexts)
+        {
+            if (context < profiles[^1].ContextTokens)
+                AddProfiles(context, minimumReserve);
         }
         return profiles.AsReadOnly();
+
+        void AddProfiles(int tokens, long workspace)
+        {
+            profiles.Add(Profile(tokens, KvCachePrecision.F16, workspace));
+            profiles.Add(Profile(tokens, KvCachePrecision.Q8_0, workspace));
+        }
     }
 
     internal static string QuantizationFromFileName(string path)
