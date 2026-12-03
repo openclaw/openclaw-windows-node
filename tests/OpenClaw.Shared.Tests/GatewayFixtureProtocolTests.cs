@@ -230,6 +230,41 @@ public sealed partial class GatewayFixtureProtocolTests
     }
 
     [Fact]
+    public async Task CoordinatedUpdate_CorrelatesShutdownWithReceiptAcrossReconnect()
+    {
+        const string runId = "ece1b899-efd9-4c31-9d4d-e8ac9d0a9052";
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateUpdateRestart(runId), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        var client = connected.Client;
+        var originalEpoch = client.SessionMutationConnectionEpoch!.Value;
+        var notice = new TaskCompletionSource<GatewayUpdateRunObservation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.UpdateRunChanged += (_, update) => notice.TrySetResult(update);
+
+        await server.PublishUpdateRestartAsync(runId);
+        var observed = await notice.Task.WaitAsync(Deadline);
+        Assert.Equal(runId, observed.RunId);
+        Assert.True(observed.IsRunning);
+
+        var reconnected = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HandshakeSucceeded += (_, _) =>
+        {
+            if (client.SessionMutationConnectionEpoch is { } epoch && epoch != originalEpoch)
+                reconnected.TrySetResult(epoch);
+        };
+        await server.CloseConnectionsAsync();
+        var currentEpoch = await reconnected.Task.WaitAsync(Deadline);
+        var response = await client.SendWizardRequestOnConnectionAsync(
+            "update.runs.get", new { runId = observed.RunId }, currentEpoch).WaitAsync(Deadline);
+
+        Assert.Single(server.Requests, r => r.Method == "update.runs.get" && r.Outcome == "ok");
+        var terminal = GatewayUpdateRunObservation.Parse(response.GetProperty("run"));
+        Assert.NotNull(terminal);
+        Assert.Equal(runId, terminal.RunId);
+        Assert.False(terminal.IsRunning);
+    }
+
+    [Fact]
     public async Task RestartClose_DrainsConcurrentClosesBeforeConnectionResourcesAreDisposed()
     {
         var token = CreateToken();

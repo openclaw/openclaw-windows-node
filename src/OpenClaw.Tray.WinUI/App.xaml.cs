@@ -1210,7 +1210,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
             isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
                 _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false,
+            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
             repairPortConflictAsync: (record, ct) =>
                 OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
                     _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
@@ -1222,7 +1222,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                             OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
                                 record,
                                 _gatewayRegistry?.GetActive()) &&
-                            (_connectionManager?.IsAutomaticReconnectAllowed(record.Id) ?? false))
+                            (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
                     : Task.FromResult(new ManagedLocalPortConflictRepairResult(
                         ManagedLocalPortConflictRepairOutcome.NotNeeded)),
             isPortConflictCandidate: () =>
@@ -1236,7 +1236,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                   && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
             diagnostics,
             appLogger,
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false);
+            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
         _managedLocalAutoRepairMonitor.Start();
 
         InitializeGatewayClient();
