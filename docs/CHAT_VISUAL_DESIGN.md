@@ -609,7 +609,7 @@ use the same File tab lifecycle as workspace reads.
 
 Plain clicks on chat web links open a matching advertised plugin reader in its
 own tab in the shared conversation panel when its detail method is available
-and authorized; otherwise they open a page in the Browser tab. Reader tabs
+and authorized; otherwise they open the page in its own Browser tab. Reader tabs
 deduplicate by reader and URL, can be closed individually, and receive only the
 requested URL and applicable session context. Their bounded Markdown uses the
 existing safe renderer, with raw HTML and images inert. Ctrl, Shift, Alt or
@@ -618,6 +618,12 @@ Right-click and Shift+F10 offer **Open in side panel**, **Open in default
 browser** and **Copy link**. If the panel cannot accept the open, the click
 falls back to the default browser. File previews and attachment downloads keep
 their separate routes.
+
+Browser pages share the panel's single tab strip; the Browser body has no tab
+strip of its own. Under the strip, one navigation rail matches Web's link
+reader: a rounded Back and Forward group, a globe, a borderless address field
+that fills the row, and a rounded Reload, **Open in default browser** and
+**Copy link** group. Enter navigates; Escape restores the committed address.
 
 While a Browser navigation is pending, its current source drives the address,
 copy and external-open controls; a failed navigation restores the prior

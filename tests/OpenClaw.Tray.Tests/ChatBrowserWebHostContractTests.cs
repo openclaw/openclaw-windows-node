@@ -304,33 +304,6 @@ public sealed class ChatBrowserWebHostContractTests
             isUserInitiated: true, new Uri("file:///C:/private.txt"), panelAccepted: false, tabLimitReached: true));
     }
 
-    [Fact]
-    public void BrowserSelectionGate_SuppressesProgrammaticChangesButForwardsUserSelections()
-    {
-        var gate = new ChatBrowserTabSelectionGate();
-        var selectedId = "selected";
-        var callbacks = 0;
-
-        gate.DuringReconciliation(() =>
-        {
-            Assert.False(gate.ForwardUserSelection("neighbor", id =>
-            {
-                selectedId = id;
-                callbacks++;
-            }));
-        });
-
-        Assert.Equal("selected", selectedId);
-        Assert.Equal(0, callbacks);
-        Assert.True(gate.ForwardUserSelection("user-selected", id =>
-        {
-            selectedId = id;
-            callbacks++;
-        }));
-        Assert.Equal("user-selected", selectedId);
-        Assert.Equal(1, callbacks);
-    }
-
     private static void CreateJunction(string linkPath, string targetPath)
     {
         var startInfo = new System.Diagnostics.ProcessStartInfo
@@ -361,16 +334,11 @@ public sealed class ChatBrowserWebHostContractTests
             TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorConversationPanelHost.cs"));
 
-        Assert.Contains("_tabView.IsEnabled = profileVerified;", source, StringComparison.Ordinal);
-        Assert.Contains("_toolbar.IsEnabled = profileVerified;", source, StringComparison.Ordinal);
-        Assert.Contains("_addressBar.IsHitTestVisible = profileVerified;", source, StringComparison.Ordinal);
         Assert.Contains("_address.IsEnabled = profileVerified;", source, StringComparison.Ordinal);
-        Assert.Contains("_go.IsEnabled = profileVerified;", source, StringComparison.Ordinal);
         Assert.Contains("tab.View.IsHitTestVisible = profileVerified;", source, StringComparison.Ordinal);
+        Assert.Contains("var canInteract = _profileVerified && selected?.AwaitingWindowAssignment != true;", source, StringComparison.Ordinal);
         Assert.Contains("ChatBrowserNavigationPolicy.ShouldInitializeTab(", source, StringComparison.Ordinal);
         Assert.Contains("state.BrowserProfileVerified,", panelHost, StringComparison.Ordinal);
-        Assert.Contains("_selectionGate.DuringReconciliation", source, StringComparison.Ordinal);
-        Assert.Contains("_selectionGate.ForwardUserSelection", source, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -536,18 +504,19 @@ public sealed class ChatBrowserWebHostContractTests
     }
 
     [Fact]
-    public void BrowserToolbar_UsesNativeDynamicOverflowAndSeparatesTheAddressRow()
+    public void BrowserHost_UsesOneRailUnderThePanelTabsInsteadOfItsOwnTabStrip()
     {
         var source = File.ReadAllText(Path.Combine(
             TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Chat", "ChatBrowserWebHost.cs"));
 
-        Assert.Contains("IsDynamicOverflowEnabled = true", source, StringComparison.Ordinal);
-        Assert.Contains("OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Auto", source, StringComparison.Ordinal);
-        Assert.Contains("_toolbar.PrimaryCommands.Add(_back)", source, StringComparison.Ordinal);
-        Assert.Contains("_toolbar.SecondaryCommands.Add(_external)", source, StringComparison.Ordinal);
-        Assert.Contains("Grid.SetRow(_addressBar, 1)", source, StringComparison.Ordinal);
-        Assert.Contains("MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch", source, StringComparison.Ordinal);
+        Assert.Contains(
+            "[RailGroup(_back, _forward), globe, _address, RailGroup(_reload, _external, _copy)]",
+            source, StringComparison.Ordinal);
+        Assert.Contains("AppStyle(\"ChatBrowserRailStyle\")", source, StringComparison.Ordinal);
+        Assert.Contains("args.Key == VirtualKey.Escape", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("TabView", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("CommandBar", source, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -663,8 +632,8 @@ public sealed class ChatBrowserWebHostContractTests
             "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorConversationPanelHost.cs"));
 
         Assert.Contains("state.ReaderTabForSlot(slot)", source, StringComparison.Ordinal);
-        Assert.Contains("ChatConversationPanelState.BrowserSlot => ChatBrowserWebHostElement.ChatBrowserWebHost()", source, StringComparison.Ordinal);
-        Assert.Contains(".IsVisible(slot == selected)", source, StringComparison.Ordinal);
+        Assert.Contains("!ChatConversationPanelState.IsBrowserSlot(slot)", source, StringComparison.Ordinal);
+        Assert.Contains("state.BrowserTabForSlot(selected) is not null", source, StringComparison.Ordinal);
         Assert.Contains("state.Close(slot);", source, StringComparison.Ordinal);
     }
 

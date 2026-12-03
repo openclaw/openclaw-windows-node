@@ -35,7 +35,7 @@ internal sealed class ChatConversationPanelState
     internal const string SubagentsSlot = "subagents";
     internal const string DashboardSlot = "dashboard";
     internal const string FilesSlot = "files";
-    internal const string BrowserSlot = "browser";
+    private const string BrowserSlotPrefix = "browser:";
     private const string ReaderSlotPrefix = "reader:";
     // Closing a dashboard suppresses automatic reveals for that session while chat stays mounted.
     private readonly HashSet<string> _dismissedDashboards = new(StringComparer.Ordinal);
@@ -66,7 +66,17 @@ internal sealed class ChatConversationPanelState
 
     internal event Action? Changed;
     internal IReadOnlyList<string> Tabs => _tabs;
-    internal string? Selected { get; private set; }
+    private string? _selected;
+    /// <summary>The selected panel tab. Selecting a Browser tab also makes it the active WebView.</summary>
+    internal string? Selected
+    {
+        get => _selected;
+        private set
+        {
+            _selected = value;
+            if (BrowserTabForSlot(value) is { } tab) SelectedBrowserTabId = tab.Id;
+        }
+    }
     internal ChatToolDetailRequest? Details { get; private set; }
     internal BoardSessionTarget? Dashboard { get; private set; }
     /// <summary>The selection came from an automatic reveal: show it beside a wide conversation only, without focus.</summary>
@@ -83,8 +93,11 @@ internal sealed class ChatConversationPanelState
             ? _browserTabs.FirstOrDefault(tab =>
                 tab.Id == slot[ReaderSlotPrefix.Length..] && tab.Reader is not null)
             : null;
-    internal string? BrowserTitle => SelectedBrowserTab?.Title ?? SelectedBrowserTab?.Reader?.Label ??
-        SelectedBrowserTab?.Uri.Host;
+    internal ChatBrowserTab? BrowserTabForSlot(string? slot) =>
+        slot is not null && IsBrowserSlot(slot)
+            ? _browserTabs.FirstOrDefault(tab =>
+                tab.Id == slot[BrowserSlotPrefix.Length..] && tab.Reader is null)
+            : null;
     internal double Width { get; private set; } = 440;
     internal long Revision { get; private set; }
     internal long OpenVersion { get; private set; }
@@ -126,6 +139,10 @@ internal sealed class ChatConversationPanelState
     internal static string ReaderSlot(string id) => ReaderSlotPrefix + id;
     internal static bool IsReaderSlot(string slot) =>
         slot.StartsWith(ReaderSlotPrefix, StringComparison.Ordinal);
+    /// <summary>Each Browser tab is its own panel tab, so the panel keeps a single tab strip.</summary>
+    internal static string BrowserSlot(string id) => BrowserSlotPrefix + id;
+    internal static bool IsBrowserSlot(string slot) =>
+        slot.StartsWith(BrowserSlotPrefix, StringComparison.Ordinal);
 
     /// <summary>
     /// Provider/session replacement discards all tabs. Connection or history
@@ -262,8 +279,7 @@ internal sealed class ChatConversationPanelState
                 var existingIndex = _browserTabs.FindIndex(tab => tab.Id == existing.Id);
                 _browserTabs[existingIndex] = existing with { Uri = uri, Title = null };
             }
-            SelectedBrowserTabId = existing.Id;
-            Show(BrowserSlot);
+            Show(BrowserSlot(existing.Id));
             return true;
         }
 
@@ -274,8 +290,7 @@ internal sealed class ChatConversationPanelState
             {
                 var previous = _browserTabs[index];
                 _browserTabs[index] = previous with { Uri = uri, Title = null };
-                SelectedBrowserTabId = previous.Id;
-                Show(BrowserSlot);
+                Show(BrowserSlot(previous.Id));
                 return true;
             }
         }
@@ -285,8 +300,7 @@ internal sealed class ChatConversationPanelState
 
         var tab = new ChatBrowserTab($"chat-browser-{++_nextBrowserTabId}", uri, null);
         _browserTabs.Add(tab);
-        SelectedBrowserTabId = tab.Id;
-        Show(BrowserSlot);
+        Show(BrowserSlot(tab.Id));
         return true;
     }
 
@@ -303,8 +317,7 @@ internal sealed class ChatConversationPanelState
         var tab = new ChatBrowserTab(
             $"chat-browser-{++_nextBrowserTabId}", uri, null, OpenedByPopup: true);
         _browserTabs.Add(tab);
-        SelectedBrowserTabId = tab.Id;
-        Show(BrowserSlot);
+        Show(BrowserSlot(tab.Id));
         return new(tab, false);
     }
 
@@ -555,46 +568,17 @@ internal sealed class ChatConversationPanelState
     private void RemoveAllBrowserTabs()
     {
         CancelLinkReaderRequests();
-        foreach (var slot in _tabs.Where(slot => ReaderTabForSlot(slot) is not null).ToArray())
+        foreach (var slot in _tabs.Where(slot => IsBrowserSlot(slot) || IsReaderSlot(slot)).ToArray())
             Remove(slot);
-        if (_tabs.Contains(BrowserSlot))
-            Remove(BrowserSlot);
         _browserTabs.Clear();
         SelectedBrowserTabId = null;
     }
 
-    internal bool SelectBrowserTab(string id)
-    {
-        if (!_browserTabs.Any(tab => tab.Id == id && tab.Reader is null) || SelectedBrowserTabId == id)
-            return false;
-        SelectedBrowserTabId = id;
-        Changed?.Invoke();
-        return true;
-    }
-
     internal bool CloseBrowserTab(string id)
     {
-        var index = _browserTabs.FindIndex(tab => tab.Id == id);
-        if (index < 0)
+        if (_browserTabs.FirstOrDefault(tab => tab.Id == id) is not { } tab)
             return false;
-        if (_browserTabs[index].Reader is not null)
-        {
-            Close(ReaderSlot(id));
-            return true;
-        }
-
-        var browserIndex = _browserTabs.Take(index).Count(tab => tab.Reader is null);
-        _browserTabs.RemoveAt(index);
-        if (SelectedBrowserTabId == id)
-        {
-            var browserTabs = _browserTabs.Where(tab => tab.Reader is null).ToArray();
-            SelectedBrowserTabId = browserTabs.Length == 0
-                ? null
-                : browserTabs[Math.Min(browserIndex, browserTabs.Length - 1)].Id;
-        }
-        if (!_browserTabs.Any(tab => tab.Reader is null))
-            Remove(BrowserSlot);
-        Changed?.Invoke();
+        Close(tab.Reader is null ? BrowserSlot(id) : ReaderSlot(id));
         return true;
     }
 
@@ -853,10 +837,13 @@ internal sealed class ChatConversationPanelState
         _tabs.RemoveAt(index);
         if (slot == DetailsSlot) Details = null;
         if (slot == FileSlot) File = null;
-        if (slot == BrowserSlot)
+        if (BrowserTabForSlot(slot) is { } browser)
         {
-            _browserTabs.RemoveAll(tab => tab.Reader is null);
-            SelectedBrowserTabId = null;
+            _browserTabs.RemoveAll(tab => tab.Id == browser.Id);
+            // The nearest remaining Browser tab becomes active; selecting another tab below may override it.
+            if (SelectedBrowserTabId == browser.Id)
+                SelectedBrowserTabId = BrowserTabForSlot(
+                    _tabs.Skip(index).Concat(_tabs.Take(index).Reverse()).FirstOrDefault(IsBrowserSlot))?.Id;
         }
         else if (ReaderTabForSlot(slot) is { } reader)
         {

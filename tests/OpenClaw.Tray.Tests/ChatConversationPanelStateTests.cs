@@ -730,7 +730,7 @@ public sealed class ChatConversationPanelStateTests
         Assert.True(state.OpenBrowser(uri, newTab: true, state.Revision));
         var browserTabId = state.SelectedBrowserTabId;
         Assert.NotEqual(first.Tab.Id, browserTabId);
-        Assert.Equal(ChatConversationPanelState.BrowserSlot, state.Selected);
+        Assert.Equal(ChatConversationPanelState.BrowserSlot(browserTabId!), state.Selected);
 
         var duplicate = state.OpenLinkReader(reader, new Uri("https://github.com/openclaw/openclaw/issues/42#other"), state.Revision);
         Assert.NotNull(duplicate);
@@ -740,11 +740,11 @@ public sealed class ChatConversationPanelStateTests
         Assert.Equal(browserTabId, state.SelectedBrowserTabId);
         Assert.Contains(state.BrowserTabs, tab => tab.Id == browserTabId && tab.Reader is null);
         Assert.Equal(2, state.BrowserTabs.Count);
-        Assert.Contains(ChatConversationPanelState.BrowserSlot, state.Tabs);
+        Assert.Contains(ChatConversationPanelState.BrowserSlot(browserTabId!), state.Tabs);
         Assert.Contains(ChatConversationPanelState.ReaderSlot(first.Tab.Id), state.Tabs);
 
         state.Close(ChatConversationPanelState.ReaderSlot(first.Tab.Id));
-        Assert.Equal([ChatConversationPanelState.BrowserSlot], state.Tabs);
+        Assert.Equal([ChatConversationPanelState.BrowserSlot(browserTabId!)], state.Tabs);
         Assert.Single(state.BrowserTabs);
     }
 
@@ -987,6 +987,28 @@ public sealed class ChatConversationPanelStateTests
         Assert.Equal("This preview is unavailable", tab.ReaderError);
         Assert.False(tab.ReaderLoading);
         state.CompleteLinkReaderRequest(refreshed.Tab.Id, refreshRequest);
+    }
+
+    [Fact]
+    public void BrowserTabs_EachOwnAPanelSlotAndClosingTheActiveOneSelectsItsNeighbor()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        Assert.True(state.OpenBrowser(new Uri("https://example.com/a"), newTab: true, state.Revision));
+        var first = state.SelectedBrowserTabId!;
+        Assert.True(state.OpenBrowser(new Uri("https://example.com/b"), newTab: true, state.Revision));
+        var second = state.SelectedBrowserTabId!;
+
+        Assert.Equal(
+            [ChatConversationPanelState.BrowserSlot(first), ChatConversationPanelState.BrowserSlot(second)],
+            state.Tabs);
+        state.Select(ChatConversationPanelState.BrowserSlot(first));
+        Assert.Equal(first, state.SelectedBrowserTabId);
+
+        state.Close(ChatConversationPanelState.BrowserSlot(first));
+        Assert.Equal(ChatConversationPanelState.BrowserSlot(second), state.Selected);
+        Assert.Equal(second, state.SelectedBrowserTabId);
+        Assert.Equal(second, Assert.Single(state.BrowserTabs).Id);
     }
 
     [Fact]

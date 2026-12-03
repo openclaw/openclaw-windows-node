@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Reactor.Wrappers;
@@ -18,7 +19,6 @@ internal sealed class ChatBrowserWebHost : ContentControl
     {
         internal required ChatBrowserTab Model { get; set; }
         internal required WebView2 View { get; init; }
-        internal required TabViewItem Item { get; init; }
         internal TaskCompletionSource<CoreWebView2>? NewWindowCoreReady { get; init; }
         internal CancellationTokenSource Initialization { get; } = new();
         internal string? RequestedUri { get; set; }
@@ -42,28 +42,18 @@ internal sealed class ChatBrowserWebHost : ContentControl
     private static readonly Dictionary<string, CoreWebView2Profile> Profiles = new(StringComparer.Ordinal);
     private static readonly SemaphoreSlim EnvironmentLifecycleGate = new(1, 1);
     private readonly Dictionary<string, BrowserTab> _tabs = new(StringComparer.Ordinal);
-    private readonly ChatBrowserTabSelectionGate _selectionGate = new();
-    private readonly CommandBar _toolbar = new()
-    {
-        DefaultLabelPosition = CommandBarDefaultLabelPosition.Right,
-        IsDynamicOverflowEnabled = true,
-        OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Auto,
-    };
-    private readonly Grid _addressBar = new();
-    private readonly TextBox _address = new() { MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly AppBarButton _back = Command("Chat_Browser_Back", "Back", FluentIconCatalog.Back);
-    private readonly AppBarButton _forward = Command("Chat_Browser_Forward", "Forward", FluentIconCatalog.ChevronR);
-    private readonly AppBarButton _reload = Command("Chat_Browser_Reload", "Reload", FluentIconCatalog.Refresh);
-    private readonly AppBarButton _external = Command(
+    private readonly Grid _views = new();
+    private readonly TextBox _address = new() { MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _back = RailButton("Chat_Browser_Back", "Back", FluentIconCatalog.TaskPrevious);
+    private readonly Button _forward = RailButton("Chat_Browser_Forward", "Forward", FluentIconCatalog.ChevronR);
+    private readonly Button _reload = RailButton("Chat_Browser_Reload", "Reload", FluentIconCatalog.Refresh);
+    private readonly Button _external = RailButton(
         "Chat_Browser_OpenExternal", "Open in default browser", FluentIconCatalog.OpenInBrowser);
-    private readonly AppBarButton _copy = Command("Chat_Browser_CopyLink", "Copy link", FluentIconCatalog.Copy);
-    private readonly Button _go = Button("Chat_Browser_Go", "Go");
-    private readonly TabView _tabView = new() { IsAddTabButtonVisible = false };
+    private readonly Button _copy = RailButton("Chat_Browser_CopyLink", "Copy link", FluentIconCatalog.Copy);
     private readonly InfoBar _notice = new() { IsOpen = false, IsClosable = true, Severity = InfoBarSeverity.Warning };
     private string? _selectedId;
     private string? _profileId;
     private IReadOnlyList<ChatBrowserTab> _models = [];
-    private Action<string>? _selectTab;
     private Action<string>? _closeTab;
     private Func<Uri, bool>? _openTab;
     private Func<Uri, ChatBrowserPopupOpenResult>? _openPopupTab;
@@ -77,39 +67,46 @@ internal sealed class ChatBrowserWebHost : ContentControl
     public ChatBrowserWebHost()
     {
         IsTabStop = false;
-        var root = new Grid();
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _toolbar.PrimaryCommands.Add(_back);
-        _toolbar.PrimaryCommands.Add(_forward);
-        _toolbar.PrimaryCommands.Add(_reload);
-        _toolbar.SecondaryCommands.Add(_external);
-        _toolbar.SecondaryCommands.Add(_copy);
-        _toolbar.Margin = new Thickness(8, 4, 8, 0);
-        _addressBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _addressBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _addressBar.Margin = new Thickness(8, 0, 8, 8);
-        Grid.SetColumn(_go, 1);
-        _addressBar.Children.Add(_address);
-        _addressBar.Children.Add(_go);
+        // ContentControl's default style top-aligns content, which would collapse the page row to zero height.
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        // Page tabs live in the conversation panel strip; this host shows the selected page under one
+        // Web-style rail: a navigation pill, a flat address field and an actions pill.
+        var globe = FluentIconCatalog.Build(FluentIconCatalog.Browser);
+        globe.Style = AppStyle("ChatBrowserRailGlyphStyle");
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _address.Background = transparent;
+        _address.BorderBrush = transparent;
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver",
+                     "TextControlBackgroundDisabled", "TextControlBorderBrush", "TextControlBorderBrushPointerOver",
+                     "TextControlBorderBrushDisabled" })
+            _address.Resources[key] = transparent;
+        var rail = new Grid { ColumnSpacing = 8 };
+        FrameworkElement[] cells = [RailGroup(_back, _forward), globe, _address, RailGroup(_reload, _external, _copy)];
+        for (var column = 0; column < cells.Length; column++)
+        {
+            rail.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = cells[column] == _address ? new GridLength(1, GridUnitType.Star) : GridLength.Auto,
+            });
+            Grid.SetColumn(cells[column], column);
+            rail.Children.Add(cells[column]);
+        }
         _address.KeyDown += OnAddressKeyDown;
         _back.Click += (_, _) => ActiveCore()?.GoBack();
         _forward.Click += (_, _) => ActiveCore()?.GoForward();
         _reload.Click += (_, _) => ActiveCore()?.Reload();
-        _go.Click += (_, _) => NavigateAddress();
         _external.Click += async (_, _) => await OpenExternalAsync(_activeUri);
         _copy.Click += (_, _) => CopyAddress();
-        _tabView.SelectionChanged += OnSelectionChanged;
-        _tabView.TabCloseRequested += OnTabCloseRequested;
         _notice.Closed += (_, _) => _notice.ActionButton = null;
-        root.Children.Add(_toolbar);
-        Grid.SetRow(_addressBar, 1);
-        root.Children.Add(_addressBar);
-        Grid.SetRow(_tabView, 2);
-        root.Children.Add(_tabView);
-        Grid.SetRow(_notice, 3);
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.Children.Add(new Border { Style = AppStyle("ChatBrowserRailStyle"), Child = rail });
+        Grid.SetRow(_views, 1);
+        root.Children.Add(_views);
+        Grid.SetRow(_notice, 2);
         root.Children.Add(_notice);
         Content = root;
         Loaded += OnLoaded;
@@ -121,31 +118,12 @@ internal sealed class ChatBrowserWebHost : ContentControl
         string? selectedId,
         string? profileId,
         bool profileVerified,
-        Action<string> selectTab,
         Action<string> closeTab,
         Func<Uri, bool> openTab,
         Func<Uri, ChatBrowserPopupOpenResult> openPopupTab,
         Action<string, Uri, string?> pageChanged,
         Action<string>? popupAssignmentCompleted = null)
     {
-        _selectionGate.DuringReconciliation(() =>
-            UpdateCore(tabs, selectedId, profileId, profileVerified, selectTab, closeTab, openTab, openPopupTab,
-                pageChanged, popupAssignmentCompleted));
-    }
-
-    private void UpdateCore(
-        IReadOnlyList<ChatBrowserTab> tabs,
-        string? selectedId,
-        string? profileId,
-        bool profileVerified,
-        Action<string> selectTab,
-        Action<string> closeTab,
-        Func<Uri, bool> openTab,
-        Func<Uri, ChatBrowserPopupOpenResult> openPopupTab,
-        Action<string, Uri, string?> pageChanged,
-        Action<string>? popupAssignmentCompleted)
-    {
-        _selectTab = selectTab;
         _closeTab = closeTab;
         _openTab = openTab;
         _openPopupTab = openPopupTab;
@@ -168,17 +146,17 @@ internal sealed class ChatBrowserWebHost : ContentControl
 
         _models = tabs;
         _selectedId = selectedId;
-        _tabView.IsEnabled = profileVerified;
-        _toolbar.IsEnabled = profileVerified;
-        _addressBar.IsHitTestVisible = profileVerified;
         _address.IsEnabled = profileVerified;
-        _go.IsEnabled = profileVerified;
         foreach (var tab in _tabs.Values)
             tab.View.IsHitTestVisible = profileVerified;
-        var selected = _tabs.GetValueOrDefault(selectedId ?? string.Empty);
-        if (selected is not null && !ReferenceEquals(_tabView.SelectedItem, selected.Item))
-            _tabView.SelectedItem = selected.Item;
-        UpdateActiveControls(selected);
+        ShowSelected();
+        UpdateActiveControls(_tabs.GetValueOrDefault(selectedId ?? string.Empty));
+    }
+
+    private void ShowSelected()
+    {
+        foreach (var tab in _tabs.Values)
+            tab.View.Visibility = IsSelected(tab) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private BrowserTab EnsureTab(ChatBrowserTab model)
@@ -187,13 +165,12 @@ internal sealed class ChatBrowserWebHost : ContentControl
         {
             tab = CreateTab(model);
             _tabs.Add(model.Id, tab);
-            _tabView.TabItems.Add(tab.Item);
+            _views.Children.Add(tab.View);
         }
 
         tab.Model = model;
         if (tab.AwaitingWindowAssignment && !model.OpenedByPopup)
             tab.AwaitingWindowAssignment = false;
-        tab.Item.Header = DisplayTitle(model);
         if (!tab.AwaitingWindowAssignment && ChatBrowserNavigationPolicy.IsAllowed(model.Uri))
         {
             var requested = model.Uri.AbsoluteUri;
@@ -212,7 +189,7 @@ internal sealed class ChatBrowserWebHost : ContentControl
     {
         base.OnApplyTemplate();
         Update(_models, _selectedId, _profileId, _profileVerified,
-            _selectTab ?? (_ => { }), _closeTab ?? (_ => { }), _openTab ?? (_ => false),
+            _closeTab ?? (_ => { }), _openTab ?? (_ => false),
             _openPopupTab ?? (_ => new ChatBrowserPopupOpenResult(null, false)),
             _pageChanged ?? ((_, _, _) => { }), _popupAssignmentCompleted);
     }
@@ -224,33 +201,36 @@ internal sealed class ChatBrowserWebHost : ContentControl
         return button;
     }
 
-    private static AppBarButton Command(string key, string fallback, string glyph)
+    private static Style AppStyle(string key) => (Style)Application.Current.Resources[key];
+
+    private static Button RailButton(string key, string fallback, string glyph)
     {
         var label = ChatMarkdownPresentation.Localized(key, fallback);
-        var button = new AppBarButton
+        var button = new Button
         {
-            Label = label,
-            Icon = FluentIconCatalog.Build(glyph),
+            Style = AppStyle("ChatBrowserRailButtonStyle"),
+            Content = FluentIconCatalog.Build(glyph),
         };
         AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, label);
         return button;
+    }
+
+    private static Border RailGroup(params UIElement[] buttons)
+    {
+        var group = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var button in buttons)
+            group.Children.Add(button);
+        return new Border { Style = AppStyle("ChatBrowserRailGroupStyle"), Child = group };
     }
 
     private BrowserTab CreateTab(ChatBrowserTab model)
     {
         var view = new WebView2 { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
-        var item = new TabViewItem
-        {
-            Header = DisplayTitle(model),
-            Content = view,
-            IsClosable = true,
-            Tag = model.Id,
-        };
         return new BrowserTab
         {
             Model = model,
             View = view,
-            Item = item,
             NewWindowCoreReady = model.OpenedByPopup
                 ? new TaskCompletionSource<CoreWebView2>(TaskCreationOptions.RunContinuationsAsynchronously)
                 : null,
@@ -506,7 +486,6 @@ internal sealed class ChatBrowserWebHost : ContentControl
                     : null;
                 tab.RequestedUri = uri.AbsoluteUri;
                 tab.Model = tab.Model with { Uri = uri, Title = core.DocumentTitle };
-                tab.Item.Header = DisplayTitle(tab.Model);
                 if (submittedText is not null)
                     ClearAddressSubmission(tab);
                 _pageChanged?.Invoke(tab.Model.Id, uri, core.DocumentTitle);
@@ -534,7 +513,6 @@ internal sealed class ChatBrowserWebHost : ContentControl
             {
                 tab.RequestedUri = uri.AbsoluteUri;
                 tab.Model = tab.Model with { Uri = uri, Title = core.DocumentTitle };
-                tab.Item.Header = DisplayTitle(tab.Model);
                 _pageChanged?.Invoke(tab.Model.Id, uri, core.DocumentTitle);
                 if (submittedText is not null && IsSelected(tab) &&
                     string.Equals(_address.Text, submittedText, StringComparison.Ordinal))
@@ -544,7 +522,6 @@ internal sealed class ChatBrowserWebHost : ContentControl
             {
                 tab.RequestedUri = ChatBrowserNavigationPolicy.ResolveFailedNavigationAddress(
                     tab.View.Source, tab.RequestedUri, tab.Model.Uri).AbsoluteUri;
-                tab.Item.Header = DisplayTitle(tab.Model);
             }
 
             if (IsSelected(tab))
@@ -560,7 +537,6 @@ internal sealed class ChatBrowserWebHost : ContentControl
                     ? requestedUri
                     : tab.Model.Uri;
             tab.Model = tab.Model with { Title = core.DocumentTitle };
-            tab.Item.Header = DisplayTitle(tab.Model);
             _pageChanged?.Invoke(tab.Model.Id, uri, core.DocumentTitle);
         };
         core.NewWindowRequested += (_sender, args) =>
@@ -613,10 +589,7 @@ internal sealed class ChatBrowserWebHost : ContentControl
                 selected.PendingUri, selected.RequestedUri, selected.Model.Uri);
         UpdateAddressTextIfUnfocused(_activeUri);
         var core = selected?.View.CoreWebView2;
-        _toolbar.IsEnabled = canInteract;
-        _addressBar.IsHitTestVisible = canInteract;
         _address.IsEnabled = canInteract;
-        _go.IsEnabled = canInteract;
         _back.IsEnabled = canInteract && core?.CanGoBack == true;
         _forward.IsEnabled = canInteract && core?.CanGoForward == true;
         _reload.IsEnabled = canInteract && core is not null;
@@ -632,19 +605,6 @@ internal sealed class ChatBrowserWebHost : ContentControl
         var text = uri?.AbsoluteUri ?? string.Empty;
         if (!string.Equals(_address.Text, text, StringComparison.Ordinal))
             _address.Text = text;
-    }
-
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (_tabView.SelectedItem is TabViewItem { Tag: string id })
-        {
-            _selectionGate.ForwardUserSelection(id, selectedId =>
-            {
-                _selectedId = selectedId;
-                _selectTab?.Invoke(selectedId);
-                UpdateActiveControls(_tabs.GetValueOrDefault(selectedId));
-            });
-        }
     }
 
     private async Task CompleteNewWindowRequestAsync(
@@ -674,7 +634,7 @@ internal sealed class ChatBrowserWebHost : ContentControl
 
             popupTab = EnsureTab(model);
             _selectedId = popupTab.Model.Id;
-            _selectionGate.DuringReconciliation(() => _tabView.SelectedItem = popupTab.Item);
+            ShowSelected();
             UpdateActiveControls(popupTab);
 
             if (popupTab.NewWindowCoreReady is not { } coreReady)
@@ -721,18 +681,19 @@ internal sealed class ChatBrowserWebHost : ContentControl
         }
     }
 
-    private void OnTabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
-    {
-        if (args.Tab.Tag is string id)
-            _closeTab?.Invoke(id);
-    }
-
     private void OnAddressKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key == VirtualKey.Enter)
         {
             args.Handled = true;
             NavigateAddress();
+        }
+        else if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            var revert = _activeUri?.AbsoluteUri ?? string.Empty;
+            _address.Text = revert;
+            _address.SelectAll();
         }
     }
 
@@ -813,13 +774,10 @@ internal sealed class ChatBrowserWebHost : ContentControl
         _notice.IsOpen = true;
     }
 
-    private static string DisplayTitle(ChatBrowserTab tab) =>
-        string.IsNullOrWhiteSpace(tab.Title) ? tab.Uri.Host : tab.Title;
-
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
         Update(_models, _selectedId, _profileId, _profileVerified,
-            _selectTab ?? (_ => { }), _closeTab ?? (_ => { }), _openTab ?? (_ => false),
+            _closeTab ?? (_ => { }), _openTab ?? (_ => false),
             _openPopupTab ?? (_ => new ChatBrowserPopupOpenResult(null, false)),
             _pageChanged ?? ((_, _, _) => { }), _popupAssignmentCompleted);
     }
@@ -849,16 +807,16 @@ internal sealed class ChatBrowserWebHost : ContentControl
         tab.IsClosed = true;
         tab.Initialization.Cancel();
         tab.NewWindowCoreReady?.TrySetCanceled(tab.Initialization.Token);
-        _tabView.TabItems.Remove(tab.Item);
+        _views.Children.Remove(tab.View);
         tab.View.Close();
         tab.Initialization.Dispose();
     }
 
-    private void CloseTabs() => _selectionGate.DuringReconciliation(() =>
+    private void CloseTabs()
     {
         foreach (var id in _tabs.Keys.ToArray())
             RemoveTab(id);
-    });
+    }
 }
 
 [GenerateReactorWrapper(typeof(ChatBrowserWebHost), AutoDiscover = false, RegisterAssembly = false)]

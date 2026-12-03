@@ -252,6 +252,12 @@ public sealed partial class GatewayFixtureUiTests
                     ((System.Windows.Automation.ValuePattern)pattern).Current.Value.StartsWith(
                         "https://github.com/openclaw/openclaw-windows-node/actions", StringComparison.Ordinal)) is not null,
                 "side-panel browser address shows the clicked link");
+            // The page needs layout room too; a top-aligned host once collapsed it to an empty rectangle.
+            await WaitUiAsync(run, () => FindFirstSnapshotMatch(run, new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.AutomationElement.ClassNameProperty, "Microsoft.UI.Xaml.Controls.WebView2"),
+                    element => !element.Current.IsOffscreen &&
+                        element.Current.BoundingRectangle is { IsEmpty: false, Width: > 0, Height: > 0 }) is not null,
+                "side-panel page has a visible area");
             await CaptureIfRequestedAsync(run, "interactive-chat-link-side-panel.png");
         }, scenario: GatewayScenario.CreateInteractive());
     }

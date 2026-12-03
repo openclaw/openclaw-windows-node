@@ -95,7 +95,6 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatConversationPanelState.cs" Link="Chat\ChatConversationPanelState.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatLinkReaderResponseParser.cs" Link="Chat\ChatLinkReaderResponseParser.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserNavigationPolicy.cs" Link="Chat\ChatBrowserNavigationPolicy.cs" />
-    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserTabSelectionGate.cs" Link="Chat\ChatBrowserTabSelectionGate.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatLinkReaderPolicy.cs" Link="Chat\ChatLinkReaderPolicy.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserProfileIdentity.cs" Link="Chat\ChatBrowserProfileIdentity.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserProfileDirectoryPruner.cs" Link="Chat\ChatBrowserProfileDirectoryPruner.cs" />
