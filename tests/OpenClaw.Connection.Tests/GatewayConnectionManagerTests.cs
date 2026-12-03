@@ -770,9 +770,8 @@ public class GatewayConnectionManagerTests : IDisposable
             _resolver, _factory, _registry, NullLogger.Instance,
             reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
 
+        // A retry is scheduled synchronously inside the denied connect, so none can appear later.
         await manager.ConnectAsync();
-        // slopwatch-ignore: SW004 Negative check: give a wrongly scheduled background retry time to appear.
-        await Task.Delay(100);
 
         Assert.Equal(0, delay.CallCount);
         Assert.Empty(_factory.CreatedCredentials);
@@ -814,9 +813,9 @@ public class GatewayConnectionManagerTests : IDisposable
                 case "dispose": await manager.DisposeAsync(); break;
             }
             var credentialsBeforeRelease = _factory.CreatedCredentials.Count;
+            var retry = manager.EndpointAuthorizationRetryCompletion;
             delay.Release();
-            // slopwatch-ignore: SW004 Negative check: give an abandoned background retry time to run.
-            await Task.Delay(100);
+            await retry.WaitAsync(StepTimeout);
 
             Assert.Equal(1, ensureCount);
             Assert.Equal(credentialsBeforeRelease, _factory.CreatedCredentials.Count);

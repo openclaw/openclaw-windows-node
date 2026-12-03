@@ -113,6 +113,11 @@ public sealed class GatewayConnectionManager :
     private int _manualLeaseHolders;
 
     private long _generation;
+    private Task? _endpointAuthorizationRetry;
+
+    /// <summary>Latest scheduled initial-connect retry, so tests can await its outcome.</summary>
+    internal Task EndpointAuthorizationRetryCompletion =>
+        Volatile.Read(ref _endpointAuthorizationRetry) ?? Task.CompletedTask;
     private CancellationTokenSource? _operationCts;
     private IGatewayClientLifecycle? _activeLifecycle;
     private string? _activeIdentityPath; // identity directory for the active connection
@@ -3566,9 +3571,9 @@ public sealed class GatewayConnectionManager :
             "setup",
             $"Retrying endpoint verification in {delay.TotalSeconds:0}s",
             "Credentials stay withheld until Gateway ownership is verified.");
-        ObserveBackgroundFault(
-            RetryAsync(),
-            "[ConnMgr] Endpoint verification retry failed");
+        var retry = RetryAsync();
+        Volatile.Write(ref _endpointAuthorizationRetry, retry);
+        ObserveBackgroundFault(retry, "[ConnMgr] Endpoint verification retry failed");
 
         bool IsCurrent() =>
             !_disposed &&
