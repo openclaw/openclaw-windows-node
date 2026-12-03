@@ -718,7 +718,9 @@ public sealed partial class DebugPage : Page
             or ArgumentException or InvalidOperationException or NotSupportedException
             or System.Threading.WaitHandleCannotBeOpenedException)
         {
-            Logger.Warn($"Diagnostics identity read failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
+            var inner = ex.InnerException;
+            Logger.Warn($"Diagnostics identity read failed ({ex.GetType().Name}, 0x{ex.HResult:X8}"
+                + (inner is null ? ")." : $"; inner {inner.GetType().Name}, 0x{inner.HResult:X8})."));
             DeviceIdText.Text = LocalizationHelper.GetString("DebugPage_DeviceIdentityError");
             PublicKeyText.Text = "—";
         }

@@ -114,7 +114,9 @@ public sealed partial class GatewayFixtureUiTests
 
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
-    public async Task Diagnostics_ReportsCopyFailureUntilDismissed()
+    // Default runs prove busy and invalid identity display and recovery. Copy-failure
+    // feedback and retry are proved only with the isolated clipboard opt-in.
+    public async Task Diagnostics_RecoversFromBusyOrInvalidIdentity()
     {
         using var screenshots = new EnvironmentScope("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS", "0");
         string? identityPath = null;
@@ -186,12 +188,14 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindText(run, ShortIdentity(deviceId!)) is not null,
                 "identity recovers automatically after the writer releases its lock");
             if (clipboard is not null)
+            {
                 await WaitUiAsync(run, () => FindText(run,
                     "Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying Device ID again.") is not null,
                     "copy failure explains how to retry");
-            await AssertIdentityCopyAsync(run, clipboard, "Device ID", deviceId!);
-            await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is null or { Current.IsOffscreen: true },
-                "successful retry clears the previous copy failure");
+                await AssertIdentityCopyAsync(run, clipboard, "Device ID", deviceId!);
+                await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is null or { Current.IsOffscreen: true },
+                    "successful retry clears the previous copy failure");
+            }
             await WaitUiAsync(run, () => (deviceCard = FindById(run, "DeviceIdCard")) is { Current.IsEnabled: true },
                 "device ID copy card after retry");
 
