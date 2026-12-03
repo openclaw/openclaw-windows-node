@@ -90,6 +90,19 @@ public sealed class GatewayConnectionManager :
     /// by then is treated as crashed, so a failed update cannot disable repair indefinitely.
     /// </summary>
     internal static readonly TimeSpan GatewayUpdateRestartWindow = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// Backoff for automatically re-verifying a managed endpoint after a retryable initial
+    /// denial (for example, Companion started while clawctl was still bringing the Gateway up).
+    /// Bounded so a Gateway that never becomes ready stays in the visible Error state.
+    /// </summary>
+    internal static readonly IReadOnlyList<TimeSpan> EndpointAuthorizationRetryDelays =
+    [
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromSeconds(4),
+        TimeSpan.FromSeconds(8),
+        TimeSpan.FromSeconds(16),
+        TimeSpan.FromSeconds(30),
+    ];
     // Shared exclusive lease serializing destructive gateway lifecycle operations (manual WSL
     // start/stop/restart vs auto-repair distro restart). _manualLeaseHolders counts manual holders so
     // the monitor can additionally suppress starting new repairs while a manual action runs.
@@ -335,7 +348,8 @@ public sealed class GatewayConnectionManager :
     private async Task ConnectCoreAsync(
         string? gatewayId = null,
         string operation = "connect",
-        CancellationToken externalCancellationToken = default)
+        CancellationToken externalCancellationToken = default,
+        int endpointAuthorizationRetry = 0)
     {
             var id = gatewayId ?? _registry.ActiveGatewayId;
             if (id == null)
@@ -470,6 +484,15 @@ public sealed class GatewayConnectionManager :
                         ? ConnectionErrorCategory.NetworkUnreachable
                         : ConnectionErrorCategory.AuthFailure);
                 EmitStateChanged();
+                if (endpointAuthorization.Retryable)
+                {
+                    ScheduleEndpointAuthorizationRetry(
+                        record.Id,
+                        gen,
+                        _operationCts!.Token,
+                        externalCancellationToken,
+                        endpointAuthorizationRetry);
+                }
                 return;
             }
 
@@ -3516,6 +3539,75 @@ public sealed class GatewayConnectionManager :
 
         _transitionSemaphore.Release();
         return null;
+    }
+
+    /// <summary>
+    /// Re-runs the initial connect after a retryable endpoint denial. Each attempt re-verifies
+    /// ownership from scratch, so credentials remain withheld until fresh proof exists. Any newer
+    /// connect, disconnect, switch, cancellation, user disconnect or disposal abandons the retry.
+    /// </summary>
+    private void ScheduleEndpointAuthorizationRetry(
+        string gatewayId,
+        long generation,
+        CancellationToken operationToken,
+        CancellationToken externalCancellationToken,
+        int completedRetries)
+    {
+        if (completedRetries >= EndpointAuthorizationRetryDelays.Count)
+        {
+            _diagnostics.Record(
+                "setup",
+                "Stopped automatic endpoint verification retries; use Reconnect once the Gateway is running");
+            return;
+        }
+
+        var delay = EndpointAuthorizationRetryDelays[completedRetries];
+        _diagnostics.Record(
+            "setup",
+            $"Retrying endpoint verification in {delay.TotalSeconds:0}s",
+            "Credentials stay withheld until Gateway ownership is verified.");
+        ObserveBackgroundFault(
+            RetryAsync(),
+            "[ConnMgr] Endpoint verification retry failed");
+
+        bool IsCurrent() =>
+            !_disposed &&
+            !operationToken.IsCancellationRequested &&
+            Interlocked.Read(ref _generation) == generation &&
+            string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal) &&
+            IsAutomaticReconnectAllowed(gatewayId);
+
+        async Task RetryAsync()
+        {
+            await _reconnectDelay(delay).ConfigureAwait(false);
+            if (!IsCurrent())
+                return;
+
+            try
+            {
+                await _transitionSemaphore.WaitAsync(operationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!IsCurrent())
+                    return;
+                await ConnectCoreAsync(
+                        gatewayId,
+                        "reconnect",
+                        externalCancellationToken,
+                        completedRetries + 1)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                _transitionSemaphore.Release();
+            }
+        }
     }
 
     void IOperatorReconnectScheduler.ScheduleOperatorReconnect(

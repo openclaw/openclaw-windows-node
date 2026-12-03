@@ -687,6 +687,163 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Contains("Another process", manager.CurrentSnapshot.OperatorError);
     }
 
+    // #2452: Companion can start while clawctl is still bringing the package Gateway up.
+    [Fact]
+    public async Task NativeGateway_RetryableInitialDenialConnectsAutomaticallyOnceOwnershipIsVerified()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException(
+                "The package-managed Gateway is not running on Companion's selected port.",
+                awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        // Still settling: the retry must re-verify ownership before any credential is sent.
+        delay.Release();
+        await WaitUntilAsync(() => delay.CallCount == 2);
+        Assert.Empty(_factory.CreatedCredentials);
+
+        runtime.StartException = null;
+        delay.Release();
+
+        await WaitUntilAsync(() => _factory.CreatedCredentials.Count == 1);
+        Assert.Equal(RoleConnectionState.Connecting, manager.CurrentSnapshot.OperatorState);
+        Assert.Equal(1, runtime.StartCount);
+        Assert.True(runtime.InspectCount > 0);
+    }
+
+    [Fact]
+    public async Task NativeGateway_RetryableInitialDenialStopsAfterBoundedAttempts()
+    {
+        SetupNativeGateway();
+        var delays = new List<TimeSpan>();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: d => { lock (delays) delays.Add(d); return Task.CompletedTask; },
+            nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+
+        await WaitUntilAsync(() =>
+            manager.Diagnostics.GetAll().Any(e => e.Message.Contains("Stopped automatic endpoint verification retries")));
+        lock (delays)
+            Assert.Equal(GatewayConnectionManager.EndpointAuthorizationRetryDelays, delays);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+    }
+
+    [Theory]
+    [InlineData("owned-start-failed")]
+    [InlineData("unattributed-listener")]
+    [InlineData("readiness-timeout")]
+    public async Task NativeGateway_TerminalInitialDenialDoesNotScheduleRetry(string cause)
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = cause switch
+            {
+                "owned-start-failed" => new NativeGatewayContractException("not running"),
+                "readiness-timeout" => new TimeoutException("status read"),
+                _ => null,
+            },
+            Kind = cause == "unattributed-listener"
+                ? GatewayEndpointProvenanceKind.UnknownListener
+                : GatewayEndpointProvenanceKind.ExpectedManagedGateway,
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        // slopwatch-ignore: SW004 Negative check: give a wrongly scheduled background retry time to appear.
+        await Task.Delay(100);
+
+        Assert.Equal(0, delay.CallCount);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+    }
+
+    [Theory]
+    [InlineData("user-disconnect")]
+    [InlineData("gateway-switch")]
+    [InlineData("cancellation")]
+    [InlineData("dispose")]
+    public async Task NativeGateway_PendingInitialRetryIsAbandonedWhenIntentChanges(string change)
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var ensureCount = 0;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            await manager.ConnectAsync(null, cts.Token);
+            await WaitUntilAsync(() => delay.CallCount == 1);
+            Assert.Equal(1, ensureCount);
+            runtime.StartException = null;
+
+            switch (change)
+            {
+                case "user-disconnect": await manager.DisconnectByUserAsync(); break;
+                case "gateway-switch": await manager.SwitchGatewayAsync("remote"); break;
+                case "cancellation": cts.Cancel(); break;
+                case "dispose": await manager.DisposeAsync(); break;
+            }
+            var credentialsBeforeRelease = _factory.CreatedCredentials.Count;
+            delay.Release();
+            // slopwatch-ignore: SW004 Negative check: give an abandoned background retry time to run.
+            await Task.Delay(100);
+
+            Assert.Equal(1, ensureCount);
+            Assert.Equal(credentialsBeforeRelease, _factory.CreatedCredentials.Count);
+            Assert.DoesNotContain("ws://127.0.0.1:18789", _factory.CreatedGatewayUrls);
+        }
+        finally
+        {
+            if (change != "dispose")
+                await manager.DisposeAsync();
+        }
+    }
+
+    private sealed class GatedRetryDelay
+    {
+        private readonly SemaphoreSlim _released = new(0);
+        private int _callCount;
+        public int CallCount => Volatile.Read(ref _callCount);
+
+        public async Task DelayAsync(TimeSpan delay)
+        {
+            Interlocked.Increment(ref _callCount);
+            await _released.WaitAsync().ConfigureAwait(false);
+        }
+
+        public void Release() => _released.Release();
+    }
+
     [Fact]
     public async Task NativeGateway_NodeOnlyStartsBeforeNodeCredentialHandoff()
     {

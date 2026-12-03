@@ -723,7 +723,12 @@ can include one startup wait. The `WebSocketClientBase` reconnect
 loop is the single retry owner: a retryable denial reports `Error` like a
 transport failure and observes again after the normal capped backoff, while
 terminal denials (unattributed listeners, missing process identity, contract
-failures, Companion's own failed start, changed records) still stop it. A
+failures, Companion's own failed start, changed records) still stop it. Before
+any client exists, a retryable denial of the initial connect is retried by
+`GatewayConnectionManager` instead, with a bounded 2s to 30s backoff
+(`EndpointAuthorizationRetryDelays`) that re-verifies ownership on every
+attempt; a newer connect, Gateway switch, user disconnect, cancellation or
+disposal abandons it, and terminal denials are never retried. A
 deferral also discards any retained `startup-sidecars` retry hint, so the
 normal backoff grows instead of repeating the Gateway's short hint. No
 denied attempt sends a credential. For a retryable denial the node client raises
