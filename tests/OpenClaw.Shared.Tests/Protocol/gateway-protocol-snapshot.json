@@ -93,6 +93,13 @@
       "requestFields": []
     },
     {
+      "method": "sessions.viewers.set",
+      "kind": "request",
+      "windowsUsage": "used",
+      "requestFields": ["agentId", "sessionKeys"],
+      "notes": "Verified at fe958cb7919cedb7240c316d53cdf0851d0c015e: packages/gateway-protocol/src/schema/sessions-viewer-presence.ts (closed object: optional NonEmptyString agentId, sessionKeys of at most SESSION_VIEWER_PRESENCE_MAX_KEYS = 32 keys of 1-512 characters), src/gateway/server-methods/sessions-subscriptions.ts (per-connection replace-set; the reply's sessionKeys are canonical and unused by the client) and src/gateway/methods/core-descriptors.ts (operator.read, since 2026.7, advertised). Sent only when hello-ok advertises it, as ui/src/lib/session-viewer-presence.ts does."
+    },
+    {
       "method": "sessions.create",
       "kind": "request",
       "windowsUsage": "used",

@@ -1,0 +1,40 @@
+using System.Text.Json.Nodes;
+
+namespace OpenClaw.Shared;
+
+public partial class OpenClawGatewayClient
+{
+    /// <summary>
+    /// Replaces this connection's viewer declaration (<c>sessions.viewers.set</c>) on
+    /// <paramref name="connectionEpoch"/>, sending once under <see cref="SessionViewerPresence.RequestTimeout"/>.
+    /// Throws <see cref="NotSupportedException"/> without sending when hello-ok did not advertise the method,
+    /// and for an "unknown method" reply. Other failures surface as for any bounded request:
+    /// <see cref="GatewayRequestNotSentException"/> when nothing was written,
+    /// <see cref="GatewayRequestOutcomeUnknownException"/> when the reply was lost, and
+    /// <see cref="InvalidOperationException"/> for a Gateway rejection.
+    /// </summary>
+    public async Task DeclareSessionViewersAsync(
+        SessionViewerDeclaration declaration, long connectionEpoch, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        if (!SessionViewerPresence.IsAdvertised(this))
+            throw new NotSupportedException($"This Gateway does not advertise {SessionViewerPresence.Method}.");
+
+        var parameters = new JsonObject
+        {
+            ["sessionKeys"] = new JsonArray(declaration.SessionKeys.Select(key => (JsonNode?)JsonValue.Create(key)).ToArray()),
+        };
+        if (declaration.AgentId is { } agentId)
+            parameters["agentId"] = agentId;
+        var request = SendBoundedRequestOnConnectionAsync(
+            "sessions.viewers.set", parameters, connectionEpoch, SessionViewerPresence.RequestTimeout, cancellationToken);
+        try
+        {
+            await request.ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (IsUnknownMethodError(ex.Message))
+        {
+            throw new NotSupportedException($"This Gateway does not support {SessionViewerPresence.Method}.", ex);
+        }
+    }
+}

@@ -1,0 +1,324 @@
+// Tells the Gateway which chats this app shows (sessions.viewers.set) with the web Control UI's
+// timing (openclaw/openclaw ui/src/lib/session-viewer-presence.ts, gateway-set-sync-lifecycle.ts and
+// gateway-retry.ts), so the Gateway can show presence and load a chat's model when it is opened:
+// - each surface reports the chat it shows; the union is declared at most once per dispatcher turn;
+// - an unchanged set is not resent on the same connection, and every new connection is told again;
+// - one declaration is in flight at a time; a newer one retires the older;
+// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; a change, a focus
+//   gain, a new connection or a success restarts that backoff;
+// - nothing is sent unless hello-ok advertises the method, so older Gateways never receive it, and an
+//   "unknown method" reply stops declarations on that connection. Failures are only logged.
+// Windows addition: a focus gain re-declares the shown chats even when they did not change (the web
+// UI reacts to page visibility only), unless they were already declared since the window lost focus.
+//
+// Usage:
+//   var viewers = new ChatSessionViewers(logger, dispatcherQueue.AsPost());
+//   viewers.SetClient(operatorClient);
+//   viewers.Show(workspace, new ViewedChat("agent:main:main", "main")); // the chat is on screen
+//   viewers.FocusChanged(focused: true);                                 // its window was activated
+//   viewers.Show(workspace, null);                                       // minimized, Settings or closed
+
+using OpenClaw.Shared;
+
+namespace OpenClawTray.Chat;
+
+/// <summary>
+/// Owns this app's viewer declaration for the current operator connection. Members are safe to call
+/// from any thread; declarations start on the dispatcher supplied as <c>post</c>.
+/// </summary>
+public sealed class ChatSessionViewers : IDisposable
+{
+    public const string RetryDelayEnvironmentVariable = "OPENCLAW_SESSION_VIEWERS_RETRY_MS";
+    // gateway-retry.ts: GATEWAY_RETRY_INITIAL_DELAY_MS and GATEWAY_RETRY_MAX_DELAY_MS.
+    private const int DefaultRetryDelayMs = 30_000;
+    private const int MinimumRetryDelayMs = 1_000;
+    private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromMinutes(5);
+
+    private sealed record Attempt(long Epoch, SessionViewerDeclaration Declaration, CancellationTokenSource Cancellation);
+
+    private readonly object _gate = new();
+    private readonly IOpenClawLogger _logger;
+    private readonly Action<Action>? _post;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _initialRetryDelay;
+    private readonly Dictionary<object, ViewedChat> _shown = new(ReferenceEqualityComparer.Instance);
+    private IOperatorGatewayClient? _client;
+    private long? _epoch;
+    // What the Gateway holds for _epoch as far as this app knows; null after a failure (unknown).
+    private SessionViewerDeclaration? _declared = SessionViewerDeclaration.None;
+    private bool _unsupported;
+    private Attempt? _attempt;
+    private ITimer? _retryTimer;
+    private object? _retryToken;
+    private TimeSpan _nextRetryDelay;
+    private bool _scheduled;
+    private bool _redeclare;
+    private bool _declaredSinceFocusLost = true;
+    private bool _disposed;
+
+    public ChatSessionViewers(IOpenClawLogger logger, Action<Action>? post, TimeProvider? timeProvider = null)
+    {
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _post = post;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _initialRetryDelay = TimeSpan.FromMilliseconds(
+            int.TryParse(Environment.GetEnvironmentVariable(RetryDelayEnvironmentVariable), out var value)
+                ? Math.Clamp(value, MinimumRetryDelayMs, (int)MaximumRetryDelay.TotalMilliseconds)
+                : DefaultRetryDelayMs);
+        _nextRetryDelay = _initialRetryDelay;
+    }
+
+    /// <summary>Follows a new operator client; its connections start without a declaration.</summary>
+    public void SetClient(IOperatorGatewayClient? client)
+    {
+        CancellationTokenSource? retired;
+        lock (_gate)
+        {
+            if (_disposed || ReferenceEquals(client, _client)) return;
+            if (_client is { } previous)
+            {
+                previous.StatusChanged -= OnConnectionStatusChanged;
+                previous.HandshakeSucceeded -= OnHandshakeSucceeded;
+            }
+            _client = client;
+            _epoch = null;
+            retired = ForgetConnectionLocked();
+            if (client is not null)
+            {
+                client.StatusChanged += OnConnectionStatusChanged;
+                client.HandshakeSucceeded += OnHandshakeSucceeded;
+            }
+        }
+        retired?.Cancel();
+        Schedule();
+    }
+
+    /// <summary>
+    /// Records the chat <paramref name="owner"/> shows the user, or null when it shows none (hidden,
+    /// minimized, another page, closed). Only a change is declared.
+    /// </summary>
+    public void Show(object owner, ViewedChat? chat)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        lock (_gate)
+        {
+            if (_disposed) return;
+            if (chat is null)
+            {
+                if (!_shown.Remove(owner)) return;
+            }
+            else
+            {
+                if (_shown.TryGetValue(owner, out var current) && current == chat) return;
+                _shown[owner] = chat;
+            }
+            ResetRetryLocked();
+        }
+        Schedule();
+    }
+
+    /// <summary>
+    /// Reports the activation of the window that shows the chats. Gaining focus declares the shown
+    /// chats again unless they were declared after focus was lost; losing focus sends nothing.
+    /// </summary>
+    public void FocusChanged(bool focused)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            if (!focused)
+            {
+                _declaredSinceFocusLost = false;
+                return;
+            }
+            if (_declaredSinceFocusLost) return;
+            _redeclare = true;
+            ResetRetryLocked();
+        }
+        Schedule();
+    }
+
+    public void Dispose()
+    {
+        CancellationTokenSource? retired;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_client is { } client)
+            {
+                client.StatusChanged -= OnConnectionStatusChanged;
+                client.HandshakeSucceeded -= OnHandshakeSucceeded;
+            }
+            _client = null;
+            _shown.Clear();
+            CancelRetryTimerLocked();
+            retired = RetireAttemptLocked();
+        }
+        retired?.Cancel();
+    }
+
+    private void OnConnectionStatusChanged(object? sender, ConnectionStatus status) => Schedule();
+
+    private void OnHandshakeSucceeded(object? sender, EventArgs e) => Schedule();
+
+    // One synchronization per dispatcher turn, like the web UI's queueMicrotask coalescing.
+    private void Schedule()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _scheduled) return;
+            _scheduled = true;
+        }
+        if (_post is { } post)
+            post(Sync);
+        else
+            Sync();
+    }
+
+    private void Sync()
+    {
+        IOperatorGatewayClient? client;
+        Attempt? attempt = null;
+        CancellationTokenSource? retired = null;
+        lock (_gate)
+        {
+            _scheduled = false;
+            if (_disposed) return;
+            client = _client;
+            var epoch = client is { IsConnectedToGateway: true } ? client.SessionMutationConnectionEpoch : null;
+            if (epoch != _epoch)
+            {
+                // A replaced or lost connection holds no declaration of ours.
+                _epoch = epoch;
+                retired = ForgetConnectionLocked();
+            }
+            if (client is null || epoch is not { } current || _unsupported || !SessionViewerPresence.IsAdvertised(client))
+            {
+                CancelRetryTimerLocked();
+            }
+            else
+            {
+                var desired = SessionViewerDeclaration.Create(_shown.Values, client.MainSessionKey);
+                var redeclare = _redeclare && !desired.IsEmpty;
+                if (redeclare || !desired.Equals(_declared))
+                {
+                    retired ??= RetireAttemptLocked();
+                    CancelRetryTimerLocked();
+                    attempt = new Attempt(current, desired, new CancellationTokenSource());
+                    _attempt = attempt;
+                    _declared = desired;
+                    if (!desired.IsEmpty)
+                    {
+                        _redeclare = false;
+                        _declaredSinceFocusLost = true;
+                    }
+                }
+            }
+        }
+        retired?.Cancel();
+        if (attempt is not null)
+            _ = SendAsync(client!, attempt);
+    }
+
+    private async Task SendAsync(IOperatorGatewayClient client, Attempt attempt)
+    {
+        Exception? failure = null;
+        try
+        {
+            await client.DeclareSessionViewersAsync(attempt.Declaration, attempt.Epoch, attempt.Cancellation.Token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+
+        TimeSpan? retryDelay = null;
+        var current = false;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_attempt, attempt))
+            {
+                current = true;
+                _attempt = null;
+                if (failure is null)
+                {
+                    ResetRetryLocked();
+                }
+                else
+                {
+                    // The Gateway may or may not hold this set; the next synchronization sends it again.
+                    _declared = null;
+                    if (failure is NotSupportedException)
+                        _unsupported = true;
+                    else
+                        retryDelay = ScheduleRetryLocked();
+                }
+            }
+        }
+        attempt.Cancellation.Dispose();
+        if (current && failure is not null)
+            LogFailure(failure, attempt.Declaration, retryDelay);
+    }
+
+    private void OnRetryDue(object token)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !ReferenceEquals(token, _retryToken)) return;
+            CancelRetryTimerLocked();
+        }
+        Schedule();
+    }
+
+    private TimeSpan ScheduleRetryLocked()
+    {
+        CancelRetryTimerLocked();
+        var delay = _nextRetryDelay;
+        _nextRetryDelay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MaximumRetryDelay.Ticks));
+        var token = new object();
+        _retryToken = token;
+        _retryTimer = _timeProvider.CreateTimer(_ => OnRetryDue(token), null, delay, Timeout.InfiniteTimeSpan);
+        return delay;
+    }
+
+    private void ResetRetryLocked()
+    {
+        CancelRetryTimerLocked();
+        _nextRetryDelay = _initialRetryDelay;
+    }
+
+    private void CancelRetryTimerLocked()
+    {
+        _retryTimer?.Dispose();
+        _retryTimer = null;
+        _retryToken = null;
+    }
+
+    private CancellationTokenSource? ForgetConnectionLocked()
+    {
+        _declared = SessionViewerDeclaration.None;
+        _unsupported = false;
+        ResetRetryLocked();
+        return RetireAttemptLocked();
+    }
+
+    // Cancelled by the caller after leaving the lock: cancellation runs continuations synchronously.
+    private CancellationTokenSource? RetireAttemptLocked()
+    {
+        var retired = _attempt?.Cancellation;
+        _attempt = null;
+        return retired;
+    }
+
+    private void LogFailure(Exception failure, SessionViewerDeclaration declaration, TimeSpan? retryDelay)
+    {
+        // Session keys can carry peer identifiers; log the count and outcome only.
+        var detail = $"{SessionViewerPresence.Method} ({declaration.SessionKeys.Count} chats)";
+        if (failure is NotSupportedException)
+            _logger.Info($"[ChatViewers] {detail}: not supported on this connection; not declaring again until it reconnects.");
+        else
+            _logger.Debug($"[ChatViewers] {detail} failed ({failure.GetType().Name}); retrying in {retryDelay?.TotalSeconds:0} s.");
+    }
+}

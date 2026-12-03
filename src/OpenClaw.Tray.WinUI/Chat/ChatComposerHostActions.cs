@@ -31,4 +31,5 @@ internal sealed record ChatComposerHostActions(
     Action<string>? SpeechTargetChanged = null,
     Action<string>? SessionCreated = null,
     Action<string, string>? SessionPromoted = null,
-    Action? ComposerChanged = null);
+    Action? ComposerChanged = null,
+    Action<ViewedChat?>? ViewedChatChanged = null);

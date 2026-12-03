@@ -27,9 +27,11 @@ suite whenever the typed client and the pinned schema diverge.
 
 The typed client implements the richer protocol surface -
 `commands.list`, the extended `sessions.patch` field set, `sessions.files.list`/
-`get`, `sessions.compaction.list`/`get`/`branch`/`restore`, and the Usage page's
-unadvertised `sessions.usage` read - across
-`OpenClawGatewayClient.Protocol.cs`, `OpenClawGatewayClient.Usage.cs` and the
+`get`, `sessions.compaction.list`/`get`/`branch`/`restore`, the Usage page's
+unadvertised `sessions.usage` read, and the `sessions.viewers.set` declaration of
+the chat on screen - across
+`OpenClawGatewayClient.Protocol.cs`, `OpenClawGatewayClient.Usage.cs`,
+`OpenClawGatewayClient.SessionViewers.cs` and the
 DTO/payload builders in `GatewayProtocolModels.cs` and `Usage/SessionsUsageQuery.cs`.
 This guard pins that whole surface.
 

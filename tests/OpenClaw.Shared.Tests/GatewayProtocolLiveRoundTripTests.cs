@@ -92,6 +92,70 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         Assert.False(server.HasFrame("taskSuggestions.list"));
     }
 
+    [Fact]
+    public async Task SessionViewers_DeclarationsUseTheWebUiWireShapeOnTheCapturedConnection()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.read" } },
+            features = new { methods = new[] { "sessions.viewers.set" } } });
+        server.OnMethod("sessions.viewers.set", _ => new { sessionKeys = Array.Empty<string>() });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+
+        await client.DeclareSessionViewersAsync(
+            SessionViewerDeclaration.Create([new("global", "work"), new("agent:main:main", "main")]), epoch);
+        await client.DeclareSessionViewersAsync(SessionViewerDeclaration.None, epoch);
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(
+            () => client.DeclareSessionViewersAsync(SessionViewerDeclaration.None, epoch + 1));
+
+        PrintProof(server);
+        Assert.Equal(2, server.FrameCount("sessions.viewers.set"));
+        using var shown = JsonDocument.Parse(server.FrameFor("sessions.viewers.set"));
+        Assert.Equal("""{"sessionKeys":["agent:main:main","global"],"agentId":"work"}""",
+            shown.RootElement.GetProperty("params").GetRawText());
+        using var cleared = JsonDocument.Parse(server.FrameFor("sessions.viewers.set", occurrence: 1));
+        Assert.Equal("""{"sessionKeys":[]}""", cleared.RootElement.GetProperty("params").GetRawText());
+    }
+
+    [Fact]
+    public async Task SessionViewers_GatewayThatDoesNotAdvertiseTheMethodReceivesNothing()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.read" } },
+            features = new { methods = new[] { "sessions.subscribe", "chat.send" } } });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+
+        Assert.False(SessionViewerPresence.IsAdvertised(client));
+        await Assert.ThrowsAsync<NotSupportedException>(() => client.DeclareSessionViewersAsync(
+            SessionViewerDeclaration.Create([new("agent:main:main", "main")]), client.SessionMutationConnectionEpoch!.Value));
+        Assert.False(server.HasFrame("sessions.viewers.set"));
+    }
+
+    [Fact]
+    public async Task SessionViewers_UnknownMethodReplyIsReportedAsUnsupported()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.read" } },
+            features = new { methods = new[] { "sessions.viewers.set" } } });
+        server.OnMethod("sessions.viewers.set",
+            _ => LoopbackResponse.Reject("INVALID_REQUEST", "unknown method: sessions.viewers.set"));
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => client.DeclareSessionViewersAsync(
+            SessionViewerDeclaration.Create([new("agent:main:main", "main")]), client.SessionMutationConnectionEpoch!.Value));
+        Assert.Equal(1, server.FrameCount("sessions.viewers.set"));
+        Assert.True(client.IsConnectedToGateway);
+    }
+
     [Theory]
     [InlineData("operator.read", false)]
     [InlineData("operator.write", true)]

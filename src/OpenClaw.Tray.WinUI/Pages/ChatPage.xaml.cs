@@ -73,6 +73,19 @@ public sealed partial class ChatPage : Page
     /// <summary>Raised on the UI thread when <see cref="ConversationPanels"/> or <see cref="HasBannerAboveChat"/> may have changed.</summary>
     internal event Action? ConversationPanelsChanged;
 
+    /// <summary>
+    /// The Gateway conversation the native chat shows while this page is active, or null (another
+    /// surface, a removed conversation, an uncreated draft, or the WebView2 fallback, whose web client
+    /// declares its own chats). The owning window adds its own visibility before declaring it.
+    /// </summary>
+    internal ViewedChat? ViewedChat =>
+        _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible
+            ? _reactorHost?.ViewedChat
+            : null;
+
+    /// <summary>Raised on the UI thread when <see cref="ViewedChat"/> may have changed.</summary>
+    internal event Action? ViewedChatChanged;
+
     internal void ApplyUserIdentity(string displayName, Microsoft.UI.Xaml.Media.ImageSource? profilePicture)
     {
         _userDisplayName = displayName;
@@ -177,7 +190,11 @@ public sealed partial class ChatPage : Page
             },
             outcome => Logger.Debug($"[SetupChat] {outcome}"));
         // Setup and placeholder states hide a retained chat host; window chrome must stop mirroring it.
-        ChatHost.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => ConversationPanelsChanged?.Invoke());
+        ChatHost.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            ConversationPanelsChanged?.Invoke();
+            ViewedChatChanged?.Invoke();
+        });
         SpeechStatusBar.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => ConversationPanelsChanged?.Invoke());
         Unloaded += OnUnloaded;
     }
@@ -229,6 +246,7 @@ public sealed partial class ChatPage : Page
         // an unloaded ChatPage doesn't keep responding to overrides changes
         // (the page keeps the static handler alive otherwise).
         OpenClawTray.Chat.DebugChatSurfaceOverrides.Changed -= OnDebugOverrideChanged;
+        ViewedChatChanged?.Invoke();
     }
 
     /// <summary>Trigger voice recording programmatically (e.g. from V hotkey).</summary>
@@ -280,6 +298,7 @@ public sealed partial class ChatPage : Page
             OnSpeechStateChanged(speech.SpeechState);
         }
         ApplyChatSurface();
+        ViewedChatChanged?.Invoke();
     }
 
     private void OnSpeechStateChanged(GatewaySpeechPlaybackState state)
@@ -785,7 +804,12 @@ public sealed partial class ChatPage : Page
             onSessionCreated: sessionKey => RememberCreatedSession(provider, sessionKey),
             onSessionPromoted: (draftKey, sessionKey) =>
                 OnComposerSessionPromoted(provider, draftKey, sessionKey),
-            onComposerChanged: () => OnComposerChanged(provider));
+            onComposerChanged: () => OnComposerChanged(provider),
+            onViewedChatChanged: _ =>
+            {
+                if (ReferenceEquals(_reactorHost, mountedHost))
+                    ViewedChatChanged?.Invoke();
+            });
         foreach (var draft in newDrafts)
             composerSession.Controller.RegisterDraft(draft);
         foreach (var key in _knownCreatedSessionKeys)
@@ -808,6 +832,8 @@ public sealed partial class ChatPage : Page
         _mountedThreadId = threadIdToMount;
         _composerHadUnsentContent = mountedHost.HasUnsentComposerContent;
         ConversationPanelsChanged?.Invoke();
+        // The first projection may have run inside Mount, before this host became current.
+        ViewedChatChanged?.Invoke();
         CurrentApp.ChatSpeech?.SetSpeechTarget(_reactorHost?.CurrentThreadId ?? threadIdToMount);
 
         ConsumePendingVoice();

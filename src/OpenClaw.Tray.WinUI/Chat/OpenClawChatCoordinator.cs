@@ -6,7 +6,8 @@ using OpenClawTray.Services;
 namespace OpenClawTray.Chat;
 
 /// <summary>
-/// Owns native chat provider lifecycle and chat-specific speech playback.
+/// Owns native chat provider lifecycle, chat-specific speech playback and the viewer declaration
+/// that tells the Gateway which chats are on screen.
 /// </summary>
 public sealed class OpenClawChatCoordinator : IDisposable
 {
@@ -27,6 +28,8 @@ public sealed class OpenClawChatCoordinator : IDisposable
     private CancellationTokenSource _speechCancellation = new();
     internal static readonly TimeSpan PlaybackMuteTail = TimeSpan.FromMilliseconds(300);
     private readonly GatewaySpeechPlayback _gatewaySpeech;
+    /// <summary>Chats the user has on screen, declared to the operator connection (<c>sessions.viewers.set</c>).</summary>
+    public ChatSessionViewers SessionViewers { get; }
     private bool _gatewayVoiceEnabled;
     private bool _ttsPlaybackAllowed;
     private string? _speechTarget;
@@ -95,6 +98,7 @@ public sealed class OpenClawChatCoordinator : IDisposable
         _ttsPlaybackAllowed = SpeechSetupReadiness.IsChatTtsPlaybackReady(settings);
         _gatewaySpeech = new(() => SpeechSetupReadiness.IsChatTtsPlaybackReady(_settings));
         _gatewaySpeech.Changed += PublishSpeechState;
+        SessionViewers = new ChatSessionViewers(logger, post);
         settings.Saved += OnSettingsSaved;
     }
 
@@ -145,6 +149,7 @@ public sealed class OpenClawChatCoordinator : IDisposable
     {
         OpenClawChatDataProvider? oldProvider;
         _gatewaySpeech.SetClient(client);
+        SessionViewers.SetClient(client);
         PublishSpeechState(new(GatewaySpeechPhase.Idle));
 
         lock (_gate)
@@ -336,6 +341,7 @@ public sealed class OpenClawChatCoordinator : IDisposable
 
         _settings.Saved -= OnSettingsSaved;
         _gatewaySpeech.Dispose();
+        SessionViewers.Dispose();
         speechCancellation.Cancel();
         speechCancellation.Dispose();
         try { _stopPlayback(); }

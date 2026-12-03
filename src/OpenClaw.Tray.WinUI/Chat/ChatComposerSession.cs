@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using OpenClaw.Shared;
 using OpenClawTray.Presentation;
 
 namespace OpenClawTray.Chat;
@@ -56,6 +57,12 @@ public sealed class ChatComposerSession : IDisposable
     internal ChatComposerHostActions HostActions { get; }
     internal ChatPlacementController? Placement { get; }
 
+    /// <summary>
+    /// The conversation this composer shows, or null before the first projection and while it targets
+    /// a new-chat draft the Gateway has not created (the web UI does not declare an uncreated chat).
+    /// </summary>
+    internal ViewedChat? ViewedChat { get; private set; }
+
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs args) =>
         ViewModel.ApplySandboxSettings(args.Snapshot);
 
@@ -82,6 +89,14 @@ public sealed class ChatComposerSession : IDisposable
         Placement?.ApplyInputs(inputs);
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
+        var viewed = inputs.PlacementDraft is { IsCompleted: false }
+            ? null
+            : new ViewedChat(inputs.CurrentThread.Id, inputs.CurrentThread.AgentId);
+        if (viewed != ViewedChat)
+        {
+            ViewedChat = viewed;
+            HostActions.ViewedChatChanged?.Invoke(viewed);
+        }
     }
 
     internal void SetHostVisible(bool visible)

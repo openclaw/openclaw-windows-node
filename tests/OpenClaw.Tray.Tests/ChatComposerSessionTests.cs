@@ -306,4 +306,44 @@ public sealed class ChatComposerSessionTests
         session.ApplyInputs(MakeInputs("retired-thread"));
         Assert.Equal(new[] { "initial-default", "fallback-thread", "selected-thread" }, observed);
     }
+
+    [Fact]
+    public void ViewedChat_FollowsTheShownThread_AndWaitsUntilANewChatDraftIsCreated()
+    {
+        var observed = new List<ViewedChat?>();
+        using var temp = new TempDirectory();
+        var dispatcher = new RecordingUiDispatcher();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
+        using var session = factory.Create(new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null, ViewedChatChanged: observed.Add), false);
+        var draft = ChatDraft.Create("work");
+        ChatComposerInputs Shown(string threadId, string agentId, ChatDraft? placementDraft = null) =>
+            MakeInputs(threadId) with
+            {
+                CurrentThread = new ChatThread
+                {
+                    Id = threadId,
+                    Title = threadId,
+                    AgentId = agentId,
+                    Status = ChatThreadStatus.Running,
+                    Activity = ChatActivity.Idle,
+                },
+                PlacementDraft = placementDraft,
+                PlacementTargetIsNew = placementDraft is not null,
+            };
+
+        session.ApplyInputs(Shown("agent:main:main", "main"));
+        session.ApplyInputs(Shown("agent:main:main", "main"));
+        session.ApplyInputs(Shown(draft.Key, "work", draft));
+        Assert.Null(session.ViewedChat);
+        draft.MarkCompleted();
+        session.ApplyInputs(Shown(draft.Key, "work", draft));
+        session.Dispose();
+        session.ApplyInputs(Shown("agent:main:retired", "main"));
+
+        Assert.Equal(
+            new ViewedChat?[] { new("agent:main:main", "main"), null, new(draft.Key, "work") },
+            observed);
+    }
 }

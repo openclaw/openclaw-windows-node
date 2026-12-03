@@ -203,6 +203,12 @@ public interface IOperatorGatewayClient
     /// </summary>
     Task<JsonElement> SendBoundedRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, TimeSpan budget, CancellationToken cancellationToken = default)
         => Task.FromException<JsonElement>(new NotSupportedException("Bounded connection-bound requests are not supported by this gateway client."));
+    /// <summary>
+    /// Replaces the chats this connection says it shows (<c>sessions.viewers.set</c>) on the captured
+    /// connection. Throws <see cref="NotSupportedException"/> without sending when the Gateway does not offer it.
+    /// </summary>
+    Task DeclareSessionViewersAsync(SessionViewerDeclaration declaration, long connectionEpoch, CancellationToken cancellationToken = default)
+        => Task.FromException(new NotSupportedException("Session viewer presence is not supported by this gateway client."));
 
     // ─── Gateway protocol APIs ───
     // These ship with default implementations so adding them does not source-break
