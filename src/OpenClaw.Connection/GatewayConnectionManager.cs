@@ -117,6 +117,7 @@ public sealed class GatewayConnectionManager :
     // Owned by the pending initial-connect retry chain. Intent changes cancel it before they wait on
     // _transitionSemaphore, so an in-flight retry preflight cannot block or outrun them.
     private CancellationTokenSource? _endpointAuthorizationRetryCts;
+    private string? _endpointAuthorizationRetryGatewayId;
     // Makes cancelling a retry and that retry's client handoff mutually exclusive.
     private readonly object _endpointAuthorizationRetryGate = new();
 
@@ -281,6 +282,7 @@ public sealed class GatewayConnectionManager :
     public async Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
+        cancellationToken.ThrowIfCancellationRequested();
         CancelEndpointAuthorizationRetry();
         await _transitionSemaphore.WaitAsync(cancellationToken);
         try
@@ -1185,7 +1187,7 @@ public sealed class GatewayConnectionManager :
     public async Task DisconnectByUserAsync(string? gatewayId = null)
     {
         ThrowIfDisposed();
-        CancelEndpointAuthorizationRetry();
+        CancelEndpointAuthorizationRetry(gatewayId);
         await _transitionSemaphore.WaitAsync();
         try
         {
@@ -1240,6 +1242,7 @@ public sealed class GatewayConnectionManager :
     public async Task ReconnectAsync()
     {
         ThrowIfDisposed();
+        CancelEndpointAuthorizationRetry();
         await _transitionSemaphore.WaitAsync();
         try
         {
@@ -1793,7 +1796,9 @@ public sealed class GatewayConnectionManager :
     public async Task SwitchGatewayAsync(string gatewayId)
     {
         ThrowIfDisposed();
-        CancelEndpointAuthorizationRetry();
+        // A switch to a missing record is rejected below and must not cancel a valid retry.
+        if (_registry.GetById(gatewayId) is not null)
+            CancelEndpointAuthorizationRetry();
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await _transitionSemaphore.WaitAsync();
         try
@@ -3598,7 +3603,10 @@ public sealed class GatewayConnectionManager :
             ? CancellationTokenSource.CreateLinkedTokenSource(externalCancellationToken)
             : new CancellationTokenSource();
         lock (_endpointAuthorizationRetryGate)
+        {
             _endpointAuthorizationRetryCts = retryCts;
+            _endpointAuthorizationRetryGatewayId = gatewayId;
+        }
         var retryToken = retryCts.Token;
         var retry = RetryAsync();
         Volatile.Write(ref _endpointAuthorizationRetry, retry);
@@ -3691,13 +3699,19 @@ public sealed class GatewayConnectionManager :
 
     /// <summary>
     /// Cancels a pending or in-flight initial-connect retry. Callers that change connection intent
-    /// invoke this before waiting on <see cref="_transitionSemaphore"/>.
+    /// invoke this before waiting on <see cref="_transitionSemaphore"/>. A command aimed at another
+    /// Gateway (<paramref name="targetGatewayId"/>) leaves the retry running.
     /// </summary>
-    private void CancelEndpointAuthorizationRetry()
+    private void CancelEndpointAuthorizationRetry(string? targetGatewayId = null)
     {
         CancellationTokenSource? retryCts;
         lock (_endpointAuthorizationRetryGate)
         {
+            if (targetGatewayId is not null &&
+                !string.Equals(_endpointAuthorizationRetryGatewayId, targetGatewayId, StringComparison.Ordinal))
+            {
+                return;
+            }
             retryCts = _endpointAuthorizationRetryCts;
             _endpointAuthorizationRetryCts = null;
         }

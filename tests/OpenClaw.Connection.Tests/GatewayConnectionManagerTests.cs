@@ -797,11 +797,16 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("newer-connect", 3)]
     [InlineData("cancellation", 3)]
     [InlineData("dispose", 3)]
+    [InlineData("reconnect", 0)]
+    [InlineData("reconnect", 2)]
+    [InlineData("reconnect", 3)]
     // blockAt: 0 abandons during the backoff; 2 and 3 block the retry's endpoint preflight and its
     // later HTTP-credential preflight, both while the retry holds the transition semaphore.
     public async Task NativeGateway_InitialRetryIsAbandonedWhenIntentChanges(string change, int blockAt)
     {
         var inFlight = blockAt != 0;
+        // These changes run their own connect, which must replace the abandoned retry.
+        var connectsAgain = change is "newer-connect" or "reconnect";
 
         SetupNativeGateway();
         _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
@@ -850,6 +855,7 @@ public class GatewayConnectionManagerTests : IDisposable
                 "user-disconnect" => manager.DisconnectByUserAsync(),
                 "gateway-switch" => manager.SwitchGatewayAsync("remote"),
                 "newer-connect" => manager.ConnectAsync(),
+                "reconnect" => manager.ReconnectAsync(),
                 "cancellation" => Task.Run(cts.Cancel),
                 _ => manager.DisposeAsync().AsTask(),
             };
@@ -861,10 +867,10 @@ public class GatewayConnectionManagerTests : IDisposable
 
             // The abandoned retry adds no ownership verification after the change.
             Assert.Equal(ensuresAfterChange, ensureCount);
-            if (change != "newer-connect")
+            if (!connectsAgain)
                 Assert.Equal(inFlight ? blockAt : 1, ensureCount);
             Assert.Equal(
-                change == "newer-connect" ? 1 : 0,
+                connectsAgain ? 1 : 0,
                 _factory.CreatedGatewayUrls.Count(url => url == "ws://127.0.0.1:18789"));
             Assert.Equal(1, delay.CallCount);
             if (change == "cancellation")
@@ -880,6 +886,49 @@ public class GatewayConnectionManagerTests : IDisposable
             if (change != "dispose")
                 await manager.DisposeAsync();
         }
+    }
+
+    // A command that is rejected before it changes anything must not cancel a valid retry.
+    [Theory]
+    [InlineData("disconnect-other-gateway")]
+    [InlineData("switch-to-missing-record")]
+    [InlineData("already-cancelled-connect")]
+    public async Task NativeGateway_RejectedCommandDoesNotCancelPendingInitialRetry(string command)
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        switch (command)
+        {
+            case "disconnect-other-gateway":
+                await manager.DisconnectByUserAsync("remote");
+                break;
+            case "switch-to-missing-record":
+                await manager.SwitchGatewayAsync("missing");
+                break;
+            default:
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => manager.ConnectAsync(null, new CancellationToken(canceled: true)));
+                break;
+        }
+        delay.Release();
+        await retry.WaitAsync(StepTimeout);
+
+        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
+        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
+            e => e.Message == "Cancelled the pending endpoint verification retry");
     }
 
     // The generation, active-gateway and intent guards must hold without the retry token.
