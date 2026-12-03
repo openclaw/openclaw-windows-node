@@ -1,8 +1,9 @@
 namespace OpenClaw.Tray.Tests.Chat;
 
 /// <summary>
-/// Source guard for the WinUI-only adapters that feed <c>ChatSessionViewers</c>; its timing rules are
-/// covered behaviorally by <see cref="ChatSessionViewersTests"/>.
+/// Source guard for the WinUI-only adapters that feed <c>ChatSessionViewers</c>; its timing rules and
+/// <c>ChatVisibilityPolicy.DeclaredChat</c> are covered behaviorally by <see cref="ChatSessionViewersTests"/>
+/// and <c>ChatVisibilityPolicyTests</c>.
 /// retirement_condition: replace with a native Workspace test that observes <c>sessions.viewers.set</c>
 /// through the Gateway fixture once the fixture advertises the method and Tray UI tests run in the
 /// required local closeout.
@@ -12,28 +13,48 @@ public sealed class ChatViewerWiringContractTests
     private static string Source(params string[] path) =>
         File.ReadAllText(Path.Combine([TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", .. path]));
 
+    private static string Body(string source, string signature)
+    {
+        var body = source[source.IndexOf(signature, StringComparison.Ordinal)..];
+        return body[..body.IndexOf("\n    }", StringComparison.Ordinal)];
+    }
+
     [Fact]
     public void Workspace_DeclaresOnlyItsVisibleChat_AndForwardsWindowLifecycle()
     {
         var workspace = Source("Windows", "WorkspaceWindow.xaml.cs");
 
         // IsChatVisible is the visible, not minimized, not closed Home page (ChatVisibilityPolicy).
-        Assert.Contains("CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible ? _chat.ViewedChat : null)", workspace);
+        var sync = Body(workspace, "private void SyncChatViewers()");
+        Assert.Contains("CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible", sync);
+        Assert.Contains("ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, Destination.SessionKey,", sync);
         Assert.Contains("_chat.ViewedChatChanged += SyncChatViewers;", workspace);
         Assert.Contains("AppWindow.Changed += OnAppWindowChangedForChatViewers;", workspace);
         Assert.Contains("Activated += OnActivatedForChatViewers;", workspace);
         Assert.Contains(
-            "CurrentApp.ChatSessionViewers?.FocusChanged(args.WindowActivationState != WindowActivationState.Deactivated)",
+            "CurrentApp.ChatSessionViewers?.FocusChanged(this, args.WindowActivationState != WindowActivationState.Deactivated)",
             workspace);
 
-        var closed = workspace[workspace.IndexOf("private void OnClosed(", StringComparison.Ordinal)..];
+        var closed = Body(workspace, "private void OnClosed(");
         var cleared = closed.IndexOf("SyncChatViewers();", StringComparison.Ordinal);
         Assert.InRange(cleared, 0, closed.IndexOf("_chat.CloseSurface();", StringComparison.Ordinal));
         Assert.True(closed.IndexOf("IsClosed = true;", StringComparison.Ordinal) < cleared);
+        Assert.Contains("FocusChanged(this, focused: false);", closed);
     }
 
     [Fact]
-    public void ChatPage_DeclaresTheNativeConversationOnly_AndReportsSurfaceChanges()
+    public void Workspace_DeclaresTheDestinationAsSoonAsNavigationCommitsIt()
+    {
+        var workspace = Source("Windows", "WorkspaceWindow.xaml.cs");
+
+        var render = Body(workspace, "private void RenderDestination()");
+        Assert.Matches(@"_chat\.QueueSession\(sessionKey\);\s*(//[^\n]*\n\s*)*SyncChatViewers\(\);", render);
+        Assert.Contains("SyncChatViewers();", Body(workspace, "private void OnChatSessionSelected("));
+        Assert.Contains("SyncChatViewers();", Body(workspace, "private void OnChatSessionPromoted("));
+    }
+
+    [Fact]
+    public void ChatPage_ShowsOnlyTheNativeConversation_AndReportsSurfaceChanges()
     {
         var page = Source("Pages", "ChatPage.xaml.cs");
 
@@ -41,14 +62,10 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains(
             "_pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible",
             page);
-        Assert.Contains("? _reactorHost?.ViewedChat", page);
+        Assert.Contains("_reactorHost?.IsUncreatedDraft(sessionKey) == true", page);
         Assert.Contains("onViewedChatChanged: _ =>", page);
         foreach (var owner in new[] { "internal void SuspendSurface()", "internal void Initialize(Window ownerWindow)" })
-        {
-            var body = page[page.IndexOf(owner, StringComparison.Ordinal)..];
-            body = body[..body.IndexOf("\n    }", StringComparison.Ordinal)];
-            Assert.Contains("ViewedChatChanged?.Invoke();", body);
-        }
+            Assert.Contains("ViewedChatChanged?.Invoke();", Body(page, owner));
     }
 
     [Fact]

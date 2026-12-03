@@ -279,6 +279,7 @@ public sealed class MountedReactorChat(
     internal string? CurrentThreadId => session.ViewModel.Inputs?.CurrentThread.Id;
     /// <summary>The conversation shown by this mount; null for an uncreated new-chat draft.</summary>
     internal ViewedChat? ViewedChat => session.ViewedChat;
+    internal bool IsUncreatedDraft(string sessionKey) => session.Controller.FindDraft(sessionKey) is { IsCompleted: false };
     internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
 
     internal ChatConversationPanelState ConversationPanels => props.Panels;

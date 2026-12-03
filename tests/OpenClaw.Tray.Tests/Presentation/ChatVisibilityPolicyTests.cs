@@ -1,9 +1,38 @@
+using OpenClaw.Shared;
 using OpenClawTray.Presentation;
 
 namespace OpenClaw.Tray.Tests.Presentation;
 
 public sealed class ChatVisibilityPolicyTests
 {
+    private static readonly ViewedChat RenderedA = new("agent:main:a", "main");
+
+    [Fact]
+    public void DeclaredChat_IsTheDestination_EvenBeforeTheComposerRendersIt()
+    {
+        // Opening chat B from a toast while A is still rendered must never declare A.
+        Assert.Equal(new ViewedChat("agent:work:b", "work"),
+            ChatVisibilityPolicy.DeclaredChat(true, "agent:work:b", RenderedA, _ => false, "work"));
+        Assert.Equal(new ViewedChat("agent:main:a", "main"),
+            ChatVisibilityPolicy.DeclaredChat(true, "agent:main:a", RenderedA, _ => false, null));
+    }
+
+    [Fact]
+    public void DeclaredChat_UsesTheRenderedChat_WhenTheDestinationNamesNone()
+    {
+        Assert.Equal(RenderedA, ChatVisibilityPolicy.DeclaredChat(true, null, RenderedA, _ => false, "work"));
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, " ", null, _ => false, "work"));
+    }
+
+    [Fact]
+    public void DeclaredChat_IsNothing_ForAnUncreatedDraftOrAHiddenConversation()
+    {
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, "agent:main:draft-1", RenderedA,
+            key => key == "agent:main:draft-1", "main"));
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, "agent:main:a", RenderedA, _ => false, "main"));
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, null, RenderedA, _ => false, "main"));
+    }
+
     [Theory]
     [InlineData(false, true, false, true, false, true)] // Visible Workspace chat
     [InlineData(false, true, true, true, false, false)] // Minimized Workspace

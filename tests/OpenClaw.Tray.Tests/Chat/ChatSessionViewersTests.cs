@@ -46,8 +46,8 @@ public sealed class ChatSessionViewersTests
 
         harness.Viewers.Show(harness.Window, MainChat);
         harness.Viewers.Show(harness.Window, OtherChat);
-        harness.Viewers.FocusChanged(false);
-        harness.Viewers.FocusChanged(true);
+        harness.Viewers.FocusChanged(harness.Window, false);
+        harness.Viewers.FocusChanged(harness.Window, true);
 
         Assert.Equal(1, harness.PendingPosts);
         harness.Drain();
@@ -55,68 +55,103 @@ public sealed class ChatSessionViewersTests
     }
 
     [Fact]
-    public void FocusGain_RedeclaresTheUnchangedChatOncePerFocusLoss_AndBlurSendsNothing()
+    public void EachFocusGain_RedeclaresTheShownChat_WhileBlurAndRepeatedActivationSendNothing()
     {
         using var harness = new Harness();
+        // A new window is usually activated before its chat renders: nothing is shown yet.
+        harness.Viewers.FocusChanged(harness.Window, true);
+        harness.Drain();
+        Assert.Empty(harness.Wire.Calls);
         harness.Viewers.Show(harness.Window, MainChat);
         harness.Drain();
+        Assert.Single(harness.Wire.Calls);
 
-        // The open itself declared the chat; the activation that follows it adds nothing.
-        harness.Viewers.FocusChanged(true);
+        harness.Viewers.FocusChanged(harness.Window, true);
+        harness.Drain();
+        harness.Viewers.FocusChanged(harness.Window, false);
         harness.Drain();
         Assert.Single(harness.Wire.Calls);
 
-        harness.Viewers.FocusChanged(false);
+        harness.Viewers.FocusChanged(harness.Window, true);
         harness.Drain();
-        Assert.Single(harness.Wire.Calls);
-
-        harness.Viewers.FocusChanged(true);
-        harness.Drain();
-        harness.Viewers.FocusChanged(true);
+        harness.Viewers.FocusChanged(harness.Window, true);
         harness.Drain();
         Assert.Equal(new[] { "agent:main:main", "agent:main:main" }, harness.Wire.DeclaredKeys);
 
-        harness.Viewers.FocusChanged(false);
-        harness.Viewers.FocusChanged(true);
+        harness.Viewers.FocusChanged(harness.Window, false);
+        harness.Viewers.FocusChanged(harness.Window, true);
+        harness.Drain();
+        Assert.Equal(3, harness.Wire.Calls.Count);
+    }
+
+    [Fact]
+    public void FocusGain_AfterADeclarationMadeWhileUnfocused_DeclaresAgainAtOnce()
+    {
+        using var harness = new Harness();
+        harness.Viewers.FocusChanged(harness.Window, true);
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Viewers.FocusChanged(harness.Window, false);
+
+        // While the window is in the background the connection comes back and the declaration fails.
+        harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(TimeSpan.FromSeconds(30), harness.ScheduledRetries[^1]);
+
+        harness.Wire.Reply = _ => Task.CompletedTask;
+        harness.Viewers.FocusChanged(harness.Window, true);
+        harness.Drain();
+        Assert.Equal(new[] { "agent:main:main", "agent:main:main", "agent:main:main" }, harness.Wire.DeclaredKeys);
+        Assert.Equal(2, harness.Wire.Calls[^1].Epoch);
+
+        // The success cancelled the pending retry: nothing more is sent when its deadline passes.
+        harness.Clock.Advance(TimeSpan.FromMinutes(10));
         harness.Drain();
         Assert.Equal(3, harness.Wire.Calls.Count);
     }
 
     [Theory]
-    [InlineData("restored-first")]
-    [InlineData("activated-first")]
-    [InlineData("same-turn")]
-    public void RestoreFromMinimized_DeclaresTheChatOnce(string order)
+    [InlineData("same-turn", 3)]
+    [InlineData("activated-first", 3)]
+    [InlineData("restored-first", 4)]
+    public void RestoreFromMinimized_DeclaresTheChatAgain_PlusAFocusRedeclareWhenActivationComesLater(
+        string order, int expectedCalls)
     {
         using var harness = new Harness();
+        harness.Viewers.FocusChanged(harness.Window, true);
         harness.Viewers.Show(harness.Window, MainChat);
         harness.Drain();
-        harness.Viewers.FocusChanged(false);
+        harness.Viewers.FocusChanged(harness.Window, false);
         harness.Viewers.Show(harness.Window, null);
         harness.Drain();
 
         switch (order)
         {
-            case "restored-first":
+            case "same-turn":
                 harness.Viewers.Show(harness.Window, MainChat);
-                harness.Drain();
-                harness.Viewers.FocusChanged(true);
+                harness.Viewers.FocusChanged(harness.Window, true);
                 harness.Drain();
                 break;
             case "activated-first":
-                harness.Viewers.FocusChanged(true);
+                // Activated while still minimized: nothing is shown, so the focus gain waits for the chat.
+                harness.Viewers.FocusChanged(harness.Window, true);
                 harness.Drain();
                 harness.Viewers.Show(harness.Window, MainChat);
                 harness.Drain();
                 break;
             default:
+                // The window change is processed in an earlier turn than the activation (no debounce).
                 harness.Viewers.Show(harness.Window, MainChat);
-                harness.Viewers.FocusChanged(true);
+                harness.Drain();
+                harness.Viewers.FocusChanged(harness.Window, true);
                 harness.Drain();
                 break;
         }
 
-        Assert.Equal(new[] { "agent:main:main", "", "agent:main:main" }, harness.Wire.DeclaredKeys);
+        Assert.Equal(expectedCalls, harness.Wire.Calls.Count);
+        Assert.Equal(new[] { "agent:main:main", "" }, harness.Wire.DeclaredKeys.Take(2));
+        Assert.All(harness.Wire.DeclaredKeys.Skip(2), keys => Assert.Equal("agent:main:main", keys));
     }
 
     [Fact]
@@ -127,8 +162,8 @@ public sealed class ChatSessionViewersTests
 
         harness.Viewers.Show(harness.Window, MainChat);
         harness.Drain();
-        harness.Viewers.FocusChanged(false);
-        harness.Viewers.FocusChanged(true);
+        harness.Viewers.FocusChanged(harness.Window, false);
+        harness.Viewers.FocusChanged(harness.Window, true);
         harness.Drain();
         harness.Viewers.Show(harness.Window, OtherChat);
         harness.Drain();
@@ -150,8 +185,8 @@ public sealed class ChatSessionViewersTests
         harness.Drain();
 
         harness.Viewers.Show(harness.Window, OtherChat);
-        harness.Viewers.FocusChanged(false);
-        harness.Viewers.FocusChanged(true);
+        harness.Viewers.FocusChanged(harness.Window, false);
+        harness.Viewers.FocusChanged(harness.Window, true);
         harness.Drain();
         harness.Clock.Advance(TimeSpan.FromMinutes(10));
         harness.Drain();
@@ -240,6 +275,32 @@ public sealed class ChatSessionViewersTests
         harness.Drain();
 
         Assert.Equal(new[] { "agent:main:main", "agent:main:other" }, harness.Wire.DeclaredKeys);
+        Assert.Empty(harness.ScheduledRetries);
+    }
+
+    [Fact]
+    public void RetiredRequestFinishingInsideItsCancellation_DoesNotDisturbTheNewerDeclaration()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = call =>
+        {
+            // A request that honors cancellation completes synchronously inside Cancel().
+            var completion = new TaskCompletionSource();
+            call.Cancellation.Register(() => completion.TrySetException(new OperationCanceledException()));
+            return completion.Task;
+        };
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Wire.Reply = _ => Task.CompletedTask;
+
+        harness.Viewers.Show(harness.Window, OtherChat);
+        var error = Record.Exception(harness.Drain);
+        harness.Clock.Advance(TimeSpan.FromMinutes(10));
+        harness.Drain();
+
+        Assert.Null(error);
+        Assert.Equal(new[] { "agent:main:main", "agent:main:other" }, harness.Wire.DeclaredKeys);
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
         Assert.Empty(harness.ScheduledRetries);
     }
 

@@ -310,6 +310,8 @@ public sealed class ChatComposerSessionTests
     [Fact]
     public void ViewedChat_FollowsTheShownThread_AndWaitsUntilANewChatDraftIsCreated()
     {
+        // The projection reports the thread id the composer renders. Workspace declares its navigation
+        // destination first (ChatVisibilityPolicy.DeclaredChat), which after promotion is the Gateway's key.
         var observed = new List<ViewedChat?>();
         using var temp = new TempDirectory();
         var dispatcher = new RecordingUiDispatcher();

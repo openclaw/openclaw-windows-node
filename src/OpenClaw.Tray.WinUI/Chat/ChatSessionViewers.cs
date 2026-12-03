@@ -8,14 +8,15 @@
 //   gain, a new connection or a success restarts that backoff;
 // - nothing is sent unless hello-ok advertises the method, so older Gateways never receive it, and an
 //   "unknown method" reply stops declarations on that connection. Failures are only logged.
-// Windows addition: a focus gain re-declares the shown chats even when they did not change (the web
-// UI reacts to page visibility only), unless they were already declared since the window lost focus.
+// Windows addition: each focus gain of a window (unfocused to focused) declares the shown chats again
+// even when they did not change, because the Gateway loads a chat's model when it is focused; the web UI
+// reacts to page visibility only. Losing focus sends nothing.
 //
 // Usage:
 //   var viewers = new ChatSessionViewers(logger, dispatcherQueue.AsPost());
 //   viewers.SetClient(operatorClient);
 //   viewers.Show(workspace, new ViewedChat("agent:main:main", "main")); // the chat is on screen
-//   viewers.FocusChanged(focused: true);                                 // its window was activated
+//   viewers.FocusChanged(workspace, focused: true);                      // its window was activated
 //   viewers.Show(workspace, null);                                       // minimized, Settings or closed
 
 using OpenClaw.Shared;
@@ -34,7 +35,11 @@ public sealed class ChatSessionViewers : IDisposable
     private const int MinimumRetryDelayMs = 1_000;
     private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromMinutes(5);
 
-    private sealed record Attempt(long Epoch, SessionViewerDeclaration Declaration, CancellationTokenSource Cancellation);
+    private sealed record Attempt(long Epoch, SessionViewerDeclaration Declaration, CancellationTokenSource Cancellation)
+    {
+        // Read under the lock at creation; once retired, the source is cancelled and disposed by the retirer.
+        public CancellationToken Token { get; } = Cancellation.Token;
+    }
 
     private readonly object _gate = new();
     private readonly IOpenClawLogger _logger;
@@ -42,6 +47,7 @@ public sealed class ChatSessionViewers : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _initialRetryDelay;
     private readonly Dictionary<object, ViewedChat> _shown = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<object> _focused = new(ReferenceEqualityComparer.Instance);
     private IOperatorGatewayClient? _client;
     private long? _epoch;
     // What the Gateway holds for _epoch as far as this app knows; null after a failure (unknown).
@@ -52,8 +58,8 @@ public sealed class ChatSessionViewers : IDisposable
     private object? _retryToken;
     private TimeSpan _nextRetryDelay;
     private bool _scheduled;
+    // A focus gain asks for the shown chats once more; cleared by the next non-empty declaration.
     private bool _redeclare;
-    private bool _declaredSinceFocusLost = true;
     private bool _disposed;
 
     public ChatSessionViewers(IOpenClawLogger logger, Action<Action>? post, TimeProvider? timeProvider = null)
@@ -89,7 +95,7 @@ public sealed class ChatSessionViewers : IDisposable
                 client.HandshakeSucceeded += OnHandshakeSucceeded;
             }
         }
-        retired?.Cancel();
+        Retire(retired);
         Schedule();
     }
 
@@ -118,20 +124,22 @@ public sealed class ChatSessionViewers : IDisposable
     }
 
     /// <summary>
-    /// Reports the activation of the window that shows the chats. Gaining focus declares the shown
-    /// chats again unless they were declared after focus was lost; losing focus sends nothing.
+    /// Reports the activation of <paramref name="owner"/>'s window. Each gain of focus (from unfocused)
+    /// declares the shown chats again at once, even unchanged, and restarts the retry backoff; a repeated
+    /// activation of an already focused window and a loss of focus send nothing.
     /// </summary>
-    public void FocusChanged(bool focused)
+    public void FocusChanged(object owner, bool focused)
     {
+        ArgumentNullException.ThrowIfNull(owner);
         lock (_gate)
         {
             if (_disposed) return;
             if (!focused)
             {
-                _declaredSinceFocusLost = false;
+                _focused.Remove(owner);
                 return;
             }
-            if (_declaredSinceFocusLost) return;
+            if (!_focused.Add(owner)) return;
             _redeclare = true;
             ResetRetryLocked();
         }
@@ -152,10 +160,11 @@ public sealed class ChatSessionViewers : IDisposable
             }
             _client = null;
             _shown.Clear();
+            _focused.Clear();
             CancelRetryTimerLocked();
             retired = RetireAttemptLocked();
         }
-        retired?.Cancel();
+        Retire(retired);
     }
 
     private void OnConnectionStatusChanged(object? sender, ConnectionStatus status) => Schedule();
@@ -209,14 +218,11 @@ public sealed class ChatSessionViewers : IDisposable
                     _attempt = attempt;
                     _declared = desired;
                     if (!desired.IsEmpty)
-                    {
                         _redeclare = false;
-                        _declaredSinceFocusLost = true;
-                    }
                 }
             }
         }
-        retired?.Cancel();
+        Retire(retired);
         if (attempt is not null)
             _ = SendAsync(client!, attempt);
     }
@@ -226,7 +232,7 @@ public sealed class ChatSessionViewers : IDisposable
         Exception? failure = null;
         try
         {
-            await client.DeclareSessionViewersAsync(attempt.Declaration, attempt.Epoch, attempt.Cancellation.Token)
+            await client.DeclareSessionViewersAsync(attempt.Declaration, attempt.Epoch, attempt.Token)
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -257,8 +263,10 @@ public sealed class ChatSessionViewers : IDisposable
                 }
             }
         }
+        if (!current)
+            return; // Retired: whoever retired the attempt cancels and disposes its token source.
         attempt.Cancellation.Dispose();
-        if (current && failure is not null)
+        if (failure is not null)
             LogFailure(failure, attempt.Declaration, retryDelay);
     }
 
@@ -304,12 +312,20 @@ public sealed class ChatSessionViewers : IDisposable
         return RetireAttemptLocked();
     }
 
-    // Cancelled by the caller after leaving the lock: cancellation runs continuations synchronously.
+    // The caller passes the result to Retire after leaving the lock: cancellation runs continuations
+    // synchronously, and a retired attempt's completion never disposes the source itself.
     private CancellationTokenSource? RetireAttemptLocked()
     {
         var retired = _attempt?.Cancellation;
         _attempt = null;
         return retired;
+    }
+
+    private static void Retire(CancellationTokenSource? retired)
+    {
+        if (retired is null) return;
+        retired.Cancel();
+        retired.Dispose();
     }
 
     private void LogFailure(Exception failure, SessionViewerDeclaration declaration, TimeSpan? retryDelay)

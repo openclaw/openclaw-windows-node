@@ -74,16 +74,24 @@ public sealed partial class ChatPage : Page
     internal event Action? ConversationPanelsChanged;
 
     /// <summary>
-    /// The Gateway conversation the native chat shows while this page is active, or null (another
-    /// surface, a removed conversation, an uncreated draft, or the WebView2 fallback, whose web client
-    /// declares its own chats). The owning window adds its own visibility before declaring it.
+    /// True while this active page shows the native conversation host: not another surface, a removed
+    /// conversation, a placeholder, or the WebView2 fallback (whose web client declares its own chats).
     /// </summary>
-    internal ViewedChat? ViewedChat =>
-        _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible
-            ? _reactorHost?.ViewedChat
-            : null;
+    internal bool ShowsNativeConversation =>
+        _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible;
 
-    /// <summary>Raised on the UI thread when <see cref="ViewedChat"/> may have changed.</summary>
+    /// <summary>The conversation the native composer last rendered; null for an uncreated draft.</summary>
+    internal ViewedChat? ComposerChat => _reactorHost?.ViewedChat;
+
+    /// <summary>True for a new-chat draft the Gateway has not created yet.</summary>
+    internal bool IsUncreatedDraft(string sessionKey) =>
+        (_pendingDrafts.TryGetValue(sessionKey, out var draft) && !draft.IsCompleted) ||
+        _reactorHost?.IsUncreatedDraft(sessionKey) == true;
+
+    /// <summary>
+    /// Raised on the UI thread when <see cref="ShowsNativeConversation"/> or <see cref="ComposerChat"/> may
+    /// have changed; the owning window decides what to declare to the Gateway.
+    /// </summary>
     internal event Action? ViewedChatChanged;
 
     internal void ApplyUserIdentity(string displayName, Microsoft.UI.Xaml.Media.ImageSource? profilePicture)

@@ -199,10 +199,14 @@ public sealed partial class WorkspaceWindow : WindowEx
     internal static string Text(string key) => LocalizationHelper.GetString($"WorkspaceShell_{key}");
 
     // Tells the Gateway which conversation is on screen (sessions.viewers.set) so it can load that chat's
-    // model when the chat is opened, focused or returned to. ChatSessionViewers owns the timing rules;
-    // this window only supplies its visibility, minimized state, page and activation.
+    // model when the chat is opened, focused or returned to. ChatSessionViewers owns the timing rules and
+    // ChatVisibilityPolicy.DeclaredChat picks the conversation; this window supplies its visibility,
+    // minimized state, page, navigation destination and activation.
     private void SyncChatViewers() =>
-        CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible ? _chat.ViewedChat : null);
+        CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible
+            ? ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, Destination.SessionKey,
+                _chat.ComposerChat, _chat.IsUncreatedDraft, SelectedAgentId)
+            : null);
 
     private void OnAppWindowChangedForChatViewers(
         Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args) =>
@@ -212,7 +216,7 @@ public sealed partial class WorkspaceWindow : WindowEx
     {
         if (IsClosed) return;
         SyncChatViewers();
-        CurrentApp.ChatSessionViewers?.FocusChanged(args.WindowActivationState != WindowActivationState.Deactivated);
+        CurrentApp.ChatSessionViewers?.FocusChanged(this, args.WindowActivationState != WindowActivationState.Deactivated);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -405,6 +409,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         RefreshSidebar();
         UpdateNavigationSelection();
         UpdateHistoryButtons();
+        SyncChatViewers();
     }
 
     private void OnChatSessionPromoted(string draftKey, string sessionKey)
@@ -423,6 +428,8 @@ public sealed partial class WorkspaceWindow : WindowEx
             UpdateHistoryButtons();
         }
 
+        // The created conversation can now be declared, even when it kept the draft's key.
+        SyncChatViewers();
         _ = RefreshSessionsAfterDraftPromotionAsync();
     }
 
@@ -502,6 +509,8 @@ public sealed partial class WorkspaceWindow : WindowEx
             RefreshSidebar();
             // Queue before initialization so history restores the existing chat host's session.
             _chat.QueueSession(sessionKey);
+            // Declare the destination now, as the web UI declares its route; the chat host renders it later.
+            SyncChatViewers();
         }
         if (Destination.Page == WorkspacePageId.Home && ContentHost.Children.Contains(_chat))
         {
@@ -2408,6 +2417,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         IsClosed = true;
         // A closed window shows no chat; the app and its Gateway connection keep running in the tray.
         SyncChatViewers();
+        CurrentApp.ChatSessionViewers?.FocusChanged(this, focused: false);
         AppWindow.Changed -= OnAppWindowChangedForChatViewers;
         Activated -= OnActivatedForChatViewers;
         _chat.ViewedChatChanged -= SyncChatViewers;
