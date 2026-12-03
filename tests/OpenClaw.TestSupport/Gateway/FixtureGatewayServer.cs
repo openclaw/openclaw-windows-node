@@ -262,6 +262,9 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
+    public Task PublishUpdateRestartAsync(string runId) =>
+        BroadcastAsync("shutdown", new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
+
     public async Task CloseConnectionsAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

@@ -43,6 +43,16 @@ configuration revision. A write-ahead pending flag is flushed before dispatch.
 An unacknowledged mutation remains pending across app restarts, with no blind
 replay or offline cleanup. A different Gateway cannot adopt the receipt.
 
+When a verified native endpoint already has an exact legacy provider, a failed
+read-only effort-support check retains that route and listener. A metadata
+migration whose write outcome or readback is unconfirmed also retains them. Publication still
+reports failure and requires reconciliation; the runtime must not turn either
+result into teardown or infer that the requested effort metadata is active.
+Ordinary publication failures and unsafe-listener cleanup keep their existing
+withdrawal rules. WSL publication selects the legacy shape only from a structured
+dry-run report confirming that the schema check ran and rejected it, never from
+repeated nonzero CLI exit codes.
+
 Explicit Stop persists `AutomaticRecoveryEnabled=false` in that same receipt
 without relinquishing ownership. Connection notifications use guarded runtime
 Resume rather than explicit Start; the runtime operation gate also prevents a
