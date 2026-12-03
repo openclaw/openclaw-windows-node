@@ -806,6 +806,8 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("setup-code", 3)]
     [InlineData("shared-token", 2)]
     [InlineData("shared-token", 3)]
+    [InlineData("node-only", 2)]
+    [InlineData("node-only", 3)]
     // blockAt: 0 abandons during the backoff; 2 and 3 block the retry's endpoint preflight and its
     // later HTTP-credential preflight, both while the retry holds the transition semaphore.
     public async Task NativeGateway_InitialRetryIsAbandonedWhenIntentChanges(string change, int blockAt)
@@ -867,6 +869,7 @@ public class GatewayConnectionManagerTests : IDisposable
                     BuildSetupCode("wss://remote.example:443", "bootstrap-token")),
                 "shared-token" => manager.ConnectWithSharedTokenAsync(
                     "wss://remote.example:443", "shared-token"),
+                "node-only" => manager.ConnectNodeOnlyAsync("remote"),
                 "cancellation" => Task.Run(cts.Cancel),
                 _ => manager.DisposeAsync().AsTask(),
             };
@@ -903,6 +906,7 @@ public class GatewayConnectionManagerTests : IDisposable
     [Theory]
     [InlineData("disconnect-other-gateway")]
     [InlineData("switch-to-missing-record")]
+    [InlineData("node-only-to-missing-record")]
     [InlineData("already-cancelled-connect")]
     public async Task NativeGateway_RejectedCommandDoesNotCancelPendingInitialRetry(string command)
     {
@@ -928,6 +932,9 @@ public class GatewayConnectionManagerTests : IDisposable
                 break;
             case "switch-to-missing-record":
                 await manager.SwitchGatewayAsync("missing");
+                break;
+            case "node-only-to-missing-record":
+                await manager.ConnectNodeOnlyAsync("missing");
                 break;
             default:
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(

@@ -303,6 +303,9 @@ public sealed class GatewayConnectionManager :
         ThrowIfDisposed();
         long? preparedGeneration = null;
 
+        // A node-only connect to an existing record supersedes any pending operator retry.
+        if (_registry.GetById(gatewayId ?? _registry.ActiveGatewayId ?? string.Empty) is not null)
+            CancelEndpointAuthorizationRetry();
         await _transitionSemaphore.WaitAsync();
         try
         {
