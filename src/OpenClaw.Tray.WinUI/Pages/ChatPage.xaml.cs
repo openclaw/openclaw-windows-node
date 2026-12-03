@@ -744,6 +744,11 @@ public sealed partial class ChatPage : Page
                 currentApp.PendingChatDashboardSessionKey = null;
             }
         }
+        else
+        {
+            // Nothing will be handed to the composer, so it shows its current or default conversation.
+            _shownConversation.EndUnhandedRequest();
+        }
         var threadIdToMount = pendingSessionKey ?? _mountedThreadId;
         var forceRemount = !string.IsNullOrEmpty(pendingSessionKey);
         var newDrafts = provider is not null && composerFactory is not null
@@ -1137,6 +1142,8 @@ public sealed partial class ChatPage : Page
         if (!string.IsNullOrEmpty(pendingSessionKey))
         {
             _pendingSessionKey = null;
+            // The web client shows and declares this session; the native composer will not be asked.
+            _shownConversation.EndUnhandedRequest();
             if (App.Current is App currentApp)
             {
                 currentApp.PendingChatSessionKey = null;

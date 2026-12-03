@@ -82,6 +82,10 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains("_shownConversation.HandedOff(pendingSessionKey!);", surface);
         Assert.Contains("_shownConversation.HandedOff(pendingSessionKey);", surface);
         Assert.Contains("_shownConversation.ComposerRendered();", surface);
+        Assert.Contains("_shownConversation.EndUnhandedRequest();", surface);
+        // The WebView2 fallback takes the queued session without handing it to the native composer.
+        Assert.Contains("_shownConversation.EndUnhandedRequest();",
+            Body(page, "private void ShowWebViewSurface("));
     }
 
     [Fact]

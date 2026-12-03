@@ -42,6 +42,22 @@ public sealed class ChatShownConversationTests
     }
 
     [Fact]
+    public void RequestThatIsNeverHandedOff_EndsWhenAnotherSurfaceOrAnEmptyMountTakesOver()
+    {
+        var shown = new ChatShownConversation();
+        shown.Request("agent:main:x");
+        // The WebView2 fallback took the session, or the native chat mounts with nothing pending.
+        shown.EndUnhandedRequest();
+        Assert.Null(shown.Requested);
+
+        shown.Request("agent:main:y");
+        shown.HandedOff("agent:main:y");
+        // A refresh with nothing pending does not end a request the composer is about to render.
+        shown.EndUnhandedRequest();
+        Assert.Equal("agent:main:y", shown.Requested);
+    }
+
+    [Fact]
     public void BlankRequestsAndRemovalLeaveNothingRequested()
     {
         var shown = new ChatShownConversation();

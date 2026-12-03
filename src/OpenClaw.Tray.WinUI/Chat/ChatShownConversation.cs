@@ -7,6 +7,7 @@
 // Usage (ChatPage):
 //   _shown.Request(sessionKey);            // QueueSession or an active draft promotion
 //   _shown.HandedOff(sessionKey);          // the page asked the composer to show it
+//   _shown.EndUnhandedRequest();           // another surface took it, or a mount has nothing pending
 //   _shown.ComposerRendered();             // the composer projected a different conversation
 //   ChatVisibilityPolicy.DeclaredChat(..., _shown.Requested, composerChat, ...);
 
@@ -45,6 +46,16 @@ internal sealed class ChatShownConversation
         if (!_handedOff) return;
         Requested = null;
         _handedOff = false;
+    }
+
+    /// <summary>
+    /// The page will not hand the request to the composer (the WebView2 fallback took the session, or a
+    /// native mount has nothing pending), so a request that was never handed off ends; a handed-off one
+    /// still waits for the composer's render.
+    /// </summary>
+    public void EndUnhandedRequest()
+    {
+        if (!_handedOff) Requested = null;
     }
 
     public void Clear()
