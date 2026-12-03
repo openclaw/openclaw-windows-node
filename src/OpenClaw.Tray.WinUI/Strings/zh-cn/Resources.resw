@@ -5846,6 +5846,15 @@
   <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
     <value>检查身份状态。如果显示错误，请解决错误并重新打开设备身份部分。然后再次尝试复制 {0}。</value>
   </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>剪贴板不可用。请关闭占用剪贴板的应用，然后再次尝试复制 {0}。</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>没有设备密钥文件</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>无法读取设备身份。请打开诊断日志查看详情。</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>节点沙盒不可用: 回退到主机</value>
   </data>

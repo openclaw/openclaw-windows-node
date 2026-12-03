@@ -606,14 +606,15 @@ public sealed partial class DebugPage : Page
     private DispatcherTimer? _copyFeedbackTimer;
     private static readonly TimeSpan CopyFeedbackDuration = TimeSpan.FromSeconds(2.5);
 
-    private void ShowCopyFeedback(string label, bool copied = true)
+    private void ShowCopyFeedback(string label, bool copied = true, string? failureMessage = null)
     {
         if (!copied)
         {
             StopCopyFeedbackTimer();
             CopyFeedbackInfoBar.IsOpen = false;
             CopyErrorInfoBar.Title = LocalizationHelper.GetString("Chat_Copy_Failed");
-            CopyErrorInfoBar.Message = LocalizationHelper.Format("DebugPage_CopyFailedRetryFormat", label);
+            CopyErrorInfoBar.Message = failureMessage
+                ?? LocalizationHelper.Format("DebugPage_ClipboardUnavailableRetryFormat", label);
             CopyErrorInfoBar.IsOpen = true;
             return;
         }
@@ -686,7 +687,7 @@ public sealed partial class DebugPage : Page
             var active = registry?.GetActive();
             if (registry == null || string.IsNullOrEmpty(active?.Id))
             {
-                DeviceIdText.Text = "No device key file";
+                DeviceIdText.Text = LocalizationHelper.GetString("DebugPage_DeviceIdentityMissing");
                 PublicKeyText.Text = "—";
                 return;
             }
@@ -710,18 +711,15 @@ public sealed partial class DebugPage : Page
         }
         catch (DeviceIdentityLoadException ex) when (ex.InnerException is FileNotFoundException or DirectoryNotFoundException)
         {
-            DeviceIdText.Text = "No device key file";
+            DeviceIdText.Text = LocalizationHelper.GetString("DebugPage_DeviceIdentityMissing");
             PublicKeyText.Text = "—";
         }
-        catch (DeviceIdentityLoadException ex)
+        catch (Exception ex) when (ex is DeviceIdentityLoadException or IOException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException
+            or System.Threading.WaitHandleCannotBeOpenedException)
         {
-            DeviceIdText.Text = $"Error: {ex.InnerException?.Message ?? ex.Message}";
-            PublicKeyText.Text = "—";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            DeviceIdText.Text = $"Error: {ex.Message}";
+            Logger.Warn($"Diagnostics identity read failed ({ex.GetType().Name}, 0x{ex.HResult:X8}).");
+            DeviceIdText.Text = LocalizationHelper.GetString("DebugPage_DeviceIdentityError");
             PublicKeyText.Text = "—";
         }
         finally
@@ -732,19 +730,22 @@ public sealed partial class DebugPage : Page
     }
 
     private void OnCopyDeviceId(object sender, RoutedEventArgs e)
-    {
-        if (_identityRegistry == null) return;
-        LoadDeviceIdentity();
-        ShowCopyFeedback(LocalizationHelper.GetString("DiagnosticsPage_Card_DeviceId.Header"),
-            DeviceIdText.Tag is string full && ClipboardHelper.TryCopyText(full));
-    }
+        => CopyIdentityField(LocalizationHelper.GetString("DiagnosticsPage_Card_DeviceId.Header"), DeviceIdText);
 
     private void OnCopyPublicKey(object sender, RoutedEventArgs e)
+        => CopyIdentityField(LocalizationHelper.GetString("DiagnosticsPage_Card_PublicKey.Header"), PublicKeyText);
+
+    private void CopyIdentityField(string label, TextBlock value)
     {
         if (_identityRegistry == null) return;
         LoadDeviceIdentity();
-        ShowCopyFeedback(LocalizationHelper.GetString("DiagnosticsPage_Card_PublicKey.Header"),
-            PublicKeyText.Tag is string full && ClipboardHelper.TryCopyText(full));
+        if (value.Tag is not string full)
+        {
+            ShowCopyFeedback(label, copied: false,
+                failureMessage: LocalizationHelper.Format("DebugPage_CopyFailedRetryFormat", label));
+            return;
+        }
+        ShowCopyFeedback(label, ClipboardHelper.TryCopyText(full));
     }
 
     // ── Section 3: Developer tools ───────────────────────────────────

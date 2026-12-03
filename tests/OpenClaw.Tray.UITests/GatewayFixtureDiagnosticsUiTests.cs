@@ -74,7 +74,8 @@ public sealed partial class GatewayFixtureUiTests
                 "missing Gateway selected before corrupt Gateway");
             File.WriteAllText(firstIdentityPath!, "{");
             await SelectDiagnosticsGatewayAsync(run, firstName!);
-            await WaitUiAsync(run, () => FindById(run, "DeviceIdText")?.Current.Name.StartsWith("Error:") == true,
+            await WaitUiAsync(run, () => FindText(run,
+                    "Device identity could not be read. Open the diagnostics log for details.") is not null,
                 "corrupt Gateway identity");
             await WaitForUnavailableIdentityAsync(run);
             Assert.Equal("{", File.ReadAllText(firstIdentityPath!));
@@ -130,6 +131,28 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => (deviceCard = FindById(run, "DeviceIdCard")) is { Current.IsEnabled: true },
                 "active device ID copy card");
 
+            if (clipboard is not null)
+            {
+                Assert.True(await clipboard.InvokeAsync(() => OpenClipboard(IntPtr.Zero)),
+                    "The fixture could not lock its clipboard.");
+                try
+                {
+                    Invoke(deviceCard!);
+                    await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is { Current.IsOffscreen: false }
+                        && FindText(run, "The clipboard is unavailable. Close any app holding the clipboard and try copying Device ID again.") is not null
+                        && FindText(run, ShortIdentity(deviceId!)) is not null,
+                        "clipboard failure explains clipboard recovery without blaming the identity");
+                }
+                finally
+                {
+                    Assert.True(await clipboard.InvokeAsync(CloseClipboard),
+                        "The fixture could not release its clipboard lock.");
+                }
+                await AssertIdentityCopyAsync(run, clipboard, "Device ID", deviceId!);
+                await WaitUiAsync(run, () => (deviceCard = FindById(run, "DeviceIdCard")) is { Current.IsEnabled: true },
+                    "device ID copy card after clipboard recovery");
+            }
+
             using var writerAcquired = new ManualResetEventSlim();
             using var releaseWriter = new ManualResetEventSlim();
             var writer = HoldIdentityWriterLock(identityPath!, writerAcquired, releaseWriter);
@@ -138,11 +161,14 @@ public sealed partial class GatewayFixtureUiTests
                 Assert.True(writerAcquired.Wait(IdentityLockTimeout), "The identity writer did not acquire its lock.");
                 var beforeBusyCopy = clipboard is null ? (ClipboardSnapshot?)null
                     : await CaptureOwnedClipboardAsync(run, clipboard, "clipboard before busy copy");
-                Invoke(deviceCard!);
+                if (clipboard is not null)
+                    Invoke(deviceCard!);
+                else
+                    await ReopenDiagnosticsIdentityAsync(run, disclosure);
                 await WaitUiAsync(run, () => FindById(run, "DeviceIdText")?.Current.Name == "Try again"
                     && FindById(run, "DeviceIdCard") is { Current.IsEnabled: true }
                     && FindById(run, "PublicKeyCard") is { Current.IsEnabled: true }
-                    && FindById(run, "DiagnosticsCopyError") is { Current.IsOffscreen: false },
+                    && (clipboard is null || FindById(run, "DiagnosticsCopyError") is { Current.IsOffscreen: false }),
                     "busy identity offers a visible copy retry");
                 if (clipboard is not null)
                 {
@@ -159,9 +185,10 @@ public sealed partial class GatewayFixtureUiTests
             }
             await WaitUiAsync(run, () => FindText(run, ShortIdentity(deviceId!)) is not null,
                 "identity recovers automatically after the writer releases its lock");
-            await WaitUiAsync(run, () => FindText(run,
+            if (clipboard is not null)
+                await WaitUiAsync(run, () => FindText(run,
                     "Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying Device ID again.") is not null,
-                "copy failure explains how to retry");
+                    "copy failure explains how to retry");
             await AssertIdentityCopyAsync(run, clipboard, "Device ID", deviceId!);
             await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is null or { Current.IsOffscreen: true },
                 "successful retry clears the previous copy failure");
@@ -174,29 +201,29 @@ public sealed partial class GatewayFixtureUiTests
             File.WriteAllText(identityPath!, invalidIdentity.ToJsonString());
             var beforeCorruptCopy = clipboard is null ? (ClipboardSnapshot?)null
                 : await CaptureOwnedClipboardAsync(run, clipboard, "clipboard before invalid identity copy");
-            Invoke(deviceCard!);
-            await WaitUiAsync(run, () => FindById(run, "DeviceIdText")?.Current.Name.StartsWith("Error:") == true,
+            if (clipboard is not null)
+                Invoke(deviceCard!);
+            else
+                await ReopenDiagnosticsIdentityAsync(run, disclosure);
+            await WaitUiAsync(run, () => FindText(run,
+                    "Device identity could not be read. Open the diagnostics log for details.") is not null,
                 "identity corrupted while active");
-            await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is { Current.IsOffscreen: false }
-                && FindText(run, "Copy failed") is not null
-                && FindText(run, "Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying Device ID again.") is not null,
-                "visible copy-time identity validation failure with retry guidance");
             await WaitForUnavailableIdentityAsync(run);
             if (clipboard is not null)
             {
+                await WaitUiAsync(run, () => FindById(run, "DiagnosticsCopyError") is { Current.IsOffscreen: false }
+                    && FindText(run, "Copy failed") is not null
+                    && FindText(run, "Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying Device ID again.") is not null,
+                    "visible copy-time identity validation failure with retry guidance");
                 var afterCorruptCopy = await CaptureOwnedClipboardAsync(run, clipboard, "clipboard after invalid identity copy");
                 Assert.Equal(beforeCorruptCopy!.Value.Sequence, afterCorruptCopy.Sequence);
                 Assert.True(beforeCorruptCopy.Value.Text == afterCorruptCopy.Text,
                     "An invalid identity must not change the fixture clipboard.");
+                await DismissDiagnosticsCopyErrorAsync(run);
             }
-            await DismissDiagnosticsCopyErrorAsync(run);
 
             File.WriteAllText(identityPath!, originalIdentity);
-            var expander = (ExpandCollapsePattern)disclosure.GetCurrentPattern(ExpandCollapsePattern.Pattern);
-            expander.Collapse();
-            await WaitUiAsync(run, () => expander.Current.ExpandCollapseState == ExpandCollapseState.Collapsed,
-                "device identity disclosure collapsed");
-            expander.Expand();
+            await ReopenDiagnosticsIdentityAsync(run, disclosure);
             await WaitUiAsync(run, () => FindText(run, ShortIdentity(deviceId!)) is not null,
                 "repaired Gateway identity after reopening the disclosure");
             await AssertIdentityCopyAsync(run, clipboard, "Public key", publicKey!);
@@ -225,7 +252,7 @@ public sealed partial class GatewayFixtureUiTests
         }
         output.WriteLine(enabled
             ? "Verifying clipboard text on an isolated GitHub-hosted runner."
-            : "Shared desktop: verifying app feedback only; clipboard contents and metadata are not read.");
+            : "Shared desktop: verifying identity display and disabled states only; no clipboard access or copy actions.");
         return enabled;
     }
 
@@ -245,6 +272,15 @@ public sealed partial class GatewayFixtureUiTests
     }
 
     private static string ShortIdentity(string id) => $"{id[..16]}…{id[^6..]}";
+
+    private static async Task ReopenDiagnosticsIdentityAsync(GatewayFixtureRun run, AutomationElement disclosure)
+    {
+        var expander = (ExpandCollapsePattern)disclosure.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+        expander.Collapse();
+        await WaitUiAsync(run, () => expander.Current.ExpandCollapseState == ExpandCollapseState.Collapsed,
+            "device identity disclosure collapsed");
+        expander.Expand();
+    }
 
     private static string StandardBase64(string value)
     {
@@ -308,14 +344,16 @@ public sealed partial class GatewayFixtureUiTests
         GatewayFixtureRun run, StaClipboard? clipboard, string cardName, string expected)
     {
         AutomationElement? card = null;
-        await WaitUiAsync(run, () => (card = FindButton(run, cardName)) is not null,
+        await WaitUiAsync(run, () => (card = FindButton(run, cardName)) is { Current.IsEnabled: true },
             $"{cardName} copy card");
-        var previousSequence = clipboard is null ? 0u : GetClipboardSequenceNumber();
+        if (clipboard is null)
+            return;
+
+        var previousSequence = GetClipboardSequenceNumber();
         Invoke(card!);
         await WaitUiAsync(run, () => FindText(run, $"{cardName} copied to clipboard.") is not null,
             $"{cardName} copy confirmation");
-        if (clipboard is not null)
-            await AssertOwnedClipboardAsync(run, clipboard, previousSequence, cardName, expected);
+        await AssertOwnedClipboardAsync(run, clipboard, previousSequence, cardName, expected);
     }
 
     private static async Task AssertOwnedClipboardAsync(

@@ -5823,6 +5823,15 @@ Abrir Canais no painel web.</value>
   <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
     <value>Verifique o status da identidade. Se houver um erro, resolva-o e reabra a seção de identidade do dispositivo. Depois, tente copiar {0} novamente.</value>
   </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>A área de transferência está indisponível. Feche os aplicativos que a estão bloqueando e tente copiar {0} novamente.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Nenhum arquivo de chave do dispositivo</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Não foi possível ler a identidade do dispositivo. Abra o log de diagnóstico para ver os detalhes.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Sandbox do Node indisponível: fallback para o host</value>
   </data>

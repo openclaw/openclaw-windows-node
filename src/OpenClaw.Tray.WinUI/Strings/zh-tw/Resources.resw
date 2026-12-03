@@ -5846,6 +5846,15 @@
   <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
     <value>檢查身分狀態。如果顯示錯誤，請解決錯誤並重新開啟裝置身分區段。然後再次嘗試複製 {0}。</value>
   </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>剪貼簿無法使用。請關閉占用剪貼簿的應用程式，然後再次嘗試複製 {0}。</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>沒有裝置金鑰檔案</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>無法讀取裝置身分。請開啟診斷記錄查看詳細資料。</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>節點沙箱無法使用: 回退到主機</value>
   </data>

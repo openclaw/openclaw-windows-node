@@ -5846,6 +5846,15 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
     <value>Vérifiez l’état de l’identité. En cas d’erreur, corrigez-la et rouvrez la section d’identité de l’appareil. Essayez ensuite de copier {0} à nouveau.</value>
   </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Le presse-papiers est indisponible. Fermez toute application qui le bloque et réessayez de copier {0}.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Aucun fichier de clé d’appareil</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Impossible de lire l’identité de l’appareil. Ouvrez le journal de diagnostic pour plus de détails.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Sandbox du nœud indisponible: repli sur l'hôte</value>
   </data>
