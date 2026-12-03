@@ -709,8 +709,9 @@ Endpoint denials carry a typed retry disposition that defaults to terminal.
 `NativeGatewayEndpointSecurity` marks only temporary causes retryable and reports
 them as `Network`, never port-conflict guidance: no
 listener, unavailable or busy inspection, a listener snapshot that changed during
-verification, and a not-running state or startup timeout for a lifecycle
-Companion did not request. A pre-existing `unhealthy` or `unknown` service is not
+verification, and a not-running state, a `running` state with no reported port
+and no listener yet, or a startup timeout for a lifecycle Companion did not
+request. Companion's own start that ends without its listener stays terminal. A pre-existing `unhealthy` or `unknown` service is not
 waited on within one attempt, but it is such a state, so reconnect keeps
 observing it until it recovers or the user disconnects. Each role then reads
 `clawctl` status once per reconnect attempt; the delay grows from one second to
@@ -728,7 +729,16 @@ any client exists, a retryable denial of the initial connect is retried by
 `GatewayConnectionManager` instead, with a bounded 2s to 30s backoff
 (`EndpointAuthorizationRetryDelays`) that re-verifies ownership on every
 attempt; a newer connect, Gateway switch, user disconnect, cancellation or
-disposal abandons it, and terminal denials are never retried. A
+disposal abandons it, and terminal denials are never retried. Each retry
+attempt owns a fresh cancellation source that also cancels its ownership
+preflight; connect, disconnect, switch and disposal cancel it before waiting on
+the transition semaphore, so an in-flight retry cannot hold them for a startup
+wait. The source is released only after every ownership preflight finishes,
+just before the client is created, and that handoff is mutually exclusive with
+cancellation: a retry that was already cancelled abandons instead of publishing
+a client, and a published client can no longer be cancelled through it. An
+attempt abandoned after entering Connecting returns to Idle so a newer connect
+is not refused. A
 deferral also discards any retained `startup-sidecars` retry hint, so the
 normal backoff grows instead of repeating the Gateway's short hint. No
 denied attempt sends a credential. For a retryable denial the node client raises

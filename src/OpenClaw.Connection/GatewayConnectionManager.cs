@@ -114,6 +114,11 @@ public sealed class GatewayConnectionManager :
 
     private long _generation;
     private Task? _endpointAuthorizationRetry;
+    // Owned by the pending initial-connect retry chain. Intent changes cancel it before they wait on
+    // _transitionSemaphore, so an in-flight retry preflight cannot block or outrun them.
+    private CancellationTokenSource? _endpointAuthorizationRetryCts;
+    // Makes cancelling a retry and that retry's client handoff mutually exclusive.
+    private readonly object _endpointAuthorizationRetryGate = new();
 
     /// <summary>Latest scheduled initial-connect retry, so tests can await its outcome.</summary>
     internal Task EndpointAuthorizationRetryCompletion =>
@@ -276,6 +281,7 @@ public sealed class GatewayConnectionManager :
     public async Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
+        CancelEndpointAuthorizationRetry();
         await _transitionSemaphore.WaitAsync(cancellationToken);
         try
         {
@@ -354,7 +360,8 @@ public sealed class GatewayConnectionManager :
         string? gatewayId = null,
         string operation = "connect",
         CancellationToken externalCancellationToken = default,
-        int endpointAuthorizationRetry = 0)
+        int endpointAuthorizationRetry = 0,
+        CancellationTokenSource? endpointAuthorizationRetrySource = null)
     {
             var id = gatewayId ?? _registry.ActiveGatewayId;
             if (id == null)
@@ -640,6 +647,18 @@ public sealed class GatewayConnectionManager :
                 {
                     InteractiveHttpToken = interactiveHttpToken,
                 };
+                // Every ownership preflight has finished. A retry hands off only if nothing has
+                // cancelled it, and afterwards can no longer cancel the connection it produced.
+                if (!TryCompleteEndpointAuthorizationRetry(endpointAuthorizationRetrySource))
+                {
+                    if (startedTunnel is not null)
+                    {
+                        await StopOwnedTunnelAfterFailedConnectionAsync(
+                            startedTunnel,
+                            "endpoint verification retry cancellation");
+                    }
+                    throw new OperationCanceledException(endpointAuthorizationRetrySource!.Token);
+                }
                 lifecycle = _clientFactory.Create(
                     connectUrl,
                     clientCredential,
@@ -1166,6 +1185,7 @@ public sealed class GatewayConnectionManager :
     public async Task DisconnectByUserAsync(string? gatewayId = null)
     {
         ThrowIfDisposed();
+        CancelEndpointAuthorizationRetry();
         await _transitionSemaphore.WaitAsync();
         try
         {
@@ -1773,6 +1793,7 @@ public sealed class GatewayConnectionManager :
     public async Task SwitchGatewayAsync(string gatewayId)
     {
         ThrowIfDisposed();
+        CancelEndpointAuthorizationRetry();
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await _transitionSemaphore.WaitAsync();
         try
@@ -3571,47 +3592,136 @@ public sealed class GatewayConnectionManager :
             "setup",
             $"Retrying endpoint verification in {delay.TotalSeconds:0}s",
             "Credentials stay withheld until Gateway ownership is verified.");
+        // A fresh source per attempt, still bound to the original caller's cancellation. The
+        // previous attempt's source is not cancelled: its denied operation has already finished.
+        var retryCts = externalCancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(externalCancellationToken)
+            : new CancellationTokenSource();
+        lock (_endpointAuthorizationRetryGate)
+            _endpointAuthorizationRetryCts = retryCts;
+        var retryToken = retryCts.Token;
         var retry = RetryAsync();
         Volatile.Write(ref _endpointAuthorizationRetry, retry);
         ObserveBackgroundFault(retry, "[ConnMgr] Endpoint verification retry failed");
 
         bool IsCurrent() =>
             !_disposed &&
+            !retryToken.IsCancellationRequested &&
             !operationToken.IsCancellationRequested &&
             Interlocked.Read(ref _generation) == generation &&
             string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal) &&
             IsAutomaticReconnectAllowed(gatewayId);
 
+        void RecordAbandoned()
+        {
+            lock (_endpointAuthorizationRetryGate)
+            {
+                if (ReferenceEquals(_endpointAuthorizationRetryCts, retryCts))
+                    _endpointAuthorizationRetryCts = null;
+            }
+            if (!_disposed)
+                _diagnostics.Record("setup", "Cancelled the pending endpoint verification retry");
+        }
+
         async Task RetryAsync()
         {
             await _reconnectDelay(delay).ConfigureAwait(false);
             if (!IsCurrent())
+            {
+                RecordAbandoned();
                 return;
+            }
 
             try
             {
-                await _transitionSemaphore.WaitAsync(operationToken).ConfigureAwait(false);
+                await _transitionSemaphore.WaitAsync(retryToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
+                RecordAbandoned();
                 return;
             }
 
             try
             {
                 if (!IsCurrent())
+                {
+                    RecordAbandoned();
                     return;
+                }
+                // The retry token links into the new operation, so an intent change cancels the
+                // preflight itself rather than waiting for it behind the transition semaphore.
                 await ConnectCoreAsync(
                         gatewayId,
                         "reconnect",
-                        externalCancellationToken,
-                        completedRetries + 1)
+                        retryToken,
+                        completedRetries + 1,
+                        retryCts)
                     .ConfigureAwait(false);
+                if (retryToken.IsCancellationRequested)
+                    AbandonInFlight();
+            }
+            catch (OperationCanceledException ex) when (
+                ex.CancellationToken == retryToken || retryToken.IsCancellationRequested || _disposed)
+            {
+                AbandonInFlight();
             }
             finally
             {
                 _transitionSemaphore.Release();
             }
+        }
+
+        // Caller holds _transitionSemaphore. An attempt cancelled after it entered Connecting but
+        // before it created a client must not leave Connecting behind, or a newer connect is refused.
+        void AbandonInFlight()
+        {
+            if (!_disposed && _activeLifecycle is null &&
+                _stateMachine.Current.OperatorState == RoleConnectionState.Connecting)
+            {
+                CancelOperatorTelemetryAttempt("canceled", ConnectionErrorCategory.Cancelled);
+                var prev = _stateMachine.Current.OverallState;
+                _stateMachine.TryTransition(ConnectionTrigger.Cancelled);
+                _diagnostics.RecordStateChange(prev, _stateMachine.Current.OverallState);
+                EmitStateChanged();
+            }
+            RecordAbandoned();
+        }
+    }
+
+    /// <summary>
+    /// Cancels a pending or in-flight initial-connect retry. Callers that change connection intent
+    /// invoke this before waiting on <see cref="_transitionSemaphore"/>.
+    /// </summary>
+    private void CancelEndpointAuthorizationRetry()
+    {
+        CancellationTokenSource? retryCts;
+        lock (_endpointAuthorizationRetryGate)
+        {
+            retryCts = _endpointAuthorizationRetryCts;
+            _endpointAuthorizationRetryCts = null;
+        }
+        try { retryCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// Completes a retry's handoff to its client. Returns false when an intent change already
+    /// claimed the retry, so the attempt must abandon instead of publishing a client.
+    /// </summary>
+    private bool TryCompleteEndpointAuthorizationRetry(CancellationTokenSource? retrySource)
+    {
+        if (retrySource is null)
+            return true;
+        lock (_endpointAuthorizationRetryGate)
+        {
+            if (!ReferenceEquals(_endpointAuthorizationRetryCts, retrySource) ||
+                retrySource.IsCancellationRequested)
+            {
+                return false;
+            }
+            _endpointAuthorizationRetryCts = null;
+            return true;
         }
     }
 
@@ -4018,6 +4128,7 @@ public sealed class GatewayConnectionManager :
         try { Volatile.Read(ref _manualSshRestartCts)?.Cancel(); }
         catch (ObjectDisposedException) { }
         _bootstrapTokenLifecycle.Stop();
+        CancelEndpointAuthorizationRetry();
         _operationCts?.Cancel();
 
         // Unsubscribe from node events before disposing the semaphore

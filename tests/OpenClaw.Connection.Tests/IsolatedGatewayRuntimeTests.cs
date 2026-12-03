@@ -981,6 +981,49 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task RunningServiceBeforeItsListenerIsRetryableWithoutTakingOwnership()
+    {
+        // #2452: the package startup task reports running before Companion's port is listening.
+        _state = "running";
+        _listeners = [];
+        _omitReportedPort = true;
+        _reportedPort = Port + 1;
+
+        EndpointCredentialAuthorization first =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+        Assert.False(first.Allowed);
+        Assert.True(first.Retryable);
+        Assert.Contains("gateway running", first.Detail, StringComparison.Ordinal);
+
+        _reportedPort = Port;
+        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+        EndpointCredentialAuthorization retry =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+
+        Assert.True(retry.Allowed, retry.Detail);
+        Assert.DoesNotContain(_calls, call =>
+            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
+            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OwnedStartRunningWithoutCompanionsListenerStaysTerminal()
+    {
+        // Retrying Companion's own failed start would start the Gateway again on every attempt.
+        _state = "stopped";
+        _listeners = [];
+        _omitReportedPort = true;
+        _reportedPort = Port + 1;
+
+        EndpointCredentialAuthorization authorization =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+
+        Assert.False(authorization.Allowed);
+        Assert.False(authorization.Retryable);
+        Assert.Equal(1, _calls.Count(call => call.StartsWith("gateway-service start", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task RestartRefusesBeforeStoppingWhenCompanionsPortIsOnlyTheSandbox()
     {
         ArrangeSandboxOnCompanionsPort();
