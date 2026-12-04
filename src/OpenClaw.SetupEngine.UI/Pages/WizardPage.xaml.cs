@@ -794,38 +794,6 @@ public sealed partial class WizardPage : Page
         await SendCurrentAnswerAsync(skip: true);
     }
 
-    private async Task SendOptionValueAsync(string value)
-    {
-        var connection = _connection;
-        if (connection is null) return;
-        if (!_answerGate.TryBegin(out var answerLease))
-            return;
-
-        var generation = _operationGeneration;
-        try
-        {
-            SetBusy("Loading...");
-            ClearConsoleBanner();
-            var parameters = new { sessionId = _sessionId, answer = new { stepId = _stepId, value } };
-            _finalStepTracker.RecordAnsweredStep(
-                _stepType, _stepId, _currentTitle, _stepHasOptions, _stepIndex, _totalSteps);
-            var payload = await SendWizardRequestAsync(connection, generation, "wizard.next", parameters, timeoutMs: TimeoutForCurrentStep());
-            if (generation != _operationGeneration) return;
-            await ApplyPayloadAsync(payload);
-            ScrollActiveIntoView();
-        }
-        catch (Exception ex)
-        {
-            if (generation != _operationGeneration) return;
-            await EnterWizardErrorAsync(ex.Message);
-        }
-        finally
-        {
-            if (_answerGate.End(answerLease) && generation == _operationGeneration)
-                UpdateContinueState();
-        }
-    }
-
     private async Task ExpandMoreOptionsAsync(string moreValue, List<WizardOptionValue> previousSkipOptions)
     {
         var connection = _connection;
