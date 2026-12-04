@@ -25,6 +25,105 @@ namespace OpenClaw.Tray.UITests;
 public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHelper output)
 {
     [Theory]
+    [InlineData("early")]
+    [InlineData("final")]
+    [InlineData("auto-note")]
+    [InlineData("auto-answer")]
+    public async Task LegacyWizard_FinalSigtermCompletes_EarlierSigtermStaysAnError(string phase)
+    {
+        const string token = "sigterm-fixture-token";
+        const string terminalError = "Error: TUI exited from signal SIGTERM";
+        var hasAutomaticStep = phase is "auto-note" or "auto-answer";
+        var nextRequests = 0;
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreateNativeSetup((method, _) =>
+            {
+                if (method == "wizard.start")
+                    return new
+                    {
+                        sessionId = "sigterm-session",
+                        done = false,
+                        stepIndex = 0,
+                        totalSteps = hasAutomaticStep ? 0 : phase == "early" ? 2 : 1,
+                        step = new
+                        {
+                            id = phase == "early" ? "channel" : "done",
+                            type = phase == "early" ? "confirm" : "note",
+                            title = phase == "early" ? "Channel" : "done",
+                            message = "Continue setup.",
+                        },
+                    };
+                if (method == "wizard.next")
+                {
+                    if (++nextRequests == 1 && hasAutomaticStep)
+                        return new
+                        {
+                            sessionId = "sigterm-session",
+                            done = false,
+                            stepIndex = 1,
+                            totalSteps = 0,
+                            step = new
+                            {
+                                id = "automatic",
+                                type = phase == "auto-note" ? "note" : "confirm",
+                                title = phase == "auto-note" ? "Web search" : "Skills",
+                                message = phase == "auto-note" ? "Web search is optional." : "Configure skills now?",
+                            },
+                        };
+                    return new { sessionId = "sigterm-session", done = true, error = terminalError };
+                }
+                if (method == "logs.tail")
+                    return new { file = "fixture.log", cursor = 0, size = 0, lines = Array.Empty<string>() };
+                return new { ok = true };
+            }),
+            token);
+
+        await WithWindowAsync(async (window, frame, data) =>
+        {
+            var registry = new GatewayRegistry(data);
+            var record = registry.AddOrUpdate(new()
+            {
+                Id = "sigterm-fixture", Url = server.Endpoint.ToString(),
+                FriendlyName = "SIGTERM fixture", SharedGatewayToken = token, IsLocal = false,
+            });
+            registry.SetActive(record.Id);
+            registry.Save();
+            // Existing exercises completion navigation without touching a WSL workspace.
+            window.SelectGatewayRoute(SetupGatewayRoute.Existing);
+            Assert.False(OnboardingFlowPolicy.UsesWslWorkspaceFinalization(window.AccessDraft.Route));
+            Assert.True(window.TryNavigateToLegacyWizard());
+            var wizard = await MountedPageAsync<WizardPage>(window, frame);
+            await WaitAsync(() =>
+                Find<TextBlock>(wizard, "TitleText").Text == (phase == "early" ? "Channel" : "done") &&
+                Find<Button>(wizard, "PrimaryButton").IsEnabled, "wizard acknowledgement");
+            Invoke(Find<Button>(wizard, "PrimaryButton"));
+
+            if (phase == "final")
+            {
+                await WaitAsync(() => frame.Content is CompletePage { IsLoaded: true }, "final SIGTERM completion");
+                var complete = Assert.IsType<CompletePage>(frame.Content);
+                Assert.Equal("All set!", Find<TextBlock>(complete, "TitleText").Text);
+                Assert.Equal("OpenClaw is ready to go", Find<TextBlock>(complete, "SubtitleText").Text);
+                Assert.Equal(Visibility.Collapsed, Find<Border>(complete, "ErrorCard").Visibility);
+                output.WriteLine("Final SIGTERM: CompletePage, All set!, error card collapsed.");
+            }
+            else
+            {
+                await WaitAsync(() =>
+                    ReferenceEquals(frame.Content, wizard) &&
+                    Find<TextBlock>(wizard, "ErrorText").Text == terminalError &&
+                    Equals(Find<Button>(wizard, "PrimaryButton").Content, "Start wizard again"),
+                    $"{phase} SIGTERM stays an error");
+                Assert.Equal("Wizard needs attention", Find<TextBlock>(wizard, "StatusText").Text);
+                Assert.Equal(Visibility.Visible, Find<TextBlock>(wizard, "ErrorText").Visibility);
+                output.WriteLine($"{phase} SIGTERM: WizardPage, Wizard needs attention, Start wizard again.");
+            }
+            Assert.Contains(server.Requests, request => request.Method == "wizard.start");
+            Assert.Equal(hasAutomaticStep ? 2 : 1, nextRequests);
+        });
+    }
+
+    [Theory]
     [InlineData(SetupGatewayRoute.Existing, false)]
     [InlineData(SetupGatewayRoute.Remote, false)]
     [InlineData(SetupGatewayRoute.Existing, true)]
