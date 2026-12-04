@@ -100,9 +100,14 @@ public class GatewayConnectionManagerTests : IDisposable
             .WaitAsync(StepTimeout);
 
         Assert.Equal(2, Volatile.Read(ref handshakes));
-        Assert.Collection(server.Requests.Where(request => request.Method == "update.runs.get"),
-            request => Assert.NotEqual("ok", request.Outcome),
-            request => Assert.Equal("ok", request.Outcome));
+        var receiptOutcomes = server.Requests
+            .Where(request => request.Method == "update.runs.get")
+            .Select(request => request.Outcome)
+            .ToArray();
+        Assert.True(receiptOutcomes.Length == 2,
+            $"Expected exactly two update.runs.get requests (error:UNAVAILABLE, then ok) but saw {receiptOutcomes.Length}: " +
+            $"[{string.Join(", ", receiptOutcomes)}]. A third request means the manager retried after the receipt was confirmed.");
+        Assert.Equal(new[] { "error:UNAVAILABLE", "ok" }, receiptOutcomes);
     }
 
     [Fact]
