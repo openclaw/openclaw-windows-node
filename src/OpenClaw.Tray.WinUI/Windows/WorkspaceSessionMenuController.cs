@@ -30,6 +30,12 @@ internal sealed class WorkspaceSessionMenuController
     private readonly Action<string> _leaveSession;
     private readonly Action<string, InfoBarSeverity> _showMessage;
     private readonly Action<string, Exception> _reportError;
+    private readonly Func<bool> _canMutate;
+    private readonly Action _mutationBlocked;
+    private readonly Action<string, Func<Task>>? _showArchiveUndo;
+    private readonly Action _clearArchiveUndo;
+    private readonly AppNotificationService? _archiveNotifications;
+    private PendingArchiveUndo? _pendingArchiveUndo;
     private bool _dialogOpen;
 
     public WorkspaceSessionMenuController(
@@ -41,7 +47,12 @@ internal sealed class WorkspaceSessionMenuController
         Func<SessionCreateRequest, Task> forkSession,
         Action<string> leaveSession,
         Action<string, InfoBarSeverity> showMessage,
-        Action<string, Exception> reportError)
+        Action<string, Exception> reportError,
+        Func<bool>? canMutate = null,
+        Action? mutationBlocked = null,
+        Action<string, Func<Task>>? showArchiveUndo = null,
+        Action? clearArchiveUndo = null,
+        AppNotificationService? archiveNotifications = null)
     {
         _client = client;
         _findSession = findSession;
@@ -52,6 +63,12 @@ internal sealed class WorkspaceSessionMenuController
         _leaveSession = leaveSession;
         _showMessage = showMessage;
         _reportError = reportError;
+        _canMutate = canMutate ?? (() => true);
+        _mutationBlocked = mutationBlocked ?? (() => { });
+        _showArchiveUndo = showArchiveUndo;
+        _clearArchiveUndo = clearArchiveUndo ?? (() => { });
+        if (showArchiveUndo is not null) ArgumentNullException.ThrowIfNull(archiveNotifications);
+        _archiveNotifications = archiveNotifications;
         Flyout.Opening += OnFlyoutOpening;
     }
 
@@ -65,6 +82,48 @@ internal sealed class WorkspaceSessionMenuController
         return flyout;
     }
 
+    internal IReadOnlyList<WorkspaceSessionMenuEntry> BuildRowActions(WorkspaceSession session)
+    {
+        var client = _client();
+        if (client is null || !HasRowWriteAccess(client) || !_canMutate())
+            return [];
+        var info = _findSession(session.Key);
+        var mainState = SessionActionPlanner.ResolveMainState(
+            session.Key,
+            rowIsMain: info?.IsMain,
+            mainSessionKey: client.MainSessionKey,
+            sessions: _activeSessions());
+        return WorkspaceSessionMenu.BuildRowActions(new WorkspaceSessionMenuState(
+            session.IsPinned,
+            session.IsUnread,
+            session.IsArchived,
+            !string.IsNullOrWhiteSpace(info?.SessionId),
+            mainState,
+            true));
+    }
+
+    internal Task ExecuteRowActionAsync(WorkspaceSessionMenuAction action, WorkspaceSession session)
+    {
+        var client = _client();
+        if (client is { IsConnectedToGateway: true } && !HasRowWriteAccess(client))
+        {
+            _showMessage(LocalizationHelper.GetString("SessionsHub_ReadOnlyBody"), InfoBarSeverity.Warning);
+            return Task.CompletedTask;
+        }
+        return RunAsync(action, session, _findSession(session.Key));
+    }
+
+    private static bool HasRowWriteAccess(IOperatorGatewayClient client) =>
+        new SessionsHubPermissions(client.IsConnectedToGateway, client.GrantedOperatorScopes, client.AdvertisedServerMethods).CanWrite;
+
+    internal bool OffersArchiveUndo(string key) =>
+        _pendingArchiveUndo is { Started: false } undo && undo.Session.Key == key;
+
+    internal void ClearPendingArchiveUndo()
+    {
+        _pendingArchiveUndo = null;
+        _clearArchiveUndo();
+    }
 
     /// <summary>
     /// Background read acknowledgement uses the same acceptance contract, but
@@ -154,7 +213,7 @@ internal sealed class WorkspaceSessionMenuController
                 ? null
                 : FluentIconCatalog.Build(IconGlyph(entry.Icon)),
             AccessKey = entry.AccessKey,
-            IsEnabled = entry.IsEnabled,
+            IsEnabled = entry.IsEnabled && (!IsMutation(entry.Action) || _canMutate()),
         };
         AutomationProperties.SetAutomationId(item, $"WorkspaceSessionMenu{entry.Action}");
         if (entry.IsDestructive)
@@ -189,6 +248,13 @@ internal sealed class WorkspaceSessionMenuController
         _ => FluentIconCatalog.Copy,
     };
 
+    /// <summary>
+    /// Runs one shared session-menu action outside this controller's own flyout
+    /// (the Settings Sessions page), so both surfaces use the same dialogs, guards and wording.
+    /// </summary>
+    internal Task ExecuteAsync(WorkspaceSessionMenuAction action, WorkspaceSession session, SessionInfo? info) =>
+        RunAsync(action, session, info);
+
     private async Task RunAsync(WorkspaceSessionMenuAction action, WorkspaceSession session, SessionInfo? info)
     {
         try
@@ -218,6 +284,8 @@ internal sealed class WorkspaceSessionMenuController
             _showMessage(WorkspaceWindow.Text("ConnectionRequired"), InfoBarSeverity.Error);
             return;
         }
+        if (IsMutation(action) && !EnsureMutationAllowed())
+            return;
 
         var operation = client is null ? null : new WorkspaceSessionOperation(client, _client);
         switch (action)
@@ -284,14 +352,85 @@ internal sealed class WorkspaceSessionMenuController
                 return;
             }
         }
+        if (!EnsureMutationAllowed())
+            return;
         await operation.PatchAsync(session.Key, WorkspaceSessionMenu.ArchivePatch(!session.IsArchived, info?.SessionId));
         if (!session.IsArchived)
+        {
             _leaveSession(session.Key);
+            if (_showArchiveUndo is not null)
+            {
+                var undo = new PendingArchiveUndo(session, info, operation);
+                _pendingArchiveUndo = undo;
+                _showArchiveUndo(
+                    LocalizationHelper.Format("SessionsHub_ArchivedFormat", session.Title),
+                    () => UndoArchiveAsync(undo));
+            }
+        }
         await RefreshAsync(operation);
+    }
+
+    private async Task UndoArchiveAsync(PendingArchiveUndo undo)
+    {
+        if (!ReferenceEquals(_pendingArchiveUndo, undo) || undo.Started)
+            return;
+
+        undo.Started = true;
+        _clearArchiveUndo();
+        bool OwnsNotice() => ReferenceEquals(_pendingArchiveUndo, undo);
+        try
+        {
+            if (!EnsureMutationAllowed())
+                return;
+            undo.Operation.RequireCurrent();
+            if (!HasRowWriteAccess(undo.Operation.Client))
+            {
+                _showMessage(LocalizationHelper.GetString("SessionsHub_ReadOnlyBody"), InfoBarSeverity.Warning);
+                return;
+            }
+            var patch = WorkspaceSessionMenu.ArchivePatch(false, undo.Info?.SessionId);
+            if (undo.Session.IsPinned)
+                patch.Pinned = true;
+            await undo.Operation.PatchAsync(undo.Session.Key, patch);
+            if (OwnsNotice())
+                _showMessage(LocalizationHelper.Format("SessionsHub_UnarchivedFormat", undo.Session.Title),
+                    InfoBarSeverity.Success);
+            await RefreshAsync(undo.Operation);
+        }
+        catch (Exception ex)
+        {
+            if (!OwnsNotice())
+            {
+                new AppLogger().Warn($"[Workspace] Superseded archive Undo was not confirmed ({ex.GetType().Name}).");
+                // Use the in-app Inbox, not the shared banner that may now hold another session's Undo.
+                // Never attach an old gateway's session title or its raw error to a new connection.
+                var current = undo.Operation.IsCurrent;
+                _archiveNotifications!.Show(new AppNotification
+                {
+                    Source = "workspace",
+                    Title = current ? undo.Session.Title : LocalizationHelper.GetString("SessionsHub_Undo"),
+                    Message = !current || ex is WorkspaceSessionConnectionChangedException ? WorkspaceWindow.Text("SessionConnectionChanged")
+                        : ex is TimeoutException ? WorkspaceWindow.Text("SessionActionTimedOut")
+                        : LocalizationHelper.GetString("SessionsHub_UndoFailed"),
+                    Severity = AppNotificationSeverity.Error,
+                });
+            }
+            else if (ex is WorkspaceSessionConnectionChangedException or TimeoutException)
+                _showMessage(WorkspaceWindow.Text(ex is TimeoutException ? "SessionActionTimedOut" : "SessionConnectionChanged"),
+                    InfoBarSeverity.Error);
+            else
+                _reportError("session-archive-undo", ex);
+        }
+        finally
+        {
+            if (OwnsNotice()) ClearPendingArchiveUndo();
+        }
     }
 
     private async Task PatchAsync(WorkspaceSessionOperation operation, string key, SessionPatch patch)
     {
+        if (!EnsureMutationAllowed())
+            return;
         await operation.PatchAsync(key, patch);
         await RefreshAsync(operation);
     }
@@ -423,6 +562,8 @@ internal sealed class WorkspaceSessionMenuController
         if (prompt is not null && !await ConfirmAsync(prompt))
             return;
         operation.RequireCurrent();
+        if (!EnsureMutationAllowed())
+            return;
 
         if (kind == SessionActionKind.Delete)
         {
@@ -460,6 +601,19 @@ internal sealed class WorkspaceSessionMenuController
             }
         }
     }
+
+    private bool EnsureMutationAllowed()
+    {
+        if (_canMutate())
+            return true;
+        _mutationBlocked();
+        return false;
+    }
+
+    private static bool IsMutation(WorkspaceSessionMenuAction action) => action is
+        WorkspaceSessionMenuAction.TogglePin or WorkspaceSessionMenuAction.Rename or WorkspaceSessionMenuAction.ToggleUnread
+        or WorkspaceSessionMenuAction.ToggleArchive or WorkspaceSessionMenuAction.Fork or WorkspaceSessionMenuAction.Reset
+        or WorkspaceSessionMenuAction.Compact or WorkspaceSessionMenuAction.Delete;
 
     private async Task<bool> ConfirmAsync(SessionActionPrompt prompt)
     {
@@ -539,5 +693,14 @@ internal sealed class WorkspaceSessionMenuController
         {
             _reportError("export-transcript", ex);
         }
+
+    }
+
+    private sealed record PendingArchiveUndo(
+        WorkspaceSession Session,
+        SessionInfo? Info,
+        WorkspaceSessionOperation Operation)
+    {
+        public bool Started { get; set; }
     }
 }

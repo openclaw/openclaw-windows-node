@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Telemetry;
 using OpenClaw.Connection.NativeGateway;
@@ -81,6 +82,14 @@ public sealed class GatewayConnectionManager :
     private readonly object _operatorProtocolCompatibilityLock = new();
     private readonly object _connectionIntentLock = new();
     private readonly HashSet<string> _userDisconnectedGatewayIds = new(StringComparer.Ordinal);
+    // Planned-restart state per gateway: the last update run observed and when it was observed.
+    private readonly Dictionary<string, (GatewayUpdateRunObservation Run, DateTime ObservedAt)> _gatewayUpdateRuns =
+        new(StringComparer.Ordinal);
+    /// <summary>
+    /// How long a running update observation defers crash repair. A Gateway that has not come back
+    /// by then is treated as crashed, so a failed update cannot disable repair indefinitely.
+    /// </summary>
+    internal static readonly TimeSpan GatewayUpdateRestartWindow = TimeSpan.FromMinutes(5);
     // Shared exclusive lease serializing destructive gateway lifecycle operations (manual WSL
     // start/stop/restart vs auto-repair distro restart). _manualLeaseHolders counts manual holders so
     // the monitor can additionally suppress starting new repairs while a manual action runs.
@@ -636,7 +645,8 @@ public sealed class GatewayConnectionManager :
 
             var operatorOperationCancellation = _operationCts!.Token;
             async Task<ReconnectAuthorizationResult> AuthorizeLiveCredentialHandoffAsync(
-                CancellationToken cancellationToken)
+                CancellationToken cancellationToken,
+                bool allowRuntimeStart)
             {
                 // Clear the assistant-media HTTP credential up front so any
                 // in-flight media request never outlives this handoff attempt;
@@ -651,7 +661,8 @@ public sealed class GatewayConnectionManager :
                             IsAutomaticReconnectAllowed(record.Id),
                         operatorOperationCancellation,
                         cancellationToken,
-                        "operator")
+                        "operator",
+                        allowRuntimeStart)
                     .ConfigureAwait(false);
                 if (!authorization.Allowed &&
                     authorization.FailureKind != GatewayErrorKind.Unknown)
@@ -673,7 +684,7 @@ public sealed class GatewayConnectionManager :
                     if (currentRecord is not null)
                     {
                         GatewayCredential? currentHttpFallback = null;
-                        if (string.IsNullOrWhiteSpace(currentRecord.SharedGatewayToken))
+                        if (string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
                         {
                             currentHttpFallback = _credentialResolver.ResolveOperator(
                                 currentRecord,
@@ -694,7 +705,8 @@ public sealed class GatewayConnectionManager :
                             var httpAuthorization = await AuthorizeCredentialForEndpointAsync(
                                     currentRecord,
                                     reconnectHttpCredential,
-                                    cancellationToken)
+                                    cancellationToken,
+                                    allowRuntimeStart: allowRuntimeStart)
                                 .ConfigureAwait(false);
                             if (IsCurrentGatewayAttempt(gen, record.Id) &&
                                 IsAutomaticReconnectAllowed(record.Id))
@@ -719,15 +731,18 @@ public sealed class GatewayConnectionManager :
                 return authorization;
             }
 
+            // The handshake runs on an already-open socket, so it may only re-inspect ownership.
+            // Starting or waiting for the Gateway happens before the reconnect opens a new socket.
             lifecycle.DataClient.HandshakeAuthorizationAsync =
-                AuthorizeLiveCredentialHandoffAsync;
+                cancellationToken => AuthorizeLiveCredentialHandoffAsync(cancellationToken, allowRuntimeStart: false);
             lifecycle.DataClient.ReconnectAuthorizationAsync =
-                AuthorizeLiveCredentialHandoffAsync;
+                cancellationToken => AuthorizeLiveCredentialHandoffAsync(cancellationToken, allowRuntimeStart: true);
             _activeLifecycle = lifecycle;
             OperatorClientChanged?.Invoke(this, new OperatorClientChangedEventArgs
             {
                 OldClient = null,
-                NewClient = lifecycle.DataClient
+                NewClient = lifecycle.DataClient,
+                GatewayRecordId = record.Id
             });
 
             // Subscribe to client events with generation and gateway guards.
@@ -761,7 +776,12 @@ public sealed class GatewayConnectionManager :
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 _ = HandleHandshakeSucceededAsync(gen);
+                ObserveBackgroundFault(
+                    ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId, operatorOperationCancellation),
+                    "[ConnMgr] Could not reconcile the active gateway update");
             };
+            lifecycle.DataClient.UpdateRunChanged += (s, update) =>
+                ObserveGatewayUpdate(gen, subscribedGatewayId, update);
             lifecycle.DataClient.DeviceTokenReceived += (s, e) =>
             {
                 ObserveBackgroundFault(
@@ -1115,15 +1135,25 @@ public sealed class GatewayConnectionManager :
         }
     }
 
-    public async Task DisconnectByUserAsync()
+    public async Task DisconnectByUserAsync(string? gatewayId = null)
     {
         ThrowIfDisposed();
         await _transitionSemaphore.WaitAsync();
         try
         {
-            var gatewayId = _registry.ActiveGatewayId;
-            if (gatewayId is not null)
-                SetGatewayConnectionIntent(gatewayId, shouldBeConnected: false);
+            var targetGatewayId = gatewayId ?? _registry.ActiveGatewayId;
+            if (targetGatewayId is not null)
+                SetGatewayConnectionIntent(targetGatewayId, shouldBeConnected: false);
+
+            // Saved-row removal has already cleared the registry's active id. Pin teardown
+            // to its live owner so a queued switch cannot disconnect the replacement.
+            // A failed connect/stop can retain runtime or published state without a client.
+            var ownedGatewayId = _activeGatewayRecordId ?? _nativeGatewayRecord?.Id
+                ?? _stateMachine.Current.GatewayId;
+            if (gatewayId is not null &&
+                !string.Equals(ownedGatewayId, gatewayId, StringComparison.Ordinal))
+                return;
+
             await DisconnectCoreAsync(stopNativeGateway: true);
         }
         finally
@@ -1190,42 +1220,41 @@ public sealed class GatewayConnectionManager :
         await _transitionSemaphore.WaitAsync(cancellationToken);
         try
         {
-            if (!IsAutomaticReconnectAllowed(gatewayId))
-                return false;
-
-            if (!string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal))
-                return false;
-
-            cancellationToken.ThrowIfCancellationRequested();
-            await DisconnectCoreAsync();
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // Re-validate under the same semaphore hold before connecting: an out-of-band SetActive
-            // (e.g. a UI gateway switch that mutates the registry outside this manager) could have
-            // changed the active gateway while we were disconnecting. Fail closed if so.
-            if (!string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal))
-                return false;
-            if (!IsAutomaticReconnectAllowed(gatewayId))
-                return false;
-
-            // Connect the PINNED gateway id, not "whatever is active now" — ConnectCoreAsync otherwise
-            // re-reads ActiveGatewayId, which the UI can mutate outside this semaphore, so an
-            // unpinned connect could bring up a different gateway than the one this repair targeted.
-            await ConnectCoreAsync(gatewayId, operation: "reconnect");
-
-            // Report whether a connection was actually LAUNCHED for the pinned gateway. ConnectCoreAsync
-            // bails to the Error state (without creating a client) when the record was removed mid-flight
-            // or credential resolution failed — returning true there would let auto-repair treat a
-            // credential failure as "reconnected, just unverified" and restart WSL, which cannot fix
-            // credentials. Require a non-Error operator state AND the pinned record still active.
-            return _stateMachine.Current.OperatorState is not RoleConnectionState.Error
-                && _registry.GetById(gatewayId) is not null
-                && string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal);
+            return await ReconnectIfCurrentCoreAsync(gatewayId, cancellationToken);
         }
         finally
         {
             _transitionSemaphore.Release();
         }
+    }
+
+    /// <summary>Caller must hold <see cref="_transitionSemaphore"/>.</summary>
+    private async Task<bool> ReconnectIfCurrentCoreAsync(
+        string gatewayId,
+        CancellationToken cancellationToken)
+    {
+        if (!IsAutomaticReconnectAllowed(gatewayId))
+            return false;
+
+        if (!string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal))
+            return false;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await DisconnectCoreAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Registry writes can occur outside the transition semaphore.
+        if (!string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal))
+            return false;
+        if (!IsAutomaticReconnectAllowed(gatewayId))
+            return false;
+
+        await ConnectCoreAsync(gatewayId, operation: "reconnect");
+
+        // Credential failure or record removal must not look like a launched reconnect to auto-repair.
+        return _stateMachine.Current.OperatorState is not RoleConnectionState.Error
+            && _registry.GetById(gatewayId) is not null
+            && string.Equals(_registry.ActiveGatewayId, gatewayId, StringComparison.Ordinal);
     }
 
     public async Task<bool> RecoverSshTunnelAsync(SshTunnelExit tunnelExit)
@@ -1556,6 +1585,110 @@ public sealed class GatewayConnectionManager :
         {
             return !_userDisconnectedGatewayIds.Contains(gatewayId);
         }
+    }
+
+    public bool IsAutomaticGatewayRepairAllowed(string gatewayId)
+    {
+        if (string.IsNullOrWhiteSpace(gatewayId))
+            return false;
+
+        lock (_connectionIntentLock)
+        {
+            return !_userDisconnectedGatewayIds.Contains(gatewayId) &&
+                !IsGatewayUpdateRestartPendingLocked(gatewayId);
+        }
+    }
+
+    private bool IsGatewayUpdateRestartPendingLocked(string gatewayId) =>
+        _gatewayUpdateRuns.TryGetValue(gatewayId, out var entry) &&
+        entry.Run.IsRunning &&
+        _clock.UtcNow - entry.ObservedAt < GatewayUpdateRestartWindow;
+
+    private void ObserveGatewayUpdate(long generation, string gatewayId, GatewayUpdateRunObservation update)
+    {
+        lock (_connectionIntentLock)
+        {
+            if (!IsCurrentGatewayAttempt(generation, gatewayId))
+                return;
+
+            if (_gatewayUpdateRuns.TryGetValue(gatewayId, out var entry))
+            {
+                var previous = entry.Run;
+                if (update.UpdatedAtMs < previous.UpdatedAtMs ||
+                    (!update.IsRunning && update.RunId != previous.RunId) ||
+                    (update.RunId == previous.RunId && update.IsRunning &&
+                     (!previous.IsRunning || update.UpdatedAtMs is null)))
+                    return;
+            }
+
+            _gatewayUpdateRuns[gatewayId] = (update, _clock.UtcNow);
+        }
+    }
+
+    /// <summary>
+    /// Runs after each handshake. The Gateway is back, so the planned-restart state survives only
+    /// when its receipt still reports the same run as running. A missing method or scope, a failed
+    /// lookup or an unknown run clears it, so a later outage takes the crash path.
+    /// </summary>
+    private async Task ReconcileGatewayUpdateAsync(
+        OpenClawGatewayClient client, long generation, string gatewayId, CancellationToken cancellationToken)
+    {
+        const string method = "update.runs.get";
+        const int maxAttempts = 3;
+        var requestBudget = TimeSpan.FromSeconds(5);
+        GatewayUpdateRunObservation? active;
+        lock (_connectionIntentLock)
+        {
+            active = _gatewayUpdateRuns.TryGetValue(gatewayId, out var entry) && entry.Run.IsRunning
+                ? entry.Run
+                : null;
+        }
+
+        if (active is null || client.SessionMutationConnectionEpoch is not { } epoch)
+            return;
+
+        var receipt = active with { IsRunning = false };
+        var canQuery = client.AdvertisedServerMethods.Contains(method, StringComparer.Ordinal) &&
+            client.GrantedOperatorScopes.Contains("operator.admin", StringComparer.Ordinal);
+        for (var attempt = 1; canQuery && attempt <= maxAttempts; attempt++)
+        {
+            if (cancellationToken.IsCancellationRequested ||
+                client.SessionMutationConnectionEpoch != epoch ||
+                !IsCurrentGatewayAttempt(generation, gatewayId))
+                return;
+
+            JsonElement response;
+            try
+            {
+                response = await client.SendBoundedRequestOnConnectionAsync(
+                    method, new { runId = active.RunId }, epoch, requestBudget, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (attempt < maxAttempts &&
+                !cancellationToken.IsCancellationRequested &&
+                (ex is GatewayRequestNotSentException or GatewayRequestOutcomeUnknownException ||
+                 GatewayRequestErrors.Code(ex) == "UNAVAILABLE"))
+            {
+                await _reconnectDelay(TimeSpan.FromMilliseconds(250 * attempt))
+                    .WaitAsync(cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.Warn($"[ConnMgr] Could not read the gateway update receipt: {ex.Message}");
+                break;
+            }
+
+            if (response.ValueKind == JsonValueKind.Object &&
+                response.TryGetProperty("run", out var run) &&
+                GatewayUpdateRunObservation.Parse(run) is { } parsed &&
+                parsed.RunId == active.RunId)
+                receipt = parsed;
+            break;
+        }
+
+        if (!cancellationToken.IsCancellationRequested && client.SessionMutationConnectionEpoch == epoch)
+            ObserveGatewayUpdate(generation, gatewayId, receipt);
     }
 
     /// <summary>
@@ -2450,12 +2583,14 @@ public sealed class GatewayConnectionManager :
         GatewayRecord record,
         GatewayCredential credential,
         CancellationToken cancellationToken,
-        bool requireSshTunnelOwnership = false)
+        bool requireSshTunnelOwnership = false,
+        bool allowRuntimeStart = true,
+        bool retryManagedUpdateStartup = false)
     {
         if (record.NativePackageFamilyName is not null)
         {
             return await NativeGatewayEndpointSecurity.AuthorizeAsync(
-                _nativeGatewayRuntime, record, cancellationToken).ConfigureAwait(false);
+                _nativeGatewayRuntime, record, cancellationToken, allowRuntimeStart).ConfigureAwait(false);
         }
         if (record.SshTunnel is not null)
         {
@@ -2518,6 +2653,22 @@ public sealed class GatewayConnectionManager :
             return EndpointCredentialAuthorization.AllowWithProof(
                 EndpointOwnershipProof.ForManagedGateway(provenance));
 
+        if (retryManagedUpdateStartup &&
+            (provenance.Kind == GatewayEndpointProvenanceKind.NoListener ||
+             provenance is
+             {
+                 Kind: GatewayEndpointProvenanceKind.UnknownListener,
+                 FailureReason: GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged
+                     or GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening,
+             }))
+        {
+            return new EndpointCredentialAuthorization(
+                false,
+                GatewayErrorKind.Network,
+                "Waiting for the managed WSL Gateway to own its listener after the update restart.",
+                Retryable: true);
+        }
+
         if (provenance.Kind == GatewayEndpointProvenanceKind.NoListener)
         {
             return new EndpointCredentialAuthorization(
@@ -2540,7 +2691,8 @@ public sealed class GatewayConnectionManager :
         Func<bool> isCurrentAttempt,
         CancellationToken operationCancellationToken,
         CancellationToken handshakeCancellationToken,
-        string role)
+        string role,
+        bool allowRuntimeStart = true)
     {
         var budget = expectedRecord.NativePackageFamilyName is not null
             ? NativeGatewayEndpointSecurity.CredentialHandoffTimeout : _credentialHandoffTimeout;
@@ -2571,11 +2723,22 @@ public sealed class GatewayConnectionManager :
                     $"The active gateway endpoint, credentials, or SSH configuration changed before the {role} credential handoff.");
             }
 
+            // Only retry before opening a fresh socket. Ownership observed later
+            // cannot authorize a handshake on an already-open socket.
+            bool retryManagedUpdateStartup;
+            lock (_connectionIntentLock)
+            {
+                retryManagedUpdateStartup = allowRuntimeStart &&
+                    IsGatewayUpdateRestartPendingLocked(currentRecord.Id);
+            }
+
             var authorization = await AuthorizeCredentialForEndpointAsync(
                     currentRecord,
                     credential,
                     linkedCts.Token,
-                    requireSshTunnelOwnership: true)
+                    requireSshTunnelOwnership: true,
+                    allowRuntimeStart: allowRuntimeStart,
+                    retryManagedUpdateStartup: retryManagedUpdateStartup)
                 .ConfigureAwait(false);
             if (!isCurrentAttempt())
             {
@@ -2609,9 +2772,10 @@ public sealed class GatewayConnectionManager :
             return new ReconnectAuthorizationResult(
                 authorization.Allowed,
                 authorization.FailureKind,
-                authorization.Detail);
+                authorization.Detail,
+                authorization.Retryable);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error)
         {
             if (!isCurrentAttempt() || operationCancellationToken.IsCancellationRequested)
             {
@@ -2621,12 +2785,16 @@ public sealed class GatewayConnectionManager :
                     $"{role} connection attempt was superseded or canceled.");
             }
 
+            // The outer budget can expire during Companion's own start, which the runtime rolls back.
+            // Retrying would repeat that start, so that timeout stays terminal. A budget spent only
+            // observing (waiting for the lifecycle gate or an external start) started nothing.
             return new ReconnectAuthorizationResult(
                 false,
                 GatewayErrorKind.Network,
                 expectedRecord.NativePackageFamilyName is not null
                     ? $"Timed out starting or re-verifying the owned native Gateway before the {role} credential handoff."
-                    : $"Timed out re-verifying the owned SSH listener before the {role} credential handoff.");
+                    : $"Timed out re-verifying the owned SSH listener before the {role} credential handoff.",
+                Retryable: error is NativeGatewayObservationCanceledException);
         }
     }
 
@@ -2766,7 +2934,7 @@ public sealed class GatewayConnectionManager :
 
             var currentRecord = _registry.GetById(gatewayRecordId);
             if (currentRecord is null ||
-                !string.IsNullOrWhiteSpace(currentRecord.SharedGatewayToken))
+                !string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
             {
                 return;
             }
@@ -3321,7 +3489,8 @@ public sealed class GatewayConnectionManager :
             Func<bool> isCurrentAttempt,
             CancellationToken operationCancellationToken,
             CancellationToken handshakeCancellationToken,
-            string role) =>
+            string role,
+            bool allowRuntimeStart) =>
         AuthorizeCredentialHandoffAsync(
             expectedRecord,
             credential,
@@ -3329,7 +3498,8 @@ public sealed class GatewayConnectionManager :
             isCurrentAttempt,
             operationCancellationToken,
             handshakeCancellationToken,
-            role);
+            role,
+            allowRuntimeStart);
 
     Task<bool> IEndpointCredentialSecurity.IsRecoverySafeEndpointAsync(
         GatewayRecord record,
@@ -3364,14 +3534,19 @@ public sealed class GatewayConnectionManager :
         try
         {
             await _reconnectDelay(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false);
-            if (_disposed ||
-                !((INodeLifecycleSource)this).IsCurrentLifecycle(request.Attempt) ||
-                request.Attempt.GatewayRecordId is null)
+            if (_disposed || request.Attempt.GatewayRecordId is null)
             {
                 return;
             }
 
-            await ReconnectIfCurrentAsync(request.Attempt.GatewayRecordId)
+            using var lease = await ((IGatewayAttemptLeaseSource)this)
+                .AcquireCurrentAttemptAsync(request.Attempt, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (lease is null)
+                return;
+
+            await ReconnectIfCurrentCoreAsync(
+                    request.Attempt.GatewayRecordId, CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (ObjectDisposedException)

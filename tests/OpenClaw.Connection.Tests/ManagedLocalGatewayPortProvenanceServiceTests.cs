@@ -68,11 +68,12 @@ public class ManagedLocalGatewayPortProvenanceServiceTests
         Assert.Equal(
             ["-d", "OpenClawE2E-test", "--", "bash", "-s"],
             probe.StartInfo.ArgumentList);
-        Assert.Contains("pid=$(systemctl", probe.StandardInput, StringComparison.Ordinal);
+        Assert.Contains("systemctl --user show openclaw-gateway -p MainPID -p ControlGroup",
+            probe.StandardInput, StringComparison.Ordinal);
         Assert.Contains("ss -ltnp", probe.StandardInput, StringComparison.Ordinal);
         Assert.DoesNotContain("ss -4", probe.StandardInput, StringComparison.Ordinal);
         Assert.DoesNotContain("ss -6", probe.StandardInput, StringComparison.Ordinal);
-        Assert.Contains("pid=$pid,", probe.StandardInput, StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', probe.StandardInput);
         Assert.DoesNotContain("$pid", string.Join(" ", probe.StartInfo.ArgumentList), StringComparison.Ordinal);
     }
 
@@ -185,6 +186,7 @@ public class ManagedLocalGatewayPortProvenanceServiceTests
 
         Assert.Equal(GatewayEndpointProvenanceKind.UnknownListener, result.Kind);
         Assert.Contains("outside the trusted WSL install locations", result.Detail);
+        Assert.Equal(GatewayEndpointProvenanceFailureReason.None, result.FailureReason);
     }
 
     [Fact]
@@ -252,7 +254,63 @@ public class ManagedLocalGatewayPortProvenanceServiceTests
         var result = service.Inspect(ManagedRecord());
 
         Assert.Equal(GatewayEndpointProvenanceKind.UnknownListener, result.Kind);
-        Assert.Contains("does not report its systemd gateway MainPID owning port", result.Detail);
+        Assert.Contains("does not report its systemd gateway service owning port", result.Detail);
+        Assert.Equal(
+            GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening,
+            result.FailureReason);
+    }
+
+    [Fact]
+    public void Inspect_DualStackTrustedRelayWithoutGuestOwner_IsRetryableOwnerWait()
+    {
+        var platform = new FakePlatform { ExpectedDistroListening = false };
+        var start = new DateTime(2026, 7, 24, 1, 0, 0, DateTimeKind.Utc);
+        platform.Listeners.Add(new WindowsTcpListenerInfo(
+            IPAddress.Loopback,
+            18789,
+            102,
+            "wslrelay",
+            @"C:\Program Files\WSL\wslrelay.exe",
+            start));
+        platform.Listeners.Add(new WindowsTcpListenerInfo(
+            IPAddress.IPv6Loopback,
+            18789,
+            102,
+            "wslrelay",
+            @"C:\Program Files\WSL\wslrelay.exe",
+            start));
+        var service = new ManagedLocalGatewayPortProvenanceService(platform, NullLogger.Instance);
+
+        var result = service.Inspect(ManagedRecord());
+
+        Assert.Equal(GatewayEndpointProvenanceKind.UnknownListener, result.Kind);
+        Assert.Equal(
+            GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening,
+            result.FailureReason);
+    }
+
+    [Fact]
+    public void Inspect_TrustedRelayBesideForeignListenerWithoutGuestOwner_IsNotRetryable()
+    {
+        var platform = new FakePlatform { ExpectedDistroListening = false };
+        platform.Listeners.Add(new WindowsTcpListenerInfo(
+            IPAddress.Loopback,
+            18789,
+            102,
+            "wslrelay",
+            @"C:\Program Files\WSL\wslrelay.exe"));
+        platform.Listeners.Add(new WindowsTcpListenerInfo(
+            IPAddress.IPv6Loopback,
+            18789,
+            103,
+            "node",
+            @"C:\Tools\node.exe"));
+        var service = new ManagedLocalGatewayPortProvenanceService(platform, NullLogger.Instance);
+
+        var result = service.Inspect(ManagedRecord());
+
+        Assert.Equal(GatewayEndpointProvenanceKind.UnknownListener, result.Kind);
+        Assert.Equal(GatewayEndpointProvenanceFailureReason.None, result.FailureReason);
     }
 
     [Fact]

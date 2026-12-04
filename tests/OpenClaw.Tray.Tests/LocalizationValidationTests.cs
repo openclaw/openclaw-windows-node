@@ -36,8 +36,8 @@ public class LocalizationValidationTests
         // provider/model ID placeholders are literal identifier examples.
         "DefaultModelPage_CustomApiAnthropic.Content",
         "DefaultModelPage_CustomApiOpenAiResponses.Content",
-        "DefaultModelPage_CustomProviderId.PlaceholderText",
-        "DefaultModelPage_CustomProviderModels.PlaceholderText",
+        "DefaultModelPage_CustomProviderIdField.PlaceholderText",
+        "DefaultModelPage_CustomProviderModelsField.PlaceholderText",
         // Updater dependency recovery is seeded in English across every locale.
         // Translate the explanation and manual-release action together after review.
         "Update_Message_Unavailable",
@@ -83,9 +83,9 @@ public class LocalizationValidationTests
         // supported locales per onboarding terminology.
         "DiagnosticsPage_Section_Gateway.Text",
         // Sample IDs / brand identifiers — same across locales.
-        "VoiceSettingsPage_ElevenLabsVoiceIdBox.PlaceholderText",
-        "VoiceSettingsPage_ElevenLabsModelBox.PlaceholderText",
-        "VoiceSettingsPage_MiniMaxModelBox.PlaceholderText",
+        "VoiceSettingsPage_ElevenLabsVoiceIdField.PlaceholderText",
+        "VoiceSettingsPage_ElevenLabsModelField.PlaceholderText",
+        "VoiceSettingsPage_MiniMaxModelField.PlaceholderText",
         // Capability command identifier — should match the wire/API name.
         "NotificationsPage_MetadataSystemRun",
         // Punctuation-only layout format; localized parts are supplied by
@@ -127,10 +127,9 @@ public class LocalizationValidationTests
         "PermissionsPage_Cap_SystemRun_Label",
         "PermissionsPage_Cap_SystemRun_Description",
         "PermissionsPage_NodeStatus_Disabled",
-        // Gateway info strings remain seeded in English across locales until
+        // Gateway info row labels remain seeded in English across locales until
         // the next translation pass; they are still present everywhere so
         // resource-key parity remains strict.
-        "SettingsPage_GatewayInfoExpander.Header",
         "SettingsPage_GatewayInfoLabel_Version.Text",
         "SettingsPage_GatewayInfoLabel_Protocol.Text",
         "SettingsPage_GatewayInfoLabel_AuthMode.Text",
@@ -248,13 +247,6 @@ public class LocalizationValidationTests
         // Canonical product surface name, unchanged across locales.
         "SandboxPage_Title.Text",
         "SandboxPage_OneDrive.Text",
-        // SessionsPage runtime accessibility strings — seeded English-only across
-        // all 5 locales using the deferred-translation pattern. These are
-        // tooltip / AutomationProperties.Name overrides on the OpenChat button.
-        // Same precedent as the PermissionsPage / InstancesPage / ConfigPage
-        // runtime keys above.
-        "SessionsPage_OpenChatButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip",
-        "SessionsPage_OpenChatButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name",
         // CronPage / InfoBar / HubWindow nav / CommandCenter runtime strings —
         // seeded English-only across all 5 locales using the deferred-translation
         // pattern. Fetched at runtime via LocalizationHelper. Same precedent as
@@ -372,7 +364,6 @@ public class LocalizationValidationTests
 
     private static readonly string[] RequiredLocalizedAccessibilityKeys =
     [
-        "Onboarding_Ready_Chat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name",
         "SandboxPage_UnavailablePrimaryButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name",
         "SandboxPage_PresetLockedButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name",
         "SandboxPage_PresetBalancedButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name",
@@ -568,6 +559,25 @@ public class LocalizationValidationTests
         value.Contains("~/", StringComparison.Ordinal);
 
     [Fact]
+    public void ConnectionTopologyExplanation_UsesTheDisplayedLabelsInEveryLocale()
+    {
+        foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
+        {
+            var resources = LoadResw(Path.Combine(localeDir, "Resources.resw"));
+            var labels = new[]
+            {
+                resources["ConnectionPage_TopologyLocal"],
+                resources["ConnectionPage_TopologyLAN"],
+                resources["ConnectionPage_TopologyRemote"],
+            };
+            var tooltip = string.Format(CultureInfo.InvariantCulture,
+                resources["ConnectionPage_TopologyTooltip"], labels[0], labels[1], labels[2]);
+
+            Assert.All(labels, label => Assert.Contains(label, tooltip, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
     public void MojibakeDetector_FindsWindows1252Substrings()
     {
         Assert.True(TryDecodeKnownMojibake("连接状态 è¿ž 👍", out var decoded));
@@ -711,6 +721,25 @@ public class LocalizationValidationTests
             Assert.True(extra.Count == 0,
                 $"Locale '{locale}' has {extra.Count} unexpected key(s): {string.Join(", ", extra.Take(10))}");
         }
+    }
+
+    [Theory]
+    [InlineData("en-us", "requires a compatible NVIDIA GPU and driver", "are not supported by this setup", "If this computer also has an NVIDIA GPU")]
+    [InlineData("fr-fr", "nécessite un GPU NVIDIA compatible et son pilote", "ne sont pas pris en charge par cette installation", "Si cet ordinateur possède également un GPU NVIDIA")]
+    [InlineData("nl-nl", "vereist een compatibele NVIDIA-GPU en bijbehorend stuurprogramma", "worden niet ondersteund door deze installatie", "Als deze computer ook een NVIDIA-GPU heeft")]
+    [InlineData("pt-br", "requer uma GPU NVIDIA compatível e seu driver", "não são compatíveis com esta instalação", "Se este computador também tiver uma GPU NVIDIA")]
+    [InlineData("zh-cn", "需要兼容的 NVIDIA GPU 及其驱动程序", "不支持 Intel Arc 和其他非 NVIDIA GPU", "如果此计算机还配有 NVIDIA GPU")]
+    [InlineData("zh-tw", "需要相容的 NVIDIA GPU 及其驅動程式", "不支援 Intel Arc 和其他非 NVIDIA GPU", "如果這部電腦也配備 NVIDIA GPU")]
+    public void LocalAi_NoNvidiaGuidance_ExplainsManagedSupportAndConditionalDriverAdvice(
+        string locale, string requirement, string unsupported, string conditionalDriverAdvice)
+    {
+        var resources = LoadResw(Path.Combine(GetStringsDirectory(), locale, "Resources.resw"));
+        var reason = resources["LocalAi_Reason_NoNvidiaGpu"];
+        Assert.Contains(requirement, reason);
+        Assert.Contains("Intel Arc", reason);
+        Assert.Contains(unsupported, reason);
+        Assert.Contains(conditionalDriverAdvice, reason);
+        Assert.False(string.IsNullOrWhiteSpace(resources["LocalAiPage_RequirementsLink.Content"]));
     }
 
     [Fact]
@@ -1012,6 +1041,97 @@ public class LocalizationValidationTests
     }
 
     [Fact]
+    public void SessionsHub_AllRuntimeReferencesResolveInEveryLocale()
+    {
+        var keys = ReadSessionsHubReferences();
+        Assert.Contains("SessionsHub_CloudWorker", keys);
+        Assert.Contains("SessionsHub_Overrides", keys);
+        Assert.Contains("SessionsPage_Status_Ready", keys);
+        var failures = new List<string>();
+        foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
+        {
+            var locale = Path.GetFileName(localeDir);
+            var resources = LoadResw(Path.Combine(localeDir, "Resources.resw"));
+            failures.AddRange(keys
+                .Where(key => !resources.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value))
+                .Select(key => $"{locale}: missing {key}"));
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    private static string[] ReadSessionsHubReferences()
+    {
+        const string prefix = "SessionsHub_";
+        var sources = Directory.GetFiles(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Sessions"), "*.cs").Select(File.ReadAllText).ToArray();
+        // A missing key renders as fallback text instead of throwing, so follow every T/F call
+        // site; otherwise catalog entries lost in a merge surface only in mounted UI tests.
+        Assert.Contains(sources, source => source.Contains(
+            "internal static string T(string key) => LocalizationHelper.GetString(\"SessionsHub_\" + key);",
+            StringComparison.Ordinal));
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var unclassified = new List<string>();
+        foreach (var source in sources)
+        {
+            foreach (Match call in Regex.Matches(source, """(?<!\w)[TF]\((?<arg>[^)]*)"""))
+            {
+                var arg = call.Groups["arg"].Value.Trim();
+                if (Regex.IsMatch(arg, """^(string key\b|key$|key,)"""))
+                    continue;
+                if (Regex.Match(arg, """^"(?<key>\w+)"\s*(,|$)""") is { Success: true } literal)
+                {
+                    keys.Add(prefix + literal.Groups["key"].Value);
+                }
+                else if (Regex.Match(arg, """\?\s*"(?<a>\w+)"\s*:\s*"(?<b>\w+)"$""") is { Success: true } choice)
+                {
+                    keys.Add(prefix + choice.Groups["a"].Value);
+                    keys.Add(prefix + choice.Groups["b"].Value);
+                }
+                else
+                {
+                    unclassified.Add(arg);
+                }
+            }
+            foreach (Match call in Regex.Matches(source, """LocalizationHelper\.GetString\("(?<key>[^"]+)"\)"""))
+                keys.Add(call.Groups["key"].Value);
+        }
+        Assert.True(unclassified.Count == 0,
+            "Update this source contract for new Sessions localization call shapes: " + string.Join("; ", unclassified));
+        return keys.ToArray();
+    }
+
+    [Fact]
+    public void WorkspaceHomeTabs_AllRuntimeReferencesResolveInEveryLocale()
+    {
+        var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var cardsSource = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorAskOpenClawCards.cs"));
+        // Text() prefixes WorkspaceShell_, so a key owned elsewhere renders as its raw name.
+        var keys = Regex.Matches(source, """(?<![\w.])Text\("(?<key>\w+)"\)""")
+            .Select(match => "WorkspaceShell_" + match.Groups["key"].Value)
+            .Concat(Regex.Matches(source, """LocalizationHelper\.GetString\("(?<key>[^"]+)"\)""")
+                .Select(match => match.Groups["key"].Value))
+            .Concat(Regex.Matches(cardsSource, """\bL\("(?<key>[^"]+)"\s*,""")
+                .Select(match => match.Groups["key"].Value))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Contains("WorkspaceShell_HomeTab_AskOpenClaw", keys);
+        Assert.Contains("AskOpenClaw_ComposerPlaceholder", keys);
+        Assert.Contains("AskOpenClaw_NotSentLabel", keys);
+        var failures = new List<string>();
+        foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
+        {
+            var locale = Path.GetFileName(localeDir);
+            var resources = LoadResw(Path.Combine(localeDir, "Resources.resw"));
+            failures.AddRange(keys
+                .Where(key => !resources.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value))
+                .Select(key => $"{locale}: missing {key}"));
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    [Fact]
     public void NoLocale_HasDuplicateKeys()
     {
         var stringsDir = GetStringsDirectory();
@@ -1133,6 +1253,44 @@ public class LocalizationValidationTests
             $"Found {empties.Count} resw entries with empty/whitespace values: {string.Join(", ", empties)}");
     }
 
+    // Issue #2186: workspace navigation, account menu and application settings copy
+    // reported in English on zh-CN Windows.
+    [Theory]
+    [InlineData("zh-cn")]
+    [InlineData("zh-tw")]
+    public void WorkspaceNavigationAndSettingsCopy_IsTranslatedForChinese(string locale)
+    {
+        string[] keys =
+        [
+            "WorkspaceShell_Home",
+            "WorkspaceShell_Sessions",
+            "WorkspaceShell_SessionsLabel.Text",
+            "WorkspaceShell_NoSessions",
+            "WorkspaceShell_Settings",
+            "WorkspaceShell_PairDevice",
+            "WorkspaceShell_Help",
+            "WorkspaceShell_GetApps",
+            "WorkspaceShell_ConnectionTimeline",
+            "WorkspaceShell_About",
+            "DiagnosticsPage_Card_EventTimeline.Header",
+            "SettingsPage_GatewayInfoExpander.Header",
+            "SettingsRow_AutoStart_Description.Text",
+            "SettingsRow_GlobalHotkey_Description.Text",
+            "SettingsRow_LegacyChat_Description.Text",
+            "SettingsRow_Notifications_Description.Text",
+            "SettingsRow_NotifSound_Description.Text",
+            "SettingsRow_ScreenRec_Description.Text",
+            "SettingsRow_CamRec_Description.Text",
+        ];
+        var stringsDir = GetStringsDirectory();
+        var english = LoadResw(Path.Combine(stringsDir, "en-us", "Resources.resw"));
+        var localized = LoadResw(Path.Combine(stringsDir, locale, "Resources.resw"));
+
+        var untranslated = keys.Where(k => localized[k] == english[k]).ToList();
+
+        Assert.True(untranslated.Count == 0, $"{locale} still uses English for: {string.Join(", ", untranslated)}");
+    }
+
     [Fact]
     public void Resources_AreTranslatedAllOrNoneAcrossNonEnglishLocales()
     {
@@ -1173,7 +1331,8 @@ public class LocalizationValidationTests
                     "Dashboards_Title" or "HubWindow_NavDashboards.Content" or "Dashboards_Live" => ["nl-nl"],
                     // Usage page cognates: the natural term in these languages.
                     "Usage_Metric_Tokens" => ["nl-nl", "pt-br"],
-                    "Usage_Overview_Messages" or "Usage_Overview_Sessions" or "Usage_Sessions_Title" or "Usage_Options" => ["fr-fr"],
+                    "Usage_Overview_Messages" or "Usage_Overview_Sessions" or "Usage_Sessions_Title" or "Usage_Options"
+                        or "WorkspaceShell_Sessions" or "WorkspaceShell_SessionsLabel.Text" => ["fr-fr"],
                     "Usage_Facet_agent" or "Usage_Contributors_Agent" => ["fr-fr", "nl-nl"],
                     "Usage_Facet_model" => ["nl-nl"],
                     "Systems_Capability_Browser" or "Systems_Capability_Camera" => ["nl-nl"],
@@ -1186,12 +1345,14 @@ public class LocalizationValidationTests
                     "Systems_Number_0" => ["pt-br"],
                     "Systems_Number_6" => ["fr-fr"],
                     "Search_Dashboard" or "Search_Group_Dashboard" or "Search_Dashboard_Apps" or
-                        "Search_Dashboard_Dashboards" or "Search_Group_Chats" => ["nl-nl"],
+                        "Search_Dashboard_Dashboards" or "Search_Group_Chats" or "Chat_Panel_Dashboard" => ["nl-nl"],
                     "Search_Dashboard_Plugins" => ["pt-br"],
                     "Search_Dashboard_Secrets" => ["fr-fr"],
                     "Search_Group_Agents" => ["fr-fr", "nl-nl"],
                     // The web's lowercase code-block label is the same word in French and Dutch.
                     "Chat_Code_LanguageFallback" => ["fr-fr", "nl-nl"],
+                    // Dutch uses the English loanword for the web's subagent count.
+                    "Chat_Activity_SubagentOne" or "Chat_Activity_SubagentMany" => ["nl-nl"],
                     // Key-cap label printed on those locales' keyboards; French keyboards print "Échap".
                     "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw"],
                     _ => [],

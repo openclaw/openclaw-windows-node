@@ -223,6 +223,12 @@ public sealed class SessionWorktreeInfo
     public string? RepoRoot { get; set; }
 }
 
+/// <summary>A <c>sessions.changed</c> push: its <c>reason</c>, <c>sessionKey</c>, and owning <c>agentId</c>, each null when absent.</summary>
+public sealed record SessionListChange(string? Reason, string? SessionKey, string? AgentId = null,
+    bool TranscriptInvalidated = false, string? SessionId = null);
+
+/// <summary>Assignable session owner projected by the Gateway (<c>owner.actor</c>).</summary>
+public sealed record SessionOwnerInfo(string Type, string? Id, string? Label);
 /// <summary>Public detail-row provider review. Continuation remains a separate Gateway action.</summary>
 public sealed record SessionProviderReviewInfo(string Id, string RunId, string? Explanation,
     string? ContinuationMessage, bool CanContinue);
@@ -275,6 +281,23 @@ public class SessionInfo
     public ThinkingContext? ThinkingContext { get; set; }
     public ThinkingContext? ThinkingDefaults { get; set; }
     public string? VerboseLevel { get; set; }
+    /// <summary>Session fast-mode override as a wire word (<c>on</c>, <c>off</c>, <c>auto</c>); null inherits.</summary>
+    public string? FastMode { get; set; }
+    /// <summary>Gateway row kind: <c>direct</c>, <c>group</c>, <c>global</c> or <c>unknown</c>.</summary>
+    public string? Kind { get; set; }
+    /// <summary>User-defined organization group (gateway <c>category</c>); null is ungrouped.</summary>
+    public string? Category { get; set; }
+    /// <summary>Named session tint (<c>red</c> ... <c>cyan</c>); null or unknown has no tint.</summary>
+    public string? Color { get; set; }
+    /// <summary>Session icon: a named glyph id or a self-contained SVG data URL; null uses the default.</summary>
+    public string? Icon { get; set; }
+    public SessionOwnerInfo? Owner { get; set; }
+    /// <summary>Cloud-worker placement state; null or <c>local</c> means the session runs on the Gateway.</summary>
+    public string? PlacementState { get; set; }
+    public string? PlacementRecoveryAction { get; set; }
+    public long? ArchivedAt { get; set; }
+    public string? ArchiveReason { get; set; }
+    public string? LastRunError { get; set; }
     public bool SystemSent { get; set; }
     public bool AbortedLastRun { get; set; }
     /// <summary>
@@ -284,6 +307,10 @@ public class SessionInfo
     public bool? HasActiveRun { get; set; }
     /// <summary>Supplied child-run liveness. Omitted on older Gateways.</summary>
     public bool? HasActiveSubagentRun { get; set; }
+    /// <summary>Gateway's latest child run state, when available (for example, <c>paused</c>).</summary>
+    public string? SubagentRunState { get; set; }
+    /// <summary>Current background exec count, omitted when none are running or by older Gateways.</summary>
+    public int? BackgroundProcessCount { get; set; }
     public SessionProviderReviewInfo? ProviderReview { get; set; }
     public bool Pinned { get; set; }
     public long? PinnedAt { get; set; }
@@ -1808,6 +1835,18 @@ public class ChatMessageInfo
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsTranscriptSnapshot { get; set; }
 
+    /// <summary>The physical session attached to a persisted transcript snapshot.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TranscriptSessionId { get; set; }
+
+    /// <summary>The run ID stamped on a saved transcript row, without display fallbacks.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PersistedRunId { get; set; }
+
+    /// <summary>An idle transcript snapshot can trigger a history read, not complete the run.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TranscriptIdleHint { get; set; }
+
     /// <summary>Set by synchronous chat consumers when this frame must not produce a notification.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsNotificationSuppressed { get; private set; }
@@ -1847,6 +1886,15 @@ public class ChatMessageInfo
 
     /// <summary>True when the message represents a final (non-streaming) state.</summary>
     public bool IsFinal => string.Equals(State, "final", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsTerminal => IsFinal ||
+        string.Equals(State, "error", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(State, "aborted", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A supplied display override replaces the live tail, including when it is empty.</summary>
+    public bool HasDisplayContentOverride { get; set; }
+    public bool Yielded { get; set; }
+    public string? ErrorMessage { get; set; }
 
     /// <summary>Unix epoch milliseconds when the gateway logged this message (0 if unknown).</summary>
     public long Ts { get; set; }
@@ -1922,6 +1970,7 @@ public sealed record ChatMessageReadResult(ChatMessageReadStatus Status, ChatMes
 
 public class ChatToolContentInfo
 {
+    public ChatToolActivityFacts? ActivityFacts { get; set; }
     public ChatToolContentKind Kind { get; set; }
     public string? CallId { get; set; }
     /// <summary>Recorded call ID of the wrapping tool call (Gateway <c>parentToolCallId</c>); never inferred.</summary>
@@ -1936,6 +1985,8 @@ public class ChatToolContentInfo
     public bool IsError { get; set; }
     public ChatToolHandoffInput? HandoffInput { get; set; }
     public ChatToolHandoffReceipt? HandoffReceipt { get; set; }
+    /// <summary>Line-count facts from the result's <c>details</c>, when it carried them.</summary>
+    public ChatToolResultDiffFacts? ResultDiffFacts { get; set; }
 }
 
 public enum ChatMessageContentPartKind
@@ -1986,8 +2037,20 @@ public sealed record ChatMessagePresentation(
     string? SenderAgentId = null,
     string? SenderLabel = null,
     string? SourceRole = null,
-    bool IsImported = false)
+    bool IsImported = false,
+    ChatSkillChangeNotice? SkillChanges = null,
+    bool LegacySkillNotice = false,
+    ChatModelFallbackNotice? ModelFallback = null,
+    ChatRunFailureNotice? RunFailure = null,
+    string? PluginSteeringName = null)
 {
+    /// <summary>
+    /// True when the Gateway marked this row as a typed transcript notice that clients render
+    /// outside assistant answer ownership, even when the row carries no display text.
+    /// </summary>
+    public bool HasStructuredNotice =>
+        RunFailure is not null || SkillChanges is not null || LegacySkillNotice || ModelFallback is not null;
+
     public bool IsIndependent =>
         ProvenanceKind == "inter_session" && SourceTool == "sessions_send" ||
         ProvenanceKind == "internal_system" && SourceTool == "cron" &&
@@ -1997,6 +2060,59 @@ public sealed record ChatMessagePresentation(
             !string.IsNullOrWhiteSpace(AutomationRunId);
 
     public bool EndsInFailure => Interrupted || StopReason == "error";
+}
+
+/// <summary>A learned-skill change reported by the Skill Workshop plugin notice.</summary>
+public enum ChatSkillChangeAction
+{
+    Created,
+    Updated,
+    Archived,
+    Restored,
+}
+
+public sealed record ChatSkillChange(string Name, ChatSkillChangeAction Action, string? Summary = null);
+
+/// <summary>
+/// Skill Workshop <c>skills-changed</c> plugin notice. <see cref="RunId"/> identifies the background
+/// review whose changes <c>skills.workshop.undo</c> reverts as one unit.
+/// </summary>
+public sealed record ChatSkillChangeNotice(string AgentId, string RunId, IReadOnlyList<ChatSkillChange> Skills)
+{
+    public bool Equals(ChatSkillChangeNotice? other) =>
+        other is not null && AgentId == other.AgentId && RunId == other.RunId && Skills.SequenceEqual(other.Skills);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(AgentId);
+        hash.Add(RunId);
+        foreach (var skill in Skills)
+            hash.Add(skill);
+        return hash.ToHashCode();
+    }
+}
+
+/// <summary>Transcript-only model fallback fact; it never changes the selected model.</summary>
+public sealed record ChatModelFallbackNotice(
+    string RunId,
+    string FromModel,
+    string ToModel,
+    string? Reason = null,
+    bool Restored = false);
+
+/// <summary>Diagnostic run-failure row owned by the settled run, not by a model attempt.</summary>
+public sealed record ChatRunFailureNotice(
+    string RunId,
+    string Summary,
+    string? CauseProvider = null,
+    string? FailoverReason = null);
+
+/// <summary>Result of <c>skills.workshop.undo</c>; the Gateway's <c>already-undone</c> also reports <see cref="Undone"/>.</summary>
+public enum SkillWorkshopUndoStatus
+{
+    Undone,
+    Unsupported,
 }
 
 public enum ChatMediaContentKind
@@ -2046,6 +2162,13 @@ public sealed class ChatMediaContentInfo
 
     internal string? GatewaySource { get; set; }
 
+    /// <summary>
+    /// Validated <c>data:image/...;base64,</c> payload carried inline by the Gateway
+    /// (for example <c>input_image</c> reply blocks). It is decoded locally and must
+    /// never be fetched, displayed, logged, or persisted.
+    /// </summary>
+    internal string? InlineDataUrl { get; set; }
+
     /// <summary>Compares media identity and content without exposing private legacy transport references.</summary>
     public bool HasSameContent(ChatMediaContentInfo other) =>
         Kind == other.Kind &&
@@ -2063,7 +2186,8 @@ public sealed class ChatMediaContentInfo
         SizeBytes == other.SizeBytes &&
         DurationSeconds == other.DurationSeconds &&
         Playback == other.Playback &&
-        GatewaySource == other.GatewaySource;
+        GatewaySource == other.GatewaySource &&
+        InlineDataUrl == other.InlineDataUrl;
 }
 
 /// <summary>
@@ -2094,6 +2218,14 @@ public class ChatHistoryInfo
     /// can show its working state, partial answer, and recent progress.
     /// </summary>
     public ChatInFlightRunInfo? InFlightRun { get; set; }
+    public ChatHistoryTerminalRun? TerminalRun { get; set; }
+}
+
+/// <summary>Explicit same-session idle run observation from a history response, not a cached session row.</summary>
+public sealed record ChatHistoryTerminalRun(string RunId, string State, string? ErrorMessage = null,
+    bool HasNoQueuedInputs = false)
+{
+    public bool LegacyQueueAppearsEmpty { get; init; }
 }
 
 /// <summary>Gateway cursor or canonical message boundary, fenced to the loaded session instance.</summary>

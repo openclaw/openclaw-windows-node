@@ -14,6 +14,7 @@ public enum ChatToolActivityCategory
     Search,
     Fetch,
     Generic,
+    Subagent,
 }
 
 public sealed record ChatToolActivityCount(
@@ -23,7 +24,8 @@ public sealed record ChatToolActivityCount(
 public sealed record ChatToolActivitySummary(
     IReadOnlyList<ChatToolActivityCount> Counts,
     int ToolCount,
-    ChatTimelineItem? NewestRunningTool)
+    ChatTimelineItem? NewestRunningTool,
+    int FailedCount = 0, int BlockedCount = 0, int SkippedCount = 0, int UnknownCount = 0)
 {
     public bool IsRunning => NewestRunningTool is not null;
 }
@@ -63,7 +65,8 @@ public static class ChatToolActivityPresentation
         var scope = sessionId?.Trim().ToLowerInvariant().Split(':');
         if (scope is not ["agent", { Length: > 0 }, "dashboard", { Length: > 0 }] ||
             bubbleMode)
-            return ProjectActivity(entries, sessionId, timelineGeneration, showToolCalls);
+            return CoalesceActivity(
+                ProjectActivity(entries, sessionId, timelineGeneration, showToolCalls), sessionId, timelineGeneration);
 
         ChatMessagePresentation? Facts(ChatTimelineItem entry) =>
             entry.Presentation ?? metadata?.GetValueOrDefault(entry.Id)?.Presentation;
@@ -102,6 +105,7 @@ public static class ChatToolActivityPresentation
         foreach (var entry in entries)
         {
             if (turns.Count == 0 || entry.Kind == ChatTimelineItemKind.User ||
+                entry.Kind == ChatTimelineItemKind.Status && ChatNoticePresentation.StartsTurn(Facts(entry)) ||
                 Facts(entry)?.TurnBoundary == true || Independent(entry) ||
                 Facts(entry)?.SenderSession is not null || Facts(entry)?.SenderAgentId is not null)
                 turns.Add([]);
@@ -218,6 +222,45 @@ public static class ChatToolActivityPresentation
             Append(answers);
             Append(turn.Skip(end + 1));
         }
+        return CoalesceActivity(result, sessionId, timelineGeneration);
+    }
+
+    /// <summary>
+    /// Port of the web <c>coalesceActivityRuns</c>: tool rows and tool groups that nothing visible
+    /// separates read as one log, even across runs, so a burst of heartbeat calls is one group.
+    /// The merged group keeps the first call's key, which a single row already used.
+    /// </summary>
+    private static List<ChatToolActivityRow> CoalesceActivity(
+        IReadOnlyList<ChatToolActivityRow> rows, string? sessionId, long timelineGeneration)
+    {
+        var result = new List<ChatToolActivityRow>(rows.Count);
+        var pending = new List<ChatToolActivityRow>();
+        void Flush()
+        {
+            if (pending.Count == 1)
+                result.Add(pending[0]);
+            else if (pending.Count > 1)
+            {
+                var tools = pending.SelectMany(row =>
+                    row.Entry is { } single ? new[] { single } : (IEnumerable<ChatTimelineItem>)row.Tools).ToArray();
+                result.Add(new(ActivityKey(sessionId, timelineGeneration, tools[0].Id), null, tools, Summarize(tools)));
+            }
+            pending.Clear();
+        }
+        foreach (var row in rows)
+        {
+            var joins = row.IsActivityGroup && !row.IsCompletedWork ||
+                row.Entry is { Kind: ChatTimelineItemKind.ToolCall, ConfirmedHandoff: null, ToolInputPreparing: false } entry &&
+                entry.ToolReviews is not { Count: > 0 };
+            if (!joins)
+            {
+                Flush();
+                result.Add(row);
+                continue;
+            }
+            pending.Add(row);
+        }
+        Flush();
         return result;
     }
 
@@ -285,12 +328,16 @@ public static class ChatToolActivityPresentation
                 continue;
             }
 
+            // As on the web, only two or more operations form a counted group; a lone call
+            // keeps its own row so its verb, target or subagent stays visible. Both share a key.
             var tools = entries.Skip(index).Take(end - index).ToArray();
-            rows.Add(new ChatToolActivityRow(
-                ActivityKey(sessionId, timelineGeneration, tools[0].Id),
-                null,
-                tools,
-                Summarize(tools)));
+            rows.Add(tools.Length == 1
+                ? Standalone(tools[0], sessionId, timelineGeneration)
+                : new ChatToolActivityRow(
+                    ActivityKey(sessionId, timelineGeneration, tools[0].Id),
+                    null,
+                    tools,
+                    Summarize(tools)));
 
             index = end;
         }
@@ -370,30 +417,70 @@ public static class ChatToolActivityPresentation
     }
 
     /// <summary>
-    /// Counts operations per category, not distinct files, matching the web summary. A call that
-    /// wraps recorded nested calls is not counted itself; its nested calls are.
+    /// Counts operations per category, not distinct files, matching the web summary. A completed
+    /// call that wraps counted nested calls is not counted itself; its nested calls are. Routine
+    /// bookkeeping is left out unless nothing else remains, and only launches that started a
+    /// subagent count as subagents.
     /// </summary>
     public static ChatToolActivitySummary Summarize(IReadOnlyList<ChatTimelineItem> tools)
     {
+        var summary = Summarize(tools, skipRoutine: true);
+        return summary.ToolCount > 0 || tools.Any(tool => tool.ToolActivityFacts?.IsCanonical == true)
+            ? summary : Summarize(tools, skipRoutine: false);
+    }
+
+    private static ChatToolActivitySummary Summarize(IReadOnlyList<ChatTimelineItem> tools, bool skipRoutine)
+    {
+        // Port of the web resolveCompletedActivityWrappers: a completed wrapper is replaced only
+        // by a nested call that stays counted, so a wrapper over routine calls still counts.
+        var authoritative = tools.Any(tool => tool.ToolActivityFacts?.IsCanonical == true);
         var wrappers = new HashSet<ChatTimelineItem>(ReferenceEqualityComparer.Instance);
-        var pending = new Stack<ChatToolCallNode>(GroupNested(tools));
-        while (pending.TryPop(out var node))
+        bool Shown(ChatToolCallNode node)
         {
-            if (node.Children.Count > 0)
-                wrappers.Add(node.Tool);
+            var childShown = false;
             foreach (var child in node.Children)
-                pending.Push(child);
+                childShown |= Shown(child);
+            var facts = node.Tool.ToolActivityFacts;
+            var visible = facts is not { HideFromChannelProgress: true } and not { SuppressChannelProgress: true } &&
+                (facts?.IsCanonical == true || !(skipRoutine && ChatToolRowPresentation.IsRoutine(node.Tool)));
+            if (childShown && node.Tool.ToolResult == ChatToolCallStatus.Success)
+                wrappers.Add(node.Tool);
+            return childShown || visible;
         }
+        foreach (var root in GroupNested(tools))
+            Shown(root);
 
         var categoryCounts = new Dictionary<ChatToolActivityCategory, int>();
         var counted = 0;
+        var failed = 0;
+        var blocked = 0;
+        var skipped = 0;
+        var unknown = 0;
+        // Presentation-only dedup over the combined group. Reducer run/call identities stay distinct.
+        var canonical = tools.Where(tool => tool.ToolActivityFacts?.IsCanonical == true && tool.ToolActivityFacts.SuppressChannelProgress != true)
+            .GroupBy(tool => tool.ToolCallId ?? tool.Id, StringComparer.Ordinal)
+            .Select(group => group.Last()).ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var tool in tools)
         {
-            if (wrappers.Contains(tool))
+            var facts = tool.ToolActivityFacts;
+            if (facts is { HideFromChannelProgress: true } or { SuppressChannelProgress: true } ||
+                (facts?.IsCanonical == true ? !canonical.Contains(tool)
+                    : authoritative || wrappers.Contains(tool) || skipRoutine && ChatToolRowPresentation.IsRoutine(tool)))
                 continue;
-            var category = Classify(tool.ToolName, tool.ToolArgs);
+            var category = facts?.CommandBearing == true ? ChatToolActivityCategory.Command
+                : facts?.IsCanonical == true ? ClassifyActivity(tool.ToolName)
+                : tool.ToolInputDetails?.Command is not null ? ChatToolActivityCategory.Command
+                    : Classify(tool.ToolName, tool.ToolArgs);
+            var outcome = Outcome(tool);
+            if (category == ChatToolActivityCategory.Subagent &&
+                (!ChatToolRowPresentation.IsSubagentLaunch(tool) || outcome is "failed" or "blocked" or "skipped"))
+                category = ChatToolActivityCategory.Generic;
             categoryCounts[category] = categoryCounts.GetValueOrDefault(category) + 1;
             counted++;
+            if (outcome == "failed") failed++;
+            else if (outcome == "blocked") blocked++;
+            else if (outcome == "skipped") skipped++;
+            else if (facts is { IsCanonical: true, AuthoritativeAbsence: false } && facts.UnpairedCall != true && outcome is null) unknown++;
         }
 
         var counts = Enum.GetValues<ChatToolActivityCategory>()
@@ -401,13 +488,48 @@ public static class ChatToolActivityPresentation
             .Select(category => new ChatToolActivityCount(category, categoryCounts[category]))
             .ToArray();
         var newestRunning = tools.LastOrDefault(
-            static tool => tool.ToolResult is null or ChatToolCallStatus.InProgress);
-        return new ChatToolActivitySummary(counts, counted, newestRunning);
+            tool => (!authoritative || tool.ToolActivityFacts?.IsCanonical == true) && Outcome(tool) == "running" &&
+                tool.ToolActivityFacts is not { HideFromChannelProgress: true } &&
+                tool.ToolActivityFacts is not { SuppressChannelProgress: true });
+        return new ChatToolActivitySummary(counts, counted, newestRunning, failed, blocked, skipped, unknown);
     }
+
+    /// <summary>Display outcome facts do not change the reducer's execution outcome or admission.</summary>
+    internal static string? Outcome(ChatTimelineItem tool) => tool.ToolActivityFacts is { AuthoritativeAbsence: false } facts &&
+        (facts.IsCanonical || facts.Status is not null)
+        ? !facts.IsCanonical && tool.ToolResult == ChatToolCallStatus.Error
+            ? facts.Status == "blocked" ? "blocked" : "failed"
+            : !facts.IsCanonical && tool.ToolResult == ChatToolCallStatus.Interrupted ? null
+            : facts.Status == "running" && tool.ToolResult is ChatToolCallStatus.Success or ChatToolCallStatus.Error
+                ? tool.ToolResult == ChatToolCallStatus.Error ? "failed" : "completed" : facts.Status
+        : tool.ToolResult switch
+        {
+            null or ChatToolCallStatus.InProgress => "running",
+            ChatToolCallStatus.Success => "completed",
+            ChatToolCallStatus.Error => "failed",
+            _ => null,
+        };
+
+    // Canonical Gateway activity uses the same narrow category map as the web. Legacy tool rows
+    // retain their broader native aliases only when the producer supplied no activity facts.
+    private static ChatToolActivityCategory ClassifyActivity(string? toolName) => NormalizeToolName(toolName) switch
+    {
+        "sessions_spawn" => ChatToolActivityCategory.Subagent,
+        "exec" or "bash" or "shell" or "run_command" or "run_terminal_cmd" => ChatToolActivityCategory.Command,
+        "read" or "read_file" or "readfile" or "notebookread" or "notebook_read" => ChatToolActivityCategory.Read,
+        "edit" or "apply_patch" or "applypatch" or "patch" or "edit_file" or "multiedit" or "multi_edit" or
+            "notebookedit" or "notebook_edit" => ChatToolActivityCategory.Edit,
+        "write" or "write_file" or "create_file" => ChatToolActivityCategory.Write,
+        "grep" or "glob" or "find" or "ls" or "list" or "codebase_search" or "web_search" => ChatToolActivityCategory.Search,
+        "web_fetch" or "webfetch" or "fetch" => ChatToolActivityCategory.Fetch,
+        _ => ChatToolActivityCategory.Generic,
+    };
 
     public static ChatToolActivityCategory Classify(string? toolName, JsonObject? args = null)
     {
         var name = NormalizeToolName(toolName);
+        if (name == "sessions_spawn")
+            return ChatToolActivityCategory.Subagent;
         if (Matches(name, "str_replace_editor", "str_replace_based_edit_tool"))
         {
             var command = ReadString(args, "command")?.Trim().ToLowerInvariant();
@@ -455,7 +577,8 @@ public static class ChatToolActivityPresentation
     private static string NormalizeToolName(string? toolName)
     {
         var name = (toolName ?? string.Empty).Trim().ToLowerInvariant();
-        foreach (var prefix in new[] { "functions.", "tools.", "mcp." })
+        ReadOnlySpan<string> prefixes = ["functions.", "tools.", "mcp."];
+        foreach (var prefix in prefixes)
         {
             if (name.StartsWith(prefix, StringComparison.Ordinal))
                 name = name[prefix.Length..];
@@ -463,11 +586,16 @@ public static class ChatToolActivityPresentation
         return name.Replace('-', '_').Replace(' ', '_');
     }
 
-    private static bool Matches(string name, params string[] aliases) =>
-        aliases.Any(alias =>
-            string.Equals(name, alias, StringComparison.Ordinal)
-            || name.EndsWith($".{alias}", StringComparison.Ordinal)
-            || name.EndsWith($"_{alias}", StringComparison.Ordinal));
+    private static bool Matches(string name, params ReadOnlySpan<string> aliases)
+    {
+        foreach (var alias in aliases)
+        {
+            if (name.EndsWith(alias, StringComparison.Ordinal)
+                && (name.Length == alias.Length || name[name.Length - alias.Length - 1] is '.' or '_'))
+                return true;
+        }
+        return false;
+    }
 
     private static string? ReadString(JsonObject? args, string propertyName) =>
         args?.TryGetPropertyValue(propertyName, out var node) == true
@@ -494,7 +622,12 @@ public sealed record ChatToolActivityFormatTemplates(
     string GenericOne,
     string GenericMany,
     string Running,
-    string ToolFallback);
+    string ToolFallback,
+    string SubagentOne = "{0} subagent",
+    string SubagentMany = "{0} subagents",
+    string FailedCount = "{0} failed",
+    string RawDetails = "Raw details",
+    string BlockedCount = "{0} blocked", string SkippedCount = "{0} skipped", string UnknownCount = "{0} unknown");
 
 /// <summary>Pure localized-template formatter matching the web tool-group summary policy.</summary>
 public static class ChatToolActivityFormatter
@@ -503,17 +636,14 @@ public static class ChatToolActivityFormatter
         ChatToolActivitySummary summary,
         ChatToolActivityFormatTemplates templates)
     {
-        if (summary.NewestRunningTool is { } running)
-        {
-            return string.Format(
-                CultureInfo.CurrentCulture,
-                templates.Running,
-                string.IsNullOrWhiteSpace(running.ToolName)
-                    ? templates.ToolFallback
-                    : running.ToolName);
-        }
-
-        return string.Join(" · ", summary.Counts.Select(count => FormatCount(count, templates)));
+        // Like the web group summary, failures follow the counts as their own outcome.
+        var parts = summary.Counts.Select(count => FormatCount(count, templates)).ToList();
+        if (summary.FailedCount > 0)
+            parts.Add(string.Format(CultureInfo.CurrentCulture, templates.FailedCount, summary.FailedCount));
+        if (summary.BlockedCount > 0) parts.Add(string.Format(CultureInfo.CurrentCulture, templates.BlockedCount, summary.BlockedCount));
+        if (summary.SkippedCount > 0) parts.Add(string.Format(CultureInfo.CurrentCulture, templates.SkippedCount, summary.SkippedCount));
+        if (summary.UnknownCount > 0) parts.Add(string.Format(CultureInfo.CurrentCulture, templates.UnknownCount, summary.UnknownCount));
+        return parts.Count > 0 ? string.Join(" · ", parts) : templates.RawDetails;
     }
 
     private static string FormatCount(
@@ -534,6 +664,8 @@ public static class ChatToolActivityFormatter
             (ChatToolActivityCategory.Search, false) => templates.SearchMany,
             (ChatToolActivityCategory.Fetch, true) => templates.FetchOne,
             (ChatToolActivityCategory.Fetch, false) => templates.FetchMany,
+            (ChatToolActivityCategory.Subagent, true) => templates.SubagentOne,
+            (ChatToolActivityCategory.Subagent, false) => templates.SubagentMany,
             (_, true) => templates.GenericOne,
             _ => templates.GenericMany,
         };
@@ -564,6 +696,16 @@ public sealed class ChatToolActivityExpansionState
         _overrides[key] = isExpanded;
     }
 
+    /// <summary>
+    /// True once the user has opened or closed this row since the last collapse-all, so content
+    /// built on first open is kept (and reused) when the row is closed and reopened.
+    /// </summary>
+    public bool HasChoice(string key, int collapseVersion)
+    {
+        ResetIfNeeded(collapseVersion);
+        return _overrides.ContainsKey(key);
+    }
+
     private void ResetIfNeeded(int collapseVersion)
     {
         if (_collapseVersion == collapseVersion)
@@ -579,26 +721,102 @@ public sealed class ChatToolActivityMotionState
     private (string? Session, long Generation, long HistoryRevision)? _scope;
     private HashSet<string> _keys = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Returns the keys, in display order, that arrived at the conversation's tail since the
+    /// previous update. Rows above the newest already shown row (an older page) never enter.
+    /// A history refresh of the same thread keeps entrances for rows it appends after rows that
+    /// stayed, such as a recovered final reply; a refresh that keeps none replaced the history.
+    /// </summary>
+    /// <param name="admitInitial">
+    /// The first ready update follows an authoritatively empty conversation (for example the
+    /// welcome screen's first send), so its rows are new rather than loaded history.
+    /// </param>
     public IReadOnlySet<string> Update(
-        IEnumerable<string> completedWorkKeys,
+        IEnumerable<string> orderedKeys,
         string? sessionId,
         long generation,
         long historyRevision,
-        bool historyReady = true)
+        bool historyReady = true,
+        bool admitInitial = false,
+        IEnumerable<string>? eligibleKeys = null)
     {
+        var entering = new HashSet<string>(StringComparer.Ordinal);
         if (!historyReady)
         {
             _scope = null;
             _keys.Clear();
-            return new HashSet<string>(StringComparer.Ordinal);
+            return entering;
         }
         var scope = (sessionId, generation, historyRevision);
-        var keys = completedWorkKeys.ToHashSet(StringComparer.Ordinal);
-        var entering = _scope == scope
-            ? keys.Where(key => !_keys.Contains(key)).ToHashSet(StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
+        var ordered = orderedKeys.Distinct(StringComparer.Ordinal).ToList();
+        var eligible = eligibleKeys?.ToHashSet(StringComparer.Ordinal);
+        var lastKnown = ordered.FindLastIndex(_keys.Contains);
+        var sameThread = _scope is { } previous &&
+            previous.Session == sessionId && previous.Generation == generation;
+        if (_scope == scope || sameThread && lastKnown >= 0 || _scope is null && admitInitial)
+        {
+            for (var index = lastKnown + 1; index < ordered.Count; index++)
+            {
+                if (eligible is null || eligible.Contains(ordered[index]))
+                    entering.Add(ordered[index]);
+            }
+        }
         _scope = scope;
-        _keys = keys;
+        _keys = ordered.ToHashSet(StringComparer.Ordinal);
         return entering;
+    }
+}
+
+/// <summary>Tracks independently timed close holds for each tool-detail disclosure.</summary>
+internal sealed class ChatToolDetailsCloseState
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, int> _versions = new(StringComparer.Ordinal);
+    private HashSet<string> _closingKeys = new(StringComparer.Ordinal);
+    private int _revision;
+
+    internal int Revision
+    {
+        get
+        {
+            lock (_gate)
+                return _revision;
+        }
+    }
+
+    internal int SetClosing(string key, bool closing)
+    {
+        lock (_gate)
+        {
+            var version = ++_revision;
+            _versions[key] = version;
+            var next = new HashSet<string>(_closingKeys, StringComparer.Ordinal);
+            if (closing)
+                next.Add(key);
+            else
+                next.Remove(key);
+            _closingKeys = next;
+            return version;
+        }
+    }
+
+    internal IReadOnlySet<string> Snapshot()
+    {
+        lock (_gate)
+            return new HashSet<string>(_closingKeys, StringComparer.Ordinal);
+    }
+
+    internal bool CompleteClose(string key, int version)
+    {
+        lock (_gate)
+        {
+            if (!_versions.TryGetValue(key, out var current) || current != version || !_closingKeys.Contains(key))
+                return false;
+            var next = new HashSet<string>(_closingKeys, StringComparer.Ordinal);
+            next.Remove(key);
+            _closingKeys = next;
+            _revision++;
+            return true;
+        }
     }
 }

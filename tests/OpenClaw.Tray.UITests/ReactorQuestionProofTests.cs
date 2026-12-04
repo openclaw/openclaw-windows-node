@@ -119,6 +119,11 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
         ChatThemeProofScope? scope = null;
         ChatComposerSession? session = null;
         TextBox? input = null;
+        // Bounded diagnostics only: a recurrence must show whether the edit reached the view model and whether
+        // the native editor was unloaded or rewritten afterwards.
+        var composerEvents = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Record(string entry) { if (composerEvents.Count < 64) composerEvents.Enqueue(entry); }
+        string ComposerEvents() => string.Join("; ", composerEvents);
         try
         {
             await ui.RunOnUIAsync(() =>
@@ -141,20 +146,33 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
             await ui.RunOnUIAsync(() =>
             {
                 input = Control<TextBox>(surface!, "ChatComposerInput");
+                var editor = input;
+                editor.Loaded += (_, _) => Record($"Loaded text='{editor.Text}'");
+                editor.Unloaded += (_, _) => Record($"Unloaded text='{editor.Text}'");
+                editor.TextChanged += (_, _) => Record($"TextChanged text='{editor.Text}' draft='{session!.ViewModel.Draft}'");
+                session!.ViewModel.PropertyChanged += (_, _) => Record(
+                    $"ViewModel draft='{session.ViewModel.Draft}' thread={session.ViewModel.Inputs?.CurrentThread.Id}");
                 input.Text = draft;
             });
-            await SettleAsync();
+            // TextBox.TextChanged is deferred; the composer owns the draft only after it reaches the view model.
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                () => session!.ViewModel.Draft == draft,
+                "composer view model accepts the native draft",
+                () => $"text='{input!.Text}'; events: {ComposerEvents()}"));
             await ui.RunOnUIAsync(() =>
             {
                 Assert.Same(input, Control<TextBox>(surface!, "ChatComposerInput"));
-                Assert.Equal(draft, input!.Text);
+                Assert.True(input!.Text == draft, $"Composer text changed after the draft was accepted. Events: {ComposerEvents()}");
                 Assert.Equal(draft, session!.ViewModel.Draft);
             });
             await provider.SendMessageAsync(key, "Synthetic native retention proof.");
+            // The question panel and the root's composer visibility observe the coordinator separately,
+            // so the option can render one pass before the composer area collapses.
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
                 () => FindDescendants<RadioButton>(surface!).Any(radio =>
-                    AutomationProperties.GetAutomationId(radio) == "ChatQuestionOption_fixture_choice_0"),
-                "native pending question"));
+                    AutomationProperties.GetAutomationId(radio) == "ChatQuestionOption_fixture_choice_0") &&
+                    Control<ScrollViewer>(surface!, "ChatComposerArea").Visibility == Visibility.Collapsed,
+                "native pending question replaces the composer"));
             await ui.RunOnUIAsync(() =>
             {
                 Assert.Same(input, Control<TextBox>(surface!, "ChatComposerInput"));
@@ -163,11 +181,13 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 Invoke(FindDescendants<Button>(surface!).Single(button =>
                     AutomationProperties.GetName(button) == "Collapse question"));
             });
-            await SettleAsync();
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                () => Control<ScrollViewer>(surface!, "ChatComposerArea").Visibility == Visibility.Visible,
+                "collapsed question restores the composer"));
             await ui.RunOnUIAsync(() =>
             {
                 Assert.Same(input, Control<TextBox>(surface!, "ChatComposerInput"));
-                Assert.Equal(draft, input!.Text);
+                Assert.True(input!.Text == draft, $"Composer text changed while the question was shown. Events: {ComposerEvents()}");
                 Assert.Equal(draft, session!.ViewModel.Draft);
                 Assert.Equal(Visibility.Visible, Control<ScrollViewer>(surface!, "ChatComposerArea").Visibility);
             });
@@ -370,6 +390,7 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
             });
             var animated = new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
             var changed = false;
+            var angles = new List<string>();
             // Observe longer than the 2.4-second cycle, including its deliberate rest.
             for (var frame = 0; frame < 12; frame++)
             {
@@ -377,15 +398,25 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 await ui.YieldToRenderAsync();
                 await ui.RunOnUIAsync(async () =>
                 {
-                    changed |= Math.Abs(((RotateTransform)jaw!.RenderTransform).Angle - firstAngle) > .5;
+                    var angle = ((RotateTransform)jaw!.RenderTransform).Angle;
+                    changed |= Math.Abs(angle - firstAngle) > .5;
+                    angles.Add(claw!.IsLoaded ? $"{angle:0.#}" : $"{angle:0.#} (not loaded)");
                     await VisualTestCapture.CaptureAsync(surface!, $"Claw-motion-frame-{frame}");
                 });
             }
-            Assert.Equal(animated, changed);
+            Assert.True(animated == changed,
+                $"Animations enabled: {animated}; jaw angles from {firstAngle:0.#}: {string.Join(", ", angles)}");
+            // Unloaded is raised after removal; the claw's own handler (subscribed first) stops its clock.
+            var unloaded = false;
+            await ui.RunOnUIAsync(() =>
+            {
+                claw!.Unloaded += (_, _) => unloaded = true;
+                surface!.Child = null;
+            });
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() => unloaded, "working claw unloads"));
             double stoppedAngle = 0;
             await ui.RunOnUIAsync(() =>
             {
-                surface!.Child = null;
                 stoppedAngle = ((RotateTransform)jaw!.RenderTransform).Angle;
             });
             await SettleAsync();
@@ -501,14 +532,32 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 gateway.Reply.SetException(new GatewayQuestionUnavailableException());
             else
                 gateway.Reply.SetResult("answered");
-            await SettleAsync();
-            Assert.Equal(unavailable ? "unavailable" : "answered",
-                Assert.Single(coordinator.Snapshot().Prompts).Request.Status);
-            await ui.RunOnUIAsync(() =>
+            var terminalStatus = unavailable ? "unavailable" : "answered";
+            await ui.RunOnUIAsync(async () =>
             {
+                ScrollViewer? questionPanel = null;
+                AutomationPeer? terminalResultPeer = null;
+                await WaitForRenderedConditionAsync(
+                    () =>
+                    {
+                        var prompt = coordinator.Snapshot().Prompts.SingleOrDefault();
+                        questionPanel = FindDescendants<ScrollViewer>(surface!).SingleOrDefault(panel =>
+                            AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel");
+                        return prompt?.Request.Status == terminalStatus
+                            && (unavailable
+                                ? questionPanel is not null
+                                    && (terminalResultPeer = FindSummaryPeer(questionPanel, "ChatQuestionResult_proof-question")) is not null
+                                : !FindDescendants<FrameworkElement>(surface!).Any(element =>
+                                    AutomationProperties.GetAutomationId(element).StartsWith("ChatQuestion", StringComparison.Ordinal)));
+                    },
+                    "question submission terminal result",
+                    () => $"status={coordinator.Snapshot().Prompts.SingleOrDefault()?.Request.Status}; "
+                        + $"resultPeer={questionPanel is not null
+                            && FindSummaryPeer(questionPanel, "ChatQuestionResult_proof-question") is not null}");
+                Assert.Equal(terminalStatus, Assert.Single(coordinator.Snapshot().Prompts).Request.Status);
                 if (unavailable)
-                    Assert.Equal("Question no longer available",
-                        Control<TextBlock>(surface!, "ChatQuestionResult_proof-question").Text);
+                    AssertSummary(terminalResultPeer!, "proof-question", "Question no longer available",
+                        "Which platform should I target?", "Platform: Unavailable");
                 else
                     Assert.DoesNotContain(FindDescendants<FrameworkElement>(surface!),
                         element => AutomationProperties.GetAutomationId(element).StartsWith("ChatQuestion", StringComparison.Ordinal));
@@ -523,26 +572,34 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 {
                     Id = "newer-answered", Status = "answered", CreatedAtMs = unavailableRequest.CreatedAtMs + 1,
                 });
-                await SettleAsync();
-                await ui.RunOnUIAsync(() =>
-                {
-                    Assert.Equal("Question no longer available",
-                        Control<TextBlock>(surface!, "ChatQuestionResult_proof-question").Text);
-                    Assert.DoesNotContain(FindDescendants<TextBlock>(surface!),
-                        text => AutomationProperties.GetAutomationId(text) == "ChatQuestionResult_newer-answered");
-                });
                 gateway.Request(unavailableRequest with
                 {
                     Id = "newer-pending", Status = "pending", CreatedAtMs = unavailableRequest.CreatedAtMs + 2,
                 });
-                await SettleAsync();
-                await ui.RunOnUIAsync(() =>
+                await ui.RunOnUIAsync(async () =>
                 {
-                    Assert.Equal("Question no longer available",
-                        Control<TextBlock>(surface!, "ChatQuestionResult_proof-question").Text);
-                    Assert.NotNull(Control<Border>(surface!, "ChatQuestion_newer-pending"));
-                    Assert.DoesNotContain(FindDescendants<TextBlock>(surface!),
-                        text => AutomationProperties.GetAutomationId(text) == "ChatQuestionResult_newer-answered");
+                    ScrollViewer? questionPanel = null;
+                    Border? newerPendingQuestion = null;
+                    AutomationPeer? unavailableSummaryPeer = null;
+                    await WaitForRenderedConditionAsync(
+                        () =>
+                        {
+                            questionPanel = FindDescendants<ScrollViewer>(surface!).SingleOrDefault(panel =>
+                                AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel");
+                            if (questionPanel is null)
+                                return false;
+                            newerPendingQuestion = FindDescendants<Border>(questionPanel).SingleOrDefault(border =>
+                                AutomationProperties.GetAutomationId(border) == "ChatQuestion_newer-pending");
+                            unavailableSummaryPeer = FindSummaryPeer(questionPanel, "ChatQuestionResult_proof-question");
+                            return newerPendingQuestion is not null && unavailableSummaryPeer is not null;
+                        },
+                        "newer pending question and unavailable summary render");
+                    AssertSummary(unavailableSummaryPeer!, "proof-question", "Question no longer available",
+                        "Which platform should I target?", "Platform: Unavailable");
+                    Assert.Contains(coordinator.Snapshot().Prompts, prompt =>
+                        prompt.Request.Id == "newer-answered" && prompt.Request.Status == "answered");
+                    // Answered results are intentionally omitted from terminal history.
+                    Assert.Null(FindSummaryPeer(questionPanel!, "ChatQuestionResult_newer-answered"));
                 });
             }
         }
@@ -555,6 +612,140 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
                 window?.Close();
                 scope?.Dispose();
             });
+        }
+    }
+
+    [Theory]
+    [InlineData("answered")]
+    [InlineData("expired")]
+    public async Task LocallyExpiredQuestion_StaysUnconfirmedUntilReconnectReadsOutcome(string outcome)
+    {
+        await ui.ResetContainerAsync();
+        var recovery = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new QuestionGateway { Recovery = recovery };
+        var clock = new ManualTimeProvider();
+        using var coordinator = new ChatQuestionCoordinator(gateway, clock);
+        coordinator.Start();
+        gateway.Request(new("expired-refresh", "proof", "main", "run", 0, 2000,
+            "pending", [new("platform", "Platform", "Which platform?", [], false, true, false,
+                false, false, [], null, false)]));
+
+        ReactorHostControl? host = null;
+        ChatThemeProofScope? scope = null;
+        async Task AssertUnconfirmedAsync(string text, string capture)
+        {
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                () => FindDescendants<ScrollViewer>(host!).Any(panel =>
+                    AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel"
+                    && FindSummaryPeer(panel, "ChatQuestionResult_expired-refresh")?.GetName() == text),
+                $"unconfirmed question summary: {text}"));
+            await ui.RunOnUIAsync(async () =>
+            {
+                var panel = Control<ScrollViewer>(host!, "ChatQuestionPanel");
+                AssertSummary(panel, "expired-refresh", text, "Which platform?", "Platform: " + text);
+                Assert.Empty(FindDescendants<Button>(panel));
+                await VisualTestCapture.CaptureAsync(panel, capture);
+            });
+        }
+        try
+        {
+            await ui.RunOnUIAsync(() =>
+            {
+                scope = new("Light");
+                host = new() { Width = 480, Height = 400 };
+                host.Mount(_ => Component<ReactorQuestionPanel, ReactorQuestionPanelProps>(
+                    new(coordinator, "proof", "main", 480, 400)));
+                ui.Container.Children.Add(host);
+            });
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                () => FindDescendants<Border>(host!).Any(card =>
+                    AutomationProperties.GetAutomationId(card) == "ChatQuestion_expired-refresh"),
+                "pending question card render"));
+
+            gateway.SetConnected(false);
+            clock.Advance(TimeSpan.FromSeconds(3));
+            await AssertUnconfirmedAsync("This question is expired or disconnected.",
+                "Reactor-question-local-expiry-disconnected");
+
+            // The Gateway read is held so the reconnected state is observable before its outcome.
+            gateway.SetConnected(true);
+            await AssertUnconfirmedAsync("Checking question status.", "Reactor-question-local-expiry-checking");
+            Assert.Equal(1, gateway.Reads);
+
+            recovery.SetResult(outcome);
+            if (outcome == "answered")
+            {
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => !FindDescendants<FrameworkElement>(host!).Any(element =>
+                        AutomationProperties.GetAutomationId(element).StartsWith("ChatQuestion", StringComparison.Ordinal)),
+                    "recovered answer removes the question panel"));
+                Assert.Equal("answered", Assert.Single(coordinator.Snapshot().Prompts).Request.Status);
+            }
+            else
+            {
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => FindDescendants<ScrollViewer>(host!).Any(panel =>
+                        AutomationProperties.GetAutomationId(panel) == "ChatQuestionPanel"
+                        && FindSummaryPeer(panel, "ChatQuestionResult_expired-refresh")?.GetName() == "Question expired"),
+                    "recovered expiry summary"));
+                await ui.RunOnUIAsync(async () =>
+                {
+                    var panel = Control<ScrollViewer>(host!, "ChatQuestionPanel");
+                    AssertSummary(panel, "expired-refresh", "Question expired", "Which platform?", "Platform: Expired");
+                    Assert.Empty(FindDescendants<Button>(panel));
+                    await VisualTestCapture.CaptureAsync(panel, "Reactor-question-local-expiry-summary");
+                });
+            }
+            Assert.Equal(1, gateway.Reads);
+        }
+        finally
+        {
+            recovery.TrySetCanceled();
+            await ui.RunOnUIAsync(() =>
+            {
+                ui.Container.Children.Clear();
+                host?.Dispose();
+                scope?.Dispose();
+            });
+        }
+    }
+
+    private static void AssertSummary(FrameworkElement root, string id, string name, string question, string outcome)
+    {
+        var peer = FindSummaryPeer(root, "ChatQuestionResult_" + id);
+        Assert.NotNull(peer);
+        AssertSummary(peer!, id, name, question, outcome);
+    }
+
+    private static void AssertSummary(AutomationPeer peer, string id, string name, string question, string outcome)
+    {
+        Assert.Equal(name, peer.GetName());
+        Assert.Equal("ChatQuestionResult_" + id, peer.GetAutomationId());
+        Assert.Equal(AutomationControlType.Group, peer.GetAutomationControlType());
+        var names = WalkPeers(peer).Select(child => child.GetName()).ToArray();
+        Assert.Contains(question, names);
+        Assert.Contains(outcome, names);
+    }
+
+    private static AutomationPeer? FindSummaryPeer(FrameworkElement root, string id)
+    {
+        var rootPeer = FrameworkElementAutomationPeer.FromElement(root)
+            ?? FrameworkElementAutomationPeer.CreatePeerForElement(root);
+        return rootPeer is null ? null : WalkPeers(rootPeer).SingleOrDefault(peer => peer.GetAutomationId() == id);
+    }
+
+    private static IEnumerable<AutomationPeer> WalkPeers(AutomationPeer root)
+    {
+        var pending = new Stack<AutomationPeer>();
+        var visited = new HashSet<AutomationPeer>(ReferenceEqualityComparer.Instance);
+        pending.Push(root);
+        while (pending.TryPop(out var peer))
+        {
+            if (!visited.Add(peer))
+                continue;
+            yield return peer;
+            foreach (var child in peer.GetChildren() ?? [])
+                pending.Push(child);
         }
     }
 
@@ -594,20 +785,37 @@ public sealed class ReactorQuestionProofTests(UIThreadFixture ui)
 
     private sealed class QuestionGateway : IChatQuestionGateway
     {
-        public bool IsConnected => true;
-        public event EventHandler<ConnectionStatus>? StatusChanged { add { } remove { } }
+        private bool _connected = true;
+        private readonly Dictionary<string, GatewayQuestionRequest> _requests = new(StringComparer.Ordinal);
+        public bool IsConnected => _connected;
+        public event EventHandler<ConnectionStatus>? StatusChanged;
         public event EventHandler? QuestionProtocolError { add { } remove { } }
         public event EventHandler<GatewayQuestionEvent>? QuestionReceived;
         internal TaskCompletionSource<string> Reply { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal IReadOnlyDictionary<string, string[]>? Answers { get; private set; }
+        internal int Reads { get; private set; }
+        internal TaskCompletionSource<string>? Recovery { get; init; }
         public Task<GatewayQuestionList> ListQuestionsAsync() => Task.FromResult(new GatewayQuestionList(true, []));
-        public Task<GatewayQuestionRequest> GetQuestionAsync(string id) => throw new InvalidOperationException();
+        public async Task<GatewayQuestionRequest> GetQuestionAsync(string id)
+        {
+            Reads++;
+            var status = Recovery is null ? "expired" : await Recovery.Task;
+            return _requests[id] with { Status = status };
+        }
         public Task<string> ResolveQuestionAsync(string id, IReadOnlyDictionary<string, string[]>? answers)
         {
             Answers = answers;
             return Reply.Task;
         }
-        internal void Request(GatewayQuestionRequest request) =>
+        internal void Request(GatewayQuestionRequest request)
+        {
+            _requests[request.Id] = request;
             QuestionReceived?.Invoke(this, new(request.Id, request.Status, request));
+        }
+        internal void SetConnected(bool connected)
+        {
+            _connected = connected;
+            StatusChanged?.Invoke(this, connected ? ConnectionStatus.Connected : ConnectionStatus.Disconnected);
+        }
     }
 }

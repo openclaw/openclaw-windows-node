@@ -30,6 +30,11 @@ public record class SettingsData
     /// </summary>
     public bool HasInjectedFirstRunBootstrap { get; set; }
     public bool ShowNotifications { get; set; } = true;
+    /// <summary>Desktop mascot, enabled by default. Notification text is visible outside the app when enabled.</summary>
+    public bool ShowDesktopCompanion { get; set; } = true;
+    /// <summary>Show the lobster only while all owned workspace and setup windows are minimized or closed.</summary>
+    public bool DesktopCompanionOnlyWhenMinimized { get; set; } = true;
+    public int DesktopCompanionScalePercent { get; set; } = DesktopCompanionScale.DefaultPercent;
     public string? NotificationSound { get; set; }
     public bool NotifyHealth { get; set; } = true;
     public bool NotifyUrgent { get; set; } = true;
@@ -168,6 +173,11 @@ public record class SettingsData
     /// </summary>
     public Dictionary<string, List<string>>? PinnedPagesByGateway { get; set; }
     /// <summary>
+    /// Last Home tab the user selected, keyed like <see cref="PinnedPagesByGateway"/>. Values are tab tags
+    /// ("home" or "ask-openclaw"); a missing or unknown value opens the Home tab.
+    /// </summary>
+    public Dictionary<string, string>? HomeTabByGateway { get; set; }
+    /// <summary>
     /// Legacy flag (replaced by EnableMcpServer + the EnableNodeMode pair).
     /// Kept for one-time migration on Load; not written on Save.
     /// </summary>
@@ -193,6 +203,8 @@ public record class SettingsData
     /// </summary>
     public bool ShowCompletedSessions { get; set; } = false;
     public string AppTheme { get; set; } = "System";
+    /// <summary>Companion appearance choices; null keeps the Windows default look with Mica.</summary>
+    public Themes.AppearanceSettings? Appearance { get; set; }
     public bool? ShowDiagnostics { get; set; }
     /// <summary>
     /// Optional OTLP collector endpoint for diagnostic telemetry.

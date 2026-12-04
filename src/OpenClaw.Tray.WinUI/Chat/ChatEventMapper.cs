@@ -28,9 +28,10 @@ internal static class ChatEventMapper
         if (string.IsNullOrEmpty(stream))
             return new(null);
 
+        // Live assistant text is rendered from chat frames only. Older Gateways also
+        // send it as agent assistant deltas; rendering both duplicates the reply.
         return stream switch
         {
-            "assistant" => new(MapAssistant(evt)),
             "reasoning" => new(MapReasoning(evt)),
             "thinking" => new(MapThinking(evt)),
             "lifecycle" => new(MapLifecycle(evt, getString)),
@@ -116,6 +117,7 @@ internal static class ChatEventMapper
         return mapped switch
         {
             ChatMessageEvent or ChatMessageDeltaEvent => ChatResponseOutputKind.Assistant,
+            ChatPreambleEvent { Complete: true, Text.Length: > 0 } => ChatResponseOutputKind.Assistant,
             ChatThinkingEvent or ChatReasoningEvent or ChatReasoningDeltaEvent or ChatReasoningStreamEvent or ChatReasoningReceiptEvent or
                 ChatIntentEvent => ChatResponseOutputKind.Reasoning,
             ChatToolStartEvent or ChatToolPresentationEvent or
@@ -204,19 +206,6 @@ internal static class ChatEventMapper
             new ChatToolOutputEvent(text, RunId: runId));
     }
 
-    private static ChatEvent? MapAssistant(AgentEventInfo evt)
-    {
-        if (evt.Data.ValueKind != JsonValueKind.Object)
-            return null;
-        if (evt.Data.TryGetProperty("delta", out var deltaProperty) &&
-            deltaProperty.ValueKind == JsonValueKind.String &&
-            deltaProperty.GetString() is { Length: > 0 } delta)
-        {
-            return new ChatMessageDeltaEvent(delta, AssistantPresentation(evt));
-        }
-        return null;
-    }
-
     private static ChatEvent? MapReasoning(AgentEventInfo evt)
     {
         if (evt.Data.ValueKind != JsonValueKind.Object)
@@ -283,17 +272,18 @@ internal static class ChatEventMapper
                 ChatHistoryReplayProjection.ToolLabel(tool.ToolName, args),
                 tool.ToolName, args, tool.CallId, RunId: runId, HandoffInput: tool.HandoffInput,
                 InputDetails: NativeToolProjector.ProjectInputDetails(tool.Args, tool.ToolName),
-                ParentCallId: tool.ParentCallId);
+                ParentCallId: tool.ParentCallId, ActivityFacts: tool.ActivityFacts);
         }
         else
         {
             var output = NativeToolProjector.TruncateToolOutput(tool.Text ?? "");
             yield return tool.IsError
                 ? new ChatToolErrorEvent(output, tool.CallId, RunId: runId,
-                    ResultReference: NativeToolProjector.ProjectResultReference(tool, sessionId))
+                    ResultReference: NativeToolProjector.ProjectResultReference(tool, sessionId), ActivityFacts: tool.ActivityFacts)
                 : new ChatToolOutputEvent(output, tool.CallId, RunId: runId,
                     HandoffReceipt: tool.HandoffReceipt,
-                    ResultReference: NativeToolProjector.ProjectResultReference(tool, sessionId));
+                    ResultReference: NativeToolProjector.ProjectResultReference(tool, sessionId),
+                    DiffFacts: tool.ResultDiffFacts, ActivityFacts: tool.ActivityFacts);
         }
     }
 
@@ -356,7 +346,10 @@ internal static class ChatEventMapper
                     evt.Data.TryGetProperty("args", out var args) ? args : null),
                 InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, identity.Name),
                 ParentCallId: NativeToolProjector.GetStringProperty(evt.Data, "parentToolCallId") is { Length: > 0 } parent
-                    ? parent : null),
+                    ? parent : null,
+                ActivityFacts: ChatToolActivityFacts.Read(evt.Data),
+                IsExecutionStart: true,
+                ProducerStartedAtMs: ProducerTimestampMs(evt.Ts)),
             "result" when NativeToolProjector.IsToolResultError(evt.Data) =>
                 new ChatToolErrorEvent(
                     NativeToolProjector.ExtractToolResultErrorText(evt.Data),
@@ -370,7 +363,9 @@ internal static class ChatEventMapper
                 ToolCallId: toolCallId,
                 RunId: evt.RunId,
                 HandoffReceipt: evt.Data.TryGetProperty("result", out var result)
-                    ? ChatToolHandoff.ReadReceipt(result) : null),
+                    ? ChatToolHandoff.ReadReceipt(result) : null,
+                DiffFacts: evt.Data.TryGetProperty("result", out var diffResult)
+                    ? ChatToolResultDiffFacts.Read(diffResult) : null),
             "error" => new ChatToolErrorEvent(
                 NativeToolProjector.ExtractToolErrorText(evt.Data, label),
                 ToolCallId: toolCallId,
@@ -446,6 +441,18 @@ internal static class ChatEventMapper
 
         var kind = NativeToolProjector.GetStringProperty(evt.Data, "kind");
         var phase = NativeToolProjector.GetStringProperty(evt.Data, "phase");
+        if (string.Equals(kind, "preamble", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(evt.RunId))
+                return null;
+            var preambleId = NativeToolProjector.GetStringProperty(evt.Data, "itemId").Trim();
+            if (preambleId.Length == 0)
+                preambleId = NativeToolProjector.GetStringProperty(evt.Data, "id").Trim();
+            var text = ChatContentFormatting.NormalizePreamble(
+                NativeToolProjector.GetStringProperty(evt.Data, "progressText"));
+            return new ChatPreambleEvent(evt.RunId, preambleId.Length == 0 ? null : preambleId, text, evt.Seq,
+                text.Length == 0 || phase is not ("start" or "update"));
+        }
         if (string.Equals(kind, "reasoning", StringComparison.OrdinalIgnoreCase))
         {
             return string.Equals(phase, "end", StringComparison.OrdinalIgnoreCase)
@@ -473,7 +480,7 @@ internal static class ChatEventMapper
                             evt.Data,
                             ToolStatusFallback(childStatus)),
                         ToolCallId: toolCallId,
-                        RunId: evt.RunId);
+                        RunId: evt.RunId, ActivityFacts: ChatToolActivityFacts.Read(evt.Data));
                 }
 
                 if (IsCompletedToolStatus(childStatus))
@@ -481,7 +488,7 @@ internal static class ChatEventMapper
                     return new ChatToolOutputEvent(
                         string.Empty,
                         ToolCallId: toolCallId,
-                        RunId: evt.RunId);
+                        RunId: evt.RunId, ActivityFacts: ChatToolActivityFacts.Read(evt.Data));
                 }
 
                 return string.IsNullOrWhiteSpace(toolCallId)
@@ -493,7 +500,8 @@ internal static class ChatEventMapper
                         commandArgs,
                         ActivatesTurn: false,
                         RunId: evt.RunId,
-                        InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, childIdentity.Name));
+                        InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, childIdentity.Name),
+                        ActivityFacts: ChatToolActivityFacts.Read(evt.Data));
             }
 
             if (string.IsNullOrWhiteSpace(toolCallId))
@@ -506,7 +514,8 @@ internal static class ChatEventMapper
                 commandArgs,
                 ActivatesTurn: normalizedPhase == "start",
                 RunId: evt.RunId,
-                InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, childIdentity.Name));
+                InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, childIdentity.Name),
+                ActivityFacts: ChatToolActivityFacts.Read(evt.Data));
         }
 
         if (!string.Equals(kind, "tool", StringComparison.OrdinalIgnoreCase))
@@ -523,6 +532,9 @@ internal static class ChatEventMapper
 
         return phase.ToLowerInvariant() switch
         {
+            "update" when !string.IsNullOrEmpty(itemId) => new ChatToolPresentationEvent(
+                itemId, identity.Name, identity.Strength, toolArgs, ActivatesTurn: false, RunId: evt.RunId,
+                InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, identity.Name), ActivityFacts: ChatToolActivityFacts.Read(evt.Data)),
             "start" => new ChatToolStartEvent(
                 label,
                 identity.Name,
@@ -530,24 +542,33 @@ internal static class ChatEventMapper
                 ToolCallId: itemId,
                 IdentityStrength: identity.Strength,
                 RunId: evt.RunId,
-                InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, identity.Name)),
+                InputDetails: NativeToolProjector.ExtractInputDetails(evt.Data, identity.Name),
+                ActivityFacts: ChatToolActivityFacts.Read(evt.Data),
+                IsExecutionStart: true,
+                ProducerStartedAtMs: ProducerTimestampMs(evt.Ts)),
             "end" when IsErrorLikeToolStatus(status) => new ChatToolErrorEvent(
                 NativeToolProjector.ExtractToolErrorText(
                     evt.Data,
                     ToolStatusFallback(status)),
                 ToolCallId: itemId,
-                RunId: evt.RunId),
+                RunId: evt.RunId, ActivityFacts: ChatToolActivityFacts.Read(evt.Data)),
             "end" => new ChatToolOutputEvent(
                 string.Empty,
                 ToolCallId: itemId,
-                RunId: evt.RunId),
+                RunId: evt.RunId, ActivityFacts: ChatToolActivityFacts.Read(evt.Data)),
             "error" => new ChatToolErrorEvent(
                 NativeToolProjector.SanitizeToolDisplayValue(title),
                 ToolCallId: itemId,
-                RunId: evt.RunId),
+                RunId: evt.RunId, ActivityFacts: ChatToolActivityFacts.Read(evt.Data)),
             _ => null,
         };
     }
+
+    internal static long? ProducerTimestampMs(double timestamp) =>
+        double.IsFinite(timestamp) && timestamp > 0 &&
+        timestamp <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? (long)timestamp
+            : null;
 
     private static ChatEvent? MapCommandOutput(AgentEventInfo evt)
     {
@@ -637,12 +658,16 @@ internal static class ChatEventMapper
                     ? (long)retryAtMs : null)
             : null;
 
-    private static ChatEvent? MapUsage(AgentEventInfo evt) =>
-        !string.IsNullOrWhiteSpace(evt.RunId) && evt.Seq > 0
-        && evt.Data.ValueKind == JsonValueKind.Object
-        && evt.Data.TryGetProperty("outputTokens", out var value)
-        && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var tokens) && tokens >= 0
-            ? new ChatRunUsageEvent(evt.RunId, tokens, evt.Seq) : null;
+    private static ChatEvent? MapUsage(AgentEventInfo evt)
+    {
+        if (string.IsNullOrWhiteSpace(evt.RunId) || evt.Seq <= 0 || evt.Data.ValueKind != JsonValueKind.Object)
+            return null;
+        if (evt.Data.TryGetProperty("usageReport", out var report) && report.ValueKind == JsonValueKind.Object &&
+            StringProperty(report, "state") == "unavailable")
+            return new ChatRunUsageEvent(evt.RunId, null, evt.Seq);
+        return evt.Data.TryGetProperty("outputTokens", out var value) && value.ValueKind == JsonValueKind.Number &&
+            value.TryGetInt64(out var tokens) && tokens >= 0 ? new ChatRunUsageEvent(evt.RunId, tokens, evt.Seq) : null;
+    }
 
     private static ChatEvent? MapFallback(AgentEventInfo evt, Func<string, string>? getString)
     {

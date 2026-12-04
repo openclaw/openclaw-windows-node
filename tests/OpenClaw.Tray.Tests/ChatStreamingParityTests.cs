@@ -8,6 +8,285 @@ namespace OpenClaw.Tray.Tests;
 public sealed class ChatStreamingParityTests
 {
     [Fact]
+    public void RequestUsage_SumsOnlyConfirmedYieldChainWithAnObservedRequestBoundary()
+    {
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatUserMessageEvent("Inspect tests"), Start);
+        var requestId = state.Entries[0].Id;
+        state = ChatTimelineReducer.Apply(state, new ChatThinkingEvent("", "first"), Start);
+        state = ChatTimelineReducer.Apply(state, new ChatRunUsageEvent("first", 100, 1));
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("Yield", "sessions_yield", ToolCallId: "yield", RunId: "first",
+            HandoffInput: new("sessions_yield", false)));
+        state = ChatTimelineReducer.Apply(state, new ChatToolOutputEvent("yielded", "yield", "first", new("sessions_yield", null)));
+        state = ChatTimelineReducer.Apply(state, new ChatTurnEndEvent(), Start.AddSeconds(5));
+        state = ChatTimelineReducer.Apply(state, new ChatThinkingEvent("", "second"), Start.AddSeconds(10));
+        state = ChatTimelineReducer.Apply(state, new ChatRunUsageEvent("second", 30, 1));
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("Read", "read", ToolCallId: "read", RunId: "second"));
+        var metadata = new Dictionary<string, ChatEntryMetadata> { [requestId] = new(Start, null) };
+        Assert.Equal(130, ChatRunProgressProjection.Project(state, metadata: metadata)!.OutputTokens);
+        Assert.Equal(Start, ChatRunProgressProjection.Project(state, metadata: metadata)!.StartedAt);
+        Assert.Equal(30, ChatRunProgressProjection.Project(state)!.OutputTokens);
+        var systemBoundary = new ChatTimelineItem("system-boundary", ChatTimelineItemKind.Status,
+            "A new system request", StartsTurn: true);
+        var afterSystemBoundary = state with { Entries = state.Entries.Insert(state.Entries.Count - 1, systemBoundary) };
+        Assert.Equal(30, ChatRunProgressProjection.Project(afterSystemBoundary, metadata: metadata)!.OutputTokens);
+        var unavailableCurrent = ChatTimelineReducer.Apply(state, new ChatRunUsageEvent("second", null, 2));
+        Assert.Equal(100, ChatRunProgressProjection.Project(unavailableCurrent, metadata: metadata)!.OutputTokens);
+        var missingPrior = state with { ObservedRunUsage = state.ObservedRunUsage!.RemoveAll(item => item.RunId == "first") };
+        Assert.Null(ChatRunProgressProjection.Project(missingPrior, metadata: metadata)!.OutputTokens);
+        var foreign = new ChatTimelineItem("foreign", ChatTimelineItemKind.Assistant, "Independent progress",
+            Presentation: new(RunId: "unexplained"));
+        Assert.Equal(30, ChatRunProgressProjection.Project(state with { Entries = state.Entries.Add(foreign) }, metadata: metadata)!.OutputTokens);
+    }
+
+    [Fact]
+    public void WorkingPhrase_UsesWebDelayAndCyclesDeterministicallyOnlyWithoutTokens()
+    {
+        var progress = new ChatRunProgressPresentation(Start, null, "Working", true, false, RunId: "run");
+        Assert.Null(ChatRunProgressProjection.WorkingPhraseKey(progress, "session", Start.AddSeconds(29)));
+        Assert.Equal("pearling", ChatRunProgressProjection.WorkingPhraseKey(progress, "session", Start.AddSeconds(30)));
+        Assert.Equal("reefing", ChatRunProgressProjection.WorkingPhraseKey(progress, "session", Start.AddSeconds(75)));
+        Assert.Null(ChatRunProgressProjection.WorkingPhraseKey(progress with { OutputTokens = 0 }, "session", Start.AddSeconds(75)));
+    }
+
+    [Fact]
+    public void RequestUsage_RetentionIsBoundedAndDuplicateEventsDoNotCreateStateChanges()
+    {
+        var state = ChatTimelineState.Initial();
+        for (var index = 0; index < 70; index++)
+        {
+            var run = "run-" + index;
+            state = ChatTimelineReducer.Apply(state, new ChatThinkingEvent("", run));
+            state = ChatTimelineReducer.Apply(state, new ChatRunUsageEvent(run, index, 1));
+        }
+        Assert.Equal(64, state.ObservedRunUsage!.Count);
+        Assert.Same(state, ChatTimelineReducer.Apply(state, new ChatRunUsageEvent("run-69", 69, 1)));
+        Assert.Same(state, ChatTimelineReducer.Apply(state, new ChatRunUsageEvent("foreign", 999, 99)));
+    }
+
+    [Theory]
+    [InlineData("Working", false, false)]
+    [InlineData("Thinking", false, false)]
+    [InlineData("Responding", false, false)]
+    [InlineData("Running exec", false, false)]
+    [InlineData("Waiting for approval", true, true)]
+    [InlineData("Retrying the model request", false, true)]
+    [InlineData("Compacting context", false, false)]
+    [InlineData("Waiting for your answer", true, false)]
+    [InlineData("Waiting for subagents", true, false)]
+    public void RunProgress_ClawReplacesOrdinaryStatusButKeepsExceptionalStatus(string label, bool waiting, bool expected)
+    {
+        var progress = new ChatRunProgressPresentation(Start, null, label, true, waiting);
+        Assert.Equal(expected, ChatRunProgressProjection.ShowStatus(progress));
+    }
+
+    [Theory]
+    [InlineData(0, "0")]
+    [InlineData(1, "1")]
+    [InlineData(999, "999")]
+    [InlineData(1000, "1k")]
+    [InlineData(5371, "5.4k")]
+    [InlineData(12345, "12.3k")]
+    [InlineData(1000000, "1M")]
+    [InlineData(1150, "1.1k")]
+    [InlineData(5350, "5.3k")]
+    [InlineData(999950, "1M")]
+    [InlineData(1000000000, "1B")]
+    public void RunProgress_UsesWebCompactTokenCounts(long tokens, string expected) =>
+        Assert.Equal(expected, ChatRunProgressProjection.CompactTokens(tokens));
+
+    [Theory]
+    [InlineData("[[reply_to_current]]\nChecking.", "Checking.")]
+    [InlineData("[[ audio_as_voice ]] **no_reply**", "")]
+    [InlineData("** _ ` no_reply ` _ **", "")]
+    [InlineData("Use `[[reply_to_current]]` literally.", "Use `[[reply_to_current]]` literally.")]
+    [InlineData("```\n[[reply_to: example]]\n```", "```\n[[reply_to: example]]\n```")]
+    [InlineData("    [[reply_to_current]]", "    [[reply_to_current]]")]
+    public void Preamble_NormalizesOnlyPublicDeliveryText(string text, string expected)
+    {
+        var mapped = Assert.IsType<ChatPreambleEvent>(ChatEventMapper.Map(Event("item",
+            JsonSerializer.Serialize(new { kind = "preamble", phase = "end", itemId = "p", progressText = text }))).Event);
+        Assert.Equal(expected, mapped.Text);
+    }
+
+    [Fact]
+    public void HistoryMergePreservesLiveTurnGeneration()
+    {
+        var prior = ChatTimelineReducer.AddLocalUser(
+            ChatTimelineState.Initial() with { TurnGeneration = 4 },
+            "Live prompt",
+            "live-prompt");
+        var plan = new ChatHistoryRebuildPlan(
+            null,
+            ChatTimelineState.Initial(),
+            new Dictionary<string, ChatEntryMetadata>(),
+            0);
+
+        var (merged, _) = ChatHistoryState.MergeWithLiveEntries(
+            plan,
+            prior,
+            new Dictionary<string, ChatEntryMetadata>(),
+            Start,
+            authoritative: true);
+
+        Assert.Equal(5, merged.TurnGeneration);
+    }
+
+    [Theory]
+    [InlineData("r", 1)]
+    [InlineData("other", 2)]
+    public void Preamble_HistoryUsesRunAndItemIdentityNotTextOrTiming(string savedRun, int expectedCount)
+    {
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatThinkingEvent("", "r"));
+        state = ChatTimelineReducer.Apply(state, new ChatPreambleEvent("r", "p", "Live progress", 3, true));
+        var live = Assert.Single(state.Entries);
+        var saved = live with { Id = "saved", Text = "Durable progress",
+            Presentation = new(Phase: "commentary", RunId: savedRun, MessageId: "m", StreamItemId: "p") };
+        var plan = new ChatHistoryRebuildPlan(null, ChatTimelineState.Initial() with { Entries = [saved] },
+            new Dictionary<string, ChatEntryMetadata> { ["saved"] = new(Start.AddHours(-1), null, GatewayMessageId: "m") }, 0);
+        var (merged, _) = ChatHistoryState.MergeWithLiveEntries(plan, state,
+            new Dictionary<string, ChatEntryMetadata> { [live.Id] = new(Start, null) }, Start, authoritative: true);
+        Assert.Equal(expectedCount, merged.Entries.Count);
+        Assert.Equal("Durable progress", merged.Entries[0].Text);
+        merged = ChatTimelineReducer.Apply(merged, new ChatPreambleEvent("r", "p", "Older replay", 2, true));
+        Assert.DoesNotContain(merged.Entries, entry => entry.Text == "Older replay");
+    }
+
+    [Fact]
+    public void Preamble_UnkeyedEmptyEventFencesOlderReplayWithoutErasingAnotherItem()
+    {
+        ChatEvent Map(string text, int sequence) => ChatEventMapper.Map(Event("item",
+            JsonSerializer.Serialize(new { kind = "preamble", phase = "end", progressText = text }), sequence)).Event!;
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), Map("First progress", 1));
+        state = ChatTimelineReducer.Apply(state, Map("", 3));
+        state = ChatTimelineReducer.Apply(state, Map("Stale progress", 2));
+        Assert.Equal("First progress", Assert.Single(state.Entries).Text);
+        state = ChatTimelineReducer.Apply(state, Map("Next progress", 4));
+        state = ChatTimelineReducer.Apply(state, Map("Next progress", 4));
+        Assert.Equal(["First progress", "Next progress"], state.Entries.Select(entry => entry.Text));
+    }
+
+    [Theory]
+    [InlineData(1, true, false)]
+    [InlineData(1, true, true)]
+    [InlineData(1, false, false)]
+    [InlineData(1, false, true)]
+    [InlineData(2, true, false)]
+    [InlineData(2, true, true)]
+    [InlineData(2, false, false)]
+    [InlineData(2, false, true)]
+    public void Preamble_HistoryPreservesProgressOrderAcrossToolsAndNewerTurns(
+        int progressCount, bool followingTool, bool newerTurn)
+    {
+        var state = ChatTimelineReducer.AddLocalUser(ChatTimelineState.Initial(), "Question", "q");
+        var user = Assert.Single(state.Entries);
+        var startTool = new ChatToolStartEvent("Read", "read", ToolCallId: "t", RunId: "r");
+        if (!followingTool)
+            state = ChatTimelineReducer.Apply(state, startTool);
+        for (var index = 1; index <= progressCount; index++)
+            state = ChatTimelineReducer.Apply(state, new ChatPreambleEvent("r", $"p{index}", $"Progress {index}", index, true));
+        if (followingTool)
+            state = ChatTimelineReducer.Apply(state, startTool);
+        var tool = Assert.Single(state.Entries, entry => entry.Kind == ChatTimelineItemKind.ToolCall)
+            with { Id = "saved-tool", ToolResult = ChatToolCallStatus.Success };
+        var answer = new ChatTimelineItem("saved-answer", ChatTimelineItemKind.Assistant, "Answer",
+            Presentation: new(RunId: "r", MessageId: "answer", Phase: "final_answer"));
+        var saved = ChatTimelineState.Initial() with { Entries = [user with { Id = "saved-user" }, tool, answer] };
+        var liveMetadata = new Dictionary<string, ChatEntryMetadata> { [user.Id] = new(Start, null, GatewayMessageId: "user") };
+        var savedMetadata = new Dictionary<string, ChatEntryMetadata> { ["saved-user"] = liveMetadata[user.Id] };
+        if (newerTurn)
+        {
+            state = ChatTimelineReducer.AddLocalUser(state, "Next question", "next");
+            var next = state.Entries[^1];
+            saved = saved with { Entries = saved.Entries.Add(next with { Id = "saved-next" }) };
+            liveMetadata[next.Id] = new(Start, null, GatewayMessageId: "next");
+            savedMetadata["saved-next"] = liveMetadata[next.Id];
+        }
+        var plan = new ChatHistoryRebuildPlan(null, saved, savedMetadata, 0);
+        var (merged, _) = ChatHistoryState.MergeWithLiveEntries(plan, state,
+            liveMetadata, Start, authoritative: true);
+        var expected = new List<string> { "Question" };
+        if (!followingTool)
+            expected.Add("Read");
+        expected.Add("Progress 1");
+        if (progressCount == 2)
+            expected.Add("Progress 2");
+        if (followingTool)
+            expected.Add("Read");
+        expected.Add("Answer");
+        if (newerTurn)
+            expected.Add("Next question");
+        Assert.Equal(expected, merged.Entries.Select(entry => entry.Text));
+    }
+
+    [Fact]
+    public void Preamble_RemainsInCompletedWorkWhenTheAnswerStreamIsRetired()
+    {
+        var mapped = ChatEventMapper.Map(Event("item", """
+            {"kind":"preamble","phase":"end","itemId":"p","progressText":"Checking the digit equation."}
+            """, 3)).Event;
+        Assert.NotNull(mapped);
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatThinkingEvent("", "r"));
+        state = ChatTimelineReducer.Apply(state, mapped);
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("Answer preview", IsStreaming: true,
+            Presentation: new(RunId: "r")));
+        state = ChatTimelineReducer.Apply(state, new ChatAssistantStreamRetireEvent("r"));
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("12, 24, 36, 48",
+            Presentation: new(RunId: "r", MessageId: "answer", Phase: "final_answer")));
+        state = ChatTimelineReducer.Apply(state, new ChatTurnEndEvent());
+
+        var rows = ChatToolActivityPresentation.Project(state.Entries, "agent:a:dashboard:d", 0);
+        Assert.Equal("Checking the digit equation.", Assert.Single(rows[0].Work!).Text);
+        Assert.Equal("12, 24, 36, 48", rows[1].Entry!.Text);
+        Assert.DoesNotContain(state.Entries, entry => entry.IsStreaming);
+        Assert.DoesNotContain(state.Entries, entry => entry.Text == "Answer preview");
+    }
+
+    [Fact]
+    public void Preamble_UsesSequenceAndRetirementWithoutExposingPartialDrafts()
+    {
+        ChatEvent Map(string phase, string text, int seq) => ChatEventMapper.Map(Event("item",
+            JsonSerializer.Serialize(new { kind = "preamble", phase, itemId = "p", progressText = text }), seq)).Event!;
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatThinkingEvent("", "r"));
+        state = ChatTimelineReducer.Apply(state, Map("start", "Checking", 1));
+        Assert.Empty(state.Entries);
+        state = ChatTimelineReducer.Apply(state, Map("end", "Checking the equation.", 3));
+        var id = Assert.Single(state.Entries).Id;
+        state = ChatTimelineReducer.Apply(state, Map("update", "Stale draft", 2));
+        Assert.Equal("Checking the equation.", Assert.Single(state.Entries).Text);
+        state = ChatTimelineReducer.Apply(state, Map("end", "Checking valid digits.", 4));
+        Assert.Equal(id, Assert.Single(state.Entries).Id);
+        state = ChatTimelineReducer.Apply(state, Map("update", "", 5));
+        state = ChatTimelineReducer.Apply(state, Map("end", "Late old text", 4));
+        Assert.Empty(state.Entries);
+        Assert.True(state.TurnActive);
+    }
+
+    [Fact]
+    public void Preamble_DurableItemReplacesLiveCopyAcrossToolsAndIgnoresLaterLiveEdits()
+    {
+        var mapped = ChatEventMapper.Map(Event("item", """
+            {"kind":"preamble","phase":"end","itemId":"p","progressText":"Live progress"}
+            """, 1)).Event;
+        Assert.NotNull(mapped);
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatThinkingEvent("", "r"));
+        state = ChatTimelineReducer.Apply(state, mapped);
+        var id = Assert.Single(state.Entries).Id;
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("read", "read", ToolCallId: "t", RunId: "r"));
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("Saved progress",
+            Presentation: new(Phase: "commentary", RunId: "r", MessageId: "m",
+                BlockId: "content:0", StreamItemId: "p"), IsContentPart: true, ActivatesTurn: false));
+        state = ChatTimelineReducer.Apply(state, ChatEventMapper.Map(Event("item", """
+            {"kind":"preamble","phase":"end","itemId":"p","progressText":"Obsolete live progress"}
+            """, 2)).Event!);
+        state = ChatTimelineReducer.Apply(state, new ChatAssistantStreamRetireEvent("r"));
+
+        var saved = Assert.Single(state.Entries, entry => entry.Kind == ChatTimelineItemKind.Assistant);
+        Assert.Equal(id, saved.Id);
+        Assert.Equal("Saved progress", saved.Text);
+        Assert.Equal("m", saved.Presentation!.MessageId);
+    }
+
+    [Fact]
     public void InputPreparation_UpdatesOneCorrelatedRowAndStopsAtTerminal()
     {
         ChatEvent Map(string data, int seq) => ChatEventMapper.Map(Event("tool", data, seq)).Event!;
@@ -82,7 +361,74 @@ public sealed class ChatStreamingParityTests
         Assert.True(progress.Waiting);
         Assert.False(progress.Active);
         Assert.Equal("Waiting for subagents", progress.Label);
+        Assert.NotEqual(
+            ChatWorkingClawMotion.At(0, progress.IsInProgress, reducedMotion: false),
+            ChatWorkingClawMotion.At(.24, progress.IsInProgress, reducedMotion: false));
         Assert.Null(ChatRunProgressProjection.Project(state));
+    }
+
+    [Fact]
+    public void ChildWaitKeepsElapsedSeparateFromAggregatedParentRequestUsage()
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var requested = ended.AddMinutes(-6);
+        var state = ChatTimelineState.Initial() with
+        {
+            TurnStartedAt = ended.AddMinutes(-4),
+            TurnEndedAt = ended,
+            RunUsage = new("parent-run", 4729),
+            ObservedRunUsage = [new("earlier-run", 100)],
+            Entries =
+            [
+                new("request", ChatTimelineItemKind.User, "Inspect tests"),
+                new("earlier-yield", ChatTimelineItemKind.ToolCall, "", ToolName: "sessions_yield",
+                    ToolCallId: "earlier-yield", ToolRunId: "earlier-run", ToolResult: ChatToolCallStatus.Success,
+                    HandoffInput: new("sessions_yield", false), HandoffReceipt: new("sessions_yield", null)),
+            ],
+        };
+        var metadata = new Dictionary<string, ChatEntryMetadata> { ["request"] = new(requested, null) };
+
+        var wait = new ChatSubagentWaitPresentation(
+            "parent-run", ended.AddMinutes(-1).ToUnixTimeMilliseconds(), ended, []);
+        var waiting = ChatRunProgressProjection.Project(
+            state, awaitingSubagents: true, metadata: metadata, subagentWait: wait)!;
+
+        Assert.Null(waiting.OutputTokens);
+        Assert.Equal(ended, waiting.StartedAt);
+        Assert.Equal("10m 0s", ChatRunProgressProjection.Elapsed(waiting.StartedAt, ended.AddMinutes(10)));
+        var working = ChatRunProgressProjection.Project(state with { TurnActive = true, TurnEndedAt = null },
+            awaitingSubagents: true, metadata: metadata)!;
+        Assert.False(working.Waiting);
+        Assert.Equal("Working", working.Label);
+        Assert.Equal(4829, working.OutputTokens);
+        Assert.Equal(requested, working.StartedAt);
+        Assert.Equal("parent-run", working.RunId);
+    }
+
+    [Theory]
+    [InlineData("tool")]
+    [InlineData("item")]
+    public void ExecutionStartPreservesActivityFactsAlongsideHandoffTiming(string stream)
+    {
+        var start = Assert.IsType<ChatToolStartEvent>(ChatEventMapper.Map(Event(stream, """
+            {"kind":"tool","phase":"start","itemId":"yield","toolCallId":"yield","name":"sessions_yield",
+             "title":"Wait for child","status":"running","hideFromChannelProgress":true,"args":{}}
+            """)).Event);
+
+        Assert.True(start.IsExecutionStart);
+        Assert.Equal(100000, start.ProducerStartedAtMs);
+        Assert.Equal("Wait for child", start.ActivityFacts?.Title);
+        Assert.True(start.ActivityFacts?.HideFromChannelProgress);
+    }
+
+    [Fact]
+    public void StatusSwapContinuesOnlyWhileAnEarlierSwapIsMoving()
+    {
+        var now = Environment.TickCount64;
+        // The first phase change after mount must animate, not continue a swap that never started.
+        Assert.False(ChatRunProgressProjection.IsStatusSwapInFlight(null, now));
+        Assert.True(ChatRunProgressProjection.IsStatusSwapInFlight(now - 100, now));
+        Assert.False(ChatRunProgressProjection.IsStatusSwapInFlight(now - 220, now));
     }
 
     [Theory]
@@ -183,6 +529,71 @@ public sealed class ChatStreamingParityTests
         Assert.Null(entry.ToolArgs);
         var projected = ChatToolActivityPresentation.Project(state.Entries, "agent:a:dashboard:d", 0);
         Assert.Equal("Waiting for results", Assert.Single(projected).Entry!.Text);
+    }
+
+    [Fact]
+    public void HandoffHistoryMergePreservesLiveProducerProvenanceOnExactCallRunMatch()
+    {
+        var liveEntry = new ChatTimelineItem("live-yield", ChatTimelineItemKind.ToolCall, "",
+            ToolName: "sessions_yield", ToolCallId: "yield", ToolRunId: "run",
+            ToolResult: ChatToolCallStatus.Success, HandoffInput: new("sessions_yield", false),
+            HandoffReceipt: new("sessions_yield", "Waiting"));
+        var live = ChatTimelineState.Initial() with { Entries = [liveEntry] };
+        var savedEntry = liveEntry with { Id = "saved-yield", ToolResult = ChatToolCallStatus.Interrupted };
+        var historyMetadata = new ChatEntryMetadata(Start.AddMinutes(-1), null)
+        {
+            HandoffStartTimestampMs = 100_000,
+        };
+        var liveMetadata = new ChatEntryMetadata(Start, null)
+        {
+            HandoffStartTimestampMs = 123_456,
+            HandoffStartFromProducer = true,
+        };
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [savedEntry] },
+            new Dictionary<string, ChatEntryMetadata> { ["saved-yield"] = historyMetadata }, 0);
+
+        var (merged, metadata) = ChatHistoryState.MergeWithLiveEntries(plan, live,
+            new Dictionary<string, ChatEntryMetadata> { [liveEntry.Id] = liveMetadata },
+            Start, authoritative: true);
+
+        Assert.Equal("saved-yield", Assert.Single(merged.Entries).Id);
+        Assert.Equal(123_456, metadata["saved-yield"].HandoffStartTimestampMs);
+        Assert.True(metadata["saved-yield"].HandoffStartFromProducer);
+        Assert.Equal(historyMetadata.Timestamp, metadata["saved-yield"].Timestamp);
+    }
+
+    [Theory]
+    [InlineData(false, 99_000, false)]
+    [InlineData(true, 123_456, true)]
+    public void OlderHandoffPageReunionAddsHistoryTimingWithoutOverwritingLiveProducer(
+        bool hasLiveProducerTiming, long expectedTimestamp, bool expectedFromProducer)
+    {
+        var liveEntry = new ChatTimelineItem("live-yield", ChatTimelineItemKind.ToolCall, "",
+            ToolName: "sessions_yield", ToolCallId: "yield", ToolRunId: "run",
+            ToolResult: ChatToolCallStatus.Success, HandoffInput: new("sessions_yield", false),
+            HandoffReceipt: new("sessions_yield", "Waiting"));
+        var liveMetadata = new ChatEntryMetadata(Start, null)
+        {
+            HandoffStartTimestampMs = hasLiveProducerTiming ? 123_456 : null,
+            HandoffStartFromProducer = hasLiveProducerTiming,
+        };
+        var olderEntry = liveEntry with { Id = "older-yield" };
+        var olderMetadata = new ChatEntryMetadata(Start.AddSeconds(-1), null)
+        {
+            HandoffStartTimestampMs = 99_000,
+        };
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [olderEntry] },
+            new Dictionary<string, ChatEntryMetadata> { ["older-yield"] = olderMetadata }, 0);
+
+        var (merged, metadata) = ChatHistoryState.PrependOlderPage(
+            plan, ChatTimelineState.Initial() with { Entries = [liveEntry] },
+            new Dictionary<string, ChatEntryMetadata> { ["live-yield"] = liveMetadata });
+
+        Assert.Equal("live-yield", Assert.Single(merged.Entries).Id);
+        Assert.Equal(expectedTimestamp, metadata["live-yield"].HandoffStartTimestampMs);
+        Assert.Equal(expectedFromProducer, metadata["live-yield"].HandoffStartFromProducer);
     }
 
     private static readonly DateTimeOffset Start = DateTimeOffset.FromUnixTimeSeconds(100);
@@ -395,6 +806,22 @@ public sealed class ChatStreamingParityTests
     }
 
     [Fact]
+    public void RunClock_OnlyTicksForChangingElapsedTimeOrRetryCountdown()
+    {
+        var active = new ChatRunProgressPresentation(null, null, "Working", Active: true, Waiting: false);
+        Assert.False(ChatRunProgressProjection.NeedsClock(active, Start));
+        Assert.True(ChatRunProgressProjection.NeedsClock(active with { StartedAt = Start }, Start));
+
+        var yielded = active with { Active = false, Waiting = true, StartedAt = Start, EndedAt = Start.AddSeconds(1) };
+        Assert.True(ChatRunProgressProjection.NeedsClock(yielded, Start.AddSeconds(2)));
+        Assert.False(ChatRunProgressProjection.NeedsClock(yielded with { Waiting = false }, Start.AddSeconds(2)));
+
+        var retrying = active with { Label = ChatRunProgressProjection.RetryLabel, RetryAt = Start.AddSeconds(1) };
+        Assert.True(ChatRunProgressProjection.NeedsClock(retrying, Start));
+        Assert.False(ChatRunProgressProjection.NeedsClock(retrying, Start.AddSeconds(1)));
+    }
+
+    [Fact]
     public void RetryStatus_CountsDownToSuppliedRetryAt_AndClearsWhenWorkResumes()
     {
         var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatThinkingEvent(""), Start);
@@ -407,7 +834,7 @@ public sealed class ChatStreamingParityTests
 
         Assert.Equal(retryAt, progress.RetryAt?.ToUnixTimeMilliseconds());
         Assert.Equal("Retrying in 5s", ChatRunProgressProjection.RetryLabelText(progress, Start.AddSeconds(25), Localize));
-        Assert.Equal(ChatRunProgressProjection.RetryLabel,
+        Assert.Equal("Retrying\u2026",
             ChatRunProgressProjection.RetryLabelText(progress, Start.AddSeconds(31), Localize));
 
         state = ChatTimelineReducer.Apply(state, new ChatMessageDeltaEvent("back"), Start.AddSeconds(31));
@@ -433,6 +860,78 @@ public sealed class ChatStreamingParityTests
         Assert.Equal("Thinking", ChatRunProgressProjection.Project(state)!.Label);
         state = ChatTimelineReducer.Apply(state, new ChatMessageDeltaEvent("Answer"), Start);
         Assert.Equal("Responding", ChatRunProgressProjection.Project(state)!.Label);
+    }
+
+    [Fact]
+    public void RunLabel_TracksTheCurrentPhaseAcrossThinkingToolsAndReply()
+    {
+        var state = ChatTimelineReducer.AddLocalUser(ChatTimelineState.Initial(), "Question", "nonce", Start);
+        state = ChatTimelineReducer.Apply(state, new ChatMessageDeltaEvent("I will check"));
+        state = ChatTimelineReducer.Apply(state, new ChatReasoningStreamEvent("r", "first", "Planning", 1));
+        Assert.Equal("Thinking", ChatRunProgressProjection.Project(state)!.Label);
+
+        // A replayed snapshot of unchanged reply text does not end the thought.
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent("I will check", ReconcilePrevious: true, IsStreaming: true));
+        Assert.Equal("Thinking", ChatRunProgressProjection.Project(state)!.Label);
+
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("Read file", "read", ToolCallId: "tool", RunId: "r"));
+        Assert.Equal("Running read", ChatRunProgressProjection.Project(state)!.Label);
+        // Neither the finished thought nor the earlier preamble names the phase between tools.
+        state = ChatTimelineReducer.Apply(state, new ChatToolOutputEvent("Done", "tool", "r"));
+        Assert.Equal("Working", ChatRunProgressProjection.Project(state)!.Label);
+
+        state = ChatTimelineReducer.Apply(state, new ChatMessageDeltaEvent("Here is what I found."));
+        Assert.Equal("Responding", ChatRunProgressProjection.Project(state)!.Label);
+        state = ChatTimelineReducer.Apply(state, new ChatReasoningStreamEvent("r", "second", "Rechecking", 2));
+        Assert.Equal("Thinking", ChatRunProgressProjection.Project(state)!.Label);
+    }
+
+    [Fact]
+    public void RunLabel_GatewayReasoningEndStopsTheLiveThought()
+    {
+        var state = ChatTimelineReducer.AddLocalUser(ChatTimelineState.Initial(), "Question", "nonce", Start);
+        state = ChatTimelineReducer.Apply(state, new ChatReasoningStreamEvent("r", "i", "Planning", 1));
+        Assert.Equal("Thinking", ChatRunProgressProjection.Project(state)!.Label);
+        // The pause before the next tool call or reply is not thinking.
+        state = ChatTimelineReducer.Apply(state, new ChatReasoningEndEvent());
+        Assert.Null(state.ReasoningStream!.ActiveItemId);
+        Assert.Equal("Working", ChatRunProgressProjection.Project(state)!.Label);
+    }
+
+    [Fact]
+    public void SavedThought_StopsBeingActiveWhenAToolStartsWhileTheTurnRuns()
+    {
+        var state = ChatTimelineReducer.AddLocalUser(ChatTimelineState.Initial(), "Question", "nonce", Start);
+        state = ChatTimelineReducer.Apply(state, new ChatReasoningDeltaEvent("Planning"));
+        var thought = state.Entries.Single(entry => entry.Kind == ChatTimelineItemKind.Reasoning);
+        Assert.True(ChatReasoningPresentation.IsActive(thought, state.ReasoningStream, state.ActiveReasoningId));
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("Read file", "read", ToolCallId: "tool", RunId: "r"));
+        thought = state.Entries.Single(entry => entry.Id == thought.Id);
+        // Saved thoughts stay streaming until the turn ends, but this one is no longer being written.
+        Assert.True(thought.IsStreaming);
+        Assert.False(ChatReasoningPresentation.IsActive(thought, state.ReasoningStream, state.ActiveReasoningId));
+    }
+
+    [Fact]
+    public void RunLabel_ChangedTextOnAnEarlierReplyEndsTheThought()
+    {
+        var reply = new ChatMessagePresentation(RunId: "r", MessageId: "m", SourceRole: "assistant");
+        var state = ChatTimelineReducer.AddLocalUser(ChatTimelineState.Initial(), "Question", "nonce", Start);
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("I will check",
+            ReconcilePrevious: true, IsStreaming: true, Presentation: reply, ActivatesTurn: true));
+        var replyId = state.Entries.Last().Id;
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("Read file", "read", ToolCallId: "tool", RunId: "r"));
+        state = ChatTimelineReducer.Apply(state, new ChatToolOutputEvent("Done", "tool", "r"));
+        state = ChatTimelineReducer.Apply(state, new ChatReasoningStreamEvent("r", "i", "Rechecking", 1));
+        Assert.Equal("Thinking", ChatRunProgressProjection.Project(state)!.Label);
+        // A snapshot updates the reply that sits behind the finished tool row.
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("I will check the file",
+            ReconcilePrevious: true, IsStreaming: true, Presentation: reply, ActivatesTurn: true));
+        Assert.Equal("I will check the file", state.Entries.Single(entry => entry.Id == replyId).Text);
+        Assert.NotEqual(ChatTimelineItemKind.Assistant, state.Entries.Last().Kind);
+        Assert.Null(state.ReasoningStream!.ActiveItemId);
+        Assert.NotEqual("Thinking", ChatRunProgressProjection.Project(state)!.Label);
     }
 
     [Fact]
@@ -483,7 +982,54 @@ public sealed class ChatStreamingParityTests
         Assert.Equal("1h 1m 1s", ChatRunProgressProjection.Elapsed(Start, Start.AddSeconds(3661)));
     }
 
+    [Fact]
+    public void ResultDetails_CarryDiffFactsToTheSucceededRowOnly()
+    {
+        ChatEvent Map(string data, int seq) => ChatEventMapper.Map(Event("tool", data, seq)).Event!;
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), Map("""
+            {"phase":"start","name":"write","toolCallId":"w","args":{"path":"a.txt","content":"x\ny"}}
+            """, 1));
+        state = ChatTimelineReducer.Apply(state, Map("""
+            {"phase":"result","toolCallId":"w","result":{"content":[{"type":"text","text":"Wrote"}],
+             "details":{"created":false,"diff":"-1 old\n+1 new\n+2 more"}}}
+            """, 2));
+        Assert.Equal(new ChatToolResultDiffFacts(2, 1, false, false, null), state.Entries[0].ToolResultDiffFacts);
+        Assert.Equal(new ChatToolDiffStat(2, 1), ChatToolDiffStats.Resolve(state.Entries[0]));
+
+        var failed = ChatTimelineReducer.Apply(ChatTimelineReducer.Apply(ChatTimelineState.Initial(), Map("""
+            {"phase":"start","name":"edit","toolCallId":"e","args":{"path":"a.txt","oldText":"a","newText":"b"}}
+            """, 1)), Map("""
+            {"phase":"result","toolCallId":"e","isError":true,"result":{"details":{"diff":"+1 b"}}}
+            """, 2));
+        Assert.Null(failed.Entries[0].ToolResultDiffFacts);
+        Assert.Null(ChatToolDiffStats.Resolve(failed.Entries[0]));
+
+        // Results that arrive before their start keep the first success's details.
+        var early = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), Map("""
+            {"phase":"result","toolCallId":"p","result":{"details":{"diff":"-1 a\n+1 b\n+2 c"}}}
+            """, 1));
+        early = ChatTimelineReducer.Apply(early, Map("""{"phase":"result","toolCallId":"p","result":"Saved"}""", 2));
+        early = ChatTimelineReducer.Apply(early, Map("""
+            {"phase":"start","name":"edit","toolCallId":"p","args":{"path":"a.txt","oldText":"a","newText":"b\nc"}}
+            """, 3));
+        Assert.Equal(new ChatToolResultDiffFacts(2, 1), early.Entries[0].ToolResultDiffFacts);
+    }
+
     private static AgentEventInfo Event(string stream, string data, int seq = 1) =>
         new() { SessionKey = "session", RunId = "r", Seq = seq, Stream = stream, Ts = 100000,
             Data = JsonDocument.Parse(data).RootElement.Clone() };
+    [Fact]
+    public void RunUsage_UnavailableClearsOnlyTheCurrentSequenceFencedCounter()
+    {
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatThinkingEvent("", "r"), Start);
+        state = ChatTimelineReducer.Apply(state, new ChatRunUsageEvent("r", 120, 8));
+        var unavailable = ChatEventMapper.Map(Event("usage", """{"usageReport":{"state":"unavailable"}}""", 9)).Event;
+        Assert.NotNull(unavailable);
+        state = ChatTimelineReducer.Apply(state, unavailable);
+        Assert.Null(state.RunUsage!.OutputTokens);
+        state = ChatTimelineReducer.Apply(state, new ChatRunUsageEvent("r", 999, 8));
+        Assert.Null(state.RunUsage!.OutputTokens);
+    }
+
+
 }

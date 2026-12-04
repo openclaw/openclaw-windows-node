@@ -290,6 +290,8 @@ public sealed class SessionPatch
     public PatchField<SessionSendPolicy> SendPolicy { get; set; }
     public PatchField<SessionGroupActivation> GroupActivation { get; set; }
     public PatchField<string> Label { get; set; }
+    /// <summary>User-defined organization group (<c>category</c>); Clear ungroups the session.</summary>
+    public PatchField<string> Category { get; set; }
     public PatchField<bool> Pinned { get; set; }
     public PatchField<bool> Unread { get; set; }
     public PatchField<bool> Archived { get; set; }
@@ -318,7 +320,7 @@ public sealed class SessionPatch
         ProducesString(VerboseLevel) || ProducesString(TraceLevel) || ProducesString(ReasoningLevel) ||
         ResponseUsage.IsSpecified || ProducesString(ElevatedLevel) || ProducesString(ExecHost) ||
         ProducesString(ExecSecurity) || ProducesString(ExecAsk) || ProducesString(ExecNode) ||
-        SendPolicy.IsSpecified || GroupActivation.IsSpecified || ProducesString(Label) ||
+        SendPolicy.IsSpecified || GroupActivation.IsSpecified || ProducesString(Label) || ProducesString(Category) ||
         Pinned.IsSpecified || Unread.IsSpecified || Archived.IsSpecified;
 
     /// <summary>
@@ -350,6 +352,7 @@ public sealed class SessionPatch
         AddEncoded(payload, "sendPolicy", SendPolicy, p => p == SessionSendPolicy.Allow ? "allow" : "deny");
         AddEncoded(payload, "groupActivation", GroupActivation, g => g == SessionGroupActivation.Mention ? "mention" : "always");
         AddString(payload, "label", Label);
+        AddString(payload, "category", Category);
         AddEncoded(payload, "pinned", Pinned, v => v);
         AddEncoded(payload, "unread", Unread, v => v);
         AddEncoded(payload, "archived", Archived, v => v);
@@ -398,17 +401,6 @@ public sealed class SessionPatch
     };
 }
 
-/// <summary>
-/// Typed result of <c>sessions.list</c> with <c>archived:true</c>: archived-only
-/// rows that are kept out of the client's live session tracking.
-/// </summary>
-public sealed class SessionListResult
-{
-    public IReadOnlyList<SessionInfo> Sessions { get; init; } = Array.Empty<SessionInfo>();
-
-    /// <summary>False when the connected gateway does not support the archived list filter.</summary>
-    public bool IsSupported { get; init; } = true;
-}
 
 // ── Session files (sessions.files.list / sessions.files.get) ──
 
@@ -490,6 +482,15 @@ public sealed class SessionFileContent
 
     /// <summary>True when the gateway reported the file as missing.</summary>
     public bool Missing { get; set; }
+
+    /// <summary>"utf8" or "base64" (images); null when the Gateway sent no content.</summary>
+    public string? ContentEncoding { get; set; }
+
+    /// <summary>"text", "image" or "unsupported"; null when the file was too large to preview.</summary>
+    public string? PreviewKind { get; set; }
+
+    /// <summary>Why the read was refused, for example <c>outside_session_boundary</c>.</summary>
+    public string? Reason { get; set; }
 
     /// <summary>True when readable content was returned.</summary>
     public bool Found => !Missing && Content is not null;

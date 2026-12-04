@@ -23,11 +23,27 @@ public sealed class GatewayFixtureUiFactAttribute : FactAttribute
 [Collection("Gateway fixture UI")]
 public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 {
+    private static readonly TimeSpan SettingsWindowTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_SETTINGS_WINDOW_TIMEOUT_SECONDS"), out var windowSeconds)
+            && windowSeconds > 0 ? TimeSpan.FromSeconds(windowSeconds) : TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan SettingsWindowPollInterval = TimeSpan.FromMilliseconds(100);
     private const string HandoffSettleTimeoutVariable = "OPENCLAW_GATEWAY_FIXTURE_HANDOFF_TIMEOUT_SECONDS";
     // Sender process, app relaunch, verify RPC and receipt persistence; hosted runners exceeded 20 s.
     private static readonly TimeSpan HandoffSettleTimeout =
         int.TryParse(Environment.GetEnvironmentVariable(HandoffSettleTimeoutVariable), out var seconds) && seconds > 0
             ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(45);
+    private const string ReconnectSendTimeoutVariable = "OPENCLAW_GATEWAY_FIXTURE_RECONNECT_TIMEOUT_SECONDS";
+    // Post-reconnect composer and action checks, tunable for triage.
+    private static readonly TimeSpan ReconnectSendTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(ReconnectSendTimeoutVariable), out var reconnectSeconds) && reconnectSeconds > 0
+            ? TimeSpan.FromSeconds(reconnectSeconds) : TimeSpan.FromSeconds(30);
+    // Fixed waits of the reconnect test (5 x 20 s default) plus both ReconnectSendTimeout waits and slack,
+    // so the wait's own failure message is reported before the body deadline.
+    private static readonly TimeSpan ReconnectTestBudget =
+        TimeSpan.FromSeconds(120) + ReconnectSendTimeout + ReconnectSendTimeout;
+    // The primary action is the Stop affordance during a turn and the Send label otherwise. The
+    // fixture forces OPENCLAW_LANGUAGE=en-US, so the localized label resolves to this value.
+    private const string SendActionName = "Send";
     // The footer photo is a flat disc about 24 DIPs across, so a painted one covers hundreds of pixels at any display scale.
     private const int OwnerPhotoChannelTolerance = 8;
     private const int OwnerPhotoMinimumPixels = 150;
@@ -69,7 +85,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                     await WaitUiAsync(run, () => gear.Current.HasKeyboardFocus, "customize keyboard focus");
                     Send(run, window, " ");
                 }
-                else ClickOwnedElement(run, window, gear);
+                else await ClickOwnedElementAsync(run, window, gear);
                 await WaitUiAsync(run, () => FindById(run, $"WorkspacePagesToggle:{tag}") is not null, "customize flyout");
                 foreach (var excluded in new[] { "settings", "local-ai", "voice", "permissions", "sandbox" })
                     Assert.Null(FindById(run, $"WorkspacePagesToggle:{excluded}"));
@@ -124,7 +140,8 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                     if (homeCandidate is null || defaultPin is null || pin is null || anchor is null || conversation is null || connection is null)
                         return false;
                     AutomationElement[] owners = [window, homeCandidate, defaultPin, pin, anchor, conversation, connection];
-                    if (owners.Any(element => element.Current.ProcessId != run.AppProcessId || element.Current.IsOffscreen)
+                    if (owners.Any(element => !NativeUiOwnership.IsOwnedDescendant(window, element, run.AppProcessId) ||
+                            element.Current.IsOffscreen)
                         || !pin.GetRuntimeId().SequenceEqual(connectionRow))
                         return false;
                     var homeRect = homeCandidate.Current.BoundingRectangle;
@@ -146,7 +163,8 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                     foreach (AutomationElement label in labels)
                     {
                         var bounds = label.Current.BoundingRectangle;
-                        if (label.Current.ProcessId != run.AppProcessId || label.Current.IsOffscreen || !Usable(bounds)
+                        if (!NativeUiOwnership.IsOwnedDescendant(window, label, run.AppProcessId) ||
+                            label.Current.IsOffscreen || !Usable(bounds)
                             || bounds.Top < anchorRect.Top || bounds.Bottom > anchorRect.Bottom
                             || bounds.Left < homeRect.Left || bounds.Right > anchorRect.Left)
                             continue;
@@ -217,6 +235,75 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             OwnedWindowCapture.Save(run, window, "simplified-home-sidebar.png", home, customize,
                 FindById(run, "WorkspaceSessionsAdd")!);
         });
+    }
+
+    [Fact]
+    public void SessionsScrollPolicy_RejectsOffscreenTargetWithoutAMechanism()
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            RequireScrollMechanism(targetVisible: false, hasScrollItemPattern: false,
+                hasScrollAncestor: false, "negative-control"));
+
+        Assert.Contains("no UIA scrolling mechanism", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    public void SessionsScrollPolicy_AllowsVisibleOrActuallyScrollableTargets(
+        bool visible, bool hasScrollItem, bool hasScrollAncestor) =>
+        RequireScrollMechanism(visible, hasScrollItem, hasScrollAncestor, "positive-control");
+
+    [Fact]
+    public void SessionsScrollPolicy_RejectsNoMovementWhileTargetRemainsOffscreen()
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            RequireScrollProgress(targetVisible: false, before: 42, after: 42, "negative-progress"));
+
+        Assert.Contains("did not move", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(true, 42, 42)]
+    [InlineData(false, 42, 67)]
+    public void SessionsScrollPolicy_AllowsVisibilityOrMeasuredMovement(bool visible, double before, double after) =>
+        RequireScrollProgress(visible, before, after, "positive-progress");
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task SessionsHeroNativeProof()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "sessions" });
+            await WaitUiAsync(run, () => FindById(run, "SessionsPageMarker") is not null
+                && FindById(run, "SessionsHubMastHeadline") is { } loaded
+                && loaded.Current.Name.Contains("loaded sessions", StringComparison.Ordinal)
+                && FindById(run, "SessionsHubList") is not null, "Sessions hero loaded");
+
+            // Shared PageHero: title, live headline and actions above the Sessions and Worktrees tabs.
+            var marker = FindById(run, "SessionsPageMarker")!;
+            var headline = FindById(run, "SessionsHubMastHeadline")!;
+            var web = FindById(run, "SessionsHubOpenGatewayWeb")!;
+            var tabs = FindById(run, "SessionsHubTabs")!;
+            Assert.Equal("Sessions", marker.Current.Name);
+            Assert.True(web.Current.IsEnabled);
+            var title = marker.Current.BoundingRectangle;
+            Assert.True(headline.Current.BoundingRectangle.Top >= title.Bottom - 1,
+                $"Headline {headline.Current.BoundingRectangle} is not below the title {title}.");
+            Assert.True(tabs.Current.BoundingRectangle.Top >= headline.Current.BoundingRectangle.Bottom,
+                $"Tabs {tabs.Current.BoundingRectangle} overlap the hero headline {headline.Current.BoundingRectangle}.");
+            Assert.True(tabs.Current.BoundingRectangle.Top >= web.Current.BoundingRectangle.Bottom,
+                $"Tabs {tabs.Current.BoundingRectangle} overlap the hero actions {web.Current.BoundingRectangle}.");
+            CaptureSessionsWindow(run, "sessions-hero-top-light.png");
+
+            ((SelectionItemPattern)FindById(run, "SessionsHubTabWorktrees")!
+                .GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+            await WaitUiAsync(run, () => FindById(run, "SessionsHubWorktree:wt-auth") is not null
+                && FindById(run, "SessionsHubWorktree:wt-board") is not null, "Worktree card list loaded");
+            CaptureSessionsWindow(run, "sessions-worktree-card-gaps-light.png");
+        }, scenario: GatewayScenario.CreateSessionsHub());
     }
 
     [GatewayFixtureUiFact]
@@ -366,10 +453,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             Invoke(FindById(run, "WorkspaceReopenPane")!);
             await WaitUiAsync(run, () => FindById(run, "WorkspaceSessionsAdd")?.Current.IsOffscreen == false, "sidebar restored");
 
-            Invoke(FindById(run, "WorkspaceSessionsAdd")!);
+            await TriggerReadOnlySessionErrorAsync(run);
             await WaitUiAsync(run, () => FindById(run, "WorkspaceEmbeddedOperationFeedback")?.Current.IsOffscreen == false,
                 "visible rejected-operation feedback above embedded content");
-            Assert.Contains("Fixture Gateway is read-only", FindText(run, "Fixture Gateway is read-only")!.Current.Name);
+            Assert.Contains("Fixture Gateway is read-only", FindText(run, "Fixture Gateway is read-only")!.Cached.Name);
             await CaptureIfRequestedAsync(run, "pin-operation-error-visible.png");
 
             await run.InvokeAsync("app.navigate", new { page = "settings" });
@@ -515,10 +602,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 host = FindById(run, "WorkspaceNavigation")!.Current.BoundingRectangle;
                 viewport = FindById(run, "SystemsPageScroll")!.Current.BoundingRectangle;
                 Assert.InRange(Math.Abs((viewport.Top - host.Top) / scale), 0, 1);
-                Invoke(FindById(run, "WorkspaceSessionsAdd")!);
+                await TriggerReadOnlySessionErrorAsync(run);
                 await WaitUiAsync(run, () => FindById(run, "WorkspaceEmbeddedOperationFeedback") is { Current.IsOffscreen: false },
                     "explicit rejected operation on pinned Systems");
-                Assert.Contains("Fixture Gateway is read-only", FindText(run, "Fixture Gateway is read-only")!.Current.Name);
+                Assert.Contains("Fixture Gateway is read-only", FindText(run, "Fixture Gateway is read-only")!.Cached.Name);
                 Invoke(AssertToggleHit("WorkspaceTogglePane"));
                 await WaitUiAsync(run, () => FindById(run, "WorkspaceReopenPane") is { Current.IsOffscreen: false } &&
                     FindById(run, "WorkspaceEmbeddedOperationFeedback") is { Current.IsOffscreen: false },
@@ -743,6 +830,29 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
+    public async Task PinnedPages_CustomizeWhilePickerClosesReopensPicker()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            // Reuse the live button so the reopen reaches the app before choosing a page has finished closing the picker.
+            var customize = await WaitForElementByIdAsync(run, "WorkspacePagesCustomize", "customization button");
+            Invoke(customize);
+            var firstConnection = await WaitForElementByIdAsync(run, "WorkspacePagesToggle:connection", "Connection pin toggle");
+            var firstConnectionId = firstConnection.GetRuntimeId();
+            Invoke(firstConnection);
+            Invoke(customize);
+            await WaitForElementByIdAsync(run, "WorkspacePagesToggle:sessions", "picker reopened after its previous close");
+            // Opening rebuilds the picker items, so a new element proves a reopen rather than the first picker.
+            var connection = await WaitForElementByIdAsync(run, "WorkspacePagesToggle:connection", "reopened Connection toggle");
+            Assert.NotEqual(firstConnectionId, connection.GetRuntimeId());
+            Assert.Equal(ToggleState.On, ((TogglePattern)connection.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState);
+            Assert.NotNull(FindById(run, "WorkspacePinnedPage:connection"));
+        });
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
     public async Task PinnedPages_SelectionCallbacksDoNotReinvokeNavigation()
     {
         await WithAppAsync(async run =>
@@ -788,6 +898,117 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             await WaitUiAsync(run, () => FindById(run, "ChatComposerInput")?.Current.IsOffscreen == false,
                 "chat remains usable after pin navigation");
         });
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task SessionsDesignNativeWindowGallery()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "settings" });
+            await WaitUiAsync(run, () => FindById(run, "NavSessions") is not null, "Settings navigation");
+            Invoke(FindById(run, "NavSessions")!);
+            await WaitUiAsync(run, () => FindById(run, "SessionsPageMarker") is not null
+                && FindById(run, "SessionsHubList") is not null, "Sessions redesign loaded");
+            CaptureSessionsWindow(run, "sessions-top.png");
+
+            await CaptureSessionsWidthsAsync(run);
+            await RestoreBaselineWindowAsync(run);
+
+            var manifest = new List<CaptureStateResult>();
+            await CaptureStateAsync(run, manifest, "messages", async () =>
+            {
+                ScrollIntoView(run, "SessionsHubSearch");
+                var search = FindById(run, "SessionsHubSearch")!;
+                AssertVisibleInHub(run, search, "session name search");
+                ((ValuePattern)search.GetCurrentPattern(ValuePattern.Pattern)).SetValue("backlog");
+                await WaitUiAsync(run, () => FindButtonContaining(run, "backlog") is not null, "message search prompt");
+                var prompt = FindButtonContaining(run, "backlog")!;
+                AssertVisibleInHub(run, prompt, "message search prompt");
+                Invoke(prompt);
+                await WaitUiAsync(run, () => FindById(run, "SessionsHubTranscriptCount") is not null,
+                    "message search results");
+                CaptureSessionsWindow(run, "sessions-messages.png");
+            });
+
+            await CaptureStateAsync(run, manifest, "worktrees", async () =>
+            {
+                var tab = FindById(run, "SessionsHubTabWorktrees")!;
+                AssertVisibleInHub(run, tab, "Worktrees tab");
+                ((SelectionItemPattern)tab.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                var worktreeId = "SessionsHubWorktree:" + GatewayScenario.HubBusyWorktreeId;
+                await WaitUiAsync(run, () => FindById(run, worktreeId) is not null, "worktrees list");
+                ScrollIntoView(run, worktreeId);
+                var worktree = FindById(run, worktreeId);
+                AssertVisibleInHub(run, worktree!, "worktree row");
+                if (worktree is not null && worktree.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expanderPattern))
+                    ((ExpandCollapsePattern)expanderPattern).Expand();
+                await Task.Delay(300);
+                ScrollIntoView(run, worktreeId);
+                CaptureSessionsWindow(run, "sessions-worktrees.png");
+            });
+
+            await CaptureStateAsync(run, manifest, "delete-dialog", async () =>
+            {
+                await OpenSessionsRowMenuAsync(run, "agent:main:hub-deploy-failure");
+                var delete = new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
+                    new PropertyCondition(AutomationElement.NameProperty, "Delete…"));
+                await WaitUiAsync(run, () => FindInApp(run, delete) is { Current.IsEnabled: true },
+                    "single-session delete action");
+                Invoke(FindInApp(run, delete)!);
+                await WaitUiAsync(run, () => FindById(run, SessionsDialogBodyId) is not null, "delete popup");
+                CaptureSessionsWindow(run, "sessions-dialog-delete.png");
+            });
+
+            await CaptureStateAsync(run, manifest, "expanded", async () =>
+            {
+                var chatWindowCount = ChatWindowCount(run);
+                await ExpandStoppedSessionRowAsync(run, "stopped session row");
+                await WaitUiAsync(run, () => FindById(run, "SessionsHubDetails") is not null, "expanded session details");
+                CaptureSessionsWindow(run, "sessions-expanded-top.png");
+                ScrollIntoView(run, "SessionsHubDetails");
+                await WaitUiAsync(run, () => FindById(run, "SessionsHubDetails") is { Current.IsOffscreen: false },
+                    "visible expanded session details");
+                Assert.Equal(chatWindowCount, ChatWindowCount(run));
+                CaptureSessionsWindow(run, "sessions-expanded.png");
+            });
+
+            await CaptureStateAsync(run, manifest, "toast", async () =>
+            {
+                await ExpandStoppedSessionRowAsync(run, "stopped session row for toast");
+                // Expansion reveals the commands below the collapsed row, possibly beyond the window
+                // edge. Let the expanded content settle, then bring the revealed command into view.
+                double[]? previousBounds = null;
+                await WaitUiAsync(run, () =>
+                {
+                    if (FindById(run, "SessionsHubCommandArchive") is not { } command)
+                    {
+                        previousBounds = null;
+                        return false;
+                    }
+                    var rect = command.Current.BoundingRectangle;
+                    double[] bounds = [rect.Left, rect.Top, rect.Right, rect.Bottom];
+                    var settled = previousBounds is not null && bounds.SequenceEqual(previousBounds);
+                    previousBounds = bounds;
+                    return settled;
+                }, "archive command for toast settled after expansion", onProbeError: _ => previousBounds = null);
+                ScrollIntoView(run, "SessionsHubCommandArchive");
+                AutomationElement? archive = null;
+                await WaitUiAsync(run, () => (archive = FindById(run, "SessionsHubCommandArchive")) is { } revealed
+                    && IsVisibleInHub(run, revealed), "visible archive command for toast");
+                AssertVisibleInHub(run, archive!, "archive command for toast");
+                Invoke(archive!);
+                await WaitUiAsync(run, () => FindById(run, "SessionsHubNoticeDismiss") is not null, "archive toast");
+                CaptureSessionsWindow(run, "sessions-toast.png");
+            });
+
+            await File.WriteAllTextAsync(Path.Combine(run.ArtifactsDirectory, "sessions-capture-manifest.json"),
+                JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+            Assert.DoesNotContain(manifest, entry => entry.Status == "failed");
+        }, scenario: GatewayScenario.CreateSessionsHub());
+
     }
 
     [GatewayFixtureUiFact]
@@ -853,18 +1074,16 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             Assert.Null(FindById(run, "WorkspaceArchivedToggle"));
             await CaptureIfRequestedAsync(run, "sidebar-without-archives.png");
             await OpenSessionMenuAsync(run, GatewayScenario.OtherSessionKey);
-            Invoke(FindById(run, "WorkspaceSessionMenuToggleArchive")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceSessionMenuToggleArchive"),
+                "explicit archive mutation");
             await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{GatewayScenario.OtherSessionKey}") is null,
                 "archived conversation hidden from sidebar");
 
             await run.InvokeAsync("app.navigate", new { page = "sessions" });
-            await WaitUiAsync(run, () => FindById(run, "SessionsPageArchived") is not null, "Settings archive section");
-            var section = FindById(run, "SessionsPageArchived")!;
-            ScrollAncestorToBottom(run, section);
-            ((ExpandCollapsePattern)section.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
+            await WaitUiAsync(run, () => FindById(run, "SessionsPageStatusArchived") is not null, "Settings archived status filter");
+            ((SelectionItemPattern)FindById(run, "SessionsPageStatusArchived")!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
             var restoreId = $"SessionsPageUnarchive:{GatewayScenario.OtherSessionKey}";
             await WaitUiAsync(run, () => FindById(run, restoreId) is not null, "archived conversation in Settings");
-            ScrollAncestorToBottom(run, FindById(run, restoreId)!);
             await WaitUiAsync(run, () => FindById(run, restoreId)?.Current.IsOffscreen == false, "visible unarchive action");
             await CaptureIfRequestedAsync(run, "settings-archived-conversation.png");
             Invoke(FindById(run, restoreId)!);
@@ -1041,7 +1260,8 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             await SelectSessionAsync(run, GatewayScenario.OtherTitle, GatewayScenario.OtherSessionKey);
             run.Gateway.HoldSessionMutations();
             await OpenSessionMenuAsync(run, GatewayScenario.OtherSessionKey);
-            Invoke(FindById(run, "WorkspaceSessionMenuToggleArchive")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceSessionMenuToggleArchive"),
+                "archive selected conversation");
             await run.Gateway.WaitForRequestAsync("sessions.patch", GatewayScenario.OtherSessionKey);
             Assert.NotNull(FindById(run, "ChatComposerInput"));
             Assert.True(SessionSelected(run, GatewayScenario.OtherTitle));
@@ -1053,9 +1273,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 "accepted archive selected the remaining conversation");
             await WaitHistoryAsync(run, GatewayScenario.EdgeSessionKey);
             await OpenSessionMenuAsync(run, GatewayScenario.EdgeSessionKey);
-            Invoke(FindById(run, "WorkspaceSessionMenuDelete")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceSessionMenuDelete"),
+                "delete selected conversation");
             await WaitUiAsync(run, () => FindButton(run, "Delete") is not null, "delete confirmation");
-            Invoke(FindButton(run, "Delete")!);
+            await InvokeWhenEnabledAsync(run, () => FindButton(run, "Delete"), "confirm conversation deletion");
             await WaitUiAsync(run, () => FindById(run, "WorkspaceSelectConversation") is { Current.IsOffscreen: false },
                 "explicit empty chat after last removal");
             Assert.Null(FindById(run, "ChatComposerInput"));
@@ -1081,7 +1302,8 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             const string draft = "Keep this draft after rejection";
             ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(draft);
             await OpenSessionMenuAsync(run, GatewayScenario.OtherSessionKey);
-            Invoke(FindById(run, "WorkspaceSessionMenuToggleArchive")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceSessionMenuToggleArchive"),
+                "archive selected conversation");
             await WaitUiAsync(run, () => FindText(run, "Fixture Gateway is read-only") is not null, "visible archive rejection");
             Assert.True(SessionSelected(run, GatewayScenario.OtherTitle));
             Assert.Equal(draft, ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
@@ -1089,13 +1311,215 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         });
     }
 
+    // A lone modifier has no visible effect to wait for, so this gives the app's UI thread time to read it.
+    private static readonly TimeSpan ModifierInputSettleDelay =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_MODIFIER_SETTLE_MS"), out var settleMs) && settleMs > 0
+            ? TimeSpan.FromMilliseconds(settleMs) : TimeSpan.FromMilliseconds(500);
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    [Trait("KeyboardProof", "Required")]
+    public async Task SessionRowQuickActions_AppearOnFocusAndArchiveCanBeUndone()
+    {
+        Assert.Equal("1", Environment.GetEnvironmentVariable("OPENCLAW_RUN_KEYBOARD_PROOF"));
+        var scenario = GatewayScenario.CreateBrowse(allowSessionMutations: true);
+        const string key = GatewayScenario.EdgeSessionKey;
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "settings" });
+            await WaitUiAsync(run, () => FindById(run, "SettingsPageMarker") is { Current.IsOffscreen: false }, "Settings opened");
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EdgeTitle, key);
+            var composer = await WaitForElementByIdAsync(run, "ChatComposerInput", "mounted chat composer");
+            composer.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, "ChatComposerInput")?.Current.HasKeyboardFocus == true,
+                "chat composer keyboard focus");
+            await MovePointerToOwnedElementAsync(run, composer);
+            var pinId = $"WorkspaceSessionActionTogglePin:{key}";
+            var archiveId = $"WorkspaceSessionActionToggleArchive:{key}";
+            bool ActionsHidden() => FindById(run, pinId) is not { Current.IsOffscreen: false }
+                && FindById(run, archiveId) is not { Current.IsOffscreen: false };
+            await WaitUiAsync(run, ActionsHidden, "session actions hidden when pointer and focus leave the row");
+            await CaptureIfRequestedAsync(run, "session-row-without-hover.png");
+            var rowId = $"WorkspaceSession:{key}";
+            bool RowPrecedes(string first, string second) =>
+                FindById(run, first) is { Current.IsOffscreen: false } upper &&
+                FindById(run, second) is { Current.IsOffscreen: false } lower &&
+                upper.Current.BoundingRectangle.Bottom <= lower.Current.BoundingRectangle.Top;
+            var neighborId = $"WorkspaceSession:{GatewayScenario.OtherSessionKey}";
+            await WaitUiAsync(run, () => RowPrecedes(neighborId, rowId), "the row to pin starts below its neighbor");
+            var row = await WaitForElementByIdAsync(run, rowId, "session row");
+            await MovePointerToOwnedElementAsync(run, row);
+            await WaitUiAsync(run, () => FindById(run, pinId) is { Current.IsOffscreen: false }, "pointer-only actions");
+            const string renamed = "Fixture: renamed while hovered";
+            scenario.RenameSession(key, renamed);
+            await run.Gateway.NotifySessionsChangedAsync();
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.Name == renamed
+                && FindById(run, archiveId) is { Current.IsOffscreen: false }, "actions stay visible through hover refresh after Settings");
+            await CaptureIfRequestedAsync(run, "session-row-hover-after-settings.png");
+            await MovePointerToOwnedElementAsync(run, composer);
+            await WaitUiAsync(run, ActionsHidden, "actions collapse again after pointer exit");
+            // UIA SetFocus is programmatic. Enter the target with real keyboard input, not mouse modality.
+            var neighbor = await WaitForElementByIdAsync(run, neighborId, "neighbor above the target row");
+            neighbor.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, neighborId)?.Current.HasKeyboardFocus == true,
+                "neighbor focused before arrow navigation");
+            var hwnd = new IntPtr(AppWindows(run).Single(window =>
+                NativeUiOwnership.IsOwnedDescendant(window, neighbor, run.AppProcessId)).Current.NativeWindowHandle);
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Down);
+            await WaitUiAsync(run, () =>
+                FindById(run, rowId)?.Current.HasKeyboardFocus == true,
+                "Down Arrow focuses the target session row");
+
+            await WaitUiAsync(run, () => FindById(run, pinId) is { Current.IsOffscreen: false }
+                && FindById(run, archiveId) is { Current.IsOffscreen: false },
+                "focused session quick actions");
+            await CaptureIfRequestedAsync(run, "session-row-keyboard-focus.png");
+            // As on the web with a mouse or keyboard, the full menu is not a hover button.
+            Assert.Null(FindById(run, $"WorkspaceSessionActionMore:{key}"));
+            var patchCount = run.Gateway.Requests.Count(request =>
+                request.Method == "sessions.patch" && request.SessionKey == key);
+
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, pinId)?.Current.HasKeyboardFocus == true, "Tab reaches Pin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => RowPrecedes(rowId, neighborId) &&
+                FindById(run, pinId) is { Current.Name: "Unpin session", Current.HasKeyboardFocus: true },
+                "pin moves the row above its neighbor with keyboard focus still on Unpin");
+
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true, "Tab reaches Archive");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId) is null,
+                "archived session removed from active rows");
+            await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
+                "keyboard Archive with a fast reply moves focus to its Undo");
+            await CaptureIfRequestedAsync(run, "session-archive-undo-keyboard-focus.png");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
+                "Enter on Undo restored the pinned conversation");
+
+            // Undo does not reopen the conversation, so reopen it to archive the open conversation again.
+            await SelectSessionAsync(run, renamed, key);
+            row = await WaitForElementByIdAsync(run, rowId, "restored session row");
+            row.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.HasKeyboardFocus == true, "restored row focused");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, pinId)?.Current.HasKeyboardFocus == true, "Tab reaches Unpin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true, "Tab reaches Archive again");
+            // A modifier alone moves nothing, so pressing Ctrl while the reply is held keeps the Undo handoff.
+            run.Gateway.HoldResponses("sessions.patch");
+            try
+            {
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+                await run.WaitForAsync(() => Task.FromResult(run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == key && request.Outcome == "pending")),
+                    "held archive");
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Control);
+                await Task.Delay(ModifierInputSettleDelay); // test-timing-exception: negative probe: a lone Ctrl has no observable signal and must not cancel the Undo handoff
+                await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true,
+                    "Ctrl alone leaves focus on Archive while its reply is held");
+            }
+            finally { run.Gateway.ReleaseResponses("sessions.patch"); }
+            await WaitUiAsync(run, () => FindById(run, rowId) is null,
+                "held archive removes the session from active rows");
+            await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
+                "keyboard Archive moves focus to its Undo after a lone Ctrl");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
+                "Enter on Undo restored the conversation again");
+
+            // A slow Archive must not take focus back from where the user moved it while the reply was pending.
+            // Archiving Edge opened the neighbor, so reopen Edge; otherwise the slow archive re-renders the open chat.
+            await SelectSessionAsync(run, renamed, key);
+            const string otherKey = GatewayScenario.OtherSessionKey;
+            var otherArchiveId = $"WorkspaceSessionActionToggleArchive:{otherKey}";
+            neighbor = await WaitForElementByIdAsync(run, neighborId, "neighbor row to archive slowly");
+            neighbor.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, neighborId)?.Current.HasKeyboardFocus == true,
+                "neighbor focused before its slow archive");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSessionActionTogglePin:{otherKey}")?.Current.HasKeyboardFocus == true,
+                "Tab reaches the neighbor's Pin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus == true,
+                "Tab reaches the neighbor's Archive");
+            // Failure text must not let a torn-down element replace the assertion.
+            static string Describe(AutomationElement? element)
+            {
+                try { return element is null ? "no element" : $"{element.Current.AutomationId} '{element.Current.Name}'"; }
+                catch (Exception error) when (IsTornDown(error)) { return "an element that is gone"; }
+            }
+            int[] movedTo;
+            string movedToLabel;
+            run.Gateway.HoldResponses("sessions.patch");
+            try
+            {
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+                await run.WaitForAsync(() => Task.FromResult(run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == otherKey && request.Outcome == "pending")),
+                    "held neighbor archive");
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+                await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus != true
+                    && AutomationElement.FocusedElement is not null, "Tab leaves Archive while its reply is held");
+                var moved = AutomationElement.FocusedElement;
+                movedTo = moved.GetRuntimeId();
+                movedToLabel = Describe(moved);
+            }
+            finally { run.Gateway.ReleaseResponses("sessions.patch"); }
+            await WaitUiAsync(run, () => FindById(run, neighborId) is null
+                && FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true }
+                && run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == otherKey && request.Outcome == "ok"),
+                "slow archive finishes and offers Undo");
+            Assert.False(FindById(run, "WorkspaceArchiveUndo")?.Current.HasKeyboardFocus == true,
+                "A slow Archive took keyboard focus after the user moved on.");
+            var focusedAfter = AutomationElement.FocusedElement;
+            if (focusedAfter?.GetRuntimeId().SequenceEqual(movedTo) != true)
+                Assert.Fail($"Focus left {movedToLabel} for {Describe(focusedAfter)} when the slow Archive finished.");
+
+            // Pin, then Archive and Undo twice.
+            Assert.True(run.Gateway.Requests.Count(request =>
+                request.Method == "sessions.patch" && request.SessionKey == key)
+                >= patchCount + 5);
+        }, scenario: scenario);
+    }
+
+    private static async Task TriggerReadOnlySessionErrorAsync(GatewayFixtureRun run)
+    {
+        await OpenSessionMenuAsync(run, GatewayScenario.LongSessionKey);
+        await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceSessionMenuToggleArchive"),
+            "archive selected conversation");
+        await WaitUiAsync(run, () => FindText(run, "Fixture Gateway is read-only") is not null,
+            "rejected explicit session mutation");
+    }
+
     private static async Task OpenSessionMenuAsync(GatewayFixtureRun run, string key)
     {
-        var window = AppWindows(run).First(window => window.FindFirst(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.AutomationIdProperty, $"WorkspaceSession:{key}")) is not null);
+        AutomationElement? window = null;
+        AutomationElement? row = null;
+        await WaitUiAsync(run, () =>
+        {
+            foreach (var candidate in AppWindows(run))
+            {
+                var candidateRow = candidate.FindFirst(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, $"WorkspaceSession:{key}"));
+                if (candidateRow is null)
+                    continue;
+
+                window = candidate;
+                row = candidateRow;
+                return true;
+            }
+
+            return false;
+        }, $"session row {key}");
+        if (window is null || row is null)
+            throw new InvalidOperationException($"Session row '{key}' was not found in the app window.");
+
         if (!SetForegroundWindow(new IntPtr(window.Current.NativeWindowHandle)))
             throw new InvalidOperationException("Cannot activate the isolated Workspace for keyboard proof.");
-        var row = FindById(run, $"WorkspaceSession:{key}")!;
         row.SetFocus();
         await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{key}")?.Current.HasKeyboardFocus == true,
             "session row keyboard focus");
@@ -1107,22 +1531,61 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr window);
 
-    private void ClickOwnedElement(GatewayFixtureRun run, AutomationElement window, AutomationElement target)
+    private async Task MovePointerToOwnedElementAsync(GatewayFixtureRun run, AutomationElement target)
+    {
+        run.EnsureRunning();
+        var window = AppWindows(run).First(candidate =>
+            NativeUiOwnership.IsOwnedDescendant(candidate, target, run.AppProcessId));
+        var handle = new IntPtr(window.Current.NativeWindowHandle);
+        // The request is best effort. The gate below requires the exact foreground HWND.
+        if (GetForegroundWindow() != handle)
+            _ = SetForegroundWindow(handle);
+        var point = WithPhysicalCursorCoordinates(() =>
+        {
+            ConfirmForegroundAfterRequest(handle);
+            AssertOwnedForeground(run, handle, "before-native-pointer-move");
+            var bounds = target.Current.BoundingRectangle;
+            Assert.True(bounds.Width > 0 && bounds.Height > 0 && !target.Current.IsOffscreen);
+            var point = new FixturePoint
+            {
+                X = (int)(bounds.Left + bounds.Width / 2),
+                Y = (int)(bounds.Top + bounds.Height / 2),
+            };
+            Assert.True(bounds.Contains(new System.Windows.Point(point.X, point.Y)));
+            Assert.Equal(handle, GetAncestor(WindowFromPoint(point), 2));
+            // Moving the cursor alone does not reliably deliver pointer input to the WinUI presenter.
+            var desktop = System.Windows.Forms.SystemInformation.VirtualScreen;
+            Assert.True(desktop.Width > 1 && desktop.Height > 1 && desktop.Contains(point.X, point.Y));
+            var move = new FixtureInput
+            {
+                Mouse = new FixtureMouse
+                {
+                    X = (int)Math.Round((point.X - desktop.Left) * 65535d / (desktop.Width - 1)),
+                    Y = (int)Math.Round((point.Y - desktop.Top) * 65535d / (desktop.Height - 1)),
+                    Flags = 0x0001 | 0x4000 | 0x8000, // MOVE | VIRTUALDESK | ABSOLUTE
+                },
+            };
+            AssertOwnedForeground(run, handle, "before-native-hover-input");
+            Assert.Equal(1u, SendInput(1, [move], Marshal.SizeOf<FixtureInput>()));
+            return point;
+        });
+        await WaitUiAsync(run, () => WithPhysicalCursorCoordinates(() =>
+            GetCursorPos(out var current) && current.Equals(point)),
+            $"cursor reaches owned {target.Current.AutomationId} center {point}");
+    }
+
+    private async Task ClickOwnedElementAsync(GatewayFixtureRun run, AutomationElement window, AutomationElement target)
     {
         run.EnsureRunning();
         Assert.Equal(run.AppProcessId, window.Current.ProcessId);
-        Assert.Equal(run.AppProcessId, target.Current.ProcessId);
+        Assert.True(NativeUiOwnership.IsOwnedDescendant(window, target, run.AppProcessId),
+            "Click target must belong to the verified native window.");
         var handle = new IntPtr(window.Current.NativeWindowHandle);
         Assert.True(SetForegroundWindow(handle), "Cannot foreground owned fixture window.");
-        var previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
-        Assert.NotEqual(IntPtr.Zero, previous);
-        try
+        void AssertTargetAtPoint(FixturePoint point)
         {
-            ConfirmForegroundAfterRequest(handle);
-            AssertOwnedForeground(run, handle, "before-target-hit-test");
-            var bounds = target.Current.BoundingRectangle;
-            Assert.True(bounds.Width > 0 && bounds.Height > 0 && !target.Current.IsOffscreen);
-            var point = new FixturePoint { X = (int)(bounds.Left + bounds.Width / 2), Y = (int)(bounds.Top + bounds.Height / 2) };
+            Assert.True(target.Current.BoundingRectangle.Contains(new System.Windows.Point(point.X, point.Y)),
+                $"Target {target.Current.AutomationId} at {target.Current.BoundingRectangle} no longer contains {point}.");
             Assert.Equal(handle, GetAncestor(WindowFromPoint(point), 2));
             var hit = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
             // WinUI can return its content bridge instead of the target peer for point queries.
@@ -1131,13 +1594,32 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 && hit.FindFirst(TreeScope.Descendants, new PropertyCondition(
                     AutomationElement.AutomationIdProperty, target.Current.AutomationId)) is not null;
             Assert.True(target.Current.AutomationId == hit.Current.AutomationId || bridgeContainsTarget,
-                $"Target {target.Current.AutomationId} at {bounds}, point {point.X},{point.Y}; hit " +
+                $"Target {target.Current.AutomationId} at {target.Current.BoundingRectangle}, point {point}; hit " +
                 $"{hit.Current.AutomationId}/{hit.Current.Name}/{hit.Current.ClassName}/{hit.Current.ControlType.ProgrammaticName} at {hit.Current.BoundingRectangle}");
+        }
+        // DPI awareness is per thread, so each physical-coordinate phase stays synchronous.
+        var point = WithPhysicalCursorCoordinates(() =>
+        {
+            ConfirmForegroundAfterRequest(handle);
+            AssertOwnedForeground(run, handle, "before-target-hit-test");
+            var bounds = target.Current.BoundingRectangle;
+            Assert.True(bounds.Width > 0 && bounds.Height > 0 && !target.Current.IsOffscreen);
+            var point = new FixturePoint { X = (int)(bounds.Left + bounds.Width / 2), Y = (int)(bounds.Top + bounds.Height / 2) };
+            AssertTargetAtPoint(point);
             Assert.True(SetCursorPos(point.X, point.Y));
+            return point;
+        });
+        // The input thread can apply SetCursorPos after it returns; observe the position instead of
+        // reading it once. The exact position is still asserted below, immediately before input.
+        await WaitUiAsync(run, () => WithPhysicalCursorCoordinates(() => GetCursorPos(out var current) && current.Equals(point)),
+            $"cursor reaches owned {target.Current.AutomationId} center {point}");
+        WithPhysicalCursorCoordinates(() =>
+        {
             Assert.True(GetCursorPos(out var actual));
             Assert.Equal(point, actual);
             AssertOwnedForeground(run, handle, "before-native-pointer-input");
-            Assert.Equal(handle, GetAncestor(WindowFromPoint(actual), 2));
+            // Layout can move the target during the cursor wait; never click a stale hit test.
+            AssertTargetAtPoint(actual);
             var inputs = new[]
             {
                 new FixtureInput { Mouse = new FixtureMouse { Flags = 2 } },
@@ -1146,7 +1628,15 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             var sent = SendInput(2, inputs, Marshal.SizeOf<FixtureInput>());
             if (sent == 1) SendInput(1, [inputs[1]], Marshal.SizeOf<FixtureInput>());
             Assert.Equal(2u, sent);
-        }
+            return sent;
+        });
+    }
+
+    private static T WithPhysicalCursorCoordinates<T>(Func<T> action)
+    {
+        var previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
+        Assert.NotEqual(IntPtr.Zero, previous);
+        try { return action(); }
         finally { SetThreadDpiAwarenessContext(previous); }
     }
 
@@ -1223,7 +1713,11 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct FixturePoint { public int X, Y; }
+    private struct FixturePoint
+    {
+        public int X, Y;
+        public override readonly string ToString() => $"({X},{Y})";
+    }
     [StructLayout(LayoutKind.Sequential)]
     private struct FixtureInput { public uint Type; public FixtureMouse Mouse; }
     [StructLayout(LayoutKind.Sequential)]
@@ -1319,33 +1813,32 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 "session-scoped worker model request");
             await WaitUiAsync(run, () => FindById(run, "ChatComposerModelPicker") is { } picker
                 && picker.Current.IsEnabled
-                && picker.Current.Name == "Model: Fixture Worker", "worker-scoped model picker");
-            Invoke(FindById(run, "ChatComposerModelPicker")!);
+                && ModelPickerNames(picker, "Fixture Worker"), "worker-scoped model picker");
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "ChatComposerModelPicker"), "worker-scoped model picker invocation");
             await WaitUiAsync(run, () => FindById(run, "ChatModelChoice_fixture/worker") is { } choice
                 && choice.Current.IsEnabled
                 && choice.Current.Name.Contains("Fixture Worker", StringComparison.Ordinal),
                 "worker-scoped model choice");
             await CaptureIfRequestedAsync(run, "worker-session-model-catalog.png");
-            Assert.True(FindById(run, "WorkspaceBack")!.Current.IsEnabled);
-            Invoke(FindById(run, "WorkspaceBack")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceBack"), "back to the original session");
             await WaitUiAsync(run, () => SessionSelected(run, GatewayScenario.LongSessionTitle)
                 && IsVisibleInTimeline(run, GatewayScenario.LongHistoryFinalMarker), "back to original session and transcript");
-            await WaitUiAsync(run, () => FindById(run, "ChatComposerModelPicker")?.Current.Name == "Model: Fixture Browse",
+            await WaitUiAsync(run, () => FindById(run, "ChatComposerModelPicker") is { } picker
+                && ModelPickerNames(picker, "Fixture Browse"),
                 "gateway model catalog after leaving worker session");
             Assert.Equal(draft, ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
-            Assert.True(FindById(run, "WorkspaceForward")!.Current.IsEnabled);
-            Invoke(FindById(run, "WorkspaceForward")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceForward"), "forward across agents");
             await WaitUiAsync(run, () => SessionSelected(run, GatewayScenario.OtherSessionTitle)
                 && IsVisibleInTimeline(run, GatewayScenario.OtherHistoryMarker), "forward across agents");
             Assert.False(FindById(run, "WorkspaceForward")!.Current.IsEnabled);
             await run.InvokeAsync("app.navigate", new { page = "workspace:notifications" });
-            Invoke(FindById(run, "WorkspaceBack")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceBack"), "back from the notifications page");
             await WaitUiAsync(run, () => SessionSelected(run, GatewayScenario.OtherSessionTitle), "back from notifications");
-            Invoke(FindById(run, "WorkspaceBack")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceBack"), "back to the first conversation");
             await WaitUiAsync(run, () => SessionSelected(run, GatewayScenario.LongSessionTitle), "back to first conversation");
             await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
             Assert.False(FindById(run, "WorkspaceForward")!.Current.IsEnabled);
-            Invoke(FindById(run, "WorkspaceBack")!);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceBack"), "back after branching history");
             await WaitUiAsync(run, () => SessionSelected(run, GatewayScenario.LongSessionTitle), "back after branching history");
             Assert.Equal(draft, ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
         });
@@ -1361,10 +1854,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             await SelectSessionAsync(run, GatewayScenario.EdgeTitle, GatewayScenario.EdgeSessionKey);
             await WaitUiAsync(run, () => FindById(run, "ChatComposerModelPicker") is { } picker
                 && picker.Current.IsEnabled
-                && picker.Current.Name == "Model: Fixture Retained Research", "retained current-model label");
-            await WaitUiAsync(run, () => FindById(run, "ChatComposerReasoningPicker")?.Current.IsEnabled == true,
-                "reasoning from retained model metadata");
+                && ModelPickerNames(picker, "Fixture Retained Research"), "retained current-model label");
             Invoke(FindById(run, "ChatComposerModelPicker")!);
+            await WaitUiAsync(run, () => FindById(run, "ChatReasoningPicker")?.Current.IsEnabled == true,
+                "reasoning from retained model metadata");
             await WaitUiAsync(run, () => FindById(run, "ChatModelChoice_fixture/research") is { } choice
                 && !choice.Current.IsEnabled
                 && choice.Current.Name.Contains("Fixture Retained Research", StringComparison.Ordinal),
@@ -1373,6 +1866,32 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 && request.SessionKey == GatewayScenario.EdgeSessionKey
                 && request.ModelCatalogView == "configured");
             await CaptureIfRequestedAsync(run, "retained-current-model-catalog.png");
+        });
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task NewChatIsLocalAndBackForwardDoesNotCreateGatewaySessions()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.OtherSessionTitle, GatewayScenario.OtherSessionKey);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceSessionsAdd"), "open local draft");
+            bool DraftDefaultsVisible() =>
+                FindById(run, "ChatEnvironmentPicker") is { Current.IsOffscreen: false } environment &&
+                environment.Current.Name.Contains("Fixture Gateway", StringComparison.Ordinal) &&
+                FindById(run, "ChatWorkspacePicker") is { Current.IsOffscreen: false } workspace &&
+                workspace.Current.Name.Contains("research", StringComparison.Ordinal);
+            await WaitUiAsync(run, DraftDefaultsVisible, "fresh local draft with selected assistant defaults");
+            Assert.DoesNotContain(run.Gateway.Requests, request => request.Method is "sessions.create" or "chat.send");
+            Assert.False(SessionSelected(run, GatewayScenario.OtherSessionTitle));
+            await CaptureIfRequestedAsync(run, "new-chat-local-draft.png");
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceBack"), "Back from local draft");
+            await WaitComposerSelectionAsync(run, GatewayScenario.OtherSessionKey);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceForward"), "Forward to local draft");
+            await WaitUiAsync(run, DraftDefaultsVisible, "Forward restores unsent local draft");
+            Assert.DoesNotContain(run.Gateway.Requests, request => request.Method is "sessions.create" or "chat.send");
         });
     }
 
@@ -1408,8 +1927,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             Assert.Contains("Connection", commands.GetRawText(), StringComparison.OrdinalIgnoreCase);
             var draft = "Keep this draft while creating an agent";
             ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(draft);
-            var selector = FindById(run, "WorkspaceAssistantSelector")!;
-            ((ExpandCollapsePattern)selector.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
+            AutomationElement? selector = null;
+            await WaitUiAsync(run, () => (selector = FindById(run, "WorkspaceAssistantSelector")) is { Current.IsEnabled: true },
+                "enabled assistant selector");
+            ((ExpandCollapsePattern)selector!.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
             await WaitUiAsync(run, () => FindById(run, "WorkspaceNewAgent") is not null, "new agent action");
             Invoke(FindById(run, "WorkspaceNewAgent")!);
             await WaitUiAsync(run, () => FindById(run, "AgentCreationName") is not null, "native creation dialog");
@@ -1458,7 +1979,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 var window = FindHub(run);
                 var transform = (TransformPattern)window.GetCurrentPattern(TransformPattern.Pattern);
                 Assert.True(transform.Current.CanResize);
-                transform.Resize(name == "narrow" ? 900 : narrowWidth + 400, name == "narrow" ? 720 : 950);
+                // UIA sizes are physical pixels; exercise the same layout tiers at every DPI.
+                var scale = OwnedWindowCapture.OwnedDpiScale(run, window);
+                transform.Resize(name == "narrow" ? 900 * scale : narrowWidth + 400 * scale,
+                    (name == "narrow" ? 720 : 950) * scale);
                 await ScrollToAsync(run, 0);
                 await ScrollToAsync(run, 100);
                 try
@@ -1472,9 +1996,9 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                     output.WriteLine(JsonSerializer.Serialize(new
                     {
                         width = name,
-                        viewport = timeline?.Current.BoundingRectangle.ToString(),
-                        messageBounds = message?.Current.BoundingRectangle.ToString(),
-                        messageOffscreen = message?.Current.IsOffscreen,
+                        viewport = timeline?.Cached.BoundingRectangle.ToString(),
+                        messageBounds = message?.Cached.BoundingRectangle.ToString(),
+                        messageOffscreen = message?.Cached.IsOffscreen,
                         window = window.Current.BoundingRectangle.ToString(),
                     }));
                     throw;
@@ -1483,8 +2007,9 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 if (name == "narrow")
                     narrowWidth = bounds.Width;
                 else
-                    Assert.True(bounds.Width >= narrowWidth + 200, "The host did not provide two meaningfully different window widths.");
-                measurements.Add(new { name, width = bounds.Width, height = bounds.Height, finalMarker = GatewayScenario.LongHistoryFinalMarker });
+                    Assert.True(bounds.Width >= narrowWidth + 200 * scale, "The host did not provide two meaningfully different window widths.");
+                measurements.Add(new { name, width = bounds.Width, height = bounds.Height, dpiScale = scale,
+                    widthDips = bounds.Width / scale, finalMarker = GatewayScenario.LongHistoryFinalMarker });
                 await CaptureIfRequestedAsync(run, $"long-history-{name}.png");
             }
             await File.WriteAllTextAsync(Path.Combine(run.ArtifactsDirectory, "layout-proof.json"), JsonSerializer.Serialize(measurements));
@@ -1538,9 +2063,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             for (var depth = 0; depth < 15 && row.Current.ControlType != ControlType.ListItem; depth++)
                 row = TreeWalker.ControlViewWalker.GetParent(row)
                     ?? throw new InvalidOperationException("Session title has no list-item ancestor.");
-            var openChat = row.FindFirst(TreeScope.Descendants, new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                new PropertyCondition(AutomationElement.NameProperty, "Open in chat")));
+            var openChat = row.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+                .Cast<AutomationElement>()
+                .FirstOrDefault(button => button.Current.AutomationId.StartsWith("SessionsHubOpen:", StringComparison.Ordinal));
             Assert.NotNull(openChat);
             Invoke(openChat);
             await WaitUiAsync(run, () => SessionSelected(run, GatewayScenario.LongSessionTitle)
@@ -1763,7 +2289,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         Func<GatewayFixtureProfile, string>? prepareSetupHandoff = null, bool postSetupRestart = false,
         Action? releasePendingResponses = null, string appTheme = "Light",
         Action<GatewayFixtureProfile>? configureProfile = null,
-        bool connectGateway = true, TimeSpan? testTimeout = null)
+        bool connectGateway = true, TimeSpan? testTimeout = null, TimeSpan? interactionTimeout = null)
     {
         var appPath = Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_APP")
             ?? throw new InvalidOperationException("Set OPENCLAW_GATEWAY_FIXTURE_APP to the freshly built app. No installed-app fallback is allowed.");
@@ -1773,7 +2299,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             allowSessionMutations: allowSessionMutations,
             scenario: scenario, appTheme: appTheme, prepareSetupHandoff: prepareSetupHandoff, postSetupRestart: postSetupRestart,
             releasePendingResponses: releasePendingResponses, configureProfile: configureProfile,
-            connectGateway: connectGateway);
+            connectGateway: connectGateway, interactionTimeout: interactionTimeout);
         Task body = Task.CompletedTask;
         var failed = false;
         try
@@ -1873,7 +2399,8 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                         ownedWindowHandle != 0 && owner.NativeWindowHandle == ownedWindowHandle &&
                         owner.ControlType == ControlType.Window && owner.IsEnabled && !owner.IsOffscreen &&
                         windowRuntimeId.Length > 0 && selectorWindow.GetRuntimeId().SequenceEqual(windowRuntimeId) &&
-                        current.ProcessId == ownedProcessId && current.ControlType == ControlType.ComboBox &&
+                        NativeUiOwnership.IsOwnedDescendant(selectorWindow, selector, ownedProcessId) &&
+                        current.ControlType == ControlType.ComboBox &&
                         current.AutomationId == SessionAgentSelectorId && current.IsEnabled && !current.IsOffscreen &&
                         selectorRuntimeId.Length > 0 && selector.GetRuntimeId().SequenceEqual(selectorRuntimeId) &&
                         HasFiniteBounds(ownerBounds) && HasFiniteBounds(bounds) && ownerBounds.Contains(bounds);
@@ -1972,6 +2499,10 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             return loaded;
         }, $"history loaded for {key}");
 
+    // The combined picker exposes "Model: <name>. Reasoning: <label>" as one accessible name.
+    private static bool ModelPickerNames(AutomationElement picker, string model) =>
+        picker.Current.Name.StartsWith($"Model: {model}. Reasoning: ", StringComparison.Ordinal);
+
     private static bool SessionSelected(GatewayFixtureRun run, string title)
     {
         var item = FindInApp(run, new AndCondition(
@@ -2022,18 +2553,143 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
             new PropertyCondition(AutomationElement.NameProperty, name)));
 
-    private static AutomationElement? FindText(GatewayFixtureRun run, string text)
+    private static AutomationElement? FindButtonContaining(GatewayFixtureRun run, string text) =>
+        FindFirstSnapshotMatch(run, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+            element => element.Cached.Name.Contains(text, StringComparison.OrdinalIgnoreCase));
+
+    // Returns an element whose Name, IsOffscreen and BoundingRectangle are cached by the lookup.
+    private static AutomationElement? FindText(GatewayFixtureRun run, string text) =>
+        FindFirstSnapshotMatch(run, TextCondition, element => element.Cached.Name.Contains(text, StringComparison.Ordinal));
+
+    private static readonly Condition TextCondition =
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text);
+
+    private static readonly Condition TimelineCondition =
+        new PropertyCondition(AutomationElement.NameProperty, "Chat messages");
+
+    // Session switches and virtualization remove nodes at any time. Snapshot lookups fetch the
+    // properties they read in the FindAll/FindFirst response (.Cached), so removing a node after the
+    // lookup cannot fail a later read. A node or scope torn down while UIA builds the response makes
+    // that observation incomplete. A match among readable nodes is valid, but a lookup reports
+    // "absent" or "not visible" only from a complete observation.
+    private const int UiaTornDownHResult = unchecked((int)0x8000FFFF);
+    // Cached error markers can carry UIA_E_ELEMENTNOTAVAILABLE as a raw COMException.
+    private const int UiaElementNotAvailableHResult = unchecked((int)0x80040201);
+
+    private static readonly TimeSpan CompleteSnapshotTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_UIA_COMPLETE_SNAPSHOT_TIMEOUT_SECONDS"), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan CompleteSnapshotRetryInterval = TimeSpan.FromMilliseconds(50);
+
+    private static bool IsTornDown(Exception error) => error is ElementNotAvailableException
+        || error is COMException { HResult: UiaTornDownHResult or UiaElementNotAvailableHResult };
+
+    private static IDisposable ActivateSnapshot()
     {
-        foreach (var window in AppWindows(run))
-        {
-            var matches = window.FindAll(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
-            foreach (AutomationElement element in matches)
-                if (element.Current.Name.Contains(text, StringComparison.Ordinal))
-                    return element;
-        }
-        return null;
+        var request = new CacheRequest();
+        request.Add(AutomationElement.NameProperty);
+        request.Add(AutomationElement.IsOffscreenProperty);
+        request.Add(AutomationElement.BoundingRectangleProperty);
+        return request.Activate();
     }
+
+    private static bool IsSnapshotReadable(AutomationElement element)
+    {
+        try
+        {
+            _ = element.Cached.Name;
+            _ = element.Cached.IsOffscreen;
+            _ = element.Cached.BoundingRectangle;
+            return true;
+        }
+        catch (Exception error) when (IsTornDown(error)) { return false; }
+    }
+
+    // The only retry owner: re-observes until an observation is complete or has a match. If the tree
+    // never settles, it throws ElementNotAvailableException, which WaitUiAsync polls treat as "not yet".
+    private static T ObserveComplete<T>(Func<(T Result, bool Complete)> observe, Func<T, bool> isMatch)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            var (result, complete) = observe();
+            if (complete || isMatch(result))
+                return result;
+            if (elapsed.Elapsed >= CompleteSnapshotTimeout)
+                throw new ElementNotAvailableException(
+                    "UI Automation could not read every candidate element, so absence was not established.");
+            Thread.Sleep(CompleteSnapshotRetryInterval); // test-timing-exception: paces re-reads of a bounded wait for a complete UIA snapshot
+        }
+    }
+
+    // One budget-free read. Every observation below is built from these and never retries itself.
+    private static (AutomationElement[] Elements, bool Complete) ReadSnapshot(
+        AutomationElement scope, TreeScope treeScope, Condition condition)
+    {
+        AutomationElement[] all;
+        try
+        {
+            using (ActivateSnapshot())
+                all = scope.FindAll(treeScope, condition).Cast<AutomationElement>().ToArray();
+        }
+        catch (Exception error) when (IsTornDown(error)) { return ([], false); }
+        var readable = all.Where(IsSnapshotReadable).ToArray();
+        return (readable, readable.Length == all.Length);
+    }
+
+    private static (AutomationElement[] Windows, bool Complete) ObserveWindows(GatewayFixtureRun run)
+    {
+        run.EnsureRunning();
+        var (windows, complete) = ReadSnapshot(AutomationElement.RootElement, TreeScope.Children,
+            new PropertyCondition(AutomationElement.ProcessIdProperty, run.AppProcessId));
+        return (windows.Where(window => !window.Cached.IsOffscreen).ToArray(), complete);
+    }
+
+    private static (AutomationElement[] Elements, bool Complete) ObserveInApp(GatewayFixtureRun run, Condition condition)
+    {
+        var (windows, complete) = ObserveWindows(run);
+        var elements = new List<AutomationElement>();
+        foreach (var window in windows)
+        {
+            var (found, windowComplete) = ReadSnapshot(window, TreeScope.Descendants, condition);
+            elements.AddRange(found);
+            complete &= windowComplete;
+        }
+        return (elements.ToArray(), complete);
+    }
+
+    private static (AutomationElement? Timeline, bool Complete) ObserveTimeline(GatewayFixtureRun run)
+    {
+        var (windows, complete) = ObserveWindows(run);
+        foreach (var window in windows)
+        {
+            AutomationElement? timeline;
+            try
+            {
+                using (ActivateSnapshot())
+                    timeline = window.FindFirst(TreeScope.Descendants, TimelineCondition);
+            }
+            catch (Exception error) when (IsTornDown(error)) { complete = false; continue; }
+            if (timeline is null) continue;
+            if (IsSnapshotReadable(timeline)) return (timeline, true);
+            complete = false;
+        }
+        return (null, complete);
+    }
+
+    private static AutomationElement? FindFirstSnapshotMatch(GatewayFixtureRun run, Condition condition,
+        Func<AutomationElement, bool> isMatch) => ObserveComplete(() =>
+        {
+            var (elements, complete) = ObserveInApp(run, condition);
+            return (elements.FirstOrDefault(isMatch), complete);
+        }, match => match is not null);
+
+    private static AutomationElement[] FindTimelineTexts(GatewayFixtureRun run) => ObserveComplete(() =>
+    {
+        var (timeline, timelineComplete) = ObserveTimeline(run);
+        return timeline is null ? ([], timelineComplete) : ReadSnapshot(timeline, TreeScope.Descendants, TextCondition);
+    }, _ => false);
 
     private static AutomationElement? FindInApp(GatewayFixtureRun run, Condition condition, SessionSelectionProbe? probe = null)
     {
@@ -2048,46 +2704,65 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 
     private static IEnumerable<AutomationElement> AppWindows(GatewayFixtureRun run, SessionSelectionProbe? probe = null)
     {
-        if (probe is null) run.EnsureRunning();
-        else probe.Run("owned-app-check", run.EnsureRunning);
-        AutomationElementCollection ReadWindows() => AutomationElement.RootElement.FindAll(TreeScope.Children,
-            new PropertyCondition(AutomationElement.ProcessIdProperty, run.AppProcessId));
-        var windows = probe is null ? ReadWindows() : probe.Read("owned-window-enumeration", ReadWindows);
-        return windows.Cast<AutomationElement>().Where(window => !(probe is null ? window.Current.IsOffscreen
-            : probe.Read("owned-window-offscreen", () => window.Current.IsOffscreen)));
+        AutomationElement[] Read() => ObserveComplete(() => ObserveWindows(run), _ => false);
+        if (probe is null) return Read();
+        probe.Run("owned-app-check", run.EnsureRunning);
+        return probe.Read("owned-window-enumeration", Read);
     }
 
     private static AutomationElement FindHub(GatewayFixtureRun run) =>
-        AppWindows(run).First(window => window.FindFirst(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.AutomationIdProperty, "ChatComposerInput")) is not null);
+        AppWindows(run).First(IsHubWindow);
+
+    // The composer is hidden from the UIA control view until its layout is usable, so a hub
+    // lookup right after other workspace content appears must wait for the composer.
+    private static async Task<AutomationElement> WaitForHubAsync(GatewayFixtureRun run, string description)
+    {
+        AutomationElement? hub = null;
+        await WaitUiAsync(run, () => (hub = AppWindows(run).FirstOrDefault(IsHubWindow)) is not null, description);
+        return hub!;
+    }
+
+    private static bool IsHubWindow(AutomationElement window) => window.FindFirst(TreeScope.Descendants,
+        new PropertyCondition(AutomationElement.AutomationIdProperty, "ChatComposerInput")) is not null;
 
     private static AutomationElement? FindTimeline(GatewayFixtureRun run) =>
-        FindInApp(run, new PropertyCondition(AutomationElement.NameProperty, "Chat messages"));
+        ObserveComplete(() => ObserveTimeline(run), timeline => timeline is not null);
 
+    // Visibility is part of the match, so "not visible" needs a complete observation of every
+    // matching node. The observation reports the visible match, else the first name match.
     private static bool IsVisibleInTimeline(GatewayFixtureRun run, string text,
         VoiceTailNativeObservation? observation = null)
     {
-        var timeline = FindTimeline(run);
-        var message = FindText(run, text);
+        var (timeline, message, visible) = ObserveComplete(() =>
+        {
+            var (observedTimeline, timelineComplete) = ObserveTimeline(run);
+            var (texts, textsComplete) = ObserveInApp(run, TextCondition);
+            var matches = texts.Where(element => element.Cached.Name.Contains(text, StringComparison.Ordinal)).ToArray();
+            var shown = observedTimeline is null ? null
+                : matches.FirstOrDefault(element => IsVisibleInTimeline(observedTimeline, element));
+            return ((Timeline: observedTimeline, Message: shown ?? matches.FirstOrDefault(), Visible: shown is not null),
+                timelineComplete && textsComplete);
+        }, result => result.Visible);
         if (observation is not null)
         {
             observation.TimelinePresent = timeline is not null;
             observation.FinalElementPresent = message is not null;
+            if (timeline is not null && message is not null)
+                IsVisibleInTimeline(timeline, message, observation);
+            observation.FinalVisible = visible;
         }
-        var visible = timeline is not null && message is not null && IsVisibleInTimeline(timeline, message, observation);
-        if (observation is not null) observation.FinalVisible = visible;
         return visible;
     }
-
+    // Both elements must come from snapshot lookups (FindTimeline, FindText, ReadSnapshot).
     private static bool IsVisibleInTimeline(AutomationElement timeline, AutomationElement message,
         VoiceTailNativeObservation? observation = null)
     {
-        var offscreen = message.Current.IsOffscreen;
+        var offscreen = message.Cached.IsOffscreen;
         if (observation is not null) observation.FinalOffscreen = offscreen;
         if (offscreen)
             return false;
-        var viewport = timeline.Current.BoundingRectangle;
-        var bounds = message.Current.BoundingRectangle;
+        var viewport = timeline.Cached.BoundingRectangle;
+        var bounds = message.Cached.BoundingRectangle;
         if (observation is not null)
         {
             observation.FinalHasPositiveBounds = !bounds.IsEmpty && bounds.Width > 0 && bounds.Height > 0;
@@ -2150,14 +2825,547 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         }, description, timeout);
     }
 
-    private static Task CaptureIfRequestedAsync(GatewayFixtureRun run, string name, CancellationToken cancellationToken = default)
+    private static void ScrollIntoView(GatewayFixtureRun run, string automationId)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            try
+            {
+                var element = FindById(run, automationId);
+                if (element is null)
+                {
+                    Thread.Sleep(100);
+                    continue;
+                }
+                if (IsVisibleInHub(run, element))
+                    return;
+                var hasScrollItem = element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out var itemPattern);
+                var scrollAncestor = FindScrollAncestor(element);
+                RequireScrollMechanism(targetVisible: false, hasScrollItem, scrollAncestor is not null, automationId);
+                if (hasScrollItem)
+                    ((ScrollItemPattern)itemPattern).ScrollIntoView();
+                else
+                {
+                    var scroll = (ScrollPattern)scrollAncestor!.GetCurrentPattern(ScrollPattern.Pattern);
+                    var before = scroll.Current.VerticalScrollPercent;
+                    if (!scroll.Current.VerticallyScrollable)
+                        throw new InvalidOperationException($"{automationId} scroll ancestor is not vertically scrollable.");
+                    var targetBounds = element.Current.BoundingRectangle;
+                    var hubBounds = SettingsWindow(run).Current.BoundingRectangle;
+                    var amount = targetBounds.IsEmpty || targetBounds.Top >= hubBounds.Bottom
+                        ? ScrollAmount.LargeIncrement
+                        : ScrollAmount.LargeDecrement;
+                    scroll.Scroll(ScrollAmount.NoAmount, amount);
+                    Thread.Sleep(150);
+                    var after = ((ScrollPattern)scrollAncestor.GetCurrentPattern(ScrollPattern.Pattern))
+                        .Current.VerticalScrollPercent;
+                    element = FindById(run, automationId);
+                    RequireScrollProgress(element is not null && IsVisibleInHub(run, element), before, after, automationId);
+                }
+                Thread.Sleep(150);
+                element = FindById(run, automationId);
+                if (element is not null && IsVisibleInHub(run, element))
+                    return;
+            }
+            catch (Exception exception) when (exception is ElementNotAvailableException or NullReferenceException)
+            {
+                Thread.Sleep(100);
+            }
+        }
+        throw new InvalidOperationException($"Could not reacquire {automationId} for scrolling.");
+    }
+
+    private static AutomationElement? FindScrollAncestor(AutomationElement element)
+    {
+        var walker = TreeWalker.ControlViewWalker;
+        for (var current = walker.GetParent(element); current is not null; current = walker.GetParent(current))
+            if (current.TryGetCurrentPattern(ScrollPattern.Pattern, out _))
+                return current;
+        return null;
+    }
+
+    private static void RequireScrollMechanism(
+        bool targetVisible,
+        bool hasScrollItemPattern,
+        bool hasScrollAncestor,
+        string automationId)
+    {
+        if (!targetVisible && !hasScrollItemPattern && !hasScrollAncestor)
+            throw new InvalidOperationException(
+                $"{automationId} is offscreen and has no UIA scrolling mechanism.");
+    }
+
+    private static void RequireScrollProgress(bool targetVisible, double before, double after, string automationId)
+    {
+        if (!targetVisible && Math.Abs(after - before) < 0.01)
+            throw new InvalidOperationException(
+                $"{automationId} ScrollPattern did not move ({before:0.##} -> {after:0.##}).");
+    }
+
+    private static bool IsVisibleInHub(GatewayFixtureRun run, AutomationElement element)
+    {
+        var bounds = element.Current.BoundingRectangle;
+        var hub = SettingsWindow(run).Current.BoundingRectangle;
+        return !element.Current.IsOffscreen && !bounds.IsEmpty
+            && bounds.Left >= hub.Left - 1 && bounds.Right <= hub.Right + 1
+            && bounds.Top >= hub.Top - 1 && bounds.Bottom <= hub.Bottom + 1;
+    }
+
+    private static void AssertVisibleInHub(GatewayFixtureRun run, AutomationElement element, string state)
+    {
+        if (!IsVisibleInHub(run, element))
+            throw new InvalidOperationException(
+                $"{state} target {element.Current.AutomationId} is not fully visible in the owned Settings window.");
+    }
+
+    private static void CaptureSessionsWindow(GatewayFixtureRun run, string name)
+    {
+        if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") != "1")
+            return;
+        OwnedWindowCapture.Save(run, SettingsWindow(run), name);
+    }
+
+    private static AutomationElement? FindSettingsWindow(GatewayFixtureRun run)
+    {
+        var matches = AppWindows(run).Where(candidate =>
+            candidate.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "SessionsPageMarker")) is not null).ToArray();
+        return matches.Length switch
+        {
+            0 => null,
+            1 => matches[0],
+            _ => throw new InvalidOperationException("Multiple owned windows contain SessionsPageMarker.")
+        };
+    }
+
+    private static AutomationElement SettingsWindow(GatewayFixtureRun run)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (watch.Elapsed < SettingsWindowTimeout)
+        {
+            try
+            {
+                if (FindSettingsWindow(run) is { } window)
+                    return window;
+            }
+            catch (ElementNotAvailableException)
+            {
+                // A relayout can remove a peer while its descendants are being enumerated.
+            }
+            Thread.Sleep(SettingsWindowPollInterval); // test-timing-exception: Poll synchronous UIA acquisition, not a layout settle.
+        }
+        throw new TimeoutException(
+            $"Timed out waiting for the owned Sessions window. Artifacts: {run.ArtifactsDirectory}");
+    }
+
+    private static int ChatWindowCount(GatewayFixtureRun run) =>
+        AppWindows(run).Count(window =>
+            window.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "WorkspaceTitleBar")) is not null);
+
+    private static async Task CaptureSessionsWidthsAsync(GatewayFixtureRun run)
+    {
+        try
+        {
+            var window = SettingsWindow(run);
+            var handle = new IntPtr(window.Current.NativeWindowHandle);
+            var hostMarker = FindById(run, "SessionsHubHost")
+                ?? throw new InvalidOperationException("SessionsHubHost is not discoverable before resize.");
+            if (hostMarker.Current.BoundingRectangle.IsEmpty)
+                throw new InvalidOperationException("SessionsHubHost has no readable bounds before resize.");
+
+            var metrics = new List<WidthCaptureResult>();
+            foreach (var target in new[]
+                     {
+                         (Name: "1400", Host: 1386d, InitialWindow: 1661d, Tier: "Wide"),
+                         (Name: "1000", Host: 1007d, InitialWindow: 1280d, Tier: "Wide"),
+                         (Name: "760", Host: 754d, InitialWindow: 1021.14d, Tier: "Medium"),
+                     })
+            {
+                var sizing = ResizeSessionsWindow(run, target.InitialWindow, target.Host, target.Tier);
+                metrics.Add(CaptureWidth(run, $"sessions-width-{target.Name}", target.Host, target.Tier,
+                    "host target", sizing));
+            }
+
+            var scale = GetDpiForWindow(handle) / 96d;
+            Assert.True(GetWindowRect(handle, out var bounds));
+            var shellWidthPx = (int)Math.Round(1000 * scale);
+            Assert.True(SetWindowPos(handle, IntPtr.Zero, 0, bounds.Top, shellWidthPx, bounds.Height,
+                SetWindowPosNoActivate | SetWindowPosNoZOrder));
+            Thread.Sleep(400);
+            var shellExpandedHost = WaitForStableHostWidth(run, requireStableNavWidth: true);
+            var shellExpandedSizing = new WindowSizingResult(shellWidthPx, shellWidthPx, shellExpandedHost, 0);
+            metrics.Add(CaptureWidth(run, "sessions-width-shell-min-expanded", null, "Medium",
+                "1000 DIP shell minimum with pane expanded", shellExpandedSizing));
+            await InvokeWhenEnabledAsync(run,
+                () => FindById(run, "SettingsTogglePane") is { } toggle && IsVisibleInHub(run, toggle) ? toggle : null,
+                "visible Settings pane toggle before collapsing");
+            await WaitUiAsync(run, () => !SettingsPaneOpen(run), "Settings pane collapsed");
+            var shellHost = WaitForStableHostWidth(run, requireStableNavWidth: true);
+            var shellSizing = new WindowSizingResult(shellWidthPx, shellWidthPx, shellHost, 0);
+            metrics.Add(CaptureWidth(run, "sessions-width-shell-min-collapsed", null, "Medium",
+                "1000 DIP shell minimum with pane collapsed", shellSizing));
+
+            Assert.True(metrics.Select(metric => metric.WindowWidthPx).Distinct().Count() >= 4);
+            if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") == "1")
+                Assert.Equal(metrics.Count, metrics.Select(metric => metric.Sha256).Distinct(StringComparer.Ordinal).Count());
+            File.WriteAllText(Path.Combine(run.ArtifactsDirectory, "sessions-widths.json"),
+                JsonSerializer.Serialize(metrics, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch
+        {
+            DumpSessionsUia(run, "sessions-width-failure-uia.json");
+            CaptureSessionsWindow(run, "sessions-width-failure.png");
+            throw;
+        }
+    }
+
+    // The toolbar search button is collapsed with the pane, so its visibility reports the pane state.
+    private static bool SettingsPaneOpen(GatewayFixtureRun run) =>
+        FindById(run, "SettingsSearch") is { Current.IsOffscreen: false };
+
+    // CI saw one UIA lookup miss the toggle right after the collapse relayout, so wait for it.
+    private static async Task RestoreBaselineWindowAsync(GatewayFixtureRun run)
+    {
+        await InvokeWhenEnabledAsync(run, "SettingsTogglePane", "enabled Settings pane toggle before expanding");
+        await WaitUiAsync(run, () => SettingsPaneOpen(run), "Settings pane expanded");
+
+        var window = SettingsWindow(run);
+        var handle = new IntPtr(window.Current.NativeWindowHandle);
+        var scale = GetDpiForWindow(handle) / 96d;
+        Assert.True(GetWindowRect(handle, out var bounds));
+        Assert.True(SetWindowPos(handle, IntPtr.Zero, 0, bounds.Top,
+            (int)Math.Round(1000 * scale), (int)Math.Round(650 * scale),
+            SetWindowPosNoActivate | SetWindowPosNoZOrder));
+        Thread.Sleep(400);
+    }
+
+    private static WindowSizingResult ResizeSessionsWindow(
+        GatewayFixtureRun run,
+        double initialWindowWidthDip,
+        double desiredHostWidthDip,
+        string expectedTier)
+    {
+        var handle = new IntPtr(SettingsWindow(run).Current.NativeWindowHandle);
+        var scale = GetDpiForWindow(handle) / 96d;
+        Assert.True(GetWindowRect(handle, out var before));
+        var initialWidthPx = (int)Math.Round(initialWindowWidthDip * scale);
+        var finalWidthPx = initialWidthPx;
+        Assert.True(SetWindowPos(handle, IntPtr.Zero, 0, before.Top, finalWidthPx, before.Height,
+            SetWindowPosNoActivate | SetWindowPosNoZOrder));
+        double measuredHost = 0;
+        var corrections = 0;
+        for (; corrections <= 2; corrections++)
+        {
+            measuredHost = WaitForStableHostWidth(run);
+            var measuredTier = measuredHost >= 1000 ? "Wide" : measuredHost >= 720 ? "Medium" : "Narrow";
+            if (Math.Abs(measuredHost - desiredHostWidthDip) <= 2 && measuredTier == expectedTier)
+                break;
+            if (corrections == 2)
+                throw new InvalidOperationException(
+                    $"Could not reach {desiredHostWidthDip:0.##} DIP {expectedTier} host after two corrections; measured {measuredHost:0.##} DIP {measuredTier}.");
+            Assert.True(GetWindowRect(handle, out var current));
+            finalWidthPx = current.Width + (int)Math.Round((desiredHostWidthDip - measuredHost) * scale);
+            Assert.True(SetWindowPos(handle, IntPtr.Zero, 0, current.Top, finalWidthPx, current.Height,
+                SetWindowPosNoActivate | SetWindowPosNoZOrder));
+        }
+        Assert.True(GetWindowRect(handle, out var after));
+        Assert.InRange(after.Width, finalWidthPx - 1, finalWidthPx + 1);
+        Assert.NotEqual(before.Width, after.Width);
+        return new WindowSizingResult(initialWidthPx, finalWidthPx, measuredHost, corrections);
+    }
+
+    private static double WaitForStableHostWidth(GatewayFixtureRun run, bool requireStableNavWidth = false)
+    {
+        double? previous = null;
+        double? previousNav = null;
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            var handle = new IntPtr(SettingsWindow(run).Current.NativeWindowHandle);
+            var scale = GetDpiForWindow(handle) / 96d;
+            var marker = FindById(run, "SessionsHubHost")
+                ?? throw new InvalidOperationException("SessionsHubHost disappeared after resize.");
+            var current = marker.Current.BoundingRectangle.Width / scale;
+            if (current <= 0)
+                throw new InvalidOperationException("SessionsHubHost reported an empty width after resize.");
+            var navWidth = FindById(run, "NavSessions")?.Current.BoundingRectangle.Width / scale ?? 0;
+            if (previous is { } value && Math.Abs(value - current) <= 0.1
+                && (!requireStableNavWidth || previousNav is { } nav && Math.Abs(nav - navWidth) <= 0.1))
+                return current;
+            previous = current;
+            previousNav = navWidth;
+            Thread.Sleep(300);
+        }
+        throw new InvalidOperationException("SessionsHubHost width did not stabilize after resize.");
+    }
+
+    private static WidthCaptureResult CaptureWidth(
+        GatewayFixtureRun run,
+        string captureName,
+        double? requestedHostWidth,
+        string expectedTier,
+        string note,
+        WindowSizingResult sizing)
+    {
+        var window = SettingsWindow(run);
+        var handle = new IntPtr(window.Current.NativeWindowHandle);
+        var scale = GetDpiForWindow(handle) / 96d;
+        Assert.True(GetWindowRect(handle, out var bounds));
+        var hostWidth = FindById(run, "SessionsHubHost")!.Current.BoundingRectangle.Width / scale;
+        var contentWidth = Math.Min(Math.Max(0, hostWidth - 2 * (hostWidth < 720 ? 20 : 32)), 1200);
+        var tier = hostWidth >= 1000 ? "Wide" : hostWidth >= 720 ? "Medium" : "Narrow";
+        CaptureSessionsWindow(run, captureName + ".png");
+        // The new-test soak disables screenshots; geometry is still measured and asserted.
+        var sha = Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") == "1"
+            ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                File.ReadAllBytes(Path.Combine(run.ArtifactsDirectory, captureName + ".png"))))
+            : null;
+        var result = new WidthCaptureResult(
+            requestedHostWidth,
+            Math.Round(hostWidth, 2),
+            Math.Round(contentWidth, 2),
+            tier,
+            bounds.Width,
+            bounds.Height,
+            Math.Round(bounds.Width / scale, 2),
+            Math.Round(bounds.Height / scale, 2),
+            $"0x{handle.ToInt64():X}",
+            sizing.InitialWindowWidthPx,
+            sizing.FinalWindowWidthPx,
+            sizing.Corrections,
+            sha,
+            note);
+        File.WriteAllText(Path.Combine(run.ArtifactsDirectory, captureName + "-metrics.json"),
+            JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
+        Assert.Equal(expectedTier, tier);
+        return result;
+    }
+
+    private static async Task CaptureStateAsync(
+        GatewayFixtureRun run,
+        List<CaptureStateResult> manifest,
+        string state,
+        Func<Task> capture)
+    {
+        try
+        {
+            await RestoreSessionsBaselineAsync(run);
+            await capture();
+            manifest.Add(new CaptureStateResult(state, "captured", null));
+        }
+        catch (Exception exception)
+        {
+            manifest.Add(new CaptureStateResult(state, "failed", exception.ToString()));
+            DumpSessionsUia(run, $"sessions-{state}-uia.json");
+            CaptureSessionsWindow(run, $"sessions-{state}-failure.png");
+        }
+    }
+
+    private static bool HasOpenSessionsOverlay(GatewayFixtureRun run) =>
+        FindInApp(run, new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Menu),
+            new PropertyCondition(AutomationElement.ClassNameProperty, "FlyoutPresenter"),
+            new PropertyCondition(AutomationElement.ClassNameProperty, "MenuFlyoutPresenter"),
+            new PropertyCondition(AutomationElement.AutomationIdProperty, SessionsDialogBodyId),
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "SessionsHubPromptInput"))) is not null;
+
+    // The Reactor ContentDialog's own AutomationId is not exposed through the popup layer; its body text is.
+    private const string SessionsDialogBodyId = "SessionsHubDialogBody";
+
+    private static async Task RestoreSessionsBaselineAsync(GatewayFixtureRun run)
+    {
+        var window = SettingsWindow(run);
+        SetForegroundWindow(new IntPtr(window.Current.NativeWindowHandle));
+        // Escape with no overlay open leaves Settings ("Back to app"), so only dismiss what is open.
+        for (var attempt = 0; attempt < 2 && HasOpenSessionsOverlay(run); attempt++)
+        {
+            System.Windows.Forms.SendKeys.SendWait("{ESC}");
+            await Task.Delay(100);
+        }
+
+        if (FindById(run, "SessionsHubTranscriptClose") is { } transcriptClose)
+        {
+            AssertVisibleInHub(run, transcriptClose, "close transcript search");
+            Invoke(transcriptClose);
+        }
+        // The name filter is read-only while message search is open, so clear it after closing that.
+        if (FindById(run, "SessionsHubSearch") is { } nameSearch
+            && nameSearch.TryGetCurrentPattern(ValuePattern.Pattern, out var nameValue)
+            && ((ValuePattern)nameValue).Current.Value.Length > 0)
+        {
+            await WaitUiAsync(run, () => FindById(run, "SessionsHubSearch") is { Current.IsEnabled: true },
+                "name filter editable");
+            ((ValuePattern)FindById(run, "SessionsHubSearch")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue("");
+        }
+        // An earlier state can leave the page scrolled below the tabs.
+        ScrollIntoView(run, "SessionsHubTabWorktrees");
+        var worktreesTab = FindById(run, "SessionsHubTabWorktrees")
+            ?? throw new InvalidOperationException("Worktrees tab is unavailable while restoring the baseline.");
+        AssertVisibleInHub(run, worktreesTab, "Worktrees tab reset");
+        if (!worktreesTab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var worktreesSelection))
+            throw new InvalidOperationException("Worktrees tab has no SelectionItemPattern.");
+        ((SelectionItemPattern)worktreesSelection).Select();
+        await WaitUiAsync(run, () => FindById(run, "SessionsHubWorktree:" + GatewayScenario.HubBusyWorktreeId) is not null,
+            "worktrees reset state");
+
+        ScrollIntoView(run, "SessionsHubTabSessions");
+        var sessionsTab = FindById(run, "SessionsHubTabSessions")
+            ?? throw new InvalidOperationException("Sessions tab is unavailable while restoring the baseline.");
+        AssertVisibleInHub(run, sessionsTab, "Sessions tab reset");
+        if (!sessionsTab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var sessionsSelection))
+            throw new InvalidOperationException("Sessions tab has no SelectionItemPattern.");
+        ((SelectionItemPattern)sessionsSelection).Select();
+        await WaitUiAsync(run, () => FindById(run, "SessionsHubList") is not null
+            && FindById(run, StoppedSessionRowId) is not null,
+            "sessions baseline restored");
+        // Rows stay expanded across states; an expanded row can be taller than the window.
+        if (FindById(run, StoppedSessionRowId) is { } stopped
+            && stopped.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var stoppedExpand)
+            && ((ExpandCollapsePattern)stoppedExpand).Current.ExpandCollapseState == ExpandCollapseState.Expanded)
+        {
+            ((ExpandCollapsePattern)stoppedExpand).Collapse();
+            await WaitUiAsync(run, () => FindById(run, StoppedSessionRowId) is { } row
+                && row.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var state)
+                && ((ExpandCollapsePattern)state).Current.ExpandCollapseState == ExpandCollapseState.Collapsed,
+                "stopped session row collapsed");
+        }
+    }
+
+    private const string StoppedSessionRowId = "SessionsHubRow:agent:main:hub-deploy-failure";
+
+    private static async Task ExpandStoppedSessionRowAsync(GatewayFixtureRun run, string description)
+    {
+        await WaitUiAsync(run, () => FindById(run, StoppedSessionRowId) is not null, description);
+        ScrollIntoView(run, StoppedSessionRowId);
+        var row = FindById(run, StoppedSessionRowId)!;
+        AssertVisibleInHub(run, row, description);
+        Assert.Contains("Stopped with an error", row.Current.Name, StringComparison.Ordinal);
+        if (!row.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand))
+            throw new InvalidOperationException($"{description} has no ExpandCollapsePattern.");
+        ((ExpandCollapsePattern)expand).Expand();
+    }
+
+    private static void DumpSessionsUia(GatewayFixtureRun run, string fileName = "sessions-uia.json")
+    {
+        var windows = AppWindows(run).ToArray();
+        var rows = windows.SelectMany(window =>
+            window.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
+                .Where(element => element.Current.AutomationId.StartsWith("Sessions", StringComparison.Ordinal))
+                .Select(element => new
+                {
+                    window = window.Current.Name,
+                    element.Current.Name,
+                    element.Current.AutomationId,
+                    controlType = element.Current.ControlType.ProgrammaticName,
+                    element.Current.ClassName,
+                    hasScrollPattern = element.TryGetCurrentPattern(ScrollPattern.Pattern, out _),
+                    nearestScrollAncestor = FindScrollAncestor(element)?.Current.AutomationId,
+                    element.Current.IsOffscreen,
+                    bounds = element.Current.BoundingRectangle.ToString(),
+                })).ToArray();
+        var scrollCandidates = windows.SelectMany(window =>
+            window.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true))
+                .Cast<AutomationElement>()
+                .Select(element => new
+                {
+                    window = window.Current.Name,
+                    element.Current.Name,
+                    element.Current.AutomationId,
+                    controlType = element.Current.ControlType.ProgrammaticName,
+                    element.Current.ClassName,
+                    bounds = element.Current.BoundingRectangle.ToString(),
+                })).ToArray();
+        File.WriteAllText(Path.Combine(run.ArtifactsDirectory, fileName),
+            JsonSerializer.Serialize(new
+            {
+                pageScrollFound = FindById(run, "SessionsHubPageScroll") is not null,
+                sessionsElements = rows,
+                scrollCandidates,
+            }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private sealed record CaptureStateResult(string State, string Status, string? Exception);
+    private sealed record WidthCaptureResult(
+        double? RequestedHostWidthDip,
+        double MeasuredHostWidthDip,
+        double ContentWidthDip,
+        string Tier,
+        int WindowWidthPx,
+        int WindowHeightPx,
+        double WindowWidthDip,
+        double WindowHeightDip,
+        string HubHwnd,
+        int InitialWindowWidthPx,
+        int FinalWindowWidthPx,
+        int Corrections,
+        string? Sha256,
+        string Note);
+    private sealed record WindowSizingResult(
+        int InitialWindowWidthPx,
+        int FinalWindowWidthPx,
+        double MeasuredHostWidthDip,
+        int Corrections);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+        public readonly int Width => Right - Left;
+        public readonly int Height => Bottom - Top;
+    }
+
+    private const uint SetWindowPosNoZOrder = 0x0004;
+    private const uint SetWindowPosNoMove = 0x0002;
+    private const uint SetWindowPosNoActivate = 0x0010;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        IntPtr window,
+        IntPtr insertAfter,
+        int x,
+        int y,
+        int width,
+        int height,
+        uint flags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr window, out NativeRect bounds);
+
+    private static async Task CaptureIfRequestedAsync(GatewayFixtureRun run, string name, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") != "1")
-            return Task.CompletedTask;
-        OwnedWindowCapture.Save(run, AppWindows(run).OrderByDescending(window =>
-            window.Current.BoundingRectangle.Width * window.Current.BoundingRectangle.Height).First(), name, cancellationToken);
-        return Task.CompletedTask;
+            return;
+        // UIA can list a top-level window as on-screen while it is natively hidden or minimized, so a
+        // one-shot "largest window" pick can choose a window that capture correctly rejects. Only natively
+        // visible windows are candidates; Save still asserts visibility of the chosen one.
+        AutomationElement? target = null;
+        await run.WaitForAsync(() =>
+        {
+            try
+            {
+                target = AppWindows(run).Where(window =>
+                    {
+                        var handle = new IntPtr(window.Current.NativeWindowHandle);
+                        return IsWindowVisible(handle) && !IsIconic(handle);
+                    })
+                    .OrderByDescending(window =>
+                        window.Current.BoundingRectangle.Width * window.Current.BoundingRectangle.Height)
+                    .FirstOrDefault();
+                return Task.FromResult(target is not null);
+            }
+            catch (ElementNotAvailableException) { return Task.FromResult(false); }
+        }, $"natively visible app window to capture {name}", cancellationToken: cancellationToken);
+        OwnedWindowCapture.Save(run, target!, name, cancellationToken);
     }
 
     private static async Task WaitForAuthenticatedOwnerPhotoAsync(GatewayFixtureRun run)

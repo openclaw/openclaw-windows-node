@@ -68,9 +68,157 @@ controls. It verifies their saved values after page reactivation without
 enabling node capabilities. This is disposable-profile persistence proof, not
 an installed-profile upgrade or Store migration.
 
+## Combined compiled-Gateway task-card proof
+
+`CombinedGatewayTask_ProducesNativeCardAndRetainsDraft` is a separate opt-in
+native theory with dismiss, local and worktree scenarios. Unlike the deterministic
+application fixture, it sends through a real compiled Gateway, a device-signed
+Windows protocol client, the task tool and task registry.
+The model endpoint is synthetic. This does not prove a real provider, installed
+Gateway, signed package, Store update or native Gateway session isolation.
+
+Prepare a trusted, task-owned upstream Gateway checkout with frozen dependencies
+and `pnpm build`, including the native Windows task-suggestion origin fix. Build
+this repository and its UI-test project first. Use the architecture-matching
+outputs and existing Windows App SDK runtime; do not install or register packages
+just to run this proof. An unpatched Gateway fails the card/tool assertions.
+
+On an authorized, exclusive interactive desktop, start the checked-in fixture in
+one PowerShell 7 terminal. The source path is explicit; there is no installed
+Gateway fallback, download or live-profile adoption. Use a fresh task output
+outside the checkout and your normal application data:
+
+```powershell
+$gateway = 'D:\\task\\openclaw'
+$run = 'D:\\task-proof\\combined-' + [guid]::NewGuid().ToString('N')
+$nonce = [guid]::NewGuid().ToString('N')
+.\\scripts\\run-combined-task-gateway.ps1 `
+  -GatewaySourceDirectory $gateway -OutputDirectory $run -Nonce $nonce
+```
+
+Wait for `CombinedGatewayReady` and `gateway-receipt.json`. Keep that terminal
+alive. In the native test terminal, use the same `$run`, select disposable tray
+state, clear inherited `OPENCLAW_STATE_DIR`, `OPENCLAW_HOME`,
+`OPENCLAW_CONFIG_PATH` and profile selectors, then set them to separate task-owned
+paths. Verify the approval-path resolver before any test child, as in the
+[proof isolation contract](#isolation-contract). Never copy live credentials.
+
+```powershell
+foreach ($entry in @(Get-ChildItem Env: | Where-Object {
+  $_.Name -match '^OPENCLAW_(STATE_DIR|HOME|CONFIG_PATH|.*PROFILE.*|.*DATA_DIR|.*APPDATA.*)$'
+})) {
+  Remove-Item ('Env:' + $entry.Name)
+}
+$env:OPENCLAW_STATE_DIR = Join-Path $run 'native-state'
+$env:OPENCLAW_HOME = Join-Path $run 'native-home'
+$env:OPENCLAW_CONFIG_PATH = Join-Path $run 'native-state\\openclaw.json'
+$env:OPENCLAW_TRAY_DATA_DIR = Join-Path $run 'native-profile'
+$env:OPENCLAW_TRAY_APPDATA_DIR = Join-Path $run 'native-appdata'
+$env:OPENCLAW_TRAY_LOCALAPPDATA_DIR = Join-Path $run 'native-localappdata'
+$env:TEMP = $env:TMP = Join-Path $run 'native-temp'
+New-Item -ItemType Directory -Force $env:OPENCLAW_STATE_DIR,
+  $env:OPENCLAW_HOME, $env:OPENCLAW_TRAY_DATA_DIR, $env:TEMP | Out-Null
+$env:OPENCLAW_SKIP_CHANNELS = $env:OPENCLAW_SKIP_CRON = '1'
+$env:OPENCLAW_SKIP_UPDATE_CHECK = '1'
+$env:OPENCLAW_REPO_ROOT = (Get-Location).Path
+$env:OPENCLAW_RUN_COMBINED_TASK_PROOF = '1'
+$env:OPENCLAW_RUN_KEYBOARD_PROOF = '1'
+$env:OPENCLAW_COMBINED_GATEWAY_RECEIPT = Join-Path $run 'gateway-receipt.json'
+$env:OPENCLAW_TASK_PROOF_ARTIFACTS = Join-Path $run 'screenshots'
+dotnet test .\\tests\\OpenClaw.Tray.UITests\\OpenClaw.Tray.UITests.csproj `
+  --no-build --no-restore -c Debug -r win-arm64 -p:Platform=ARM64 `
+  -p:DevBuild=false -p:RequireSignedCleanupHost=false `
+  --filter 'FullyQualifiedName~CombinedGatewayTask_ProducesNativeCardAndRetainsDraft' `
+  --logger 'trx;LogFileName=combined-native.trx' --results-directory $run
+```
+
+Use `win-x64` and `Platform=x64` only with matching x64 binaries. Existing native
+proof locking and input-desktop/owned-foreground checks remain required; this
+fixture does not reserve the desktop. Expect exactly three executed passing cases: literal instruction copy and
+dismissal, plus actual local and worktree acceptance. Both accepted cases require
+a real Gateway acknowledgment, a new authoritative session, terminal synthetic
+model output, the original conversation and exact unsent draft, and one accept
+send even after a stale callback. The fixture creates a synthetic task-owned Git
+repository; it never adopts an existing repository. Its scenarios use distinct
+source-send identities and proposal labels, retaining normal producer idempotency
+and unique-label enforcement.
+
+The redacted task RPC trace is allowlisted before persistence: method, mode,
+correlation sequence, success, suggestion count and per-run T1/S2 pseudonyms.
+Auth, device identifiers, paths, hostnames and raw session keys are not recorded.
+The request trace must show task-capable originating turns and actual accepted
+local/worktree model turns, with zero provider errors; metadata completions can
+be tool-less. Native captures include the separate popup HWND. For a deterministic
+Starting frame, only consumer delivery of an already-received real acceptance
+reply is held until the frame is captured; the Gateway reply is not fabricated. `pairing-receipt.json`
+records normal approval of the single synthetic native operator through the
+isolated Gateway's RPC owner, not a pairing-policy bypass.
+
+Stop the fixture with one stdin line/EOF or Ctrl+C. Its configurable startup and
+lifetime bounds are `OPENCLAW_COMBINED_GATEWAY_STARTUP_MS` (90000) and
+`OPENCLAW_COMBINED_GATEWAY_LIFETIME_MS` (360000). Require terminal
+`gateway-cleanup.json` and no owned process/listener before removing task data.
+Keep the receipt and generated config private: both contain a disposable token.
+Share only sanitized request traces, result counts and owned-window captures.
+
 ## Build and explore
 
+### Retained live rows and history
+
+`InteractiveGatewayChatTests.HistoryReadMergesRetainedItemStreamWithoutLosingRunningState`
+uses the real WebSocket client, chat bridge and provider with the fixture's
+`PublishChatRunEventAsync` item frames and `OverrideChatRead` transcript response.
+It retains the same live tool row across an initial history read and a forced
+read while the tool is running, then verifies the saved result after completion.
+The test checks actual history-request counts and requires a single correlated
+tool row; it does not restart the provider or reconnect.
+
+Run this transport/provider regression without launching a desktop app:
+
+```powershell
+dotnet test .\tests\OpenClaw.Tray.Tests\OpenClaw.Tray.Tests.csproj --filter 'FullyQualifiedName~InteractiveGatewayChatTests.HistoryReadMergesRetainedItemStreamWithoutLosingRunningState'
+```
+
+For manual proof, selecting an already-loaded conversation only uses cached
+history, and reconnecting can clear the live timeline. Neither substitutes for
+observing retained live entries before a real history request and checking the
+merged result afterward. The fixture test is not native rendering or paired
+Gateway proof.
+
+### Live tool parent links
+
+The transport-only
+`InteractiveGatewayChatTests.SessionToolMirrorLinksAndCompletesExistingLiveChildWithoutHistory`
+case first publishes parent and child `agent` item frames, then sends the child's
+`session.tool` start and result through `PublishSessionToolEventAsync`.
+It verifies that the existing child acquires its parent link while the turn is
+running and completes without adding another tool row or requesting history.
+An ordinary lifecycle event on the same socket bounds observation even when
+the mirror is dropped. This proves the live provider boundary, not mounted UI
+nesting or a real Gateway.
+
+### Saved replies followed by final events
+
+The transport-only
+`InteractiveGatewayChatTests.FinalAfterPersistedReplyInLaterTurnRendersOnceWithoutHistoryReload`
+case drives two consecutive turns through the real client and provider.
+`PublishPersistedAssistantAsync` emits an identified `session.message` reply
+with a `final_answer` text signature before lifecycle end and the unsigned
+`chat` final. The test waits for the final to reach the provider, then checks
+one reply per turn, no streaming rows and no history requests. It does not
+reconnect or reconstruct the timeline to hide a duplicate.
+
 ### Assistant continuity capture
+
+`DisplayRetirementAndMessageLessTerminalsKeepNativeConversationUsable` exercises
+the real app through three consecutive conversation turns: a saved answer
+followed by an empty terminal display override, a message-less error, and a
+message-less abort. It checks native Send/Stop state, preview removal, one saved
+answer and absence of streaming rows, without using lifecycle end to mask a
+lost chat terminal. Main and dashboard conversation cases also retain public
+preamble progress; the dashboard case expands **Worked** and verifies the
+progress is visible inside it. With screenshots enabled, it captures each settled state.
+The fixture uses synthetic messages and does not contact a model provider.
 
 The opt-in UI case
 `SelectedAssistantAndConversationSurviveTransientRosterLossButNotAuthoritativeRemoval`
@@ -96,21 +244,23 @@ installed-app or live-provider behavior.
 a different compatibility path. After a fixture-owned reconnect, the actual
 client receives `unknown method: agents.list` while `sessions.list` still works.
 Workspace must show the legacy sessions and enable new-conversation creation
-with the Gateway's default target. The assistant selector remains unavailable,
-because no authoritative agent roster was delivered. A pending or failed listing
-is not treated as an explicitly unsupported method.
+with the Gateway's default target. New Chat remains local until the first message;
+that send uses `sessions.create` without an `agentId`, then sends to the confirmed
+Gateway-returned key. The assistant selector and location pickers remain unavailable,
+because no authoritative agent roster or placement catalog was delivered. A pending
+or failed listing is not treated as an explicitly unsupported method.
 
 The disconnected assistant menu still exposes its existing connection guidance.
 This does not authorize session creation or treat a pending connected roster as
 available.
 
-`VerifiedSetupBindingClearsBeforeNewConversationResponse` starts with a real
+`VerifiedSetupBindingClearsWhenOpeningLocalNewChat` starts with a real
 production handoff receipt and a synthetic model-verification response. It
-holds the fixture's session-creation response and checks that the prior bound
-setup warning is already cleared, then releases creation and observes the
-ordinary selected conversation. Existing warning recovery coverage checks the
-navigation path; the shutdown guard has a mounted WindowManager case. These
-are behavioral handoff checks, not source-text ordering assertions.
+checks that the prior bound setup warning is already cleared before the local
+draft opens and asserts that no session-creation request is sent until the first
+message. Existing warning recovery coverage checks the navigation path; the
+shutdown guard has a mounted WindowManager case. These are behavioral handoff
+checks, not source-text ordering assertions.
 
 Channels management lives in the Gateway Dashboard, and the native Channels
 page no longer exists. Four cases in `GatewayFixtureDashboardUiTests` keep its
@@ -139,9 +289,9 @@ CI builds the UI and integration test projects before running the fixture and
 passes `-NoBuild` to reuse their matching configuration and RID outputs. Local
 runs build the test projects by default. Neither path adds a separate MSBuild
 `Platform` output tree. Each test-project invocation retains a 900-second default
-deadline; `-TestTimeoutSeconds` accepts 1 through 1800 seconds. The ordinary hosted
-mock-Gateway scenarios step explicitly uses 1500 seconds inside its unchanged
-30-minute outer bound. Timeouts still terminate only the owned test process tree;
+deadline; `-TestTimeoutSeconds` accepts 1 through 1800 seconds. Each hosted
+mock-Gateway scenarios step (one per fixture shard) explicitly uses 1500 seconds inside
+its 30-minute outer bound, which also covers a full unsharded run. Timeouts still terminate only the owned test process tree;
 missing reports, zero tests, failures and skipped selected tests still fail proof.
 
 The same hosted job also builds the unsigned non-Dev Release app and runs both
@@ -206,6 +356,36 @@ and delayed completion on Notifications. A newer page navigation fences the
 pending selection: returning Home retains the original conversation, while the
 created session remains available for explicit sidebar selection. No provider, transcript file, or real
 Gateway is involved; other mutations and unsupported creation parameters still fail.
+
+The opt-in `sessions-hub` scenario backs the Settings Sessions page. It adds 30
+synthetic sessions (categories, owners, a cloud worker, global, unknown and
+archived rows) to the browse set and accepts in-memory `sessions.list` filters
+and paging, `sessions.search` (including indexing and truncation states), patch,
+delete (including a preserved busy worktree), and the `worktrees.*` methods.
+`sessions-hub-readonly` grants only `operator.read` to show the limited page.
+`GatewayScenario.CreateSessionsHub(legacySessionsList: true)` rejects the
+`source`/`excludeDock` list params like Gateways before 2026.10.5 do. Run either
+interactively with `-Scenario sessions-hub` or `-Scenario sessions-hub-readonly`.
+
+Moving sessions between existing categories uses `sessions.patch`. Creating,
+renaming or deleting categories, assigning owners, changing session colors/icons,
+bulk deletion and stopping cloud workers stay in the web dashboard.
+Single-session archive, Undo and confirmed deletion remain native.
+
+Sessions regression tests also exercise failed-query row replacement, visible
+refresh errors, transcript query/scope invalidation and acknowledged label drafts
+through mounted native controls. They use the actual
+controller and small external-client proxies, without another app process.
+They also cover preserving identity-bound rename drafts across filters,
+wire-equivalent search edits, superseded or reopened Worktree branch lookups,
+single-delete confirmation during roster replacement, and mounted transcript
+scope text for global and unrouted sessions.
+Session details expand inside their native roster row at every window width.
+The list owns scrolling; wide rows use two detail columns, and narrower rows
+stack the same fields. Transcript **Show details** reveals the matching page
+and expands its group and row. It enables the completed/background display
+toggle when needed to show that explicitly requested result, for this visit only;
+the saved **Show completed** preference is unchanged.
 
 The host is `tests\OpenClaw.GatewayFixtureHost`, a plain .NET console app, not a
 test container. The request-driven server and scenario live in
@@ -302,15 +482,24 @@ retain the two executable identities and actual result in `test-results-gateway-
 No private keys or raw profile files are published. A missing baseline, digest
 mismatch, failed case, or zero/skipped selection is not compatibility proof.
 
-The dedicated `windows-latest` Gateway fixture job runs this script against its explicitly
+The dedicated `windows-latest` Gateway fixture jobs run this script against their explicitly
 built Debug x64 app after installing the Windows App Runtime selected by
-`Directory.Build.props`. Its dedicated step passes `-NativeInputProof` to the
-wrapper on that owned interactive runner. The wrapper enables native input only
+`Directory.Build.props`. Each job's dedicated step passes `-NativeInputProof` to the
+wrapper on its owned interactive runner. The wrapper enables native input only
 in the ordinary fixture UI child and selects `Category=GatewayFixture` without
 keyboard-only cases, including the
-context-usage and chat-run correlation scenarios. The general UI test step
-excludes that category so each scenario runs once. TRX, synthetic request logs,
-run receipts and owned-window screenshots are uploaded in `test-results-gateway-fixture`
+context-usage and chat-run correlation scenarios. `gateway-fixture` runs shard
+`A` and `gateway-fixture-shard` runs shard `B` in parallel, selected through
+`OPENCLAW_GATEWAY_FIXTURE_UI_SHARD`; together they
+run each scenario once (see [CI impact fast paths](TEST_COVERAGE.md#ci-impact-fast-paths)).
+Both jobs build the UI and integration test projects. Only shard `A` runs the
+profile and application checks and the Release correlation steps. Promoting a
+candidate from before the split runs that candidate's runner, which ignores the
+shard variable, so both jobs run the full suite within the same 30-minute
+step budget.
+The general UI test step excludes that category so each scenario runs once. TRX,
+synthetic request logs, run receipts and owned-window screenshots are uploaded in
+`test-results-gateway-fixture` and `test-results-gateway-fixture-shard`
 under `GatewayFixture`, including on failure. Other keyboard/compositor proof
 opt-ins, production-shaped Release proof, real Gateway, WSL and MXC validation
 remain separate; this hosted smoke does not replace them.
@@ -321,15 +510,15 @@ screen/work-area receipt is retained at `Desktop\geometry.json` in `test-results
 The original two-width and visible-content assertions remain unchanged. The local
 fixture runner does not change your desktop resolution.
 
-The fixture job starts after change classification, independently of the native
-UI job, whenever `ui_tests` is selected. CI Gate requires both jobs to succeed;
+The fixture jobs start after change classification, independently of the native
+UI job, whenever `ui_tests` is selected. CI Gate requires every one of these jobs to succeed;
 a failed, cancelled or unexpectedly skipped fixture job cannot pass the gate.
 Fixture scenarios require successful build, runtime installation and desktop
 preflight. Stable-profile compatibility still runs after a scenario failure when
 those prerequisites succeeded, preserving separate results and screenshots.
 
 For failed fixture tests, browse screenshots without downloading a ZIP: open the workflow run's
-**Summary** and find **Mock Gateway screenshots** in the Gateway fixture job summary.
+**Summary** and find **Mock Gateway screenshots** in the failing Gateway fixture job's summary.
 The index contains only failed tests and interrupted runs with a failure capture,
 grouped by test with failure captures first. Click a capture filename to open its PNG
 in the browser. GitHub sign-in is required. Each PNG also appears individually
@@ -337,8 +526,9 @@ under **Artifacts**, with a test/capture name and unique fixture run ID.
 These previews use unarchived GitHub artifacts, retain the repository's normal
 artifact retention, and are published only when the fixture step fails.
 Successful tests do not create screenshot summary entries or individual PNG
-artifacts; their captures stay inside `test-results-gateway-fixture\GatewayFixture`.
-The `test-results-gateway-fixture` ZIP remains the complete diagnostic download, including
+artifacts; their captures stay inside the job's `GatewayFixture` directory.
+The `test-results-gateway-fixture` and `test-results-gateway-fixture-shard` ZIPs remain
+the complete diagnostic downloads, including
 TRX, request logs, run receipts and original screenshot paths. If no capture was
 produced, the summary says so; inspect the fixture step for a build/startup failure.
 
@@ -617,7 +807,7 @@ Before capture, verify that `project.assets.json` resolves the pinned
 `Microsoft.UI.Reactor` and `Microsoft.UI.Reactor.Advanced` versions, and record
 package provenance with the evidence. NU1603 is not successful integration, and
 exact version resolution alone does not establish app API compatibility. For a
-direct restore, first bootstrap preview.17 as described in
+direct restore, first bootstrap preview.18 as described in
 [Reactor compatibility proof](WINDOWS_NODE_TESTING.md#reactor-compatibility-proof).
 
 The same filter includes editor lifetime regressions: an unsaved draft survives
@@ -717,6 +907,110 @@ the next frame is a reply. `NodeExecDenialWireTests` acknowledges only validated
 methods or events, and malformed statistics fail the fixture. Continued
 statistics cannot extend its existing invocation cancellation deadline.
 
+## Gateway theme catalog proof
+
+The `gateway-themes` scenario serves a read-only `themes.list` and `themes.get`
+catalog (Gateway 2026.9+ shape) with built-ins that have no definition, a
+dark-only plugin theme (`fixture-themes/neon-night`), a light and dark plugin
+theme (`fixture-themes/paper-mint`) and a light-only imported theme
+(`user/fixture-sunset`). It advertises `plugins.changed` and
+`users.prefs.changed` and grants `operator.read` and `operator.sessions.read`.
+`themes.set` and `themes.import` are not advertised: the Companion keeps its own
+selection and never writes the Gateway's.
+
+```powershell
+.\scripts\run-gateway-fixture.ps1 -AppPath $app -Scenario gateway-themes -Theme Dark
+```
+
+The host opens Settings, where the picker lists the fixture themes after the
+built-ins. Enter `reveal` in the host console to add `fixture-themes/aurora` and
+publish `plugins.changed`; the picker refreshes without reconnecting. Enter
+`select <theme-id>` to change the theme the fixture reports as selected (as a
+dashboard theme change would) and publish `users.prefs.changed`; with **Follow
+Gateway theme** on, the Companion switches to it. An id the catalog doesn't list
+is reported as a built-in newer than the Companion's table, which the Companion
+doesn't follow. With `select manuscript` and **Follow Gateway theme** on, capture
+a dark chat's user bubble, enter `accent #3a9b9b`, and capture the same bubble
+with its teal wash. Enter `accent theme` to restore the theme's own accent;
+`accent none` represents an unset preference. For artwork, enter
+`background full-bleed 1`, capture the same chat, then enter `background none`
+and capture it without artwork. `background faded 0.5` shows the fade on a new
+chat; `background clear` removes the saved dashboard preference. With Follow
+off, Settings shows the Companion's own style and strength again.
+This uses a synthetic profile, not a live dashboard. `GatewayThemeCatalogWireTests` proves the same catalog,
+definitions, event refreshes and following through the real authenticated
+client.
+
+The connected catalog reads `ui.accent` on refresh when the Gateway advertises
+`users.prefs.get` and grants a read-capable operator scope. Follow controls
+whether the Companion saves and applies that value, not whether the catalog
+reads it. An unknown preference keeps the last followed accent; an explicit
+`theme` or successful empty result clears it. The HTTP dashboard seam color is
+not read. For a low-contrast personal color, buttons keep the selected fill
+while native accent text and focus outlines can use the theme's more legible
+body text color.
+
+## Ask OpenClaw proof
+
+The `ask-openclaw` scenario backs the Home page's Ask OpenClaw tab. It extends
+the read-only browse scenario, grants `operator.admin`, `operator.read` and
+`operator.write`, advertises `openclaw.chat`, `openclaw.chat.history` and the
+`openclaw-chat-wizard-cancel` capability, and serves a synthetic helper
+(`SystemAgentFixture`). The helper follows the Gateway's session, welcome,
+rejoin, reset and wizard rules at openclaw `b0454c79`
+(`server-methods/system-agent.ts`). It never runs a model or changes
+configuration.
+
+```powershell
+.\scripts\run-gateway-fixture.ps1 -AppPath $app -Scenario ask-openclaw
+```
+
+Select the Ask OpenClaw tab above the Home chat, or use local MCP `app.navigate`
+with `{"page":"workspace:ask-openclaw"}`. In any scenario without the helper,
+that call returns a tool error and opens no window, and the tab strip stays
+hidden. With the helper offered, the Home chat welcome omits the Check system
+health starter.
+
+The tab opens with the welcome and a two-option question. Send these messages to
+reach each state:
+
+| Message | Fixture response |
+|---|---|
+| `fixture check`, or Check this machine on the welcome card | A healthy-status reply |
+| `fixture confirm` | A confirm step. Yes, No or Cancel ends it |
+| `fixture secret` | A sensitive text step. History records `<redacted secret>`, never the value |
+| `fixture hatch` | The `open-agent` handoff for `main` with the hatch draft |
+| `fixture exit` | The `exit` handoff back to Home |
+| `fixture accounts` | The `model-accounts` handoff to Companion model settings |
+| `fixture fail` | `UNAVAILABLE` with `system_agent_session_invalidated`. The session is dropped and Companion marks the turn unconfirmed |
+| Any other text | An echo of the message |
+
+The protocol follows the Gateway's session rules:
+
+- A welcome without a message is optional and is not written to history. A
+  welcome that precedes a turn is.
+- Rejoining a session with a live step returns that step, not the welcome.
+- `reset` drops the live session but keeps history.
+- An answer or cancel for a missing session returns `INVALID_REQUEST` with
+  `system_agent_session_invalidated`. A stale answer on a live session returns
+  plain `INVALID_REQUEST`.
+- Tests set `SystemAgentFixture.InferenceUnavailable` to refuse new sessions with
+  `UNAVAILABLE` and `system_agent_inference_unavailable`. The interactive
+  launcher does not expose that state.
+
+`GatewayFixtureProtocolTests.RealClient_AskOpenClawWelcomeTurnsAndMaskedHistoryFollowTheGatewayContract`
+and `GatewayFixtureProtocolTests.RealClient_AskOpenClawWizardStepsCancelAndInvalidateAfterReset`
+drive the real `OpenClawGatewayClient` and `SystemAgentChatClient` against this
+fixture. `AskOpenClawConversationTests` cover the conversation owner's single
+send, unknown-outcome rejoin, session invalidation, Gateway switch and
+sensitive-input handling without a socket.
+
+This is synthetic proof of the app and wire path. It does not prove real
+inference, a real Gateway's helper, real configuration changes, or how a real
+Gateway shares helper history across clients. Ownership and invariants are in
+the [architecture ledger](ARCHITECTURE.md#ledger) rows `workspace-home-tabs`,
+`ask-openclaw-conversation` and `system-agent-chat-client`.
+
 ## Targeted context-usage proof
 
 `ContextFooterReconcilesLiveReplayHistoryAndAuthoritativeUsage` opts into
@@ -730,22 +1024,23 @@ The test holds the selected session's initial history while sending a
 1,000-token request followed by a 1,500-token request. The second final is followed by an identical identityless,
 undated replay, then the held matching history at T-1 reports 1,000 tokens and
 20%. The history includes the complete transcript prefix, and the test checks
-that the final reply remains the last assistant entry. Its visible footer must
-remain `1.5K/5.0K (30%)`. It then exercises:
+that the final reply remains the last assistant entry. The composer's visible
+context indicator must remain `1.5K of 5.0K (30%)`; message footers do not carry
+usage details. It then exercises:
 
-| Listing timestamp | Wire usage | Required mounted footer |
+| Listing timestamp | Wire usage | Required mounted composer indicator |
 | --- | --- | --- |
-| T+10 | input 12, output 480, missing total, `totalTokensFresh=false` | `1.5K/5.0K (30%)` |
-| T+5 | valid total 800 | `800/5.0K (16%)` |
-| T+12 | valid total 600 | `600/5.0K (12%)` |
-| T+11, response held until after T+12 renders | valid total 1,200 | `600/5.0K (12%)` |
+| T+10 | input 12, output 480, missing total, `totalTokensFresh=false` | `1.5K of 5.0K (30%)` |
+| T+5 | valid total 800 | `800 of 5.0K (16%)` |
+| T+12 | valid total 600 | `600 of 5.0K (12%)` |
+| T+11, response held until after T+12 renders | valid total 1,200 | `600 of 5.0K (12%)` |
 
 A following `sessions.changed` request, with its reply held, acts as a wire
 barrier: all client subscribers for the preceding listing have finished before
 the native assertion, and another reply cannot repair a rewind before capture.
 No extra production debug command, provider replacement or timing sleep is used.
 Each asserted state always retains an owned-HWND PNG and adjacent JSON with
-footer UIA bounds, text and image SHA256, even without the screenshots flag.
+composer-indicator UIA bounds, text and image SHA256, even without the screenshots flag.
 `context-usage-proof.json` records the scenario and supporting final snapshot.
 
 Run from the worktree on an interactive Windows desktop (use `win-x64` on x64):
@@ -770,7 +1065,7 @@ For a separate bounded computer-use capture, start an interactive host console:
 Select **Fixture Main**, then **Fixture: context usage Initial**. Send
 `Fixture usage: first request`, then `Fixture usage: repeat request` using the
 native composer. Enter `missing-total`, `lower800`, `lower600`, and
-`delayed1200` in the **host console**, capturing the footer after each changed
+`delayed1200` in the **host console**, capturing the composer indicator after each changed
 sidebar label appears. These controls only select synthetic listing replies
 and notify the real client. Unknown console controls do nothing. `stop`, Ctrl+C
 or the duration limit cleans up only this app/profile/server. The host prints
@@ -972,7 +1267,7 @@ bitmap does not establish visible shell acceptance.
 Reactor preview.17 includes the dialog theme and pooled-background fixes that
 previously required a task-local preview.12 backport. Validate the released
 package identities and loaded DLL hashes, not the historical local override.
-Usage retains the aligned Core/Advanced preview.17 pair when integrating the
+Usage retains the aligned Core/Advanced preview.18 pair when integrating the
 shared page foundation and Windows App SDK 2.6.5. Its declarative export
 `ContentDialog` needs inherited theme and host-disposal handling, and its pooled
 count-pill `Border` needs resource-backed background precedence. The mounted
@@ -980,11 +1275,12 @@ count-pill `Border` needs resource-backed background precedence. The mounted
 assert the actual Light/Dark dialog theme; the count-pill regression below
 checks the native brush. These are dependency regression requirements, not
 evidence that the newly merged package combination has passed native proof.
-`NuGet.Config` maps Reactor exclusively to `artifacts/reactor-packages`.
+`NuGet.Config` maps Reactor exclusively to `artifacts/reactor-nuget-packages`.
 Run `.\scripts\Initialize-ReactorPackages.ps1` before direct WinUI restore,
 build or run commands; `build.ps1` and building through `run-app-local.ps1`
-already do this. The initializer verifies the official preview.17 release
-digests without changing global NuGet configuration or clearing its cache.
+already do this. The initializer verifies the preview.18 NuGet.org package
+digests. See [Reactor compatibility proof](WINDOWS_NODE_TESTING.md#reactor-compatibility-proof)
+for restore instructions if an earlier build cached the unsigned packages.
 A successful build alone is not dark-dialog proof.
 The count-pill contrast regression also checks the actual native brush after
 pooled reuse. A pooled Border must release a local null background when its
@@ -1246,8 +1542,8 @@ the message or idempotency key.
 
 | Interaction | Behavior |
 | --- | --- |
-| `streaming` | Lifecycle start, reasoning, paced assistant deltas, Markdown/code/table, final message and lifecycle end |
-| `chat-deltas` | The dedicated `chat` delta contract (`deltaText` and accumulated message), rather than `agent` assistant deltas |
+| `streaming` | Lifecycle start, reasoning, paced assistant text on both `chat` deltas and `agent` assistant deltas, Markdown/code/table, final message and lifecycle end. Like the Gateway, the fixture omits agent assistant text for clients that advertise `chat-only-assistant-text` |
+| `chat-deltas` | The dedicated `chat` delta contract (`deltaText` and accumulated message) without `agent` assistant deltas |
 | `tools`, `tool-error` | Correlated tool start/result, success or failure, with tool-call/result transcript entries |
 | `tool-powershell` | A synthetic PowerShell command with variables, keywords and strings for input syntax-color proof, followed by literal output. Nothing executes |
 | `agent-activity` | Job activity, then `exec` and `apply_patch` activity items, each paired with correlated tool start/result events and transcript entries. All operations are inert |
@@ -1266,7 +1562,8 @@ question answers, expiry, and approval decisions remain responsive while paused.
 select the `disconnect` interaction with `-Interaction` to script it on a send.
 Restart the launcher for a completely fresh scenario/profile.
 
-`questions` lists synthetic question records. `resolve` submits JSON using the
+`questions` lists pending synthetic questions, like the Gateway's `question.list`.
+`resolve` submits JSON using the
 same fixture-side validation as the Gateway `question.resolve` RPC:
 
 ```text
@@ -1328,6 +1625,14 @@ fixture acknowledges the separate `question.resolve` RPC. Use `question-text`
 or `question-multi` in the host console before the next send to try other inputs.
 Protocol/provider tests do not by themselves prove question-panel rendering;
 verify the visible native controls separately.
+
+`InterceptNextRequest(method)` takes the next request for one method before the
+scenario applies it and sends no reply. A test can then disconnect and apply the
+captured parameters itself, for example through
+`Interactive.ResolveQuestionExternallyAsync`, to model a Gateway commit whose
+reply was lost. The request is recorded with outcome `intercepted`. Disposing the
+server cancels an unused interception. Intercepting a method that has a response
+gate fails the connection instead of skipping the gate.
 
 Runs are bounded to 256 sends and 100 sessions, transcripts to 1,000 entries,
 text input to 32,768 characters, and external questions to a five-minute timeout.
