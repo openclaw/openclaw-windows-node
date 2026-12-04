@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using OpenClaw.E2ETests;
 using OpenClaw.SetupEngine;
@@ -230,11 +231,14 @@ public class SetupAndConnectTests
         var parsedMainPid = mainPid.Stdout.Trim();
         Assert.True(int.TryParse(parsedMainPid, out var pid) && pid > 0, $"Invalid gateway MainPID: {parsedMainPid}");
 
-        var proofLog = await File.ReadAllTextAsync(proofLogPath);
-        Assert.Contains(
-            $"Port {_fixture.GatewayPort} is owned by openclaw-gateway.service (PID {pid}).",
-            proofLog,
-            StringComparison.Ordinal);
+        var records = (await File.ReadAllLinesAsync(proofLogPath)).Select(line => JsonNode.Parse(line)!).ToArray();
+        // Use the kernel's listener snapshot from the ownership check, not a PID sampled before or after it.
+        var listenerOutput = Assert.Single(records.Select(record => record["data"]?["stdout"]?.ToString()),
+            stdout => stdout?.StartsWith("LISTEN ", StringComparison.Ordinal) == true);
+        var listenerPid = Assert.Single(Regex.Matches(listenerOutput!, @"\bpid=([1-9]\d*),")
+            .Select(match => match.Groups[1].Value).Distinct());
+        var expected = $"Port {_fixture.GatewayPort} is owned by openclaw-gateway.service (PID {listenerPid}).";
+        Assert.Contains(records, record => record["msg"]?.GetValue<string>().StartsWith(expected, StringComparison.Ordinal) == true);
     }
 
     [E2EFact]
