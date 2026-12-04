@@ -79,8 +79,10 @@ public class GatewayConnectionManagerTests : IDisposable
         SetupGateway(gatewayId, server.Endpoint.ToString());
         _resolver.OperatorCredential = new GatewayCredential(
             token, false, CredentialResolver.SourceSharedGatewayToken);
+        // The receipt retry advances immediately; only the real socket reconnect takes wall time.
         using var manager = new GatewayConnectionManager(
-            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance);
+            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance,
+            reconnectDelay: _ => Task.CompletedTask);
         var handshakes = 0;
         manager.OperatorClientChanged += (_, change) =>
         {
