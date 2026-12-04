@@ -5851,6 +5851,18 @@ Open Channels in the web dashboard.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copied to clipboard.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying {0} again.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>The clipboard is unavailable. Close any app holding the clipboard and try copying {0} again.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>No device key file</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Device identity could not be read. Open the diagnostics log for details.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Node Sandbox unavailable: host fallback</value>
   </data>

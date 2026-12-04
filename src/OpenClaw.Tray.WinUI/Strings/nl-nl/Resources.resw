@@ -5844,6 +5844,18 @@ Open Kanalen in het webdashboard.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} gekopieerd naar klembord.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Controleer de identiteitsstatus. Als er een fout is, los die dan op en open de sectie voor apparaatidentiteit opnieuw. Probeer daarna {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Het klembord is niet beschikbaar. Sluit apps die het klembord blokkeren en probeer {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Geen apparaatsleutelbestand</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>De apparaatidentiteit kon niet worden gelezen. Open het diagnoselogboek voor meer informatie.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Node-sandbox niet beschikbaar: host-fallback</value>
   </data>
