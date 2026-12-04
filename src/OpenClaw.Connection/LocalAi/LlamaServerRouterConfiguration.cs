@@ -86,7 +86,7 @@ public static class LlamaServerRouterConfiguration
         LocalModelInfo model = installedPlan.Model;
         LocalInferenceRunProfile profile = installedPlan.Profile;
         string? draftModelPath = ResolveDraftModelPath(manifest, model, verifiedDraftModelPath);
-        // The projector is the last additional asset, after the draft checkpoint.
+        // The projector is the last additional asset, after the draft checkpoint and weight shards.
         string? visionProjectorPath = model.Recipe.VisionProjector is null
             ? null
             : verifiedVisionProjectorPath ?? manifest.AdditionalModelPathsOrEmpty[^1];
@@ -198,6 +198,41 @@ public static class LlamaServerRouterConfiguration
                     "The managed additional model asset receipts do not match the qualified catalog.");
             }
         }
+    }
+
+    /// <summary>
+    /// Fails unless every split of the model's weights is a sibling of the first split under
+    /// its pinned file name. llama-server derives the other split paths from the first one,
+    /// so a split resolved elsewhere, such as a hub-cache blob, would not be found.
+    /// <paramref name="additionalPaths"/> follows <see cref="LocalModelCatalog.AdditionalArtifacts"/>.
+    /// </summary>
+    internal static void ValidateSplitWeightsColocated(
+        LocalModelInfo model,
+        string modelPath,
+        IReadOnlyList<string> additionalPaths)
+    {
+        if (model.WeightShards.IsEmpty)
+            return;
+        string? directory = Path.GetDirectoryName(modelPath);
+        bool colocated = HasPinnedName(modelPath, model.Weights);
+        int first = model.Recipe.DraftWeights is null ? 0 : 1;
+        for (int index = 0; colocated && index < model.WeightShards.Length; index++)
+        {
+            colocated = first + index < additionalPaths.Count &&
+                string.Equals(Path.GetDirectoryName(additionalPaths[first + index]), directory, StringComparison.OrdinalIgnoreCase) &&
+                HasPinnedName(additionalPaths[first + index], model.WeightShards[index]);
+        }
+        if (!colocated)
+        {
+            throw new InvalidDataException(
+                "The model's split weight files are not side by side under their original names, " +
+                "so llama-server cannot load them. This happens when the Hugging Face cache links them " +
+                "to its blobs folder. Delete the model's snapshot folder in that cache, then run " +
+                "Local AI setup again to store them as regular files.");
+        }
+
+        static bool HasPinnedName(string path, PinnedArtifact artifact) =>
+            string.Equals(Path.GetFileName(path), artifact.RelativePath.Split('/')[^1], StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

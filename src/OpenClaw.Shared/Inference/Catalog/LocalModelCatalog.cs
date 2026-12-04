@@ -167,7 +167,14 @@ public sealed record LocalModelInfo(
     long MinimumSystemMemoryBytes = 0,
     long MinimumFreeDiskBytes = 0,
     LocalCustomModelRecipe? CustomRecipe = null,
-    LocalModelReasoningProfile ReasoningProfile = LocalModelReasoningProfile.Unspecified);
+    LocalModelReasoningProfile ReasoningProfile = LocalModelReasoningProfile.Unspecified)
+{
+    /// <summary>
+    /// The remaining files of a split GGUF (split 2 onward), in order. llama-server finds
+    /// them next to <see cref="Weights"/> by name, so they must share its source and directory.
+    /// </summary>
+    public ImmutableArray<PinnedArtifact> WeightShards { get; init; } = [];
+}
 
 /// <summary>The capacity-sensitive settings selected for one model launch.</summary>
 public sealed record LocalInferenceRunProfile
@@ -617,13 +624,16 @@ public static partial class LocalModelCatalog
     /// <summary>
     /// The recipe's additional pinned artifacts beyond its primary weights, in the
     /// fixed order every acquirer, manifest, and launch path must agree on. Today that
-    /// is the draft checkpoint (DFlash drafter or separate MTP head), then the vision projector,
-    /// each when the recipe pins one.
+    /// is the draft checkpoint (DFlash drafter or separate MTP head), the weight shards, then
+    /// the vision projector, each when the model pins one. The draft stays first and the
+    /// projector last because launch paths find them by those positions.
     /// </summary>
     public static ImmutableArray<PinnedArtifact> AdditionalArtifacts(LocalModelInfo model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        return [.. new[] { model.Recipe.DraftWeights, model.Recipe.VisionProjector }.OfType<PinnedArtifact>()];
+        return [.. new[] { model.Recipe.DraftWeights }.OfType<PinnedArtifact>(),
+            .. model.WeightShards,
+            .. new[] { model.Recipe.VisionProjector }.OfType<PinnedArtifact>()];
     }
 
     private static LocalInferenceRunProfile[] CreateProfiles(LocalModelInfo model) =>
