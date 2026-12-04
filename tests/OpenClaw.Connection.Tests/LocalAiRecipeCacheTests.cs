@@ -59,6 +59,38 @@ public class LocalAiRecipeCacheTests
         Assert.DoesNotContain("spec-draft-model =", preset);
     }
 
+    [Fact]
+    public void Preset_ReadsPerLayerEmbeddingsOnDemandFromCpuMemory()
+    {
+        LocalModelInfo original = LocalModelCatalog.Find(LocalModelCatalog.Qwen35BModelId)!;
+        LocalModelRunRecipe r = original.Recipe;
+        LocalModelInfo model = original with
+        {
+            Recipe = new LocalModelRunRecipe(r.BatchTokens, r.MicroBatchTokens, r.ParallelRequests,
+                r.FullAttentionLayerCount, r.KeyValueHeadCount, r.KeyValueHeadDimension, r.FlashAttention,
+                r.OffloadAllLayers, r.SpeculativeDecoding, r.SpeculativeDraftMaxTokens, r.Sampling,
+                perLayerEmbeddingBytes: 4_000_000_000),
+        };
+
+        string[] preset = LlamaServerRouterConfiguration.BuildPreset(model,
+            LocalModelCatalog.GetProfiles(original)[0], @"C:\verified\target.gguf", null).Split(Environment.NewLine);
+
+        Assert.Contains("lazy-mode = on", preset);
+        Assert.Contains("override-tensor = per_layer_token_embd=CPU", preset);
+    }
+
+    [Fact]
+    public void Preset_KeepsDefaultLoadingWithoutPerLayerEmbeddings()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen35BModelId)!;
+
+        string preset = LlamaServerRouterConfiguration.BuildPreset(model,
+            LocalModelCatalog.GetProfiles(model)[0], @"C:\verified\target.gguf", null);
+
+        Assert.DoesNotContain("lazy-mode =", preset);
+        Assert.DoesNotContain("override-tensor =", preset);
+    }
+
     [Theory]
     [InlineData(-1, 2, 99)]
     [InlineData(0, -1, 99)]

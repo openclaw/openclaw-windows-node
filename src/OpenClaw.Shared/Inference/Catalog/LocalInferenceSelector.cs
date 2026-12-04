@@ -296,7 +296,7 @@ internal static class LocalInferenceQualificationPolicy
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(profile);
-        long weightsBytes = LocalModelCatalog.TotalDownloadSizeBytes(model);
+        long weightsBytes = LocalModelCatalog.GpuResidentSizeBytes(model);
         return SaturatingAdd(
             SaturatingAdd(
                 SaturatingAdd(weightsBytes, GetKvCacheMemoryBytes(model.Recipe, profile)),

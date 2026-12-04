@@ -58,7 +58,8 @@ public sealed record LocalModelRunRecipe
         int? promptCacheMiB = null,
         int? maximumContextCheckpoints = null,
         int? draftGpuLayers = null,
-        PinnedArtifact? visionProjector = null)
+        PinnedArtifact? visionProjector = null,
+        long perLayerEmbeddingBytes = 0)
     {
         if (speculativeDecoding == SpeculativeDecodingMode.DraftDFlash && draftWeights is null)
             throw new ArgumentException("Draft-flash decoding requires a pinned draft checkpoint.", nameof(draftWeights));
@@ -87,6 +88,8 @@ public sealed record LocalModelRunRecipe
             throw new ArgumentOutOfRangeException(nameof(maximumContextCheckpoints));
         if (draftGpuLayers is < 0)
             throw new ArgumentOutOfRangeException(nameof(draftGpuLayers));
+        if (perLayerEmbeddingBytes < 0)
+            throw new ArgumentOutOfRangeException(nameof(perLayerEmbeddingBytes));
         if (draftGpuLayers.HasValue && speculativeDecoding != SpeculativeDecodingMode.DraftDFlash)
             throw new ArgumentException("Separate draft GPU layers require draft-flash decoding.", nameof(draftGpuLayers));
         ArgumentNullException.ThrowIfNull(sampling);
@@ -108,6 +111,7 @@ public sealed record LocalModelRunRecipe
         MaximumContextCheckpoints = maximumContextCheckpoints;
         DraftGpuLayers = draftGpuLayers;
         VisionProjector = visionProjector;
+        PerLayerEmbeddingBytes = perLayerEmbeddingBytes;
     }
 
     public int BatchTokens { get; }
@@ -136,6 +140,12 @@ public sealed record LocalModelRunRecipe
     public int? DraftGpuLayers { get; }
     /// <summary>The independently pinned multimodal projector (mmproj) that lets the model read images, or null for text-only recipes.</summary>
     public PinnedArtifact? VisionProjector { get; }
+    /// <summary>
+    /// Size of the per-layer (n-gram) embedding table that llama-server reads from disk on
+    /// demand instead of keeping resident, or zero when the model has none. These bytes are
+    /// downloaded but never occupy GPU memory.
+    /// </summary>
+    public long PerLayerEmbeddingBytes { get; }
 }
 
 /// <summary>The reasoning effort vocabulary verified for a managed model template.</summary>
@@ -596,6 +606,13 @@ public static partial class LocalModelCatalog
         ArgumentNullException.ThrowIfNull(model);
         return model.Weights.SizeBytes + AdditionalArtifacts(model).Sum(artifact => artifact.SizeBytes);
     }
+
+    /// <summary>
+    /// The bytes llama-server keeps resident for this recipe: every downloaded byte except
+    /// the per-layer embedding table it reads from disk on demand. Use this for GPU capacity.
+    /// </summary>
+    public static long GpuResidentSizeBytes(LocalModelInfo model) =>
+        TotalDownloadSizeBytes(model) - model.Recipe.PerLayerEmbeddingBytes;
 
     /// <summary>
     /// The recipe's additional pinned artifacts beyond its primary weights, in the

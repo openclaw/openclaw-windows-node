@@ -263,6 +263,13 @@ public static class LlamaServerRouterConfiguration
         preset.AppendLine("main-gpu = 0");
         preset.AppendLine("fit = off");
         preset.AppendLine("load-mode = dio");
+        if (recipe.PerLayerEmbeddingBytes > 0)
+        {
+            // Direct I/O turns llama.cpp's automatic lazy mode off, so ask for it explicitly
+            // and keep the table in mapped CPU memory, read row by row from disk.
+            preset.AppendLine("lazy-mode = on");
+            preset.AppendLine("override-tensor = per_layer_token_embd=CPU");
+        }
         if (recipe.PromptCacheMiB is { } cacheMiB)
             preset.Append("cache-ram = ").AppendLine(Invariant(cacheMiB));
         if (recipe.MaximumContextCheckpoints is { } checkpoints)

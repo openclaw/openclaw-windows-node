@@ -46,6 +46,34 @@ public class LocalModelDraftCapacityTests
         Assert.Throws<ArgumentException>(() => Recipe(1, SpeculativeDecodingMode.None));
     }
 
+    [Fact]
+    public void OnDemandPerLayerEmbeddings_StayOutOfGpuMemoryButNotTheDownload()
+    {
+        LocalModelInfo original = LocalModelCatalog.Find(LocalModelCatalog.Qwen35BModelId)!;
+        LocalModelInfo model = original with { Recipe = OnDemand(original.Recipe, 4_000_000_000) };
+        LocalInferenceRunProfile profile = LocalModelCatalog.GetProfiles(original)[0];
+
+        Assert.Equal(LocalModelCatalog.TotalDownloadSizeBytes(original), LocalModelCatalog.TotalDownloadSizeBytes(model));
+        Assert.Equal(LocalModelCatalog.TotalDownloadSizeBytes(model) - 4_000_000_000, LocalModelCatalog.GpuResidentSizeBytes(model));
+        Assert.Equal(
+            LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(original, profile) - 4_000_000_000,
+            LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(model, profile));
+    }
+
+    [Fact]
+    public void Recipe_RejectsNegativePerLayerEmbeddingBytes()
+    {
+        LocalModelRunRecipe recipe = LocalModelCatalog.Find(LocalModelCatalog.Qwen35BModelId)!.Recipe;
+        Assert.Throws<ArgumentOutOfRangeException>(() => OnDemand(recipe, -1));
+    }
+
+    internal static LocalModelRunRecipe OnDemand(LocalModelRunRecipe original, long perLayerEmbeddingBytes) =>
+        new(original.BatchTokens, original.MicroBatchTokens, original.ParallelRequests,
+            original.FullAttentionLayerCount, original.KeyValueHeadCount, original.KeyValueHeadDimension,
+            original.FlashAttention, original.OffloadAllLayers, original.SpeculativeDecoding,
+            original.SpeculativeDraftMaxTokens, original.Sampling, original.DraftWeights,
+            perLayerEmbeddingBytes: perLayerEmbeddingBytes);
+
     private static LocalModelRunRecipe Recipe(
         int draftAttentionLayerCount,
         SpeculativeDecodingMode mode = SpeculativeDecodingMode.DraftDFlash) => new(
