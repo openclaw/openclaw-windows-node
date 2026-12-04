@@ -96,6 +96,8 @@ public class GatewayConnectionManagerTests : IDisposable
         await WaitUntilAsync(() => !manager.IsAutomaticGatewayRepairAllowed(gatewayId));
         await server.CloseConnectionsAsync();
         await WaitUntilAsync(() => manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        await server.WaitForCompletedRequestAsync("update.runs.get", occurrence: 2)
+            .WaitAsync(StepTimeout);
 
         Assert.Equal(2, Volatile.Read(ref handshakes));
         Assert.Collection(server.Requests.Where(request => request.Method == "update.runs.get"),
