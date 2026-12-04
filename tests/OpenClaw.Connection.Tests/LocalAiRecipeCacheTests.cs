@@ -33,6 +33,32 @@ public class LocalAiRecipeCacheTests
         Assert.DoesNotContain("spec-draft-ngl =", preset);
     }
 
+    [Fact]
+    public void MtpPreset_LoadsSeparatelyPinnedHead()
+    {
+        LocalModelInfo original = LocalModelCatalog.Find(LocalModelCatalog.Qwen38_27BModelId)!;
+        LocalModelInfo model = original with { Recipe = MtpRecipe(original.Recipe) };
+
+        string[] preset = LlamaServerRouterConfiguration.BuildPreset(model,
+            LocalModelCatalog.GetProfiles(original)[0], @"C:\verified\target.gguf", @"C:\verified\mtp.gguf")
+            .Split(Environment.NewLine);
+
+        Assert.Contains("spec-type = draft-mtp", preset);
+        Assert.Contains(@"spec-draft-model = C:\verified\mtp.gguf", preset);
+    }
+
+    [Fact]
+    public void MtpPreset_UsesEmbeddedHeadWhenNoneIsPinned()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen38_27BModelId)!;
+
+        string preset = LlamaServerRouterConfiguration.BuildPreset(model,
+            LocalModelCatalog.GetProfiles(model)[0], @"C:\verified\target.gguf", null);
+
+        Assert.Contains("spec-type = draft-mtp", preset);
+        Assert.DoesNotContain("spec-draft-model =", preset);
+    }
+
     [Theory]
     [InlineData(-1, 2, 99)]
     [InlineData(0, -1, 99)]
@@ -41,6 +67,13 @@ public class LocalAiRecipeCacheTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => Recipe(cacheMiB, checkpoints, draftGpuLayers));
     }
+
+    private static LocalModelRunRecipe MtpRecipe(LocalModelRunRecipe original) =>
+        new(original.BatchTokens, original.MicroBatchTokens, original.ParallelRequests,
+            original.FullAttentionLayerCount, original.KeyValueHeadCount, original.KeyValueHeadDimension,
+            original.FlashAttention, original.OffloadAllLayers, SpeculativeDecodingMode.DraftMtp,
+            original.SpeculativeDraftMaxTokens, original.Sampling,
+            LocalModelCatalog.Find(LocalModelCatalog.Qwen38_27B_DFlashModelId)!.Recipe.DraftWeights);
 
     private static LocalModelRunRecipe Recipe(int cacheMiB, int checkpoints, int draftGpuLayers)
     {

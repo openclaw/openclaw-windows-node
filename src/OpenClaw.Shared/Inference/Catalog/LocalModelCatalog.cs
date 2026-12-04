@@ -62,8 +62,8 @@ public sealed record LocalModelRunRecipe
     {
         if (speculativeDecoding == SpeculativeDecodingMode.DraftDFlash && draftWeights is null)
             throw new ArgumentException("Draft-flash decoding requires a pinned draft checkpoint.", nameof(draftWeights));
-        if (speculativeDecoding != SpeculativeDecodingMode.DraftDFlash && draftWeights is not null)
-            throw new ArgumentException("Only draft-flash decoding uses a separate draft checkpoint.", nameof(draftWeights));
+        if (speculativeDecoding == SpeculativeDecodingMode.None && draftWeights is not null)
+            throw new ArgumentException("A recipe without speculative decoding cannot pin a draft checkpoint.", nameof(draftWeights));
         if (batchTokens <= 0)
             throw new ArgumentOutOfRangeException(nameof(batchTokens));
         if (microBatchTokens <= 0 || microBatchTokens > batchTokens)
@@ -121,7 +121,10 @@ public sealed record LocalModelRunRecipe
     public SpeculativeDecodingMode SpeculativeDecoding { get; }
     public int SpeculativeDraftMaxTokens { get; }
     public ModelSamplingPreset Sampling { get; }
-    /// <summary>The independently pinned draft checkpoint, set only for <see cref="SpeculativeDecodingMode.DraftDFlash"/>.</summary>
+    /// <summary>
+    /// The independently pinned draft checkpoint: the drafter for <see cref="SpeculativeDecodingMode.DraftDFlash"/>,
+    /// or an MTP head shipped as its own file. Null when the MTP head is embedded in the target weights.
+    /// </summary>
     public PinnedArtifact? DraftWeights { get; }
     /// <summary>Attention layers in the drafter, using the target's KV head geometry.</summary>
     public int DraftAttentionLayerCount { get; }
@@ -597,7 +600,8 @@ public static partial class LocalModelCatalog
     /// <summary>
     /// The recipe's additional pinned artifacts beyond its primary weights, in the
     /// fixed order every acquirer, manifest, and launch path must agree on. Today that
-    /// is the DFlash draft checkpoint, then the vision projector, each when the recipe pins one.
+    /// is the draft checkpoint (DFlash drafter or separate MTP head), then the vision projector,
+    /// each when the recipe pins one.
     /// </summary>
     public static ImmutableArray<PinnedArtifact> AdditionalArtifacts(LocalModelInfo model)
     {

@@ -271,6 +271,8 @@ public static class LlamaServerRouterConfiguration
         {
             case SpeculativeDecodingMode.DraftMtp:
                 preset.AppendLine("spec-type = draft-mtp");
+                if (draftModelPath is not null)
+                    preset.Append("spec-draft-model = ").AppendLine(draftModelPath);
                 preset.Append("spec-draft-n-max = ").AppendLine(Invariant(recipe.SpeculativeDraftMaxTokens));
                 preset.AppendLine("spec-draft-backend-sampling = true");
                 break;
