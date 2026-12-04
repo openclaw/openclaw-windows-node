@@ -3555,12 +3555,17 @@ public sealed partial class LocalAiPortLifecycleTests
     /// launching against its own pinned receipt. Updating the app must not strand an
     /// installed model until a separate setup repair runs.
     /// </summary>
-    [Fact]
-    public async Task Router_LaunchesRetiredRuntimeInstallAfterVersionBump()
+    [Theory]
+    [InlineData("b10655-cuda13-arm64", "b10655", "https://github.com/ggml-org/llama.cpp/releases/download/b10655/llama-b10655-bin-win-cuda-13.4-arm64.zip")]
+    [InlineData("b11320-cuda13-arm64", "b11320", "https://github.com/ggml-org/llama.cpp/releases/download/b11320/llama-b11320-bin-win-cuda-13.4-arm64.zip")]
+    public async Task Router_LaunchesRetiredRuntimeInstallAfterVersionBump(string runtimeId, string releaseTag, string originalArchive)
     {
         using var temp = new TempDirectory("local-ai-legacy-runtime-");
         var paths = new LocalAiPaths(temp.Path);
-        LlamaRuntimeVariant retired = LlamaRuntimeCatalog.FindInstalled("b10655-cuda13-arm64")!;
+        LlamaRuntimeVariant retired = LlamaRuntimeCatalog.FindInstalled(runtimeId)!;
+        Assert.NotNull(retired);
+        Assert.Equal(releaseTag, retired.ReleaseTag);
+        Assert.Contains(retired.Artifacts, artifact => artifact.DownloadUri.AbsoluteUri == originalArchive);
         LocalAiInstallManifest manifest = ValidManifest() with
         {
             EngineVersion = retired.ReleaseTag,
