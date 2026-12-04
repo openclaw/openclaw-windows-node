@@ -163,12 +163,17 @@ public static class LocalAiGatewayProviderDefinition
         {
             LocalModelReasoningProfile.Qwen38 => ["none", "low", "medium", "high"],
             LocalModelReasoningProfile.QwenOnOff => ["none", "medium"],
+            // Qwen4's template raises on "medium"; the Medium level, also the
+            // default, sends "high" instead.
+            LocalModelReasoningProfile.Qwen4 => ["none", "low", "high", "xhigh"],
             _ => null,
         };
-        object? thinkingLevelMap = efforts is null ? null :
-            model.ReasoningProfile == LocalModelReasoningProfile.QwenOnOff
-                ? new { minimal = (string?)null, high = (string?)null }
-                : new { minimal = (string?)null };
+        object? thinkingLevelMap = efforts is null ? null : model.ReasoningProfile switch
+        {
+            LocalModelReasoningProfile.QwenOnOff => new { minimal = (string?)null, high = (string?)null },
+            LocalModelReasoningProfile.Qwen4 => new { minimal = (string?)null, medium = (string?)"high" },
+            _ => (object)new { minimal = (string?)null },
+        };
 
         var value = new
         {

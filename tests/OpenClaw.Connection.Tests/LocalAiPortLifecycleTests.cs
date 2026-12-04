@@ -298,6 +298,38 @@ public sealed partial class LocalAiPortLifecycleTests
     }
 
     [Fact]
+    public void Qwen4Provider_SendsOnlyTheEffortsItsTemplateAccepts()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        var manifest = ValidManifest() with
+        {
+            ModelCatalogId = model.Id,
+            ModelAlias = model.Id,
+            ModelAsset = new LocalAiAssetReceipt
+            {
+                FileName = Path.GetFileName(model.Weights.RelativePath),
+                SourceUrl = model.Weights.DownloadUri.AbsoluteUri,
+                SizeBytes = model.Weights.SizeBytes,
+                Sha256 = model.Weights.Sha256.Value,
+            },
+        };
+        var install = new LocalAiResolvedInstall(manifest, "llama-server", "model.gguf",
+            new Uri("http://127.0.0.1:28765/v1"));
+
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(install));
+        JsonElement configured = provider.RootElement.GetProperty("models")[0];
+        JsonElement compat = configured.GetProperty("compat");
+        Assert.Equal(new[] { "none", "low", "high", "xhigh" },
+            compat.GetProperty("supportedReasoningEfforts").EnumerateArray().Select(value => value.GetString()).ToArray());
+        Assert.Equal("none", compat.GetProperty("reasoningEffortMap").GetProperty("off").GetString());
+        JsonElement levels = configured.GetProperty("thinkingLevelMap");
+        Assert.Equal(JsonValueKind.Null, levels.GetProperty("minimal").ValueKind);
+        Assert.Equal("high", levels.GetProperty("medium").GetString());
+        Assert.False(levels.TryGetProperty("off", out _));
+        Assert.False(levels.TryGetProperty("high", out _));
+    }
+
+    [Fact]
     public async Task Manifest_OmitsLegacyHardwareProfileIdFromNewWrites()
     {
         using var temp = new TempDirectory("local-ai-manifest-");
