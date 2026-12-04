@@ -199,8 +199,8 @@ public class SetupAndConnectTests
             // Wait until the service's current MainPID owns the listener. Sample both
             // together: the service may still be starting or restarting, and the later
             // `openclaw gateway start` in the step may replace it with a new PID.
-            // One budget covers the whole wait, including each probe, so a hung probe
-            // cannot stretch the worst case past it.
+            // This is a polling budget, not a hard bound: each probe's timeout and the poll
+            // delay are capped to what remains, but process cleanup can still run slightly past it.
             var listenerBudget = TimeSpan.FromSeconds(30);
             var maxProbeTimeout = TimeSpan.FromSeconds(15);
             var listenerWait = Stopwatch.StartNew();
@@ -235,7 +235,10 @@ public class SetupAndConnectTests
                     break;
                 }
 
-                await Task.Delay(250);
+                var pollDelay = ProbeTimeout();
+                if (pollDelay <= TimeSpan.Zero)
+                    break;
+                await Task.Delay(pollDelay < TimeSpan.FromMilliseconds(250) ? pollDelay : TimeSpan.FromMilliseconds(250));
             }
 
             Assert.True(
