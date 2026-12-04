@@ -196,36 +196,40 @@ public class SetupAndConnectTests
                 CancellationToken.None);
             Assert.True(installResult.IsSuccess, installResult.Message);
 
+            // Wait until the service's current MainPID owns the listener. Sample both
+            // together: the service may still be starting or restarting, and the later
+            // `openclaw gateway start` in the step may replace it with a new PID.
             var listenerDeadline = DateTimeOffset.UtcNow.AddSeconds(30);
             OpenClaw.SetupEngine.CommandResult? listeners = null;
+            OpenClaw.SetupEngine.CommandResult? mainPid = null;
+            pid = 0;
+            var owned = false;
             while (DateTimeOffset.UtcNow < listenerDeadline)
             {
+                mainPid = await _fixture.RunInWslAsync(
+                    "systemctl --user show openclaw-gateway.service -p MainPID --value",
+                    TimeSpan.FromSeconds(15));
                 listeners = await _fixture.RunInWslAsync(
                     $"ss -H -ltnp 'sport = :{_fixture.GatewayPort}'",
                     TimeSpan.FromSeconds(15));
-                if (listeners.ExitCode == 0 &&
-                    !string.IsNullOrWhiteSpace(listeners.Stdout))
+                if (mainPid.ExitCode == 0 &&
+                    listeners.ExitCode == 0 &&
+                    int.TryParse(mainPid.Stdout.Trim(), out pid) &&
+                    pid > 0 &&
+                    listeners.Stdout.Contains($"pid={pid},", StringComparison.Ordinal))
                 {
+                    owned = true;
                     break;
                 }
 
                 await Task.Delay(250);
             }
-            var observedListeners = Assert.IsType<OpenClaw.SetupEngine.CommandResult>(listeners);
-            AssertCommandSucceeded(observedListeners, "wait for installed gateway listener");
-            Assert.False(
-                string.IsNullOrWhiteSpace(observedListeners.Stdout),
-                "The installed gateway service did not open its configured listener.");
 
-            // Read MainPID before the step: its later `openclaw gateway start` may
-            // replace the already-running service process with a new PID.
-            var mainPid = await _fixture.RunInWslAsync(
-                "systemctl --user show openclaw-gateway.service -p MainPID --value",
-                TimeSpan.FromSeconds(15));
-            AssertCommandSucceeded(mainPid, "read gateway service MainPID");
-            var parsedMainPid = mainPid.Stdout.Trim();
-            Assert.True(int.TryParse(parsedMainPid, out pid) && pid > 0, $"Invalid gateway MainPID: {parsedMainPid}");
-            Assert.Contains($"pid={pid},", observedListeners.Stdout, StringComparison.Ordinal);
+            Assert.True(
+                owned,
+                "The installed gateway service's MainPID did not own the configured listener. " +
+                $"Last MainPID sample (exit {mainPid?.ExitCode}): '{mainPid?.Stdout.Trim()}' {mainPid?.Stderr.Trim()}. " +
+                $"Last listener sample (exit {listeners?.ExitCode}): '{listeners?.Stdout.Trim()}' {listeners?.Stderr.Trim()}.");
 
             startResult = await new StartGatewayStep().ExecuteAsync(
                 context,
