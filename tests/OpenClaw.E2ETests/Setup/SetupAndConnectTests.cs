@@ -198,40 +198,55 @@ public class SetupAndConnectTests
 
             // StartGatewayStep logs ownership before `openclaw gateway start`, which may
             // replace the service process. Prove ownership with the pre-start MainPID.
-            var listenerDeadline = DateTimeOffset.UtcNow.AddSeconds(30);
+            // One overall deadline bounds every sample; ownership must hold on two
+            // consecutive samples with the same MainPID so a restart in flight is not accepted.
+            var listenerWait = Stopwatch.StartNew();
+            var listenerBudget = TimeSpan.FromSeconds(30);
+            var sampleTimeout = TimeSpan.FromSeconds(15);
             OpenClaw.SetupEngine.CommandResult? listeners = null;
             string[] listenerPids = [];
-            while (DateTimeOffset.UtcNow < listenerDeadline)
+            var candidatePid = 0;
+            while (listenerWait.Elapsed < listenerBudget)
             {
-                listeners = await _fixture.RunInWslAsync(
-                    $"ss -H -ltnp 'sport = :{_fixture.GatewayPort}'",
-                    TimeSpan.FromSeconds(15));
+                var remaining = listenerBudget - listenerWait.Elapsed;
                 var servicePid = await _fixture.RunInWslAsync(
                     "systemctl --user show openclaw-gateway.service -p MainPID --value",
-                    TimeSpan.FromSeconds(15));
+                    remaining < sampleTimeout ? remaining : sampleTimeout);
+                remaining = listenerBudget - listenerWait.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    break;
+                }
+                listeners = await _fixture.RunInWslAsync(
+                    $"ss -H -ltnp 'sport = :{_fixture.GatewayPort}'",
+                    remaining < sampleTimeout ? remaining : sampleTimeout);
                 listenerPids = Regex.Matches(listeners.Stdout, @"pid=(\d+),")
                     .Select(match => match.Groups[1].Value)
                     .Distinct(StringComparer.Ordinal)
                     .ToArray();
-                if (listeners.ExitCode == 0 &&
+                var ownedPid =
+                    listeners.ExitCode == 0 &&
                     servicePid.ExitCode == 0 &&
-                    int.TryParse(servicePid.Stdout.Trim(), out preStartPid) &&
-                    preStartPid > 0 &&
+                    int.TryParse(servicePid.Stdout.Trim(), out var samplePid) &&
+                    samplePid > 0 &&
                     listenerPids.Length > 0 &&
-                    listenerPids.All(owner => owner == preStartPid.ToString()))
+                    listenerPids.All(owner => owner == samplePid.ToString())
+                        ? samplePid
+                        : 0;
+                if (ownedPid > 0 && ownedPid == candidatePid)
                 {
+                    preStartPid = ownedPid;
                     break;
                 }
 
-                preStartPid = 0;
+                candidatePid = ownedPid;
                 await Task.Delay(250);
             }
-            var observedListeners = Assert.IsType<OpenClaw.SetupEngine.CommandResult>(listeners);
-            AssertCommandSucceeded(observedListeners, "wait for installed gateway listener");
             Assert.True(
                 preStartPid > 0,
-                "The installed gateway service did not own its configured listener. " +
-                $"Listener PIDs: [{string.Join(", ", listenerPids)}]; listeners: {observedListeners.Stdout}");
+                "The installed gateway service did not stably own its configured listener within " +
+                $"{listenerBudget.TotalSeconds:F0}s. Listener PIDs: [{string.Join(", ", listenerPids)}]; " +
+                $"listeners exit={listeners?.ExitCode}: {listeners?.Stdout} {listeners?.Stderr}");
 
             startResult = await new StartGatewayStep().ExecuteAsync(
                 context,
