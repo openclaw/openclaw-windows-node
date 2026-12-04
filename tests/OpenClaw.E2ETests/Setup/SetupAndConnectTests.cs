@@ -204,22 +204,30 @@ public class SetupAndConnectTests
             var listenerBudget = TimeSpan.FromSeconds(30);
             var sampleTimeout = TimeSpan.FromSeconds(15);
             OpenClaw.SetupEngine.CommandResult? listeners = null;
+            OpenClaw.SetupEngine.CommandResult? servicePid = null;
             string[] listenerPids = [];
+            var everyRowHasPid = false;
             var candidatePid = 0;
-            while (listenerWait.Elapsed < listenerBudget)
+            while (true)
             {
+                // Both probes share this iteration's remaining budget, so neither timeout
+                // can be non-positive and the iteration cannot overrun the deadline.
                 var remaining = listenerBudget - listenerWait.Elapsed;
-                var servicePid = await _fixture.RunInWslAsync(
-                    "systemctl --user show openclaw-gateway.service -p MainPID --value",
-                    remaining < sampleTimeout ? remaining : sampleTimeout);
-                remaining = listenerBudget - listenerWait.Elapsed;
-                if (remaining <= TimeSpan.Zero)
+                var probeTimeout = remaining / 2 < sampleTimeout ? remaining / 2 : sampleTimeout;
+                if (probeTimeout <= TimeSpan.Zero)
                 {
                     break;
                 }
+                servicePid = await _fixture.RunInWslAsync(
+                    "systemctl --user show openclaw-gateway.service -p MainPID --value",
+                    probeTimeout);
                 listeners = await _fixture.RunInWslAsync(
                     $"ss -H -ltnp 'sport = :{_fixture.GatewayPort}'",
-                    remaining < sampleTimeout ? remaining : sampleTimeout);
+                    probeTimeout);
+                var rows = listeners.Stdout.Split(
+                    '\n',
+                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                everyRowHasPid = rows.Length > 0 && rows.All(row => Regex.IsMatch(row, @"pid=\d+,"));
                 listenerPids = Regex.Matches(listeners.Stdout, @"pid=(\d+),")
                     .Select(match => match.Groups[1].Value)
                     .Distinct(StringComparer.Ordinal)
@@ -229,7 +237,7 @@ public class SetupAndConnectTests
                     servicePid.ExitCode == 0 &&
                     int.TryParse(servicePid.Stdout.Trim(), out var samplePid) &&
                     samplePid > 0 &&
-                    listenerPids.Length > 0 &&
+                    everyRowHasPid &&
                     listenerPids.All(owner => owner == samplePid.ToString())
                         ? samplePid
                         : 0;
@@ -245,7 +253,9 @@ public class SetupAndConnectTests
             Assert.True(
                 preStartPid > 0,
                 "The installed gateway service did not stably own its configured listener within " +
-                $"{listenerBudget.TotalSeconds:F0}s. Listener PIDs: [{string.Join(", ", listenerPids)}]; " +
+                $"{listenerBudget.TotalSeconds:F0}s. Candidate PID: {candidatePid}; " +
+                $"last MainPID exit={servicePid?.ExitCode}: {servicePid?.Stdout.Trim()} {servicePid?.Stderr.Trim()}; " +
+                $"listener PIDs: [{string.Join(", ", listenerPids)}]; every row has pid: {everyRowHasPid}; " +
                 $"listeners exit={listeners?.ExitCode}: {listeners?.Stdout} {listeners?.Stderr}");
 
             startResult = await new StartGatewayStep().ExecuteAsync(
