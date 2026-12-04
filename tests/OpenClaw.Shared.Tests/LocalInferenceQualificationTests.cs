@@ -1,5 +1,6 @@
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using RuntimeArchitecture = System.Runtime.InteropServices.Architecture;
@@ -903,6 +904,8 @@ public class LocalInferenceQualificationTests
     [InlineData("b10655-cuda13-arm64", "b10655")]
     [InlineData("b11026-cuda13-x64", "b11026")]
     [InlineData("b11026-cuda13-arm64", "b11026")]
+    [InlineData("b11320-cuda13-x64", "b11320")]
+    [InlineData("b11320-cuda13-arm64", "b11320")]
     public void FindInstalled_ResolvesRetiredRuntimeSoExistingInstallsStayLaunchable(
         string runtimeId,
         string expectedReleaseTag)
@@ -951,6 +954,14 @@ public class LocalInferenceQualificationTests
                 Assert.Equal(64, file.Sha256.Value.Length);
             });
         }
+    }
+
+    [Fact]
+    public void CurrentRuntimeCarriesQwen4Support()
+    {
+        // llama.cpp added the qwen4 tokenizer and 35B-A3B shape in b12969 (PR #33626).
+        Assert.True(int.Parse(LlamaRuntimeCatalog.ReleaseTag[1..], CultureInfo.InvariantCulture) >= 12_969);
+        Assert.All(LlamaRuntimeCatalog.Variants, variant => Assert.Equal(new Version(13, 5), variant.CudaVersion));
     }
 
     [Fact]
