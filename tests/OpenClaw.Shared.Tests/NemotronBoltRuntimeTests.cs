@@ -36,12 +36,12 @@ public class NemotronBoltRuntimeTests
     }
 
     [Fact]
-    public void ExplicitBolt_ReusesBytePinnedStableCudaDependency()
+    public void ExplicitBolt_ReusesItsOriginalBytePinnedCudaDependency()
     {
         var runtime = Assert.IsType<LlamaRuntimeVariant>(LlamaRuntimeCatalog.Find(RuntimeArchitecture.Arm64, BoltFamily));
-        var stable = LlamaRuntimeCatalog.Find(RuntimeArchitecture.Arm64)!;
+        var original = Assert.IsType<LlamaRuntimeVariant>(LlamaRuntimeCatalog.FindInstalled("b11320-cuda13-arm64"));
 
-        Assert.Equal(stable.Artifacts.Single(a => a.Role == ArtifactRole.RuntimeDependency),
+        Assert.Equal(original.Artifacts.Single(a => a.Role == ArtifactRole.RuntimeDependency),
             runtime.Artifacts.Single(a => a.Role == ArtifactRole.RuntimeDependency));
     }
 }
