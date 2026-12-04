@@ -199,19 +199,32 @@ public class SetupAndConnectTests
             // Wait until the service's current MainPID owns the listener. Sample both
             // together: the service may still be starting or restarting, and the later
             // `openclaw gateway start` in the step may replace it with a new PID.
-            var listenerDeadline = DateTimeOffset.UtcNow.AddSeconds(30);
+            // One budget covers the whole wait, including each probe, so a hung probe
+            // cannot stretch the worst case past it.
+            var listenerBudget = TimeSpan.FromSeconds(30);
+            var maxProbeTimeout = TimeSpan.FromSeconds(15);
+            var listenerWait = Stopwatch.StartNew();
+            TimeSpan ProbeTimeout()
+            {
+                var remaining = listenerBudget - listenerWait.Elapsed;
+                return remaining < maxProbeTimeout ? remaining : maxProbeTimeout;
+            }
+
             OpenClaw.SetupEngine.CommandResult? listeners = null;
             OpenClaw.SetupEngine.CommandResult? mainPid = null;
             pid = 0;
             var owned = false;
-            while (DateTimeOffset.UtcNow < listenerDeadline)
+            while (ProbeTimeout() is var mainPidTimeout && mainPidTimeout > TimeSpan.Zero)
             {
                 mainPid = await _fixture.RunInWslAsync(
                     "systemctl --user show openclaw-gateway.service -p MainPID --value",
-                    TimeSpan.FromSeconds(15));
+                    mainPidTimeout);
+                var listenerTimeout = ProbeTimeout();
+                if (listenerTimeout <= TimeSpan.Zero)
+                    break;
                 listeners = await _fixture.RunInWslAsync(
                     $"ss -H -ltnp 'sport = :{_fixture.GatewayPort}'",
-                    TimeSpan.FromSeconds(15));
+                    listenerTimeout);
                 if (mainPid.ExitCode == 0 &&
                     listeners.ExitCode == 0 &&
                     int.TryParse(mainPid.Stdout.Trim(), out pid) &&
