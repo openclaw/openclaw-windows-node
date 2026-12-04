@@ -176,6 +176,7 @@ public class SetupAndConnectTests
         var config = SetupConfig.LoadFromFile(_fixture.ConfigPath);
         StepResult installResult;
         StepResult startResult;
+        int pid;
         using (var logger = new SetupLogger(proofLogPath, LogLevel.Trace))
         using (var journal = new TransactionJournal(filePath: null, logger))
         {
@@ -216,19 +217,22 @@ public class SetupAndConnectTests
                 string.IsNullOrWhiteSpace(observedListeners.Stdout),
                 "The installed gateway service did not open its configured listener.");
 
+            // Read MainPID before the step: its later `openclaw gateway start` may
+            // replace the already-running service process with a new PID.
+            var mainPid = await _fixture.RunInWslAsync(
+                "systemctl --user show openclaw-gateway.service -p MainPID --value",
+                TimeSpan.FromSeconds(15));
+            AssertCommandSucceeded(mainPid, "read gateway service MainPID");
+            var parsedMainPid = mainPid.Stdout.Trim();
+            Assert.True(int.TryParse(parsedMainPid, out pid) && pid > 0, $"Invalid gateway MainPID: {parsedMainPid}");
+            Assert.Contains($"pid={pid},", observedListeners.Stdout, StringComparison.Ordinal);
+
             startResult = await new StartGatewayStep().ExecuteAsync(
                 context,
                 CancellationToken.None);
         }
 
         Assert.True(startResult.IsSuccess, startResult.Message);
-
-        var mainPid = await _fixture.RunInWslAsync(
-            "systemctl --user show openclaw-gateway.service -p MainPID --value",
-            TimeSpan.FromSeconds(15));
-        AssertCommandSucceeded(mainPid, "read gateway service MainPID");
-        var parsedMainPid = mainPid.Stdout.Trim();
-        Assert.True(int.TryParse(parsedMainPid, out var pid) && pid > 0, $"Invalid gateway MainPID: {parsedMainPid}");
 
         var proofLog = await File.ReadAllTextAsync(proofLogPath);
         Assert.Contains(
