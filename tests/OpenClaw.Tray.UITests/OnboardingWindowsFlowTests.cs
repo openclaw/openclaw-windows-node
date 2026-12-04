@@ -29,14 +29,18 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
     [InlineData("final")]
     [InlineData("auto-note")]
     [InlineData("auto-answer")]
+    [InlineData("nonfinal-position")]
+    [InlineData("option")]
     public async Task LegacyWizard_FinalSigtermCompletes_EarlierSigtermStaysAnError(string phase)
     {
         const string token = "sigterm-fixture-token";
         const string terminalError = "Error: TUI exited from signal SIGTERM";
         var hasAutomaticStep = phase is "auto-note" or "auto-answer";
+        var hasFollowupStep = hasAutomaticStep || phase == "option";
         var nextRequests = 0;
+        string? selectedAnswer = null;
         await using var server = await FixtureGatewayServer.StartAsync(
-            GatewayScenario.CreateNativeSetup((method, _) =>
+            GatewayScenario.CreateNativeSetup((method, parameters) =>
             {
                 if (method == "wizard.start")
                     return new
@@ -44,7 +48,7 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                         sessionId = "sigterm-session",
                         done = false,
                         stepIndex = 0,
-                        totalSteps = hasAutomaticStep ? 0 : phase == "early" ? 2 : 1,
+                        totalSteps = hasFollowupStep ? 0 : phase is "early" or "nonfinal-position" ? 2 : 1,
                         step = new
                         {
                             id = phase == "early" ? "channel" : "done",
@@ -55,7 +59,7 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                     };
                 if (method == "wizard.next")
                 {
-                    if (++nextRequests == 1 && hasAutomaticStep)
+                    if (++nextRequests == 1 && hasFollowupStep)
                         return new
                         {
                             sessionId = "sigterm-session",
@@ -65,11 +69,16 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                             step = new
                             {
                                 id = "automatic",
-                                type = phase == "auto-note" ? "note" : "confirm",
-                                title = phase == "auto-note" ? "Web search" : "Skills",
+                                type = phase == "option" ? "select" : phase == "auto-note" ? "note" : "confirm",
+                                title = phase == "option" ? "Follow-up choice" : phase == "auto-note" ? "Web search" : "Skills",
                                 message = phase == "auto-note" ? "Web search is optional." : "Configure skills now?",
+                                options = phase == "option"
+                                    ? new[] { new { value = "keep", label = "Keep" }, new { value = "other", label = "Other" } }
+                                    : [],
                             },
                         };
+                    if (phase == "option")
+                        selectedAnswer = parameters.GetProperty("answer").GetProperty("value").GetString();
                     return new { sessionId = "sigterm-session", done = true, error = terminalError };
                 }
                 if (method == "logs.tail")
@@ -98,6 +107,17 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                 Find<Button>(wizard, "PrimaryButton").IsEnabled, "wizard acknowledgement");
             Invoke(Find<Button>(wizard, "PrimaryButton"));
 
+            if (phase == "option")
+            {
+                await WaitAsync(() =>
+                    Find<TextBlock>(wizard, "TitleText").Text == "Follow-up choice" &&
+                    Find<Button>(wizard, "PrimaryButton").IsEnabled, "post-final choice");
+                var options = Find<ListView>(wizard, "SelectOptions");
+                options.SelectedIndex = 1;
+                Assert.Equal(1, options.SelectedIndex);
+                Invoke(Find<Button>(wizard, "PrimaryButton"));
+            }
+
             if (phase == "final")
             {
                 await WaitAsync(() => frame.Content is CompletePage { IsLoaded: true }, "final SIGTERM completion");
@@ -119,7 +139,9 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                 output.WriteLine($"{phase} SIGTERM: WizardPage, Wizard needs attention, Start wizard again.");
             }
             Assert.Contains(server.Requests, request => request.Method == "wizard.start");
-            Assert.Equal(hasAutomaticStep ? 2 : 1, nextRequests);
+            Assert.Equal(hasFollowupStep ? 2 : 1, nextRequests);
+            if (phase == "option")
+                Assert.Equal("other", selectedAnswer);
         });
     }
 
