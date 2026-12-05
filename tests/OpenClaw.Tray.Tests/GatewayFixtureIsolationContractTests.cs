@@ -75,6 +75,20 @@ public sealed class GatewayFixtureIsolationContractTests
     }
 
     [Fact]
+    public void ReconcileAutoStartAsync_RunsUnpackagedWorkOffTheCaller()
+    {
+        var body = BodyAfter(ReadTraySource("Services", "AutoStartManager.cs"),
+            "public static Task<bool> ReconcileAutoStartAsync(bool configured)");
+        var packaged = body.IndexOf("return AutoStartReconciliation.ReconcileAsync(", StringComparison.Ordinal);
+        Assert.True(packaged > 0);
+        var unpackaged = body[..packaged];
+
+        Assert.StartsWith("ThrowIfFixtureMutation();", unpackaged);
+        Assert.Contains("return Task.Run(() => SetupStartupPolicy.ReconcileUnpackaged(", unpackaged);
+        Assert.DoesNotContain("Task.FromResult(SetupStartupPolicy.ReconcileUnpackaged(", unpackaged);
+    }
+
+    [Fact]
     public void AutoStart_RefusalIsLoggedAndRethrown_NotConvertedToSuccess()
     {
         var body = BodyAfter(ReadTraySource("Services", "AutoStartManager.cs"),

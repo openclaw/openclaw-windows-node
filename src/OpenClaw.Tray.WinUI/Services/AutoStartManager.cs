@@ -176,7 +176,7 @@ public static class AutoStartManager
             return Task.FromResult(false);
 
         if (!PackageHelper.IsPackaged)
-            return Task.FromResult(SetupStartupPolicy.ReconcileUnpackaged(
+            return Task.Run(() => SetupStartupPolicy.ReconcileUnpackaged(
                 configured,
                 () => InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName),
                 IsAutoStartEnabled));
