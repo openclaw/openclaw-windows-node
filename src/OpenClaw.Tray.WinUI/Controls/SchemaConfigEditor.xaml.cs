@@ -646,7 +646,20 @@ public sealed partial class SchemaConfigEditor : UserControl
         removeBtn.Click += (s, e) =>
         {
             if (row.Parent is Border border)
+            {
+                var removedIndex = itemsPanel.Children.IndexOf(border);
                 itemsPanel.Children.Remove(border);
+                // A placeholder restores the stored entry at its index, so shifted rows can no longer keep it.
+                foreach (var shifted in itemsPanel.Children.Skip(removedIndex).OfType<Border>())
+                {
+                    if (shifted.Child is Grid { Children.Count: > 0 } shiftedRow
+                        && shiftedRow.Children[0] is PasswordBox { Tag: RedactedPlaceholder } shiftedBox)
+                    {
+                        shiftedBox.Tag = "";
+                        shiftedBox.PlaceholderText = "";
+                    }
+                }
+            }
             UpdateArrayChanges(itemsPanel, path, itemType, onChanged);
         };
 

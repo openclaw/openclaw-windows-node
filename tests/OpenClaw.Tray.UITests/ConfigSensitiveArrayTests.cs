@@ -86,10 +86,9 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
     [Fact]
     public async Task RedactedEntriesCannotShiftOntoAnotherStoredSecret()
     {
-        const string redacted = "__OPENCLAW_REDACTED__";
         await ui.RunOnUIAsync(async () =>
         {
-            var editor = await CreateEditorAsync("webhookUrls", [redacted, redacted, redacted]);
+            var editor = await CreateEditorAsync("webhookUrls", [Redacted, Redacted, Redacted]);
             try
             {
                 await ui.YieldToRenderAsync();
@@ -109,6 +108,14 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                 await ui.YieldToRenderAsync();
                 Assert.Equal(new object?[] { "https://example.test/new1", "https://example.test/new2" },
                     Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
+
+                // Clearing a shifted row must not send a placeholder that the Gateway would
+                // restore from a different stored entry at the row's new index.
+                Assert.All(passwords[1..], box => Assert.Empty(box.PlaceholderText));
+                await ChangeAsync(editor, () => passwords[1].Password = "");
+                var changes = Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]);
+                Assert.Equal(new object?[] { "", "https://example.test/new2" }, changes);
+                Assert.DoesNotContain(RestoreLikeGateway(changes), value => StoredUrls.Contains(value));
             }
             finally
             {
@@ -116,6 +123,38 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
             }
         });
     }
+
+    [Fact]
+    public async Task RemovingTheLastRedactedEntryKeepsEarlierStoredEntries()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync("webhookUrls", [Redacted, Redacted, Redacted]);
+            try
+            {
+                await ui.YieldToRenderAsync();
+                var buttons = Descendants<Button>(editor).Take(3).ToArray();
+                await ChangeAsync(editor, () => Invoke(buttons[2]));
+                await ui.YieldToRenderAsync();
+                var changes = Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]);
+                Assert.Equal(new object?[] { StoredUrls[0], StoredUrls[1] }, RestoreLikeGateway(changes));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private const string Redacted = "__OPENCLAW_REDACTED__";
+    private static readonly string[] StoredUrls =
+        ["https://example.test/stored0", "https://example.test/stored1", "https://example.test/stored2"];
+
+    // Mirrors the Gateway's positional restore of redacted primitive array entries.
+    private static object?[] RestoreLikeGateway(object?[] incoming) =>
+        incoming.Select((value, index) => value is Redacted
+            ? index < StoredUrls.Length ? StoredUrls[index] : null
+            : value).ToArray();
 
     [Fact]
     public async Task OrdinaryStringArraysKeepTheirVisibleValues()
