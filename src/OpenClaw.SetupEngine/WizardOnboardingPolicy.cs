@@ -12,6 +12,13 @@ public sealed record WizardOnboardingDecision(WizardOnboardingAction Action, str
 /// </summary>
 public static class WizardOnboardingPolicy
 {
+    // Gateway 2026.12.2 emits random IDs and no semantic note key. These are its
+    // wizard.finalize.optionalApps titles (en, zh-CN, zh-TW); see ONBOARDING_WIZARD.md.
+    private static readonly HashSet<string> OptionalAppsTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Optional apps", "\u53ef\u9009\u5e94\u7528", "\u53ef\u9078\u61c9\u7528",
+    };
+
     private static readonly HashSet<string> InformationalTitles = new(StringComparer.OrdinalIgnoreCase)
     {
         "Existing config detected", "QuickStart", "Model check", "How channels work",
@@ -30,7 +37,7 @@ public static class WizardOnboardingPolicy
         var message = Text(step, "message");
         if (type == "note")
         {
-            if (title.Equals("Optional apps", StringComparison.OrdinalIgnoreCase))
+            if (OptionalAppsTitles.Contains(title))
                 return new(WizardOnboardingAction.Finish);
             return InformationalTitles.Contains(title)
                 ? new(WizardOnboardingAction.Acknowledge)
