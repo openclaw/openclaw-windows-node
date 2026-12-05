@@ -168,6 +168,7 @@ public class ConfigEditorModelTests
             ["tools.allow"] = new object?[] { "read", "exec" },
             ["tools.deny"] = new object?[] { "exec", "rm" },
             ["channels.slack.webhookUrls"] = new object?[] { "https://b" },
+            // The editor's "keep the stored value" marker leaves the array unchanged.
             ["agents.list"] = new object(),
         };
 
@@ -176,6 +177,145 @@ public class ConfigEditorModelTests
         Assert.Equal(
             ["channels.slack.webhookUrls", "tools.allow"],
             ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsDeletedArrays()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "agents": { "list": ["main"] },
+          "tools": { "allow": ["read"], "deny": ["exec"] },
+          "channels": { "slack": { "webhookUrls": ["https://a"] } }
+        }
+        """);
+        using var tools = JsonDocument.Parse("""{ "deny": ["exec"] }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["agents.list"] = null,
+            ["tools"] = tools.RootElement.Clone(),
+            ["channels.slack"] = "off",
+        };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        // tools.allow is omitted from the replacement object, and a merge patch keeps omitted keys.
+        Assert.Equal(
+            ["agents.list", "channels.slack.webhookUrls"],
+            ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsIdKeyedArraysOnlyWhenAnIdIsRemoved()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "agents": { "list": [
+            { "id": "main", "name": "Main", "tools": { "allow": ["read", "write"] } },
+            { "id": "ops", "name": "Ops", "tools": { "allow": ["exec"] } }
+          ] }
+        }
+        """);
+        using var renamed = JsonDocument.Parse("""
+        [
+          { "id": "main", "name": "Renamed", "tools": { "allow": ["read", "write", "web"] } },
+          { "id": "ops", "name": "Ops", "tools": { "allow": ["exec"] } }
+        ]
+        """);
+        using var narrowed = JsonDocument.Parse("""
+        [
+          { "id": "main", "name": "Main", "tools": { "allow": ["read"] } },
+          { "id": "ops", "name": "Ops", "tools": { "allow": ["exec"] } }
+        ]
+        """);
+        using var removed = JsonDocument.Parse("""[ { "id": "main", "name": "Main", "tools": { "allow": ["read", "write"] } } ]""");
+        using var duplicated = JsonDocument.Parse("""[ { "id": "main" }, { "id": "main" } ]""");
+
+        string[] PathsFor(JsonElement list)
+        {
+            var changes = new Dictionary<string, object?> { ["agents.list"] = list.Clone() };
+            var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+            return [.. ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes)];
+        }
+
+        Assert.Empty(PathsFor(renamed.RootElement));
+        Assert.Equal(["agents.list[].tools.allow"], PathsFor(narrowed.RootElement));
+        Assert.Equal(["agents.list"], PathsFor(removed.RootElement));
+        // Duplicate ids are left to the Gateway's duplicate-id rejection rather than replaced.
+        Assert.Empty(PathsFor(duplicated.RootElement));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_TreatsRedactedEntriesAsStoredValues()
+    {
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var document = JsonDocument.Parse($$"""{ "slack": { "webhookUrls": ["{{Redacted}}", "{{Redacted}}"] } }""");
+
+        string[] PathsFor(params string[] urls)
+        {
+            var changes = new Dictionary<string, object?> { ["slack.webhookUrls"] = urls };
+            var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+            return [.. ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes)];
+        }
+
+        Assert.Empty(PathsFor(Redacted, Redacted, "https://new"));
+        Assert.Equal(["slack.webhookUrls"], PathsFor(Redacted));
+        Assert.Equal(["slack.webhookUrls"], PathsFor(Redacted, "https://replacement"));
+    }
+
+    [Fact]
+    public void PrepareSave_ReportsRemovalsFromArraysAnotherWriterChanged()
+    {
+        using var editBase = JsonDocument.Parse(
+            """{ "tools": { "allow": ["read", "write"], "deny": ["exec"] }, "agents": { "list": [{ "id": "a" }, { "id": "b" }] } }""");
+        // Another writer appended to tools.allow and added agent c before this stale save was retried.
+        using var current = JsonDocument.Parse(
+            """{ "tools": { "allow": ["read", "write", "web"], "deny": ["exec"] }, "agents": { "list": [{ "id": "a" }, { "id": "b" }, { "id": "c" }] } }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["tools.allow"] = new object?[] { "read" },
+            ["tools.deny"] = new object?[] { "rm" },
+            ["agents.list"] = new object?[] { new Dictionary<string, object?> { ["id"] = "a" } },
+        };
+
+        var (_, replacePaths, conflicts) = ConfigEditorModel.PrepareSave(current.RootElement, changes, editBase.RootElement);
+
+        Assert.Equal(["agents.list", "tools.allow", "tools.deny"], replacePaths);
+        Assert.Equal(["agents.list", "tools.allow"], conflicts);
+        Assert.Empty(ConfigEditorModel.PrepareSave(current.RootElement, changes, null).Conflicts);
+
+        // Another writer emptied a list the user had narrowed: nothing is removed from the refreshed
+        // config, but saving would resurrect the user's remaining entries.
+        using var emptied = JsonDocument.Parse("""{ "tools": { "allow": [], "deny": ["exec"] } }""");
+        var narrowed = new Dictionary<string, object?> { ["tools.allow"] = new object?[] { "read" } };
+        var emptiedSave = ConfigEditorModel.PrepareSave(emptied.RootElement, narrowed, editBase.RootElement);
+        Assert.Empty(emptiedSave.ReplacePaths);
+        Assert.Equal(["tools.allow"], emptiedSave.Conflicts);
+
+        var rebased = ConfigEditorModel.RebaseSection(editBase.RootElement, current.RootElement, "tools");
+        Assert.Equal(
+            ["agents.list"],
+            ConfigEditorModel.ArrayPathsChangedSince(current.RootElement, rebased, replacePaths));
+        Assert.Empty(ConfigEditorModel.ArrayPathsChangedSince(
+            current.RootElement,
+            ConfigEditorModel.RebaseSection(rebased, current.RootElement, "agents"),
+            replacePaths));
+    }
+
+    [Fact]
+    public void ConfigPageKeepsTheStaleEditBaseUntilSaveDiscardOrReset()
+    {
+        // Tray.Tests cannot drive ConfigPage saves. Temporarily invalid JSON empties the pending
+        // changes, so clearing the stale base there would let a corrected edit delete another writer's entries.
+        var source = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Pages", "ConfigPage.xaml.cs"));
+        var applyEdits = source[source.IndexOf("private void ApplyEditorChanges", StringComparison.Ordinal)..
+            source.IndexOf("private void OnSave(", StringComparison.Ordinal)];
+        Assert.DoesNotContain("_staleEditBase", applyEdits);
+        // Field initializer plus the save-success, Discard and no-read resets.
+        Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(
+            source, @"_staleEditBase = ConfigEditorSnapshot\.Empty;").Count);
+        Assert.Contains("if (conflicts.Count > 0)", source);
     }
 
     [Fact]

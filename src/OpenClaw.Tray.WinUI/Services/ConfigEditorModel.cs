@@ -104,37 +104,143 @@ internal static class ConfigEditorModel
     }
 
     /// <summary>
-    /// Returns the existing array paths under <paramref name="changes"/> that lose or replace
-    /// an entry in <paramref name="updated"/>. Gateway config.patch rejects such edits unless
-    /// each exact path is sent as replacePaths; appends and unchanged arrays are not listed.
+    /// Returns the existing array paths under <paramref name="changes"/> that Gateway
+    /// config.patch would treat as removals, mirroring its replacePaths rules: simple arrays
+    /// that lose or replace an entry, arrays deleted or replaced by a non-array value, and
+    /// id-keyed object arrays that drop an id. Changed entries of id-keyed arrays are merged by
+    /// id, so only their nested arrays are listed, as <c>path[].field</c>.
     /// </summary>
     public static IReadOnlyList<string> DestructiveArrayPaths(
         JsonElement root, JsonElement updated, IReadOnlyDictionary<string, object?> changes)
     {
         var paths = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var (path, value) in changes)
+        foreach (var path in changes.Keys)
         {
-            if (string.IsNullOrWhiteSpace(path) || value?.GetType() == typeof(object))
+            if (string.IsNullOrWhiteSpace(path))
                 continue;
-            if (TryGetPath(root, path, out var before))
-                CollectDestructiveArrayPaths(before, updated, path, paths);
+            if (TryGetPath(root, path, out var before) && TryGetPath(updated, path, out var after))
+                CollectDestructiveArrayPaths(before, after, path, paths);
         }
         return [.. paths];
     }
 
+    /// <summary>
+    /// Returns the <paramref name="paths"/> whose array in <paramref name="root"/> differs from
+    /// <paramref name="editBase"/>, the config the edits were made against. Saving a removal at
+    /// such a path could delete entries another writer added, so the page asks the user to re-edit.
+    /// </summary>
+    public static IReadOnlyList<string> ArrayPathsChangedSince(
+        JsonElement root, JsonElement editBase, IEnumerable<string> paths) =>
+        [.. paths.Where(path => !SameArrayIn(root, editBase, path))];
+
+    /// <summary>
+    /// Builds a save from <paramref name="root"/>: the updated config, the replacePaths Gateway
+    /// needs for removals, and the removal paths that conflict with a stale
+    /// <paramref name="editBase"/>. A save with conflicts must not be sent.
+    /// </summary>
+    public static (JsonElement Updated, IReadOnlyList<string> ReplacePaths, IReadOnlyList<string> Conflicts) PrepareSave(
+        JsonElement root, IReadOnlyDictionary<string, object?> changes, JsonElement? editBase)
+    {
+        var updated = ApplyChanges(root, changes);
+        var replacePaths = DestructiveArrayPaths(root, updated, changes);
+        if (editBase is not { } origin)
+            return (updated, replacePaths, []);
+        // Removals the user made against the edit base count too, even if another writer already emptied the array.
+        var removals = replacePaths.Union(DestructiveArrayPaths(origin, ApplyChanges(origin, changes), changes));
+        return (updated, replacePaths, ArrayPathsChangedSince(root, origin, removals.Order(StringComparer.Ordinal)));
+    }
+
+    /// <summary>
+    /// Returns <paramref name="editBase"/> with <paramref name="section"/> taken from
+    /// <paramref name="current"/>. After the user resets a section, its later edits start from the
+    /// current config, so that section no longer conflicts with the original edit base.
+    /// </summary>
+    public static JsonElement RebaseSection(JsonElement editBase, JsonElement current, string section)
+    {
+        if (string.IsNullOrEmpty(section))
+            return current.Clone();
+        var node = JsonNode.Parse(editBase.GetRawText()) ?? new JsonObject();
+        if (TryGetPath(current, section, out var value))
+        {
+            SetPath(node, section, JsonNode.Parse(value.GetRawText()));
+        }
+        else
+        {
+            var separator = section.LastIndexOf('.');
+            var parentPath = separator < 0 ? "" : section[..separator];
+            var parent = parentPath.Split('.', StringSplitOptions.RemoveEmptyEntries)
+                .Aggregate<string, JsonNode?>(node, (step, segment) => (step as JsonObject)?[segment]);
+            (parent as JsonObject)?.Remove(section[(separator + 1)..]);
+        }
+        using var document = JsonDocument.Parse(node.ToJsonString());
+        return document.RootElement.Clone();
+    }
+
     private static void CollectDestructiveArrayPaths(
-        JsonElement before, JsonElement updated, string path, ISet<string> paths)
+        JsonElement before, JsonElement after, string path, ISet<string> paths)
     {
         if (before.ValueKind == JsonValueKind.Array)
         {
-            if (!TryGetPath(updated, path, out var after) || !PreservesEntries(before, after))
+            if (after.ValueKind != JsonValueKind.Array)
+                paths.Add(path);
+            else if (IsIdKeyed(before))
+                CollectIdKeyedArrayPaths(before, after, path, paths);
+            else if (!PreservesEntries(before, after))
                 paths.Add(path);
             return;
         }
         if (before.ValueKind != JsonValueKind.Object)
             return;
         foreach (var property in before.EnumerateObject())
-            CollectDestructiveArrayPaths(property.Value, updated, path + "." + property.Name, paths);
+        {
+            // A merge patch keeps keys it omits; a non-object value replaces everything below it.
+            if (after.ValueKind != JsonValueKind.Object)
+                CollectDestructiveArrayPaths(property.Value, default, path + "." + property.Name, paths);
+            else if (after.TryGetProperty(property.Name, out var next))
+                CollectDestructiveArrayPaths(property.Value, next, path + "." + property.Name, paths);
+        }
+    }
+
+    private static void CollectIdKeyedArrayPaths(
+        JsonElement before, JsonElement after, string path, ISet<string> paths)
+    {
+        var afterById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var entry in after.EnumerateArray())
+        {
+            if (EntryId(entry) is not { } id)
+                continue;
+            // Leave duplicate ids to the Gateway's duplicate-id rejection, which replacePaths would skip.
+            if (!afterById.TryAdd(id, entry))
+                return;
+        }
+        // Gateway merges id-keyed arrays and keeps omitted entries, so removing an id needs a replace.
+        if (before.EnumerateArray().Any(entry => !afterById.ContainsKey(EntryId(entry)!)))
+        {
+            paths.Add(path);
+            return;
+        }
+        foreach (var entry in before.EnumerateArray())
+            CollectDestructiveArrayPaths(entry, afterById[EntryId(entry)!], path + "[]", paths);
+    }
+
+    private static bool IsIdKeyed(JsonElement array) =>
+        array.EnumerateArray().All(entry => EntryId(entry) is not null);
+
+    private static string? EntryId(JsonElement entry) =>
+        entry.ValueKind == JsonValueKind.Object &&
+        entry.TryGetProperty("id", out var id) &&
+        id.ValueKind == JsonValueKind.String &&
+        id.GetString() is { Length: > 0 } value
+            ? value
+            : null;
+
+    private static bool SameArrayIn(JsonElement root, JsonElement origin, string path)
+    {
+        // Compare the outermost array so nested id-keyed paths are checked as a whole.
+        var arrayPath = path.Split("[]", 2)[0];
+        var inRoot = TryGetPath(root, arrayPath, out var current);
+        var inOrigin = TryGetPath(origin, arrayPath, out var original);
+        return inRoot == inOrigin && (!inRoot || JsonElement.DeepEquals(current, original));
     }
 
     private static bool PreservesEntries(JsonElement before, JsonElement after)

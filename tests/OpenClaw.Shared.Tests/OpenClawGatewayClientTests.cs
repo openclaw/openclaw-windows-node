@@ -2580,6 +2580,49 @@ public class OpenClawGatewayClientTests
             Assert.False(parameters.TryGetProperty("replacePaths", out _));
     }
 
+    [Theory]
+    [InlineData("invalid config.patch params: at root: unexpected property 'replacePaths'", true)]
+    [InlineData("config.patch would remove entries from array path(s): tools.allow. Pass replacePaths with the exact path(s) to confirm.", false)]
+    public async Task PatchConfigDetailedAsync_RetriesWithoutReplacePathsOnlyWhenGatewayRejectsTheProperty(
+        string rejection, bool retries)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        // The page disposes its config document once the save is underway, so the retry must not reuse it.
+        var configDocument = JsonDocument.Parse("""{"tools":{"allow":["read"]}}""");
+
+        var responseTask = client.PatchConfigDetailedAsync(
+            configDocument.RootElement, "original-hash", replacePaths: ["tools.allow"]);
+        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        configDocument.Dispose();
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(first), ok = false, error = new { message = rejection }
+        }));
+
+        if (retries)
+        {
+            var second = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+            using var secondDocument = JsonDocument.Parse(second);
+            var parameters = secondDocument.RootElement.GetProperty("params");
+            Assert.False(parameters.TryGetProperty("replacePaths", out _));
+            Assert.Equal("original-hash", parameters.GetProperty("baseHash").GetString());
+            Assert.Equal("""{"tools":{"allow":["read"]}}""", parameters.GetProperty("raw").GetString());
+            await server.SendTextAsync(JsonSerializer.Serialize(new
+            {
+                type = "res", id = ReadRequestId(second), ok = true, payload = new { ok = true }
+            }));
+        }
+
+        Assert.Equal(retries, (await responseTask.WaitAsync(StepTimeout)).Ok);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
     [Fact]
     public void ProcessRawMessage_LegacyConfigPatchRejectionDoesNotLogRemoteText()
     {

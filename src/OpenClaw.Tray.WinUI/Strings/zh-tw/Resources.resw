@@ -5690,6 +5690,9 @@
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>過期的設定雜湊</value>
   </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>這些清單在您編輯後已在閘道上變更：{0}。您的編輯已保留，但現在儲存可能會移除在其他地方新增的項目。請重設這些區段或捨棄變更，然後重新編輯。</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>儲存失敗</value>
   </data>

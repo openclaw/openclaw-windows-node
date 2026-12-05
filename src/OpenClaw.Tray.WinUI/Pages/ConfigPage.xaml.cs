@@ -43,6 +43,8 @@ public sealed partial class ConfigPage : Page
     private JsonElement? _lastSchema;
     private ConfigEditorSnapshot _serverSnapshot = ConfigEditorSnapshot.Empty;
     private ConfigEditorSnapshot _editSnapshot = ConfigEditorSnapshot.Empty;
+    // The config pending edits were first made against; kept after a stale-hash rejection.
+    private ConfigEditorSnapshot _staleEditBase = ConfigEditorSnapshot.Empty;
     private IOperatorGatewayClient? _permissionClient;
 
     private string _selectedPath = "";
@@ -614,13 +616,23 @@ public sealed partial class ConfigPage : Page
 
         try
         {
-            var updated = ConfigEditorModel.ApplyChanges(saveBase.Root, _pendingChanges);
-            var replacePaths = ConfigEditorModel.DestructiveArrayPaths(saveBase.Root, updated, _pendingChanges);
+            var (updated, replacePaths, conflicts) = ConfigEditorModel.PrepareSave(
+                saveBase.Root, _pendingChanges, _staleEditBase.HasRoot ? _staleEditBase.Root : null);
+            if (conflicts.Count > 0)
+            {
+                ShowStatus(
+                    L("ConfigPage_StatusStaleConfigTitle"),
+                    Lf("ConfigPage_StatusStaleListsMessageFormat", string.Join(", ", conflicts)),
+                    InfoBarSeverity.Warning);
+                return;
+            }
             var result = await client.PatchConfigDetailedAsync(updated, saveBase.BaseHash, replacePaths: replacePaths);
             if (!result.Ok)
             {
                 if (result.LooksLikeStaleBaseHash)
                 {
+                    if (!_staleEditBase.HasRoot)
+                        _staleEditBase = saveBase;
                     _editSnapshot = ConfigEditorSnapshot.Empty;
                     _ = client.RequestConfigAsync();
                     ShowStatus(
@@ -645,6 +657,7 @@ public sealed partial class ConfigPage : Page
             _pendingChanges.Clear();
             _validationErrors.Clear();
             _editSnapshot = ConfigEditorSnapshot.Empty;
+            _staleEditBase = ConfigEditorSnapshot.Empty;
             _refreshConfigAfterReconnect = true;
             _refreshConfigWhenGatewayAvailable = true;
             ShowReconnectDialog(LocalizationHelper.GetString("ConfigPage_ReconnectDialogAccepted"));
@@ -733,6 +746,7 @@ public sealed partial class ConfigPage : Page
         _pendingChanges.Clear();
         _validationErrors.Clear();
         _editSnapshot = ConfigEditorSnapshot.Empty;
+        _staleEditBase = ConfigEditorSnapshot.Empty;
         ShowStatus(
             L("ConfigPage_StatusChangesDiscardedTitle"),
             L("ConfigPage_StatusChangesDiscardedMessage"),
@@ -747,6 +761,11 @@ public sealed partial class ConfigPage : Page
     {
         RemoveSectionEntries(_selectedPath, _pendingChanges);
         RemoveSectionEntries(_selectedPath, _validationErrors);
+        if (_staleEditBase.HasRoot && _serverSnapshot.HasRoot)
+            _staleEditBase = _staleEditBase with
+            {
+                Root = ConfigEditorModel.RebaseSection(_staleEditBase.Root, _serverSnapshot.Root, _selectedPath),
+            };
         var sectionLabel = string.IsNullOrEmpty(_selectedPath) ? L("ConfigPage_FullConfig") : _selectedPath;
         ShowStatus(
             L("ConfigPage_StatusSectionResetTitle"),
@@ -1342,6 +1361,7 @@ public sealed partial class ConfigPage : Page
         _lastSchema = null;
         _serverSnapshot = ConfigEditorSnapshot.Empty;
         _editSnapshot = ConfigEditorSnapshot.Empty;
+        _staleEditBase = ConfigEditorSnapshot.Empty;
         _pendingChanges.Clear();
         _validationErrors.Clear();
         _selectedPath = "";

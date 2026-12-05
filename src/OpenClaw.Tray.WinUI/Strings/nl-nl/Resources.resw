@@ -5691,6 +5691,9 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>verouderde configuratiehash</value>
   </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Deze lijsten zijn op de gateway gewijzigd nadat u ze bewerkte: {0}. Uw bewerkingen blijven behouden, maar als u ze nu opslaat, kunnen elders toegevoegde items worden verwijderd. Stel die secties opnieuw in of verwijder uw wijzigingen en bewerk ze daarna opnieuw.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Opslaan mislukt</value>
   </data>

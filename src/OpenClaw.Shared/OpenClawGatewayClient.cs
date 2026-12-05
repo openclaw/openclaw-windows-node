@@ -2524,6 +2524,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch, null)
             : Task.FromException<ConfigPatchResult>(new InvalidOperationException(ConnectionChangedBeforeSendError));
 
+    private const string UnsupportedReplacePathsError = "unexpected property 'replacePaths'";
+
     private async Task<ConfigPatchResult> PatchConfigCoreAsync(
         JsonElement fullConfig, string? baseHash, int timeoutMs, long? expectedConnectionEpoch,
         IReadOnlyList<string>? replacePaths)
@@ -2546,6 +2548,15 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 Ok = true,
                 RawResponse = response.ValueKind == JsonValueKind.Undefined ? null : response.GetRawText(),
             };
+        }
+        catch (Exception ex) when (replacePaths is { Count: > 0 } &&
+            ex.Message.Contains(UnsupportedReplacePathsError, StringComparison.Ordinal))
+        {
+            // Gateways without replacePaths also lack the array-removal guard, so the plain patch saves as before.
+            _logger.Info("config.patch: Gateway does not accept replacePaths; retrying once without it");
+            // The caller may dispose fullConfig while the first request is pending, so retry from the captured text.
+            using var retryConfig = JsonDocument.Parse(raw);
+            return await PatchConfigCoreAsync(retryConfig.RootElement, baseHash, timeoutMs, expectedConnectionEpoch, null);
         }
         catch (Exception ex)
         {

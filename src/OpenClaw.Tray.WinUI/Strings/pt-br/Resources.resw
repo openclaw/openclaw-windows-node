@@ -5667,6 +5667,9 @@ Abrir Canais no painel web.</value>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>hash de configuração desatualizado</value>
   </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Estas listas foram alteradas no Gateway depois que você as editou: {0}. Suas edições foram preservadas, mas salvá-las agora pode remover entradas adicionadas em outro lugar. Redefina essas seções ou descarte suas alterações e edite-as novamente.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Falha ao salvar</value>
   </data>
