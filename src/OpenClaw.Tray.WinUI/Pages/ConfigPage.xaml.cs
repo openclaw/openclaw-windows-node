@@ -544,6 +544,18 @@ public sealed partial class ConfigPage : Page
             _validationErrors[fullPath] = error;
         }
 
+        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot && !ReferenceEquals(_editSnapshot, _serverSnapshot))
+        {
+            // With no edits left, Save diffs against the newer Gateway config. The open editor still compares
+            // against the old one, so re-render it after this event finishes.
+            _editSnapshot = _serverSnapshot;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_pendingChanges.Count == 0 && ReferenceEquals(_editSnapshot, _serverSnapshot))
+                    RestoreSelectedDetail();
+            });
+        }
+
         RenderTree();
         UpdateSelectedJsonPreviewForCurrentSelection();
         UpdateMetaAndButtons();

@@ -221,6 +221,9 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
 
                 var appended = Descendants<PasswordBox>(editor).ToArray()[1];
                 await ChangeAsync(editor, () => appended.Password = "https://example.test/typo");
+                // Proves the page receives the editor's changes before the row returns to the draft.
+                Assert.Equal(new object?[] { Redacted, "https://example.test/typo" },
+                    Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
                 await ChangeAsync(editor, () => appended.Password = "");
 
                 // The row is back to the unsaved draft, which still differs from the config Save diffs against.
@@ -231,6 +234,96 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                 ui.Container.Children.Clear();
             }
         });
+    }
+
+    [Fact]
+    public async Task CancelingTheLastEditRerendersAgainstTheNewerGatewayConfig()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                const string Pushed = "https://example.test/pushed";
+                using var editBase = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}"]}}""");
+                // Another writer appended a URL while the user's own append was pending.
+                using var server = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}","{{{Pushed}}}"]}}""");
+                var pending = MountSection(page, editBase, server,
+                    new() { ["slack.webhookUrls"] = new object?[] { Redacted, "https://example.test/draft" } },
+                    out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).Take(2).Last()));
+                Assert.Empty(pending);
+                await ui.YieldToRenderAsync();
+
+                // The detail now shows the pushed URL and removing it is a real change.
+                var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
+                var refreshed = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.NotSame(editor, refreshed);
+                refreshed.UpdateLayout();
+                Assert.Equal(2, Descendants<PasswordBox>(refreshed).Count());
+                await ChangeAsync(refreshed, () => Invoke(Descendants<Button>(refreshed).Take(2).Last()));
+                Assert.Equal(new object?[] { Redacted }, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task EmptyingAListTheGatewayPushedIsKeptAsAnEdit()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var editBase = JsonDocument.Parse("""{"slack":{"botName":"old"}}""");
+                using var server = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}"]}}""");
+                var pending = MountSection(page, editBase, server, new() { ["slack.botName"] = "new" }, out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).First()));
+
+                // The save base has no list, so the empty list differs from it and must be saved.
+                Assert.Equal(Array.Empty<object?>(), Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private Dictionary<string, object?> MountSection(
+        ConfigPage page, JsonDocument editBase, JsonDocument server, Dictionary<string, object?> draft,
+        out SchemaConfigEditor editor)
+    {
+        using var schema = JsonDocument.Parse("""
+            {"type":"object","properties":{"slack":{"type":"object","properties":{
+              "botName":{"type":"string"},
+              "webhookUrls":{"type":"array","items":{"type":"string"}}}}}}
+            """);
+        SetField(page, "_lastSchema", (JsonElement?)schema.RootElement.Clone());
+        SetField(page, "_editSnapshot", Snapshot(editBase.RootElement.Clone()));
+        SetField(page, "_serverSnapshot", Snapshot(server.RootElement.Clone()));
+        UnlockEditing(page);
+        var pending = (Dictionary<string, object?>)GetField(page, "_pendingChanges");
+        foreach (var (path, value) in draft)
+            pending[path] = value;
+        typeof(ConfigPage).GetMethod("ShowDetail", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, ["slack", server.RootElement.GetProperty("slack").Clone()]);
+        var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
+        editor = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+        editor.UpdateLayout();
+        return pending;
     }
 
     private static object Snapshot(JsonElement root)
