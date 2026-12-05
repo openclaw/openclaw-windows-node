@@ -536,30 +536,50 @@ public sealed partial class ReactorChatLayoutProofTests
                     Assert.Equal(5, panels.Tabs.Count);
                 });
             }
+            // TabView brings its selected tab into view after selection and presenter resizes, so a
+            // ChangeView to the start races a late bring-into-view of the last tab. Select the first tab.
             await ui.RunOnUIAsync(() =>
             {
                 var view = FindControl<TabView>(surface!, "ConversationPanelTabs");
-                var scroll = Assert.Single(FindDescendants<ScrollViewer>(view),
-                    candidate => candidate.ScrollableWidth > 0);
-                scroll.ChangeView(0, null, null, disableAnimation: true);
+                view.SelectedItem = view.TabItems[0];
+                Assert.Equal("files", panels.Selected);
+            });
+            ScrollViewer Strip() => Assert.Single(
+                FindDescendants<ScrollViewer>(FindControl<TabView>(surface!, "ConversationPanelTabs")),
+                scroll => scroll.ScrollableWidth > 0);
+            // The selection brings the first tab back into view before the arrow is clicked.
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+            {
+                var view = FindControl<TabView>(surface!, "ConversationPanelTabs");
+                var viewport = Assert.Single(FindDescendants<ScrollContentPresenter>(view));
+                return FindDescendants<RepeatButton>(view).Any(button => button.Name == "ScrollIncreaseButton" && button.IsEnabled) &&
+                    view.TabItems[0] is TabViewItem { IsLoaded: true } first &&
+                    Bounds(first, viewport) is var bounds && bounds.Right > 0.5 && bounds.Left < viewport.ActualWidth - 0.5;
+            }, "native overflow can scroll toward the hidden tabs", () => $"offset={Strip().HorizontalOffset}"));
+            // TabView::OnScrollIncreaseClick starts a scroll 50 DIPs past the offset at the click, clamped to the end.
+            // TabView's own delayed bring-into-view of the newly selected tab can cancel that scroll within milliseconds,
+            // so prove the view change the arrow starts: an unclamped target within half a step of that 50-DIP step.
+            // Bringing the first tab back into view from the start never targets that far.
+            var targets = new System.Collections.Generic.List<double>();
+            var clickOffset = double.NaN;
+            await ui.RunOnUIAsync(() =>
+            {
+                var increase = FindDescendants<RepeatButton>(FindControl<TabView>(surface!, "ConversationPanelTabs"))
+                    .Single(button => button.Name == "ScrollIncreaseButton");
+                Strip().ViewChanging += (_, args) => targets.Add(args.FinalView.HorizontalOffset);
+                increase.Click += (_, _) => clickOffset = Strip().HorizontalOffset;
+                Invoke(increase);
             });
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
-                () => FindDescendants<RepeatButton>(FindControl<TabView>(surface!, "ConversationPanelTabs"))
-                    .Any(button => button.Name == "ScrollIncreaseButton" && button.IsEnabled),
-                "native overflow can scroll toward the hidden tabs"));
-            await ui.RunOnUIAsync(() => Invoke(
-                FindDescendants<RepeatButton>(FindControl<TabView>(surface!, "ConversationPanelTabs"))
-                    .Single(button => button.Name == "ScrollIncreaseButton")));
-            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
-                () => FindDescendants<ScrollViewer>(FindControl<TabView>(surface!, "ConversationPanelTabs"))
-                    .Any(scroll => scroll.HorizontalOffset > 0),
-                "native overflow arrow scrolls the tab strip"));
+                () => clickOffset + 75 < Strip().ScrollableWidth &&
+                    targets.Any(target => target > clickOffset + 25 && target <= clickOffset + 75),
+                "native overflow arrow scrolls the tab strip",
+                () => $"clickOffset={clickOffset}, targets=[{string.Join(", ", targets)}], scrollable={Strip().ScrollableWidth}"));
             await ui.RunOnUIAsync(() =>
             {
                 var view = FindControl<TabView>(surface!, "ConversationPanelTabs");
                 Assert.Equal(5, view.TabItems.Count);
                 Assert.Equal(5, panels.Tabs.Count);
-                view.SelectedItem = view.TabItems[0];
                 Assert.Equal("files", panels.Selected);
             });
         }

@@ -81,6 +81,12 @@ if ($HangTimeoutSeconds -gt 0) {
 
 $script:testExitCode = $null
 $runTests = {
+    if ($isNativeUiProject) {
+        # Move the job's first cold WinUI load out of the measured run's 90 s fixture budget. It runs
+        # here, inside the native desktop ownership the caller holds, never before it.
+        . (Join-Path $PSScriptRoot 'CiUiWarmup.ps1')
+        Invoke-CiUiWarmup -Project $Project -Configuration $Configuration -Runtime $Runtime -StepTimeoutMinutes $StepTimeoutMinutes
+    }
     $collectCoverage = $env:OPENCLAW_CI_COLLECT_COVERAGE -eq "true"
     if ($CaptureHostExit) {
         . (Join-Path $PSScriptRoot "CiTestHostExit.ps1")

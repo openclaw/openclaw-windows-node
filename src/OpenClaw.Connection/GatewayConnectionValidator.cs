@@ -96,8 +96,8 @@ internal sealed class GatewayConnectionValidator(
                     identity.OperatorCredential is null && !identity.OperatorTokenRecoveryAttempted &&
                     GatewayCredentialRecoveryPolicy.IsTransportSafe(candidate))
                 {
-                    var fallback = !string.IsNullOrWhiteSpace(candidate.SharedGatewayToken)
-                        ? new GatewayCredential(candidate.SharedGatewayToken, false, CredentialResolver.SourceSharedGatewayToken)
+                    var fallback = !string.IsNullOrWhiteSpace(candidate.OperatorSharedGatewayToken)
+                        ? new GatewayCredential(candidate.OperatorSharedGatewayToken, false, CredentialResolver.SourceSharedGatewayToken)
                         : !string.IsNullOrWhiteSpace(candidate.BootstrapToken)
                             ? new GatewayCredential(candidate.BootstrapToken, true, CredentialResolver.SourceBootstrapToken)
                             : null;

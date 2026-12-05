@@ -153,6 +153,9 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindById(run, "ChatRunProgress")?.Current.Name
                 .Contains("Waiting for your answer", StringComparison.Ordinal) == true,
                 "visible waiting-for-answer progress");
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{GatewayScenario.EmptySessionKey}")
+                ?.Current.ItemStatus.Contains("Waiting for your answer", StringComparison.Ordinal) == true,
+                "sidebar session exposes pending-answer status");
             var option = FindById(run, "ChatQuestionOption_fixture_choice_0")!;
             Assert.False(option.Current.IsOffscreen);
             Assert.True(FindById(run, "ChatComposerInput") is null or { Current.IsOffscreen: true });
@@ -179,12 +182,85 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindById(run, "ChatQuestionPanel") is null
                 && FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false },
                 "answered question dismissed and retained composer revealed");
+            await WaitUiAsync(run, () =>
+            {
+                var row = FindById(run, $"WorkspaceSession:{GatewayScenario.EmptySessionKey}");
+                return row is not null &&
+                    !row.Current.ItemStatus.Contains("Waiting for your answer", StringComparison.Ordinal);
+            }, "sidebar pending-answer status clears after resolution");
             Assert.Null(FindText(run, "Question answered"));
             Assert.Equal(composerId, FindById(run, "ChatComposerInput")!.GetRuntimeId());
             Assert.Equal("Keep this unsent draft.", ((System.Windows.Automation.ValuePattern)FindById(run, "ChatComposerInput")!
                 .GetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern)).Current.Value);
             await CaptureIfRequestedAsync(run, "interactive-native-question-answered.png");
         }, scenario: GatewayScenario.CreateInteractive());
+    }
+
+    // The Gateway's question deadline. It starts when the question is created, so rendering and answering
+    // must fit inside it. The answer lands well before it, so only the app's local deadline passes,
+    // during the outage.
+    private static readonly TimeSpan OutageQuestionExpiry = TimeSpan.FromSeconds(30);
+    // Covers that local deadline, or reconnect after release, on a loaded runner.
+    private static readonly TimeSpan OutageRecoveryTimeout = OutageQuestionExpiry + TimeSpan.FromSeconds(30);
+    // Session selection and answer waits at their 20 s defaults, with slack, plus the three outage waits,
+    // so a named wait's failure is reported before the body deadline.
+    private static readonly TimeSpan OutageTestBudget =
+        TimeSpan.FromSeconds(120) + OutageQuestionExpiry + OutageRecoveryTimeout + OutageRecoveryTimeout;
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task InteractiveQuestionAnsweredDuringOutageShowsGatewayOutcomeAfterReconnect()
+    {
+        Action? releaseHandshake = null;
+        void ReleaseHandshake()
+        {
+            var release = releaseHandshake;
+            releaseHandshake = null;
+            release?.Invoke();
+        }
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
+            run.Gateway.Interactive!.Playback.Select("question-choice");
+            await run.InvokeAsync("app.chat.send", new
+            {
+                threadId = GatewayScenario.EmptySessionKey,
+                message = "Synthetic question outage proof.",
+            });
+            Invoke(await WaitForElementByIdAsync(run, "ChatQuestionOption_fixture_choice_0", "native question option"));
+            await WaitUiAsync(run, () => FindButton(run, "Submit answer")?.Current.IsEnabled == true,
+                "enabled native answer submission");
+            await CaptureIfRequestedAsync(run, "question-outage-pending.png");
+
+            // The Gateway accepts this answer, but the app loses both its reply and the resolved event.
+            var intercepted = run.Gateway.InterceptNextRequest("question.resolve");
+            await InvokeWhenEnabledAsync(run, () => FindButton(run, "Submit answer"), "native answer submission");
+            // The app cannot send after the deadline, so a late submission fails here instead of hanging.
+            var answer = await intercepted.WaitAsync(OutageQuestionExpiry);
+            run.Gateway.HoldConnectionHandshakes();
+            releaseHandshake = run.Gateway.ReleaseConnectionHandshakes;
+            await run.Gateway.CloseConnectionsAsync();
+            await run.Gateway.Interactive.ResolveQuestionExternallyAsync(answer);
+
+            var resultId = "ChatQuestionResult_" + answer.GetProperty("id").GetString();
+            await WaitUiAsync(run, () => FindById(run, resultId) is not null,
+                "local deadline passed while disconnected", OutageRecoveryTimeout);
+            await CaptureIfRequestedAsync(run, "question-outage-local-expiry.png");
+
+            ReleaseHandshake();
+            // question.list omits answered questions, so only a direct read replaces the local expiry.
+            // The fixture records a reply's outcome after sending it, so check the read inside the wait.
+            await WaitUiAsync(run, () => run.Gateway.Requests.Any(r => r.Method == "question.get" && r.Outcome == "ok")
+                && FindById(run, "ChatQuestionPanel") is null
+                && FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false },
+                "Gateway answer replaced the local expiry after reconnect", OutageRecoveryTimeout);
+            // Recovery only reads, so the answer is never sent twice.
+            Assert.Equal(1, run.Gateway.Requests.Count(r => r.Method == "question.resolve"));
+            run.Gateway.Interactive.ThrowIfFaulted();
+            await CaptureIfRequestedAsync(run, "question-outage-reconnected.png");
+        }, scenario: GatewayScenario.CreateInteractive(), releasePendingResponses: ReleaseHandshake,
+            testTimeout: OutageTestBudget, interactionTimeout: OutageQuestionExpiry);
     }
 
     [GatewayFixtureUiFact]

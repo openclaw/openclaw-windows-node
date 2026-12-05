@@ -825,6 +825,49 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task NativeFallback_FinalSigtermStaysAnError(bool isolated)
+    {
+        const string terminalError = "Error: TUI exited from signal SIGTERM";
+        var nextRequests = 0;
+        await WithNativeAsync(async (window, frame, registry, _, server, completed) =>
+        {
+            var wizard = await EnterFallbackAsync(frame);
+            Invoke(Find<Button>(wizard, "PrimaryButton"));
+            await WaitAsync(() =>
+                Find<TextBlock>(wizard, "TitleText").Text == "done" &&
+                Find<Button>(wizard, "PrimaryButton").IsEnabled, "native final acknowledgement");
+            Invoke(Find<Button>(wizard, "PrimaryButton"));
+            await WaitAsync(() =>
+                ReferenceEquals(frame.Content, wizard) &&
+                Find<TextBlock>(wizard, "ErrorText").Text == terminalError &&
+                Equals(Find<Button>(wizard, "PrimaryButton").Content, "Start wizard again"),
+                "native final SIGTERM stays an error");
+            Assert.Equal(Visibility.Visible, Find<TextBlock>(wizard, "ErrorText").Visibility);
+            Assert.Equal("Wizard needs attention", Find<TextBlock>(wizard, "StatusText").Text);
+            Assert.NotNull(window.NativeSetupSession);
+            Assert.False(window.NativeSetupSession.IsPublished);
+            Assert.Empty(registry.GetAll());
+            Assert.Empty(completed);
+            Assert.Equal(2, nextRequests);
+            Assert.Equal(2, server.Requests.Count(request => request.Method == "wizard.next"));
+        }, supported: false, isolated: isolated, wizardReply: (method, _) => method switch
+        {
+            "wizard.start" => FallbackQuestion(),
+            "wizard.next" when ++nextRequests == 1 => new
+            {
+                sessionId = "native-fallback", done = false, status = "running",
+                stepIndex = 1, totalSteps = 2,
+                step = new { id = "done", type = "note", title = "done", message = "Finish setup." },
+            },
+            "wizard.next" => new { sessionId = "native-fallback", done = true, status = "done", error = terminalError },
+            "wizard.cancel" => new { status = "cancelled" },
+            _ => throw new InvalidOperationException("Unexpected wizard request."),
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task NativeFallback_RejectsNextAndCancelAfterOwnershipChanges(bool isolated)
     {
         await WithNativeAsync(async (_, frame, registry, runtime, server, completed) =>

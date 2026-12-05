@@ -191,6 +191,7 @@ public sealed partial class ConnectionPage : Page
             _reconnectMaskTimer = null;
         }
         _gatewayHostActionCts?.Cancel();
+        StopConnectivityTest();
         if (!_gatewayHostActionInProgress)
         {
             _gatewayHostActionCts?.Dispose();
@@ -519,7 +520,8 @@ public sealed partial class ConnectionPage : Page
             _activeHostAccessPlan.TerminalLabel);
     }
 
-    private void SetGatewayHostActionStatus(string message, bool isError = false)
+    // Only final results are announced; pass announce: false for in-progress text.
+    private void SetGatewayHostActionStatus(string message, bool isError = false, bool announce = true)
     {
         _gatewayHostStatusGatewayId = string.IsNullOrWhiteSpace(message) ? null : _activeHostAccessPlan.GatewayId;
         GatewayHostActionStatusText.Text = message;
@@ -529,6 +531,8 @@ public sealed partial class ConnectionPage : Page
         GatewayHostActionStatusPanel.Visibility = string.IsNullOrWhiteSpace(message) && !_gatewayHostActionInProgress
             ? Visibility.Collapsed
             : Visibility.Visible;
+        if (announce)
+            AutomationAnnouncer.Announce(this, message, isError);
     }
 
     private void ClearGatewayHostActionStatus()
@@ -1670,6 +1674,8 @@ public sealed partial class ConnectionPage : Page
 
     private static string InferAuthModeLabel(GatewayRecord rec)
     {
+        if (rec.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale)
+            return LocalizationHelper.GetString("ConnectionPage_AuthModeTailscale");
         if (!string.IsNullOrEmpty(rec.BootstrapToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeBootstrap");
         if (!string.IsNullOrEmpty(rec.SharedGatewayToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeSharedToken");
         // No credential on the record itself → likely paired (device token
@@ -1920,6 +1926,20 @@ public sealed partial class ConnectionPage : Page
         var openDashboard = new MenuFlyoutItem { Text = LocalizationHelper.GetString("ConnectionPage_OpenDashboard"), Tag = row.Id };
         openDashboard.Click += OnSavedRowOpenDashboard;
         flyout.Items.Add(openDashboard);
+        if (_gatewayRegistry?.GetById(row.Id) is { } rowRecord &&
+            (rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ||
+             IsTailscaleServeUrl(rowRecord.Url)))
+        {
+            var tailscaleSignIn = new ToggleMenuFlyoutItem
+            {
+                Text = LocalizationHelper.GetString("ConnectionPage_TailscaleSignIn"),
+                IsChecked = rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale,
+                Tag = row.Id,
+            };
+            ToolTipService.SetToolTip(tailscaleSignIn, LocalizationHelper.GetString("ConnectionPage_TailscaleSignInHint"));
+            tailscaleSignIn.Click += OnSavedRowTailscaleSignIn;
+            flyout.Items.Add(tailscaleSignIn);
+        }
         if (row.HasHostTerminal)
         {
             var openTerminal = new MenuFlyoutItem { Text = row.HostTerminalLabel, Tag = row.Id };
@@ -2050,6 +2070,7 @@ public sealed partial class ConnectionPage : Page
     {
         _editingGatewayId = null;
         _userIntent = UserIntent.None;
+        StopConnectivityTest();
         // Clear transient form state so re-entering is fresh
         AddResultText.Text = "";
         AddSetupCodeBox.Text = "";
@@ -2301,7 +2322,7 @@ public sealed partial class ConnectionPage : Page
         _gatewayHostActionInProgress = true;
         ApplyGatewayHostAccess(_currentPlan);
         var verb = WslGatewayControlCommandBuilder.ToVerb(action);
-        SetGatewayHostActionStatus($"{ActionInProgressLabel(action)} gateway in {accessPlan.DistroName}…");
+        SetGatewayHostActionStatus($"{ActionInProgressLabel(action)} gateway in {accessPlan.DistroName}…", announce: false);
 
         // Suppress managed-local auto-repair from STARTING a new repair while this manual action runs,
         // so the two paths don't kick off concurrent distro restarts (an already-in-flight repair is
@@ -2388,7 +2409,8 @@ public sealed partial class ConnectionPage : Page
                 return;
             }
 
-            SetGatewayHostActionStatus($"Gateway {PastTense(action)}. Reconnecting…");
+            SetGatewayHostActionStatus($"Gateway {PastTense(action)}. Reconnecting…", announce: false);
+            AutomationAnnouncer.Announce(this, $"Gateway {PastTense(action)}.");
             BeginReconnectMask();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -2580,6 +2602,7 @@ public sealed partial class ConnectionPage : Page
             RecoveryRepairResultText.Foreground = (Brush)Application.Current.Resources[
                 error ? "SystemFillColorCriticalBrush" : "SystemFillColorSuccessBrush"];
             RecoveryRepairResultText.Visibility = Visibility.Visible;
+            AutomationAnnouncer.Announce(this, text, error);
         }
         try
         {
@@ -2611,6 +2634,7 @@ public sealed partial class ConnectionPage : Page
         try
         {
             _userIntent = UserIntent.None;
+            StopConnectivityTest();
             // Await the switch so any failure surfaces in the strip via the
             // catch below rather than becoming a silent unobserved task
             // exception. The state-change events that drive the rest of the
@@ -2654,14 +2678,14 @@ public sealed partial class ConnectionPage : Page
         if (rec == null) return;
         try
         {
-            if (!string.IsNullOrWhiteSpace(rec.SharedGatewayToken))
+            if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
             {
                 var provenanceService = CurrentApp.ManagedLocalPortProvenance;
                 if (provenanceService is null)
                     return;
                 _ = await provenanceService.InspectAsync(rec);
                 var candidate = new GatewayCredential(
-                    rec.SharedGatewayToken!,
+                    rec.OperatorSharedGatewayToken!,
                     IsBootstrapToken: false,
                     CredentialResolver.SourceSharedGatewayToken);
                 if (CurrentApp.InteractiveEndpointAuthorizer?.IsCredentialAllowed(rec, candidate) != true)
@@ -2675,8 +2699,8 @@ public sealed partial class ConnectionPage : Page
             if (!GatewayDashboardUrlBuilder.TryBuild(
                     rec.Url,
                     path: null,
-                    rec.SharedGatewayToken,
-                    appendSharedGatewayToken: !string.IsNullOrWhiteSpace(rec.SharedGatewayToken),
+                    rec.OperatorSharedGatewayToken,
+                    appendSharedGatewayToken: !string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken),
                     out var url,
                     out _))
             {
@@ -2691,6 +2715,32 @@ public sealed partial class ConnectionPage : Page
         {
             Services.Logger.Warn($"[ConnectionPage] Failed to open saved gateway dashboard: {ex.Message}");
         }
+    }
+
+    // Tailscale Serve is the only route that carries a verified Tailscale person.
+    private static bool IsTailscaleServeUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) &&
+        uri.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
+
+    private void OnSavedRowTailscaleSignIn(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            () => OnSavedRowTailscaleSignInAsync(sender),
+            new AppLogger(),
+            nameof(OnSavedRowTailscaleSignIn));
+
+    private async Task OnSavedRowTailscaleSignInAsync(object sender)
+    {
+        if (sender is not ToggleMenuFlyoutItem item || item.Tag is not string gwId || _gatewayRegistry is null) return;
+        var mode = item.IsChecked
+            ? OperatorAuthenticationMode.PersonalTailscale
+            : OperatorAuthenticationMode.GatewayCredential;
+        if (_gatewayRegistry.UpdateAndSave(gwId, record => record with { OperatorAuthentication = mode }) is null)
+            return;
+        // Credentials are resolved per connect, so the active Gateway switches identity on reconnect.
+        if (_connectionManager is not null &&
+            string.Equals(_gatewayRegistry.ActiveGatewayId, gwId, StringComparison.Ordinal))
+            await _connectionManager.ReconnectAsync();
     }
 
     private void OnSavedRowEdit(object sender, RoutedEventArgs e)
@@ -2780,7 +2830,7 @@ public sealed partial class ConnectionPage : Page
 
     // ─── Auto-test connectivity (debounced) ────────────────────────────
 
-    private System.Threading.CancellationTokenSource? _connectivityTestCts;
+    private AddGatewayConnectivityTest? _connectivityTest;
 
     private void OnDirectInputChanged(object sender, RoutedEventArgs e)
     {
@@ -2811,91 +2861,45 @@ public sealed partial class ConnectionPage : Page
             DirectTokenBox.Text = "";
     }
 
-    private void ScheduleConnectivityTest(string? rawUrl)
+    // A test finishing after the form is saved or closed must not show or announce a stale result.
+    private void StopConnectivityTest()
     {
-        _connectivityTestCts?.Cancel();
-        if (string.IsNullOrWhiteSpace(rawUrl))
-        {
-            AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
-            return;
-        }
-        _connectivityTestCts = new System.Threading.CancellationTokenSource();
-        var token = _connectivityTestCts.Token;
-        // Debounce 600ms so we don't hit the network on every keystroke
-        _ = RunConnectivityTestAsync(rawUrl, token, delay: 600);
+        _connectivityTest?.Stop();
+        AddTestResultText.Text = "";
+        AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
     }
 
-    private async Task RunConnectivityTestAsync(string rawUrl, System.Threading.CancellationToken ct, int delay = 0)
+    private void ScheduleConnectivityTest(string? rawUrl)
     {
-        if (delay > 0)
-        {
-            await Task.Delay(delay, ct);
-            if (ct.IsCancellationRequested) return;
-        }
+        _connectivityTest ??= new AddGatewayConnectivityTest(
+            // Unloaded keeps _userIntent, so a late LostFocus on the detached page must not start a test.
+            isFormOpen: () => IsLoaded && _userIntent == UserIntent.AddingGateway,
+            onTesting: ShowConnectivityTesting,
+            onCompleted: ShowConnectivityResult,
+            warn: message => Logger.Warn($"ConnectionPage: {message}"));
+        if (!_connectivityTest.Schedule(rawUrl) && string.IsNullOrWhiteSpace(rawUrl))
+            AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+    }
 
+    private void ShowConnectivityTesting()
+    {
         AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
         AddTestResultText.Text = LocalizationHelper.GetString("ConnectionPage_TestingConnection");
+    }
 
-        try
+    private void ShowConnectivityResult(GatewayProbeOutcome outcome, int? statusCode)
+    {
+        (AddTestResultText.Text, var brush) = outcome switch
         {
-            var url = GatewayUrlHelper.NormalizeForWebSocket(rawUrl);
-            var httpUrl = url.Replace("ws://", "http://").Replace("wss://", "https://").TrimEnd('/');
-
-            using var httpClient = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            System.Net.Http.HttpResponseMessage? response = null;
-            Exception? firstProbeError = null;
-            try { response = await httpClient.GetAsync(httpUrl, ct); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                firstProbeError = ex;
-                Logger.Warn($"ConnectionPage: Gateway connectivity probe failed for {GatewayUrlHelper.SanitizeForDisplay(httpUrl)}: {ex.Message}");
-            }
-
-            if (ct.IsCancellationRequested) return;
-
-            if (response == null || !response.IsSuccessStatusCode)
-            {
-                var healthUrl = $"{httpUrl}/health";
-                try { response = await httpClient.GetAsync(healthUrl, ct); }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    Logger.Warn($"ConnectionPage: Gateway /health connectivity probe failed for {GatewayUrlHelper.SanitizeForDisplay(httpUrl)}: {ex.Message}");
-                    firstProbeError ??= ex;
-                }
-            }
-
-            if (ct.IsCancellationRequested) return;
-
-            if (response != null && response.IsSuccessStatusCode)
-            {
-                AddTestResultText.Text = $"✓ {LocalizationHelper.GetString("ConnectionPage_GatewayReachable")}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
-            }
-            else if (response != null)
-            {
-                AddTestResultText.Text = $"⚠ {string.Format(LocalizationHelper.GetString("ConnectionPage_GatewayRespondedWith"), (int)response.StatusCode)}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
-            }
-            else
-            {
-                AddTestResultText.Text = $"✗ {LocalizationHelper.GetString("ConnectionPage_CannotReachGateway")}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
-            }
-        }
-        // slopwatch-ignore: SW003 Shutdown cancellation or disposal is expected and the caller already preserves the safe state.
-        catch (OperationCanceledException) { /* debounce or page nav */ }
-        catch (Exception ex)
-        {
-            if (!ct.IsCancellationRequested)
-            {
-                Logger.Warn($"ConnectionPage: Gateway connectivity test failed for {GatewayUrlHelper.SanitizeForDisplay(rawUrl)}: {ex.Message}");
-                AddTestResultText.Text = "✗ Unable to test gateway connection. Check the URL and try again.";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
-            }
-        }
+            GatewayProbeOutcome.Reachable => ($"✓ {LocalizationHelper.GetString("ConnectionPage_GatewayReachable")}", "SystemFillColorSuccessBrush"),
+            GatewayProbeOutcome.ErrorStatus => ($"⚠ {string.Format(LocalizationHelper.GetString("ConnectionPage_GatewayRespondedWith"), statusCode)}", "SystemFillColorCautionBrush"),
+            GatewayProbeOutcome.Unreachable => ($"✗ {LocalizationHelper.GetString("ConnectionPage_CannotReachGateway")}", "SystemFillColorCriticalBrush"),
+            _ => ("✗ Unable to test gateway connection. Check the URL and try again.", "SystemFillColorCriticalBrush"),
+        };
+        AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[brush];
+        // This test reruns while the URL is typed, so its result is announced politely.
+        AutomationAnnouncer.Announce(this, AddTestResultText.Text);
     }
 
     private void OnAddSave(object sender, RoutedEventArgs e) =>
@@ -2908,6 +2912,7 @@ public sealed partial class ConnectionPage : Page
     {
         var tag = ActiveAddPaneTag();
         AddResultText.Text = "";
+        StopConnectivityTest();
         try
         {
             switch (tag)
@@ -2996,6 +3001,7 @@ public sealed partial class ConnectionPage : Page
 
             _editingGatewayId = null;
             _userIntent = UserIntent.None;
+            StopConnectivityTest();
             LoadSavedGateways();
             RefreshFromSnapshot(_lastSnapshot);
         }
@@ -3089,6 +3095,7 @@ public sealed partial class ConnectionPage : Page
                 {
                     _editingGatewayId = null;
                     _userIntent = UserIntent.None;
+                    StopConnectivityTest();
                     LoadSavedGateways();
                     RefreshFromSnapshot(_lastSnapshot);
                 }
@@ -3303,12 +3310,12 @@ public sealed partial class ConnectionPage : Page
         // Pre-fill the Direct pane and enter AddGateway mode. User types
         // the token there and clicks Save & connect.
         _editingGatewayId = null;
+        _userIntent = UserIntent.AddingGateway;
         DirectUrlBox.Text = url;
         DirectTokenBox.Text = "";
         DirectNameBox.Text = "";
         AddDirectItem.IsSelected = true;
         ShowAddPane("direct");
-        _userIntent = UserIntent.AddingGateway;
         RefreshFromSnapshot(_lastSnapshot);
     }
 
