@@ -61,6 +61,29 @@ public sealed class WizardOnboardingPolicyTests
     }
 
     [Theory]
+    [InlineData("""[{"value":"quickstart"},{"value":"advanced"},{"value":"import"}]""", "quickstart")]
+    [InlineData("""[{"value":"keep-model"},{"value":"quickstart"},{"value":"advanced"},{"value":"import"}]""", "keep-model")]
+    [InlineData("""[{"value":"quickstart"},{"value":"advanced"}]""", "quickstart")]
+    public void LocalizedSetupModeIsManagedSoImportCannotPrecedeTheOptionalAppsHandoff(string options, string expected)
+    {
+        var step = JsonSerializer.Deserialize<JsonElement>(
+            $$"""{"id":"random","type":"select","message":"\u8bbe\u7f6e\u6a21\u5f0f","options":{{options}}}""");
+        Assert.Equal(expected, WizardOnboardingPolicy.Evaluate(step).Answer);
+        if (options.Contains("import"))
+            AssertConflict(Resolve(step, "import"), "import");
+    }
+
+    [Fact]
+    public void LocalizedSelectWithOtherValuesStaysVisible()
+    {
+        var step = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"select","message":"\u8bbe\u7f6e\u6a21\u5f0f","options":[
+              {"value":"quickstart"},{"value":"advanced"},{"value":"reset"}]}
+            """);
+        Assert.Equal(WizardOnboardingAction.Show, WizardOnboardingPolicy.Evaluate(step).Action);
+    }
+
+    [Theory]
     [InlineData("Configure skills now? (recommended)")]
     [InlineData("Install Gateway service?")]
     public void OptionalInstallConfirmationsAreDeclined(string message)

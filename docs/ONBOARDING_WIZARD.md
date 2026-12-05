@@ -127,13 +127,18 @@ random step IDs or option positions. The Optional apps checkpoint is the excepti
 its non-sensitive `note` titles are matched exactly in all three Gateway 2026.12.2
 wizard locales (English, Simplified Chinese and Traditional Chinese), regardless
 of the Companion language. This is a compatibility fallback because the
-[published step producer](https://github.com/openclaw/openclaw/blob/6e46f58af28c423cfd1c3be984fa150a1dea465d/src/wizard/session.ts)
+[published step producer](https://github.com/openclaw/openclaw/blob/8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7/src/wizard/session.ts)
 assigns random IDs and supplies no semantic note key. The titles come from
 `wizard.finalize.optionalApps` in that revision's
-[wizard translations](https://github.com/openclaw/openclaw/tree/6e46f58af28c423cfd1c3be984fa150a1dea465d/src/wizard/i18n/locales).
+[wizard translations](https://github.com/openclaw/openclaw/tree/8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7/src/wizard/i18n/locales).
 New or changed translations, other unknown/localized prompts and missing skip
 options still stay visible (or require a headless answer) rather than receiving
-guessed answers. Configured channels/search are deferred, not intentionally disabled.
+guessed answers. Setup mode is also identified by its stable option values
+(`keep-model`, `quickstart`, `advanced`, `import`) in every locale and answered
+like the English prompt. A visible localized prompt would let a user choose
+`import`, whose migration promotion is acknowledged only after
+`finalizeSetupWizard` returns, so the Optional apps handoff would cancel it
+midway. Configured channels/search are deferred, not intentionally disabled.
 
 #### Headless answers and Companion-managed steps
 

@@ -58,7 +58,8 @@ public static class WizardOnboardingPolicy
         if (type != "select")
             return show;
         if (message.Equals("Onboarding mode", StringComparison.OrdinalIgnoreCase) ||
-            message.Equals("Setup mode", StringComparison.OrdinalIgnoreCase))
+            message.Equals("Setup mode", StringComparison.OrdinalIgnoreCase) ||
+            IsSetupModeOptionSet(options))
             return Choose(options, "keep-model", "quickstart");
         if (message.Equals("Config handling", StringComparison.OrdinalIgnoreCase))
             return Choose(options, "keep");
@@ -68,6 +69,18 @@ public static class WizardOnboardingPolicy
             return Choose(options, "skip", "__skip__");
         return show;
     }
+
+    // Localized Setup mode is identified by its stable option values. It must stay managed:
+    // choosing "import" would defer migration promotion past the Optional apps handoff.
+    private static bool IsSetupModeOptionSet(IReadOnlyList<WizardOptionValue> options) =>
+        options.Any(option => option.Value == "quickstart") &&
+        options.Any(option => option.Value == "advanced") &&
+        options.All(option => SetupModeValues.Contains(option.Value));
+
+    private static readonly HashSet<string> SetupModeValues = new(StringComparer.Ordinal)
+    {
+        "keep-model", "quickstart", "advanced", "import",
+    };
 
     private static WizardOnboardingDecision Choose(IReadOnlyList<WizardOptionValue> options, params string[] values)
     {
