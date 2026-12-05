@@ -44,6 +44,31 @@ public class Qwen4CatalogTests
     }
 
     [Fact]
+    public void Qwen4_OffersOnlyMeasuredContextTiers()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+
+        Assert.Equal(
+            ["ctx-262144-f16", "ctx-131072-f16", "ctx-131072-q8_0", "ctx-65536-f16", "ctx-65536-q8_0"],
+            LocalModelCatalog.GetProfiles(model).Select(profile => profile.Id).ToArray());
+    }
+
+    // Peak GPU memory llama-server used on an RTX 5090 with the recipe, filling each
+    // context to within 8,192 tokens.
+    [Theory]
+    [InlineData("ctx-131072-f16", 29_770_121_216)]
+    [InlineData("ctx-131072-q8_0", 28_622_979_072)]
+    [InlineData("ctx-65536-f16", 27_423_408_128)]
+    public void Qwen4Profiles_KeepHalfAGibibyteAboveMeasuredRtx5090Peaks(string profileId, long measuredBytes)
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        LocalInferenceRunProfile profile = LocalModelCatalog.FindProfile(model, profileId)!;
+
+        Assert.True(LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(model, profile) >=
+            measuredBytes + 512L * 1024 * 1024);
+    }
+
+    [Fact]
     public void Qwen4_UsesMeasuredSingleStreamMtpRecipe()
     {
         LocalModelRunRecipe recipe = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!.Recipe;

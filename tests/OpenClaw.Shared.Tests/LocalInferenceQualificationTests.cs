@@ -614,24 +614,21 @@ public class LocalInferenceQualificationTests
     [Fact]
     public void Evaluate_UnsetModelChoosesHighestPriorityModelThatFitsTotalCapacity()
     {
-        // Selection fits total capacity; free memory only marks the GPU busy. A 5090
-        // with its desktop holding 1.6 GiB keeps Qwen4 and is asked to free memory.
+        // The first two are RTX 5090 readings: Windows keeps about 1.7 GB of an idle
+        // card out of CUDA's free memory.
         var cases = new[]
         {
-            (TotalBytes: 34_190_458_880L, FreeBytes: 33_800_000_000L,
-                Status: LocalInferenceEligibilityStatus.Eligible,
-                ModelId: LocalModelCatalog.Qwen4_35BModelId,
-                ContextTokens: LocalModelCatalog.ReducedContextTokens,
-                Precision: KvCachePrecision.F16,
-                RequiredBytes: 32_983_813_888L),
             (TotalBytes: 34_190_458_880L, FreeBytes: 32_432_455_680L,
-                Status: LocalInferenceEligibilityStatus.EligibleButBusy,
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
                 ContextTokens: LocalModelCatalog.ReducedContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 32_983_813_888L),
+                RequiredBytes: 30_836_330_240L),
+            (TotalBytes: 34_162_016_256L, FreeBytes: 32_499_564_544L,
+                ModelId: LocalModelCatalog.Qwen4_35BModelId,
+                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                Precision: KvCachePrecision.F16,
+                RequiredBytes: 30_836_330_240L),
             (TotalBytes: 24 * GiB, FreeBytes: 24 * GiB,
-                Status: LocalInferenceEligibilityStatus.Eligible,
                 ModelId: LocalModelCatalog.Qwen38_27BModelId,
                 ContextTokens: LocalModelCatalog.MinimumContextTokens,
                 Precision: KvCachePrecision.F16,
@@ -647,7 +644,7 @@ public class LocalInferenceQualificationTests
             LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
                 Hardware(RuntimeArchitecture.X64, gpu));
 
-            Assert.Equal(testCase.Status, result.Status);
+            Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
             Assert.Equal(testCase.ModelId, result.Plan?.Model.Id);
             Assert.Equal(testCase.ContextTokens, result.Plan?.Profile.ContextTokens);
             Assert.Equal(testCase.Precision, result.Plan?.Profile.KeyCachePrecision);
@@ -937,7 +934,7 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan!.Model.Id);
         Assert.Equal(LocalModelCatalog.NativeContextTokens, result.Plan.Profile.ContextTokens);
-        Assert.Equal(39_157_829_376L, result.RequiredTotalMemoryBytes);
+        Assert.Equal(36_473_474_816L, result.RequiredTotalMemoryBytes);
 
         // 45 GiB (48.32e9) under-states what a real 48GB-SKU Spark reports through
         // cuMemGetInfo (48.72e9 measured), so a fit here is the conservative check that

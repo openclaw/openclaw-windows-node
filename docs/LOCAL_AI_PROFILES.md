@@ -128,9 +128,17 @@ their original names in the Hugging Face cache, or Local AI refuses to start.
 
 The recipe uses MTP with two draft tokens, a 1,024-token micro-batch and one
 parallel request. A 32 GB GPU gets 131,072 context tokens with F16 KV; 24 GB GPUs
-keep Qwen3.8 27B. The download is about 36.2 GB, plus the compatibility copy of
-the first split. Qwen4's chat template accepts only the Off, Low, High and XHigh
-efforts. The Gateway hides Minimal, and Medium, the default level, sends High.
+keep Qwen3.8 27B. Its workspace reserves come from peak memory measured on an RTX
+5090 and RTX Spark, because the shared reserves overstate its needs by 2 GiB or
+more.
+
+The download is about 36.2 GB, plus the compatibility copy of the first split, so
+setup asks for 34 GiB free on each destination, or 68 GiB when the runtime and
+Hugging Face cache share a volume. Without that space, a discrete GPU is offered
+Qwen3.8 27B instead.
+
+Qwen4's chat template accepts only the Off, Low, High and XHigh efforts. The
+Gateway hides Minimal, and Medium, the default level, sends High.
 
 ## Experimental Bonsai 2 profile
 
