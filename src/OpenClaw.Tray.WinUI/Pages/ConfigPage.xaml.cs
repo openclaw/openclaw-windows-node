@@ -44,6 +44,8 @@ public sealed partial class ConfigPage : Page
     private ConfigEditorSnapshot _serverSnapshot = ConfigEditorSnapshot.Empty;
     private ConfigEditorSnapshot _editSnapshot = ConfigEditorSnapshot.Empty;
     private IOperatorGatewayClient? _permissionClient;
+    // Test seam: mounted UI tests have no App or Gateway, so they set this to exercise unlocked editing.
+    private Func<ConfigPermissionState>? _permissionStateOverride = null;
 
     private string _selectedPath = "";
     private string? _searchPath;
@@ -430,6 +432,20 @@ public sealed partial class ConfigPage : Page
 
         var nodeSchema = ConfigEditorModel.ResolveSchemaAtPath(GetSchemaRoot(_lastSchema.Value), path);
         var displayElement = ConfigEditorModel.ApplyRelativeChanges(element, path, _pendingChanges);
+        // Sensitive arrays compare edits with what is shown before the user touched them: the Gateway
+        // value for lists without a draft, and the pinned config Save diffs against for drafted lists.
+        var saveBase = GetPreviewSnapshot();
+        var baseline = element;
+        if (saveBase.HasRoot)
+        {
+            var drafted = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var draftPath in _pendingChanges.Keys)
+            {
+                if (TryGetElementAtPath(saveBase.Root, draftPath, out var saved))
+                    drafted[draftPath] = saved.Clone();
+            }
+            baseline = ConfigEditorModel.ApplyRelativeChanges(element, path, drafted);
+        }
         var sectionDirty = CountPathsUnder(path, _pendingChanges.Keys) > 0;
         ResetSectionButton.Visibility = sectionDirty ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedJsonPreview(path, element, displayElement);
@@ -442,7 +458,7 @@ public sealed partial class ConfigPage : Page
             if (TryBuildRootLeafSchema(nodeSchema, out var leafSchema))
             {
                 var editor = new SchemaConfigEditor();
-                editor.LoadSchema(leafSchema, displayElement);
+                editor.LoadSchema(leafSchema, displayElement, baseline);
                 editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
                 editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
                 DetailPanel.Children.Add(editor);
@@ -475,7 +491,7 @@ public sealed partial class ConfigPage : Page
         if (nodeSchema.HasValue && displayElement.ValueKind == JsonValueKind.Object)
         {
             var editor = new SchemaConfigEditor();
-            editor.LoadSchema(nodeSchema.Value, displayElement);
+            editor.LoadSchema(nodeSchema.Value, displayElement, baseline);
             editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
             editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
             DetailPanel.Children.Add(editor);
@@ -535,6 +551,17 @@ public sealed partial class ConfigPage : Page
         {
             var fullPath = string.IsNullOrEmpty(sectionPath) ? path : $"{sectionPath}.{path}";
             _validationErrors[fullPath] = error;
+        }
+
+        // Invalid JSON drops its pending value but must keep the config it was edited from.
+        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && _serverSnapshot.HasRoot &&
+            !ReferenceEquals(_editSnapshot, _serverSnapshot))
+        {
+            // With no edits left, Save diffs against the newer Gateway config. The open editor still compares
+            // against the old one, so re-render it after this event finishes. Edits made before then are
+            // kept by the re-render, which applies pending changes.
+            _editSnapshot = _serverSnapshot;
+            DispatcherQueue.TryEnqueue(RestoreSelectedDetail);
         }
 
         RenderTree();
@@ -1285,7 +1312,10 @@ public sealed partial class ConfigPage : Page
 
     private ConfigPermissionState GetConfigPermissionState()
     {
-        var client = CurrentApp.GatewayClient;
+        if (_permissionStateOverride is { } overrideState)
+            return overrideState();
+
+        var client = (Microsoft.UI.Xaml.Application.Current as App)?.GatewayClient;
         if (client == null || !client.IsConnectedToGateway)
             return ConfigPermissionState.Disconnected;
 
