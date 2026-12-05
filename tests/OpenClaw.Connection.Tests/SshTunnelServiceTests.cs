@@ -383,4 +383,33 @@ public sealed class SshTunnelServiceTests
                 4321,
                 DateTime.UtcNow));
     }
+
+    [Fact]
+    public async Task WaitForCurrentForwardReady_IsFalseWithoutMatchingRunningTunnel()
+    {
+        using var service = new SshTunnelService(NullLogger.Instance);
+
+        Assert.False(await service.WaitForCurrentForwardReadyAsync(
+            new SshTunnelConfig("user", "host", 18789, 45678),
+            CancellationToken.None));
+    }
+
+    [Fact]
+    public void ValidateListenerOwnership_RejectsForeignIpv6LoopbackBesideTheOwnedForward()
+    {
+        // Browsers may try [::1] for localhost; a foreign listener there must fail the check.
+        var startedAt = DateTime.UtcNow;
+        var snapshot = new WindowsTcpListenerSnapshotResult(
+            [
+                new WindowsTcpListenerInfo(
+                    IPAddress.Loopback, 45678, 4321, "ssh", @"C:\Windows\System32\OpenSSH\ssh.exe", startedAt),
+                new WindowsTcpListenerInfo(
+                    IPAddress.IPv6Loopback, 45678, 9999, "other", @"C:\other.exe", startedAt)
+            ],
+            Ipv4Complete: true,
+            Ipv6Complete: true);
+
+        Assert.Throws<InvalidOperationException>(
+            () => SshTunnelService.ValidateListenerOwnership(snapshot, 45678, 4321, startedAt));
+    }
 }

@@ -4390,7 +4390,25 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         new DashboardBrowser(
             async url => await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url)), Logger.Info).OpenAsync,
         reportFailure,
-        () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId));
+        () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId),
+        ResolveDashboardSshTunnel,
+        tunnel => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, CancellationToken.None)
+            ?? Task.FromResult(false));
+
+    private SshTunnelConfig? ResolveDashboardSshTunnel()
+    {
+        // EnsureSshTunnelConfigured runs the settings tunnel regardless of the record, so keep it as the fallback.
+        if (_gatewayRegistry?.GetActive()?.SshTunnel is { } activeTunnel)
+            return activeTunnel;
+        if (_settings is not { UseSshTunnel: true } settings)
+            return null;
+        return new SshTunnelConfig(
+            settings.SshTunnelUser,
+            settings.SshTunnelHost,
+            settings.SshTunnelRemotePort,
+            settings.SshTunnelLocalPort,
+            SshPort: settings.SshTunnelSshPort);
+    }
 
     // ── IAppCommands implementation ─────────────────────────────────────
 
