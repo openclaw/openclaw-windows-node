@@ -456,7 +456,7 @@ Executed sequentially. Most steps are small classes in their own files under
 | 13 | `CleanupStaleDistroStep` | Unregister a leftover WSL distro only when durable app ownership and the live current-user registration base path agree, and remove an orphaned VHD directory automatically only with a path-bound marker; explicit destructive confirmation may override |
 | 14 | `CleanupStaleGatewayStep` | Stop orphaned gateway service, remove config |
 | 15 | `PreflightPortStep` | Check gateway port is available |
-| 16 | `CreateWslInstanceStep` | Directly install a fresh app-owned WSL distro; never export a user's Ubuntu distro |
+| 16 | `CreateWslInstanceStep` | Directly install a fresh app-owned WSL distro; never export a user's Ubuntu distro; a plain file already at the managed install path is preserved unless destructive consent was given |
 | 17 | `ConfigureWslInstanceStep` | Write wsl.conf, create user, set dirs |
 | 18 | `ValidateWslLockdownStep` | Verify WSL isolation settings are applied |
 | 19 | `InstallCliStep` | Run install script inside WSL |

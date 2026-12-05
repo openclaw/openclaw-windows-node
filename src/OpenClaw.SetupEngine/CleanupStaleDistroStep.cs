@@ -153,7 +153,7 @@ public sealed class CleanupStaleDistroStep : SetupStep
             "No path-bound OpenClaw ownership marker matches the managed install path.");
     }
 
-    private static bool HasExplicitDestructiveConsent(
+    internal static bool HasExplicitDestructiveConsent(
         SetupContext ctx,
         string distroName)
         => ctx.Config.ConfirmDestructive ||

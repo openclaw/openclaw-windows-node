@@ -4583,7 +4583,7 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateWslInstance_RemovesStaleFileAtInstallPathBeforeInstalling()
+    public async Task CreateWslInstance_RemovesStaleFileAtInstallPathWhenConsentGiven()
     {
         var installed = false;
         var commands = new FakeCommandRunner(args =>
@@ -4602,7 +4602,7 @@ public class SetupStepsTests : IDisposable
 
             return Fail($"unexpected args: {string.Join(' ', args)}");
         });
-        var ctx = CreateContext(commands: commands);
+        var ctx = CreateContext(new SetupConfig { ConfirmDestructive = true }, commands);
         var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
         Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
         File.WriteAllText(installPath, "stale");
@@ -4612,6 +4612,30 @@ public class SetupStepsTests : IDisposable
         Assert.True(result.IsSuccess, result.Message);
         Assert.False(File.Exists(installPath));
         Assert.Contains(commands.Calls, c => c.Arguments.Contains("--install"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateWslInstance_PreservesUnownedFileAtInstallPathWithoutConsent(bool headless)
+    {
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("")
+                : Fail($"unexpected args: {string.Join(' ', args)}"));
+        var ctx = CreateContext(new SetupConfig { Headless = headless }, commands);
+        var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
+        Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
+        File.WriteAllText(installPath, "someone else's file");
+
+        var result = await new CreateWslInstanceStep().ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("does not own", result.Message);
+        Assert.Equal("someone else's file", await File.ReadAllTextAsync(installPath));
+        Assert.DoesNotContain(commands.Calls, c => c.Arguments.Contains("--install"));
+        if (headless)
+            Assert.Contains("--confirm-destructive", result.Message);
     }
 
     [Fact]

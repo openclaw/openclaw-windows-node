@@ -84,7 +84,7 @@ public sealed class CreateWslInstanceStep : SetupStep
         if (WslInstallSupport.ContainsDistro(existing.Stdout, distro))
             return StepResult.Fail($"Target WSL distro '{distro}' still exists after cleanup; refusing to create a new gateway over unknown state.");
 
-        var pathCheck = EnsureInstallPathReady(installPath);
+        var pathCheck = EnsureInstallPathReady(ctx, distro, installPath);
         if (!pathCheck.IsSuccess)
             return pathCheck;
 
@@ -146,13 +146,20 @@ public sealed class CreateWslInstanceStep : SetupStep
         return verify.Result;
     }
 
-    private static StepResult EnsureInstallPathReady(string installPath)
+    private static StepResult EnsureInstallPathReady(SetupContext ctx, string distro, string installPath)
     {
         if (File.Exists(installPath))
         {
             if (File.GetAttributes(installPath).HasFlag(FileAttributes.ReparsePoint))
                 return StepResult.Fail($"App-owned WSL install path '{installPath}' is a reparse point; remove it manually and retry setup.");
 
+            // The distro cleanup step only inspects directories, so a plain file at the managed
+            // install path carries no ownership proof. Removing it needs the same explicit consent
+            // as unregistering an unowned distro or deleting an unowned data directory.
+            if (!CleanupStaleDistroStep.HasExplicitDestructiveConsent(ctx, distro))
+                return BuildUnownedInstallPathFailure(ctx, installPath);
+
+            ctx.Logger.Info($"Removing non-directory entry at app-managed WSL install path: {installPath}");
             File.Delete(installPath);
             return StepResult.Ok();
         }
@@ -171,6 +178,18 @@ public sealed class CreateWslInstanceStep : SetupStep
 
         Directory.Delete(installPath);
         return StepResult.Ok();
+    }
+
+    private static StepResult BuildUnownedInstallPathFailure(SetupContext ctx, string installPath)
+    {
+        ctx.Logger.Decision(
+            $"File at app-managed WSL install path '{installPath}' is not proven OpenClaw-owned",
+            "preserve existing data");
+        var recovery = ctx.Config.Headless
+            ? "Rerun SetupEngine with --confirm-destructive to replace it."
+            : "Remove it manually, or return to the start of OpenClaw setup and confirm its permanent replacement.";
+        return StepResult.Terminal(
+            $"A file that OpenClaw does not own occupies the app-managed WSL install path '{installPath}' and was preserved. {recovery}");
     }
 
     private static async Task<FreshDistroVerification> VerifyFreshDistro(SetupContext ctx, string distro, string installPath, CancellationToken ct)
