@@ -37,6 +37,11 @@ public sealed class SetupConfig
     public int RollbackTimeoutSeconds { get; set; } = 60;
     public bool CleanBeforeRun { get; set; }
     public bool DryRun { get; set; }
+    /// <summary>
+    /// Set only by --confirm-destructive. Grants consent to remove WSL state that is not proven
+    /// app-owned and to run a live uninstall. Runtime-only, so a config file cannot grant it.
+    /// </summary>
+    [JsonIgnore]
     public bool ConfirmDestructive { get; set; }
     [JsonIgnore]
     public string? ConfirmedDestructiveDistroName { get; set; }

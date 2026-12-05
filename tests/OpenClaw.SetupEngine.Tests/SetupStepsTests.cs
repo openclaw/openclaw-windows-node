@@ -757,6 +757,27 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
+    public void CleanupStaleDistro_ConfigFileCannotGrantDestructiveConsent()
+    {
+        var path = Path.Combine(_tempDir, "setup-config.json");
+        File.WriteAllText(path, """{"DistroName": "OpenClawGateway", "confirmDestructive": true}""");
+
+        Assert.True(SetupConfig.TryLoadFromFile(path, out var config, out var error), error);
+        Assert.False(config.ConfirmDestructive);
+
+        var ctx = CreateContext(config);
+        var expectedInstallPath = Path.Combine(_localTempDir, "wsl", "OpenClawGateway");
+        var registered = new CleanupStaleDistroStep(
+            new FakeWslRegistrationInspector(
+                new WslRegistrationInspection(WslRegistrationInspectionStatus.Unavailable)))
+            .EnsureRegisteredDistroCleanupAllowed(ctx, "OpenClawGateway", expectedInstallPath);
+        var orphan = CleanupStaleDistroStep.EnsureOrphanDirectoryCleanupAllowed(ctx, "OpenClawGateway");
+
+        Assert.Equal(StepOutcome.FailedTerminal, registered!.Outcome);
+        Assert.Equal(StepOutcome.FailedTerminal, orphan!.Outcome);
+    }
+
+    [Fact]
     public void CleanupStaleDistro_HeadlessFailureExplainsCliOverride()
     {
         var ctx = CreateContext(new SetupConfig
