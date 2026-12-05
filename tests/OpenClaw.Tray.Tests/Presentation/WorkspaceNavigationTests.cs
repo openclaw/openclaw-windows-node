@@ -768,6 +768,8 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("ListenOnceAsync(args, cancellationToken, OnTranscription, OnAudioLevel)", capture);
         Assert.Contains("!cancellationToken.IsCancellationRequested && _pageActive", capture);
         Assert.Contains("generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost)", capture);
+        Assert.Contains("var preview = new VoiceCapturePreviewGate();", capture);
+        Assert.Contains("preview.Complete(", capture);
     }
 
     [Fact]
@@ -807,8 +809,9 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("_reactorHost?.SetHostVisible(false)", suspension);
         Assert.DoesNotContain("DisposeReactorHost();", suspension);
         Assert.Contains("_reactorHost?.SetHostVisible(!_sessionRemoved)", chat);
-        Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceTranscript(text)", chat);
-        Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceAudioLevel(level)", chat);
+        Assert.Contains("() => host?.SetVoiceTranscript(text)", chat);
+        Assert.Contains("() => host?.SetVoiceAudioLevel(level)", chat);
+        Assert.Contains("preview.Complete(", chat);
         Assert.Contains("e.Key == global::Windows.System.VirtualKey.E ||", workspace);
         // AltGr is Ctrl+Alt; search must not swallow AltGr text input (#2312).
         Assert.Contains("else if (ctrl && !alt && (e.Key == global::Windows.System.VirtualKey.K ||", workspace);
