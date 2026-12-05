@@ -876,7 +876,9 @@ identity and are not isolated by `OPENCLAW_TRAY_DATA_DIR`, so a fresh isolated d
 still targets the same distro as the normal profile. Without `--replace-existing`, the
 handler also passes `--preserve-existing`, so the engine re-checks this under the shared
 setup lock and a run that loses a race with another profile preserves that profile's
-distro. It also refuses while a tray holds the single-instance mutex for the same data dir.
+distro. The run holds the tray's single-instance mutex for its whole duration: a tray
+that is already running refuses the run (exit code 2), and a tray started during setup
+sees the setup process as the instance owner and cannot overlap it.
 
 A distro or distro data directory that is not proven to be app-owned is never
 replaced headlessly. Setup refuses with exit code 2 even with `--replace-existing`,

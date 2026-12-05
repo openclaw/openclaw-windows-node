@@ -19,13 +19,18 @@ namespace OpenClawTray;
 /// user to interactive setup or manual removal. The distro and local data dir come from the app
 /// identity and are shared across OPENCLAW_TRAY_DATA_DIR profiles. Without --replace-existing
 /// the engine receives --preserve-existing: it re-checks admission while holding SetupRunLock's
-/// shared-target lock, and CleanupStaleDistroStep refuses to remove any distro.
+/// shared-target lock, and CleanupStaleDistroStep refuses to remove any distro. The whole run
+/// holds the tray's single-instance mutex, so a normal startup cannot overlap it.
 /// </remarks>
 internal static class CliSetupHandler
 {
     // Held until process exit, like App._innoMigrationLease, so a concurrent Store
     // migration sees this install as active for the whole setup run.
     private static IDisposable? s_migrationLease;
+
+    // Held until process exit so normal startup cannot overlap the pipeline. A tray that
+    // started first makes TryAcquire fail; a tray started during setup sees this owner.
+    private static Mutex? s_instanceLock;
 
     public static async Task RunAsync(string[] args)
     {
@@ -53,8 +58,16 @@ internal static class CliSetupHandler
         if (PackageHelper.IsPackaged)
             return Fail(2, "Headless setup is not available in the packaged (MSIX) app. Run setup from the app instead.");
 
-        if (IsTrayRunning())
-            return Fail(2, "OpenClaw is running for this data directory. Quit it before running headless setup.");
+        switch (TrayInstanceLock.TryAcquire(
+                    Environment.GetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR"),
+                    out s_instanceLock,
+                    out var instanceLockError))
+        {
+            case TrayInstanceLockResult.AlreadyInUse:
+                return Fail(2, "OpenClaw is running for this data directory. Quit it before running headless setup.");
+            case TrayInstanceLockResult.Unavailable:
+                return Fail(2, $"Headless setup could not take the OpenClaw single-instance lock: {instanceLockError}");
+        }
 
         // A completed Store migration retires this unpackaged install; setup must not recreate its
         // gateway. The guidance that normal startup shows in a dialog goes to stderr here.
@@ -120,22 +133,5 @@ internal static class CliSetupHandler
     {
         Console.Error.WriteLine($"ERROR: {message}");
         return exitCode;
-    }
-
-    // Mirrors the single-instance mutex name computed in App.OnLaunchedAsync.
-    private static bool IsTrayRunning()
-    {
-        var mutexName = AppIdentity.MutexBaseName;
-        if (Environment.GetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR") is { Length: > 0 } dataDir)
-        {
-            var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(dataDir));
-            mutexName = $"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}";
-        }
-
-        if (!Mutex.TryOpenExisting(mutexName, out var mutex))
-            return false;
-
-        mutex.Dispose();
-        return true;
     }
 }

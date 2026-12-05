@@ -691,8 +691,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // CLI headless setup: explicit dev/automation command; never shows tray or windows.
         // Runs before the Store migration admission guard, which presents a window: CliSetupHandler
         // refuses in packaged builds, where that guard applies, and checks Inno migration completion
-        // without UI. It does not take the single-instance mutex; CliSetupHandler refuses while a
-        // tray for this data dir holds it.
+        // without UI. CliSetupHandler holds the single-instance mutex for the whole run, so a tray
+        // cannot start while setup changes app-owned state.
         if (_startupArgs.Contains(CliSetupCommandLine.HeadlessSetupFlag, StringComparer.OrdinalIgnoreCase))
         {
             await CliSetupHandler.RunAsync(_startupArgs);
@@ -708,25 +708,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var activation = GetLaunchActivation();
         string? protocolUri = activation.ProtocolUri;
 
-        // Single instance check - keep mutex alive for app lifetime.
-        // When running with an isolated data dir (tests), suffix the mutex name so
-        // the test instance does not collide with the user's regular tray app.
-        // String.GetHashCode() is randomized per process since .NET Core 2.1, so
-        // two test runs against the same data dir would otherwise pick different
-        // mutex names — and `Math.Abs(int.MinValue)` overflows. Use a stable
-        // SHA-256 prefix instead. CliSetupHandler.IsTrayRunning mirrors this.
+        // Single instance check - keep mutex alive for app lifetime. TrayInstanceLock
+        // owns the name and the isolation suffix; headless setup acquires the same
+        // mutex for its whole run.
         // NOTE: The build variant's bare mutex name is also referenced by
         // installer.iss `AppMutex=` for install/uninstall race coordination.
         // The suffixed test-isolation variant is
         // intentionally not covered by AppMutex — production installs only
         // ever use the unsuffixed name.
-        var mutexName = AppIdentity.MutexBaseName;
-        if (DataDirOverride is not null)
-        {
-            var hash = System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(DataDirOverride));
-            mutexName = $"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}";
-        }
+        var mutexName = TrayInstanceLock.GetMutexName(DataDirOverride);
         _mutex = new Mutex(true, mutexName, out bool createdNew);
         var ownsMutex = createdNew;
         _nativeRestartRecovery = new NativeRestartRecoveryStore(AppIdentity.ResolveRoamingDataDirectory());
