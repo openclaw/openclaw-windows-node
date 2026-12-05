@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using OpenClaw.Shared;
@@ -7,6 +8,7 @@ using OpenClaw.Shared.Telemetry;
 using OpenClaw.Connection;
 using OpenClaw.Connection.NativeGateway;
 using OpenClaw.TestSupport;
+using OpenClaw.TestSupport.Gateway;
 
 namespace OpenClaw.Connection.Tests;
 
@@ -16,6 +18,242 @@ public class GatewayConnectionManagerTests : IDisposable
     private static readonly TimeSpan StepTimeout =
         int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_GATEWAY_STEP_TIMEOUT_SECONDS"), out var stepSeconds) && stepSeconds > 0
             ? TimeSpan.FromSeconds(stepSeconds) : TimeSpan.FromSeconds(15);
+
+    [Fact]
+    public async Task GatewayUpdateDefersAutomaticRepairButAllowsReconnectUntilTheSameRunFinishes()
+    {
+        const string gatewayId = "managed";
+        var runId = Guid.NewGuid().ToString();
+        var otherRunId = Guid.NewGuid().ToString();
+        SetupGateway(gatewayId, "ws://localhost:18789");
+        _resolver.OperatorCredential = new GatewayCredential("token", false, "test");
+        await _manager.ConnectAsync(gatewayId);
+        var client = Assert.Single(_factory.CreatedClients).DataClient;
+        var processMessage = typeof(OpenClawGatewayClient).GetMethod(
+            "ProcessMessage", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(processMessage);
+
+        void PublishUpdate(string id, string status, long revision) =>
+            processMessage.Invoke(client, [JsonSerializer.Serialize(new
+            {
+                type = "event",
+                @event = "update.run.changed",
+                payload = new { runId = id, phase = "restarting", status, updatedAtMs = revision }
+            })]);
+
+        void PublishShutdown(object payload) =>
+            processMessage.Invoke(client, [JsonSerializer.Serialize(new
+            {
+                type = "event",
+                @event = "shutdown",
+                payload
+            })]);
+
+        PublishShutdown(new { reason = "gateway restarting", restartExpectedMs = 1500 });
+        Assert.True(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        PublishShutdown(new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
+        Assert.False(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        PublishUpdate(runId, "running", 100);
+        Assert.True(_manager.IsAutomaticReconnectAllowed(gatewayId));
+        Assert.False(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        Assert.True(_manager.IsAutomaticGatewayRepairAllowed("another-gateway"));
+
+        PublishUpdate(otherRunId, "failed", 101);
+        PublishUpdate(runId, "succeeded", 99);
+        Assert.False(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+
+        PublishUpdate(runId, "succeeded", 102);
+        PublishUpdate(runId, "running", 100);
+        PublishShutdown(new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
+        Assert.True(_manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+    }
+
+    [Fact]
+    public async Task GatewayUpdate_ReconcilesTransientReceiptFailureWithoutAnotherHandshake()
+    {
+        const string gatewayId = "gateway-update-receipt";
+        const string runId = "b69f3fe7-4546-4cf6-8f02-dbc7d10d6437";
+        var token = Guid.NewGuid().ToString("N");
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreateUpdateRestart(runId, firstReceiptUnavailable: true), token);
+        SetupGateway(gatewayId, server.Endpoint.ToString());
+        _resolver.OperatorCredential = new GatewayCredential(
+            token, false, CredentialResolver.SourceSharedGatewayToken);
+        // The receipt retry advances immediately; only the real socket reconnect takes wall time.
+        using var manager = new GatewayConnectionManager(
+            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance,
+            reconnectDelay: _ => Task.CompletedTask);
+        var handshakes = 0;
+        manager.OperatorClientChanged += (_, change) =>
+        {
+            if (change.NewClient is { } client)
+                client.HandshakeSucceeded += (_, _) => Interlocked.Increment(ref handshakes);
+        };
+
+        await manager.ConnectAsync(gatewayId);
+        await WaitUntilAsync(() => Volatile.Read(ref handshakes) == 1);
+        await server.PublishUpdateRestartAsync(runId);
+        await WaitUntilAsync(() => !manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        await server.CloseConnectionsAsync();
+        await WaitUntilAsync(() => manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        await server.WaitForCompletedRequestAsync("update.runs.get", occurrence: 2)
+            .WaitAsync(StepTimeout);
+
+        Assert.Equal(2, Volatile.Read(ref handshakes));
+        var receiptOutcomes = server.Requests
+            .Where(request => request.Method == "update.runs.get")
+            .Select(request => request.Outcome)
+            .ToArray();
+        Assert.True(receiptOutcomes.Length == 2,
+            $"Expected exactly two update.runs.get requests (error:UNAVAILABLE, then ok) but saw {receiptOutcomes.Length}: " +
+            $"[{string.Join(", ", receiptOutcomes)}]. A third request means the manager retried after the receipt was confirmed.");
+        Assert.Equal(new[] { "error:UNAVAILABLE", "ok" }, receiptOutcomes);
+    }
+
+    [Fact]
+    public async Task GatewayUpdate_ReconnectWithoutRunningReceiptRestoresCrashRepair()
+    {
+        const string gatewayId = "gateway-update-unknown-receipt";
+        var token = Guid.NewGuid().ToString("N");
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreateUpdateRestart(Guid.NewGuid().ToString()), token);
+        SetupGateway(gatewayId, server.Endpoint.ToString());
+        _resolver.OperatorCredential = new GatewayCredential(
+            token, false, CredentialResolver.SourceSharedGatewayToken);
+        using var manager = new GatewayConnectionManager(
+            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance);
+        var handshakes = 0;
+        manager.OperatorClientChanged += (_, change) =>
+        {
+            if (change.NewClient is { } client)
+                client.HandshakeSucceeded += (_, _) => Interlocked.Increment(ref handshakes);
+        };
+
+        await manager.ConnectAsync(gatewayId);
+        await WaitUntilAsync(() => Volatile.Read(ref handshakes) == 1);
+        // The reconnected Gateway has no receipt for this run, so it cannot confirm the update
+        // is still running. A later outage must take the crash path.
+        await server.PublishUpdateRestartAsync(Guid.NewGuid().ToString());
+        await WaitUntilAsync(() => !manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        await server.CloseConnectionsAsync();
+        await WaitUntilAsync(() => manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+
+        Assert.Equal(2, Volatile.Read(ref handshakes));
+        Assert.Single(server.Requests, request => request.Method == "update.runs.get");
+    }
+
+    [Fact]
+    public async Task GatewayUpdateThatDoesNotReturnFallsBackToCrashRepair()
+    {
+        const string gatewayId = "managed";
+        var clock = new ManualClock();
+        SetupGateway(gatewayId, "ws://localhost:18789");
+        _resolver.OperatorCredential = new GatewayCredential("token", false, "test");
+        using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, clock: clock);
+        await manager.ConnectAsync(gatewayId);
+        var client = Assert.Single(_factory.CreatedClients).DataClient;
+        typeof(OpenClawGatewayClient)
+            .GetMethod("ProcessMessage", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(client, [JsonSerializer.Serialize(new
+            {
+                type = "event",
+                @event = "shutdown",
+                payload = new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = Guid.NewGuid().ToString() }
+            })]);
+
+        clock.UtcNow += GatewayConnectionManager.GatewayUpdateRestartWindow - TimeSpan.FromSeconds(1);
+        Assert.False(manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        clock.UtcNow += TimeSpan.FromSeconds(1);
+        Assert.True(manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+    }
+
+    private sealed class ManualClock : IClock
+    {
+        public DateTime UtcNow { get; set; } = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    }
+
+    [Fact]
+    public async Task ManagedWslUpdateReconnectRechecksTransientOwnershipBeforeUsingSharedCredentials()
+    {
+        const string gatewayId = "managed-update";
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = gatewayId,
+            Url = "ws://localhost:18789",
+            IsLocal = true,
+            SetupManagedDistroName = "OpenClawGateway",
+            SharedGatewayToken = "shared-token",
+        });
+        _registry.SetActive(gatewayId);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "shared-token", false, CredentialResolver.SourceSharedGatewayToken);
+        var owned = new GatewayEndpointProvenance(
+            GatewayEndpointProvenanceKind.ExpectedManagedGateway, 18789, ProcessId: 42);
+        var provenance = owned;
+        using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            endpointProvenanceProbe: (_, _) => Task.FromResult(provenance));
+
+        await manager.ConnectAsync(gatewayId);
+        var client = Assert.Single(_factory.CreatedClients).DataClient;
+        var reconnect = client.ReconnectAuthorizationAsync!;
+        var changed = new GatewayEndpointProvenance(GatewayEndpointProvenanceKind.UnknownListener, 18789,
+            FailureReason: GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged);
+        provenance = changed;
+        Assert.False((await reconnect(CancellationToken.None)).Retryable);
+
+        var processMessage = typeof(OpenClawGatewayClient).GetMethod(
+            "ProcessMessage", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(processMessage);
+        processMessage.Invoke(client, [JsonSerializer.Serialize(new
+        {
+            type = "event",
+            @event = "shutdown",
+            payload = new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = Guid.NewGuid().ToString() }
+        })]);
+
+        foreach (var transient in new[]
+        {
+            changed,
+            changed with { FailureReason = GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening },
+            new GatewayEndpointProvenance(GatewayEndpointProvenanceKind.NoListener, 18789),
+        })
+        {
+            provenance = transient;
+            var decision = await reconnect(CancellationToken.None);
+            Assert.False(decision.Allowed);
+            Assert.True(decision.Retryable);
+            Assert.Equal(GatewayErrorKind.Network, decision.FailureKind);
+            var handshake = await client.HandshakeAuthorizationAsync!(CancellationToken.None);
+            Assert.False(handshake.Allowed);
+            Assert.False(handshake.Retryable);
+        }
+
+        provenance = changed with { FailureReason = GatewayEndpointProvenanceFailureReason.None };
+        var conflict = await reconnect(CancellationToken.None);
+        Assert.False(conflict.Allowed);
+        Assert.False(conflict.Retryable);
+        Assert.Equal(GatewayErrorKind.LocalPortConflict, conflict.FailureKind);
+        provenance = owned;
+        Assert.True((await reconnect(CancellationToken.None)).Allowed);
+    }
+
+    [Fact]
+    public async Task PublishedClientBindingRemainsTheOriginalRegistryTargetAfterLaterSwitch()
+    {
+        SetupGateway("binding-first", "wss://first.example");
+        _registry.AddOrUpdate(new GatewayRecord { Id = "binding-next", Url = "wss://next.example" });
+        _resolver.OperatorCredential = new GatewayCredential("token", false, "test");
+        var events = new List<OperatorClientChangedEventArgs>();
+        _manager.OperatorClientChanged += (_, args) => events.Add(args);
+        await _manager.ConnectAsync("binding-first");
+        var original = Assert.Single(events, args => args.NewClient is not null);
+        await _manager.SwitchGatewayAsync("binding-next");
+        Assert.Equal("binding-next", _manager.CurrentSnapshot.GatewayId);
+        Assert.Equal("binding-first", original.GatewayRecordId);
+        Assert.NotSame(original.NewClient, _manager.OperatorClient);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -5258,10 +5496,10 @@ public class GatewayConnectionManagerTests : IDisposable
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        var started = Stopwatch.GetTimestamp();
         while (!condition())
         {
-            if (DateTime.UtcNow >= deadline)
+            if (Stopwatch.GetElapsedTime(started) >= StepTimeout)
                 throw new TimeoutException("Condition was not met before the timeout.");
 
             // slopwatch-ignore: SW004 Test delay is an intentional bounded async wait; replacing it would change the scenario under test.

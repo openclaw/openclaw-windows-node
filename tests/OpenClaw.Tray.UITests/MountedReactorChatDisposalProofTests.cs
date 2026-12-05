@@ -250,6 +250,124 @@ public sealed class MountedReactorChatDisposalProofTests
         });
     }
 
+    [Fact]
+    public async Task RemovingActiveSession_PreservesOtherConversationDrafts()
+    {
+        await _ui.RunOnUIAsync(() =>
+        {
+            var page = new ChatPage();
+            _ui.Container.Children.Add(page);
+            var target = Assert.IsType<Border>(page.FindName("ChatHost"));
+            var dispatcher = new WinUIDispatcher(_ui.Dispatcher);
+            using var temp = new TempDirectory();
+            using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+            var provider = new NoopChatDataProvider();
+            var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+                provider, new(null, null, null, null), false);
+            var reactor = new ReactorHostControl();
+            reactor.Mount(_ => Empty());
+            target.Child = reactor;
+            using var mounted = new MountedReactorChat(
+                target, reactor, new ReactorChatHostCallbacks { AttachFiles = _ => { } },
+                new(provider, session));
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(ChatPage).GetField("_reactorHost", fields)!.SetValue(page, mounted);
+
+            session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread { Id = "other", Title = "Other", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
+                [], null, false, [], null, false, false) { Revision = 1 });
+            session.ViewModel.SetDraft("Other conversation draft");
+            session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread { Id = "removed", Title = "Removed", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
+                [], null, false, [], null, false, false) { Revision = 2 });
+            Assert.True(mounted.TryPrefillDraft("Removed conversation draft"));
+            Assert.False(mounted.TryPrefillDraft("Do not replace an existing draft"));
+            var removedAttachment = new ChatAttachment { FileName = "removed.txt" };
+            session.ViewModel.AddAttachments([removedAttachment]);
+
+            var selectedSessions = 0;
+            page.SessionSelected += (_, _) => selectedSessions++;
+
+            page.ClearRemovedSession("removed");
+
+            Assert.False(session.ViewModel.IsDisposed);
+            Assert.Null(page.CurrentSessionKey);
+            Assert.True(mounted.HasUnsentComposerContent);
+            page.OnComposerSessionSelected("late-session", "removed");
+            Assert.Equal(0, selectedSessions);
+            session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread { Id = "other", Title = "Other", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
+                [], null, false, [], null, false, false) { Revision = 3 });
+            Assert.Equal("Other conversation draft", session.ViewModel.Draft);
+            Assert.Empty(session.ViewModel.PendingAttachments);
+            mounted.ClearComposerDraft();
+            Assert.False(mounted.HasUnsentComposerContent);
+
+            typeof(ChatPage).GetField("_reactorHost", fields)!.SetValue(page, null);
+            _ui.Container.Children.Remove(page);
+        });
+    }
+
+    [Fact]
+    public async Task RemovingInactiveSession_DiscardsOnlyItsConversationDraft()
+    {
+        await _ui.RunOnUIAsync(() =>
+        {
+            var page = new ChatPage();
+            _ui.Container.Children.Add(page);
+            var target = Assert.IsType<Border>(page.FindName("ChatHost"));
+            var dispatcher = new WinUIDispatcher(_ui.Dispatcher);
+            using var temp = new TempDirectory();
+            using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+            var provider = new NoopChatDataProvider();
+            var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+                provider, new(null, null, null, null), false);
+            var reactor = new ReactorHostControl();
+            reactor.Mount(_ => Empty());
+            target.Child = reactor;
+            using var mounted = new MountedReactorChat(
+                target, reactor, new ReactorChatHostCallbacks { AttachFiles = _ => { } },
+                new(provider, session));
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(ChatPage).GetField("_reactorHost", fields)!.SetValue(page, mounted);
+
+            session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread { Id = "other", Title = "Other", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
+                [], null, false, [], null, false, false) { Revision = 1 });
+            session.ViewModel.SetDraft("Other conversation draft");
+            session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread { Id = "removed", Title = "Removed", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
+                [], null, false, [], null, false, false) { Revision = 2 });
+            session.ViewModel.SetDraft("Removed conversation draft");
+            session.ViewModel.AddAttachments([new ChatAttachment { FileName = "removed.txt" }]);
+            session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread { Id = "other", Title = "Other", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
+                [], null, false, [], null, false, false) { Revision = 3 });
+
+            page.DiscardSessionDraft("removed");
+
+            Assert.Equal("other", page.CurrentSessionKey);
+            Assert.Equal("Other conversation draft", session.ViewModel.Draft);
+            Assert.Empty(session.ViewModel.PendingAttachments);
+            Assert.True(mounted.HasUnsentComposerContent);
+            session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread { Id = "removed", Title = "Removed", Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle },
+                [], null, false, [], null, false, false) { Revision = 4 });
+            Assert.Equal(string.Empty, session.ViewModel.Draft);
+            Assert.Empty(session.ViewModel.PendingAttachments);
+
+            typeof(ChatPage).GetField("_reactorHost", fields)!.SetValue(page, null);
+            _ui.Container.Children.Remove(page);
+        });
+    }
+
     public class UnusedClient : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? method, object?[]? args) =>

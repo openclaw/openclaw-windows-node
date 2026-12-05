@@ -13,9 +13,9 @@ public static class InteractiveGatewayCredentialResolver
     internal static GatewayCredential? ResolveForAssistantMediaHttpSurface(
         GatewayRecord record,
         GatewayCredential? fallback) =>
-        !string.IsNullOrWhiteSpace(record.SharedGatewayToken)
+        !string.IsNullOrWhiteSpace(record.OperatorSharedGatewayToken)
             ? new GatewayCredential(
-                record.SharedGatewayToken!,
+                record.OperatorSharedGatewayToken!,
                 IsBootstrapToken: false,
                 CredentialResolver.SourceSharedGatewayToken)
             : fallback is
@@ -68,10 +68,11 @@ public static class InteractiveGatewayCredentialResolver
             // For HTTP surfaces (chat), prefer SharedGatewayToken over DeviceToken.
             // DeviceToken is for WebSocket auth (auth.deviceToken); SharedGatewayToken
             // is for HTTP ?token= auth which the chat/dashboard endpoints expect.
-            if (!string.IsNullOrWhiteSpace(active.SharedGatewayToken))
+            // Tailscale sign-in never hands out the shared token.
+            if (!string.IsNullOrWhiteSpace(active.OperatorSharedGatewayToken))
             {
                 var sharedCredential = new GatewayCredential(
-                    active.SharedGatewayToken!,
+                    active.OperatorSharedGatewayToken!,
                     IsBootstrapToken: false,
                     CredentialResolver.SourceSharedGatewayToken);
                 if (authorizeCredential is not null &&
@@ -82,7 +83,7 @@ public static class InteractiveGatewayCredentialResolver
                 }
                 credential = new InteractiveGatewayCredential(
                     active.Url,
-                    active.SharedGatewayToken!,
+                    active.OperatorSharedGatewayToken!,
                     false,
                     CredentialResolver.SourceSharedGatewayToken);
                 return true;
@@ -107,7 +108,9 @@ public static class InteractiveGatewayCredentialResolver
                 return true;
             }
 
+            // Legacy settings hold the shared token, which Tailscale sign-in never hands out.
             if (active.NativePackageFamilyName is not null ||
+                active.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ||
                 !string.Equals(active.Url, effectiveGatewayUrl, StringComparison.OrdinalIgnoreCase))
             {
                 credential = null;

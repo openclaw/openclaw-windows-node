@@ -77,14 +77,14 @@
       "responseEnvelope": ["sessions"],
       "responseEnvelopeSource": "TryGetSessionsPayload(JsonElement payload",
       "responseFields": [
-        "key", "isMain", "status", "hasActiveRun", "hasActiveSubagentRun", "providerReview", "model", "label", "channel", "displayName",
+        "key", "isMain", "status", "hasActiveRun", "hasActiveSubagentRun", "backgroundProcessCount", "subagentRunState", "providerReview", "model", "label", "channel", "displayName",
         "derivedTitle", "modelProvider", "provider", "subject", "groupChannel", "room",
         "space", "chatType", "execNode", "placement", "parentSessionKey", "spawnDepth", "origin",
         "worktree", "classification", "agentId", "accountId", "peerKind", "isBackground", "sessionId", "thinkingLevel", "reasoningLevel", "reasoningDefault", "verboseLevel",
         "systemSent", "abortedLastRun", "inputTokens", "outputTokens", "totalTokens",
         "contextTokens", "updatedAt", "startedAt", "endedAt", "lastRunId", "runtimeMs", "pinned", "pinnedAt", "unread", "markedUnreadAt", "createdAt", "archived"
       ],
-      "notes": "Optional terminal-run duration and reasoning preferences verified at b896457970bfa1b2cef23ea16f3731ba73436b0c: src/config/sessions/session-run-lifecycle-projection.ts, src/gateway/session-utils-row.ts, ui/src/pages/chat/chat-turn-presentation.ts and ui/src/pages/chat/chat-reasoning.ts. Child liveness and detail-only providerReview verified in packages/gateway-protocol/src/session-row-fields.ts and schema/sessions-provider-review.ts at the same commit. Compact omission is not a deletion receipt. Missing fields remain unavailable; runtimeMs is consumed only for an exact terminal run/session match."
+      "notes": "Optional terminal-run duration and reasoning preferences verified at b896457970bfa1b2cef23ea16f3731ba73436b0c: src/config/sessions/session-run-lifecycle-projection.ts, src/gateway/session-utils-row.ts, ui/src/pages/chat/chat-turn-presentation.ts and ui/src/pages/chat/chat-reasoning.ts. Child liveness and detail-only providerReview verified in packages/gateway-protocol/src/session-row-fields.ts and schema/sessions-provider-review.ts at the same commit. At 9607124398c5b900b6fffe96d8ca3a08b7a53974, backgroundProcessCount is optional in packages/gateway-protocol/src/schema/sessions-row.ts; subagentRunState is an optional GatewaySessionRow extension in src/gateway/session-utils.types.ts and is not yet in SessionRowSchema. Compact omission is not a deletion receipt. Missing fields remain unavailable; runtimeMs is consumed only for an exact terminal run/session match."
     },
     {
       "method": "sessions.subscribe",

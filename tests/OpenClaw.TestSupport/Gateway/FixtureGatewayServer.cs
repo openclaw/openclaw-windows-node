@@ -70,6 +70,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     private readonly Dictionary<int, ActiveConnection> _authenticatedConnections = [];
     private readonly Dictionary<string, TaskCompletionSource> _historyGates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource> _responseGates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<JsonElement>> _interceptedRequests = new(StringComparer.Ordinal);
     private TaskCompletionSource? _sessionMutationGate;
     private TaskCompletionSource? _agentsListGate;
     private JsonElement? _agentsRoster;
@@ -260,6 +261,9 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             gate.TrySetResult();
         }
     }
+
+    public Task PublishUpdateRestartAsync(string runId) =>
+        BroadcastAsync("shutdown", new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
 
     public async Task CloseConnectionsAsync(CancellationToken cancellationToken = default)
     {
@@ -566,6 +570,22 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Takes the next request for one method before the scenario applies it and never replies.
+    /// The test decides when the Gateway applies it, for example after a disconnect loses the reply.
+    /// </summary>
+    public Task<JsonElement> InterceptNextRequest(string method)
+    {
+        var intercepted = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (!_interceptedRequests.TryAdd(method, intercepted))
+                throw new InvalidOperationException($"A {method} request is already intercepted.");
+        }
+        return intercepted.Task;
+    }
+
     /// <summary>Replaces only the synthetic agents.list response; authentication remains unchanged.</summary>
     public void SetAgentsRoster(JsonElement roster)
     {
@@ -652,6 +672,10 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             throw new ArgumentException("Only transcript reads may be overridden.", nameof(method));
         lock (_sync) _readResponses[method] = response;
     }
+
+    /// <summary>Inject a producer FORBIDDEN reply without exposing test-internal exception types.</summary>
+    public void ForbidProfileRead() => OverrideProfileRead(_ =>
+        throw new FixtureRequestException("FORBIDDEN", "Synthetic profile access failure."));
 
     public void OverrideSessionListRead(Func<JsonElement, object> response)
     {
@@ -830,6 +854,14 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         {
             ReleaseConnections(targets);
         }
+    }
+
+    /// <summary>Definite synthetic resolution for task-card/question-row layout proof.</summary>
+    public Task PublishTaskProofQuestionResolvedAsync(string id)
+    {
+        if (_scenario.TaskSuggestions is null) throw new InvalidOperationException("Task layout fixture required.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return BroadcastAsync("question.resolved", new { id, status = "answered" });
     }
 
     public Task NotifySessionsChangedAsync(CancellationToken cancellationToken = default) =>
@@ -1099,6 +1131,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
 
                     Task? gate;
                     Task<bool>? abortOutcome;
+                    TaskCompletionSource<JsonElement>? intercepted = null;
                     lock (_sync)
                     {
                         gate = method is "sessions.patch" or "sessions.delete" or "sessions.create"
@@ -1114,13 +1147,22 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                         if (_responseGates.TryGetValue(method!, out var responseGate))
                         {
                             if (gate is not null)
-                                throw new InvalidOperationException($"A response gate already applies to {method}.");
+                                throw GateConflict(requestIndex, $"A response gate already applies to {method}.");
                             gate = responseGate.Task;
+                        }
+                        // An interception never replies, so it would silently skip a held response.
+                        // Taking it under this lock keeps a concurrent registration from bypassing the check.
+                        if (_interceptedRequests.ContainsKey(method!))
+                        {
+                            if (gate is not null || abortOutcome is not null)
+                                throw GateConflict(requestIndex, $"Intercepting {method} would bypass its response gate.");
+                            if (parameters.ValueKind == JsonValueKind.Object)
+                                _interceptedRequests.Remove(method!, out intercepted);
                         }
                     }
                     pending.RemoveAll(task => task.IsCompletedSuccessfully);
                     pending.Add(RespondAsync(socket, sendLock, id!, method!, parameters, requestIndex, connectionId,
-                        gate, abortOutcome, connection.Token));
+                        gate, abortOutcome, intercepted, connection.Token));
                 }
             }
             catch (OperationCanceledException) when (connection.IsCancellationRequested ||
@@ -1170,7 +1212,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
 
     private async Task RespondAsync(
         WebSocket socket, SemaphoreSlim sendLock, string id, string method, JsonElement parameters,
-        int requestIndex, int connectionId, Task? gate, Task<bool>? abortOutcome, CancellationToken cancellationToken)
+        int requestIndex, int connectionId, Task? gate, Task<bool>? abortOutcome,
+        TaskCompletionSource<JsonElement>? intercepted, CancellationToken cancellationToken)
     {
         try
         {
@@ -1179,6 +1222,12 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             {
                 if (parameters.ValueKind != JsonValueKind.Object)
                     throw new FixtureRequestException("INVALID_PARAMS", "params must be an object.");
+                if (intercepted is not null)
+                {
+                    Complete(requestIndex, "intercepted");
+                    intercepted.TrySetResult(parameters.Clone());
+                    return;
+                }
                 if (method == "exec.approval.resolve" && Interactive is null)
                 {
                     var approvalId = ReadString(parameters, "id");
@@ -1352,6 +1401,13 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             SignalRequestChanged();
             return index;
         }
+    }
+
+    // A conflicting gate setup faults the connection. Record the request so it is not left pending.
+    private InvalidOperationException GateConflict(int requestIndex, string message)
+    {
+        Complete(requestIndex, "error:GATE_CONFLICT", unexpected: true);
+        return new InvalidOperationException(message);
     }
 
     private void Complete(int index, string outcome, bool unexpected = false)
@@ -1607,6 +1663,9 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             foreach (var gate in _historyGates.Values)
                 gate.TrySetCanceled(_lifetime.Token);
             _historyGates.Clear();
+            foreach (var intercepted in _interceptedRequests.Values)
+                intercepted.TrySetCanceled(_lifetime.Token);
+            _interceptedRequests.Clear();
             _sessionMutationGate?.TrySetCanceled();
             _sessionMutationGate = null;
             _chatSendGate?.TrySetCanceled();
