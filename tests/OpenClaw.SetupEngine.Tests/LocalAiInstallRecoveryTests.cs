@@ -2171,14 +2171,16 @@ public sealed class LocalAiInstallRecoveryTests
             localDataDir: localDataDirectory);
     }
 
+    // A single-file model keeps these receipts free of additional assets.
     private static LocalInferencePlan CatalogPlan()
     {
         LlamaRuntimeVariant runtime = LlamaRuntimeCatalog.Find(
             System.Runtime.InteropServices.Architecture.X64)!;
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen38_27BModelId)!;
         return new LocalInferencePlan(
             runtime,
-            LocalModelCatalog.Default,
-            LocalModelCatalog.GetProfiles(LocalModelCatalog.Default)[0],
+            model,
+            LocalModelCatalog.GetProfiles(model)[0],
             LocalInferenceModelSelectionOrigin.Default);
     }
 
