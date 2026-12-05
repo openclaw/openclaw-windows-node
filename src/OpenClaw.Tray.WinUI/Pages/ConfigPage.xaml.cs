@@ -46,6 +46,8 @@ public sealed partial class ConfigPage : Page
     // The config pending edits were first made against; kept after a stale-hash rejection.
     private ConfigEditorSnapshot _staleEditBase = ConfigEditorSnapshot.Empty;
     private IOperatorGatewayClient? _permissionClient;
+    // Test seam: mounted UI tests have no App or Gateway, so they set this to exercise unlocked editing.
+    private Func<ConfigPermissionState>? _permissionStateOverride = null;
 
     private string _selectedPath = "";
     private string? _searchPath;
@@ -161,7 +163,8 @@ public sealed partial class ConfigPage : Page
 
                 _lastConfig = configSnapshot;
                 _serverSnapshot = ConfigEditorModel.CaptureSnapshot(configSnapshot);
-                if (_pendingChanges.Count == 0)
+                // Invalid JSON drops its pending value but must keep the snapshot it was edited from.
+                if (_pendingChanges.Count == 0 && _validationErrors.Count == 0)
                     _editSnapshot = _serverSnapshot;
 
                 if (configSnapshot.TryGetProperty("path", out var pathEl) &&
@@ -515,7 +518,8 @@ public sealed partial class ConfigPage : Page
         if (IsConfigEditingLocked(GetConfigPermissionState()))
             return;
 
-        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
+        // Invalid JSON drops its pending change but keeps a validation error; its edits still started from _editSnapshot.
+        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
         foreach (var (path, value) in args.Changes)
@@ -1321,7 +1325,10 @@ public sealed partial class ConfigPage : Page
 
     private ConfigPermissionState GetConfigPermissionState()
     {
-        var client = CurrentApp.GatewayClient;
+        if (_permissionStateOverride is { } overrideState)
+            return overrideState();
+
+        var client = (Microsoft.UI.Xaml.Application.Current as App)?.GatewayClient;
         if (client == null || !client.IsConnectedToGateway)
             return ConfigPermissionState.Disconnected;
 

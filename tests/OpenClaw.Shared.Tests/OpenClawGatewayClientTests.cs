@@ -2623,8 +2623,10 @@ public class OpenClawGatewayClientTests
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
 
-    [Fact]
-    public async Task PatchConfigDetailedAsync_FailsWithoutRetryWhenTheSaveRequiresReplacePaths()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PatchConfigDetailedAsync_FailsWithoutRetryWhenTheSaveRequiresReplacePaths(bool hasReplacePath)
     {
         using var server = new LoopbackWebSocketServer();
         using var identity = new TempDirectory("config-patch-");
@@ -2636,9 +2638,16 @@ public class OpenClawGatewayClientTests
         using var config = JsonDocument.Parse("""{"agents":{"list":[{"id":"a"}]}}""");
 
         // Older Gateways merge id-keyed arrays, so a plain retry would report success and keep agent b.
+        // A draft with duplicate ids has no replace path, but must still fail on older Gateways.
+        string[] replacePaths = hasReplacePath ? ["agents.list"] : [];
         var responseTask = client.PatchConfigDetailedAsync(
-            config.RootElement, "original-hash", replacePaths: ["agents.list"], requireReplacePaths: true);
+            config.RootElement, "original-hash", replacePaths: replacePaths, requireReplacePaths: true);
         var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var firstDocument = JsonDocument.Parse(first))
+        {
+            Assert.Equal(replacePaths, firstDocument.RootElement.GetProperty("params").GetProperty("replacePaths")
+                .EnumerateArray().Select(p => p.GetString()));
+        }
         await server.SendTextAsync(JsonSerializer.Serialize(new
         {
             type = "res", id = ReadRequestId(first), ok = false,

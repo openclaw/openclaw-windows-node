@@ -246,9 +246,9 @@ public class ConfigEditorModelTests
     }
 
     [Fact]
-    public void PrepareSave_BlocksReplacedArraysWhoseHiddenEntriesCouldShift()
+    public void PrepareSave_BlocksSavesThatMoveHiddenValues()
     {
-        // Gateway restores each hidden entry from the stored entry at the same index.
+        // Gateway restores every hidden value from the stored value at the same position, replaced or not.
         const string Redacted = "__OPENCLAW_REDACTED__";
         using var document = JsonDocument.Parse($$"""
             {
@@ -261,9 +261,7 @@ public class ConfigEditorModelTests
             ConfigEditorModel.PrepareSave(document.RootElement, new Dictionary<string, object?> { [path] = value }, null);
         void AssertBlocked(string path, object? value)
         {
-            var plan = Save(path, value);
-            Assert.Equal([path], plan.ReplacePaths);
-            Assert.Equal([path], plan.ShiftedRedactions);
+            Assert.Equal([path], Save(path, value).ShiftedRedactions);
         }
         void AssertAllowed(string path, object? value, bool replaces)
         {
@@ -273,31 +271,79 @@ public class ConfigEditorModelTests
         }
         Dictionary<string, object?> Agent(string id, string token) => new() { ["id"] = id, ["token"] = token };
 
-        // [R, R] to [R] cannot say which stored value stays, and a moved R would restore its neighbour.
-        AssertBlocked("slack.webhookUrls", new[] { Redacted });
-        AssertBlocked("slack.webhookUrls", new[] { "https://retyped", Redacted });
+        AssertBlocked("slack.webhookUrls", new[] { Redacted, "https://retyped", Redacted });
         AssertBlocked("slack.keys", new[] { "a", Redacted });
+        // Inserts and reorders keep every entry, so they need no replacePaths, but still move hidden values.
+        AssertBlocked("slack.keys", new[] { "new", Redacted, "a", "b" });
+        Assert.Empty(Save("slack.keys", new[] { "new", Redacted, "a", "b" }).ReplacePaths);
+        AssertBlocked("slack.keys", new[] { "a", "b", Redacted });
+        // Hidden values that stay at their index are restored correctly.
+        AssertAllowed("slack.webhookUrls", new[] { Redacted }, replaces: true);
+        AssertAllowed("slack.webhookUrls", new[] { "https://retyped", Redacted }, replaces: true);
+        AssertAllowed("slack.webhookUrls", new[] { Redacted, "https://new" }, replaces: true);
         AssertAllowed("slack.webhookUrls", new[] { Redacted, Redacted, "https://new" }, replaces: false);
         AssertAllowed("slack.webhookUrls", new[] { "https://one", "https://two" }, replaces: true);
         AssertAllowed("slack.keys", new[] { Redacted, "a" }, replaces: true);
         AssertAllowed("slack.keys", new[] { Redacted, "x", "b" }, replaces: true);
 
-        // Ids identify entries, so only a hidden entry that moves is unsafe.
+        // Restoring is positional for id-keyed entries too, so a moved or reordered entry is unsafe.
         AssertBlocked("agents.list", new[] { Agent("b", Redacted) });
+        AssertBlocked("agents.list", new[] { Agent("b", Redacted), Agent("a", Redacted) });
         AssertAllowed("agents.list", new[] { Agent("a", Redacted) }, replaces: true);
         AssertAllowed("agents.list", new[] { Agent("b", "retyped") }, replaces: true);
+        AssertAllowed("agents.list", new[] { Agent("a", Redacted), Agent("b", Redacted), Agent("c", "new") }, replaces: false);
         Assert.True(Save("agents.list", new[] { Agent("a", Redacted) }).RemovesId);
         Assert.False(Save("slack.keys", new[] { Redacted, "a" }).RemovesId);
 
         // JSON-edited lists of objects without ids follow the same positional rule.
-        using var hooks = JsonDocument.Parse($$"""{ "hooks": [{ "url": "{{Redacted}}" }, { "url": "{{Redacted}}" }] }""");
+        using var hooks = JsonDocument.Parse($$"""
+            { "hooks": [{ "name": "a", "url": "{{Redacted}}" }, { "name": "b", "url": "{{Redacted}}" }] }
+            """);
         var hookPlan = ConfigEditorModel.PrepareSave(hooks.RootElement, new Dictionary<string, object?>
         {
-            ["hooks"] = new[] { new Dictionary<string, object?> { ["url"] = Redacted } },
+            ["hooks"] = new[] { new Dictionary<string, object?> { ["name"] = "b", ["url"] = Redacted } },
         }, null);
         Assert.Equal(["hooks"], hookPlan.ShiftedRedactions);
     }
 
+    [Fact]
+    public void PrepareSave_ChecksHiddenValuesInSiblingsOfAReplacedNestedList()
+    {
+        // Removing from one agent's tools sends agents.list[].urls, which Gateway applies to every agent.
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var document = JsonDocument.Parse($$"""
+            { "agents": { "list": [
+              { "id": "a", "urls": ["{{Redacted}}", "https://plain"] },
+              { "id": "b", "urls": ["https://x", "https://y"] }
+            ] } }
+            """);
+        using var edited = JsonDocument.Parse($$"""
+            [
+              { "id": "a", "urls": ["https://plain", "{{Redacted}}"] },
+              { "id": "b", "urls": ["https://x"] }
+            ]
+            """);
+
+        var plan = ConfigEditorModel.PrepareSave(document.RootElement,
+            new Dictionary<string, object?> { ["agents.list"] = edited.RootElement.Clone() }, null);
+
+        Assert.Equal(["agents.list[].urls"], plan.ReplacePaths);
+        Assert.Equal(["agents.list[].urls"], plan.ShiftedRedactions);
+    }
+
+    [Fact]
+    public void PrepareSave_MarksIdRemovalsEvenWhenTheDraftHasDuplicateIds()
+    {
+        using var document = JsonDocument.Parse("""{ "agents": { "list": [{ "id": "a" }, { "id": "b" }] } }""");
+        using var duplicated = JsonDocument.Parse("""[{ "id": "a" }, { "id": "a" }]""");
+
+        var plan = ConfigEditorModel.PrepareSave(document.RootElement,
+            new Dictionary<string, object?> { ["agents.list"] = duplicated.RootElement.Clone() }, null);
+
+        // The duplicate is left to the Gateway's rejection, but older Gateways must not report success.
+        Assert.Empty(plan.ReplacePaths);
+        Assert.True(plan.RemovesId);
+    }
     [Fact]
     public void PrepareSave_TreatsHiddenListsAsChangedWhenTheSaveIsStale()
     {

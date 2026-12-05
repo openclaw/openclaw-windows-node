@@ -146,7 +146,6 @@ internal static class ConfigEditorModel
     private sealed class ArrayScan
     {
         public SortedSet<string> Paths { get; } = new(StringComparer.Ordinal);
-        public SortedSet<string> ShiftedRedactions { get; } = new(StringComparer.Ordinal);
         public bool RemovesId { get; set; }
     }
 
@@ -162,7 +161,7 @@ internal static class ConfigEditorModel
     /// <summary>
     /// Builds a save from <paramref name="root"/>: the updated config, the replacePaths Gateway
     /// needs for removals, the removal paths that conflict with a stale <paramref name="editBase"/>,
-    /// and the replaced arrays whose hidden entries Gateway could restore at the wrong position.
+    /// and the arrays whose hidden entries Gateway could restore at the wrong position.
     /// A save with conflicts or shifted redactions must not be sent.
     /// </summary>
     public static ConfigSavePlan PrepareSave(
@@ -178,7 +177,9 @@ internal static class ConfigEditorModel
             var removals = replacePaths.Union(DestructiveArrayPaths(origin, ApplyChanges(origin, changes), changes));
             conflicts = ArrayPathsChangedSince(root, origin, removals.Order(StringComparer.Ordinal));
         }
-        return new ConfigSavePlan(updated, replacePaths, conflicts, [.. scan.ShiftedRedactions], scan.RemovesId);
+        var shifted = new SortedSet<string>(StringComparer.Ordinal);
+        CollectShiftedRedactions(root, updated, "", shifted);
+        return new ConfigSavePlan(updated, replacePaths, conflicts, [.. shifted], scan.RemovesId);
     }
 
     /// <summary>
@@ -223,11 +224,6 @@ internal static class ConfigEditorModel
             else if (!PreservesEntries(before, after))
             {
                 scan.Paths.Add(path);
-                // Without ids, dropping one of several hidden entries ([R, R] to [R]) is ambiguous.
-                var kept = after.EnumerateArray().Count(ContainsRedaction);
-                if (MovesRedaction(before, after) ||
-                    (kept > 0 && kept < before.EnumerateArray().Count(ContainsRedaction)))
-                    scan.ShiftedRedactions.Add(path);
             }
             return;
         }
@@ -247,21 +243,21 @@ internal static class ConfigEditorModel
         JsonElement before, JsonElement after, string path, ArrayScan scan)
     {
         var afterById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var duplicateIds = false;
         foreach (var entry in after.EnumerateArray())
         {
-            if (EntryId(entry) is not { } id)
-                continue;
-            // Leave duplicate ids to the Gateway's duplicate-id rejection, which replacePaths would skip.
-            if (!afterById.TryAdd(id, entry))
-                return;
+            if (EntryId(entry) is { } id && !afterById.TryAdd(id, entry))
+                duplicateIds = true;
         }
         // Gateway merges id-keyed arrays and keeps omitted entries, so removing an id needs a replace.
-        if (before.EnumerateArray().Any(entry => !afterById.ContainsKey(EntryId(entry)!)))
+        var removesId = before.EnumerateArray().Any(entry => !afterById.ContainsKey(EntryId(entry)!));
+        scan.RemovesId |= removesId;
+        // Leave duplicate ids to the Gateway's duplicate-id rejection, which replacePaths would skip.
+        if (duplicateIds)
+            return;
+        if (removesId)
         {
             scan.Paths.Add(path);
-            scan.RemovesId = true;
-            if (MovesRedaction(before, after))
-                scan.ShiftedRedactions.Add(path);
             return;
         }
         foreach (var entry in before.EnumerateArray())
@@ -289,14 +285,34 @@ internal static class ConfigEditorModel
         return inRoot == inOrigin && (!inRoot || (!ContainsRedaction(current) && JsonElement.DeepEquals(current, original)));
     }
 
-    // Gateway restores a hidden value from the stored entry at the same index, so a hidden entry
-    // is safe in a replaced array only if it is unchanged at its original index.
-    private static bool MovesRedaction(JsonElement before, JsonElement after)
+    // Gateway restores every hidden value in config.patch from the stored config at the same
+    // position, whether or not the array is replaced. A hidden array entry is safe only where it
+    // is unchanged at its original index, or is the same id-keyed entry with its hidden values in place.
+    private static void CollectShiftedRedactions(JsonElement before, JsonElement after, string path, SortedSet<string> shifted)
     {
-        var original = before.EnumerateArray().ToArray();
-        return after.EnumerateArray().Select((entry, index) => (entry, index)).Any(pair =>
-            ContainsRedaction(pair.entry) &&
-            (pair.index >= original.Length || !JsonElement.DeepEquals(pair.entry, original[pair.index])));
+        if (after.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in after.EnumerateObject())
+            {
+                if (before.ValueKind == JsonValueKind.Object && before.TryGetProperty(property.Name, out var original))
+                    CollectShiftedRedactions(original, property.Value, path.Length == 0 ? property.Name : path + "." + property.Name, shifted);
+            }
+            return;
+        }
+        if (after.ValueKind != JsonValueKind.Array)
+            return;
+        JsonElement[] entries = before.ValueKind == JsonValueKind.Array ? [.. before.EnumerateArray()] : [];
+        var index = 0;
+        foreach (var entry in after.EnumerateArray())
+        {
+            var i = index++;
+            if (!ContainsRedaction(entry))
+                continue;
+            if (i < entries.Length && EntryId(entry) is { } id && EntryId(entries[i]) == id)
+                CollectShiftedRedactions(entries[i], entry, path + "[]", shifted);
+            else if (i >= entries.Length || !JsonElement.DeepEquals(entry, entries[i]))
+                shifted.Add(path);
+        }
     }
 
     private static bool ContainsRedaction(JsonElement value) => value.ValueKind switch

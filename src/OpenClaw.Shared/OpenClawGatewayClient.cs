@@ -2533,7 +2533,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     {
         var raw = fullConfig.GetRawText();
         // Older Gateways reject unknown config.patch properties, so only send replacePaths when needed.
-        object payload = (baseHash, replacePaths is { Count: > 0 }) switch
+        // A required but empty list is still sent, so older Gateways fail instead of keeping a removed id.
+        var sendReplacePaths = replacePaths is { Count: > 0 } || requireReplacePaths;
+        replacePaths ??= [];
+        object payload = (baseHash, sendReplacePaths) switch
         {
             (not null, true) => new { raw, baseHash, replacePaths },
             (not null, false) => new { raw, baseHash },
@@ -2550,7 +2553,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 RawResponse = response.ValueKind == JsonValueKind.Undefined ? null : response.GetRawText(),
             };
         }
-        catch (Exception ex) when (replacePaths is { Count: > 0 } &&
+        catch (Exception ex) when (sendReplacePaths &&
             ex.Message.Contains(UnsupportedReplacePathsError, StringComparison.Ordinal))
         {
             if (requireReplacePaths)
