@@ -76,6 +76,10 @@ public sealed record IsolatedGatewayStatus(
 {
     public bool SupportsLaunchReceipts { get; init; }
     public IsolatedGatewayLaunch? Launch { get; init; }
+    public bool ReportedFailure { get; init; }
+    public string? FailureDetail { get; init; }
+    public NativeGatewayRecoveryCapabilities? RecoveryCapabilities { get; init; }
+    public NativeGatewayMaintenanceNotice? Maintenance { get; init; }
 
     /// <summary>
     /// Whether the package reports the Gateway running on <paramref name="port"/>. A package that
@@ -99,6 +103,86 @@ public sealed record IsolatedGatewayStatus(
     private static bool IsReasonCode(string value) =>
         value.Length is > 0 and <= 64 && value[0] != '-' &&
         value.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
+}
+
+public sealed record NativeGatewayMaintenanceStore(
+    string Kind,
+    int FoundVersion,
+    int SupportedVersion);
+
+public sealed record NativeGatewayMaintenanceNotice(
+    string Direction,
+    IReadOnlyList<NativeGatewayMaintenanceStore> Stores,
+    string Action);
+
+public sealed record NativeGatewayRecoveryCapabilities(
+    int Version,
+    bool RepairOperations,
+    bool PassiveStatus,
+    bool ArtifactPreparation,
+    int? DoctorUpdatePhaseProtocol)
+{
+    public string PackageVersion { get; init; } = string.Empty;
+    public string? Reason { get; init; }
+
+    public bool SupportsRepairCheck =>
+        Version == 1 && RepairOperations && DoctorUpdatePhaseProtocol == 1;
+
+    public bool SupportsPassiveStatus => Version == 1 && PassiveStatus;
+}
+
+public sealed record NativeGatewayRecoveryTarget(
+    string ApplicationId,
+    string SandboxId,
+    string Generation,
+    string PackageVersion,
+    string ApplicationDirectory)
+{
+    public bool Matches(NativeGatewayRecoveryTarget other) =>
+        string.Equals(ApplicationId, other.ApplicationId, StringComparison.Ordinal) &&
+        string.Equals(SandboxId, other.SandboxId, StringComparison.Ordinal) &&
+        Generation == other.Generation &&
+        string.Equals(PackageVersion, other.PackageVersion, StringComparison.Ordinal) &&
+        string.Equals(ApplicationDirectory, other.ApplicationDirectory, StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed record NativeGatewayRecoveryOperation(
+    string Id,
+    NativeGatewayRecoveryTarget Target,
+    string Phase,
+    string Outcome,
+    bool Restart,
+    bool StartRevoked,
+    bool BackupVerified,
+    bool DoctorCompleted,
+    bool AdmissionConfirmed,
+    bool StartConfirmed,
+    string? Reason);
+
+public sealed record NativeGatewayRecoveryOperationResult(
+    string Outcome,
+    NativeGatewayRecoveryOperation? Operation,
+    string? Reason);
+
+public sealed record NativeGatewayPassiveStatus(
+    NativeGatewayRecoveryTarget? Target,
+    bool? ExpectedRunning,
+    string SessionState,
+    string GatewayState,
+    string Observation,
+    string? Reason,
+    string? OperationId,
+    NativeGatewayRecoveryOperationResult? Operation,
+    NativeGatewayRecoveryCapabilities? RecoveryCapabilities);
+
+public sealed class NativeGatewayMaintenanceException(
+    NativeGatewayMaintenanceNotice maintenance,
+    NativeGatewayRecoveryCapabilities? recoveryCapabilities)
+    : NativeGatewayContractException(
+        "The Gateway data needs maintenance before this Gateway package can start.")
+{
+    public NativeGatewayMaintenanceNotice Maintenance { get; } = maintenance;
+    public NativeGatewayRecoveryCapabilities? RecoveryCapabilities { get; } = recoveryCapabilities;
 }
 
 /// <summary>The package's redacted diagnostics ZIP as reported by <c>clawctl collect-logs --json</c>.</summary>
@@ -158,4 +242,25 @@ public interface INativeGatewayRuntime : IAsyncDisposable
     Task<GatewayEndpointProvenance> InspectAsync(GatewayRecord record, CancellationToken cancellationToken);
     /// <summary>Fresh ownership inspection without starting or waiting for a lifecycle operation. Busy runtimes deny handoff.</summary>
     GatewayEndpointProvenance Inspect(GatewayRecord record);
+}
+
+/// <summary>Versioned, package-backed recovery observations and explicit recovery requests.</summary>
+public interface INativeGatewayRecoveryRuntime
+{
+    Task<NativeGatewayPassiveStatus?> GetRecoveryStatusAsync(
+        GatewayRecord record,
+        NativeGatewayRecoveryCapabilities expectedCapabilities,
+        CancellationToken cancellationToken);
+
+    Task<NativeGatewayRecoveryOperationResult?> StartRecoveryOperationAsync(
+        GatewayRecord record,
+        NativeGatewayRecoveryCapabilities expectedCapabilities,
+        string operationId,
+        CancellationToken cancellationToken);
+
+    Task<NativeGatewayRecoveryOperationResult?> GetRecoveryOperationAsync(
+        GatewayRecord record,
+        NativeGatewayRecoveryCapabilities expectedCapabilities,
+        string operationId,
+        CancellationToken cancellationToken);
 }

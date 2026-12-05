@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using OpenClaw.Connection;
+using OpenClaw.Connection.NativeGateway;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Sessions;
 using OpenClawTray.Helpers;
@@ -59,6 +60,13 @@ public sealed partial class ConnectionPage : Page
     private bool _gatewayHostActionInProgress;
     private CancellationTokenSource? _gatewayHostActionCts;
     private string? _gatewayHostStatusGatewayId;
+    private string? _nativeGatewayRecoveryGatewayId;
+    private string? _nativeGatewayRecoveryOperationId;
+    private string? _nativeGatewayRecoveryStatusResourceKey;
+    private bool _nativeGatewayRecoveryActionInProgress;
+    // Advances when the relevant gateway changes or the page unloads, so a recovery request
+    // that completes afterwards cannot write its result into the replacement state.
+    private int _nativeGatewayRecoveryEpoch;
     // Tracks which gateway record the Add Gateway form is currently editing
     // (set by OnSavedRowEdit / OnEditTunnelSettings; null = creating a brand
     // new record). Used by DoDirectConnectFromAddFormAsync so a URL change
@@ -198,6 +206,9 @@ public sealed partial class ConnectionPage : Page
             _gatewayHostActionCts = null;
         }
         _gatewayHostActionInProgress = false;
+        // Keep the tracked operation ID so a reloaded page queries it instead of starting another.
+        _nativeGatewayRecoveryActionInProgress = false;
+        _nativeGatewayRecoveryEpoch++;
         if (_appState != null) _appState.PropertyChanged -= OnAppStateChanged;
     }
 
@@ -316,6 +327,15 @@ public sealed partial class ConnectionPage : Page
             savedCount,
             userIntent: _userIntent,
             localNode: localNode);
+
+        if (!string.Equals(_nativeGatewayRecoveryGatewayId, plan.RelevantGatewayId, StringComparison.Ordinal))
+        {
+            _nativeGatewayRecoveryGatewayId = plan.RelevantGatewayId;
+            _nativeGatewayRecoveryOperationId = null;
+            _nativeGatewayRecoveryStatusResourceKey = null;
+            _nativeGatewayRecoveryActionInProgress = false;
+            _nativeGatewayRecoveryEpoch++;
+        }
 
         _currentPlan = plan;
         ApplyPlan(plan);
@@ -1150,6 +1170,10 @@ public sealed partial class ConnectionPage : Page
         RecoveryAuthPasteBlock.Visibility = Visibility.Collapsed;
         RecoveryApproveCmdBlock.Visibility = Visibility.Collapsed;
         RecoveryRepairResultText.Visibility = Visibility.Collapsed;
+        RecoveryGatewayMaintenanceActions.Visibility =
+            plan.Recovery == RecoveryCategory.GatewayMaintenance
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
         RecoveryHelpHeaderText.Text = plan.RecoveryHeaderResourceKey is { } recoveryHeaderKey
             ? ResolvePlanText("", recoveryHeaderKey, plan)
@@ -1257,6 +1281,9 @@ public sealed partial class ConnectionPage : Page
             RecoveryApproveCmdBlock.Visibility = Visibility.Visible;
             RecoveryApproveCmdText.Text = plan.RecoveryApproveCommand;
         }
+
+        if (plan.Recovery == RecoveryCategory.GatewayMaintenance)
+            UpdateNativeGatewayRecoveryControls(plan);
     }
 
     private static string ResolvePlanText(
@@ -2533,6 +2560,215 @@ public sealed partial class ConnectionPage : Page
     {
         if (!string.IsNullOrEmpty(RecoveryApproveCmdText.Text))
             ClipboardHelper.CopyText(RecoveryApproveCmdText.Text);
+    }
+
+    private void OnStartGatewayRecovery(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            OnStartGatewayRecoveryAsync,
+            new OpenClawTray.AppLogger(),
+            nameof(OnStartGatewayRecovery));
+
+    private async Task OnStartGatewayRecoveryAsync()
+    {
+        var gatewayId = _currentPlan.RelevantGatewayId;
+        if (_connectionManager is null || gatewayId is null || !CanStartNativeGatewayRecovery())
+            return;
+
+        var epoch = _nativeGatewayRecoveryEpoch;
+        var confirmation = new ContentDialog
+        {
+            Title = LocalizationHelper.GetString("ConnectionPage_GatewayRecoveryConfirmTitle"),
+            Content = LocalizationHelper.GetString("ConnectionPage_GatewayRecoveryConfirmBody"),
+            PrimaryButtonText = LocalizationHelper.GetString("ConnectionPage_GatewayRecoveryConfirmButton"),
+            CloseButtonText = LocalizationHelper.GetString("ConnectionPage_GatewayRecoveryCancelButton"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot,
+        };
+        // The gateway, its maintenance, or another request can change while the dialog is open.
+        if (await confirmation.ShowAsync() != ContentDialogResult.Primary ||
+            !IsCurrentNativeGatewayRecovery(epoch, gatewayId) ||
+            !CanStartNativeGatewayRecovery())
+            return;
+
+        var operationId = Guid.NewGuid().ToString("N");
+        _nativeGatewayRecoveryOperationId = operationId;
+        _nativeGatewayRecoveryActionInProgress = true;
+        UpdateNativeGatewayRecoveryControls(_currentPlan);
+        try
+        {
+            var result = await _connectionManager.StartNativeGatewayRecoveryOperationAsync(
+                gatewayId, operationId);
+            if (!IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                return;
+            if (result is null)
+            {
+                _nativeGatewayRecoveryOperationId = null;
+                SetNativeGatewayRecoveryStatus("ConnectionPage_GatewayRecoveryUnsupported");
+                return;
+            }
+
+            ApplyNativeGatewayRecoveryResult(result);
+        }
+        catch (Exception error)
+        {
+            Services.Logger.Warn(
+                $"[ConnectionPage] Native Gateway recovery request could not be confirmed ({error.GetType().Name}).");
+            if (!IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                return;
+            try
+            {
+                var result = await _connectionManager.GetNativeGatewayRecoveryOperationAsync(
+                    gatewayId, operationId);
+                if (!IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                    return;
+                if (result is not null)
+                {
+                    ApplyNativeGatewayRecoveryResult(result, startUnconfirmed: true);
+                    return;
+                }
+            }
+            catch (Exception statusError)
+            {
+                Services.Logger.Warn(
+                    $"[ConnectionPage] Native Gateway recovery status could not be confirmed ({statusError.GetType().Name}).");
+                if (!IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                    return;
+            }
+
+            SetNativeGatewayRecoveryStatus("ConnectionPage_GatewayRecoveryUnknown");
+        }
+        finally
+        {
+            if (IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+            {
+                _nativeGatewayRecoveryActionInProgress = false;
+                UpdateNativeGatewayRecoveryControls(_currentPlan);
+            }
+        }
+    }
+
+    private bool CanStartNativeGatewayRecovery() =>
+        _currentPlan.CanStartGatewayRecovery &&
+        _nativeGatewayRecoveryOperationId is null &&
+        !_nativeGatewayRecoveryActionInProgress;
+
+    private bool IsCurrentNativeGatewayRecovery(int epoch, string gatewayId) =>
+        epoch == _nativeGatewayRecoveryEpoch &&
+        gatewayId == _currentPlan.RelevantGatewayId;
+
+    private void OnCheckGatewayRecoveryStatus(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            OnCheckGatewayRecoveryStatusAsync,
+            new OpenClawTray.AppLogger(),
+            nameof(OnCheckGatewayRecoveryStatus));
+
+    private async Task OnCheckGatewayRecoveryStatusAsync()
+    {
+        var gatewayId = _currentPlan.RelevantGatewayId;
+        if (_connectionManager is null ||
+            gatewayId is null ||
+            _nativeGatewayRecoveryActionInProgress)
+            return;
+
+        var operationId = _nativeGatewayRecoveryOperationId;
+        var check = _currentPlan.GetGatewayRecoveryCheck(operationId is not null);
+        if (check == GatewayRecoveryCheck.Unavailable)
+        {
+            SetNativeGatewayRecoveryStatus("ConnectionPage_GatewayRecoveryUnsupported");
+            return;
+        }
+
+        var epoch = _nativeGatewayRecoveryEpoch;
+        _nativeGatewayRecoveryActionInProgress = true;
+        UpdateNativeGatewayRecoveryControls(_currentPlan);
+        try
+        {
+            if (check == GatewayRecoveryCheck.Operation)
+            {
+                var result = await _connectionManager.GetNativeGatewayRecoveryOperationAsync(
+                    gatewayId, operationId!);
+                if (!IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                    return;
+                if (result is null)
+                    SetNativeGatewayRecoveryStatus("ConnectionPage_GatewayRecoveryUnsupported");
+                else
+                    ApplyNativeGatewayRecoveryResult(result);
+                return;
+            }
+
+            var status = await _connectionManager.GetNativeGatewayRecoveryStatusAsync(gatewayId);
+            if (!IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                return;
+            if (status is null)
+            {
+                SetNativeGatewayRecoveryStatus("ConnectionPage_GatewayRecoveryUnsupported");
+            }
+            else
+            {
+                var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(status);
+                _nativeGatewayRecoveryOperationId = projection.OperationId;
+                if (projection.Operation is { } operation)
+                    ApplyNativeGatewayRecoveryResult(operation);
+                else if (projection.StatusResourceKey is { } statusResourceKey)
+                    SetNativeGatewayRecoveryStatus(statusResourceKey);
+            }
+        }
+        catch (Exception error)
+        {
+            Services.Logger.Warn(
+                $"[ConnectionPage] Native Gateway recovery status could not be confirmed ({error.GetType().Name}).");
+            if (IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                SetNativeGatewayRecoveryStatus("ConnectionPage_GatewayRecoveryStatusUnavailable");
+        }
+        finally
+        {
+            if (IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+            {
+                _nativeGatewayRecoveryActionInProgress = false;
+                UpdateNativeGatewayRecoveryControls(_currentPlan);
+            }
+        }
+    }
+
+    private void ApplyNativeGatewayRecoveryResult(
+        NativeGatewayRecoveryOperationResult result,
+        bool startUnconfirmed = false)
+    {
+        var (operationId, statusResourceKey) = ConnectionPagePlan.ProjectNativeGatewayRecoveryResult(
+            result, _nativeGatewayRecoveryOperationId, startUnconfirmed);
+        _nativeGatewayRecoveryOperationId = operationId;
+        SetNativeGatewayRecoveryStatus(statusResourceKey);
+    }
+
+    private void UpdateNativeGatewayRecoveryControls(ConnectionPagePlan plan)
+    {
+        var supportsRepair = plan.CanStartGatewayRecovery;
+        var hasOperation = _nativeGatewayRecoveryOperationId is not null;
+        var canCheck = plan.GetGatewayRecoveryCheck(hasOperation) != GatewayRecoveryCheck.Unavailable;
+        RecoveryGatewayStartButton.Visibility = supportsRepair
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        RecoveryGatewayStartButton.IsEnabled =
+            supportsRepair &&
+            !hasOperation &&
+            !_nativeGatewayRecoveryActionInProgress;
+        RecoveryGatewayCheckStatusButton.Visibility = canCheck
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        RecoveryGatewayCheckStatusButton.IsEnabled =
+            canCheck && !_nativeGatewayRecoveryActionInProgress;
+
+        RecoveryGatewayMaintenanceStatusText.Text = LocalizationHelper.GetString(
+            _nativeGatewayRecoveryStatusResourceKey ??
+            (supportsRepair
+                ? "ConnectionPage_GatewayRecoveryReady"
+                : "ConnectionPage_GatewayRecoveryUnsupported"));
+    }
+
+    private void SetNativeGatewayRecoveryStatus(string resourceKey)
+    {
+        _nativeGatewayRecoveryStatusResourceKey = resourceKey;
+        RecoveryGatewayMaintenanceStatusText.Text = LocalizationHelper.GetString(resourceKey);
     }
 
     private void OnRestartTunnel(object sender, RoutedEventArgs e) =>

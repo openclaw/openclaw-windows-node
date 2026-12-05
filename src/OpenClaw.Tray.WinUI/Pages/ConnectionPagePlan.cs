@@ -1,4 +1,5 @@
 using OpenClaw.Connection;
+using OpenClaw.Connection.NativeGateway;
 using OpenClaw.Shared;
 using OpenClawTray.Services;
 using System;
@@ -123,6 +124,18 @@ internal enum RecoveryCategory
     LocalPortConflict,
     /// <summary>The Gateway and Windows app do not share a supported wire protocol.</summary>
     ProtocolMismatch,
+    /// <summary>The installed native Gateway cannot start because its stored data needs maintenance.</summary>
+    GatewayMaintenance,
+}
+
+/// <summary>Package query that can confirm native Gateway recovery progress.</summary>
+internal enum GatewayRecoveryCheck
+{
+    Unavailable,
+    /// <summary>Query the known repair operation by its ID.</summary>
+    Operation,
+    /// <summary>Read the package's passive status, which names any recorded operation.</summary>
+    PassiveStatus,
 }
 
 /// <summary>
@@ -180,6 +193,22 @@ internal sealed record ConnectionPagePlan
     public IReadOnlyList<string> RecoveryBulletResourceKeys { get; init; } = Array.Empty<string>();
     /// <summary>For RecoveryCategory.Pairing — the CLI command the user should run.</summary>
     public string? RecoveryApproveCommand { get; init; }
+    public NativeGatewayMaintenanceNotice? GatewayMaintenance { get; init; }
+    public NativeGatewayRecoveryCapabilities? GatewayRecoveryCapabilities { get; init; }
+    public bool CanStartGatewayRecovery =>
+        GatewayMaintenance?.Action == "repair" &&
+        GatewayRecoveryCapabilities?.SupportsRepairCheck == true;
+
+    /// <summary>
+    /// Operation queries need the same repair capability as starting one; otherwise a known ID
+    /// is confirmed through passive status when the package advertises it.
+    /// </summary>
+    public GatewayRecoveryCheck GetGatewayRecoveryCheck(bool hasOperation) =>
+        hasOperation && CanStartGatewayRecovery
+            ? GatewayRecoveryCheck.Operation
+            : GatewayRecoveryCapabilities?.SupportsPassiveStatus == true
+                ? GatewayRecoveryCheck.PassiveStatus
+                : GatewayRecoveryCheck.Unavailable;
 
     // ─── Active gateway display ───
     public string? ActiveGatewayDisplayName { get; init; }
@@ -229,6 +258,93 @@ internal sealed record ConnectionPagePlan
             settings);
     }
 
+    /// <summary>
+    /// An operation for the current target is shown even when live Gateway state could not be
+    /// inspected. Without one, "no operation" is reported only for reasons where the package
+    /// read the target's journal; a busy lock, unreadable journal, unready setup, or unknown
+    /// reason stays uncertain.
+    /// </summary>
+    internal static (
+        string? OperationId,
+        NativeGatewayRecoveryOperationResult? Operation,
+        string? StatusResourceKey) ProjectNativeGatewayRecoveryStatus(
+        NativeGatewayPassiveStatus status)
+    {
+        if (status.Operation is { } operation)
+        {
+            return (
+                status.OperationId ?? operation.Operation?.Id,
+                operation,
+                null);
+        }
+
+        if (status.OperationId is { } operationId)
+            return (operationId, null, "ConnectionPage_GatewayRecoveryUnknown");
+
+        if (status.Observation == "observed" ||
+            status.Reason is "not-observed" or "start-disabled" or "cannot-inspect")
+            return (null, null, "ConnectionPage_GatewayRecoveryNoOperation");
+
+        return (
+            null,
+            null,
+            status.Reason == "lifecycle-busy"
+                ? "ConnectionPage_GatewayRecoveryBusy"
+                : "ConnectionPage_GatewayRecoveryStatusUnavailable");
+    }
+
+    /// <summary>
+    /// Terminal outcomes release the tracked operation so Start can be offered again; any
+    /// other outcome keeps it so an unconfirmed request is queried rather than replayed.
+    /// When a start request could not be confirmed, an immediate not-found does not prove
+    /// that the request was never accepted, so the operation stays tracked as unknown until
+    /// a later explicit status check.
+    /// </summary>
+    internal static (string? OperationId, string StatusResourceKey) ProjectNativeGatewayRecoveryResult(
+        NativeGatewayRecoveryOperationResult result,
+        string? currentOperationId,
+        bool startUnconfirmed = false)
+    {
+        if (startUnconfirmed && result.Outcome == "not-found")
+            return (currentOperationId, "ConnectionPage_GatewayRecoveryUnknown");
+
+        var operationId = result.Outcome is "completed" or "blocked" or "failed" or "expired" or "not-found"
+            ? null
+            : result.Operation?.Id ?? currentOperationId;
+        var statusResourceKey = result.Outcome switch
+        {
+            "queued" => "ConnectionPage_GatewayRecoveryQueued",
+            "running" => "ConnectionPage_GatewayRecoveryRunning",
+            "completed" when result.Operation is
+            {
+                BackupVerified: true,
+                DoctorCompleted: true,
+                AdmissionConfirmed: true,
+                StartConfirmed: true,
+            } => "ConnectionPage_GatewayRecoveryCompleted",
+            "completed" => "ConnectionPage_GatewayRecoveryCompletionUnconfirmed",
+            "blocked" when result.Reason == "coverage-unverified" &&
+                           result.Operation is
+                           {
+                               BackupVerified: false,
+                               DoctorCompleted: false,
+                               AdmissionConfirmed: false,
+                               StartConfirmed: false,
+                           } => "ConnectionPage_GatewayRecoveryBlockedCoverage",
+            // Passive status reads only the current target, so it cannot reveal this blocker.
+            "blocked" when result.Reason == "target-changed" => "ConnectionPage_GatewayRecoveryBlockedTargetChanged",
+            "blocked" => "ConnectionPage_GatewayRecoveryBlocked",
+            "failed" => "ConnectionPage_GatewayRecoveryFailed",
+            // An earlier target's unfinished operation still blocks every new start.
+            "expired" when result.Reason == "target-changed" &&
+                           result.Operation?.Outcome is "queued" or "running"
+                => "ConnectionPage_GatewayRecoveryBlockedTargetChanged",
+            "expired" or "not-found" => "ConnectionPage_GatewayRecoveryNoOperation",
+            _ => "ConnectionPage_GatewayRecoveryUnknown",
+        };
+        return (operationId, statusResourceKey);
+    }
+
     private static ConnectionPagePlan BuildDerived(
         GatewayConnectionSnapshot snap,
         GatewayRecord? activeRecord,
@@ -237,6 +353,9 @@ internal sealed record ConnectionPagePlan
         int savedGatewayCount,
         string displayName)
     {
+        if (snap.GatewayMaintenance is { } maintenance)
+            return BuildGatewayMaintenanceRecovery(snap, activeRecord, displayName, maintenance);
+
         if (snap.ProtocolCompatibility.IsMismatch &&
             snap.ProtocolCompatibilityRole == GatewayProtocolCompatibilityRole.Node &&
             snap.OverallState == OverallConnectionState.Degraded)
@@ -280,6 +399,42 @@ internal sealed record ConnectionPagePlan
             },
 
             _ => BuildIdle(savedGatewayCount, activeRecord, settings),
+        };
+    }
+
+    private static ConnectionPagePlan BuildGatewayMaintenanceRecovery(
+        GatewayConnectionSnapshot snap,
+        GatewayRecord? record,
+        string name,
+        NativeGatewayMaintenanceNotice maintenance)
+    {
+        var bulletKey = maintenance.Action switch
+        {
+            "diagnostics" => "ConnectionPage_GatewayMaintenanceDiagnostics",
+            _ => maintenance.Direction switch
+            {
+                "older" => "ConnectionPage_GatewayMaintenanceOlder",
+                "newer" => "ConnectionPage_GatewayMaintenanceNewer",
+                _ => "ConnectionPage_GatewayMaintenanceUnknown",
+            },
+        };
+        var url = ConnectionCardPlanSanitizer.SanitizeGatewayUrl(record?.Url ?? snap.GatewayUrl);
+        return new ConnectionPagePlan
+        {
+            Mode = ConnectionPageMode.Recovery,
+            Recovery = RecoveryCategory.GatewayMaintenance,
+            StripGlyph = OpenClawTray.Helpers.FluentIconCatalog.StatusWarn,
+            StripAccent = ConnectionAccent.Caution,
+            StripHeadlineResourceKey = "ConnectionPage_GatewayMaintenanceHeadline",
+            StripSubResourceKey = "ConnectionPage_GatewayMaintenanceStripSub",
+            RecoveryHeaderResourceKey = "ConnectionPage_GatewayMaintenanceHeader",
+            RecoveryBulletResourceKeys = [bulletKey],
+            GatewayMaintenance = maintenance,
+            GatewayRecoveryCapabilities = snap.GatewayRecoveryCapabilities,
+            ActiveGatewayDisplayName = name,
+            ActiveGatewayDetailLine = url,
+            ActiveGatewayHasSshTunnel = record?.SshTunnel is not null,
+            RelevantGatewayId = record?.Id,
         };
     }
 

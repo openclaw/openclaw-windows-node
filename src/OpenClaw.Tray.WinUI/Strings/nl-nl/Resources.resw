@@ -5223,6 +5223,87 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>Als u een SSH-tunnel gebruikt: bevestig dat deze actief is.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway vereist aandacht</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>Dit Gateway-pakket kan pas starten nadat de opgeslagen gegevens zijn gecontroleerd.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Waarom deze Gateway niet kan starten</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>Het schema van de opgeslagen gegevens is ouder dan dit Gateway-pakket verwacht. Bekijk de herstelopties voordat u de Gateway opnieuw probeert te starten.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>De opgeslagen gegevens zijn geschreven door een nieuwer Gateway-pakket. Werk OpenClaw bij voordat u deze Gateway start.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>De Gateway kon de versie van de opgeslagen gegevens niet controleren. Er is niet geprobeerd de gegevens te wijzigen.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>De Gateway kon niet veilig bepalen welke gegevensactie nodig is. Voor dit resultaat is geen automatische reparatie beschikbaar.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryStart.Content" xml:space="preserve">
+    <value>Herstel controleren</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Status controleren</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmTitle" xml:space="preserve">
+    <value>Gateway-herstel controleren?</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmBody" xml:space="preserve">
+    <value>OpenClaw registreert een herstelverzoek en kan lokale pakketbestanden voorbereiden. Gateway-gegevens worden pas gewijzigd nadat het pakket de back-updekking en toelating heeft bevestigd. Er wordt geen Gateway-herstart aangevraagd.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmButton" xml:space="preserve">
+    <value>Doorgaan</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCancelButton" xml:space="preserve">
+    <value>Annuleren</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryReady" xml:space="preserve">
+    <value>Controleer of er al een herstelverzoek bestaat of start een expliciete herstelcontrole.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryUnsupported" xml:space="preserve">
+    <value>Dit Gateway-pakket biedt geen ondersteunde herstelbewerking. Controleer in Microsoft Store op een OpenClaw-update en maak daarna opnieuw verbinding.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryQueued" xml:space="preserve">
+    <value>Het herstelverzoek is geaccepteerd en in de wachtrij geplaatst. Het is nog niet voltooid.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryRunning" xml:space="preserve">
+    <value>Het herstel wordt nog uitgevoerd. Controleer de status opnieuw voordat u iets anders doet.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCompleted" xml:space="preserve">
+    <value>Het pakket heeft herstel en het starten van Gateway bevestigd. Maak opnieuw verbinding om de huidige verbinding te controleren.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCompletionUnconfirmed" xml:space="preserve">
+    <value>Het pakket meldt dat de bewerking is voltooid, maar niet alle herstel- en Gateway-startstappen zijn bevestigd. Controleer de verbinding voordat u deze gebruikt.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedCoverage" xml:space="preserve">
+    <value>Automatisch herstel is gestopt voordat Gateway-gegevens zijn hersteld of Gateway is gestart, omdat volledige back-updekking niet kon worden bevestigd.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
+    <value>Het pakket heeft dit verzoek geblokkeerd. Een voltooid herstel is niet bevestigd. Controleer de bewerkingsstatus voordat u een andere herstelactie uitvoert.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedTargetChanged" xml:space="preserve">
+    <value>Er is nog een onvoltooid herstel van een eerder Gateway-pakket of een eerdere sessie vastgelegd. OpenClaw heeft het bewaard en geen nieuwe bewerking gestart. Voer clawctl collect-logs uit om Gateway-diagnostiek te verzamelen voordat u het opnieuw probeert.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
+    <value>De herstelbewerking is mislukt. Het effect op Gateway-gegevens is niet bevestigd. Controleer de status voordat u een nieuwe bewerking start.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryUnknown" xml:space="preserve">
+    <value>OpenClaw kan niet bevestigen of dit herstelverzoek is voltooid. Start geen nieuwe herstelbewerking; controleer de status opnieuw.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBusy" xml:space="preserve">
+    <value>Er wordt een Gateway-levenscyclusbewerking uitgevoerd, dus de herstelstatus kan nu niet worden gecontroleerd. Probeer het opnieuw wanneer deze is voltooid.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryStatusUnavailable" xml:space="preserve">
+    <value>Het Gateway-pakket kon de status niet bevestigen. De bewerking wordt mogelijk nog uitgevoerd; start nog geen nieuw verzoek.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryNoOperation" xml:space="preserve">
+    <value>Er is momenteel geen herstelbewerking vastgelegd. U kunt ervoor kiezen er een te starten.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH-tunnel is uitgevallen.</value>
   </data>
