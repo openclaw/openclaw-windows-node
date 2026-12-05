@@ -46,8 +46,12 @@ public static class AutoStartManager
         {
         }
 
-        return WindowsStartupTaskRegistration.Exists(AppIdentity.StartupTaskName);
+        return WindowsStartupTaskRegistration.Exists(AppIdentity.StartupTaskName)
+            || InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName);
     }
+
+    private static string StartupDirectory =>
+        Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.DoNotVerify);
 
     public static void SetAutoStart(bool enable)
     {
@@ -81,7 +85,7 @@ public static class AutoStartManager
             var exe = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
             if (enable && (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)))
                 throw new InvalidOperationException("The OpenClaw executable is unavailable for Windows startup.");
-            SetupStartupPolicy.ApplyUnpackaged(enable,
+            void Apply() => SetupStartupPolicy.ApplyUnpackaged(enable,
                 () => WindowsStartupTaskRegistration.RegisterForSetup(exe, AppIdentity.StartupTaskName),
                 () => WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, enable ? exe : null),
                 () => WindowsStartupTaskRegistration.Unregister(AppIdentity.StartupTaskName),
@@ -96,6 +100,8 @@ public static class AutoStartManager
                     using var key = Registry.CurrentUser.OpenSubKey(RegistryKey, writable: true);
                     key?.DeleteValue(AppName, throwOnMissingValue: false);
                 });
+            if (enable) Apply();
+            else InstallerStartupShortcut.RemoveAfter(Apply, StartupDirectory, AppIdentity.DisplayName);
         });
     }
 
@@ -170,7 +176,10 @@ public static class AutoStartManager
             return Task.FromResult(false);
 
         if (!PackageHelper.IsPackaged)
-            return Task.FromResult(configured);
+            return Task.Run(() => SetupStartupPolicy.ReconcileUnpackaged(
+                configured,
+                () => InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName),
+                () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName)));
 
         return AutoStartReconciliation.ReconcileAsync(
             configured,
@@ -229,6 +238,11 @@ public static class AutoStartManager
         {
             Logger.Error($"Failed to set auto-start: {ex.Message}");
         }
+
+        // Outside the best-effort catch: a shortcut that remains still launches the app, so
+        // the failure must reach the caller, which then reads the real state back.
+        if (!enable)
+            InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName);
     }
 
     private static bool IsPackagedAutoStartEnabled()
