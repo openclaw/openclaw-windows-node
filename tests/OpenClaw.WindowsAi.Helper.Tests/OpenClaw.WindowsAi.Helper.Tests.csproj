@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Protocol tests for the experimental Windows AI helper. They compile the helper's
+    platform-neutral Protocol sources directly, so they need neither the Aion preview package
+    nor the Windows App SDK. Like the helper, this project is outside the solution and build.ps1.
+  -->
+
+  <ItemGroup>
+    <Compile Include="..\..\src\OpenClaw.WindowsAi.Helper\Protocol\*.cs" Link="Protocol\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenClaw.TestSupport\OpenClaw.TestSupport.csproj" />
+  </ItemGroup>
+
+</Project>
