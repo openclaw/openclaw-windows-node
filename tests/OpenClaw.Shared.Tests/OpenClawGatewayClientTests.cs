@@ -2548,6 +2548,38 @@ public class OpenClawGatewayClientTests
         Assert.Null(result.RawResponse);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PatchConfigDetailedAsync_SendsReplacePathsOnlyWhenProvided(bool withReplacePaths)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var config = JsonSerializer.SerializeToElement(new { tools = new { allow = new[] { "read" } } });
+
+        var responseTask = client.PatchConfigDetailedAsync(
+            config, "original-hash", replacePaths: withReplacePaths ? ["tools.allow"] : []);
+        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using var requestDocument = JsonDocument.Parse(request);
+        var parameters = requestDocument.RootElement.GetProperty("params");
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(request), ok = true, payload = new { ok = true }
+        }));
+
+        Assert.True((await responseTask.WaitAsync(StepTimeout)).Ok);
+        Assert.Equal("original-hash", parameters.GetProperty("baseHash").GetString());
+        if (withReplacePaths)
+            Assert.Equal(["tools.allow"], parameters.GetProperty("replacePaths").EnumerateArray().Select(p => p.GetString()));
+        else
+            Assert.False(parameters.TryGetProperty("replacePaths", out _));
+    }
+
     [Fact]
     public void ProcessRawMessage_LegacyConfigPatchRejectionDoesNotLogRemoteText()
     {

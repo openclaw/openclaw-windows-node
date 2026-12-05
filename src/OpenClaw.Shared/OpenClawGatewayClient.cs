@@ -2514,20 +2514,29 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     /// <see cref="PatchConfigAsync"/> stays for legacy callers that don't
     /// care about the gateway's reply.
     /// </summary>
-    public Task<ConfigPatchResult> PatchConfigDetailedAsync(JsonElement fullConfig, string? baseHash, int timeoutMs = 15000) =>
-        PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, null);
+    public Task<ConfigPatchResult> PatchConfigDetailedAsync(
+        JsonElement fullConfig, string? baseHash, int timeoutMs = 15000, IReadOnlyList<string>? replacePaths = null) =>
+        PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, null, replacePaths);
 
     public Task<ConfigPatchResult> PatchConfigOnConnectionAsync(
         JsonElement fullConfig, string? baseHash, long connectionEpoch, int timeoutMs = 15000) =>
         SessionMutationConnectionEpoch == connectionEpoch
-            ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch)
+            ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch, null)
             : Task.FromException<ConfigPatchResult>(new InvalidOperationException(ConnectionChangedBeforeSendError));
 
     private async Task<ConfigPatchResult> PatchConfigCoreAsync(
-        JsonElement fullConfig, string? baseHash, int timeoutMs, long? expectedConnectionEpoch)
+        JsonElement fullConfig, string? baseHash, int timeoutMs, long? expectedConnectionEpoch,
+        IReadOnlyList<string>? replacePaths)
     {
         var raw = fullConfig.GetRawText();
-        object payload = baseHash != null ? new { raw, baseHash } : (object)new { raw };
+        // Older Gateways reject unknown config.patch properties, so only send replacePaths when needed.
+        object payload = (baseHash, replacePaths is { Count: > 0 }) switch
+        {
+            (not null, true) => new { raw, baseHash, replacePaths },
+            (not null, false) => new { raw, baseHash },
+            (null, true) => new { raw, replacePaths },
+            _ => new { raw },
+        };
         try
         {
             var response = await SendResponseRequestAsync("config.patch", payload, timeoutMs, expectedConnectionEpoch);

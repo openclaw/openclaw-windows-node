@@ -615,7 +615,8 @@ public sealed partial class ConfigPage : Page
         try
         {
             var updated = ConfigEditorModel.ApplyChanges(saveBase.Root, _pendingChanges);
-            var result = await client.PatchConfigDetailedAsync(updated, saveBase.BaseHash);
+            var replacePaths = ConfigEditorModel.DestructiveArrayPaths(saveBase.Root, updated, _pendingChanges);
+            var result = await client.PatchConfigDetailedAsync(updated, saveBase.BaseHash, replacePaths: replacePaths);
             if (!result.Ok)
             {
                 if (result.LooksLikeStaleBaseHash)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -100,6 +101,66 @@ internal static class ConfigEditorModel
 
         using var document = JsonDocument.Parse(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         return document.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Returns the existing array paths under <paramref name="changes"/> that lose or replace
+    /// an entry in <paramref name="updated"/>. Gateway config.patch rejects such edits unless
+    /// each exact path is sent as replacePaths; appends and unchanged arrays are not listed.
+    /// </summary>
+    public static IReadOnlyList<string> DestructiveArrayPaths(
+        JsonElement root, JsonElement updated, IReadOnlyDictionary<string, object?> changes)
+    {
+        var paths = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var (path, value) in changes)
+        {
+            if (string.IsNullOrWhiteSpace(path) || value?.GetType() == typeof(object))
+                continue;
+            if (TryGetPath(root, path, out var before))
+                CollectDestructiveArrayPaths(before, updated, path, paths);
+        }
+        return [.. paths];
+    }
+
+    private static void CollectDestructiveArrayPaths(
+        JsonElement before, JsonElement updated, string path, ISet<string> paths)
+    {
+        if (before.ValueKind == JsonValueKind.Array)
+        {
+            if (!TryGetPath(updated, path, out var after) || !PreservesEntries(before, after))
+                paths.Add(path);
+            return;
+        }
+        if (before.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var property in before.EnumerateObject())
+            CollectDestructiveArrayPaths(property.Value, updated, path + "." + property.Name, paths);
+    }
+
+    private static bool PreservesEntries(JsonElement before, JsonElement after)
+    {
+        if (after.ValueKind != JsonValueKind.Array)
+            return false;
+        var remaining = after.EnumerateArray().ToList();
+        foreach (var entry in before.EnumerateArray())
+        {
+            var match = remaining.FindIndex(candidate => JsonElement.DeepEquals(candidate, entry));
+            if (match < 0)
+                return false;
+            remaining.RemoveAt(match);
+        }
+        return true;
+    }
+
+    private static bool TryGetPath(JsonElement root, string path, out JsonElement value)
+    {
+        value = root;
+        foreach (var segment in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(segment, out value))
+                return false;
+        }
+        return true;
     }
 
     public static Dictionary<string, object?> RelativeChangesFor(

@@ -152,4 +152,56 @@ public class ConfigEditorModelTests
         Assert.Equal("existing", updated.GetProperty("secret").GetString());
         Assert.Equal("manual", updated.GetProperty("mode").GetString());
     }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsOnlyChangedArraysThatLoseEntries()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "tools": { "allow": ["read", "write"], "deny": ["exec"] },
+          "channels": { "slack": { "webhookUrls": ["https://a", "https://b"] } },
+          "agents": { "list": ["main"] }
+        }
+        """);
+        var changes = new Dictionary<string, object?>
+        {
+            ["tools.allow"] = new object?[] { "read", "exec" },
+            ["tools.deny"] = new object?[] { "exec", "rm" },
+            ["channels.slack.webhookUrls"] = new object?[] { "https://b" },
+            ["agents.list"] = new object(),
+        };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        Assert.Equal(
+            ["channels.slack.webhookUrls", "tools.allow"],
+            ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_IsEmptyForAppendsReordersAndNewArrays()
+    {
+        using var document = JsonDocument.Parse("""{ "tools": { "allow": ["read", "write"] } }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["tools.allow"] = new object?[] { "write", "read", "exec" },
+            ["tools.deny"] = new object?[] { "exec" },
+        };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        Assert.Empty(ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsNestedArraysReplacedThroughAnObjectChange()
+    {
+        using var document = JsonDocument.Parse("""{ "tools": { "allow": ["read", "write"], "mode": "on" } }""");
+        using var tools = JsonDocument.Parse("""{ "allow": ["read"], "mode": "off" }""");
+        var changes = new Dictionary<string, object?> { ["tools"] = tools.RootElement.Clone() };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        Assert.Equal(["tools.allow"], ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
 }
