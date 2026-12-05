@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
@@ -181,8 +182,10 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         });
     }
 
-    [Fact]
-    public async Task ReopeningASectionKeepsAnUnsavedAppendWhenItsRowReturnsToTheDraft()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReopeningASectionKeepsAnUnsavedAppendWhenItsRowReturnsToTheDraft(bool gatewayPushedTheAppend)
     {
         await ui.RunOnUIAsync(async () =>
         {
@@ -194,15 +197,25 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                     {"type":"object","properties":{"slack":{"type":"object","properties":{
                       "webhookUrls":{"type":"array","items":{"type":"string"}}}}}}
                     """);
-                using var saved = JsonDocument.Parse($$"""{"webhookUrls":["{{Redacted}}"]}""");
-                var draft = new object?[] { Redacted, "https://example.test/appended" };
+                const string Appended = "https://example.test/appended";
+                using var editBase = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}"]}}""");
+                // A Gateway push while edits are pending refreshes the server snapshot but not the save base.
+                using var server = gatewayPushedTheAppend
+                    ? JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}","{{{Appended}}}"]}}""")
+                    : JsonDocument.Parse(editBase.RootElement.GetRawText());
+                var draft = new object?[] { Redacted, Appended };
                 SetField(page, "_lastSchema", (JsonElement?)schema.RootElement.Clone());
-                ((Dictionary<string, object?>)GetField(page, "_pendingChanges"))["slack.webhookUrls"] = draft;
+                SetField(page, "_editSnapshot", Snapshot(editBase.RootElement.Clone()));
+                SetField(page, "_serverSnapshot", Snapshot(server.RootElement.Clone()));
+                UnlockEditing(page);
+                var pending = (Dictionary<string, object?>)GetField(page, "_pendingChanges");
+                pending["slack.webhookUrls"] = draft;
 
                 typeof(ConfigPage).GetMethod("ShowDetail", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(page, ["slack", saved.RootElement.Clone()]);
+                    .Invoke(page, ["slack", server.RootElement.GetProperty("slack").Clone()]);
                 var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
                 var editor = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.True(editor.IsEnabled);
                 await ui.YieldToRenderAsync();
                 editor.UpdateLayout();
 
@@ -210,14 +223,28 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                 await ChangeAsync(editor, () => appended.Password = "https://example.test/typo");
                 await ChangeAsync(editor, () => appended.Password = "");
 
-                // The row is back to the unsaved draft, which still differs from the saved config.
-                Assert.Equal(draft, Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
+                // The row is back to the unsaved draft, which still differs from the config Save diffs against.
+                Assert.Equal(draft, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
             }
             finally
             {
                 ui.Container.Children.Clear();
             }
         });
+    }
+
+    private static object Snapshot(JsonElement root)
+    {
+        var type = typeof(ConfigPage).GetField("_editSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType;
+        return Activator.CreateInstance(type, root, "base-hash")!;
+    }
+
+    private static void UnlockEditing(ConfigPage page)
+    {
+        var field = typeof(ConfigPage).GetField("_permissionStateOverride", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var stateType = field.FieldType.GetGenericArguments()[0];
+        var readWrite = Expression.Constant(Enum.Parse(stateType, "ReadWrite"), stateType);
+        field.SetValue(page, Expression.Lambda(field.FieldType, readWrite).Compile());
     }
 
     private static object GetField(ConfigPage page, string name) =>

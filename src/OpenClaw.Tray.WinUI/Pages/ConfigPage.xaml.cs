@@ -44,6 +44,8 @@ public sealed partial class ConfigPage : Page
     private ConfigEditorSnapshot _serverSnapshot = ConfigEditorSnapshot.Empty;
     private ConfigEditorSnapshot _editSnapshot = ConfigEditorSnapshot.Empty;
     private IOperatorGatewayClient? _permissionClient;
+    // Test seam: mounted UI tests have no App or Gateway, so they set this to exercise unlocked editing.
+    private Func<ConfigPermissionState>? _permissionStateOverride = null;
 
     private string _selectedPath = "";
     private string? _searchPath;
@@ -430,6 +432,11 @@ public sealed partial class ConfigPage : Page
 
         var nodeSchema = ConfigEditorModel.ResolveSchemaAtPath(GetSchemaRoot(_lastSchema.Value), path);
         var displayElement = ConfigEditorModel.ApplyRelativeChanges(element, path, _pendingChanges);
+        // Sensitive arrays compare edits with the config Save diffs against, which stays pinned while
+        // edits are pending even if the Gateway pushes a newer config.
+        var saveBase = GetPreviewSnapshot();
+        var baseline = !saveBase.HasRoot ? element
+            : TryGetElementAtPath(saveBase.Root, path, out var saved) ? saved : s_emptyObject;
         var sectionDirty = CountPathsUnder(path, _pendingChanges.Keys) > 0;
         ResetSectionButton.Visibility = sectionDirty ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedJsonPreview(path, element, displayElement);
@@ -442,7 +449,7 @@ public sealed partial class ConfigPage : Page
             if (TryBuildRootLeafSchema(nodeSchema, out var leafSchema))
             {
                 var editor = new SchemaConfigEditor();
-                editor.LoadSchema(leafSchema, displayElement, element);
+                editor.LoadSchema(leafSchema, displayElement, baseline);
                 editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
                 editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
                 DetailPanel.Children.Add(editor);
@@ -475,7 +482,7 @@ public sealed partial class ConfigPage : Page
         if (nodeSchema.HasValue && displayElement.ValueKind == JsonValueKind.Object)
         {
             var editor = new SchemaConfigEditor();
-            editor.LoadSchema(nodeSchema.Value, displayElement, element);
+            editor.LoadSchema(nodeSchema.Value, displayElement, baseline);
             editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
             editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
             DetailPanel.Children.Add(editor);
@@ -1285,6 +1292,9 @@ public sealed partial class ConfigPage : Page
 
     private ConfigPermissionState GetConfigPermissionState()
     {
+        if (_permissionStateOverride is { } overrideState)
+            return overrideState();
+
         var client = (Microsoft.UI.Xaml.Application.Current as App)?.GatewayClient;
         if (client == null || !client.IsConnectedToGateway)
             return ConfigPermissionState.Disconnected;
