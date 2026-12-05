@@ -5690,6 +5690,15 @@
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>過期的設定雜湊</value>
   </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>清單中的隱藏值</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>這些清單包含會移到其他位置的隱藏值：{0}。閘道會依位置還原隱藏值，因此儲存可能會將已儲存的機密關聯到錯誤的項目。您的編輯已保留。請重新輸入這些清單中的隱藏值，或捨棄變更。</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>此閘道版本無法從這些清單中移除項目。您的編輯已保留。請更新閘道，然後再儲存一次。</value>
+  </data>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
     <value>這些清單在您編輯後已在閘道上變更：{0}。您的編輯已保留，但現在儲存可能會移除在其他地方新增的項目。請重設這些區段或捨棄變更，然後重新編輯。</value>
   </data>

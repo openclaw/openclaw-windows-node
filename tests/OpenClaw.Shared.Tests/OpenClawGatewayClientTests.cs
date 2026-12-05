@@ -2624,6 +2624,44 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public async Task PatchConfigDetailedAsync_FailsWithoutRetryWhenTheSaveRequiresReplacePaths()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        using var config = JsonDocument.Parse("""{"agents":{"list":[{"id":"a"}]}}""");
+
+        // Older Gateways merge id-keyed arrays, so a plain retry would report success and keep agent b.
+        var responseTask = client.PatchConfigDetailedAsync(
+            config.RootElement, "original-hash", replacePaths: ["agents.list"], requireReplacePaths: true);
+        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(first), ok = false,
+            error = new { message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
+        }));
+
+        var result = await responseTask.WaitAsync(StepTimeout);
+        Assert.False(result.Ok);
+        Assert.True(result.ReplacePathsUnsupported);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        // A fenced follow-up request proves no plain config.patch was sent after the rejection.
+        var fence = client.SendWizardRequestAsync("health", timeoutMs: 10_000);
+        var next = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using var nextDocument = JsonDocument.Parse(next);
+        Assert.Equal("health", nextDocument.RootElement.GetProperty("method").GetString());
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(next), ok = true, payload = new { ok = true }
+        }));
+        await fence.WaitAsync(StepTimeout);
+    }
+
+    [Fact]
     public void ProcessRawMessage_LegacyConfigPatchRejectionDoesNotLogRemoteText()
     {
         var logger = new TestLogger();

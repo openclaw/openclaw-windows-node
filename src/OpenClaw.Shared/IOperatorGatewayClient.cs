@@ -168,7 +168,8 @@ public interface IOperatorGatewayClient
     Task<bool> PatchConfigAsync(JsonElement fullConfig, string? baseHash);
     /// <summary>Response-aware variant of <see cref="PatchConfigAsync"/>: awaits the gateway's reply and returns the real error on failure.</summary>
     /// <param name="replacePaths">Exact array paths whose entry removal or replacement is intentional; sent only when non-empty.</param>
-    Task<ConfigPatchResult> PatchConfigDetailedAsync(JsonElement fullConfig, string? baseHash, int timeoutMs = 15000, IReadOnlyList<string>? replacePaths = null);
+    /// <param name="requireReplacePaths">Fail instead of retrying without replacePaths when the Gateway does not accept them.</param>
+    Task<ConfigPatchResult> PatchConfigDetailedAsync(JsonElement fullConfig, string? baseHash, int timeoutMs = 15000, IReadOnlyList<string>? replacePaths = null, bool requireReplacePaths = false);
     /// <summary>
     /// <see cref="PatchConfigDetailedAsync"/> on the captured authenticated connection. A changed epoch
     /// throws <see cref="InvalidOperationException"/> before transmission instead of returning a failed result.

@@ -246,21 +246,70 @@ public class ConfigEditorModelTests
     }
 
     [Fact]
-    public void DestructiveArrayPaths_TreatsRedactedEntriesAsStoredValues()
+    public void PrepareSave_BlocksReplacedArraysWhoseHiddenEntriesCouldShift()
     {
+        // Gateway restores each hidden entry from the stored entry at the same index.
         const string Redacted = "__OPENCLAW_REDACTED__";
-        using var document = JsonDocument.Parse($$"""{ "slack": { "webhookUrls": ["{{Redacted}}", "{{Redacted}}"] } }""");
+        using var document = JsonDocument.Parse($$"""
+            {
+              "slack": { "webhookUrls": ["{{Redacted}}", "{{Redacted}}"], "keys": ["{{Redacted}}", "a", "b"] },
+              "agents": { "list": [{ "id": "a", "token": "{{Redacted}}" }, { "id": "b", "token": "{{Redacted}}" }] }
+            }
+            """);
 
-        string[] PathsFor(params string[] urls)
+        ConfigSavePlan Save(string path, object? value) =>
+            ConfigEditorModel.PrepareSave(document.RootElement, new Dictionary<string, object?> { [path] = value }, null);
+        void AssertBlocked(string path, object? value)
         {
-            var changes = new Dictionary<string, object?> { ["slack.webhookUrls"] = urls };
-            var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
-            return [.. ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes)];
+            var plan = Save(path, value);
+            Assert.Equal([path], plan.ReplacePaths);
+            Assert.Equal([path], plan.ShiftedRedactions);
         }
+        void AssertAllowed(string path, object? value, bool replaces)
+        {
+            var plan = Save(path, value);
+            Assert.Equal(replaces ? [path] : [], plan.ReplacePaths);
+            Assert.Empty(plan.ShiftedRedactions);
+        }
+        Dictionary<string, object?> Agent(string id, string token) => new() { ["id"] = id, ["token"] = token };
 
-        Assert.Empty(PathsFor(Redacted, Redacted, "https://new"));
-        Assert.Equal(["slack.webhookUrls"], PathsFor(Redacted));
-        Assert.Equal(["slack.webhookUrls"], PathsFor(Redacted, "https://replacement"));
+        // [R, R] to [R] cannot say which stored value stays, and a moved R would restore its neighbour.
+        AssertBlocked("slack.webhookUrls", new[] { Redacted });
+        AssertBlocked("slack.webhookUrls", new[] { "https://retyped", Redacted });
+        AssertBlocked("slack.keys", new[] { "a", Redacted });
+        AssertAllowed("slack.webhookUrls", new[] { Redacted, Redacted, "https://new" }, replaces: false);
+        AssertAllowed("slack.webhookUrls", new[] { "https://one", "https://two" }, replaces: true);
+        AssertAllowed("slack.keys", new[] { Redacted, "a" }, replaces: true);
+        AssertAllowed("slack.keys", new[] { Redacted, "x", "b" }, replaces: true);
+
+        // Ids identify entries, so only a hidden entry that moves is unsafe.
+        AssertBlocked("agents.list", new[] { Agent("b", Redacted) });
+        AssertAllowed("agents.list", new[] { Agent("a", Redacted) }, replaces: true);
+        AssertAllowed("agents.list", new[] { Agent("b", "retyped") }, replaces: true);
+        Assert.True(Save("agents.list", new[] { Agent("a", Redacted) }).RemovesId);
+        Assert.False(Save("slack.keys", new[] { Redacted, "a" }).RemovesId);
+
+        // JSON-edited lists of objects without ids follow the same positional rule.
+        using var hooks = JsonDocument.Parse($$"""{ "hooks": [{ "url": "{{Redacted}}" }, { "url": "{{Redacted}}" }] }""");
+        var hookPlan = ConfigEditorModel.PrepareSave(hooks.RootElement, new Dictionary<string, object?>
+        {
+            ["hooks"] = new[] { new Dictionary<string, object?> { ["url"] = Redacted } },
+        }, null);
+        Assert.Equal(["hooks"], hookPlan.ShiftedRedactions);
+    }
+
+    [Fact]
+    public void PrepareSave_TreatsHiddenListsAsChangedWhenTheSaveIsStale()
+    {
+        // Another writer may have rotated a hidden value; both snapshots still show the placeholder.
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var snapshot = JsonDocument.Parse($$"""{ "slack": { "webhookUrls": ["{{Redacted}}", "https://plain"] } }""");
+        var changes = new Dictionary<string, object?> { ["slack.webhookUrls"] = new[] { Redacted } };
+
+        var stale = ConfigEditorModel.PrepareSave(snapshot.RootElement, changes, snapshot.RootElement);
+        Assert.Equal(["slack.webhookUrls"], stale.ReplacePaths);
+        Assert.Equal(["slack.webhookUrls"], stale.Conflicts);
+        Assert.Empty(ConfigEditorModel.PrepareSave(snapshot.RootElement, changes, null).Conflicts);
     }
 
     [Fact]
@@ -278,7 +327,8 @@ public class ConfigEditorModelTests
             ["agents.list"] = new object?[] { new Dictionary<string, object?> { ["id"] = "a" } },
         };
 
-        var (_, replacePaths, conflicts) = ConfigEditorModel.PrepareSave(current.RootElement, changes, editBase.RootElement);
+        var plan = ConfigEditorModel.PrepareSave(current.RootElement, changes, editBase.RootElement);
+        var (replacePaths, conflicts) = (plan.ReplacePaths, plan.Conflicts);
 
         Assert.Equal(["agents.list", "tools.allow", "tools.deny"], replacePaths);
         Assert.Equal(["agents.list", "tools.allow"], conflicts);
@@ -315,7 +365,9 @@ public class ConfigEditorModelTests
         // Field initializer plus the save-success, Discard and no-read resets.
         Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(
             source, @"_staleEditBase = ConfigEditorSnapshot\.Empty;").Count);
-        Assert.Contains("if (conflicts.Count > 0)", source);
+        Assert.Contains("if (plan.Conflicts.Count > 0)", source);
+        Assert.Contains("if (plan.ShiftedRedactions.Count > 0)", source);
+        Assert.Contains("requireReplacePaths: plan.RemovesId", source);
     }
 
     [Fact]

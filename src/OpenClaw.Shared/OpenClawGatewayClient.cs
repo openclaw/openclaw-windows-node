@@ -2515,20 +2515,21 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     /// care about the gateway's reply.
     /// </summary>
     public Task<ConfigPatchResult> PatchConfigDetailedAsync(
-        JsonElement fullConfig, string? baseHash, int timeoutMs = 15000, IReadOnlyList<string>? replacePaths = null) =>
-        PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, null, replacePaths);
+        JsonElement fullConfig, string? baseHash, int timeoutMs = 15000, IReadOnlyList<string>? replacePaths = null,
+        bool requireReplacePaths = false) =>
+        PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, null, replacePaths, requireReplacePaths);
 
     public Task<ConfigPatchResult> PatchConfigOnConnectionAsync(
         JsonElement fullConfig, string? baseHash, long connectionEpoch, int timeoutMs = 15000) =>
         SessionMutationConnectionEpoch == connectionEpoch
-            ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch, null)
+            ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch, null, false)
             : Task.FromException<ConfigPatchResult>(new InvalidOperationException(ConnectionChangedBeforeSendError));
 
     private const string UnsupportedReplacePathsError = "unexpected property 'replacePaths'";
 
     private async Task<ConfigPatchResult> PatchConfigCoreAsync(
         JsonElement fullConfig, string? baseHash, int timeoutMs, long? expectedConnectionEpoch,
-        IReadOnlyList<string>? replacePaths)
+        IReadOnlyList<string>? replacePaths, bool requireReplacePaths)
     {
         var raw = fullConfig.GetRawText();
         // Older Gateways reject unknown config.patch properties, so only send replacePaths when needed.
@@ -2552,11 +2553,17 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         catch (Exception ex) when (replacePaths is { Count: > 0 } &&
             ex.Message.Contains(UnsupportedReplacePathsError, StringComparison.Ordinal))
         {
+            if (requireReplacePaths)
+            {
+                // Without replacePaths, older Gateways merge id-keyed arrays and keep the removed entry.
+                _logger.Warn("config.patch: Gateway does not accept replacePaths; the save needs it, not retrying");
+                return new ConfigPatchResult { Ok = false, ReplacePathsUnsupported = true };
+            }
             // Gateways without replacePaths also lack the array-removal guard, so the plain patch saves as before.
             _logger.Info("config.patch: Gateway does not accept replacePaths; retrying once without it");
             // The caller may dispose fullConfig while the first request is pending, so retry from the captured text.
             using var retryConfig = JsonDocument.Parse(raw);
-            return await PatchConfigCoreAsync(retryConfig.RootElement, baseHash, timeoutMs, expectedConnectionEpoch, null);
+            return await PatchConfigCoreAsync(retryConfig.RootElement, baseHash, timeoutMs, expectedConnectionEpoch, null, false);
         }
         catch (Exception ex)
         {

@@ -14,8 +14,23 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
     public bool HasRoot => Root.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null;
 }
 
+/// <summary>
+/// A prepared Config page save. Send it only when <see cref="Conflicts"/> and
+/// <see cref="ShiftedRedactions"/> are empty. <see cref="RemovesId"/> marks a save that drops an
+/// id-keyed entry, which Gateways without replacePaths would silently keep.
+/// </summary>
+internal sealed record ConfigSavePlan(
+    JsonElement Updated,
+    IReadOnlyList<string> ReplacePaths,
+    IReadOnlyList<string> Conflicts,
+    IReadOnlyList<string> ShiftedRedactions,
+    bool RemovesId);
+
 internal static class ConfigEditorModel
 {
+    // Gateway's placeholder for hidden values in config.get; config.patch restores it by position.
+    private const string RedactedSentinel = "__OPENCLAW_REDACTED__";
+
     internal static JsonElement? ResolveSchemaAtPath(JsonElement schema, string path)
     {
         var current = schema;
@@ -111,17 +126,28 @@ internal static class ConfigEditorModel
     /// id, so only their nested arrays are listed, as <c>path[].field</c>.
     /// </summary>
     public static IReadOnlyList<string> DestructiveArrayPaths(
+        JsonElement root, JsonElement updated, IReadOnlyDictionary<string, object?> changes) =>
+        [.. ScanArrays(root, updated, changes).Paths];
+
+    private static ArrayScan ScanArrays(
         JsonElement root, JsonElement updated, IReadOnlyDictionary<string, object?> changes)
     {
-        var paths = new SortedSet<string>(StringComparer.Ordinal);
+        var scan = new ArrayScan();
         foreach (var path in changes.Keys)
         {
             if (string.IsNullOrWhiteSpace(path))
                 continue;
             if (TryGetPath(root, path, out var before) && TryGetPath(updated, path, out var after))
-                CollectDestructiveArrayPaths(before, after, path, paths);
+                CollectDestructiveArrayPaths(before, after, path, scan);
         }
-        return [.. paths];
+        return scan;
+    }
+
+    private sealed class ArrayScan
+    {
+        public SortedSet<string> Paths { get; } = new(StringComparer.Ordinal);
+        public SortedSet<string> ShiftedRedactions { get; } = new(StringComparer.Ordinal);
+        public bool RemovesId { get; set; }
     }
 
     /// <summary>
@@ -135,19 +161,24 @@ internal static class ConfigEditorModel
 
     /// <summary>
     /// Builds a save from <paramref name="root"/>: the updated config, the replacePaths Gateway
-    /// needs for removals, and the removal paths that conflict with a stale
-    /// <paramref name="editBase"/>. A save with conflicts must not be sent.
+    /// needs for removals, the removal paths that conflict with a stale <paramref name="editBase"/>,
+    /// and the replaced arrays whose hidden entries Gateway could restore at the wrong position.
+    /// A save with conflicts or shifted redactions must not be sent.
     /// </summary>
-    public static (JsonElement Updated, IReadOnlyList<string> ReplacePaths, IReadOnlyList<string> Conflicts) PrepareSave(
+    public static ConfigSavePlan PrepareSave(
         JsonElement root, IReadOnlyDictionary<string, object?> changes, JsonElement? editBase)
     {
         var updated = ApplyChanges(root, changes);
-        var replacePaths = DestructiveArrayPaths(root, updated, changes);
-        if (editBase is not { } origin)
-            return (updated, replacePaths, []);
-        // Removals the user made against the edit base count too, even if another writer already emptied the array.
-        var removals = replacePaths.Union(DestructiveArrayPaths(origin, ApplyChanges(origin, changes), changes));
-        return (updated, replacePaths, ArrayPathsChangedSince(root, origin, removals.Order(StringComparer.Ordinal)));
+        var scan = ScanArrays(root, updated, changes);
+        IReadOnlyList<string> replacePaths = [.. scan.Paths];
+        IReadOnlyList<string> conflicts = [];
+        if (editBase is { } origin)
+        {
+            // Removals the user made against the edit base count too, even if another writer already emptied the array.
+            var removals = replacePaths.Union(DestructiveArrayPaths(origin, ApplyChanges(origin, changes), changes));
+            conflicts = ArrayPathsChangedSince(root, origin, removals.Order(StringComparer.Ordinal));
+        }
+        return new ConfigSavePlan(updated, replacePaths, conflicts, [.. scan.ShiftedRedactions], scan.RemovesId);
     }
 
     /// <summary>
@@ -177,16 +208,27 @@ internal static class ConfigEditorModel
     }
 
     private static void CollectDestructiveArrayPaths(
-        JsonElement before, JsonElement after, string path, ISet<string> paths)
+        JsonElement before, JsonElement after, string path, ArrayScan scan)
     {
         if (before.ValueKind == JsonValueKind.Array)
         {
             if (after.ValueKind != JsonValueKind.Array)
-                paths.Add(path);
+            {
+                scan.Paths.Add(path);
+            }
             else if (IsIdKeyed(before))
-                CollectIdKeyedArrayPaths(before, after, path, paths);
+            {
+                CollectIdKeyedArrayPaths(before, after, path, scan);
+            }
             else if (!PreservesEntries(before, after))
-                paths.Add(path);
+            {
+                scan.Paths.Add(path);
+                // Without ids, dropping one of several hidden entries ([R, R] to [R]) is ambiguous.
+                var kept = after.EnumerateArray().Count(ContainsRedaction);
+                if (MovesRedaction(before, after) ||
+                    (kept > 0 && kept < before.EnumerateArray().Count(ContainsRedaction)))
+                    scan.ShiftedRedactions.Add(path);
+            }
             return;
         }
         if (before.ValueKind != JsonValueKind.Object)
@@ -195,14 +237,14 @@ internal static class ConfigEditorModel
         {
             // A merge patch keeps keys it omits; a non-object value replaces everything below it.
             if (after.ValueKind != JsonValueKind.Object)
-                CollectDestructiveArrayPaths(property.Value, default, path + "." + property.Name, paths);
+                CollectDestructiveArrayPaths(property.Value, default, path + "." + property.Name, scan);
             else if (after.TryGetProperty(property.Name, out var next))
-                CollectDestructiveArrayPaths(property.Value, next, path + "." + property.Name, paths);
+                CollectDestructiveArrayPaths(property.Value, next, path + "." + property.Name, scan);
         }
     }
 
     private static void CollectIdKeyedArrayPaths(
-        JsonElement before, JsonElement after, string path, ISet<string> paths)
+        JsonElement before, JsonElement after, string path, ArrayScan scan)
     {
         var afterById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (var entry in after.EnumerateArray())
@@ -216,11 +258,14 @@ internal static class ConfigEditorModel
         // Gateway merges id-keyed arrays and keeps omitted entries, so removing an id needs a replace.
         if (before.EnumerateArray().Any(entry => !afterById.ContainsKey(EntryId(entry)!)))
         {
-            paths.Add(path);
+            scan.Paths.Add(path);
+            scan.RemovesId = true;
+            if (MovesRedaction(before, after))
+                scan.ShiftedRedactions.Add(path);
             return;
         }
         foreach (var entry in before.EnumerateArray())
-            CollectDestructiveArrayPaths(entry, afterById[EntryId(entry)!], path + "[]", paths);
+            CollectDestructiveArrayPaths(entry, afterById[EntryId(entry)!], path + "[]", scan);
     }
 
     private static bool IsIdKeyed(JsonElement array) =>
@@ -240,8 +285,27 @@ internal static class ConfigEditorModel
         var arrayPath = path.Split("[]", 2)[0];
         var inRoot = TryGetPath(root, arrayPath, out var current);
         var inOrigin = TryGetPath(origin, arrayPath, out var original);
-        return inRoot == inOrigin && (!inRoot || JsonElement.DeepEquals(current, original));
+        // Hidden values look the same in both snapshots even if another writer rotated them.
+        return inRoot == inOrigin && (!inRoot || (!ContainsRedaction(current) && JsonElement.DeepEquals(current, original)));
     }
+
+    // Gateway restores a hidden value from the stored entry at the same index, so a hidden entry
+    // is safe in a replaced array only if it is unchanged at its original index.
+    private static bool MovesRedaction(JsonElement before, JsonElement after)
+    {
+        var original = before.EnumerateArray().ToArray();
+        return after.EnumerateArray().Select((entry, index) => (entry, index)).Any(pair =>
+            ContainsRedaction(pair.entry) &&
+            (pair.index >= original.Length || !JsonElement.DeepEquals(pair.entry, original[pair.index])));
+    }
+
+    private static bool ContainsRedaction(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.ValueEquals(RedactedSentinel),
+        JsonValueKind.Array => value.EnumerateArray().Any(ContainsRedaction),
+        JsonValueKind.Object => value.EnumerateObject().Any(property => ContainsRedaction(property.Value)),
+        _ => false,
+    };
 
     private static bool PreservesEntries(JsonElement before, JsonElement after)
     {

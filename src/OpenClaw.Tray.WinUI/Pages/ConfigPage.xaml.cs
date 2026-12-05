@@ -616,20 +616,36 @@ public sealed partial class ConfigPage : Page
 
         try
         {
-            var (updated, replacePaths, conflicts) = ConfigEditorModel.PrepareSave(
+            var plan = ConfigEditorModel.PrepareSave(
                 saveBase.Root, _pendingChanges, _staleEditBase.HasRoot ? _staleEditBase.Root : null);
-            if (conflicts.Count > 0)
+            if (plan.Conflicts.Count > 0)
             {
                 ShowStatus(
                     L("ConfigPage_StatusStaleConfigTitle"),
-                    Lf("ConfigPage_StatusStaleListsMessageFormat", string.Join(", ", conflicts)),
+                    Lf("ConfigPage_StatusStaleListsMessageFormat", string.Join(", ", plan.Conflicts)),
                     InfoBarSeverity.Warning);
                 return;
             }
-            var result = await client.PatchConfigDetailedAsync(updated, saveBase.BaseHash, replacePaths: replacePaths);
+            if (plan.ShiftedRedactions.Count > 0)
+            {
+                ShowStatus(
+                    L("ConfigPage_StatusHiddenListValuesTitle"),
+                    Lf("ConfigPage_StatusHiddenListValuesMessageFormat", string.Join(", ", plan.ShiftedRedactions)),
+                    InfoBarSeverity.Warning);
+                return;
+            }
+            var result = await client.PatchConfigDetailedAsync(
+                plan.Updated, saveBase.BaseHash, replacePaths: plan.ReplacePaths, requireReplacePaths: plan.RemovesId);
             if (!result.Ok)
             {
-                if (result.LooksLikeStaleBaseHash)
+                if (result.ReplacePathsUnsupported)
+                {
+                    ShowStatus(
+                        L("ConfigPage_StatusSaveFailedTitle"),
+                        L("ConfigPage_StatusListRemovalUnsupportedMessage"),
+                        InfoBarSeverity.Error);
+                }
+                else if (result.LooksLikeStaleBaseHash)
                 {
                     if (!_staleEditBase.HasRoot)
                         _staleEditBase = saveBase;

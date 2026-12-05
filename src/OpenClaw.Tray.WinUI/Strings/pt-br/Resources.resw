@@ -5667,6 +5667,15 @@ Abrir Canais no painel web.</value>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>hash de configuração desatualizado</value>
   </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Valores ocultos em listas</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Estas listas contêm valores ocultos que mudariam de posição: {0}. O Gateway restaura valores ocultos pela posição, então salvar pode associar um segredo armazenado à entrada errada. Suas edições foram preservadas. Digite novamente os valores ocultos dessas listas ou descarte suas alterações.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Esta versão do Gateway não pode remover entradas destas listas. Suas edições foram preservadas. Atualize o Gateway e salve novamente.</value>
+  </data>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
     <value>Estas listas foram alteradas no Gateway depois que você as editou: {0}. Suas edições foram preservadas, mas salvá-las agora pode remover entradas adicionadas em outro lugar. Redefina essas seções ou descarte suas alterações e edite-as novamente.</value>
   </data>

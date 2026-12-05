@@ -23,6 +23,12 @@ public sealed class ConfigPatchResult
     /// <summary>Raw JSON on success. Null on failure because remote errors can echo credentials.</summary>
     public string? RawResponse { get; init; }
 
+    /// <summary>
+    /// True when the Gateway does not accept replacePaths and the save required it, so nothing was sent
+    /// without it. Pages should keep the edits and ask the user to update the Gateway.
+    /// </summary>
+    public bool ReplacePathsUnsupported { get; init; }
+
     internal bool HasStaleBaseHashSignal { get; init; }
 
     /// <summary>
