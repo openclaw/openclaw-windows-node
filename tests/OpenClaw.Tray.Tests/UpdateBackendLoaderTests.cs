@@ -71,15 +71,16 @@ public sealed class UpdateBackendLoaderTests
 
         Assert.Equal(0, attempts);
         var loaded = loader.Load();
-        Assert.Same(backend, loaded);
+        Assert.NotNull(loaded);
         Assert.Same(loaded, loader.Load());
         Assert.Equal(1, attempts);
         var result = await UpdateCheckPipeline.CheckAsync(loaded!, "2026.7.1");
         Assert.True(result.UpdateFound);
         Assert.Equal("v2026.7.1-2", result.SelectedRelease?.TagName);
         Assert.Equal("Release notes", loaded!.GetChangelog());
-        Assert.True(await loaded.DownloadAndInstallAsync(() => backend.Events.Add("download-completed")));
-        Assert.Equal(["download", "download-completed", "install"], backend.Events);
+        Assert.True(await loaded.DownloadAndInstallAsync(
+            result.SelectedRelease!, () => backend.Events.Add("download-completed")));
+        Assert.Equal(["download v2026.7.1-2", "download-completed", "install"], backend.Events);
         Assert.Null(loader.Failure);
     }
 
@@ -88,7 +89,7 @@ public sealed class UpdateBackendLoaderTests
     {
         var backend = new FakeBackend();
         var loader = new UpdateBackendLoader(() => backend);
-        Assert.Same(backend, loader.Load());
+        Assert.NotNull(loader.Load());
         var failure = new BlockedAssemblyException();
 
         loader.MarkUnavailable(failure);
@@ -178,6 +179,93 @@ public sealed class UpdateBackendLoaderTests
         }
     }
 
+    [Fact]
+    public async Task ApprovedDownloadWaitsForAnOverlappingCheckAndInstallsTheApprovedRelease()
+    {
+        var updater = new SingleSelectionUpdater();
+        var backend = new UpdateBackendLoader(() => updater).Load()!;
+        Assert.True(await backend.CheckForUpdatesAsync());
+        var approved = backend.GetSelectedRelease()!;
+
+        // A manual check starts while the prompt for 2026.11.4 is open and selects
+        // 2026.11.5. The user then approves the prompt.
+        var check = updater.HoldNextCheck("v2026.11.5");
+        var overlappingCheck = backend.CheckForUpdatesAsync();
+        var download = backend.DownloadAndInstallAsync(approved, () => { });
+        Assert.False(download.IsCompleted);
+        Assert.Empty(updater.Downloaded);
+
+        check.SetResult();
+        Assert.True(await overlappingCheck);
+        Assert.True(await download);
+        Assert.Equal("v2026.11.5", backend.GetSelectedRelease()?.TagName);
+        Assert.Same(approved, Assert.Single(updater.Downloaded));
+    }
+
+    /// <summary>
+    /// Behaves like the release updater: one current selection, replaced when a
+    /// check finishes, and no download while a check is running.
+    /// </summary>
+    private sealed class SingleSelectionUpdater : IUpdateBackend
+    {
+        private readonly Dictionary<string, UpdateReleaseCandidate> _releases = new();
+        private TaskCompletionSource? _held;
+        private string _nextSelection = "v2026.11.4";
+        private string? _selection;
+        private bool _checking;
+
+        public List<UpdateReleaseCandidate> Downloaded { get; } = [];
+
+        public TaskCompletionSource HoldNextCheck(string selection)
+        {
+            _nextSelection = selection;
+            return _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public async Task<bool> CheckForUpdatesAsync()
+        {
+            _checking = true;
+            try
+            {
+                if (_held is { } held)
+                    await held.Task;
+                _selection = _nextSelection;
+                return true;
+            }
+            finally
+            {
+                _checking = false;
+            }
+        }
+
+        public UpdateReleaseCandidate? GetSelectedRelease() =>
+            _selection is null ? null : Release(_selection);
+
+        public IEnumerable<UpdateReleaseCandidate> GetReleaseCandidates() => _releases.Values;
+
+        public string GetChangelog() => "Release notes";
+
+        public Task<bool> DownloadAndInstallAsync(UpdateReleaseCandidate release, Action downloadCompleted)
+        {
+            if (_checking)
+                return Task.FromResult(false);
+
+            Downloaded.Add(release);
+            downloadCompleted();
+            return Task.FromResult(true);
+        }
+
+        private UpdateReleaseCandidate Release(string tag)
+        {
+            if (!_releases.TryGetValue(tag, out var release))
+            {
+                release = new(tag, UpdateReleasePolicy.SecurityMarker, true, false, false, true,
+                    () => true, () => _selection = tag);
+                _releases.Add(tag, release);
+            }
+            return release;
+        }
+    }
     private sealed class BlockedAssemblyException : FileLoadException
     {
         public BlockedAssemblyException() : base("Windows blocked the updater", "Updatum.dll") =>
@@ -193,9 +281,9 @@ public sealed class UpdateBackendLoaderTests
         public IEnumerable<UpdateReleaseCandidate> GetReleaseCandidates() =>
             throw new InvalidOperationException("Successful checks do not enumerate fallbacks.");
         public string GetChangelog() => "Release notes";
-        public Task<bool> DownloadAndInstallAsync(Action downloadCompleted)
+        public Task<bool> DownloadAndInstallAsync(UpdateReleaseCandidate release, Action downloadCompleted)
         {
-            Events.Add("download");
+            Events.Add($"download {release.TagName}");
             downloadCompleted();
             Events.Add("install");
             return Task.FromResult(true);

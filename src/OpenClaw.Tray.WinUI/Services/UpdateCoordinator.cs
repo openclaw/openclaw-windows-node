@@ -116,9 +116,25 @@ internal sealed class UpdateCoordinator(
 #else
         string releaseTag;
         string changelog;
+        UpdateReleaseCandidate approvedRelease;
         IUpdateBackend updater;
         try
         {
+            if (Volatile.Read(ref _updateInstallInProgress) != 0)
+            {
+                // The open prompt or install owns the updater. A check now would only
+                // wait for the download or replace the selection behind the prompt.
+                Logger.Info("Update prompt/install in progress; skipping check");
+                appState.UpdateInfo = new UpdateCommandCenterInfo
+                {
+                    Status = "Failed",
+                    CurrentVersion = AppVersionInfo.Version,
+                    CheckedAt = DateTime.UtcNow,
+                    Detail = "an update is already being downloaded or installed"
+                };
+                return true;
+            }
+
             var backend = _updaterLoader.Load();
             if (backend is null)
             {
@@ -140,7 +156,7 @@ internal sealed class UpdateCoordinator(
             if (checkOutcome.ActivatedFallbackTag is not null)
             {
                 Logger.Info(
-                    $"Using OpenClaw stable correction ordering for update {checkOutcome.ActivatedFallbackTag}");
+                    $"Using OpenClaw release ordering for update {checkOutcome.ActivatedFallbackTag}");
             }
 
             if (!updateFound)
@@ -157,22 +173,34 @@ internal sealed class UpdateCoordinator(
             }
 
             if (UpdateReleasePolicy.Classify(checkOutcome.SelectedRelease) ==
-                    ReleaseSecurityClassification.Ordinary &&
-                CompanionUpdateSuppressionPolicy.ShouldSuppress(
-                    await TryGetGatewayUpdateStatusAsync(_getGatewayClient()),
-                    checkOutcome))
+                    ReleaseSecurityClassification.Ordinary)
             {
-                Logger.Info(
-                    "Skipping ordinary companion update: authenticated Gateway is on extended-stable");
-                appState.UpdateInfo = new UpdateCommandCenterInfo
+                var offered = UpdateCheckPipeline.ApplyGatewayPolicy(
+                    updater,
+                    AppVersionInfo.Version,
+                    checkOutcome,
+                    await TryGetGatewayUpdateStatusAsync(_getGatewayClient()));
+                if (offered is null)
                 {
-                    Status = "Skipped",
-                    CurrentVersion = AppVersionInfo.Version,
-                    CheckedAt = DateTime.UtcNow,
-                    Detail = LocalizationHelper.GetString(
-                        "Update_Message_Skipped_ExtendedStable")
-                };
-                return true;
+                    Logger.Info(
+                        "Skipping ordinary companion update: authenticated Gateway is on extended-stable");
+                    appState.UpdateInfo = new UpdateCommandCenterInfo
+                    {
+                        Status = "Skipped",
+                        CurrentVersion = AppVersionInfo.Version,
+                        CheckedAt = DateTime.UtcNow,
+                        Detail = LocalizationHelper.GetString(
+                            "Update_Message_Skipped_ExtendedStable")
+                    };
+                    return true;
+                }
+
+                if (!ReferenceEquals(offered, checkOutcome))
+                {
+                    Logger.Info(
+                        $"Extended-stable Gateway deferred {checkOutcome.SelectedRelease?.TagName}; offering security release {offered.ActivatedFallbackTag}");
+                }
+                checkOutcome = offered;
             }
 
             var release = checkOutcome.SelectedRelease;
@@ -193,6 +221,7 @@ internal sealed class UpdateCoordinator(
             }
 
             releaseTag = release.TagName;
+            approvedRelease = release;
             changelog = updater.GetChangelog() ?? "No release notes available.";
             Logger.Info($"Update available: {releaseTag}");
             appState.UpdateInfo = new UpdateCommandCenterInfo
@@ -318,7 +347,7 @@ internal sealed class UpdateCoordinator(
                     _settings.SkippedUpdateTag = string.Empty;
                     _settings.Save();
                 }
-                var installed = await DownloadAndInstallUpdateAsync(updater);
+                var installed = await DownloadAndInstallUpdateAsync(updater, approvedRelease);
                 if (!installed && _updaterLoader.Failure is null)
                 {
                     appState.UpdateInfo = new UpdateCommandCenterInfo
@@ -575,7 +604,9 @@ internal sealed class UpdateCoordinator(
         }
     }
 
-    private async Task<bool> DownloadAndInstallUpdateAsync(IUpdateBackend updater)
+    private async Task<bool> DownloadAndInstallUpdateAsync(
+        IUpdateBackend updater,
+        UpdateReleaseCandidate approvedRelease)
     {
         DownloadProgressDialog? progressDialog = null;
         try
@@ -583,7 +614,11 @@ internal sealed class UpdateCoordinator(
             progressDialog = new DownloadProgressDialog();
             progressDialog.ShowAsync(); // Fire and forget
 
-            return await updater.DownloadAndInstallAsync(() => TryCloseProgressDialog(progressDialog));
+            // The prompt can stay open while a later check replaces the updater's
+            // selection, so download the release the user approved, not the selection.
+            return await updater.DownloadAndInstallAsync(
+                approvedRelease,
+                () => TryCloseProgressDialog(progressDialog));
         }
         catch (Exception ex) when (UpdateBackendLoader.IsDependencyFailure(ex))
         {
