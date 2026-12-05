@@ -36,6 +36,14 @@ internal sealed class ChatToolDetailsProfile(
         }
     }
     internal bool IsAvailable => Snapshot.IsAvailable;
+    internal string? ProfileId
+    {
+        get
+        {
+            if (!Snapshot.IsAvailable) return null;
+            lock (_gate) return _profileId;
+        }
+    }
 
     /// <summary>Reads identity only. It never refreshes transcript data or grants mutation authority.</summary>
     internal async Task RefreshAsync(bool profileInvalidated = false)

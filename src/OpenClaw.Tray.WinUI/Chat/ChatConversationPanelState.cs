@@ -27,6 +27,8 @@ internal sealed class ChatConversationPanelState
     internal const string FileSlot = "file";
     private object? _provider;
     private string? _session;
+    private string? _sessionId;
+    private long _resetGeneration;
     private long _connectionGeneration;
     private long _timelineGeneration;
     private long _historyRevision;
@@ -40,6 +42,8 @@ internal sealed class ChatConversationPanelState
     internal IReadOnlyList<string> Tabs => _tabs;
     internal string? Selected { get; private set; }
     internal ChatToolDetailRequest? Details { get; private set; }
+    /// <summary>The header Details card's intent and placement for this chat mount.</summary>
+    internal ChatSessionDetailsState SessionDetails { get; } = new();
     internal BoardSessionTarget? Dashboard { get; private set; }
     /// <summary>The selection came from an automatic reveal: show it beside a wide conversation only, without focus.</summary>
     internal bool Passive { get; private set; }
@@ -83,6 +87,12 @@ internal sealed class ChatConversationPanelState
     internal bool IsReady => _session is not null && _isCurrent();
     internal bool AreSubagentsReady => _session is not null && _subagentsCurrent();
 
+    internal ChatConversationPanelState()
+    {
+        // Registered before any observer, so chrome handling this event already sees the card's new placement.
+        Changed += () => SessionDetails.SetConversationVisible(!Presented || !Narrow && !Expanded);
+    }
+
     /// <summary>
     /// Provider/session replacement discards all tabs. Connection or history
     /// replacement discards details and subagents but keeps the session
@@ -91,7 +101,8 @@ internal sealed class ChatConversationPanelState
     /// </summary>
     internal void Bind(object provider, string? session, long connectionGeneration,
         long timelineGeneration, long historyRevision, IReadOnlyList<ChatTimelineItem> entries,
-        Func<bool> isCurrent, long profileRevision = 0, Func<bool>? subagentsCurrent = null)
+        Func<bool> isCurrent, long profileRevision = 0, Func<bool>? subagentsCurrent = null,
+        string? sessionId = null, long resetGeneration = 0)
     {
         var selectedBefore = Selected;
         if (!ReferenceEquals(_provider, provider) || _session != session)
@@ -100,7 +111,8 @@ internal sealed class ChatConversationPanelState
             Revision++;
         }
         else if (_connectionGeneration != connectionGeneration || _timelineGeneration != timelineGeneration ||
-            _historyRevision != historyRevision)
+            _historyRevision != historyRevision || _sessionId != sessionId ||
+            _resetGeneration != resetGeneration)
         {
             Remove(DetailsSlot);
             Remove(SubagentsSlot);
@@ -116,6 +128,8 @@ internal sealed class ChatConversationPanelState
         }
         _provider = provider;
         _session = session;
+        _sessionId = sessionId;
+        _resetGeneration = resetGeneration;
         _connectionGeneration = connectionGeneration;
         _timelineGeneration = timelineGeneration;
         _historyRevision = historyRevision;
@@ -384,6 +398,8 @@ internal sealed class ChatConversationPanelState
         _tabs.Clear();
         Selected = null;
         Details = null;
+        _sessionId = null;
+        _resetGeneration = 0;
         File = null;
         Dashboard = null;
         Passive = false;

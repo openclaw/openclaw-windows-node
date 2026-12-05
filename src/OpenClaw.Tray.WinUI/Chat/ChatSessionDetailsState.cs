@@ -1,0 +1,144 @@
+// Intent and placement of the chat header's Details card, after the web chat inspector
+// (openclaw/openclaw ui/src/pages/chat/components/chat-details.tsx and chat-details-geometry.ts @ 8c2131db).
+// Window chrome attaches its title-bar toggle and forwards gestures; the chat root reports facts after rendering:
+//   details.SetTriggerAttached(chatShown);
+//   details.Sync(presentationKey, measuredWidth, hasEnvironment, snapshot?.HasContent == true);
+//   details.Toggle(keyboard: false);   // toggle click
+//   details.DismissOutside();          // pointer press outside the card and its toggle
+// A wide conversation docks the card beside the transcript until the user toggles it off. A narrow one
+// floats it above the conversation only after an explicit open; Escape or a press outside closes it.
+namespace OpenClawTray.Chat;
+
+/// <summary>UI-thread-owned state of the Details card for one mounted conversation.</summary>
+internal sealed class ChatSessionDetailsState
+{
+    internal const double CardWidth = 300;
+    internal const double InlineInset = 13;
+    /// <summary>Space above and below the card, and the least space left of a narrowed one.</summary>
+    internal const double CardGap = 8;
+    /// <summary>Trailing conversation width a docked card reserves.</summary>
+    internal const double DockedSpace = CardWidth + InlineInset;
+    /// <summary>The web's 768px reading column and its two 30px gutters, beside the docked card.</summary>
+    internal const double DockMinimumWidth = 768 + 2 * 30 + DockedSpace;
+    internal const int MotionMilliseconds = 280;
+
+    private enum Intent { Auto, Open, Closed }
+
+    private readonly record struct View(bool Opened, bool Docked, bool ShouldRead, bool ShowsTrigger, bool Animate);
+
+    private Intent _intent;
+    private string? _presentation;
+    private bool _attached;
+    private bool _conversationVisible = true;
+    private bool _wide;
+    private bool _known;
+    private bool _hasContent;
+    // Only the first opening of this mount slides in; later automatic openings appear in place.
+    private bool _entrancePending = true;
+
+    internal event Action? Changed;
+
+    /// <summary>The window shows the toggle and the side panel does not cover the conversation.</summary>
+    internal bool Presented => _attached && _conversationVisible;
+    /// <summary>Known environment facts or loaded section content.</summary>
+    internal bool Available => _known || _hasContent;
+    internal bool Opened => Available && Presented && WantsPanel;
+    /// <summary>Opened beside a conversation wide enough to keep its reading column; otherwise it floats.</summary>
+    internal bool Docked => Opened && _wide;
+    /// <summary>Reads run while the card is wanted, and until known facts establish the toggle.</summary>
+    internal bool ShouldRead => Presented && (WantsPanel || !_known);
+    internal bool ShowsTrigger => Presented && Available;
+    /// <summary>The current opening slides in. Keyboard toggles and automatic re-openings appear at once.</summary>
+    internal bool Animate { get; private set; }
+
+    /// <summary>The card's width inside a conversation of <paramref name="conversationWidth"/> pixels.</summary>
+    internal static double WidthFor(double conversationWidth) =>
+        Math.Clamp(conversationWidth - InlineInset - CardGap, 0, CardWidth);
+
+    private bool WantsPanel => _intent == Intent.Open || _intent == Intent.Auto && _wide;
+    private bool Waiting => Presented && WantsPanel && !Available;
+
+    /// <summary>The window shows or withdraws the toggle. Withdrawal forgets an explicit open but keeps a dismissal.</summary>
+    internal void SetTriggerAttached(bool attached)
+    {
+        if (_attached == attached) return;
+        var before = Capture();
+        _attached = attached;
+        if (!attached && _intent == Intent.Open) _intent = Intent.Auto;
+        Publish(before, _entrancePending);
+    }
+
+    /// <summary>The side panel covers or uncovers the conversation. Intent is kept for its return.</summary>
+    internal void SetConversationVisible(bool visible)
+    {
+        if (_conversationVisible == visible) return;
+        var before = Capture();
+        _conversationVisible = visible;
+        Publish(before, _entrancePending);
+    }
+
+    /// <summary>
+    /// Reports the conversation's presentation identity, measured width and content facts. A new
+    /// presentation restarts automatic placement; a null width keeps the last measurement.
+    /// </summary>
+    internal void Sync(string? presentation, double? width, bool known, bool hasContent)
+    {
+        var before = Capture();
+        // Content arriving while the wanted card waits for it slides in.
+        var arrival = _presentation == presentation && Waiting;
+        if (_presentation != presentation)
+        {
+            _presentation = presentation;
+            _intent = Intent.Auto;
+        }
+        if (width is { } measured)
+        {
+            _wide = measured >= DockMinimumWidth;
+            if (Presented && measured > 0 && !_wide) _entrancePending = false;
+        }
+        _known = known;
+        _hasContent = hasContent;
+        Publish(before, arrival || _entrancePending);
+    }
+
+    /// <summary>The toggle's click. A keyboard toggle shows the card without motion.</summary>
+    internal void Toggle(bool keyboard)
+    {
+        var before = Capture();
+        if (Opened) _intent = Intent.Closed;
+        else if (Presented) _intent = Intent.Open;
+        else return;
+        Publish(before, !keyboard);
+    }
+
+    /// <summary>A press outside the card and its toggle closes a floating card only.</summary>
+    internal void DismissOutside()
+    {
+        if (Opened && !Docked) Close();
+    }
+
+    /// <summary>Escape closes a floating card, or a docked one holding focus. Returns whether it closed.</summary>
+    internal bool TryEscape(bool focusInside)
+    {
+        if (!Opened || Docked && !focusInside) return false;
+        Close();
+        return true;
+    }
+
+    private void Close()
+    {
+        var before = Capture();
+        _intent = Intent.Closed;
+        Publish(before, animateOpening: false);
+    }
+
+    private void Publish(View before, bool animateOpening)
+    {
+        if (!Opened) Animate = false;
+        else if (!before.Opened) Animate = animateOpening;
+        if (Opened) _entrancePending = false;
+        if (Capture() != before) Changed?.Invoke();
+    }
+
+    private View Capture() => new(Opened, Docked, ShouldRead, ShowsTrigger, Animate);
+}

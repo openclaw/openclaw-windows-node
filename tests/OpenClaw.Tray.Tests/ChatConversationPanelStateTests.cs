@@ -167,6 +167,37 @@ public sealed class ChatConversationPanelStateTests
     }
 
     [Fact]
+    public void PhysicalSessionChange_RetiresSessionTabsButKeepsAFileOnTheSameConnection()
+    {
+        var state = new ChatConversationPanelState();
+        void BindSession(string sessionId, long resetGeneration) =>
+            state.Bind(_provider, "session", 1, 2, 3, [Tool("first")], () => true,
+                subagentsCurrent: () => true, sessionId: sessionId, resetGeneration: resetGeneration);
+
+        BindSession("physical-session", 1);
+        Assert.True(state.Open(Request("first"), state.Revision));
+        Assert.True(state.OpenSubagents(state.Revision));
+        Assert.True(state.OpenFiles(state.Revision));
+        Assert.True(state.OpenFile(new("session", "a.md"), state.Revision));
+        var revision = state.Revision;
+
+        BindSession("physical-session", 1);
+        Assert.Equal(["details", "subagents", "files", "file"], state.Tabs);
+        Assert.Equal(revision, state.Revision);
+
+        BindSession("physical-session", 2);
+        Assert.Equal(["file"], state.Tabs);
+        Assert.Null(state.Details);
+        Assert.False(state.Open(Request("first"), revision));
+
+        revision = state.Revision;
+        Assert.True(state.OpenSubagents(revision));
+        BindSession("replacement-session", 2);
+        Assert.Equal(["file"], state.Tabs);
+        Assert.False(state.OpenSubagents(revision));
+    }
+
+    [Fact]
     public void SubagentsUsesCurrentConnectionAdmissionWithoutWeakeningToolProfileAdmission()
     {
         var state = new ChatConversationPanelState();
@@ -607,6 +638,29 @@ public sealed class ChatConversationPanelStateTests
         state.ToggleExpanded();
         state.Close("details");
         Assert.False(state.Expanded);
+    }
+
+    [Fact]
+    public void SidePanelThatCoversTheConversation_WithdrawsTheDetailsCardUntilTheSplitReturns()
+    {
+        var state = new ChatConversationPanelState();
+        var details = state.SessionDetails;
+        Bind(state, Tool("first"));
+        details.SetTriggerAttached(true);
+        details.Sync("session", 1200, known: true, hasContent: false);
+        state.Open(Request("first"), state.Revision);
+        state.SetPresentation(presented: true, narrow: false);
+        Assert.True(details.Docked);
+
+        state.ToggleExpanded();
+        Assert.False(details.ShowsTrigger);
+        state.ToggleExpanded();
+        Assert.True(details.Docked);
+
+        state.SetPresentation(presented: true, narrow: true);
+        Assert.False(details.ShowsTrigger);
+        state.SetPresentation(presented: false, narrow: true);
+        Assert.True(details.Docked);
     }
 
     [Fact]
