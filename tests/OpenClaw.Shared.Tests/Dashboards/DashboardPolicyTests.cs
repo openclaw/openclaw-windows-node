@@ -352,6 +352,40 @@ public class BoardWidgetDocumentLoaderTests
 {
     private static readonly Uri Url = new("http://127.0.0.1:18789/__openclaw__/board/k/w/index.html?bt=t");
 
+    [Theory]
+    [InlineData("http://127.0.0.1/widget", true)]
+    [InlineData("http://[::1]/widget", true)]
+    [InlineData("http://localhost/widget", true)]
+    [InlineData("http://LOCALHOST./widget", true)]
+    [InlineData("http://app.localhost/widget", true)]
+    [InlineData("http://app.localhost./widget", true)]
+    [InlineData("http://192.168.1.20/widget", false)]
+    [InlineData("https://gw.example.com/widget", false)]
+    public void DirectConnection_MatchesLoopbackNamesTheProxyMustNotSee(string url, bool direct) =>
+        Assert.Equal(direct, BoardWidgetDocumentLoader.UsesDirectConnection(new Uri(url)));
+
+    [Fact]
+    public void DirectRequest_PinsALoopbackNameToALoopbackAddressAndKeepsTheTicket()
+    {
+        var original = new Uri("http://app.localhost:18991/__openclaw__/board/k/w/index.html?bt=view-ticket");
+        var target = BoardWidgetDocumentLoader.DirectRequestUri(original);
+        Assert.Equal("127.0.0.1", target.Host);
+        Assert.Equal(original.AbsolutePath, target.AbsolutePath);
+        Assert.Equal(original.Query, target.Query);
+        Assert.Equal(original.Port, target.Port);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:18991/widget?bt=t")]
+    [InlineData("http://LOCALHOST.:18991/widget?bt=t")]
+    [InlineData("http://127.0.0.1:18789/widget?bt=t")]
+    [InlineData("http://[::1]:18991/widget?bt=t")]
+    public void DirectRequest_LeavesOrdinaryLocalhostAndLiteralLoopbackUnchanged(string url)
+    {
+        var original = new Uri(url);
+        Assert.Equal(original, BoardWidgetDocumentLoader.DirectRequestUri(original));
+    }
+
     [Fact]
     public async Task Load_ReturnsDocumentBody()
     {
