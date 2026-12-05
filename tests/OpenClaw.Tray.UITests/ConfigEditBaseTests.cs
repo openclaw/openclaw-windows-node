@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
+using Microsoft.UI.Xaml.Controls;
 using OpenClawTray.Controls;
 using OpenClawTray.Pages;
 
@@ -32,6 +33,46 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
                 Apply(page, "a", 4, error: null);
                 Assert.Equal("first", BaseHash(page));
                 await ui.YieldToRenderAsync();
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task OpeningASectionWhileTheGatewayPushesRendersThePushedConfig()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{"a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                using var first = JsonDocument.Parse("""{"hash":"first","parsed":{"a":{"urls":["one"]}}}""");
+                page.UpdateConfig(first.RootElement);
+
+                // The section element is captured from the first config, then the Gateway pushes before it renders.
+                var render = (Task)typeof(ConfigPage).GetMethod("ShowDetailWithProgress",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, ["a", first.RootElement.GetProperty("parsed").GetProperty("a")])!;
+                using var second = JsonDocument.Parse("""{"hash":"second","parsed":{"a":{"urls":["one","two"]}}}""");
+                page.UpdateConfig(second.RootElement);
+                await render;
+                await ui.YieldToRenderAsync();
+
+                Assert.Equal("second", BaseHash(page));
+                var detail = Assert.IsAssignableFrom<Panel>(page.FindName("DetailPanel"));
+                var editor = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                var shown = (JsonElement)typeof(SchemaConfigEditor)
+                    .GetField("_config", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
+                Assert.Equal("""{"urls":["one","two"]}""", shown.GetRawText());
             }
             finally
             {
