@@ -214,17 +214,22 @@ public class SystemCapabilityTests
         var name = "openclaw-which-probe-" + Guid.NewGuid().ToString("N");
         var created = Path.Combine(Directory.GetCurrentDirectory(), name + ".exe");
         File.WriteAllBytes(created, [0x4D, 0x5A]);
-        var previousPath = Environment.GetEnvironmentVariable("PATH");
         var decoy = Path.Combine(Path.GetTempPath(), "openclaw-which-empty-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(decoy);
         try
         {
-            Environment.SetEnvironmentVariable("PATH", decoy);
-            Assert.Null(SystemCapability.ResolveExecutable("C:" + name));
+            var root = Path.GetPathRoot(Path.GetFullPath(created)) ?? "";
+            Assert.True(root.Length == 3 && root[1] == ':' && char.IsAsciiLetter(root[0]));
+            var driveRelative = $"{root[0]}:{name}";
+            Assert.True(File.Exists(driveRelative + ".exe"));
+
+            using var env = new EnvironmentScope()
+                .Set("PATH", decoy)
+                .Set("PATHEXT", ".EXE");
+            Assert.Null(SystemCapability.ResolveExecutable(driveRelative));
         }
         finally
         {
-            Environment.SetEnvironmentVariable("PATH", previousPath);
             if (File.Exists(created))
                 File.Delete(created);
             if (Directory.Exists(decoy))
