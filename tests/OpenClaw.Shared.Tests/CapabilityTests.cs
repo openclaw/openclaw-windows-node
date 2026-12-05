@@ -21,6 +21,7 @@ namespace OpenClaw.Shared.Tests;
 /// Tests execute logic, arg parsing, event raising, and error paths.
 /// No hardware or UI dependencies.
 /// </summary>
+[Collection(ResolveExecutablePathCollection.Name)]
 public class SystemCapabilityTests
 {
     private static JsonElement Parse(string json)
