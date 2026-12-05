@@ -74,6 +74,8 @@ public sealed partial class ConfigPage : Page
     // The value each drafted path showed when its draft started (null when absent), kept until the draft clears.
     private readonly Dictionary<string, object?> _draftBaselines = new(StringComparer.Ordinal);
     private (string Path, JsonElement Baseline) _detailBaseline;
+    // The open editor shows an older list than the Gateway's; the next detail render refreshes it.
+    private bool _detailRefreshPending;
     private readonly Dictionary<string, string> _validationErrors = new(StringComparer.Ordinal);
 
     public ConfigPage()
@@ -381,6 +383,13 @@ public sealed partial class ConfigPage : Page
         if (!_serverSnapshot.HasRoot || !_lastSchema.HasValue)
             return;
 
+        if (_detailRefreshPending)
+        {
+            _detailRefreshPending = false;
+            if (_pendingChanges.Count == 0)
+                _editSnapshot = _serverSnapshot;
+        }
+
         if (_searchPath is { } requested)
         {
             _searchPath = null;
@@ -523,7 +532,8 @@ public sealed partial class ConfigPage : Page
         if (IsConfigEditingLocked(GetConfigPermissionState()))
             return;
 
-        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
+        // A stale editor keeps the save base it was rendered from until it is refreshed.
+        if (_pendingChanges.Count == 0 && !_detailRefreshPending && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
         PruneDraftBaselines();
@@ -533,7 +543,9 @@ public sealed partial class ConfigPage : Page
             if (ReferenceEquals(value, SchemaConfigEditor.RemovePendingValue))
             {
                 _pendingChanges.Remove(fullPath);
-                _draftBaselines.Remove(fullPath);
+                // A canceled draft shows the value it started from, which may predate a Gateway push.
+                if (_draftBaselines.Remove(fullPath, out var started) && !MatchesServerValue(fullPath, started))
+                    _detailRefreshPending = true;
                 _validationErrors.Remove(fullPath);
             }
             else
@@ -555,17 +567,16 @@ public sealed partial class ConfigPage : Page
             _validationErrors[fullPath] = error;
         }
 
-        // Invalid JSON drops its pending value but must keep the config it was edited from.
-        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && _serverSnapshot.HasRoot &&
-            !ReferenceEquals(_editSnapshot, _serverSnapshot))
+        // With no edits left, Save should diff against the newer Gateway config, but the open editor still
+        // compares against the old one. Re-render it after this event finishes; the re-render moves the save
+        // base and keeps pending changes. Invalid JSON is not a pending value, so wait until it is fixed.
+        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot && !ReferenceEquals(_editSnapshot, _serverSnapshot))
+            _detailRefreshPending = true;
+        if (_detailRefreshPending && _validationErrors.Count == 0)
         {
-            // With no edits left, Save diffs against the newer Gateway config. The open editor still compares
-            // against the old one, so re-render it after this event finishes. Edits made before then are
-            // kept by the re-render, which applies pending changes.
-            _editSnapshot = _serverSnapshot;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_validationErrors.Count == 0) RestoreSelectedDetail();
+                if (_detailRefreshPending && _validationErrors.Count == 0) RestoreSelectedDetail();
             });
         }
 
@@ -1472,6 +1483,13 @@ public sealed partial class ConfigPage : Page
             }
         }
         return null;
+    }
+
+    private bool MatchesServerValue(string path, object? value)
+    {
+        if (!_serverSnapshot.HasRoot) return true;
+        var present = TryGetElementAtPath(_serverSnapshot.Root, path, out var current);
+        return value is JsonElement element ? present && JsonElement.DeepEquals(element, current) : !present;
     }
 
     private void PruneDraftBaselines()

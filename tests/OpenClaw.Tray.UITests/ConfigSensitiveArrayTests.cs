@@ -279,6 +279,92 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
     }
 
     [Fact]
+    public async Task CancelingTheLastEditWhileAnotherFieldIsInvalidRerendersOnceItIsFixed()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                const string Pushed = "https://example.test/pushed";
+                using var editBase = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}"]}}""");
+                using var server = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}","{{{Pushed}}}"]}}""");
+                var pending = MountSection(page, editBase, server,
+                    new() { ["slack.webhookUrls"] = new object?[] { Redacted, "https://example.test/draft" } },
+                    out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+
+                // Another field turns invalid before the queued refresh runs, then gets fixed.
+                await ChangeAsync(editor, () =>
+                {
+                    Invoke(Descendants<Button>(editor).Take(2).Last());
+                    ApplyEditorChanges(page, new() { ["extra"] = "not json" });
+                });
+                Assert.Empty(pending);
+                await ui.YieldToRenderAsync();
+                var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
+                Assert.Same(editor, Assert.Single(detail.Children.OfType<SchemaConfigEditor>()));
+                ApplyEditorChanges(page, []);
+                await ui.YieldToRenderAsync();
+
+                // The refresh ran, so removing a row is measured against the pushed list, not the older one.
+                var refreshed = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.NotSame(editor, refreshed);
+                refreshed.UpdateLayout();
+                Assert.Equal(2, Descendants<PasswordBox>(refreshed).Count());
+                await ChangeAsync(refreshed, () => Invoke(Descendants<Button>(refreshed).Take(2).Last()));
+                Assert.Equal(new object?[] { Redacted }, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task CancelingAListEditWhileAnotherEditRemainsShowsTheNewerGatewayList()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                const string Pushed = "https://example.test/pushed";
+                using var editBase = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}"]}}""");
+                using var server = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}","{{{Pushed}}}"]}}""");
+                var pending = MountSection(page, editBase, server, new()
+                {
+                    ["slack.botName"] = "new",
+                    ["slack.webhookUrls"] = new object?[] { Redacted, "https://example.test/draft" },
+                }, out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).Take(2).Last()));
+                Assert.False(pending.ContainsKey("slack.webhookUrls"));
+                await ui.YieldToRenderAsync();
+
+                var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
+                var refreshed = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.NotSame(editor, refreshed);
+                refreshed.UpdateLayout();
+                Assert.Equal(2, Descendants<PasswordBox>(refreshed).Count());
+                await ChangeAsync(refreshed, () => Invoke(Descendants<Button>(refreshed).Take(2).Last()));
+                Assert.Equal(new object?[] { Redacted }, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+                Assert.Equal("new", pending["slack.botName"]);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
     public async Task EmptyingAListTheGatewayPushedIsKeptAsAnEdit()
     {
         await ui.RunOnUIAsync(async () =>
@@ -456,6 +542,11 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         editor = Reopen(page, server);
         return pending;
     }
+
+    // Models another field in the section reporting (or clearing) a validation error.
+    private static void ApplyEditorChanges(ConfigPage page, Dictionary<string, string> errors) =>
+        typeof(ConfigPage).GetMethod("ApplyEditorChanges", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, ["slack", new SchemaConfigChangedEventArgs([], errors)]);
 
     private static SchemaConfigEditor Reopen(ConfigPage page, JsonDocument server)
     {
