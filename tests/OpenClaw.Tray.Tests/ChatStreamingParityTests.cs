@@ -565,6 +565,8 @@ public sealed class ChatStreamingParityTests
 
     [Theory]
     [InlineData("msg-2", 2, 2)]
+    [InlineData("msg-2", null, 2)]
+    [InlineData(null, 2, 2)]
     [InlineData(null, null, 1)]
     public void HistoryMergeKeepsRepeatedMessageOnlyWhenItsIdentityDiffers(
         string? liveMessageId, int? liveSequence, int expectedCount)
