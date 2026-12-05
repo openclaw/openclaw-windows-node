@@ -5690,6 +5690,18 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>hachage de configuration obsolète</value>
   </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Valeurs masquées dans les listes</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Ces listes contiennent des valeurs masquées qui changeraient de position ou ne peuvent pas être distinguées : {0}. La passerelle restaure les valeurs masquées selon leur position, donc l&apos;enregistrement pourrait associer un secret stocké à la mauvaise entrée. Vos modifications sont conservées. Supprimez toutes les valeurs masquées de ces listes et saisissez à nouveau celles que vous voulez conserver, ou abandonnez vos modifications.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Cette version de la passerelle ne peut pas supprimer d&apos;entrées de ces listes. Vos modifications sont conservées. Mettez à jour la passerelle, puis enregistrez à nouveau.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Ces listes ont changé sur la passerelle après vos modifications : {0}. Vos modifications sont conservées, mais les enregistrer maintenant pourrait supprimer des entrées ajoutées ailleurs. Abandonnez vos modifications, puis modifiez à nouveau ces listes.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Échec de l'enregistrement</value>
   </data>

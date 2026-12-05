@@ -43,7 +43,11 @@ public sealed partial class ConfigPage : Page
     private JsonElement? _lastSchema;
     private ConfigEditorSnapshot _serverSnapshot = ConfigEditorSnapshot.Empty;
     private ConfigEditorSnapshot _editSnapshot = ConfigEditorSnapshot.Empty;
+    // The config pending edits were first made against; kept after a stale-hash rejection.
+    private ConfigEditorSnapshot _staleEditBase = ConfigEditorSnapshot.Empty;
     private IOperatorGatewayClient? _permissionClient;
+    // Test seam: mounted UI tests have no App or Gateway, so they set this to exercise unlocked editing.
+    private Func<ConfigPermissionState>? _permissionStateOverride = null;
 
     private string _selectedPath = "";
     private string? _searchPath;
@@ -159,7 +163,8 @@ public sealed partial class ConfigPage : Page
 
                 _lastConfig = configSnapshot;
                 _serverSnapshot = ConfigEditorModel.CaptureSnapshot(configSnapshot);
-                if (_pendingChanges.Count == 0)
+                // Invalid JSON drops its pending value but must keep the snapshot it was edited from.
+                if (_pendingChanges.Count == 0 && _validationErrors.Count == 0)
                     _editSnapshot = _serverSnapshot;
 
                 if (configSnapshot.TryGetProperty("path", out var pathEl) &&
@@ -513,7 +518,8 @@ public sealed partial class ConfigPage : Page
         if (IsConfigEditingLocked(GetConfigPermissionState()))
             return;
 
-        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
+        // Invalid JSON drops its pending change but keeps a validation error; its edits still started from _editSnapshot.
+        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
         foreach (var (path, value) in args.Changes)
@@ -614,12 +620,39 @@ public sealed partial class ConfigPage : Page
 
         try
         {
-            var updated = ConfigEditorModel.ApplyChanges(saveBase.Root, _pendingChanges);
-            var result = await client.PatchConfigDetailedAsync(updated, saveBase.BaseHash);
+            var plan = ConfigEditorModel.PrepareSave(
+                saveBase.Root, _pendingChanges, _staleEditBase.HasRoot ? _staleEditBase.Root : null);
+            if (plan.Conflicts.Count > 0)
+            {
+                ShowStatus(
+                    L("ConfigPage_StatusStaleConfigTitle"),
+                    Lf("ConfigPage_StatusStaleListsMessageFormat", string.Join(", ", plan.Conflicts)),
+                    InfoBarSeverity.Warning);
+                return;
+            }
+            if (plan.ShiftedRedactions.Count > 0)
+            {
+                ShowStatus(
+                    L("ConfigPage_StatusHiddenListValuesTitle"),
+                    Lf("ConfigPage_StatusHiddenListValuesMessageFormat", string.Join(", ", plan.ShiftedRedactions)),
+                    InfoBarSeverity.Warning);
+                return;
+            }
+            var result = await client.PatchConfigDetailedAsync(
+                plan.Updated, saveBase.BaseHash, replacePaths: plan.ReplacePaths, requireReplacePaths: plan.RemovesId);
             if (!result.Ok)
             {
-                if (result.LooksLikeStaleBaseHash)
+                if (result.ReplacePathsUnsupported)
                 {
+                    ShowStatus(
+                        L("ConfigPage_StatusSaveFailedTitle"),
+                        L("ConfigPage_StatusListRemovalUnsupportedMessage"),
+                        InfoBarSeverity.Error);
+                }
+                else if (result.LooksLikeStaleBaseHash)
+                {
+                    if (!_staleEditBase.HasRoot)
+                        _staleEditBase = saveBase;
                     _editSnapshot = ConfigEditorSnapshot.Empty;
                     _ = client.RequestConfigAsync();
                     ShowStatus(
@@ -644,6 +677,7 @@ public sealed partial class ConfigPage : Page
             _pendingChanges.Clear();
             _validationErrors.Clear();
             _editSnapshot = ConfigEditorSnapshot.Empty;
+            _staleEditBase = ConfigEditorSnapshot.Empty;
             _refreshConfigAfterReconnect = true;
             _refreshConfigWhenGatewayAvailable = true;
             ShowReconnectDialog(LocalizationHelper.GetString("ConfigPage_ReconnectDialogAccepted"));
@@ -732,6 +766,7 @@ public sealed partial class ConfigPage : Page
         _pendingChanges.Clear();
         _validationErrors.Clear();
         _editSnapshot = ConfigEditorSnapshot.Empty;
+        _staleEditBase = ConfigEditorSnapshot.Empty;
         ShowStatus(
             L("ConfigPage_StatusChangesDiscardedTitle"),
             L("ConfigPage_StatusChangesDiscardedMessage"),
@@ -746,6 +781,11 @@ public sealed partial class ConfigPage : Page
     {
         RemoveSectionEntries(_selectedPath, _pendingChanges);
         RemoveSectionEntries(_selectedPath, _validationErrors);
+        if (_staleEditBase.HasRoot && _serverSnapshot.HasRoot)
+            _staleEditBase = _staleEditBase with
+            {
+                Root = ConfigEditorModel.RebaseSection(_staleEditBase.Root, _serverSnapshot.Root, _selectedPath),
+            };
         var sectionLabel = string.IsNullOrEmpty(_selectedPath) ? L("ConfigPage_FullConfig") : _selectedPath;
         ShowStatus(
             L("ConfigPage_StatusSectionResetTitle"),
@@ -1285,7 +1325,10 @@ public sealed partial class ConfigPage : Page
 
     private ConfigPermissionState GetConfigPermissionState()
     {
-        var client = CurrentApp.GatewayClient;
+        if (_permissionStateOverride is { } overrideState)
+            return overrideState();
+
+        var client = (Microsoft.UI.Xaml.Application.Current as App)?.GatewayClient;
         if (client == null || !client.IsConnectedToGateway)
             return ConfigPermissionState.Disconnected;
 
@@ -1341,6 +1384,7 @@ public sealed partial class ConfigPage : Page
         _lastSchema = null;
         _serverSnapshot = ConfigEditorSnapshot.Empty;
         _editSnapshot = ConfigEditorSnapshot.Empty;
+        _staleEditBase = ConfigEditorSnapshot.Empty;
         _pendingChanges.Clear();
         _validationErrors.Clear();
         _selectedPath = "";

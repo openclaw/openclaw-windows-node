@@ -5698,6 +5698,18 @@ Open Channels in the web dashboard.</value>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>stale config hash</value>
   </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Hidden list values</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>These lists contain hidden values that would move to a different position or cannot be told apart: {0}. Gateway restores hidden values by position, so saving could attach a stored secret to the wrong entry. Your edits are preserved. Remove all hidden values from those lists and re-enter the ones you want to keep, or discard your changes.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>This Gateway version cannot remove entries from these lists. Your edits are preserved. Update the Gateway, then save again.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>These lists changed on the Gateway after you edited them: {0}. Your edits are preserved, but saving them now could remove entries added elsewhere. Discard your changes, then edit those lists again.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Save failed</value>
   </data>
