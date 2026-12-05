@@ -1,9 +1,11 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using OpenClawTray.Controls;
+using OpenClawTray.Pages;
 
 namespace OpenClaw.Tray.UITests;
 
@@ -178,6 +180,51 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
             }
         });
     }
+
+    [Fact]
+    public async Task ReopeningASectionKeepsAnUnsavedAppendWhenItsRowReturnsToTheDraft()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{"slack":{"type":"object","properties":{
+                      "webhookUrls":{"type":"array","items":{"type":"string"}}}}}}
+                    """);
+                using var saved = JsonDocument.Parse($$"""{"webhookUrls":["{{Redacted}}"]}""");
+                var draft = new object?[] { Redacted, "https://example.test/appended" };
+                SetField(page, "_lastSchema", (JsonElement?)schema.RootElement.Clone());
+                ((Dictionary<string, object?>)GetField(page, "_pendingChanges"))["slack.webhookUrls"] = draft;
+
+                typeof(ConfigPage).GetMethod("ShowDetail", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, ["slack", saved.RootElement.Clone()]);
+                var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
+                var editor = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+
+                var appended = Descendants<PasswordBox>(editor).ToArray()[1];
+                await ChangeAsync(editor, () => appended.Password = "https://example.test/typo");
+                await ChangeAsync(editor, () => appended.Password = "");
+
+                // The row is back to the unsaved draft, which still differs from the saved config.
+                Assert.Equal(draft, Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private static object GetField(ConfigPage page, string name) =>
+        typeof(ConfigPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+
+    private static void SetField(ConfigPage page, string name, object? value) =>
+        typeof(ConfigPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
 
     private async Task<SchemaConfigEditor> CreateEditorAsync(string name, string[] values)
     {

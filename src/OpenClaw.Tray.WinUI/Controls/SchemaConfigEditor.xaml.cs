@@ -26,6 +26,7 @@ public sealed partial class SchemaConfigEditor : UserControl
 {
     private JsonElement _schema;
     private JsonElement _config;
+    private JsonElement _baseline;
     private bool _loading;
     private readonly Dictionary<string, object?> _changes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _validationErrors = new(StringComparer.Ordinal);
@@ -48,11 +49,14 @@ public sealed partial class SchemaConfigEditor : UserControl
         InitializeComponent();
     }
 
-    public void LoadSchema(JsonElement schema, JsonElement config)
+    /// <param name="baseline">The saved config the page will diff against. Defaults to
+    /// <paramref name="config"/>; pass it when <paramref name="config"/> already shows unsaved edits.</param>
+    public void LoadSchema(JsonElement schema, JsonElement config, JsonElement? baseline = null)
     {
         _loading = true;
         _schema = schema;
         _config = config;
+        _baseline = baseline ?? config;
         _changes.Clear();
         _validationErrors.Clear();
         _fields.Clear();
@@ -402,8 +406,9 @@ public sealed partial class SchemaConfigEditor : UserControl
 
         if (itemType == "string" && IsSensitive(path))
         {
-            var originalValues = config.ValueKind == JsonValueKind.Array
-                ? config.EnumerateArray().Select(item => (object?)FormatScalar(item)).ToArray()
+            var savedConfig = BaselineAt(path);
+            var originalValues = savedConfig.ValueKind == JsonValueKind.Array
+                ? savedConfig.EnumerateArray().Select(item => (object?)FormatScalar(item)).ToArray()
                 : [];
             var stageValue = onChanged;
             onChanged = value => stageValue(value is object?[] values && values.SequenceEqual(originalValues)
@@ -721,6 +726,17 @@ public sealed partial class SchemaConfigEditor : UserControl
         if (result.Length > 0)
             result = char.ToUpperInvariant(result[0]) + result[1..];
         return result;
+    }
+
+    private JsonElement BaselineAt(string path)
+    {
+        var current = _baseline;
+        foreach (var segment in path.Split('.'))
+        {
+            if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(segment, out current))
+                return default;
+        }
+        return current;
     }
 
     private static bool IsSensitive(string path)

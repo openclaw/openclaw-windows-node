@@ -442,7 +442,7 @@ public sealed partial class ConfigPage : Page
             if (TryBuildRootLeafSchema(nodeSchema, out var leafSchema))
             {
                 var editor = new SchemaConfigEditor();
-                editor.LoadSchema(leafSchema, displayElement);
+                editor.LoadSchema(leafSchema, displayElement, element);
                 editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
                 editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
                 DetailPanel.Children.Add(editor);
@@ -475,7 +475,7 @@ public sealed partial class ConfigPage : Page
         if (nodeSchema.HasValue && displayElement.ValueKind == JsonValueKind.Object)
         {
             var editor = new SchemaConfigEditor();
-            editor.LoadSchema(nodeSchema.Value, displayElement);
+            editor.LoadSchema(nodeSchema.Value, displayElement, element);
             editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
             editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
             DetailPanel.Children.Add(editor);
@@ -1285,7 +1285,7 @@ public sealed partial class ConfigPage : Page
 
     private ConfigPermissionState GetConfigPermissionState()
     {
-        var client = CurrentApp.GatewayClient;
+        var client = (Microsoft.UI.Xaml.Application.Current as App)?.GatewayClient;
         if (client == null || !client.IsConnectedToGateway)
             return ConfigPermissionState.Disconnected;
 
