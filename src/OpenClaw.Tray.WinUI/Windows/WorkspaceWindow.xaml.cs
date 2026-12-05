@@ -156,6 +156,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         UpdatePanePresentation();
         HomeLabel.Text = Text("Home");
         AutomationProperties.SetName(HomeItem, Text("Home"));
+        SetTitleBarLabel(SessionDetailsToggleButton, Text("SessionDetails"));
         TitleBarFooter.Layout = WorkspacePaneFooterLayout.TitleBar;
         ConfigureFooter(ChatFooter);
         ConfigureFooter(TitleBarFooter);
@@ -170,6 +171,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         _chat.SessionSelected += OnChatSessionSelected;
         _chat.SessionPromoted += OnChatSessionPromoted;
         _chat.ConversationPanelsChanged += OnChatPanelsChanged;
+        _chat.RenderedSessionChanged += QueueTitleRowLayout;
         Closed += OnClosed;
         Root.Loaded += OnLoaded;
         // Additional mouse-button presses arrive as moves while another button is held.
@@ -184,6 +186,9 @@ public sealed partial class WorkspaceWindow : WindowEx
             if (!IsModifierKey(e.Key)) _userInputCount++;
         }), handledEventsToo: true);
         Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _userInputCount++), handledEventsToo: true);
+        // As in the web chat, any press outside a floating Details card closes it.
+        Root.AddHandler(UIElement.PointerPressedEvent,
+            new PointerEventHandler(OnSessionDetailsOutsidePressed), handledEventsToo: true);
         // The no-gateway accessibility fixture publishes its explicit roster before this window exists.
         RefreshSidebar(rosterUpdated:
             _state.AgentsListUnsupported ||
@@ -683,6 +688,14 @@ public sealed partial class WorkspaceWindow : WindowEx
     private void OnRootKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         if (e.Key != global::Windows.System.VirtualKey.Escape) return;
+        var inDetails = IsInSessionDetails(e.OriginalSource as DependencyObject, orToggle: false);
+        if (!e.Handled && _sidePanel?.SessionDetails.TryEscape(inDetails) == true)
+        {
+            e.Handled = true;
+            // As on the web, an Escape close returns focus to the toggle.
+            SessionDetailsToggleButton.Focus(FocusState.Programmatic);
+            return;
+        }
         if (!SettingsEscapePolicy.ExitsSettings(Destination, e.Handled, e.KeyStatus.WasKeyDown,
                 overlayOpen: HasOpenOverlay(), focusInEditor: IsInEscapeOwningEditor(e.OriginalSource as DependencyObject)))
             return;
@@ -702,6 +715,17 @@ public sealed partial class WorkspaceWindow : WindowEx
                 return true;
             if (ReferenceEquals(element, Root))
                 return false;
+        }
+        return false;
+    }
+
+    private bool IsInSessionDetails(DependencyObject? source, bool orToggle)
+    {
+        for (var element = source; element is not null; element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element))
+        {
+            if ((orToggle && ReferenceEquals(element, SessionDetailsToggleButton)) ||
+                AutomationProperties.GetAutomationId(element) == OpenClawTray.Chat.ReactorChatSessionDetails.PaneAutomationId)
+                return true;
         }
         return false;
     }
@@ -1964,9 +1988,10 @@ public sealed partial class WorkspaceWindow : WindowEx
     {
         var key = Destination.Page == WorkspacePageId.Home
             ? Destination.SessionKey ?? _chat.CurrentSessionKey : null;
-        var session = _agentSelection.HasSessionAccess
-            ? _state.Sessions.FirstOrDefault(session => session.Key == key) : null;
-        var title = session is null ? "" : SessionTitleFormatter.Format(session, _state.Sessions);
+        var title = !_agentSelection.HasSessionAccess ? ""
+            : _state.Sessions.FirstOrDefault(candidate => candidate.Key == key) is { } session
+                ? SessionTitleFormatter.Format(session, _state.Sessions)
+                : _chat.RenderedSubagentTitle(key) ?? "";
         SessionTitleText.Text = title;
         ToolTipService.SetToolTip(SessionTitleText, title);
         if (!ApplyHomeTabsTitle())
@@ -1979,14 +2004,23 @@ public sealed partial class WorkspaceWindow : WindowEx
     private void OnChatPanelsChanged()
     {
         if (IsClosed) return;
-        var next = _chat.ConversationPanels;
-        if (!ReferenceEquals(next, _sidePanel))
-        {
-            if (_sidePanel is not null) _sidePanel.Changed -= OnSidePanelChanged;
-            _sidePanel = next;
-            if (next is not null) next.Changed += OnSidePanelChanged;
-        }
+        SetSidePanel(_chat.ConversationPanels);
         UpdateTitleBarActions();
+    }
+
+    private void SetSidePanel(OpenClawTray.Chat.ChatConversationPanelState? next)
+    {
+        if (ReferenceEquals(next, _sidePanel)) return;
+        if (_sidePanel is { } previous)
+        {
+            previous.Changed -= OnSidePanelChanged;
+            previous.SessionDetails.Changed -= OnSessionDetailsChanged;
+            previous.SessionDetails.SetTriggerAttached(false);
+        }
+        _sidePanel = next;
+        if (next is null) return;
+        next.Changed += OnSidePanelChanged;
+        next.SessionDetails.Changed += OnSessionDetailsChanged;
     }
 
     private void OnSidePanelChanged()
@@ -1994,6 +2028,11 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (IsClosed) return;
         UpdateTitleBarActions();
         QueueTitleRowLayout();
+    }
+
+    private void OnSessionDetailsChanged()
+    {
+        if (!IsClosed) UpdateSessionDetailsButton();
     }
 
     private bool IsChatSurfaceShown() =>
@@ -2017,12 +2056,35 @@ public sealed partial class WorkspaceWindow : WindowEx
         }
         ToggleSidePanelButton.Visibility = toggle;
         ExpandSidePanelButton.Visibility = expand;
+        panel?.SessionDetails.SetTriggerAttached(chatVisible);
+        UpdateSessionDetailsButton();
     }
 
-    private static void SetTitleBarLabel(Button button, string label)
+    // ToggleButton flips IsChecked before Click, so the card's state is reapplied after every change and click.
+    private void UpdateSessionDetailsButton()
+    {
+        var details = _sidePanel?.SessionDetails;
+        SessionDetailsToggleButton.Visibility = details?.ShowsTrigger == true ? Visibility.Visible : Visibility.Collapsed;
+        SessionDetailsToggleButton.IsChecked = details?.Opened == true;
+    }
+
+    private static void SetTitleBarLabel(ButtonBase button, string label)
     {
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, label);
+    }
+
+    private void OnSessionDetailsToggle(object sender, RoutedEventArgs e)
+    {
+        _sidePanel?.SessionDetails.Toggle(keyboard: SessionDetailsToggleButton.FocusState == FocusState.Keyboard);
+        UpdateSessionDetailsButton();
+    }
+
+    private void OnSessionDetailsOutsidePressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_sidePanel?.SessionDetails is { Opened: true, Docked: false } details
+            && !IsInSessionDetails(e.OriginalSource as DependencyObject, orToggle: true))
+            details.DismissOutside();
     }
 
     private void OnToggleSidePanel(object sender, RoutedEventArgs e) => _sidePanel?.ToggleOpen();
@@ -2423,8 +2485,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         _chat.SessionSelected -= OnChatSessionSelected;
         _chat.SessionPromoted -= OnChatSessionPromoted;
         _chat.ConversationPanelsChanged -= OnChatPanelsChanged;
-        if (_sidePanel is not null) _sidePanel.Changed -= OnSidePanelChanged;
-        _sidePanel = null;
+        SetSidePanel(null);
         _titleRow.Dispose();
     }
 }

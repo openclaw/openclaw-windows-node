@@ -815,6 +815,67 @@ reconnect and a delayed save cannot close a newer editor. Host-side
 `HoldResponses`/`ReleaseResponses` gates delay real fixture replies; they do not
 bypass page callbacks or supply the UI behavior being asserted.
 
+## Session details proof
+
+`GatewayScenario.CreateSessionDetails()` (host scenario `session-details`)
+extends the sparse Automations catalog with one main session's details: branch
+`feature/session-details` on "Fixture Windows node", the child session "Prepare
+fixture notes", the people Fixture Owner, Fixture Main and Fixture Research, a
+running "Gateway worker" and a completed "Workspace indexer" process, and the
+assistant outputs "Session notes.txt" and "Run summary.txt". Its first
+`sessions.diff` fails as unavailable; after a retry it reports computing twice,
+then 8 additions and 2 deletions across 2 files. An "Unrelated session brief"
+automation belongs to another session and must stay hidden; a session-bound job
+with another execution owner stays visible. Section loads are read-only; the
+explicit progress refresh/clear controls exercise guarded Gateway writes.
+Child rows are classified subagents whose `spawnedBy` and `parentSessionKey`
+name the main session, as a Gateway spawn records them. A running "Fixture
+companion" is spawned by the main session but is not a subagent, so the card
+must still count 2 Working. Like the Gateway, an unbounded `sessions.list`
+returns 100 rows.
+The mounted proof also creates 105 additional children, so the oldest can only
+arrive through the paged roster read. It verifies that the last row from the
+second `sessions.list` page appears in the Subagents tab, checks that the
+summary counts start after the whole avatar stack, and saves
+`session-details-all-subagents.png`. Browse it with:
+
+```powershell
+.\scripts\run-gateway-fixture.ps1 -AppPath $app -Scenario session-details
+```
+
+`SessionDetails_TitleBarToggleDocksWideFloatsNarrowAndDismisses` opens chat at
+1600 by 900 DIPs, where the card docks by default, retries the diff and checks
+that four `sessions.diff` requests in total produce the summary. It checks the
+environment, subagent, People, process and automation rows, and that the
+completed process and unrelated automation are absent. A title-bar click hides
+and restores the docked card. At 1000 by 900 the opened card floats above the
+composer and a composer click dismisses it; after reopening, Escape from a
+section header closes it and returns focus to the toggle. Finally an output
+opens its session-bound preview through `artifacts.download`. With screenshots
+on it saves `session-details-docked.png`, `session-details-lower.png`,
+`session-details-toggled-off.png`, `session-details-floating.png` and
+`session-details-artifact-preview.png`. Toggle and outside clicks use native
+pointer input, because UI Automation Toggle would bypass the title-bar hit
+target and the outside-press handler, and Escape is a native key press. The
+fixture UI opt-in enables that input; the test is not in the keyboard-proof
+category. Clicks first confirm that the owned target is foreground and under
+the pointer, and key presses refuse a background window, held modifiers or Caps
+Lock. Run only with exclusive desktop access:
+
+```powershell
+$env:OPENCLAW_RUN_GATEWAY_FIXTURE_UI = '1'
+$env:OPENCLAW_GATEWAY_FIXTURE_APP = (Resolve-Path $app).Path
+$env:OPENCLAW_GATEWAY_FIXTURE_ARTIFACTS = Join-Path (Get-Location) 'artifacts\session-details-proof'
+$env:OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS = '1'
+$env:OPENCLAW_REPO_ROOT = (Get-Location).Path
+dotnet test .\tests\OpenClaw.Tray.UITests\OpenClaw.Tray.UITests.csproj -r win-arm64 -p:Platform=ARM64 -p:DevBuild=false --filter 'FullyQualifiedName~GatewayFixtureUiTests.SessionDetails_' --logger 'console;verbosity=normal'
+```
+
+On x64 use `-r win-x64 -p:Platform=x64`. CI fixture UI shard A runs this case
+with screenshots. `ChatSessionDetailsReaderTests` cover the reader's error
+classification without a desktop. This proves the app/fixture wire path, not a
+production Gateway.
+
 ## Systems inventory proof
 
 The `systems-inventory` and `systems-empty` scenarios back the native Systems

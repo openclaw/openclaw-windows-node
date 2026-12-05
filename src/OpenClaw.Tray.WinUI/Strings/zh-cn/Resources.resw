@@ -10339,6 +10339,7 @@
   <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>刷新</value></data>
   <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>仪表板</value></data>
   <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>显示侧面板</value></data>
+  <data name="WorkspaceShell_SessionDetails" xml:space="preserve"><value>详细信息</value></data>
   <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>最小化侧面板</value></data>
   <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>展开侧面板</value></data>
   <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>恢复拆分视图</value></data>
@@ -10346,6 +10347,62 @@
   <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>此会话编辑或读取的文件。</value></data>
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>跟踪此对话中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此会话发布的小组件和选项卡。</value></data>
+  <data name="Chat_SessionDetails_Title" xml:space="preserve"><value>会话详细信息</value></data>
+  <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>环境</value></data>
+  <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>存储库</value></data>
+  <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>分支</value></data>
+  <data name="Chat_SessionDetails_ExecutionNode" xml:space="preserve"><value>执行节点</value></data>
+  <data name="Chat_SessionDetails_EnvironmentUnavailable" xml:space="preserve"><value>此会话没有可用的环境信息。</value></data>
+  <data name="Chat_SessionDetails_People" xml:space="preserve"><value>参与者</value></data>
+  <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>所有者</value></data>
+  <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>创建者</value></data>
+  <data name="Chat_SessionDetails_PersonParticipant" xml:space="preserve"><value>参与者</value></data>
+  <data name="Chat_SessionDetails_DiffSummary" xml:space="preserve"><value>新增 {0} 项，删除 {1} 项</value></data>
+  <data name="Chat_SessionDetails_ChildRosterPartial" xml:space="preserve"><value>可能未显示全部子代理。</value></data>
+  <data name="Chat_SessionDetails_Subagents" xml:space="preserve"><value>子代理</value></data>
+  <data name="Chat_SessionDetails_Processes" xml:space="preserve"><value>进程</value></data>
+  <data name="Chat_SessionDetails_Process" xml:space="preserve"><value>进程</value></data>
+  <data name="Chat_SessionDetails_Started" xml:space="preserve"><value>已开始</value></data>
+  <data name="Chat_SessionDetails_ProcessListTruncated" xml:space="preserve"><value>进程列表不完整。</value></data>
+  <data name="Chat_SessionDetails_Outputs" xml:space="preserve"><value>输出</value></data>
+  <data name="Chat_SessionDetails_ShowSection" xml:space="preserve"><value>显示{0}</value></data>
+  <data name="Chat_SessionDetails_HideSection" xml:space="preserve"><value>隐藏{0}</value></data>
+  <data name="Chat_SessionDetails_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Chat_SessionDetails_OutputListPartial" xml:space="preserve"><value>可能还有其他输出。</value></data>
+  <data name="Chat_SessionDetails_Progress" xml:space="preserve"><value>任务进度</value></data>
+  <data name="Chat_SessionDetails_Automations" xml:space="preserve"><value>自动化</value></data>
+  <data name="Chat_SessionDetails_AutomationPaused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="Chat_SessionDetails_AutomationRunning" xml:space="preserve"><value>运行中</value></data>
+  <data name="Chat_SessionDetails_AutomationNeedsAttention" xml:space="preserve"><value>需要关注</value></data>
+  <data name="Chat_SessionDetails_NextRun" xml:space="preserve"><value>下次运行</value></data>
+  <data name="Chat_SessionDetails_AutomationListPartial" xml:space="preserve"><value>自动化列表不完整。</value></data>
+  <data name="Chat_SessionDetails_Runtime" xml:space="preserve"><value>运行状态</value></data>
+  <data name="Chat_SessionDetails_ProgressStepCompleted" xml:space="preserve"><value>已完成</value></data>
+  <data name="Chat_SessionDetails_ProgressStepInProgress" xml:space="preserve"><value>进行中</value></data>
+  <data name="Chat_SessionDetails_ProgressStepPending" xml:space="preserve"><value>待处理</value></data>
+  <data name="Chat_SessionDetails_ProgressPaused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="Chat_SessionDetails_ProgressRefresh" xml:space="preserve"><value>刷新进度</value></data>
+  <data name="Chat_SessionDetails_ProgressClear" xml:space="preserve"><value>清除进度</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshing" xml:space="preserve"><value>正在刷新…</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>刷新结果尚未确认。重试会使用相同请求。</value></data>
+  <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>进度操作尚未确认。正在检查最新卡片。</value></data>
+  <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>正在加载…</value></data>
+  <data name="Chat_SessionDetails_Partial" xml:space="preserve"><value>部分详细信息可能缺失。</value></data>
+  <data name="Chat_SessionDetails_Pending" xml:space="preserve"><value>仍在计算。</value></data>
+  <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>你没有查看此内容的权限。</value></data>
+  <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>此信息不可用。</value></data>
+  <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>无法加载此信息。</value></data>
+  <data name="Chat_SessionDetails_Changes" xml:space="preserve"><value>更改</value></data>
+  <data name="Chat_SessionDetails_ShowMore" xml:space="preserve"><value>再显示 {0} 个</value></data>
+  <data name="Chat_SessionDetails_ShowLess" xml:space="preserve"><value>收起</value></data>
+  <data name="Chat_SessionDetails_ViewAll" xml:space="preserve"><value>查看全部</value></data>
+  <data name="Chat_SessionDetails_AutomationShowMore" xml:space="preserve"><value>显示更多</value></data>
+  <data name="Chat_SessionDetails_AllSubagents" xml:space="preserve"><value>所有子代理</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunning" xml:space="preserve"><value>{0} 个子代理正在运行</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunningOne" xml:space="preserve"><value>1 个子代理正在运行</value></data>
+  <data name="Chat_SessionDetails_PlanSteps" xml:space="preserve"><value>{0}/{1} 个步骤</value></data>
+  <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>人员：{0}。</value></data>
+  <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>另外 {0} 位参与者</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此对话暂无可用的面板。</value></data>
   <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>无法验证已保存的本地 AI 路由。请保留端点并协调原 Gateway 的配置。</value></data>
   <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Gateway 拒绝了本地 AI 提供程序配置，未写入任何内容。请更新 OpenClaw Gateway 后重试。</value></data>

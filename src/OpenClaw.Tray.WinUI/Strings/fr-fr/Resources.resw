@@ -10339,6 +10339,7 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Actualiser</value></data>
   <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>Tableau de bord</value></data>
   <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>Afficher le panneau latéral</value></data>
+  <data name="WorkspaceShell_SessionDetails" xml:space="preserve"><value>Détails</value></data>
   <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>Réduire le panneau latéral</value></data>
   <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>Agrandir le panneau latéral</value></data>
   <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>Restaurer la vue partagée</value></data>
@@ -10346,6 +10347,62 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>Fichiers modifiés ou lus par cette session.</value></data>
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Suivez le travail délégué depuis cette conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets et onglets publiés par cette session.</value></data>
+  <data name="Chat_SessionDetails_Title" xml:space="preserve"><value>Détails de la session</value></data>
+  <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Environnement</value></data>
+  <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Dépôt</value></data>
+  <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Branche</value></data>
+  <data name="Chat_SessionDetails_ExecutionNode" xml:space="preserve"><value>Nœud d'exécution</value></data>
+  <data name="Chat_SessionDetails_EnvironmentUnavailable" xml:space="preserve"><value>Les informations sur l'environnement ne sont pas disponibles pour cette session.</value></data>
+  <data name="Chat_SessionDetails_People" xml:space="preserve"><value>Personnes</value></data>
+  <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Propriétaire</value></data>
+  <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Créé par</value></data>
+  <data name="Chat_SessionDetails_PersonParticipant" xml:space="preserve"><value>Membre</value></data>
+  <data name="Chat_SessionDetails_DiffSummary" xml:space="preserve"><value>{0} ajouts, {1} suppressions</value></data>
+  <data name="Chat_SessionDetails_ChildRosterPartial" xml:space="preserve"><value>Certains sous-agents peuvent ne pas apparaître.</value></data>
+  <data name="Chat_SessionDetails_Subagents" xml:space="preserve"><value>Sous-agents</value></data>
+  <data name="Chat_SessionDetails_Processes" xml:space="preserve"><value>Processus</value></data>
+  <data name="Chat_SessionDetails_Process" xml:space="preserve"><value>Processus</value></data>
+  <data name="Chat_SessionDetails_Started" xml:space="preserve"><value>Démarré</value></data>
+  <data name="Chat_SessionDetails_ProcessListTruncated" xml:space="preserve"><value>La liste des processus est incomplète.</value></data>
+  <data name="Chat_SessionDetails_Outputs" xml:space="preserve"><value>Résultats</value></data>
+  <data name="Chat_SessionDetails_ShowSection" xml:space="preserve"><value>Afficher {0}</value></data>
+  <data name="Chat_SessionDetails_HideSection" xml:space="preserve"><value>Masquer {0}</value></data>
+  <data name="Chat_SessionDetails_Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="Chat_SessionDetails_OutputListPartial" xml:space="preserve"><value>D'autres résultats sont peut-être disponibles.</value></data>
+  <data name="Chat_SessionDetails_Progress" xml:space="preserve"><value>Progression de la tâche</value></data>
+  <data name="Chat_SessionDetails_Automations" xml:space="preserve"><value>Automatisations</value></data>
+  <data name="Chat_SessionDetails_AutomationPaused" xml:space="preserve"><value>En pause</value></data>
+  <data name="Chat_SessionDetails_AutomationRunning" xml:space="preserve"><value>En cours</value></data>
+  <data name="Chat_SessionDetails_AutomationNeedsAttention" xml:space="preserve"><value>Attention requise</value></data>
+  <data name="Chat_SessionDetails_NextRun" xml:space="preserve"><value>Prochaine exécution</value></data>
+  <data name="Chat_SessionDetails_AutomationListPartial" xml:space="preserve"><value>La liste des automatisations est incomplète.</value></data>
+  <data name="Chat_SessionDetails_Runtime" xml:space="preserve"><value>État d'exécution</value></data>
+  <data name="Chat_SessionDetails_ProgressStepCompleted" xml:space="preserve"><value>Terminée</value></data>
+  <data name="Chat_SessionDetails_ProgressStepInProgress" xml:space="preserve"><value>En cours</value></data>
+  <data name="Chat_SessionDetails_ProgressStepPending" xml:space="preserve"><value>En attente</value></data>
+  <data name="Chat_SessionDetails_ProgressPaused" xml:space="preserve"><value>En pause</value></data>
+  <data name="Chat_SessionDetails_ProgressRefresh" xml:space="preserve"><value>Actualiser la progression</value></data>
+  <data name="Chat_SessionDetails_ProgressClear" xml:space="preserve"><value>Effacer la progression</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshing" xml:space="preserve"><value>Actualisation…</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>L’actualisation n’a pas été confirmée. Réessayez avec la même demande.</value></data>
+  <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>L’action sur la progression n’a pas été confirmée. Vérification de la dernière carte.</value></data>
+  <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Chargement…</value></data>
+  <data name="Chat_SessionDetails_Partial" xml:space="preserve"><value>Certaines informations peuvent manquer.</value></data>
+  <data name="Chat_SessionDetails_Pending" xml:space="preserve"><value>Calcul en cours.</value></data>
+  <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>Vous n'avez pas l'autorisation d'afficher ces informations.</value></data>
+  <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>Ces informations ne sont pas disponibles.</value></data>
+  <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Impossible de charger ces informations.</value></data>
+  <data name="Chat_SessionDetails_Changes" xml:space="preserve"><value>Modifications</value></data>
+  <data name="Chat_SessionDetails_ShowMore" xml:space="preserve"><value>Afficher {0} de plus</value></data>
+  <data name="Chat_SessionDetails_ShowLess" xml:space="preserve"><value>Afficher moins</value></data>
+  <data name="Chat_SessionDetails_ViewAll" xml:space="preserve"><value>Tout afficher</value></data>
+  <data name="Chat_SessionDetails_AutomationShowMore" xml:space="preserve"><value>Afficher plus</value></data>
+  <data name="Chat_SessionDetails_AllSubagents" xml:space="preserve"><value>Tous les sous-agents</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunning" xml:space="preserve"><value>{0} sous-agents en cours d'exécution</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunningOne" xml:space="preserve"><value>1 sous-agent en cours d'exécution</value></data>
+  <data name="Chat_SessionDetails_PlanSteps" xml:space="preserve"><value>{0} étapes sur {1}</value></data>
+  <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>Personnes : {0}.</value></data>
+  <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>{0} autres participants</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Aucun panneau n'est encore disponible pour cette conversation.</value></data>
   <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>La route d’IA locale enregistrée n’a pas pu être vérifiée. Conservez le point de terminaison et réconciliez le Gateway d’origine.</value></data>
   <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Le Gateway a refusé la configuration du fournisseur d’IA locale ; rien n’a été écrit. Mettez à jour le Gateway OpenClaw et réessayez.</value></data>

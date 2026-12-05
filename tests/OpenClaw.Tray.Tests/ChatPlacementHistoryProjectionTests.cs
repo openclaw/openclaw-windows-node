@@ -26,6 +26,33 @@ public sealed class ChatPlacementHistoryProjectionTests
         Assert.Null(threads[2].CurrentActivity);
     }
 
+    [Fact]
+    public void Project_CopiesOnlyReportedWorktreeAndExecutionNodeEnvironment()
+    {
+        var snapshot = ChatSnapshotProjector.Project(Input(ConnectionStatus.Connected) with
+        {
+            Sessions =
+            [
+                new()
+                {
+                    Key = "main",
+                    Worktree = new SessionWorktreeInfo
+                    {
+                        RepoRoot = @"D:\projects\repo",
+                        Branch = "feature/session-details",
+                    },
+                    ExecNode = "runner-7",
+                },
+            ],
+        });
+
+        var thread = Assert.Single(snapshot.Threads);
+        Assert.Equal(@"D:\projects\repo", thread.Repository);
+        Assert.Equal("feature/session-details", thread.Branch);
+        Assert.Equal("runner-7", thread.ExecutionNode);
+        Assert.Null(thread.HostName);
+    }
+
     [Theory]
     [InlineData(null, "Paused")]
     [InlineData(1, "Background")]
