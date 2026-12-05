@@ -6,7 +6,10 @@ using OpenClawTray.Services;
 
 namespace OpenClaw.Tray.UITests;
 
-/// <summary>Protects the existing session array and preview cache from queued stale callbacks.</summary>
+/// <summary>
+/// Protects the existing session array and preview cache from queued stale callbacks, and
+/// the connected snapshot from a client swap that reaches the UI thread after the handshake.
+/// </summary>
 [Collection(UICollection.Name)]
 public sealed class GatewayServiceSessionPublicationTests(UIThreadFixture ui)
 {
@@ -19,6 +22,8 @@ public sealed class GatewayServiceSessionPublicationTests(UIThreadFixture ui)
         private readonly Dictionary<string, Delegate?> _handlers = new();
         public long? Epoch = 7;
         public bool Connected = true;
+        public readonly List<string> Requests = new();
+        public GatewayNodeInfo[]? NodeListReply;
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
@@ -38,12 +43,81 @@ public sealed class GatewayServiceSessionPublicationTests(UIThreadFixture ui)
                 "get_IsConnectedToGateway" => Connected,
                 "get_IsAgentsListUnsupported" => false,
                 "RequestSessionPreviewAsync" => Task.CompletedTask,
+                "RequestSessionsAsync" or "RequestUsageAsync" or "RequestAgentsListAsync" or "CheckHealthAsync" => Record(name),
+                "RequestNodesAsync" => ReplyToNodeList(),
                 _ => throw new NotSupportedException(name),
             };
         }
 
+        private Task Record(string name)
+        {
+            Requests.Add(name);
+            return Task.CompletedTask;
+        }
+
+        private Task ReplyToNodeList()
+        {
+            Record("RequestNodesAsync");
+            // Replies arrive on a socket thread and reach AppState through the dispatcher queue.
+            // A dedicated thread keeps delivery independent of thread-pool load.
+            if (NodeListReply is { } nodes)
+            {
+                var socket = new Thread(() => RaiseNodes(nodes)) { IsBackground = true };
+                socket.Start();
+                if (!socket.Join(DispatchDeadline))
+                    throw new TimeoutException("node.list reply was not delivered");
+            }
+            return Task.CompletedTask;
+        }
+
         public void RaiseSessions(SessionInfo[] rows) =>
             ((EventHandler<SessionInfo[]>?)_handlers.GetValueOrDefault("SessionsUpdated"))?.Invoke(this, rows);
+
+        public void RaiseNodes(GatewayNodeInfo[] nodes) =>
+            ((EventHandler<GatewayNodeInfo[]>?)_handlers.GetValueOrDefault("NodesUpdated"))?.Invoke(this, nodes);
+    }
+
+    [Fact]
+    public async Task LateAttachToConnectedClient_RecoversTheNodeSnapshotPublishedBeforeSubscription()
+    {
+        // Gateway restart repair rebuilds the operator client. It can finish its handshake and
+        // publish node.list before the UI-dispatched swap subscribes (main run 46499427168).
+        var client = DispatchProxy.Create<IOperatorGatewayClient, GatewayProxy>();
+        var wire = (GatewayProxy)client;
+        GatewayNodeInfo[] nodes = [new() { NodeId = "node-1", IsOnline = true, CapabilityCount = 10 }];
+        wire.NodeListReply = nodes;
+        AppState state = null!;
+        GatewayService service = null!;
+        try
+        {
+            await ui.RunOnUIAsync(() =>
+            {
+                state = new AppState(ui.Dispatcher) { AuthFailureMessage = "stale" };
+                service = new GatewayService(state, ui.Dispatcher);
+                service.AttachClient(client, null);
+            });
+            await ui.RunOnUIAsync(() =>
+            {
+                Assert.Same(nodes, state.Nodes);
+                Assert.Null(state.AuthFailureMessage);
+            });
+            // The snapshot requests run on the UI thread inside AttachClient.
+            Assert.Equivalent(
+                new[] { "RequestNodesAsync", "CheckHealthAsync", "RequestSessionsAsync", "RequestUsageAsync", "RequestAgentsListAsync" },
+                wire.Requests,
+                strict: true);
+
+            // A client that is not connected yet publishes its own snapshot after subscription.
+            var pending = DispatchProxy.Create<IOperatorGatewayClient, GatewayProxy>();
+            ((GatewayProxy)pending).Connected = false;
+            await ui.RunOnUIAsync(() => service.AttachClient(pending, client));
+            client = pending;
+            Assert.Empty(((GatewayProxy)pending).Requests);
+        }
+        finally
+        {
+            if (service is not null) await ui.RunOnUIAsync(() => service.AttachClient(null, client));
+        }
     }
 
     [Theory]

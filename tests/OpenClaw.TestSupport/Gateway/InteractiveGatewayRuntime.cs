@@ -93,6 +93,13 @@ public sealed class InteractiveGatewayRuntime : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Resolves a question as another operator would, with <c>question.resolve</c> parameters.
+    /// Its <c>question.resolved</c> broadcast reaches only currently open sockets.
+    /// </summary>
+    public Task<object> ResolveQuestionExternallyAsync(object parameters, CancellationToken ct = default) =>
+        RespondAsync("question.resolve", JsonSerializer.SerializeToElement(parameters), ct);
+
     internal async Task<object> RespondAsync(string method, JsonElement p, CancellationToken ct)
     {
         if (method == "question.waitAnswer")
@@ -564,10 +571,11 @@ public sealed class InteractiveGatewayRuntime : IAsyncDisposable
 
     private Task ChangedAsync(string key) => _publish("sessions.changed", new { sessionKey = key, reason = "fixture" });
 
+    // Like the Gateway, list only pending questions; use question.get for a resolved outcome.
     private object ListQuestions(JsonElement p)
     {
         GatewayScenario.ValidateProperties(p);
-        return new { questions = _questions.Values.Select(q => q.Record.DeepClone()).ToArray() };
+        return new { questions = _questions.Values.Where(q => q.IsPending).Select(q => q.Record.DeepClone()).ToArray() };
     }
 
     private object GetQuestion(JsonElement p)

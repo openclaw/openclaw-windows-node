@@ -276,6 +276,32 @@ public class SettingsManager
     private static Dictionary<string, List<string>>? NullIfEmpty(Dictionary<string, List<string>> pins) =>
         pins.Count == 0 ? null : pins;
 
+    public void SetHomeTab(string? scopeKey, string tag)
+    {
+        var all = CloneHomeTabs(_data.HomeTabByGateway);
+        all[OpenClawTray.Presentation.PinnedPages.ScopeKey(scopeKey)] =
+            OpenClawTray.Presentation.WorkspaceHomeTabs.Tag(OpenClawTray.Presentation.WorkspaceHomeTabs.Parse(tag));
+        _data = _data with { HomeTabByGateway = all };
+    }
+
+    private static Dictionary<string, string>? CloneHomeTabs(Dictionary<string, string>? source, bool nullIfEmpty)
+    {
+        var clone = CloneHomeTabs(source);
+        return nullIfEmpty && clone.Count == 0 ? null : clone;
+    }
+
+    private static Dictionary<string, string> CloneHomeTabs(Dictionary<string, string>? source)
+    {
+        var clone = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (source is null) return clone;
+        foreach (var (key, tag) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(tag)) continue;
+            clone[key.Trim()] = tag.Trim();
+        }
+        return clone;
+    }
+
     private static Dictionary<string, List<string>> ClonePinnedPages(Dictionary<string, List<string>>? source)
     {
         var clone = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -453,6 +479,7 @@ public class SettingsManager
         EnableMcpServer = false,
         A2UIImageHosts = new(),
         PinnedPagesByGateway = null,
+        HomeTabByGateway = null,
         HasSeenActivityStreamTip = false,
         SkippedUpdateTag = "",
         PreferredGatewayId = null,
@@ -504,6 +531,7 @@ public class SettingsManager
             TtsKokoroVoiceId = string.IsNullOrWhiteSpace(loaded.TtsKokoroVoiceId) ? defaults.TtsKokoroVoiceId : loaded.TtsKokoroVoiceId,
             A2UIImageHosts = loaded.A2UIImageHosts is { Count: > 0 } hosts ? new List<string>(hosts) : new(),
             PinnedPagesByGateway = NullIfEmpty(ClonePinnedPages(loaded.PinnedPagesByGateway)),
+            HomeTabByGateway = CloneHomeTabs(loaded.HomeTabByGateway, nullIfEmpty: true),
             SkippedUpdateTag = loaded.SkippedUpdateTag ?? defaults.SkippedUpdateTag,
             PreferredGatewayId = loaded.PreferredGatewayId ?? defaults.PreferredGatewayId,
             AppTheme = NormalizeAppTheme(loaded.AppTheme),
@@ -670,6 +698,7 @@ public class SettingsManager
         OpenTelemetryProtocol = OpenTelemetryEndpointProtocol.Normalize(OpenTelemetryProtocol),
         A2UIImageHosts = A2UIImageHosts.Count == 0 ? null : new List<string>(A2UIImageHosts),
         PinnedPagesByGateway = NullIfEmpty(ClonePinnedPages(_data.PinnedPagesByGateway)),
+        HomeTabByGateway = CloneHomeTabs(_data.HomeTabByGateway, nullIfEmpty: true),
         SkippedUpdateTag = string.IsNullOrWhiteSpace(SkippedUpdateTag) ? null : SkippedUpdateTag,
         PreferredGatewayId = string.IsNullOrWhiteSpace(PreferredGatewayId) ? null : PreferredGatewayId,
         UserRules = new List<UserNotificationRule>(UserRules),
