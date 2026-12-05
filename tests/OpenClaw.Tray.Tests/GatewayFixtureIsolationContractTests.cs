@@ -85,7 +85,9 @@ public sealed class GatewayFixtureIsolationContractTests
 
         Assert.StartsWith("ThrowIfFixtureMutation();", unpackaged);
         Assert.Contains("return Task.Run(() => SetupStartupPolicy.ReconcileUnpackaged(", unpackaged);
+        Assert.Contains("() => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName)", unpackaged);
         Assert.DoesNotContain("Task.FromResult(SetupStartupPolicy.ReconcileUnpackaged(", unpackaged);
+        Assert.DoesNotContain("IsAutoStartEnabled));", unpackaged);
     }
 
     [Fact]

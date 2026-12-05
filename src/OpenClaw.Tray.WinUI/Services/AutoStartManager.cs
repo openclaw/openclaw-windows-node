@@ -179,7 +179,7 @@ public static class AutoStartManager
             return Task.Run(() => SetupStartupPolicy.ReconcileUnpackaged(
                 configured,
                 () => InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName),
-                IsAutoStartEnabled));
+                () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName)));
 
         return AutoStartReconciliation.ReconcileAsync(
             configured,
