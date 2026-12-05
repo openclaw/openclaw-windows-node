@@ -21,6 +21,7 @@ namespace OpenClaw.Shared.Tests;
 /// Tests execute logic, arg parsing, event raising, and error paths.
 /// No hardware or UI dependencies.
 /// </summary>
+[Collection(ResolveExecutablePathCollection.Name)]
 public class SystemCapabilityTests
 {
     private static JsonElement Parse(string json)
@@ -200,6 +201,41 @@ public class SystemCapabilityTests
         Assert.Null(SystemCapability.ResolveExecutable("..\\cmd"));
         Assert.Null(SystemCapability.ResolveExecutable("../bin/sh"));
         Assert.Null(SystemCapability.ResolveExecutable("C:\\Windows\\cmd"));
+        Assert.Null(SystemCapability.ResolveExecutable("NUL"));
+        Assert.Null(SystemCapability.ResolveExecutable("CON"));
+        Assert.Null(SystemCapability.ResolveExecutable("COM1"));
+        Assert.Null(SystemCapability.ResolveExecutable("LPT1.exe"));
+    }
+
+    [Fact]
+    public void ResolveExecutable_RejectsDriveRelativeNameEvenWhenThatFileExists()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var name = "openclaw-which-probe-" + Guid.NewGuid().ToString("N");
+        var created = Path.Combine(Directory.GetCurrentDirectory(), name + ".exe");
+        File.WriteAllBytes(created, [0x4D, 0x5A]);
+        var decoy = Path.Combine(Path.GetTempPath(), "openclaw-which-empty-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(decoy);
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(created)) ?? "";
+            Assert.True(root.Length == 3 && root[1] == ':' && char.IsAsciiLetter(root[0]));
+            var driveRelative = $"{root[0]}:{name}";
+            Assert.True(File.Exists(driveRelative + ".exe"));
+
+            using var env = new EnvironmentScope()
+                .Set("PATH", decoy)
+                .Set("PATHEXT", ".EXE");
+            Assert.Null(SystemCapability.ResolveExecutable(driveRelative));
+        }
+        finally
+        {
+            if (File.Exists(created))
+                File.Delete(created);
+            if (Directory.Exists(decoy))
+                Directory.Delete(decoy, recursive: true);
+        }
     }
 
     [Fact]
