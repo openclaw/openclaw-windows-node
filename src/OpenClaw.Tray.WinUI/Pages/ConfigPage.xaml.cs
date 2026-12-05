@@ -533,8 +533,8 @@ public sealed partial class ConfigPage : Page
         if (IsConfigEditingLocked(GetConfigPermissionState()))
             return;
 
-        // A stale editor keeps the save base it was rendered from until it is refreshed.
-        if (_pendingChanges.Count == 0 && !_detailRefreshPending && _serverSnapshot.HasRoot)
+        // A stale editor, or one with invalid JSON, keeps the save base it was rendered from until it is refreshed.
+        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && !_detailRefreshPending && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
         PruneDraftBaselines();
