@@ -709,8 +709,9 @@ Endpoint denials carry a typed retry disposition that defaults to terminal.
 `NativeGatewayEndpointSecurity` marks only temporary causes retryable and reports
 them as `Network`, never port-conflict guidance: no
 listener, unavailable or busy inspection, a listener snapshot that changed during
-verification, and a not-running state or startup timeout for a lifecycle
-Companion did not request. A pre-existing `unhealthy` or `unknown` service is not
+verification, and a not-running state, a `running` state with no reported port
+and no listener yet, or a startup timeout for a lifecycle Companion did not
+request. Companion's own start that ends without its listener stays terminal. A pre-existing `unhealthy` or `unknown` service is not
 waited on within one attempt, but it is such a state, so reconnect keeps
 observing it until it recovers or the user disconnects. Each role then reads
 `clawctl` status once per reconnect attempt; the delay grows from one second to
@@ -723,7 +724,28 @@ can include one startup wait. The `WebSocketClientBase` reconnect
 loop is the single retry owner: a retryable denial reports `Error` like a
 transport failure and observes again after the normal capped backoff, while
 terminal denials (unattributed listeners, missing process identity, contract
-failures, Companion's own failed start, changed records) still stop it. A
+failures, Companion's own failed start, changed records) still stop it. Before
+any client exists, a retryable denial of the initial connect is retried by
+`GatewayConnectionManager` instead, with a bounded 2s to 30s backoff
+(`EndpointAuthorizationRetryDelays`) that re-verifies ownership on every
+attempt; a newer connect, Gateway switch, user disconnect, cancellation or
+disposal abandons it, and terminal denials are never retried. Each retry
+attempt owns a fresh cancellation source that also cancels its ownership
+preflight; every user-initiated transition (connect, reconnect, disconnect,
+user disconnect, switch, setup code, shared-token connect, node-only connect)
+and disposal cancel it before waiting on the transition semaphore, so an
+in-flight retry cannot hold them for a startup wait. Automatic repair and SSH
+tunnel recovery are background work, SSH tunnel restart is bounded by its own
+timeout and never applies to the native Gateways that retry, and the
+setup-completion conditional disconnect acts only when its snapshot still
+matches, so none of them cancel it up front. A command rejected up
+front (an already-cancelled connect, a disconnect of another Gateway, or a
+switch or node-only connect to a missing record) leaves the retry running. The source is released only after every ownership preflight finishes,
+just before the client is created, and that handoff is mutually exclusive with
+cancellation: a retry that was already cancelled abandons instead of publishing
+a client, and a published client can no longer be cancelled through it. An
+attempt abandoned after entering Connecting returns to Idle so a newer connect
+is not refused. A
 deferral also discards any retained `startup-sidecars` retry hint, so the
 normal backoff grows instead of repeating the Gateway's short hint. No
 denied attempt sends a credential. For a retryable denial the node client raises

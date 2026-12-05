@@ -199,12 +199,17 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
             if (role == EndpointRole.NotServing)
             {
                 _logger.Warn($"The Gateway is not running on port {endpoint.Port}: {status.Describe()}.");
-                // Another owner (for example clawctl restart) may still be changing a lifecycle this
-                // call never requested. Companion's own failed start and a wrong port stay terminal.
+                // Another owner (for example clawctl restart or the package startup task) may still be
+                // changing a lifecycle this call never requested, including a service that reports
+                // running before any listener exists on Companion's port. Companion's own failed start,
+                // a reported different port and a foreign listener on the port stay terminal.
+                bool listenerPending = status.State == "running" && status.Port is null &&
+                    InspectSnapshot(endpoint.Port, null).Kind == GatewayEndpointProvenanceKind.NoListener;
                 throw new NativeGatewayContractException(
-                    "The package-managed Gateway is not running on Companion's selected port. " +
-                    "Check clawctl gateway-service status before connecting.",
-                    awaitingExternalLifecycle: startedThisCall is null && !ownsPendingStart && status.State != "running");
+                    "The package-managed Gateway is not running on Companion's selected port " +
+                    $"({status.Describe()}). Check clawctl gateway-service status before connecting.",
+                    awaitingExternalLifecycle: startedThisCall is null && !ownsPendingStart &&
+                        (status.State != "running" || listenerPending));
             }
 
             var provenance = InspectSnapshot(endpoint.Port, status);

@@ -696,6 +696,358 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Contains("Another process", manager.CurrentSnapshot.OperatorError);
     }
 
+    // #2452: Companion can start while clawctl is still bringing the package Gateway up.
+    [Fact]
+    public async Task NativeGateway_RetryableInitialDenialConnectsAutomaticallyOnceOwnershipIsVerified()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException(
+                "The package-managed Gateway is not running on Companion's selected port.",
+                awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        // Still settling: the retry must re-verify ownership before any credential is sent.
+        delay.Release();
+        await WaitUntilAsync(() => delay.CallCount == 2);
+        Assert.Empty(_factory.CreatedCredentials);
+
+        runtime.StartException = null;
+        delay.Release();
+
+        await WaitUntilAsync(() => _factory.CreatedCredentials.Count == 1);
+        Assert.Equal(RoleConnectionState.Connecting, manager.CurrentSnapshot.OperatorState);
+        Assert.Equal(1, runtime.StartCount);
+        Assert.True(runtime.InspectCount > 0);
+        Assert.Equal([TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)], delay.Delays);
+    }
+
+    [Fact]
+    public async Task NativeGateway_RetryableInitialDenialStopsAfterBoundedAttempts()
+    {
+        SetupNativeGateway();
+        var delays = new List<TimeSpan>();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: d => { lock (delays) delays.Add(d); return Task.CompletedTask; },
+            nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+
+        await WaitUntilAsync(() =>
+            manager.Diagnostics.GetAll().Any(e => e.Message.Contains("Stopped automatic endpoint verification retries")));
+        lock (delays)
+            Assert.Equal(
+                [2, 4, 8, 16, 30],
+                delays.Select(d => (int)d.TotalSeconds));
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+    }
+
+    [Theory]
+    [InlineData("owned-start-failed")]
+    [InlineData("unattributed-listener")]
+    [InlineData("readiness-timeout")]
+    public async Task NativeGateway_TerminalInitialDenialDoesNotScheduleRetry(string cause)
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = cause switch
+            {
+                "owned-start-failed" => new NativeGatewayContractException("not running"),
+                "readiness-timeout" => new TimeoutException("status read"),
+                _ => null,
+            },
+            Kind = cause == "unattributed-listener"
+                ? GatewayEndpointProvenanceKind.UnknownListener
+                : GatewayEndpointProvenanceKind.ExpectedManagedGateway,
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        // A retry is scheduled synchronously inside the denied connect, so none can appear later.
+        await manager.ConnectAsync();
+
+        Assert.Equal(0, delay.CallCount);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+    }
+
+    [Theory]
+    [InlineData("user-disconnect", 0)]
+    [InlineData("gateway-switch", 0)]
+    [InlineData("newer-connect", 0)]
+    [InlineData("cancellation", 0)]
+    [InlineData("dispose", 0)]
+    [InlineData("user-disconnect", 2)]
+    [InlineData("gateway-switch", 2)]
+    [InlineData("newer-connect", 2)]
+    [InlineData("cancellation", 2)]
+    [InlineData("dispose", 2)]
+    [InlineData("user-disconnect", 3)]
+    [InlineData("gateway-switch", 3)]
+    [InlineData("newer-connect", 3)]
+    [InlineData("cancellation", 3)]
+    [InlineData("dispose", 3)]
+    [InlineData("reconnect", 0)]
+    [InlineData("reconnect", 2)]
+    [InlineData("reconnect", 3)]
+    [InlineData("disconnect", 2)]
+    [InlineData("disconnect", 3)]
+    [InlineData("setup-code", 2)]
+    [InlineData("setup-code", 3)]
+    [InlineData("shared-token", 2)]
+    [InlineData("shared-token", 3)]
+    [InlineData("node-only", 2)]
+    [InlineData("node-only", 3)]
+    // blockAt: 0 abandons during the backoff; 2 and 3 block the retry's endpoint preflight and its
+    // later HTTP-credential preflight, both while the retry holds the transition semaphore.
+    public async Task NativeGateway_InitialRetryIsAbandonedWhenIntentChanges(string change, int blockAt)
+    {
+        var inFlight = blockAt != 0;
+        // These changes run their own connect, which must replace the abandoned retry.
+        var connectsAgain = change is "newer-connect" or "reconnect";
+
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var ensureCount = 0;
+        var retryPreflightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            // The retry's preflight models a native readiness wait that only ends on cancellation.
+            DuringEnsure = async ct =>
+            {
+                if (inFlight && Volatile.Read(ref ensureCount) == blockAt)
+                {
+                    retryPreflightEntered.TrySetResult();
+                    await neverReady.Task.WaitAsync(ct);
+                }
+            },
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            await manager.ConnectAsync(null, cts.Token);
+            await WaitUntilAsync(() => delay.CallCount == 1);
+            Assert.Equal(1, ensureCount);
+            var retry = manager.EndpointAuthorizationRetryCompletion;
+            if (inFlight)
+            {
+                runtime.StartException = null;
+                delay.Release();
+                await retryPreflightEntered.Task.WaitAsync(StepTimeout);
+            }
+            else
+            {
+                runtime.StartException = null;
+            }
+
+            // Each change must complete promptly even while the retry holds the transition semaphore.
+            var changeTask = change switch
+            {
+                "user-disconnect" => manager.DisconnectByUserAsync(),
+                "gateway-switch" => manager.SwitchGatewayAsync("remote"),
+                "newer-connect" => manager.ConnectAsync(),
+                "reconnect" => manager.ReconnectAsync(),
+                "disconnect" => manager.DisconnectAsync(),
+                "setup-code" => manager.ApplySetupCodeAsync(
+                    BuildSetupCode("wss://remote.example:443", "bootstrap-token")),
+                "shared-token" => manager.ConnectWithSharedTokenAsync(
+                    "wss://remote.example:443", "shared-token"),
+                "node-only" => manager.ConnectNodeOnlyAsync("remote"),
+                "cancellation" => Task.Run(cts.Cancel),
+                _ => manager.DisposeAsync().AsTask(),
+            };
+            await changeTask.WaitAsync(StepTimeout);
+            var ensuresAfterChange = Volatile.Read(ref ensureCount);
+            if (!inFlight)
+                delay.Release();
+            await retry.WaitAsync(StepTimeout);
+
+            // The abandoned retry adds no ownership verification after the change.
+            Assert.Equal(ensuresAfterChange, ensureCount);
+            if (!connectsAgain)
+                Assert.Equal(inFlight ? blockAt : 1, ensureCount);
+            Assert.Equal(
+                connectsAgain ? 1 : 0,
+                _factory.CreatedGatewayUrls.Count(url => url == "ws://127.0.0.1:18789"));
+            Assert.Equal(1, delay.CallCount);
+            if (change == "cancellation")
+                Assert.NotEqual(RoleConnectionState.Connecting, manager.CurrentSnapshot.OperatorState);
+            if (change != "dispose")
+            {
+                Assert.Contains(manager.Diagnostics.GetAll(),
+                    e => e.Message == "Cancelled the pending endpoint verification retry");
+            }
+        }
+        finally
+        {
+            if (change != "dispose")
+                await manager.DisposeAsync();
+        }
+    }
+
+    // A command that is rejected before it changes anything must not cancel a valid retry.
+    [Theory]
+    [InlineData("disconnect-other-gateway")]
+    [InlineData("switch-to-missing-record")]
+    [InlineData("node-only-to-missing-record")]
+    [InlineData("already-cancelled-connect")]
+    public async Task NativeGateway_RejectedCommandDoesNotCancelPendingInitialRetry(string command)
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        switch (command)
+        {
+            case "disconnect-other-gateway":
+                await manager.DisconnectByUserAsync("remote");
+                break;
+            case "switch-to-missing-record":
+                await manager.SwitchGatewayAsync("missing");
+                break;
+            case "node-only-to-missing-record":
+                await manager.ConnectNodeOnlyAsync("missing");
+                break;
+            default:
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => manager.ConnectAsync(null, new CancellationToken(canceled: true)));
+                break;
+        }
+        delay.Release();
+        await retry.WaitAsync(StepTimeout);
+
+        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
+        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
+            e => e.Message == "Cancelled the pending endpoint verification retry");
+    }
+
+    // The generation, active-gateway and intent guards must hold without the retry token.
+    [Fact]
+    public async Task NativeGateway_PendingInitialRetryIsAbandonedWhenActiveGatewayChangesElsewhere()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var ensureCount = 0;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        _registry.SetActive("remote");
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        delay.Release();
+        await retry.WaitAsync(StepTimeout);
+
+        Assert.Equal(1, ensureCount);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Contains(manager.Diagnostics.GetAll(),
+            e => e.Message == "Cancelled the pending endpoint verification retry");
+    }
+
+    // An intent change that lands just as the retry's final ownership preflight succeeds must
+    // still win: the retry abandons instead of publishing a client, and a newer connect proceeds.
+    [Fact]
+    public async Task NativeGateway_RetryCancelledAsItsLastPreflightSucceedsDoesNotPublishAClient()
+    {
+        SetupNativeGateway();
+        // No interactive HTTP credential, so the endpoint preflight is the retry's last one.
+        _resolver.OperatorCredential = new("operator-token", false, CredentialResolver.SourceSharedGatewayToken);
+        var delay = new GatedRetryDelay();
+        Task? newerConnect = null;
+        var ensureCount = 0;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        // Recorded synchronously after the retry's last cancellation check and before its handoff.
+        manager.Diagnostics.EventRecorded += (_, e) =>
+        {
+            if (e.Message == "Interactive HTTP credential was unavailable" && newerConnect is null)
+                newerConnect = manager.ConnectAsync();
+        };
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        delay.Release();
+        await retry.WaitAsync(StepTimeout);
+        await newerConnect!.WaitAsync(StepTimeout);
+
+        // Initial, retry, then the newer connect's own preflight: the newer connect made the client.
+        Assert.Equal(3, Volatile.Read(ref ensureCount));
+        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
+        Assert.Contains(manager.Diagnostics.GetAll(),
+            e => e.Message == "Cancelled the pending endpoint verification retry");
+    }
+
+    private sealed class GatedRetryDelay
+    {
+        private readonly SemaphoreSlim _released = new(0);
+        private readonly List<TimeSpan> _delays = [];
+        private int _callCount;
+        public int CallCount => Volatile.Read(ref _callCount);
+        public TimeSpan[] Delays { get { lock (_delays) return [.. _delays]; } }
+
+        public async Task DelayAsync(TimeSpan delay)
+        {
+            lock (_delays) _delays.Add(delay);
+            Interlocked.Increment(ref _callCount);
+            await _released.WaitAsync().ConfigureAwait(false);
+        }
+
+        public void Release() => _released.Release();
+    }
+
     [Fact]
     public async Task NativeGateway_NodeOnlyStartsBeforeNodeCredentialHandoff()
     {
@@ -6421,6 +6773,7 @@ public class GatewayConnectionManagerTests : IDisposable
 
         public GatewayEndpointProvenanceFailureReason FailureReason { get; set; }
         public Action? BeforeEnsure { get; init; }
+        public Func<CancellationToken, Task>? DuringEnsure { get; init; }
         public Action? BeforeInspect { get; init; }
         public Exception? StartException { get; set; }
         public Exception? StopException { get; set; }
@@ -6432,10 +6785,12 @@ public class GatewayConnectionManagerTests : IDisposable
         public GatewayEndpointProvenanceKind Kind { get; set; } =
             GatewayEndpointProvenanceKind.ExpectedManagedGateway;
 
-        public Task EnsureRunningAsync(GatewayRecord record, CancellationToken cancellationToken)
+        public async Task EnsureRunningAsync(GatewayRecord record, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             BeforeEnsure?.Invoke();
+            if (DuringEnsure is not null)
+                await DuringEnsure(cancellationToken);
             if (StartException is not null)
                 throw StartException;
             if (!Running)
@@ -6443,7 +6798,6 @@ public class GatewayConnectionManagerTests : IDisposable
                 StartCount++;
                 Running = true;
             }
-            return Task.CompletedTask;
         }
 
         public Task<GatewayEndpointProvenance> InspectAsync(GatewayRecord record, CancellationToken cancellationToken)
