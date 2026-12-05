@@ -277,10 +277,12 @@ public class ConfigEditorModelTests
         AssertBlocked("slack.keys", new[] { "new", Redacted, "a", "b" });
         Assert.Empty(Save("slack.keys", new[] { "new", Redacted, "a", "b" }).ReplacePaths);
         AssertBlocked("slack.keys", new[] { "a", "b", Redacted });
+        // Identical hidden values cannot say which one was removed; Gateway would keep the first ones.
+        AssertBlocked("slack.webhookUrls", new[] { Redacted });
+        AssertBlocked("slack.webhookUrls", new[] { Redacted, "https://new" });
+        AssertBlocked("slack.webhookUrls", new[] { "https://retyped", Redacted });
         // Hidden values that stay at their index are restored correctly.
-        AssertAllowed("slack.webhookUrls", new[] { Redacted }, replaces: true);
-        AssertAllowed("slack.webhookUrls", new[] { "https://retyped", Redacted }, replaces: true);
-        AssertAllowed("slack.webhookUrls", new[] { Redacted, "https://new" }, replaces: true);
+        AssertAllowed("slack.webhookUrls", Array.Empty<string>(), replaces: true);
         AssertAllowed("slack.webhookUrls", new[] { Redacted, Redacted, "https://new" }, replaces: false);
         AssertAllowed("slack.webhookUrls", new[] { "https://one", "https://two" }, replaces: true);
         AssertAllowed("slack.keys", new[] { Redacted, "a" }, replaces: true);
@@ -304,6 +306,17 @@ public class ConfigEditorModelTests
             ["hooks"] = new[] { new Dictionary<string, object?> { ["name"] = "b", ["url"] = Redacted } },
         }, null);
         Assert.Equal(["hooks"], hookPlan.ShiftedRedactions);
+
+        // A hidden id is not an identity: Gateway would restore the first entry's id onto the second.
+        using var hiddenIdDocument = JsonDocument.Parse($$"""
+            { "agents": { "list": [{ "id": "{{Redacted}}", "token": "a" }, { "id": "{{Redacted}}", "token": "b" }] } }
+            """);
+        var hiddenIdPlan = ConfigEditorModel.PrepareSave(hiddenIdDocument.RootElement, new Dictionary<string, object?>
+        {
+            ["agents.list"] = new[] { new Dictionary<string, object?> { ["id"] = Redacted, ["token"] = "b" } },
+        }, null);
+        Assert.Equal(["agents.list"], hiddenIdPlan.ShiftedRedactions);
+        Assert.False(hiddenIdPlan.RemovesId);
     }
 
     [Fact]

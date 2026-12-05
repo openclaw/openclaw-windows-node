@@ -5694,7 +5694,7 @@
     <value>清單中的隱藏值</value>
   </data>
   <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
-    <value>這些清單包含會移到其他位置的隱藏值：{0}。閘道會依位置還原隱藏值，因此儲存可能會將已儲存的機密關聯到錯誤的項目。您的編輯已保留。請重新輸入這些清單中的隱藏值，或捨棄變更。</value>
+    <value>這些清單包含會移到其他位置或無法區分的隱藏值：{0}。閘道會依位置還原隱藏值，因此儲存可能會將已儲存的機密關聯到錯誤的項目。您的編輯已保留。請移除這些清單中的所有隱藏值，再重新輸入要保留的值，或捨棄變更。</value>
   </data>
   <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
     <value>此閘道版本無法從這些清單中移除項目。您的編輯已保留。請更新閘道，然後再儲存一次。</value>

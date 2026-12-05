@@ -5694,7 +5694,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
     <value>Valeurs masquées dans les listes</value>
   </data>
   <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
-    <value>Ces listes contiennent des valeurs masquées qui changeraient de position : {0}. La passerelle restaure les valeurs masquées selon leur position, donc l&apos;enregistrement pourrait associer un secret stocké à la mauvaise entrée. Vos modifications sont conservées. Saisissez à nouveau les valeurs masquées de ces listes ou abandonnez vos modifications.</value>
+    <value>Ces listes contiennent des valeurs masquées qui changeraient de position ou ne peuvent pas être distinguées : {0}. La passerelle restaure les valeurs masquées selon leur position, donc l&apos;enregistrement pourrait associer un secret stocké à la mauvaise entrée. Vos modifications sont conservées. Supprimez toutes les valeurs masquées de ces listes et saisissez à nouveau celles que vous voulez conserver, ou abandonnez vos modifications.</value>
   </data>
   <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
     <value>Cette version de la passerelle ne peut pas supprimer d&apos;entrées de ces listes. Vos modifications sont conservées. Mettez à jour la passerelle, puis enregistrez à nouveau.</value>

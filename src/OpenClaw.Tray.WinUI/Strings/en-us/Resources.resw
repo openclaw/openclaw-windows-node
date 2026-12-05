@@ -5702,7 +5702,7 @@ Open Channels in the web dashboard.</value>
     <value>Hidden list values</value>
   </data>
   <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
-    <value>These lists contain hidden values that would move to a different position: {0}. Gateway restores hidden values by position, so saving could attach a stored secret to the wrong entry. Your edits are preserved. Re-enter the hidden values in those lists, or discard your changes.</value>
+    <value>These lists contain hidden values that would move to a different position or cannot be told apart: {0}. Gateway restores hidden values by position, so saving could attach a stored secret to the wrong entry. Your edits are preserved. Remove all hidden values from those lists and re-enter the ones you want to keep, or discard your changes.</value>
   </data>
   <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
     <value>This Gateway version cannot remove entries from these lists. Your edits are preserved. Update the Gateway, then save again.</value>

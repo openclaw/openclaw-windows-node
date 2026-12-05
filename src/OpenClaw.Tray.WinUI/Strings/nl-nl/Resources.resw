@@ -5695,7 +5695,7 @@ Open Kanalen in het webdashboard.</value>
     <value>Verborgen lijstwaarden</value>
   </data>
   <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
-    <value>Deze lijsten bevatten verborgen waarden die naar een andere positie zouden verschuiven: {0}. De gateway herstelt verborgen waarden op basis van hun positie, dus opslaan kan een opgeslagen geheim aan het verkeerde item koppelen. Uw bewerkingen blijven behouden. Voer de verborgen waarden in die lijsten opnieuw in of verwijder uw wijzigingen.</value>
+    <value>Deze lijsten bevatten verborgen waarden die naar een andere positie zouden verschuiven of niet van elkaar te onderscheiden zijn: {0}. De gateway herstelt verborgen waarden op basis van hun positie, dus opslaan kan een opgeslagen geheim aan het verkeerde item koppelen. Uw bewerkingen blijven behouden. Verwijder alle verborgen waarden uit die lijsten en voer de waarden die u wilt behouden opnieuw in, of verwijder uw wijzigingen.</value>
   </data>
   <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
     <value>Deze gatewayversie kan geen items uit deze lijsten verwijderen. Uw bewerkingen blijven behouden. Werk de gateway bij en sla daarna opnieuw op.</value>

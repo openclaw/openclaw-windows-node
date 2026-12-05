@@ -271,7 +271,8 @@ internal static class ConfigEditorModel
         entry.ValueKind == JsonValueKind.Object &&
         entry.TryGetProperty("id", out var id) &&
         id.ValueKind == JsonValueKind.String &&
-        id.GetString() is { Length: > 0 } value
+        id.GetString() is { Length: > 0 } value &&
+        value != RedactedSentinel
             ? value
             : null;
 
@@ -311,6 +312,16 @@ internal static class ConfigEditorModel
             if (i < entries.Length && EntryId(entry) is { } id && EntryId(entries[i]) == id)
                 CollectShiftedRedactions(entries[i], entry, path + "[]", shifted);
             else if (i >= entries.Length || !JsonElement.DeepEquals(entry, entries[i]))
+                shifted.Add(path);
+        }
+        // Identical hidden entries look the same, so dropping some of them drops the last
+        // positions instead: removing R1 from [R1, R2] sends [S], which Gateway restores as R1.
+        var hidden = entries.Where(ContainsRedaction).ToList();
+        foreach (var entry in hidden)
+        {
+            var total = hidden.Count(candidate => JsonElement.DeepEquals(candidate, entry));
+            var kept = after.EnumerateArray().Count(candidate => JsonElement.DeepEquals(candidate, entry));
+            if (kept > 0 && kept < total)
                 shifted.Add(path);
         }
     }

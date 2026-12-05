@@ -5694,7 +5694,7 @@
     <value>列表中的隐藏值</value>
   </data>
   <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
-    <value>这些列表包含会移动到其他位置的隐藏值：{0}。网关按位置恢复隐藏值，因此保存可能会把已存储的机密关联到错误的条目。你的编辑已保留。请重新输入这些列表中的隐藏值，或放弃更改。</value>
+    <value>这些列表包含会移动到其他位置或无法区分的隐藏值：{0}。网关按位置恢复隐藏值，因此保存可能会把已存储的机密关联到错误的条目。你的编辑已保留。请删除这些列表中的所有隐藏值，再重新输入要保留的值，或放弃更改。</value>
   </data>
   <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
     <value>此网关版本无法从这些列表中删除条目。你的编辑已保留。请更新网关，然后重新保存。</value>

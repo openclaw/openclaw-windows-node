@@ -5671,7 +5671,7 @@ Abrir Canais no painel web.</value>
     <value>Valores ocultos em listas</value>
   </data>
   <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
-    <value>Estas listas contêm valores ocultos que mudariam de posição: {0}. O Gateway restaura valores ocultos pela posição, então salvar pode associar um segredo armazenado à entrada errada. Suas edições foram preservadas. Digite novamente os valores ocultos dessas listas ou descarte suas alterações.</value>
+    <value>Estas listas contêm valores ocultos que mudariam de posição ou não podem ser diferenciados: {0}. O Gateway restaura valores ocultos pela posição, então salvar pode associar um segredo armazenado à entrada errada. Suas edições foram preservadas. Remova todos os valores ocultos dessas listas e digite novamente os que deseja manter, ou descarte suas alterações.</value>
   </data>
   <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
     <value>Esta versão do Gateway não pode remover entradas destas listas. Suas edições foram preservadas. Atualize o Gateway e salve novamente.</value>

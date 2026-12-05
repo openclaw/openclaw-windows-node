@@ -2532,6 +2532,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         IReadOnlyList<string>? replacePaths, bool requireReplacePaths)
     {
         var raw = fullConfig.GetRawText();
+        // Pin this save to one connection so the legacy retry cannot reach a different Gateway.
+        expectedConnectionEpoch ??= SessionMutationConnectionEpoch;
         // Older Gateways reject unknown config.patch properties, so only send replacePaths when needed.
         // A required but empty list is still sent, so older Gateways fail instead of keeping a removed id.
         var sendReplacePaths = replacePaths is { Count: > 0 } || requireReplacePaths;
