@@ -295,6 +295,7 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                     out var editor);
                 await ui.YieldToRenderAsync();
                 editor.UpdateLayout();
+                var saveBase = GetField(page, "_editSnapshot");
 
                 // Another field turns invalid before the queued refresh runs, then gets fixed.
                 await ChangeAsync(editor, () =>
@@ -306,8 +307,11 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                 await ui.YieldToRenderAsync();
                 var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
                 Assert.Same(editor, Assert.Single(detail.Children.OfType<SchemaConfigEditor>()));
+                // The stale editor keeps saving against the config it shows until it is refreshed.
+                Assert.Same(saveBase, GetField(page, "_editSnapshot"));
                 ApplyEditorChanges(page, []);
                 await ui.YieldToRenderAsync();
+                Assert.Same(GetField(page, "_serverSnapshot"), GetField(page, "_editSnapshot"));
 
                 // The refresh ran, so removing a row is measured against the pushed list, not the older one.
                 var refreshed = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());

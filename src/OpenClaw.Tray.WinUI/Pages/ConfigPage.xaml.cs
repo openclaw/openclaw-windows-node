@@ -383,13 +383,6 @@ public sealed partial class ConfigPage : Page
         if (!_serverSnapshot.HasRoot || !_lastSchema.HasValue)
             return;
 
-        if (_detailRefreshPending)
-        {
-            _detailRefreshPending = false;
-            if (_pendingChanges.Count == 0)
-                _editSnapshot = _serverSnapshot;
-        }
-
         if (_searchPath is { } requested)
         {
             _searchPath = null;
@@ -434,6 +427,14 @@ public sealed partial class ConfigPage : Page
     {
         if (!_lastSchema.HasValue)
             return;
+
+        // Every render shows the current Gateway config, so a deferred refresh is complete.
+        if (_detailRefreshPending)
+        {
+            _detailRefreshPending = false;
+            if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
+                _editSnapshot = _serverSnapshot;
+        }
 
         if (_searchField is { } target && target.Section != path) _searchField = null;
         DetailPanel.Children.Clear();
