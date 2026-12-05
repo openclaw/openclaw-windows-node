@@ -432,11 +432,20 @@ public sealed partial class ConfigPage : Page
 
         var nodeSchema = ConfigEditorModel.ResolveSchemaAtPath(GetSchemaRoot(_lastSchema.Value), path);
         var displayElement = ConfigEditorModel.ApplyRelativeChanges(element, path, _pendingChanges);
-        // Sensitive arrays compare edits with the config Save diffs against, which stays pinned while
-        // edits are pending even if the Gateway pushes a newer config.
+        // Sensitive arrays compare edits with what is shown before the user touched them: the Gateway
+        // value for lists without a draft, and the pinned config Save diffs against for drafted lists.
         var saveBase = GetPreviewSnapshot();
-        var baseline = !saveBase.HasRoot ? element
-            : TryGetElementAtPath(saveBase.Root, path, out var saved) ? saved : s_emptyObject;
+        var baseline = element;
+        if (saveBase.HasRoot)
+        {
+            var drafted = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var draftPath in _pendingChanges.Keys)
+            {
+                if (TryGetElementAtPath(saveBase.Root, draftPath, out var saved))
+                    drafted[draftPath] = saved.Clone();
+            }
+            baseline = ConfigEditorModel.ApplyRelativeChanges(element, path, drafted);
+        }
         var sectionDirty = CountPathsUnder(path, _pendingChanges.Keys) > 0;
         ResetSectionButton.Visibility = sectionDirty ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedJsonPreview(path, element, displayElement);
@@ -544,16 +553,15 @@ public sealed partial class ConfigPage : Page
             _validationErrors[fullPath] = error;
         }
 
-        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot && !ReferenceEquals(_editSnapshot, _serverSnapshot))
+        // Invalid JSON drops its pending value but must keep the config it was edited from.
+        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && _serverSnapshot.HasRoot &&
+            !ReferenceEquals(_editSnapshot, _serverSnapshot))
         {
             // With no edits left, Save diffs against the newer Gateway config. The open editor still compares
-            // against the old one, so re-render it after this event finishes.
+            // against the old one, so re-render it after this event finishes. Edits made before then are
+            // kept by the re-render, which applies pending changes.
             _editSnapshot = _serverSnapshot;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_pendingChanges.Count == 0 && ReferenceEquals(_editSnapshot, _serverSnapshot))
-                    RestoreSelectedDetail();
-            });
+            DispatcherQueue.TryEnqueue(RestoreSelectedDetail);
         }
 
         RenderTree();

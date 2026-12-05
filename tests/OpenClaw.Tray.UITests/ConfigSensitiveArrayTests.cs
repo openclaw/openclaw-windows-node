@@ -302,6 +302,63 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         });
     }
 
+    [Fact]
+    public async Task RemovingARowFromAPushedListWithoutADraftIsKept()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var editBase = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}"]}}""");
+                // Another writer appended a URL while an unrelated field was being edited.
+                using var server = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}","{{{Redacted}}}"]}}""");
+                var pending = MountSection(page, editBase, server, new() { ["slack.botName"] = "new" }, out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+                Assert.Equal(2, Descendants<PasswordBox>(editor).Count());
+
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).Take(2).Last()));
+
+                // The shown list was the Gateway's, so the removal differs from it even though it matches the older config.
+                Assert.Equal(new object?[] { Redacted }, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AddingAndRemovingARowInAMissingListLeavesNothingToSave()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var config = JsonDocument.Parse("""{"slack":{"botName":"old"}}""");
+                var pending = MountSection(page, config, config, new() { ["slack.botName"] = "new" }, out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).Last()));
+                Assert.True(pending.ContainsKey("slack.webhookUrls"));
+                editor.UpdateLayout();
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).First()));
+
+                Assert.False(pending.ContainsKey("slack.webhookUrls"));
+                Assert.Equal("new", pending["slack.botName"]);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
     private Dictionary<string, object?> MountSection(
         ConfigPage page, JsonDocument editBase, JsonDocument server, Dictionary<string, object?> draft,
         out SchemaConfigEditor editor)

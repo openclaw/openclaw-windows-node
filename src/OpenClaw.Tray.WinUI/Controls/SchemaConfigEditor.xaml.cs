@@ -407,13 +407,12 @@ public sealed partial class SchemaConfigEditor : UserControl
         if (itemType == "string" && IsSensitive(path))
         {
             var savedConfig = BaselineAt(path);
-            // A list missing from the saved config never matches, so emptying a pushed list is still saved.
-            var originalValues = savedConfig.ValueKind == JsonValueKind.Array
+            // A list missing from the baseline matches only an empty list, so adding and removing a row is a no-op.
+            object?[] originalValues = savedConfig.ValueKind == JsonValueKind.Array
                 ? savedConfig.EnumerateArray().Select(item => (object?)FormatScalar(item)).ToArray()
-                : null;
+                : [];
             var stageValue = onChanged;
-            onChanged = value => stageValue(value is object?[] values && originalValues is not null &&
-                values.SequenceEqual(originalValues)
+            onChanged = value => stageValue(value is object?[] values && values.SequenceEqual(originalValues)
                 ? RemovePendingValue
                 : value);
         }
