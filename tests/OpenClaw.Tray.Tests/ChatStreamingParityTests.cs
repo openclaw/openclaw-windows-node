@@ -564,6 +564,38 @@ public sealed class ChatStreamingParityTests
     }
 
     [Theory]
+    [InlineData("msg-2", 2, 2)]
+    [InlineData(null, null, 1)]
+    public void HistoryMergeKeepsRepeatedMessageOnlyWhenItsIdentityDiffers(
+        string? liveMessageId, int? liveSequence, int expectedCount)
+    {
+        var liveEntry = new ChatTimelineItem("live-ok", ChatTimelineItemKind.User, "ok");
+        var live = ChatTimelineState.Initial() with { Entries = [liveEntry] };
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [new ChatTimelineItem("saved-ok", ChatTimelineItemKind.User, "ok")],
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["saved-ok"] = new(Start, null, GatewayMessageId: "msg-1", OpenClawSeq: 1),
+            }, 1);
+
+        var (merged, metadata) = ChatHistoryState.MergeWithLiveEntries(plan, live,
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                [liveEntry.Id] = new(Start.AddSeconds(1), null,
+                    GatewayMessageId: liveMessageId, OpenClawSeq: liveSequence),
+            },
+            Start, authoritative: false);
+
+        Assert.Equal(expectedCount, merged.Entries.Count);
+        Assert.Equal("saved-ok", merged.Entries[0].Id);
+        if (liveMessageId is not null)
+            Assert.Contains(metadata.Values, value => value.GatewayMessageId == liveMessageId);
+    }
+
+    [Theory]
     [InlineData(false, 99_000, false)]
     [InlineData(true, 123_456, true)]
     public void OlderHandoffPageReunionAddsHistoryTimingWithoutOverwritingLiveProducer(
