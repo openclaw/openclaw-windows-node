@@ -526,11 +526,16 @@ public sealed class InnoMigrationContractTests
             @"LocalGatewayCleanupSucceeded := True;\s+Log\('[^']*'\);\s+Exit;\s+end;",
             installer);
         Assert.Single(Regex.Matches(installer, @"LocalGatewayCleanupSucceeded\s*:=\s*True;"));
-        Assert.Matches(
-            @"procedure DeleteGeneratedAppState;\s+begin\s+" +
-            @"if not LocalGatewayCleanupSucceeded then\s+Exit;\s+" +
-            @"if DelTree\(ExpandConstant\('\{app\}'\), True, True, True\) then",
-            installer);
+        var deleteStart = installer.IndexOf("procedure DeleteGeneratedAppState;", StringComparison.Ordinal);
+        var deleteEnd = installer.IndexOf("procedure RemoveAppAutoStart;", deleteStart, StringComparison.Ordinal);
+        Assert.True(deleteStart >= 0 && deleteEnd > deleteStart);
+        var deleteGeneratedState = installer[deleteStart..deleteEnd];
+        Assert.Contains("if not LocalGatewayCleanupSucceeded then", deleteGeneratedState);
+        Assert.DoesNotContain("DelTree(ExpandConstant('{app}'), True, True, True)", deleteGeneratedState);
+        Assert.True(deleteGeneratedState.IndexOf("AddBackslash(ExpandConstant('{app}'))", StringComparison.Ordinal) <
+                    deleteGeneratedState.IndexOf("if CompareText(AppDir, GeneratedRoot) <> 0 then", StringComparison.Ordinal));
+        Assert.True(deleteGeneratedState.IndexOf("if CompareText(AppDir, GeneratedRoot) <> 0 then", StringComparison.Ordinal) <
+                    deleteGeneratedState.IndexOf("DeleteGeneratedChild('Logs', True);", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -629,7 +634,9 @@ public sealed class InnoMigrationContractTests
             @"function Enter-DestructivePhase \{\s+#[^\n]*\n\s+\$script:MigrationAdmissionPhase = \$false\s+\}",
             script);
         Assert.Matches(
-            @"function Remove-GatewayDirectory \{\s+Enter-DestructivePhase",
+            @"function Remove-GatewayDirectory \{\s+if \(-not \(Test-GeneratedDataRoot\)\) \{\s+" +
+            @"Write-GatewayLog ""Ownership uncertain: install directory is not the generated-data root; leaving wsl\\\$DistroName in place.""\s+" +
+            @"return\s+\}\s+Enter-DestructivePhase",
             script);
         Assert.Matches(
             @"Enter-DestructivePhase\s+\$unregisterResult = Invoke-Wsl -Arguments @\('--unregister'",
