@@ -14,6 +14,22 @@ namespace OpenClaw.Connection.Tests;
 
 public sealed partial class LocalAiPortLifecycleTests
 {
+    [Fact]
+    public void PrefixSnapshotLaunchIdentityBindsArtifactBytesAndActualRouterPresetNotEphemeralPort()
+    {
+        using var temp = new TempDirectory("prefix-launch-");
+        var paths = new LocalAiPaths(temp.Path);
+        var receipt = ValidManifest();
+        var install = new LocalAiResolvedInstall(receipt, "llama-server", "model.gguf", null);
+        var plan = LlamaServerRouterConfiguration.Build(paths, install, listenPort: 18803);
+        string Key(LocalAiInstallManifest m, LlamaServerRouterLaunchPlan p) => LocalAiPrefixSnapshot.LaunchIdentity(m, p);
+        var key = Key(receipt, plan);
+        Assert.Equal(key, Key(receipt, LlamaServerRouterConfiguration.Build(paths, install, listenPort: 18804)));
+        Assert.NotEqual(key, Key(receipt with { ModelAsset = receipt.ModelAsset with { Sha256 = new string('a', 64) } }, plan));
+        Assert.NotEqual(key, Key(receipt with { RuntimeId = "replacement" }, plan));
+        Assert.NotEqual(key, Key(receipt, plan with { PresetContent = plan.PresetContent + "different template" }));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
