@@ -3357,7 +3357,8 @@ public class SetupStepsTests : IDisposable
                 CudaMajorVersion: 13,
                 StableId: "GPU-SPARK"),
         ],
-        VulkanAvailable: false);
+        VulkanAvailable: false,
+        LocalAiDiskSpace: new(500L * 1024 * 1024 * 1024, 500L * 1024 * 1024 * 1024, SharesVolume: true));
 
     private static HostHardwareInfo CreateIncompleteProbeHardware() => new(
         Architecture.Arm64,

@@ -686,8 +686,11 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             string? draftModelPath = GetRuntimeDraftModelPath();
             if (draftModelPath is not null)
                 draftModelPath = ResolveChildProcessPath(draftModelPath);
-            // The projector is the last additional asset, after the draft checkpoint.
-            string? projectorPath = LlamaServerRouterConfiguration.ResolveInstalledPlan(install).Model.Recipe.VisionProjector is null
+            LocalModelInfo model = LlamaServerRouterConfiguration.ResolveInstalledPlan(install).Model;
+            LlamaServerRouterConfiguration.ValidateSplitWeightsColocated(model, _runtimeModelPath,
+                [.. _verifiedAdditionalAssets.Select(asset => ResolveChildProcessPath(asset.ResolvedPath))]);
+            // The projector is the last additional asset, after the draft checkpoint and weight shards.
+            string? projectorPath = model.Recipe.VisionProjector is null
                 ? null
                 : ResolveChildProcessPath(_verifiedAdditionalAssets[^1].ResolvedPath);
             LlamaServerRouterLaunchPlan launchPlan = LlamaServerRouterConfiguration.BuildForVerifiedRuntime(
