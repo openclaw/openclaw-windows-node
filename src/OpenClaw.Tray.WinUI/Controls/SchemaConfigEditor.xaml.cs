@@ -41,6 +41,7 @@ public sealed partial class SchemaConfigEditor : UserControl
 
     public event EventHandler<SchemaConfigChangedEventArgs>? ConfigChanged;
     public static object RemovePendingValue { get; } = new();
+    private const string RedactedPlaceholder = "__OPENCLAW_REDACTED__";
 
     public SchemaConfigEditor()
     {
@@ -435,6 +436,7 @@ public sealed partial class SchemaConfigEditor : UserControl
             {
                 AddArrayItem(itemsPanel, path, itemType, FormatScalar(item), onChanged);
             }
+            UpdateRedactedRemoveButtons(itemsPanel);
         }
 
         panel.Children.Add(itemsPanel);
@@ -676,7 +678,25 @@ public sealed partial class SchemaConfigEditor : UserControl
                     values.Add(CoerceArrayItem(tb.Text, itemType));
             }
         }
+        UpdateRedactedRemoveButtons(itemsPanel);
         onChanged(values.ToArray());
+    }
+
+    // The Gateway restores redacted array entries by index, so removing a row before an
+    // untouched redacted row would shift it onto another stored secret.
+    private static void UpdateRedactedRemoveButtons(StackPanel itemsPanel)
+    {
+        var laterRedactedRow = false;
+        for (var i = itemsPanel.Children.Count - 1; i >= 0; i--)
+        {
+            if (itemsPanel.Children[i] is not Border { Child: Grid row } || row.Children.Count < 2)
+                continue;
+            if (row.Children[1] is Button removeBtn)
+                removeBtn.IsEnabled = !laterRedactedRow;
+            if (row.Children[0] is PasswordBox { Tag: RedactedPlaceholder } passwordBox
+                && string.IsNullOrEmpty(passwordBox.Password))
+                laterRedactedRow = true;
+        }
     }
 
     private static string GetLabel(string path, string name)

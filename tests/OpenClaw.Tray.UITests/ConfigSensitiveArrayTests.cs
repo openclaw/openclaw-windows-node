@@ -84,6 +84,36 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
     }
 
     [Fact]
+    public async Task RedactedEntriesCannotShiftOntoAnotherStoredSecret()
+    {
+        const string redacted = "__OPENCLAW_REDACTED__";
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync("webhookUrls", [redacted, redacted]);
+            try
+            {
+                await ui.YieldToRenderAsync();
+                var buttons = Descendants<Button>(editor).ToArray();
+                Assert.False(buttons[0].IsEnabled);
+                Assert.True(buttons[1].IsEnabled);
+
+                var passwords = Descendants<PasswordBox>(editor).ToArray();
+                await ChangeAsync(editor, () => passwords[1].Password = "https://example.test/new");
+                Assert.True(buttons[0].IsEnabled);
+
+                await ChangeAsync(editor, () => Invoke(buttons[0]));
+                await ui.YieldToRenderAsync();
+                Assert.Equal(new object?[] { "https://example.test/new" },
+                    Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
     public async Task OrdinaryStringArraysKeepTheirVisibleValues()
     {
         await ui.RunOnUIAsync(async () =>
