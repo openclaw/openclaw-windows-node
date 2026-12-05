@@ -7,12 +7,12 @@ public sealed class ConfigPathSensitivityTests
     [Theory]
     [InlineData("channels.nostr.nsec")]
     [InlineData("channels.googlechat.webhookUrl")]
-    [InlineData("channels.slack.webhookUrls")]
+    [InlineData("hooks.webhookUrls")]
     [InlineData("channels.example.privateKey")]
     [InlineData("gateway.token")]
     [InlineData("models.providers.local.apiKey")]
     [InlineData("auth.api_key")]
-    public void SensitivePathsUseThePasswordField(string path)
+    public void ClassifiesSensitivePathsForThePasswordField(string path)
     {
         Assert.True(ConfigPathSensitivity.IsSensitive(path));
     }
