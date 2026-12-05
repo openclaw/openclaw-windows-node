@@ -194,7 +194,11 @@ public class LocalInferenceQualificationTests
             Name = "NVIDIA RTX Spark N1X",
             Memory = (46_114L * MiB, 46_332L * MiB),
         };
-        HostHardwareInfo hardware = Probe(reader) with { CpuArchitecture = architecture };
+        HostHardwareInfo hardware = Probe(reader) with
+        {
+            CpuArchitecture = architecture,
+            LocalAiDiskSpace = new(500 * GiB, 500 * GiB, true),
+        };
 
         GpuInfo gpu = Assert.Single(hardware.Gpus);
         Assert.Equal(46_332L * MiB, gpu.GpuVisibleMemoryBytes);
@@ -244,7 +248,7 @@ public class LocalInferenceQualificationTests
         HostHardwareInfo hardware = Hardware(
             RuntimeArchitecture.X64,
             new GpuInfo(GpuVendor.Nvidia, "NVIDIA unreadable adapter", CudaMajorVersion: 13),
-            Gpu("NVIDIA small adapter", "GPU-small", 16, 16));
+            Gpu("NVIDIA small adapter", "GPU-small", 4, 4));
 
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
 
@@ -311,9 +315,9 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(expectedRuntimeId, result.Plan?.Runtime.Id);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
-        Assert.Equal(LocalModelCatalog.IntermediateContextTokens, result.Plan?.Profile.ContextTokens);
-        Assert.Equal(KvCachePrecision.Q8_0, result.Plan?.Profile.KeyCachePrecision);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.ReducedContextTokens, result.Plan?.Profile.ContextTokens);
+        Assert.Equal(KvCachePrecision.F16, result.Plan?.Profile.KeyCachePrecision);
     }
 
     // Boundaries verified against real hardware: a real 48GB-SKU RTX Spark
@@ -321,9 +325,9 @@ public class LocalInferenceQualificationTests
     // "Gb48" case below almost exactly.
     [Theory]
     [InlineData(30, null)] // 32GB SKU: no local AI recommended
-    [InlineData(45, LocalModelCatalog.Qwen35B_Q4KSModelId)] // 48GB SKU -> Qwen3.6-35B-A3B (Q4_K_S)
-    [InlineData(62, LocalModelCatalog.Qwen38_27BModelId)] // 64GB SKU -> 28GB recipe
-    [InlineData(120, LocalModelCatalog.Qwen38_27B_DFlashModelId)] // 128GB SKU -> 48GB recipe (default)
+    [InlineData(45, LocalModelCatalog.Qwen4_35BModelId)] // 48GB SKU
+    [InlineData(62, LocalModelCatalog.Qwen4_35BModelId)] // 64GB SKU
+    [InlineData(120, LocalModelCatalog.Qwen4_35BModelId)] // 128GB SKU
     public void Evaluate_RoutesRtxSparkByFixedSkuTable(long totalGiB, string? expectedModelId)
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
@@ -343,6 +347,37 @@ public class LocalInferenceQualificationTests
         }
     }
 
+    // Each SKU's recommendation before Qwen4. Installs of those models recorded these
+    // profiles, so repair and upgrade must reproduce them rather than re-fit the model.
+    [Theory]
+    [InlineData(45, LocalModelCatalog.Qwen35B_Q4KSModelId, "ctx-98304-f16")]
+    [InlineData(62, LocalModelCatalog.Qwen38_27BModelId, "ctx-131072-q8_0")]
+    [InlineData(120, LocalModelCatalog.Qwen38_27B_DFlashModelId, "ctx-262144-f16")]
+    public void Evaluate_KeepsFormerSparkRecipeForItsModel(long totalGiB, string modelId, string profileId)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(
+                RuntimeArchitecture.Arm64,
+                Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB, totalGiB),
+                Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 80, freeGiB: 80)),
+            modelId);
+
+        Assert.Equal(modelId, result.Plan?.Model.Id);
+        Assert.Equal(profileId, result.Plan?.Profile.Id);
+        Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
+    }
+
+    [Fact]
+    public void Evaluate_GpuWithoutDiskForQwen4FallsBackToQwen38()
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
+            { LocalAiDiskSpace = new(60 * GiB, 60 * GiB, true) });
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+    }
+
     [Fact]
     public void Evaluate_Rtx5090WithSparkSizedMemoryIgnoresSkuTable()
     {
@@ -353,7 +388,8 @@ public class LocalInferenceQualificationTests
             Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 45, freeGiB: 45)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+        Assert.Null(result.Plan?.BoundGpuStableId);
     }
 
     [Fact]
@@ -370,7 +406,7 @@ public class LocalInferenceQualificationTests
                 Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 80, freeGiB: 80)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen35B_Q4KSModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
         Assert.Equal("GPU-spark", result.SelectedGpu?.StableId);
         Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
     }
@@ -388,7 +424,7 @@ public class LocalInferenceQualificationTests
                 Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
         Assert.Equal("GPU-5090", result.SelectedGpu?.StableId);
         Assert.Null(result.Plan?.BoundGpuStableId);
     }
@@ -569,7 +605,7 @@ public class LocalInferenceQualificationTests
             Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA arbitrary huge adapter", "GPU-huge", totalGiB: 200, freeGiB: 200)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
         Assert.DoesNotContain(
             LocalModelCatalog.Models,
             m => m.RecommendationPriority == 0 && m.IsExplicitAlternative && m.Id == result.Plan!.Model.Id);
@@ -578,14 +614,24 @@ public class LocalInferenceQualificationTests
     [Fact]
     public void Evaluate_UnsetModelChoosesHighestPriorityModelThatFitsTotalCapacity()
     {
+        // Selection fits total capacity; free memory only marks the GPU busy. A 5090
+        // with its desktop holding 1.6 GiB keeps Qwen4 and is asked to free memory.
         var cases = new[]
         {
+            (TotalBytes: 34_190_458_880L, FreeBytes: 33_800_000_000L,
+                Status: LocalInferenceEligibilityStatus.Eligible,
+                ModelId: LocalModelCatalog.Qwen4_35BModelId,
+                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                Precision: KvCachePrecision.F16,
+                RequiredBytes: 32_983_813_888L),
             (TotalBytes: 34_190_458_880L, FreeBytes: 32_432_455_680L,
-                ModelId: LocalModelCatalog.Qwen38_27BModelId,
-                ContextTokens: LocalModelCatalog.IntermediateContextTokens,
-                Precision: KvCachePrecision.Q8_0,
-                RequiredBytes: 31_253_556_128L),
+                Status: LocalInferenceEligibilityStatus.EligibleButBusy,
+                ModelId: LocalModelCatalog.Qwen4_35BModelId,
+                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                Precision: KvCachePrecision.F16,
+                RequiredBytes: 32_983_813_888L),
             (TotalBytes: 24 * GiB, FreeBytes: 24 * GiB,
+                Status: LocalInferenceEligibilityStatus.Eligible,
                 ModelId: LocalModelCatalog.Qwen38_27BModelId,
                 ContextTokens: LocalModelCatalog.MinimumContextTokens,
                 Precision: KvCachePrecision.F16,
@@ -601,7 +647,7 @@ public class LocalInferenceQualificationTests
             LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
                 Hardware(RuntimeArchitecture.X64, gpu));
 
-            Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+            Assert.Equal(testCase.Status, result.Status);
             Assert.Equal(testCase.ModelId, result.Plan?.Model.Id);
             Assert.Equal(testCase.ContextTokens, result.Plan?.Profile.ContextTokens);
             Assert.Equal(testCase.Precision, result.Plan?.Profile.KeyCachePrecision);
@@ -810,7 +856,7 @@ public class LocalInferenceQualificationTests
     }
 
     private static HostHardwareInfo Hardware(RuntimeArchitecture architecture, params GpuInfo[] gpus) =>
-        new(architecture, 64 * GiB, 48 * GiB, gpus, false);
+        new(architecture, 64 * GiB, 48 * GiB, gpus, false, new(500 * GiB, 500 * GiB, true));
 
     private static GpuInfo Gpu(
         string name,
@@ -889,8 +935,9 @@ public class LocalInferenceQualificationTests
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", 45, 45)));
 
-        Assert.Equal(LocalModelCatalog.Qwen35B_Q4KSModelId, result.Plan!.Model.Id);
-        Assert.Equal(28_971_620_640L, result.RequiredTotalMemoryBytes);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan!.Model.Id);
+        Assert.Equal(LocalModelCatalog.NativeContextTokens, result.Plan.Profile.ContextTokens);
+        Assert.Equal(39_157_829_376L, result.RequiredTotalMemoryBytes);
 
         // 45 GiB (48.32e9) under-states what a real 48GB-SKU Spark reports through
         // cuMemGetInfo (48.72e9 measured), so a fit here is the conservative check that

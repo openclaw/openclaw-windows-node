@@ -187,8 +187,9 @@ public static class LocalInferenceSelector
             runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
             if (runtime is null)
                 return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
-            if (sparkPick is { } recommended &&
-                string.Equals(recommended.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase))
+            var formerSparkPick = sparkGpu is null ? null : RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu);
+            if (new[] { sparkPick, formerSparkPick }.FirstOrDefault(pick =>
+                    string.Equals(pick?.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase)) is { } recommended)
             {
                 // Setup persists the recommended model id and passes it back here, so
                 // the SKU's own recommendation arrives as an explicit request. Re-deriving
@@ -196,7 +197,8 @@ public static class LocalInferenceSelector
                 // pinned profile the SKU table specifies (the 64 GB tier's reduced context
                 // is not the largest that merely fits) and drop the adapter binding.
                 // A request for any other model is a real user override and still uses
-                // the generic fit-test below.
+                // the generic fit-test below. The SKU's former recommendation is matched
+                // too, so existing installs of it keep their recorded profile.
                 profile = recommended.Profile;
                 boundGpuStableId = sparkGpu!.StableId;
             }

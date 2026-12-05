@@ -100,7 +100,7 @@ public class NemotronBoltCatalogTests
         Assert.NotNull(result.Plan);
         Assert.NotEqual(LocalModelCatalog.NemotronBoltModelId, result.Plan.Model.Id);
         Assert.NotEqual(LlamaRuntimeCatalog.NemotronBoltArm64RuntimeId, result.Plan.Runtime.Id);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, LocalModelCatalog.Default.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, LocalModelCatalog.Default.Id);
     }
 
     private static void AssertArtifact(PinnedArtifact artifact, string repo, string revision, string file, long bytes, string sha)

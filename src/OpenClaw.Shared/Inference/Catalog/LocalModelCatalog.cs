@@ -228,7 +228,10 @@ public static partial class LocalModelCatalog
     /// Qwen3.5 9B receipt keeps resolving and launching across upgrade.
     /// </summary>
     public const string Qwen9BModelId = "qwen3.5-9b-mtp-q4-k-m";
-    /// <summary>RTX Spark 48GB-SKU recipe. Never offered on the generic dGPU path; see <c>RtxSparkInferenceSelector</c>.</summary>
+    /// <summary>
+    /// Former RTX Spark 48GB-SKU recipe, now replaced there by <see cref="Qwen4_35BModelId"/>.
+    /// Never offered on the generic dGPU path.
+    /// </summary>
     public const string Qwen35B_Q4KSModelId = "qwen3.6-35b-a3b-mtp-ud-q4-k-s";
     /// <summary>
     /// Retired from new installs: the 2026-09-30 recipe set replaced this quantization
@@ -236,7 +239,10 @@ public static partial class LocalModelCatalog
     /// managed receipt keeps resolving and launching across upgrade.
     /// </summary>
     public const string Qwen35B_IQ4XSModelId = "qwen3.6-35b-a3b-mtp-ud-iq4-xs";
-    /// <summary>RTX Spark 128GB-SKU default recipe. Never offered on the generic dGPU path; see <c>RtxSparkInferenceSelector</c>.</summary>
+    /// <summary>
+    /// Former RTX Spark 128GB-SKU recipe, now replaced there by <see cref="Qwen4_35BModelId"/>.
+    /// Never offered on the generic dGPU path.
+    /// </summary>
     public const string Qwen38_27B_DFlashModelId = "qwen3.8-27b-dflash-ud-q4-k-m";
     public const int NativeContextTokens = 262_144;
     public const int IntermediateContextTokens = 196_608;
@@ -296,7 +302,7 @@ public static partial class LocalModelCatalog
                     fullAttentionLayerCount: 16,
                     keyValueHeadCount: 4,
                     temperature: 1.0),
-                IsDefault: true,
+                IsDefault: false,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
                 RecommendationPriority: 400,
@@ -327,10 +333,10 @@ public static partial class LocalModelCatalog
                         2_006_805_984,
                         "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89"),
                     perLayerEmbeddingBytes: 11_520_258_048),
-                IsDefault: false,
+                IsDefault: true,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
-                RecommendationPriority: 0,
+                RecommendationPriority: 500,
                 // Holds the 36.2 GB download in the cache, and with the 22.7 GB
                 // compatibility copy of the first split when both share a volume.
                 MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
