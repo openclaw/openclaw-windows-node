@@ -165,28 +165,7 @@ internal static class UpdateCheckPipeline
                 SelectedRelease: boundary.GetSelectedRelease());
         }
 
-        if (!OpenClawReleaseVersion.TryParse(currentVersion, out var current))
-            return new UpdateCheckOutcome(UpdateFound: false);
-
-        UpdateReleaseCandidate? selected = null;
-        var selectedVersion = current;
-        foreach (var release in boundary.GetReleaseCandidates())
-        {
-            if (release.Draft ||
-                (!allowAlpha && release.Prerelease) ||
-                !release.Published ||
-                !OpenClawReleaseVersion.TryParse(release.TagName, out var version) ||
-                (!allowAlpha && version.Alpha is not null) ||
-                version.CompareTo(selectedVersion) <= 0 ||
-                !release.HasCompatibleAsset())
-            {
-                continue;
-            }
-
-            selected = release;
-            selectedVersion = version;
-        }
-
+        var selected = SelectNewest(boundary, currentVersion, allowAlpha, _ => true);
         if (selected is null)
             return new UpdateCheckOutcome(UpdateFound: false);
 
@@ -205,5 +184,71 @@ internal static class UpdateCheckPipeline
             UpdateFound: true,
             SelectedRelease: selected,
             ActivatedFallbackTag: selected.TagName);
+    }
+
+    /// <summary>
+    /// Applies extended-stable deferral to a completed check. Returns the outcome
+    /// to offer, or null when the update is deferred. When an ordinary winner is
+    /// deferred, the newest eligible security-critical release is activated and
+    /// offered instead, so a newer ordinary release cannot hide it.
+    /// </summary>
+    public static UpdateCheckOutcome? ApplyGatewayPolicy(
+        IUpdateCheckBoundary boundary,
+        string currentVersion,
+        UpdateCheckOutcome outcome,
+        GatewayUpdateStatus? gatewayStatus)
+    {
+        ArgumentNullException.ThrowIfNull(boundary);
+        ArgumentNullException.ThrowIfNull(outcome);
+
+        if (!CompanionUpdateSuppressionPolicy.ShouldSuppress(gatewayStatus, outcome))
+            return outcome;
+
+        var security = SelectNewest(
+            boundary,
+            currentVersion,
+            IsAlphaChannelEnabled,
+            release => UpdateReleasePolicy.Classify(release) ==
+                ReleaseSecurityClassification.Security);
+        if (security is null)
+            return null;
+
+        security.Activate();
+        return new UpdateCheckOutcome(
+            UpdateFound: true,
+            SelectedRelease: security,
+            ActivatedFallbackTag: security.TagName);
+    }
+
+    private static UpdateReleaseCandidate? SelectNewest(
+        IUpdateCheckBoundary boundary,
+        string currentVersion,
+        bool allowAlpha,
+        Func<UpdateReleaseCandidate, bool> include)
+    {
+        if (!OpenClawReleaseVersion.TryParse(currentVersion, out var current))
+            return null;
+
+        UpdateReleaseCandidate? selected = null;
+        var selectedVersion = current;
+        foreach (var release in boundary.GetReleaseCandidates())
+        {
+            if (release.Draft ||
+                (!allowAlpha && release.Prerelease) ||
+                !release.Published ||
+                !OpenClawReleaseVersion.TryParse(release.TagName, out var version) ||
+                (!allowAlpha && version.Alpha is not null) ||
+                version.CompareTo(selectedVersion) <= 0 ||
+                !include(release) ||
+                !release.HasCompatibleAsset())
+            {
+                continue;
+            }
+
+            selected = release;
+            selectedVersion = version;
+        }
+
+        return selected;
     }
 }

@@ -120,6 +120,21 @@ internal sealed class UpdateCoordinator(
         IUpdateBackend updater;
         try
         {
+            if (Volatile.Read(ref _updateInstallInProgress) != 0)
+            {
+                // The open prompt or install owns the updater. A check now would only
+                // wait for the download or replace the selection behind the prompt.
+                Logger.Info("Update prompt/install in progress; skipping check");
+                appState.UpdateInfo = new UpdateCommandCenterInfo
+                {
+                    Status = "Failed",
+                    CurrentVersion = AppVersionInfo.Version,
+                    CheckedAt = DateTime.UtcNow,
+                    Detail = "an update is already being downloaded or installed"
+                };
+                return true;
+            }
+
             var backend = _updaterLoader.Load();
             if (backend is null)
             {
@@ -158,22 +173,34 @@ internal sealed class UpdateCoordinator(
             }
 
             if (UpdateReleasePolicy.Classify(checkOutcome.SelectedRelease) ==
-                    ReleaseSecurityClassification.Ordinary &&
-                CompanionUpdateSuppressionPolicy.ShouldSuppress(
-                    await TryGetGatewayUpdateStatusAsync(_getGatewayClient()),
-                    checkOutcome))
+                    ReleaseSecurityClassification.Ordinary)
             {
-                Logger.Info(
-                    "Skipping ordinary companion update: authenticated Gateway is on extended-stable");
-                appState.UpdateInfo = new UpdateCommandCenterInfo
+                var offered = UpdateCheckPipeline.ApplyGatewayPolicy(
+                    updater,
+                    AppVersionInfo.Version,
+                    checkOutcome,
+                    await TryGetGatewayUpdateStatusAsync(_getGatewayClient()));
+                if (offered is null)
                 {
-                    Status = "Skipped",
-                    CurrentVersion = AppVersionInfo.Version,
-                    CheckedAt = DateTime.UtcNow,
-                    Detail = LocalizationHelper.GetString(
-                        "Update_Message_Skipped_ExtendedStable")
-                };
-                return true;
+                    Logger.Info(
+                        "Skipping ordinary companion update: authenticated Gateway is on extended-stable");
+                    appState.UpdateInfo = new UpdateCommandCenterInfo
+                    {
+                        Status = "Skipped",
+                        CurrentVersion = AppVersionInfo.Version,
+                        CheckedAt = DateTime.UtcNow,
+                        Detail = LocalizationHelper.GetString(
+                            "Update_Message_Skipped_ExtendedStable")
+                    };
+                    return true;
+                }
+
+                if (!ReferenceEquals(offered, checkOutcome))
+                {
+                    Logger.Info(
+                        $"Extended-stable Gateway deferred {checkOutcome.SelectedRelease?.TagName}; offering security release {offered.ActivatedFallbackTag}");
+                }
+                checkOutcome = offered;
             }
 
             var release = checkOutcome.SelectedRelease;
@@ -588,10 +615,10 @@ internal sealed class UpdateCoordinator(
             progressDialog.ShowAsync(); // Fire and forget
 
             // The prompt can stay open while a later check replaces the updater's
-            // selected release. Pin the one the user approved. Nothing may suspend
-            // between this call and the download's read of the selection.
-            approvedRelease.Activate();
-            return await updater.DownloadAndInstallAsync(() => TryCloseProgressDialog(progressDialog));
+            // selection, so download the release the user approved, not the selection.
+            return await updater.DownloadAndInstallAsync(
+                approvedRelease,
+                () => TryCloseProgressDialog(progressDialog));
         }
         catch (Exception ex) when (UpdateBackendLoader.IsDependencyFailure(ex))
         {

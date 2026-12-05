@@ -68,6 +68,85 @@ public sealed class Issue1642SelectionTests
         Assert.Null(outcome.ActivatedFallbackTag);
     }
 
+    private const string Ordinary = UpdateReleasePolicy.OrdinaryMarker;
+    private const string Security = UpdateReleasePolicy.SecurityMarker;
+
+    [Fact]
+    public async Task ExtendedStable_DeferredOrdinaryAlpha_OffersNewestSecurityReleaseInstead()
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", "alpha");
+        var boundary = new ListBoundary(
+            ("v2026.11.2", Security, false, true),
+            ("v2026.11.4", Security, false, true),
+            ("v2026.11.5", Security, false, false),
+            ("v2026.11.5-alpha.2", Ordinary, true, true));
+
+        var checkedOutcome = await UpdateCheckPipeline.CheckAsync(boundary, "2026.11.3");
+        Assert.Equal("v2026.11.5-alpha.2", checkedOutcome.SelectedRelease?.TagName);
+        boundary.Activated.Clear();
+
+        var offered = UpdateCheckPipeline.ApplyGatewayPolicy(
+            boundary, "2026.11.3", checkedOutcome, ExtendedStable);
+
+        // Older and incompatible security releases are not eligible; 2026.11.4 is.
+        Assert.NotNull(offered);
+        Assert.True(offered.UpdateFound);
+        Assert.Equal("v2026.11.4", offered.SelectedRelease?.TagName);
+        Assert.Equal("v2026.11.4", offered.ActivatedFallbackTag);
+        Assert.Equal(["v2026.11.4"], boundary.Activated);
+    }
+
+    [Theory]
+    [InlineData(Ordinary)]
+    [InlineData("Release notes without a classification marker")]
+    public async Task ExtendedStable_NoSecurityRelease_DefersWithoutActivating(string olderBody)
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", "alpha");
+        var boundary = new ListBoundary(
+            ("v2026.11.4", olderBody, false, true),
+            ("v2026.11.5-alpha.2", Ordinary, true, true));
+        var checkedOutcome = await UpdateCheckPipeline.CheckAsync(boundary, "2026.11.3");
+        boundary.Activated.Clear();
+
+        Assert.Null(UpdateCheckPipeline.ApplyGatewayPolicy(
+            boundary, "2026.11.3", checkedOutcome, ExtendedStable));
+        Assert.Empty(boundary.Activated);
+    }
+
+    [Fact]
+    public async Task OtherGatewayChannel_KeepsTheOrdinaryWinner()
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", "alpha");
+        var boundary = new ListBoundary(
+            ("v2026.11.4", Security, false, true),
+            ("v2026.11.5-alpha.2", Ordinary, true, true));
+        var checkedOutcome = await UpdateCheckPipeline.CheckAsync(boundary, "2026.11.3");
+        boundary.Activated.Clear();
+
+        Assert.Same(checkedOutcome, UpdateCheckPipeline.ApplyGatewayPolicy(
+            boundary, "2026.11.3", checkedOutcome, new GatewayUpdateStatus { EffectiveChannel = "stable" }));
+        Assert.Same(checkedOutcome, UpdateCheckPipeline.ApplyGatewayPolicy(
+            boundary, "2026.11.3", checkedOutcome, gatewayStatus: null));
+        Assert.Empty(boundary.Activated);
+    }
+
+    private static GatewayUpdateStatus ExtendedStable => new() { EffectiveChannel = "extended-stable" };
+
+    private sealed class ListBoundary : IUpdateCheckBoundary
+    {
+        private readonly UpdateReleaseCandidate[] _candidates;
+        public List<string> Activated { get; } = [];
+
+        public ListBoundary(params (string Tag, string Body, bool Prerelease, bool Compatible)[] releases) =>
+            _candidates = releases.Select(release => new UpdateReleaseCandidate(
+                release.Tag, release.Body, true, false, release.Prerelease, true,
+                () => release.Compatible, () => Activated.Add(release.Tag))).ToArray();
+
+        public Task<bool> CheckForUpdatesAsync() => Task.FromResult(false);
+        public UpdateReleaseCandidate? GetSelectedRelease() => null;
+        public IEnumerable<UpdateReleaseCandidate> GetReleaseCandidates() => _candidates;
+    }
+
     private sealed class StableBoundary(UpdateReleaseCandidate selected) : IUpdateCheckBoundary
     {
         public Task<bool> CheckForUpdatesAsync() => Task.FromResult(true);
