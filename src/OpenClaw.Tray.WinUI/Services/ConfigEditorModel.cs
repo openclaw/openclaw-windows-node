@@ -275,14 +275,16 @@ internal static class ConfigEditorModel
             // legacy placeholder is the same refusal as the parent-object edit.
             if (edited.Contains(path))
             {
-                return (loadedSentinel && IsCredentialPath(path)) || LoadedCredentialIsNativeMask(baseDocument, path)
+                return (loadedSentinel && IsCredentialPath(path))
+                    || LoadedCredentialIsNativeMask(baseDocument, path)
+                    || ReplacesGatewayMask(baseDocument, updated.GetString())
                     ? path
                     : null;
             }
 
             if (HasAncestorEdit(edited, path) &&
-                IsCredentialPath(path) &&
-                !SameSentinel(baseDocument, updated.GetString()))
+                !SameSentinel(baseDocument, updated.GetString()) &&
+                (IsCredentialPath(path) || ReplacesGatewayMask(baseDocument, updated.GetString())))
             {
                 return path;
             }
@@ -325,6 +327,7 @@ internal static class ConfigEditorModel
             name.Contains("apikey", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("api_key", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("privateKey", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("encryptKey", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("key", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -528,6 +531,45 @@ internal static class ConfigEditorModel
         IsCredentialPath(path) &&
         loaded.ValueKind == JsonValueKind.String &&
         IsNativeGatewayRedactionMask(loaded.GetString());
+
+    // A legacy placeholder must not replace a SecretRef object whose id is still masked.
+    // Ordinary string fields may still store a mask literal.
+    private static bool ReplacesGatewayMask(JsonElement loaded, string? submitted)
+    {
+        if (!IsRedactionSentinel(submitted) || SameSentinel(loaded, submitted))
+            return false;
+
+        return loaded.ValueKind is JsonValueKind.Object or JsonValueKind.Array &&
+            ContainsGatewayMask(loaded);
+    }
+
+    private static bool ContainsGatewayMask(JsonElement node)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.String:
+                var text = node.GetString();
+                return IsNativeGatewayRedactionMask(text) || IsRedactionSentinel(text);
+            case JsonValueKind.Object:
+                foreach (var property in node.EnumerateObject())
+                {
+                    if (ContainsGatewayMask(property.Value))
+                        return true;
+                }
+
+                return false;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                {
+                    if (ContainsGatewayMask(item))
+                        return true;
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
 
     private static bool LoadedValueIsSentinel(JsonElement loaded) =>
         loaded.ValueKind == JsonValueKind.String &&

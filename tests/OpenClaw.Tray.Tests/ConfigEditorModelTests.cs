@@ -1142,6 +1142,49 @@ public class ConfigEditorModelTests
     }
 
     [Fact]
+    public void GatewayRedactionMask_EncryptKeyPlaceholder_IsRefused()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "channels": { "feishu": { "encryptKey": "__OPENCLAW_REDACTED__" } } }
+        """);
+        using var editor = JsonDocument.Parse("""
+        { "channels": { "feishu": { "encryptKey": "***" } } }
+        """);
+        var edited = new[] { "channels.feishu.encryptKey" };
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            editor.RootElement, edited, stored.RootElement);
+        var sent = ConfigEditorModel.OmitUntouchedRedactionSentinels(
+            editor.RootElement, edited, stored.RootElement);
+
+        Assert.Equal("channels.feishu.encryptKey", blocked);
+        Assert.Equal("***", sent.GetProperty("channels").GetProperty("feishu").GetProperty("encryptKey").GetString());
+    }
+
+    [Fact]
+    public void GatewayRedactionMask_SecretRefObjectReplacedByPlaceholder_IsRefused()
+    {
+        using var stored = JsonDocument.Parse("""
+        {
+          "models": {
+            "providers": {
+              "custom": {
+                "apiKey": { "source": "env", "provider": "default", "id": "__OPENCLAW_REDACTED__" }
+              }
+            }
+          }
+        }
+        """);
+        using var editor = JsonDocument.Parse("""
+        { "models": { "providers": { "custom": { "apiKey": "***" } } } }
+        """);
+        var edited = new[] { "models.providers.custom.apiKey" };
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            editor.RootElement, edited, stored.RootElement);
+
+        Assert.Equal("models.providers.custom.apiKey", blocked);
+    }
+
+    [Fact]
     public void GatewayRedactionMask_SecretRefProviderEdit_KeepsTheMaskedId()
     {
         using var stored = JsonDocument.Parse("""
