@@ -1,0 +1,163 @@
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using Microsoft.UI.Xaml.Controls;
+using OpenClawTray.Controls;
+
+namespace OpenClaw.Tray.UITests;
+
+/// <summary>Exercises secret-array rendering and editing through the real schema editor.</summary>
+[Collection(UICollection.Name)]
+public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
+{
+    private static readonly TimeSpan ChangeTimeout = TimeSpan.FromSeconds(
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_CONFIG_TEST_TIMEOUT_SECONDS"), out var seconds)
+            && seconds > 0 ? seconds : 30);
+
+    [Theory]
+    [InlineData("webhookUrls")]
+    [InlineData("apiTokens")]
+    public async Task StoredSensitiveArrayEntriesStayBlankAndClearingAReplacementKeepsTheOriginal(string name)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync(name, ["https://example.test/first", "https://example.test/second"]);
+            try
+            {
+                await ui.YieldToRenderAsync();
+                var passwords = Descendants<PasswordBox>(editor).ToArray();
+                Assert.Equal(2, passwords.Length);
+                Assert.Empty(Descendants<TextBox>(editor));
+                Assert.All(passwords, password =>
+                {
+                    Assert.Empty(password.Password);
+                    Assert.Equal("Leave blank to keep existing value", password.PlaceholderText);
+                });
+                Assert.Empty(editor.GetChanges());
+
+                await ChangeAsync(editor, () => passwords[0].Password = "https://example.test/replacement");
+                Assert.Equal(
+                    new object?[] { "https://example.test/replacement", "https://example.test/second" },
+                    Assert.IsType<object?[]>(editor.GetChanges()[name]));
+
+                await ChangeAsync(editor, () => passwords[0].Password = "");
+                Assert.Same(SchemaConfigEditor.RemovePendingValue, editor.GetChanges()[name]);
+                Assert.Empty(editor.GetValidationErrors());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task RemovingAndAddingSensitiveEntriesPreservesUntouchedStoredEntries()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync("webhookUrls", ["https://example.test/first", "https://example.test/second"]);
+            try
+            {
+                await ui.YieldToRenderAsync();
+                var buttons = Descendants<Button>(editor).ToArray();
+                await ChangeAsync(editor, () => Invoke(buttons[0]));
+                await ui.YieldToRenderAsync();
+                Assert.Equal(new object?[] { "https://example.test/second" },
+                    Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
+
+                await ChangeAsync(editor, () => Invoke(buttons[^1]));
+                await ui.YieldToRenderAsync();
+                var passwords = Descendants<PasswordBox>(editor).ToArray();
+                Assert.Equal(2, passwords.Length);
+                Assert.Empty(passwords[1].PlaceholderText);
+                await ChangeAsync(editor, () => passwords[1].Password = "https://example.test/new");
+                Assert.Equal(new object?[] { "https://example.test/second", "https://example.test/new" },
+                    Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task OrdinaryStringArraysKeepTheirVisibleValues()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync("webhookUrlsExtra", ["https://example.test/public"]);
+            try
+            {
+                await ui.YieldToRenderAsync();
+                Assert.Empty(Descendants<PasswordBox>(editor));
+                var text = Assert.Single(Descendants<TextBox>(editor));
+                Assert.Equal("https://example.test/public", text.Text);
+                await ChangeAsync(editor, () => text.Text = "updated");
+                Assert.Equal(new object?[] { "updated" },
+                    Assert.IsType<object?[]>(editor.GetChanges()["webhookUrlsExtra"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private async Task<SchemaConfigEditor> CreateEditorAsync(string name, string[] values)
+    {
+        using var schema = JsonDocument.Parse($$$"""
+            {"type":"object","properties":{
+              "{{{name}}}":{"type":"array","items":{"type":"string"}}
+            }}
+            """);
+        var config = JsonSerializer.SerializeToElement(new Dictionary<string, string[]> { [name] = values });
+        var editor = new SchemaConfigEditor();
+        editor.LoadSchema(schema.RootElement.Clone(), config);
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        editor.Loaded += (_, _) => loaded.TrySetResult();
+        ui.Container.Children.Add(editor);
+        await loaded.Task.WaitAsync(ChangeTimeout);
+        editor.UpdateLayout();
+        return editor;
+    }
+
+    private static void Invoke(Button button) =>
+        Assert.IsAssignableFrom<IInvokeProvider>(
+            new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+
+    private static async Task ChangeAsync(SchemaConfigEditor editor, Action change)
+    {
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, SchemaConfigChangedEventArgs args) => changed.TrySetResult();
+        editor.ConfigChanged += OnChanged;
+        try
+        {
+            change();
+            await changed.Task.WaitAsync(ChangeTimeout);
+        }
+        finally
+        {
+            editor.ConfigChanged -= OnChanged;
+        }
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        IEnumerable<DependencyObject> children = root switch
+        {
+            UserControl { Content: { } content } => [content],
+            Panel panel => panel.Children.Cast<DependencyObject>(),
+            Border { Child: { } child } => [child],
+            ContentControl { Content: DependencyObject content } => [content],
+            _ => []
+        };
+        foreach (var child in children)
+        {
+            if (child is T match) yield return match;
+            foreach (var descendant in Descendants<T>(child)) yield return descendant;
+        }
+    }
+}

@@ -399,6 +399,17 @@ public sealed partial class SchemaConfigEditor : UserControl
             return RenderJsonArrayField(path, label, description, config, errorBlock, onChanged);
         }
 
+        if (itemType == "string" && IsSensitive(path))
+        {
+            var originalValues = config.ValueKind == JsonValueKind.Array
+                ? config.EnumerateArray().Select(item => (object?)FormatScalar(item)).ToArray()
+                : [];
+            var stageValue = onChanged;
+            onChanged = value => stageValue(value is object?[] values && values.SequenceEqual(originalValues)
+                ? RemovePendingValue
+                : value);
+        }
+
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(new TextBlock
         {
@@ -588,24 +599,37 @@ public sealed partial class SchemaConfigEditor : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var textBox = new TextBox
+        Control input;
+        if (itemType == "string" && IsSensitive(path))
         {
-            Text = value,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 34,
-            PlaceholderText = itemType switch
+            var passwordBox = (PasswordBox)RenderSensitiveField(path, "", JsonSerializer.SerializeToElement(value),
+                _ => UpdateArrayChanges(itemsPanel, path, itemType, onChanged));
+            // Retain the original only as backing data, never as the displayed password.
+            passwordBox.Tag = value;
+            input = passwordBox;
+        }
+        else
+        {
+            var textBox = new TextBox
             {
-                "boolean" => "true or false",
-                "integer" => "Integer value",
-                "number" => "Number value",
-                _ => "Value"
-            }
-        };
-        textBox.TextChanged += (s, e) =>
-        {
-            if (_loading) return;
-            UpdateArrayChanges(itemsPanel, path, itemType, onChanged);
-        };
+                Text = value,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Height = 34,
+                PlaceholderText = itemType switch
+                {
+                    "boolean" => "true or false",
+                    "integer" => "Integer value",
+                    "number" => "Number value",
+                    _ => "Value"
+                }
+            };
+            textBox.TextChanged += (s, e) =>
+            {
+                if (_loading) return;
+                UpdateArrayChanges(itemsPanel, path, itemType, onChanged);
+            };
+            input = textBox;
+        }
 
         var removeBtn = new Button
         {
@@ -624,9 +648,9 @@ public sealed partial class SchemaConfigEditor : UserControl
             UpdateArrayChanges(itemsPanel, path, itemType, onChanged);
         };
 
-        Grid.SetColumn(textBox, 0);
+        Grid.SetColumn(input, 0);
         Grid.SetColumn(removeBtn, 1);
-        row.Children.Add(textBox);
+        row.Children.Add(input);
         row.Children.Add(removeBtn);
         itemsPanel.Children.Add(new Border
         {
@@ -644,10 +668,12 @@ public sealed partial class SchemaConfigEditor : UserControl
         var values = new List<object?>();
         foreach (var child in itemsPanel.Children)
         {
-            if (child is Border { Child: Grid row } && row.Children.Count > 0
-                && row.Children[0] is TextBox tb)
+            if (child is Border { Child: Grid row } && row.Children.Count > 0)
             {
-                values.Add(CoerceArrayItem(tb.Text, itemType));
+                if (row.Children[0] is PasswordBox passwordBox)
+                    values.Add(string.IsNullOrEmpty(passwordBox.Password) ? passwordBox.Tag : passwordBox.Password);
+                else if (row.Children[0] is TextBox tb)
+                    values.Add(CoerceArrayItem(tb.Text, itemType));
             }
         }
         onChanged(values.ToArray());
@@ -668,7 +694,8 @@ public sealed partial class SchemaConfigEditor : UserControl
         var normalizedPath = path.ToLowerInvariant();
         return normalizedPath.Contains("token") || normalizedPath.Contains("secret")
             || normalizedPath.Contains("password") || normalizedPath.Contains("apikey")
-            || normalizedPath.Contains("api_key");
+            || normalizedPath.Contains("api_key")
+            || path.Split('.').Any(segment => segment.Equals("webhookUrls", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsRequired(JsonElement parentSchema, string propName)
