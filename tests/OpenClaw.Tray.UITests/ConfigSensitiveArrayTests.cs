@@ -210,6 +210,9 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                 UnlockEditing(page);
                 var pending = (Dictionary<string, object?>)GetField(page, "_pendingChanges");
                 pending["slack.webhookUrls"] = draft;
+                // The draft started while the save base was shown.
+                ((Dictionary<string, object?>)GetField(page, "_draftBaselines"))["slack.webhookUrls"] =
+                    editBase.RootElement.GetProperty("slack").GetProperty("webhookUrls").Clone();
 
                 typeof(ConfigPage).GetMethod("ShowDetail", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(page, ["slack", server.RootElement.GetProperty("slack").Clone()]);
@@ -359,6 +362,75 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
             }
         });
     }
+    [Fact]
+    public async Task ReopeningASectionKeepsARemovalFromAPushedList()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var editBase = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}"]}}""");
+                using var server = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}","{{{Redacted}}}"]}}""");
+                var pending = MountSection(page, editBase, server, new() { ["slack.botName"] = "new" }, out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).Take(2).Last()));
+                Assert.Equal(new object?[] { Redacted }, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+
+                // Reopen, then add and remove a temporary row: the list is back to the staged removal.
+                var reopened = Reopen(page, server);
+                await ui.YieldToRenderAsync();
+                reopened.UpdateLayout();
+                await ChangeAsync(reopened, () => Invoke(Descendants<Button>(reopened).Last()));
+                reopened.UpdateLayout();
+                await ChangeAsync(reopened, () => Invoke(Descendants<Button>(reopened).Take(2).Last()));
+
+                Assert.Equal(new object?[] { Redacted }, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task RemovingYourOwnRowAfterAPushPopulatedTheListLeavesNothingToSave()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var config = JsonDocument.Parse("""{"slack":{"botName":"old"}}""");
+                var pending = MountSection(page, config, config, new() { ["slack.botName"] = "new" }, out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).Last()));
+                editor.UpdateLayout();
+                await ChangeAsync(editor, () => Descendants<PasswordBox>(editor).Single().Password = "https://example.test/mine");
+
+                // Another writer created the list while the user's row was unsaved.
+                using var server = JsonDocument.Parse($$$"""{"slack":{"botName":"old","webhookUrls":["{{{Redacted}}}"]}}""");
+                var reopened = Reopen(page, server);
+                await ui.YieldToRenderAsync();
+                reopened.UpdateLayout();
+                await ChangeAsync(reopened, () => Invoke(Descendants<Button>(reopened).First()));
+
+                // The list was absent when the user started, so removing their row must not empty the pushed list.
+                Assert.False(pending.ContainsKey("slack.webhookUrls"));
+                Assert.Equal("new", pending["slack.botName"]);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
     private Dictionary<string, object?> MountSection(
         ConfigPage page, JsonDocument editBase, JsonDocument server, Dictionary<string, object?> draft,
         out SchemaConfigEditor editor)
@@ -373,14 +445,27 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         SetField(page, "_serverSnapshot", Snapshot(server.RootElement.Clone()));
         UnlockEditing(page);
         var pending = (Dictionary<string, object?>)GetField(page, "_pendingChanges");
+        var draftBaselines = (Dictionary<string, object?>)GetField(page, "_draftBaselines");
         foreach (var (path, value) in draft)
+        {
             pending[path] = value;
+            // Seeded drafts started while the save base was shown.
+            draftBaselines[path] = editBase.RootElement.GetProperty("slack")
+                .TryGetProperty(path["slack.".Length..], out var shown) ? shown.Clone() : null;
+        }
+        editor = Reopen(page, server);
+        return pending;
+    }
+
+    private static SchemaConfigEditor Reopen(ConfigPage page, JsonDocument server)
+    {
+        SetField(page, "_serverSnapshot", Snapshot(server.RootElement.Clone()));
         typeof(ConfigPage).GetMethod("ShowDetail", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(page, ["slack", server.RootElement.GetProperty("slack").Clone()]);
         var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
-        editor = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+        var editor = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
         editor.UpdateLayout();
-        return pending;
+        return editor;
     }
 
     private static object Snapshot(JsonElement root)

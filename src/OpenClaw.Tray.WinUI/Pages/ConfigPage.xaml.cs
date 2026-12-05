@@ -71,6 +71,9 @@ public sealed partial class ConfigPage : Page
 
     private readonly Dictionary<TreeViewNode, (string Path, JsonElement Element)> _nodeMap = new();
     private readonly Dictionary<string, object?> _pendingChanges = new(StringComparer.Ordinal);
+    // The value each drafted path showed when its draft started (null when absent), kept until the draft clears.
+    private readonly Dictionary<string, object?> _draftBaselines = new(StringComparer.Ordinal);
+    private (string Path, JsonElement Baseline) _detailBaseline;
     private readonly Dictionary<string, string> _validationErrors = new(StringComparer.Ordinal);
 
     public ConfigPage()
@@ -432,20 +435,11 @@ public sealed partial class ConfigPage : Page
 
         var nodeSchema = ConfigEditorModel.ResolveSchemaAtPath(GetSchemaRoot(_lastSchema.Value), path);
         var displayElement = ConfigEditorModel.ApplyRelativeChanges(element, path, _pendingChanges);
-        // Sensitive arrays compare edits with what is shown before the user touched them: the Gateway
-        // value for lists without a draft, and the pinned config Save diffs against for drafted lists.
-        var saveBase = GetPreviewSnapshot();
-        var baseline = element;
-        if (saveBase.HasRoot)
-        {
-            var drafted = new Dictionary<string, object?>(StringComparer.Ordinal);
-            foreach (var draftPath in _pendingChanges.Keys)
-            {
-                if (TryGetElementAtPath(saveBase.Root, draftPath, out var saved))
-                    drafted[draftPath] = saved.Clone();
-            }
-            baseline = ConfigEditorModel.ApplyRelativeChanges(element, path, drafted);
-        }
+        // Sensitive arrays compare edits with what was shown before the user touched them: the Gateway
+        // value for lists without a draft, and the value captured when the draft started for drafted lists.
+        PruneDraftBaselines();
+        var baseline = ConfigEditorModel.ApplyRelativeChanges(element, path, _draftBaselines);
+        _detailBaseline = (path, baseline);
         var sectionDirty = CountPathsUnder(path, _pendingChanges.Keys) > 0;
         ResetSectionButton.Visibility = sectionDirty ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedJsonPreview(path, element, displayElement);
@@ -532,16 +526,24 @@ public sealed partial class ConfigPage : Page
         if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
+        PruneDraftBaselines();
         foreach (var (path, value) in args.Changes)
         {
             var fullPath = string.IsNullOrEmpty(sectionPath) ? path : $"{sectionPath}.{path}";
             if (ReferenceEquals(value, SchemaConfigEditor.RemovePendingValue))
             {
                 _pendingChanges.Remove(fullPath);
+                _draftBaselines.Remove(fullPath);
                 _validationErrors.Remove(fullPath);
             }
             else
             {
+                if (!_pendingChanges.ContainsKey(fullPath) && _detailBaseline.Path == sectionPath)
+                {
+                    _draftBaselines[fullPath] = TryGetElementAtPath(_detailBaseline.Baseline, path, out var shown)
+                        ? shown.Clone()
+                        : null;
+                }
                 _pendingChanges[fullPath] = value;
             }
         }
@@ -561,7 +563,10 @@ public sealed partial class ConfigPage : Page
             // against the old one, so re-render it after this event finishes. Edits made before then are
             // kept by the re-render, which applies pending changes.
             _editSnapshot = _serverSnapshot;
-            DispatcherQueue.TryEnqueue(RestoreSelectedDetail);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_validationErrors.Count == 0) RestoreSelectedDetail();
+            });
         }
 
         RenderTree();
@@ -1467,6 +1472,12 @@ public sealed partial class ConfigPage : Page
             }
         }
         return null;
+    }
+
+    private void PruneDraftBaselines()
+    {
+        foreach (var draftPath in _draftBaselines.Keys.Where(key => !_pendingChanges.ContainsKey(key)).ToList())
+            _draftBaselines.Remove(draftPath);
     }
 
     private static bool TryGetElementAtPath(JsonElement root, string path, out JsonElement element)
