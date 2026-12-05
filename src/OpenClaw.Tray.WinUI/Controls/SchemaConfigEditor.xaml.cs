@@ -682,20 +682,21 @@ public sealed partial class SchemaConfigEditor : UserControl
         onChanged(values.ToArray());
     }
 
-    // The Gateway restores redacted array entries by index, so removing a row before an
-    // untouched redacted row would shift it onto another stored secret.
+    // The Gateway restores redacted array entries by index, so while any untouched redacted
+    // entry remains, only the last row may be removed; earlier rows unlock once all are re-entered.
     private static void UpdateRedactedRemoveButtons(StackPanel itemsPanel)
     {
-        var laterRedactedRow = false;
-        for (var i = itemsPanel.Children.Count - 1; i >= 0; i--)
+        var rows = itemsPanel.Children.OfType<Border>()
+            .Select(border => border.Child)
+            .OfType<Grid>()
+            .Where(row => row.Children.Count >= 2)
+            .ToArray();
+        var hasRedactedRow = rows.Any(row => row.Children[0] is PasswordBox { Tag: RedactedPlaceholder } passwordBox
+            && string.IsNullOrEmpty(passwordBox.Password));
+        for (var i = 0; i < rows.Length; i++)
         {
-            if (itemsPanel.Children[i] is not Border { Child: Grid row } || row.Children.Count < 2)
-                continue;
-            if (row.Children[1] is Button removeBtn)
-                removeBtn.IsEnabled = !laterRedactedRow;
-            if (row.Children[0] is PasswordBox { Tag: RedactedPlaceholder } passwordBox
-                && string.IsNullOrEmpty(passwordBox.Password))
-                laterRedactedRow = true;
+            if (rows[i].Children[1] is Button removeBtn)
+                removeBtn.IsEnabled = !hasRedactedRow || i == rows.Length - 1;
         }
     }
 

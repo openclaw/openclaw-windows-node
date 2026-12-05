@@ -89,21 +89,25 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         const string redacted = "__OPENCLAW_REDACTED__";
         await ui.RunOnUIAsync(async () =>
         {
-            var editor = await CreateEditorAsync("webhookUrls", [redacted, redacted]);
+            var editor = await CreateEditorAsync("webhookUrls", [redacted, redacted, redacted]);
             try
             {
                 await ui.YieldToRenderAsync();
-                var buttons = Descendants<Button>(editor).ToArray();
-                Assert.False(buttons[0].IsEnabled);
-                Assert.True(buttons[1].IsEnabled);
+                var buttons = Descendants<Button>(editor).Take(3).ToArray();
+                Assert.Equal([false, false, true], buttons.Select(button => button.IsEnabled));
 
+                // A placeholder earlier in the array still blocks every non-last removal.
                 var passwords = Descendants<PasswordBox>(editor).ToArray();
-                await ChangeAsync(editor, () => passwords[1].Password = "https://example.test/new");
-                Assert.True(buttons[0].IsEnabled);
+                await ChangeAsync(editor, () => passwords[1].Password = "https://example.test/new1");
+                await ChangeAsync(editor, () => passwords[2].Password = "https://example.test/new2");
+                Assert.Equal([false, false, true], buttons.Select(button => button.IsEnabled));
+
+                await ChangeAsync(editor, () => passwords[0].Password = "https://example.test/new0");
+                Assert.Equal([true, true, true], buttons.Select(button => button.IsEnabled));
 
                 await ChangeAsync(editor, () => Invoke(buttons[0]));
                 await ui.YieldToRenderAsync();
-                Assert.Equal(new object?[] { "https://example.test/new" },
+                Assert.Equal(new object?[] { "https://example.test/new1", "https://example.test/new2" },
                     Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
             }
             finally
