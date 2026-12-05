@@ -1082,6 +1082,28 @@ public class OpenClawGatewayClientTests
         Assert.Null(session.EndedAt);
     }
 
+    [Fact]
+    public async Task TrackedSessionFromJobEvent_IsGatewayListedOnlyAfterSessionRosterOnCurrentConnection()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        helper.ProcessRawMessage("""
+            {"type":"event","event":"agent","payload":{"sessionKey":"agent:main:main","stream":"job","data":{"state":"running"}}}
+            """);
+        Assert.False(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+
+        helper.ParseSessionsPayload("""{"sessions":[{"key":"agent:main:main"}]}""");
+
+        Assert.True(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+
+        await helper.OnConnectedAsync();
+        helper.ProcessRawMessage("""
+            {"type":"event","event":"agent","payload":{"sessionKey":"agent:main:main","stream":"job","data":{"state":"running"}}}
+            """);
+
+        Assert.False(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+    }
+
     private static readonly TimeSpan CloseHandshakeTimeout = TimeSpan.FromSeconds(3);
     // Session-event regressions explicitly unset the refresh-window override.
     private static readonly TimeSpan SessionRefreshQuietInterval = TimeSpan.FromMilliseconds(600);
@@ -1946,6 +1968,46 @@ public class OpenClawGatewayClientTests
         using var fresh = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
         Assert.Equal("sessions.list", fresh.RootElement.GetProperty("method").GetString());
         Assert.False(fresh.RootElement.GetProperty("params").TryGetProperty("agentId", out _));
+    }
+
+    [Fact]
+    public async Task SessionsListError_RetriesOncePerConnection()
+    {
+        using var refreshWindow = new EnvironmentScope("OPENCLAW_SESSION_REFRESH_WINDOW_MS", null);
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-list-retry-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        const string failure = """{"type":"res","id":"roster","ok":false,"error":{"message":"temporarily unavailable"}}""";
+
+        async Task<JsonElement> NextFrameAsync()
+        {
+            using var frame = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+            return frame.RootElement.Clone();
+        }
+
+        helper.TrackPendingRequest("roster", "sessions.list");
+        helper.ProcessRawMessage(failure);
+        Assert.Equal("sessions.list", (await NextFrameAsync()).GetProperty("method").GetString());
+
+        helper.TrackPendingRequest("roster", "sessions.list");
+        helper.ProcessRawMessage(failure);
+        // test-timing-exception: negative probe that a second failure on this connection is not retried.
+        await Task.Delay(SessionRefreshQuietInterval);
+        await client.RequestSessionsAsync("barrier");
+        Assert.Equal("barrier", (await NextFrameAsync()).GetProperty("params").GetProperty("agentId").GetString());
+
+        helper.OnDisconnected();
+        await helper.OnConnectedAsync();
+        helper.MarkHandshakeReady();
+        helper.TrackPendingRequest("roster", "sessions.list");
+        helper.ProcessRawMessage(failure);
+        var retried = await NextFrameAsync();
+        Assert.Equal("sessions.list", retried.GetProperty("method").GetString());
+        Assert.False(retried.GetProperty("params").TryGetProperty("agentId", out _));
     }
 
     [Fact]

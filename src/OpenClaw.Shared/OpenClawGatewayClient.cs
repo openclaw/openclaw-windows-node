@@ -67,6 +67,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private readonly object _sessionRefreshLock = new();
     private CancellationTokenSource? _sessionRefreshCancellation;
     private bool _sessionRefreshDirty;
+    // Chat compose waits for a roster from the current connection, so one rejected sessions.list gets one retry.
+    private int _sessionsListErrorRetried;
     private static TimeSpan SessionRefreshWindow => TimeSpan.FromMilliseconds(
         int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_SESSION_REFRESH_WINDOW_MS"), out var milliseconds)
         && milliseconds is > 0 and <= 5000 ? milliseconds : DefaultSessionRefreshWindowMs);
@@ -330,6 +332,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         Volatile.Write(ref _startupRejection, null);
         CancelScheduledSessionRefresh();
         CancelScheduledAgentRosterRefresh();
+        Volatile.Write(ref _sessionsListErrorRetried, 0);
         lock (_sessionsLock)
         {
             _sessionThinkingDefaults = null;
@@ -337,6 +340,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             {
                 session.ThinkingContext = null;
                 session.ThinkingDefaults = null;
+                session.IsGatewayListed = false;
             }
         }
         _handshakeChallengeGate.Reset(CurrentConnectionGeneration);
@@ -3768,6 +3772,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             }
         }
 
+        if (method == "sessions.list" && Interlocked.Exchange(ref _sessionsListErrorRetried, 1) == 0)
+            ScheduleSessionRefresh(sourceConnectionGeneration);
+
         if (IsSessionCommandMethod(method))
         {
             SessionCommandCompleted?.Invoke(this, new SessionCommandResult
@@ -5970,6 +5977,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                         }
 
                         session.ThinkingDefaults = _sessionThinkingDefaults;
+                        session.IsGatewayListed = true;
                         _sessions[sessionKey] = session;
                         incomingKeys.Add(sessionKey);
                     }
@@ -6015,6 +6023,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         PopulateSessionFromObject(session, item, authoritativeSessionList: true);
         session.ThinkingDefaults = _sessionThinkingDefaults;
+        session.IsGatewayListed = true;
 
         _sessions[session.Key] = session;
         return session.Key;

@@ -26,6 +26,16 @@ public sealed class DesktopCompanionTests
     }
 
     [Fact]
+    public void ChatHost_SharedQuickChatCreateIgnoresTheOpeningWindowToken()
+    {
+        var root = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Windows");
+        var host = File.ReadAllText(Path.Combine(root, "DesktopCompanionChatHost.cs"));
+        // Another window may join this create, so closing the first window must not cancel it.
+        Assert.Contains("() => provider.CreateQuickChatSessionAsync(snapshot, CancellationToken.None), ct,", host);
+        Assert.Contains("provider.TryReconcileQuickChatSession", host);
+    }
+
+    [Fact]
     public void MissingSetting_DefaultsOn_WhileExplicitOffIsPreserved()
     {
         Assert.True(new SettingsData().ShowDesktopCompanion);
