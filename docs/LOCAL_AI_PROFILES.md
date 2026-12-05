@@ -68,7 +68,7 @@ install managed Local AI or configure a Gateway model provider. See
 
 The Local AI page and setup wizard use the shared inference catalog. Selection
 tries models in recommendation order, then context and KV-cache profiles in
-quality order. The existing Qwen profile stays preferred when it fits. A smaller
+quality order. Qwen4 35B-A3B is preferred when it fits, then Qwen3.8 27B. A smaller
 selection is explained in both surfaces; a failed preferred profile does not
 make Local AI unavailable when another supported profile fits.
 
@@ -78,7 +78,8 @@ CUDA facts determine GPU capacity. Free VRAM indicates a busy GPU and never
 causes an automatic model downgrade. Unknown required facts remain retryable.
 Existing installed receipts do not require download space again. Explicit model
 requests and installed receipts are not silently switched to another model.
-RTX Spark keeps its existing per-adapter SKU recommendations.
+RTX Spark uses a per-SKU table instead, which recommends Qwen4 35B-A3B at 262,144
+context tokens on the 48, 64 and 128 GB SKUs.
 
 ## Changing the model
 
@@ -115,6 +116,21 @@ The Models page changes Local AI's fallback only on the Gateway Local AI
 is bound to. On any other Gateway it writes that Gateway's default and leaves
 Local AI alone. Models whose provider still needs sign-in are listed but cannot
 be made the default.
+
+## Qwen4 35B-A3B profile
+
+The default profile uses unsloth's **Qwen4 35B-A3B UD-Q4_K_S** GGUF, published
+as two splits, with its separately published Q8_0 MTP head. The second split is
+an 11.5 GB n-gram embedding table. llama-server keeps it in mapped CPU memory and
+reads the rows it needs from disk, so GPU accounting leaves it out: the
+GPU-resident weights are about 24.7 GB. Both splits must sit side by side under
+their original names in the Hugging Face cache, or Local AI refuses to start.
+
+The recipe uses MTP with two draft tokens, a 1,024-token micro-batch and one
+parallel request. A 32 GB GPU gets 131,072 context tokens with F16 KV; 24 GB GPUs
+keep Qwen3.8 27B. The download is about 36.2 GB, plus the compatibility copy of
+the first split. Qwen4's chat template accepts only the Off, Low, High and XHigh
+efforts. The Gateway hides Minimal, and Medium, the default level, sends High.
 
 ## Experimental Bonsai 2 profile
 
