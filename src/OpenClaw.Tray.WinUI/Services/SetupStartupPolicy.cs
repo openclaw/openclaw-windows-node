@@ -31,6 +31,24 @@ internal static class SetupStartupPolicy
             throw new InvalidOperationException("Windows did not remove the startup task. Retry the startup preference.");
     }
 
+    // A saved Off must not leave the installer shortcut in place. Removal failure
+    // still reports startup as on, because that shortcut launches Companion.
+    public static bool ReconcileUnpackaged(bool configured, Action removeLeftover, Func<bool> stillEnabled)
+    {
+        if (!configured)
+        {
+            try
+            {
+                removeLeftover();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return configured || stillEnabled();
+    }
+
     public static async Task ApplyClassicPreferenceAsync(bool? preference, Func<bool, Task> apply, Func<Task> warn)
     {
         if (preference is not { } enabled) return;

@@ -188,6 +188,7 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\AutoStartReconciliation.cs" Link="Services\AutoStartReconciliation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\AutoStartSettingsApplier.cs" Link="Services\AutoStartSettingsApplier.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\SetupStartupPolicy.cs" Link="Services\SetupStartupPolicy.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\InstallerStartupShortcut.cs" Link="Services\InstallerStartupShortcut.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\NativeRestartAdmission.cs" Link="Services\NativeRestartAdmission.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\NativeRestartRecoveryStore.cs" Link="Services\NativeRestartRecoveryStore.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\OpenTelemetryEndpointProtocol.cs" Link="Services\OpenTelemetryEndpointProtocol.cs" />
