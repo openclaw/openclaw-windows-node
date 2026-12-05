@@ -217,6 +217,62 @@ public sealed class SettingsManagerIsolationTests
     }
 
     [Fact]
+    public void PreLinkPanelSettingsLoadWithDocumentedLinkDefaultsAndRoundTripExplicitChoices()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "OpenClawTray.Tests", Guid.NewGuid().ToString("N"));
+        var settingsPath = Path.Combine(root, "settings.json");
+
+        try
+        {
+            Directory.CreateDirectory(root);
+            // A profile written before chat link settings existed.
+            File.WriteAllText(
+                settingsPath,
+                """
+                {
+                  "GatewayUrl": "ws://existing.example.invalid",
+                  "EnableMcpServer": true,
+                  "ShowChatToolCalls": false,
+                  "ShowChatThinking": false,
+                  "SttLanguage": "fr-FR"
+                }
+                """);
+
+            var upgraded = new SettingsManager(root).ToSettingsData();
+
+            Assert.Equal("ws://existing.example.invalid", upgraded.GatewayUrl);
+            Assert.True(upgraded.EnableMcpServer);
+            Assert.False(upgraded.ShowChatToolCalls);
+            Assert.False(upgraded.ShowChatThinking);
+            Assert.Equal("fr-FR", upgraded.SttLanguage);
+            // Existing profiles adopt the in-Companion panel and keep passive previews off.
+            Assert.False(upgraded.OpenChatLinksExternally);
+            Assert.False(upgraded.ShowChatLinkPreviews);
+
+            var settings = new SettingsManager(root)
+            {
+                OpenChatLinksExternally = true,
+                ShowChatLinkPreviews = true
+            };
+            settings.SaveOrThrow();
+
+            var reloaded = new SettingsManager(root).ToSettingsData();
+            Assert.True(reloaded.OpenChatLinksExternally);
+            Assert.True(reloaded.ShowChatLinkPreviews);
+            Assert.False(reloaded.ShowChatToolCalls);
+            Assert.Equal("fr-FR", reloaded.SttLanguage);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                // slopwatch-ignore: SW003 Test cleanup is best-effort and must not hide the assertion.
+                try { Directory.Delete(root, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
     public void SaveOrThrow_PropagatesPersistenceFailureWhileSaveRemainsBestEffort()
     {
         var root = Path.Combine(Path.GetTempPath(), "OpenClawTray.Tests", Guid.NewGuid().ToString("N"));
