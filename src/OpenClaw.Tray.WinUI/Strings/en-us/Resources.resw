@@ -5230,6 +5230,87 @@ Open Channels in the web dashboard.</value>
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>If using SSH tunnel: confirm it's up.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway needs attention</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>This Gateway package cannot start until its stored data is checked.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Why this Gateway cannot start</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>The stored data schema is older than this Gateway package expects. Check the recovery options before trying to start it.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>The stored data was written by a newer Gateway package. Update OpenClaw before trying to start this Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>The Gateway could not verify the stored data version. It has not attempted to change the data.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>The Gateway could not safely identify the required data action. No automatic repair is available for this result.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryStart.Content" xml:space="preserve">
+    <value>Check recovery</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Check status</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmTitle" xml:space="preserve">
+    <value>Check Gateway recovery?</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmBody" xml:space="preserve">
+    <value>OpenClaw will record a recovery request and may prepare local package files. Gateway data changes only after the package verifies backup coverage and admission. No Gateway restart is requested.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryConfirmButton" xml:space="preserve">
+    <value>Continue</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCancelButton" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryReady" xml:space="preserve">
+    <value>Check for an existing recovery request or start an explicit recovery check.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryUnsupported" xml:space="preserve">
+    <value>This Gateway package does not advertise a supported recovery operation. Check Microsoft Store for an OpenClaw update, then reconnect.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryQueued" xml:space="preserve">
+    <value>Recovery was accepted and queued. It has not completed yet.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryRunning" xml:space="preserve">
+    <value>Recovery is still running. Check status again before taking another action.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCompleted" xml:space="preserve">
+    <value>The package confirmed recovery and Gateway start. Reconnect to verify the current connection.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCompletionUnconfirmed" xml:space="preserve">
+    <value>The package reported completion, but not all recovery and Gateway-start steps were confirmed. Check the connection before relying on it.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedCoverage" xml:space="preserve">
+    <value>Automatic recovery stopped before Gateway data repair or Gateway start because complete backup coverage could not be verified.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
+    <value>The package blocked this request. It did not confirm a completed repair. Check the operation status before taking another recovery action.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBlockedTargetChanged" xml:space="preserve">
+    <value>An unfinished recovery from an earlier Gateway package or session is still recorded. OpenClaw kept it and started no new work. Run clawctl collect-logs to collect Gateway diagnostics before trying again.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
+    <value>The recovery operation failed. Its effect on Gateway data is not confirmed. Check status before starting another operation.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryUnknown" xml:space="preserve">
+    <value>OpenClaw cannot confirm whether this recovery request completed. Do not start another recovery operation; check status again.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryBusy" xml:space="preserve">
+    <value>Gateway lifecycle work is in progress, so recovery status cannot be checked right now. Try again when it finishes.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryStatusUnavailable" xml:space="preserve">
+    <value>The Gateway package could not confirm status. The operation may still be running; do not start another request yet.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryNoOperation" xml:space="preserve">
+    <value>No recovery operation is currently recorded. Starting one is optional.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH tunnel is down.</value>
   </data>

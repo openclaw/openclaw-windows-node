@@ -968,6 +968,69 @@ For an app-owned setup-managed local WSL gateway (`WslKeepAlivePolicy.IsSetupMan
 
 `ManagedLocalGatewayRepairCoordinator` **probes before it restarts**: if the gateway is already reachable it just reconnects (the macOS "attach" path); only a genuinely-down gateway triggers a WSL distro restart (via `WslGatewayController`), a keepalive re-arm (`WslGatewayKeepAliveService.TryEnsureAsync`), and a reconnect. After any attempted restart, including a failed one (the forced restart terminates the distro and the keepalive with it), the coordinator makes a best-effort attempt to re-arm the keepalive, unless the repair was cancelled or the user had already stopped, disconnected, or switched away from the gateway when the re-arm began. For the native-vs-WSL collision case, `ManagedLocalGatewayPortProvenanceService` classifies listeners by address and proves process command line plus scheduled-task/profile lineage. Relayless mirrored networking is accepted only when complete Windows captures remain empty around positive expected-distro systemd MainPID proof. It automatically disables/stops only a fully proven obsolete native OpenClaw gateway; an unknown, incomplete, or conflicting listener is never trusted or killed and produces precise `LocalPortConflict` diagnostics. The shared lifecycle lease serializes that destructive work with manual WSL actions. Reconnect is **gateway-pinned, intent-aware, and cancellable** (`GatewayConnectionManager.ReconnectIfCurrentAsync(gatewayId, ct)`), so gateway switches, explicit Disconnect/Stop, and shutdown always win. Repair is single-flight, verifies success by a real operator connection to the same gateway, is per-gateway restart-budget-bounded, and never reads or logs credentials.
 
+### Store-packaged native Gateway data maintenance
+
+This recovery surface is separate from managed-local WSL Gateway repair. When
+an isolated native Gateway cannot start because its stored data needs
+maintenance, `NativeGatewayPackageClient` accepts only a versioned, typed
+`gateway.maintenance` receipt. Older data maps to repair guidance, newer data
+maps to package-update guidance, and an unknown data version maps to diagnostic
+guidance. The Connection page uses localized, fixed copy; package error text,
+paths and operation IDs are not rendered as recovery facts.
+
+Automatic repair is offered only when the receipt's action is `repair` and the
+installed package advertises recovery contract version 1 with
+`repairOperations=true` and `doctorUpdatePhaseProtocol=1`. The package version
+must still match the advertised version when an operation is invoked. Passive
+status has a separate capability gate and does not authorize repair.
+
+The user must confirm before Companion invokes
+`gateway-service repair start --operation-id <N-guid> --json`. A successful
+response means the operation was queued, not that data was repaired or the
+Gateway is ready. Companion keeps the same operation ID and queries
+`gateway-service repair status --operation-id <N-guid> --json`; if the start
+acknowledgment is uncertain, it queries that ID rather than replaying the
+request. An operation ID without a result body remains uncertain and keeps the
+start action disabled. Passive `status --passive --json` can recover the
+operation ID after a page or app restart. When a result body is present, its
+operation ID and target must match the passive snapshot. That operation is
+shown even when the package could not inspect live Gateway state. Passive status
+returns documented inspection limits (`lifecycle-busy`, `journal-unreadable`,
+`setup-required`, `cannot-inspect`) with exit code 1 and `ok: false`; Companion
+reads those as typed status, not as a command failure. A `lifecycle-busy` read
+carries no target or operation unless it reports the target's operation that was
+itself blocked with `lifecycle-busy` at admission. Without an operation, a
+busy lifecycle is shown as busy, and an unreadable journal, unready setup or
+unknown reason is shown as unavailable rather than as evidence that no operation
+exists. Only reasons for which the package read the current target's journal
+(`not-observed`, `start-disabled`, `cannot-inspect`) report that no operation is
+recorded.
+
+Passive status sees only the current package target. An unfinished operation
+from an earlier package or session is still in the journal, and blocks every new
+start, when `repair start` is blocked with `target-changed`, or when
+`repair status` reports `expired` with `target-changed` while that earlier
+operation is still queued or running. Companion shows dedicated guidance to keep
+it and run `clawctl collect-logs`; it stops tracking the ID and neither adopts
+nor deletes that operation. An `expired` result whose earlier operation is
+terminal, or that has no operation, is shown as no current operation. A later
+passive check cannot see the earlier target, so it replaces that guidance with
+no current operation even though new starts remain blocked; the package does not
+report that block through passive status.
+
+The UI reports completion only when the operation confirms a verified backup,
+completed Doctor work, confirmed admission, and confirmed Gateway start. A
+`coverage-unverified` block explicitly says those steps were not confirmed; it
+is not a successful migration. These operation states are not proof that the
+current Gateway remains healthy after the operation, so the user must reconnect
+and confirm the live connection separately.
+
+The protocol and UI owners are `NativeGatewayPackageClient`,
+`GatewayConnectionManager`, and `ConnectionPagePlan` /
+`ConnectionPage.xaml.cs`. Their package-client, manager and page-projection
+tests cover the typed boundary and user-visible guidance. These tests do not
+prove Microsoft Store rollout or a real Store-updated Gateway recovery.
+
 ## Client instance lifecycle
 
 **Operator client** (`OpenClawGatewayClient`): Single instance at a time, owned by `GatewayConnectionManager`. Created via `GatewayClientFactory.Create()`. Old instance disposed before creating new one. `OperatorClientChanged` event notifies consumers of swaps.
