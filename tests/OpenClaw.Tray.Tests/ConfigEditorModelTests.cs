@@ -345,6 +345,46 @@ public class ConfigEditorModelTests
     }
 
     [Fact]
+    public void PrepareSave_BlocksDroppingSomeIdenticalHiddenEntriesInNestedAndIdKeyedLists()
+    {
+        // Identical hidden entries are restored by position, so keeping only some of them keeps the wrong ones.
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var document = JsonDocument.Parse($$"""
+            {
+              "channels": { "slack": { "accounts": { "main": { "webhookUrls": ["{{Redacted}}", "{{Redacted}}", "https://plain"] } } } },
+              "agents": { "list": [{ "id": "a", "urls": ["{{Redacted}}", "{{Redacted}}"] }, { "id": "b", "urls": [] }] },
+              "hooks": [{ "url": "{{Redacted}}" }, { "url": "{{Redacted}}" }]
+            }
+            """);
+        ConfigSavePlan Save(string path, string json)
+        {
+            using var value = JsonDocument.Parse(json);
+            return ConfigEditorModel.PrepareSave(document.RootElement,
+                new Dictionary<string, object?> { [path] = value.RootElement.Clone() }, null);
+        }
+
+        const string Urls = "channels.slack.accounts.main.webhookUrls";
+        Assert.Equal([Urls], Save(Urls, $$"""["{{Redacted}}", "https://plain"]""").ShiftedRedactions);
+        var dropAll = Save(Urls, """["https://plain"]""");
+        Assert.Empty(dropAll.ShiftedRedactions);
+        Assert.Equal([Urls], dropAll.ReplacePaths);
+        Assert.Empty(Save(Urls, $$"""["{{Redacted}}", "{{Redacted}}"]""").ShiftedRedactions);
+
+        Assert.Equal(["agents.list[].urls"],
+            Save("agents.list", $$"""[{ "id": "a", "urls": ["{{Redacted}}"] }, { "id": "b", "urls": [] }]""").ShiftedRedactions);
+        var emptied = Save("agents.list", """[{ "id": "a", "urls": [] }, { "id": "b", "urls": [] }]""");
+        Assert.Empty(emptied.ShiftedRedactions);
+        Assert.Equal(["agents.list[].urls"], emptied.ReplacePaths);
+        // Distinct id-keyed entries are not duplicates, so removing a whole entry is still allowed.
+        var removedB = Save("agents.list", $$"""[{ "id": "a", "urls": ["{{Redacted}}", "{{Redacted}}"] }]""");
+        Assert.Empty(removedB.ShiftedRedactions);
+        Assert.Equal(["agents.list"], removedB.ReplacePaths);
+
+        Assert.Equal(["hooks"], Save("hooks", $$"""[{ "url": "{{Redacted}}" }]""").ShiftedRedactions);
+        Assert.Empty(Save("hooks", "[]").ShiftedRedactions);
+    }
+
+    [Fact]
     public void PrepareSave_MarksIdRemovalsEvenWhenTheDraftHasDuplicateIds()
     {
         using var document = JsonDocument.Parse("""{ "agents": { "list": [{ "id": "a" }, { "id": "b" }] } }""");

@@ -2527,6 +2527,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
     private const string UnsupportedReplacePathsError = "unexpected property 'replacePaths'";
 
+    // Test hook: runs just before the legacy retry so tests can model a reconnect at that point.
+    internal Action? BeforeLegacyConfigPatchRetry { get; set; }
+
     private async Task<ConfigPatchResult> PatchConfigCoreAsync(
         JsonElement fullConfig, string? baseHash, int timeoutMs, long? expectedConnectionEpoch,
         IReadOnlyList<string>? replacePaths, bool requireReplacePaths)
@@ -2568,6 +2571,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             _logger.Info("config.patch: Gateway does not accept replacePaths; retrying once without it");
             // The caller may dispose fullConfig while the first request is pending, so retry from the captured text.
             using var retryConfig = JsonDocument.Parse(raw);
+            BeforeLegacyConfigPatchRetry?.Invoke();
             return await PatchConfigCoreAsync(retryConfig.RootElement, baseHash, timeoutMs, expectedConnectionEpoch, null, false);
         }
         catch (Exception ex)

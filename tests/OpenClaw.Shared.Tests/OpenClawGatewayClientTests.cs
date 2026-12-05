@@ -2623,6 +2623,50 @@ public class OpenClawGatewayClientTests
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
 
+    [Fact]
+    public async Task PatchConfigDetailedAsync_DoesNotRetryOnANewerConnection()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        using var config = JsonDocument.Parse("""{"tools":{"allow":["read"]}}""");
+
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+        void SetGeneration(long generation)
+        {
+            const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(WebSocketClientBase).GetField("_connectionGeneration", Private)!.SetValue(client, generation);
+            typeof(OpenClawGatewayClient).GetField("_handshakeConnectionGeneration", Private)!.SetValue(client, generation);
+            Assert.Equal(generation, client.SessionMutationConnectionEpoch);
+        }
+        // Model a reconnect that finished its handshake (on the same test socket) before the legacy retry.
+        client.BeforeLegacyConfigPatchRetry = () => SetGeneration(epoch + 1);
+        var responseTask = client.PatchConfigDetailedAsync(config.RootElement, "original-hash", replacePaths: ["tools.allow"]);
+        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(first), ok = false,
+            error = new { message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
+        }));
+
+        Assert.False((await responseTask.WaitAsync(StepTimeout)).Ok);
+        // Restore the receive loop's generation so the fence reply is delivered.
+        SetGeneration(epoch);
+        // The next frame is a fence, so the legacy retry never reached the newer connection.
+        var fence = client.SendWizardRequestAsync("health", timeoutMs: 10_000);
+        using var next = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("health", next.RootElement.GetProperty("method").GetString());
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = next.RootElement.GetProperty("id").GetString(), ok = true, payload = new { }
+        }));
+        await fence.WaitAsync(StepTimeout);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
