@@ -39,10 +39,51 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("relative-startup")]
-    public void UnresolvedStartupDirectoryIsNeitherTouchedNorReportedAbsent(string startupDirectory)
+    public void UnresolvedStartupDirectoryHasNoShortcut(string startupDirectory)
     {
-        Assert.Throws<IOException>(() => InstallerStartupShortcut.Remove(startupDirectory, Name));
-        Assert.True(InstallerStartupShortcut.Exists(startupDirectory, Name));
+        InstallerStartupShortcut.Remove(startupDirectory, Name);
+        Assert.False(InstallerStartupShortcut.Exists(startupDirectory, Name));
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_RemovesALeftoverShortcutWhenStartupIsOff()
+    {
+        var path = WriteShortcut();
+        var removed = false;
+
+        var enabled = SetupStartupPolicy.ReconcileUnpackaged(false, () =>
+        {
+            removed = true;
+            File.Delete(path);
+        }, () => File.Exists(path));
+
+        Assert.True(removed);
+        Assert.False(enabled);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_ReportsTheShortcutWhenRemovalFails()
+    {
+        WriteShortcut();
+
+        var enabled = SetupStartupPolicy.ReconcileUnpackaged(
+            false,
+            () => throw new IOException("locked"),
+            () => true);
+
+        Assert.True(enabled);
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_LeavesAnEnabledStartupUntouched()
+    {
+        var removed = false;
+
+        var enabled = SetupStartupPolicy.ReconcileUnpackaged(true, () => removed = true, () => false);
+
+        Assert.False(removed);
+        Assert.True(enabled);
     }
 
     [Fact]
@@ -110,6 +151,16 @@ public sealed class InstallerStartupShortcutTests : IDisposable
             Assert.ThrowsAny<IOException>(() => InstallerStartupShortcut.Remove(_startupDirectory, Name));
             Assert.True(InstallerStartupShortcut.Exists(_startupDirectory, Name));
         }
+    }
+
+    [Fact]
+    public void RemoveAfter_UnresolvedDirectoryStillRunsCleanup()
+    {
+        var cleaned = false;
+
+        InstallerStartupShortcut.RemoveAfter(() => cleaned = true, "", Name);
+
+        Assert.True(cleaned);
     }
 
     [Fact]

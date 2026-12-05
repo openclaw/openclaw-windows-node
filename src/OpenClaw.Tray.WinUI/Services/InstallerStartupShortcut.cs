@@ -11,8 +11,8 @@ namespace OpenClawTray.Services;
 /// </example>
 internal static class InstallerStartupShortcut
 {
-    // An unresolved Startup folder arrives as an empty string; combining it would target a
-    // relative path, so it is reported as an unconfirmed shortcut instead.
+    // An unresolved Startup folder arrives as an empty string. Combining it would target a
+    // relative path, so there is no shortcut to remove.
     internal static string PathFor(string startupDirectory, string displayName) =>
         Path.IsPathFullyQualified(startupDirectory)
             ? Path.Combine(startupDirectory, displayName + ".lnk")
@@ -22,6 +22,9 @@ internal static class InstallerStartupShortcut
     // may still launch the app, so only confirmed absence counts as removed.
     internal static bool Exists(string startupDirectory, string displayName)
     {
+        if (!Path.IsPathFullyQualified(startupDirectory))
+            return false;
+
         try
         {
             File.GetAttributes(PathFor(startupDirectory, displayName));
@@ -39,6 +42,9 @@ internal static class InstallerStartupShortcut
 
     internal static void Remove(string startupDirectory, string displayName)
     {
+        if (!Path.IsPathFullyQualified(startupDirectory))
+            return;
+
         try
         {
             File.Delete(PathFor(startupDirectory, displayName));

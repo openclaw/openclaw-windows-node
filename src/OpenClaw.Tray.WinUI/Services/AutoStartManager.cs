@@ -50,7 +50,8 @@ public static class AutoStartManager
             || InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName);
     }
 
-    private static string StartupDirectory => Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+    private static string StartupDirectory =>
+        Environment.GetFolderPath(Environment.SpecialFolder.Startup, Environment.SpecialFolderOption.DoNotVerify);
 
     public static void SetAutoStart(bool enable)
     {
@@ -175,7 +176,10 @@ public static class AutoStartManager
             return Task.FromResult(false);
 
         if (!PackageHelper.IsPackaged)
-            return Task.FromResult(configured);
+            return Task.FromResult(SetupStartupPolicy.ReconcileUnpackaged(
+                configured,
+                () => InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName),
+                IsAutoStartEnabled));
 
         return AutoStartReconciliation.ReconcileAsync(
             configured,
