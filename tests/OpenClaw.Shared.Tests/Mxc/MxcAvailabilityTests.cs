@@ -82,7 +82,7 @@ public class MxcAvailabilityTests
     {
         var logger = new ProbeLogger();
         var inner = new DllNotFoundException(
-            "Native load failed at C:\\Users\\ProbeUser\\private.dll token=probe-secret-value\r\nFORGED");
+            "Native load failed token=probe-secret-value at C:\\Users\\ProbeUser\\private.dll\r\nFORGED");
         var error = new TypeInitializationException("Probe", inner);
         error.Data["private"] = "never-log-exception-data";
         MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
@@ -186,6 +186,20 @@ public class MxcAvailabilityTests
         "message=\"{\\\"path\\\":\\\"<path>\\\",\\\"code\\\":126} retry later\"")]
     [InlineData(@"Pattern \d+\s+\w+ and \\d+ under HKLM\SOFTWARE\Microsoft\Windows",
         @"message=""Pattern \\d+\\s+\\w+ and \\\\d+ under HKLM\\SOFTWARE\\Microsoft\\Windows""")]
+    [InlineData("Load failed: file://fileserver/share/Private/mxc.dll", "message=\"Load failed: <path>\"")]
+    [InlineData("Load failed: file:///C:/Users/otheruser/Private/mxc.dll", "message=\"Load failed: <path>\"")]
+    [InlineData("Load failed: /home/otheruser/Private/mxc.so", "message=\"Load failed: <path>\"")]
+    [InlineData("Load failed: /Users/otheruser/Private/mxc.dylib", "message=\"Load failed: <path>\"")]
+    [InlineData("Load failed: $HOME/.ssh/id_rsa Private", "message=\"Load failed: <path>\"")]
+    [InlineData(@"Load failed: %APPDATA%\Private\mxc.dll", "message=\"Load failed: <path>\"")]
+    [InlineData(@"Load failed: %LOCALAPPDATA%\Private\mxc.dll", "message=\"Load failed: <path>\"")]
+    [InlineData(@"Load failed: 192.0.2.15\share\otheruser\x.dll", "message=\"Load failed: <path>\"")]
+    [InlineData(@"Load failed: <host>\x\otheruser", "message=\"Load failed: <path>\"")]
+    [InlineData(@"Load failed: <ipv6>/share/otheruser", "message=\"Load failed: <path>\"")]
+    [InlineData("See https://example.test/docs for help", "message=\"See https://<host>/docs for help\"")]
+    [InlineData(@"see C:\a\x.dll [Win32:5]", "message=\"see <path>\"")]
+    [InlineData(@"Device \Device\HarddiskVolume3\mxc.dll and /var/lib/mxc unchanged",
+        @"message=""Device \\Device\\HarddiskVolume3\\mxc.dll and /var/lib/mxc unchanged""")]
     [InlineData("Plain probe failure: access/denial, code 5.", "message=\"Plain probe failure: access/denial, code 5.\"")]
     [InlineData("first line\nsecond line", "message=\"first line\\u000Asecond line\"")]
     public void ProbeFailure_ReplacesRootedPathsWithPlaceholder(string message, string expected)
@@ -198,6 +212,29 @@ public class MxcAvailabilityTests
         foreach (var name in new[] { "fileserver", "otheruser", "Jane", "Example", "example", "bob", "Team", "Private" })
             Assert.DoesNotContain(name, warning);
     }
+
+    [Theory]
+    [InlineData(Environment.SpecialFolder.UserProfile)]
+    [InlineData(Environment.SpecialFolder.ApplicationData)]
+    [InlineData(Environment.SpecialFolder.LocalApplicationData)]
+    [InlineData(Environment.SpecialFolder.MyDocuments)]
+    public void ProbeFailure_ReplacesSanitizerFolderPlaceholdersWithPlaceholder(Environment.SpecialFolder folder)
+    {
+        var root = Environment.GetFolderPath(folder);
+        Assert.False(string.IsNullOrEmpty(root));
+        var logger = new ProbeLogger();
+        MxcAvailability.Probe(
+            logger,
+            () => throw new DllNotFoundException($"Load failed: {Path.Combine(root, "SecretProj", "x.dll")}"),
+            () => false,
+            () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("message=\"Load failed: <path>\"", warning);
+        Assert.DoesNotContain("SecretProj", warning);
+        Assert.DoesNotContain("%", warning);
+    }
+
     private sealed class ThrowingMessageException : DllNotFoundException
     {
         public override string Message => throw new InvalidOperationException("message unavailable");

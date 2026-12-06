@@ -105,16 +105,22 @@ public sealed class MxcAvailability
     private static readonly TimeSpan ProbePathPatternTimeout = TimeSpan.FromMilliseconds(250);
 
     // Runs after TokenSanitizer. Replaces each rooted path (drive `X:\` or `X:/`, UNC or `\\?\` including
-    // JSON-escaped forms and sanitizer host tokens, `//host/`, or %USERPROFILE%) through to the next quote
-    // or line break with a fixed placeholder, so no directory, share, server or user name can be logged.
-    // Unrooted text such as `HKLM\SOFTWARE\...` or `\d+` is left alone.
+    // JSON-escaped forms, `//host/`, sanitizer host tokens `<host>`, `<ip>` or `<ipv6>` followed by a separator,
+    // `file:` URLs, or the sanitizer's folder
+    // placeholders %USERPROFILE%, %APPDATA%, %LOCALAPPDATA% and $HOME) through to the next quote or line
+    // break with a fixed placeholder, so no directory, share, server or user name can be logged. Same-line
+    // text after a path is dropped too (fail closed). Unrooted text such as `HKLM\SOFTWARE\...`, `\d+`,
+    // `\Device\...` or `/var/lib/...` is left alone.
     private static readonly System.Text.RegularExpressions.Regex ProbePathPattern = new(
         """
         (?:
           (?<![A-Za-z0-9])[A-Za-z]:[\\/]
           | \\{2,}(?:\?\\|[^\\/\s"]+[\\/])
           | (?<![:/])//[^/\s"]+/
-          | %USERPROFILE%
+          | (?<!//)<(?:host|ip|ipv6)>[\\/]
+          | (?i:\bfile:/)
+          | %(?:USERPROFILE|APPDATA|LOCALAPPDATA)%
+          | \$HOME
         )
         [^"\r\n\u0085\u2028\u2029]*
         """,
