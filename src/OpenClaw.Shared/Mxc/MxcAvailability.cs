@@ -6,6 +6,11 @@ namespace OpenClaw.Shared.Mxc;
 /// <summary>SDK component readiness, process admission and independent OS session capability.</summary>
 public sealed class MxcAvailability
 {
+    private const int MaxDiagnosticInputChars = 4096;
+    private const int MaxDiagnosticFieldChars = 512;
+    private const int MaxDiagnosticExceptions = 8;
+    private const int MaxProbeFailureLogChars = 8192;
+
     public bool IsAppContainerAvailable { get; }
     public bool IsIsolationSessionAvailable { get; }
     public bool? IsolationSessionCapability { get; }
@@ -88,11 +93,49 @@ public sealed class MxcAvailability
         catch (Exception ex) when (ex is MxcException or DllNotFoundException or EntryPointNotFoundException or
             BadImageFormatException or System.Text.Json.JsonException or TypeInitializationException)
         {
-            (logger ?? NullLogger.Instance).Warn($"[mxc] operation=probe-failed error={ex.GetType().Name}");
+            (logger ?? NullLogger.Instance).Warn(FormatProbeFailure(ex));
             return new(false, false, false,
                 ["The official MXC SDK native components could not be loaded or probed. Repair the installation and retry."],
                 probeErrored: true);
         }
+    }
+
+    private static string FormatProbeFailure(Exception exception)
+    {
+        var text = new System.Text.StringBuilder("[mxc] operation=probe-failed");
+        Exception? current = exception;
+        for (var depth = 0; current is not null && depth < MaxDiagnosticExceptions; depth++)
+        {
+            text.Append(depth == 0 ? " " : $" inner[{depth}] ");
+            text.Append($"error={current.GetType().Name} hresult=0x{current.HResult:X8}");
+            text.Append($" message={DiagnosticField(current.Message)}");
+            if (current is MxcException mxc)
+            {
+                text.Append($" code={mxc.Code}");
+                text.Append($" operation={DiagnosticField(mxc.Operation)}");
+                text.Append($" nativeCode={DiagnosticField(mxc.NativeCode)}");
+                text.Append($" remediation={DiagnosticField(mxc.Remediation)}");
+            }
+            current = current.InnerException;
+        }
+        if (current is not null)
+            text.Append(" [inner chain truncated]");
+        var log = text.ToString();
+        const string truncated = " [diagnostics truncated]";
+        return log.Length <= MaxProbeFailureLogChars ? log :
+            log[..(MaxProbeFailureLogChars - truncated.Length)] + truncated;
+    }
+
+    private static string DiagnosticField(string? value)
+    {
+        // Never cut raw text before redaction: a partial credential can evade the sanitizer.
+        // Omit arbitrary Data and stack traces; only the SDK's documented fields are included.
+        if (value?.Length > MaxDiagnosticInputChars)
+            return "\"[oversized diagnostic omitted]\"";
+        var safe = TokenSanitizer.SanitizeLogMessage(value);
+        if (safe.Length > MaxDiagnosticFieldChars)
+            safe = safe[..MaxDiagnosticFieldChars] + " [truncated]";
+        return System.Text.Json.JsonSerializer.Serialize(safe);
     }
 
     internal static bool? DetectWindowsServerSku()

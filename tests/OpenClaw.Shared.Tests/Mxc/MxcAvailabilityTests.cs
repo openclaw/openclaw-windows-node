@@ -61,6 +61,82 @@ public class MxcAvailabilityTests
         Assert.False(result.IsWindowsUnsupported);
     }
 
+    [Fact]
+    public void ProbeFailure_LogsMessageHResultAndSdkCode()
+    {
+        var logger = new ProbeLogger();
+        var error = new MxcException(ErrorCode.BackendError, "Controlled native probe failure");
+        var result = MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("operation=probe-failed error=MxcException", warning);
+        Assert.Contains("Controlled native probe failure", warning);
+        Assert.Contains("hresult=0x80131500", warning);
+        Assert.Contains("code=BackendError", warning);
+        Assert.True(result.ProbeErrored);
+        Assert.False(result.IsWindowsUnsupported);
+    }
+
+    [Fact]
+    public void ProbeFailure_LogsInnerChainWithoutSecretsOrLogInjection()
+    {
+        var logger = new ProbeLogger();
+        var inner = new DllNotFoundException(
+            "Native load failed at C:\\Users\\ProbeUser\\private.dll token=probe-secret-value\r\nFORGED");
+        var error = new TypeInitializationException("Probe", inner);
+        error.Data["private"] = "never-log-exception-data";
+        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("inner[1]", warning);
+        Assert.Contains("DllNotFoundException", warning);
+        Assert.Contains("Native load failed", warning);
+        Assert.Contains("hresult=0x80131524", warning);
+        Assert.DoesNotContain("ProbeUser", warning);
+        Assert.DoesNotContain("probe-secret-value", warning);
+        Assert.DoesNotContain("never-log-exception-data", warning);
+        Assert.DoesNotContain('\r', warning);
+        Assert.DoesNotContain('\n', warning);
+    }
+
+    [Fact]
+    public void ProbeFailure_BoundsOversizedMessagesAndDeepChains()
+    {
+        var logger = new ProbeLogger();
+        Exception error = new DllNotFoundException(new string('x', 20_000) + " token=private-tail");
+        for (var i = 0; i < 20; i++)
+            error = new TypeInitializationException("Probe", error);
+        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.True(warning.Length <= 8192);
+        Assert.Contains("[inner chain truncated]", warning);
+        logger.Warnings.Clear();
+        MxcAvailability.Probe(logger, () => throw new DllNotFoundException(
+            new string('x', 20_000) + " token=private-tail"), () => false, () => true);
+        warning = Assert.Single(logger.Warnings);
+        Assert.Contains("[oversized diagnostic omitted]", warning);
+        Assert.DoesNotContain("private-tail", warning);
+
+        logger.Warnings.Clear();
+        error = new DllNotFoundException(new string('\u2028', 500));
+        for (var i = 0; i < 7; i++)
+            error = new TypeInitializationException(new string('\u2028', 500), error);
+        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
+        warning = Assert.Single(logger.Warnings);
+        Assert.Equal(8192, warning.Length);
+        Assert.EndsWith("[diagnostics truncated]", warning);
+    }
+
+    private sealed class ProbeLogger : IOpenClawLogger
+    {
+        public List<string> Warnings { get; } = [];
+        public void Info(string message) { }
+        public void Debug(string message) { }
+        public void Warn(string message) => Warnings.Add(message);
+        public void Error(string message, Exception? ex = null) { }
+    }
+
     [Theory]
     [InlineData(IsolationTier.AppContainerBfs, false, true)]
     [InlineData(IsolationTier.AppContainerDacl, false, true)]
