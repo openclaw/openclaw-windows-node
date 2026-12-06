@@ -676,8 +676,12 @@ public sealed class GatewayConnectionManager :
                     InteractiveHttpToken = interactiveHttpToken,
                 };
                 // Every ownership preflight has finished. A retry hands off only if nothing has
-                // cancelled it, and afterwards can no longer cancel the connection it produced.
-                if (!TryCompleteEndpointAuthorizationRetry(endpointAuthorizationRetrySource))
+                // cancelled it, and afterwards can no longer cancel the connection it produced. A
+                // selection change that bypassed the retry token during its preflight also stops it.
+                if (endpointAuthorizationRetrySource is not null &&
+                    (!string.Equals(_registry.ActiveGatewayId, record.Id, StringComparison.Ordinal) ||
+                     !IsAutomaticReconnectAllowed(record.Id)) ||
+                    !TryCompleteEndpointAuthorizationRetry(endpointAuthorizationRetrySource))
                 {
                     if (startedTunnel is not null)
                     {
@@ -1944,6 +1948,8 @@ public sealed class GatewayConnectionManager :
     public async Task<SetupCodeResult> ApplySetupCodeAsync(string setupCode, SshTunnelConfig? sshTunnel = null)
     {
         ThrowIfDisposed();
+        // A rejected setup code is still a user command, so it supersedes the startup retry.
+        CancelEndpointAuthorizationRetry();
 
         // 1. Decode setup code
         var decoded = SetupCodeDecoder.Decode(setupCode);
@@ -1956,7 +1962,6 @@ public sealed class GatewayConnectionManager :
         if (!GatewayUrlHelper.IsValidGatewayUrl(gatewayUrl))
             return new SetupCodeResult(SetupCodeOutcome.InvalidUrl, "Invalid gateway URL");
 
-        CancelEndpointAuthorizationRetry();
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await WaitForUserTransitionAsync();
         try
@@ -2053,6 +2058,7 @@ public sealed class GatewayConnectionManager :
         Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted)
     {
         ThrowIfDisposed();
+        CancelEndpointAuthorizationRetry();
 
         if (!GatewayUrlHelper.IsValidGatewayUrl(gatewayUrl))
             return new SetupCodeResult(SetupCodeOutcome.InvalidUrl, "Invalid gateway URL");
@@ -2063,7 +2069,6 @@ public sealed class GatewayConnectionManager :
 
         try
         {
-            CancelEndpointAuthorizationRetry();
             using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
             await WaitForUserTransitionAsync();
             try
@@ -3818,10 +3823,12 @@ public sealed class GatewayConnectionManager :
         // before it created a client must not leave Connecting behind, or a newer connect is refused.
         void AbandonInFlight()
         {
+            // The attempt's span closes even when its preflight left the operator in Error.
+            if (!_disposed && _activeLifecycle is null)
+                CancelOperatorTelemetryAttempt("canceled", ConnectionErrorCategory.Cancelled);
             if (!_disposed && _activeLifecycle is null &&
                 _stateMachine.Current.OperatorState == RoleConnectionState.Connecting)
             {
-                CancelOperatorTelemetryAttempt("canceled", ConnectionErrorCategory.Cancelled);
                 var prev = _stateMachine.Current.OverallState;
                 _stateMachine.TryTransition(ConnectionTrigger.Cancelled);
                 _diagnostics.RecordStateChange(prev, _stateMachine.Current.OverallState);

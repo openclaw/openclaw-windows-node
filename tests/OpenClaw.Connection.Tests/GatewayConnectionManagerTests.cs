@@ -937,6 +937,8 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("connect-to-missing-record")]
     [InlineData("failed-shared-token-validation")]
     [InlineData("connect-cancelled-while-waiting")]
+    [InlineData("invalid-setup-code")]
+    [InlineData("shared-token-with-invalid-url")]
     public async Task NativeGateway_RejectedUserCommandStillSupersedesPendingInitialRetry(string command)
     {
         SetupNativeGateway();
@@ -967,6 +969,14 @@ public class GatewayConnectionManagerTests : IDisposable
                 break;
             case "connect-to-missing-record":
                 await manager.ConnectAsync("missing");
+                break;
+            case "invalid-setup-code":
+                Assert.Equal(SetupCodeOutcome.InvalidCode,
+                    (await manager.ApplySetupCodeAsync("not-a-setup-code")).Outcome);
+                break;
+            case "shared-token-with-invalid-url":
+                Assert.Equal(SetupCodeOutcome.InvalidUrl,
+                    (await manager.ConnectWithSharedTokenAsync("ftp://bad", "shared-token")).Outcome);
                 break;
             case "failed-shared-token-validation":
             {
@@ -1044,6 +1054,47 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Empty(_factory.CreatedCredentials);
         Assert.Contains(manager.Diagnostics.GetAll(),
             e => e.Message == "Cancelled the pending endpoint verification retry");
+    }
+
+    // A selection change that bypasses the retry token while the retry's preflight is running must
+    // still stop it at handoff, so the old Gateway's client is never published, and the abandoned
+    // attempt's span still closes although the operator is not in Connecting.
+    [Fact]
+    public async Task NativeGateway_ActiveGatewayChangedDuringRetryPreflightDoesNotPublishAClient()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var ensureCount = 0;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () =>
+            {
+                if (Interlocked.Increment(ref ensureCount) == 2)
+                    _registry.SetActive("remote");
+            },
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        using var activities = new ActivityCollector();
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        delay.Release();
+        await retry.WaitAsync(StepTimeout);
+
+        Assert.True(ensureCount >= 2);
+        Assert.Empty(_factory.CreatedClients);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Contains(manager.Diagnostics.GetAll(),
+            e => e.Message == "Cancelled the pending endpoint verification retry");
+        Assert.Contains(activities.GetStopped(), activity =>
+            activity.OperationName == GatewayConnectionManager.OperatorReconnectSpanName &&
+            activity.GetTagItem(OpenClawTelemetryTagKey.Outcome.ToTelemetryName())?.ToString() == "canceled");
     }
 
     // An intent change that lands just as the retry's final ownership preflight succeeds must
