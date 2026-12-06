@@ -109,7 +109,7 @@ public sealed class MxcAvailability
         for (var depth = 0; current is not null && depth < MaxDiagnosticExceptions; depth++)
         {
             text.Append(depth == 0 ? " " : $" inner[{depth}] ")
-                .Append($"error={current.GetType().Name} hresult=0x{current.HResult:X8}");
+                .Append($"error={SafeTypeName(current.GetType().Name)} hresult=0x{current.HResult:X8}");
             if (current is MxcException mxc)
                 text.Append($" code={mxc.Code} nativeCode={NumericNativeCode(mxc.NativeCode)}");
             current = current.InnerException;
@@ -117,6 +117,23 @@ public sealed class MxcAvailability
         if (current is not null)
             text.Append(" [inner chain truncated]");
         return text.ToString();
+    }
+
+    private const int MaxTypeNameChars = 128;
+
+    // Runtime type names (for example from Reflection.Emit) can contain any character; keep identifier characters only.
+    private static string SafeTypeName(string name)
+    {
+        var text = new System.Text.StringBuilder(MaxTypeNameChars + 1);
+        foreach (var c in name)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '`' or '+'))
+                continue;
+            if (text.Length == MaxTypeNameChars)
+                return text.Append('…').ToString();
+            text.Append(c);
+        }
+        return text.Length == 0 ? "unknown" : text.ToString();
     }
 
     // SDK 1.0.0 exposes NativeCode as a string; echo it only when it is a plain decimal or hex number.

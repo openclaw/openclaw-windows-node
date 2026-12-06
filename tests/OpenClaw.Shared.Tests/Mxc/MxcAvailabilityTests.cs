@@ -149,6 +149,30 @@ public class MxcAvailabilityTests
         Assert.False(result.IsSdkReady);
     }
 
+    [Fact]
+    public void ProbeFailure_StripsUnsafeCharactersFromTypeNames()
+    {
+        var hostileName = "Evil\r\nFORGED C:\\Users\\ProbeUser\\mxc_dll " + new string('A', 200);
+        var module = System.Reflection.Emit.AssemblyBuilder
+            .DefineDynamicAssembly(new("ProbeHostileTypes"), System.Reflection.Emit.AssemblyBuilderAccess.Run)
+            .DefineDynamicModule("ProbeHostileTypes");
+        var type = module.DefineType(hostileName, System.Reflection.TypeAttributes.Public, typeof(Exception));
+        type.DefineDefaultConstructor(System.Reflection.MethodAttributes.Public);
+        var inner = (Exception)Activator.CreateInstance(type.CreateType())!;
+        var logger = new ProbeLogger();
+        MxcAvailability.Probe(logger, () => throw new TypeInitializationException("Probe", inner), () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        var expectedName = ("EvilFORGEDCUsersProbeUsermxc_dll" + new string('A', 200))[..128] + "…";
+        Assert.Equal(
+            "[mxc] operation=probe-failed error=TypeInitializationException hresult=0x80131534 " +
+            $"inner[1] error={expectedName} hresult=0x80131500",
+            warning);
+        Assert.DoesNotContain('\r', warning);
+        Assert.DoesNotContain('\n', warning);
+        Assert.DoesNotContain(@"C:\", warning);
+    }
+
     // SDK 1.0.0 only sets Operation, NativeCode and Remediation through this internal constructor.
     private static MxcException CreateMxcException(
         ErrorCode code, string message, string operation, string nativeCode, string remediation)
