@@ -25,10 +25,12 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
 
 /// <summary>
 /// A prepared Config page save. Send it only when <see cref="Conflicts"/>,
-/// <see cref="ShiftedRedactions"/>, <see cref="MixedListEdits"/> and <see cref="DuplicateIdReplaces"/> are empty. <see cref="RemovesId"/>
+/// <see cref="ShiftedRedactions"/>, <see cref="MixedListEdits"/>, <see cref="DuplicateIdReplaces"/> and <see cref="AmbiguousReplacePaths"/> are empty. <see cref="RemovesId"/>
 /// marks a save that drops an id-keyed entry, or clears a list whose ids may be hidden, which Gateways without replacePaths would silently keep.
 /// <see cref="MixedListEdits"/> lists nested replace paths that would also replace a list this save merges.
 /// <see cref="DuplicateIdReplaces"/> lists replaced lists whose remaining entries hold duplicate ids, which a replace would not reject.
+/// <see cref="AmbiguousReplacePaths"/> lists replace paths that name both a key containing a dot and a nested path, such as a
+/// literal "vendor.urls" key beside vendor.urls, so Gateway could replace the wrong list.
 /// </summary>
 internal sealed record ConfigSavePlan(
     JsonElement Updated,
@@ -37,7 +39,8 @@ internal sealed record ConfigSavePlan(
     IReadOnlyList<string> ShiftedRedactions,
     bool RemovesId,
     IReadOnlyList<string> MixedListEdits,
-    IReadOnlyList<string> DuplicateIdReplaces);
+    IReadOnlyList<string> DuplicateIdReplaces,
+    IReadOnlyList<string> AmbiguousReplacePaths);
 
 internal static class ConfigEditorModel
 {
@@ -153,8 +156,9 @@ internal static class ConfigEditorModel
         {
             if (string.IsNullOrWhiteSpace(path))
                 continue;
-            if (TryGetPath(root, path, out var before) && TryGetPath(updated, path, out var after))
-                CollectDestructiveArrayPaths(before, after, path, scan);
+            var segments = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
+            if (TryGetPath(root, segments, out var before) && TryGetPath(updated, segments, out var after))
+                CollectDestructiveArrayPaths(before, after, path, segments, null, scan);
         }
         return scan;
     }
@@ -166,17 +170,16 @@ internal static class ConfigEditorModel
         public SortedSet<string> MergedPaths { get; } = new(StringComparer.Ordinal);
         // Replaced arrays whose remaining entries hold duplicate ids, which a replace would not validate.
         public SortedSet<string> UnsafeReplaces { get; } = new(StringComparer.Ordinal);
+        // Each replace path with the key segments of the list compared for conflicts.
+        public List<ListPath> Removals { get; } = [];
         public bool RemovesId { get; set; }
-    }
 
-    /// <summary>
-    /// Returns the <paramref name="paths"/> whose array in <paramref name="root"/> differs from
-    /// <paramref name="editBase"/>, the config the edits were made against. Saving a removal at
-    /// such a path could delete entries another writer added, so the page asks the user to re-edit.
-    /// </summary>
-    public static IReadOnlyList<string> ArrayPathsChangedSince(
-        JsonElement root, JsonElement editBase, IEnumerable<string> paths) =>
-        [.. paths.Where(path => !SameArrayIn(root, editBase, path))];
+        public void AddRemoval(string path, string[] segments, string[]? idKeyedList)
+        {
+            Paths.Add(path);
+            Removals.Add(new ListPath(path, idKeyedList ?? segments));
+        }
+    }
 
     /// <summary>
     /// Builds a save from <paramref name="root"/>: the updated config, the replacePaths Gateway
@@ -200,12 +203,13 @@ internal static class ConfigEditorModel
                 continue;
             var change = new Dictionary<string, object?> { [path] = value };
             // Removals the user made against the origin count too, even if another writer already emptied the array.
-            var removals = DestructiveArrayPaths(root, ApplyChanges(root, change), change)
-                .Union(DestructiveArrayPaths(origin, ApplyChanges(origin, change), change));
-            conflicts.UnionWith(ArrayPathsChangedSince(root, origin, removals));
+            // Saving a removal from a list another writer changed could delete entries they added.
+            var removals = ScanArrays(root, ApplyChanges(root, change), change).Removals
+                .Concat(ScanArrays(origin, ApplyChanges(origin, change), change).Removals);
+            conflicts.UnionWith(removals.Where(removal => !SameArrayIn(root, origin, removal.Compared)).Select(removal => removal.Path));
             // A plain list is sent whole, so a draft that holds one another writer changed would undo
             // their edit, for example by restoring an entry they removed, even if the user left it alone.
-            var lists = new List<DraftList>();
+            var lists = new List<ListPath>();
             var segments = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
             if (TryGetPath(ApplyChanges(origin, change), segments, out var draft))
                 CollectDraftLists(draft, path, segments, null, lists);
@@ -216,23 +220,28 @@ internal static class ConfigEditorModel
         // Gateway applies a path[].field replace path to that field in every entry, so it would also
         // replace a sibling's list that this save merges, skipping its merge and duplicate-id checks.
         IReadOnlyList<string> mixed = [.. scan.Paths.Where(path => path.Contains("[]", StringComparison.Ordinal) && scan.MergedPaths.Contains(path))];
-        return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed, [.. scan.UnsafeReplaces]);
+        // Gateway addresses a replace path by its dotted text, so a key containing a dot must not also match a nested path.
+        IReadOnlyList<string> ambiguous = [.. scan.Removals
+            .Where(removal => removal.Compared.Any(segment => segment.Contains('.')))
+            .Where(removal => TryGetPath(root, removal.Path.Split("[]", 2)[0], out _) || TryGetPath(updated, removal.Path.Split("[]", 2)[0], out _))
+            .Select(removal => removal.Path).Distinct()];
+        return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed, [.. scan.UnsafeReplaces], ambiguous);
     }
 
     // A list the draft sends, named by its display path and located by key segments, so a literal
     // dotted key such as "vendor.urls" stays distinct from a nested vendor.urls list.
     // Compared is the list itself, or the outermost id-keyed list that holds it.
-    private sealed record DraftList(string Path, string[] Compared);
+    private sealed record ListPath(string Path, string[] Compared);
 
     // Every list in the draft that is not merged by id, including ones nested in id-keyed entries.
     private static void CollectDraftLists(
-        JsonElement value, string path, string[] segments, string[]? idKeyedList, List<DraftList> lists)
+        JsonElement value, string path, string[] segments, string[]? idKeyedList, List<ListPath> lists)
     {
         if (value.ValueKind == JsonValueKind.Array)
         {
             if (value.GetArrayLength() == 0 || !IsIdKeyed(value))
             {
-                lists.Add(new DraftList(path, idKeyedList ?? segments));
+                lists.Add(new ListPath(path, idKeyedList ?? segments));
                 return;
             }
             foreach (var entry in value.EnumerateArray())
@@ -255,21 +264,21 @@ internal static class ConfigEditorModel
     }
 
     private static void CollectDestructiveArrayPaths(
-        JsonElement before, JsonElement after, string path, ArrayScan scan)
+        JsonElement before, JsonElement after, string path, string[] segments, string[]? idKeyedList, ArrayScan scan)
     {
         if (before.ValueKind == JsonValueKind.Array)
         {
             if (after.ValueKind != JsonValueKind.Array)
             {
-                scan.Paths.Add(path);
+                scan.AddRemoval(path, segments, idKeyedList);
             }
             else if (IsIdKeyed(before))
             {
-                CollectIdKeyedArrayPaths(before, after, path, scan);
+                CollectIdKeyedArrayPaths(before, after, path, segments, idKeyedList, scan);
             }
             else if (!PreservesEntries(before, after))
             {
-                scan.Paths.Add(path);
+                scan.AddRemoval(path, segments, idKeyedList);
                 // Hidden ids make the list look id-less, but an older Gateway still merges it by id and would keep removed entries.
                 scan.RemovesId |= before.EnumerateArray().Any(entry =>
                     entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("id", out _));
@@ -284,14 +293,14 @@ internal static class ConfigEditorModel
         {
             // A merge patch keeps keys it omits; a non-object value replaces everything below it.
             if (after.ValueKind != JsonValueKind.Object)
-                CollectDestructiveArrayPaths(property.Value, default, path + "." + property.Name, scan);
+                CollectDestructiveArrayPaths(property.Value, default, path + "." + property.Name, [.. segments, property.Name], idKeyedList, scan);
             else if (after.TryGetProperty(property.Name, out var next))
-                CollectDestructiveArrayPaths(property.Value, next, path + "." + property.Name, scan);
+                CollectDestructiveArrayPaths(property.Value, next, path + "." + property.Name, [.. segments, property.Name], idKeyedList, scan);
         }
     }
 
     private static void CollectIdKeyedArrayPaths(
-        JsonElement before, JsonElement after, string path, ArrayScan scan)
+        JsonElement before, JsonElement after, string path, string[] segments, string[]? idKeyedList, ArrayScan scan)
     {
         var afterById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var duplicateIds = false;
@@ -311,7 +320,7 @@ internal static class ConfigEditorModel
         }
         if (removesId)
         {
-            scan.Paths.Add(path);
+            scan.AddRemoval(path, segments, idKeyedList);
             // A replace skips Gateway's duplicate-id check for the lists inside the surviving entries.
             if (after.EnumerateArray().Any(ContainsDuplicateIds))
                 scan.UnsafeReplaces.Add(path);
@@ -320,7 +329,7 @@ internal static class ConfigEditorModel
         if (!JsonElement.DeepEquals(before, after))
             scan.MergedPaths.Add(path);
         foreach (var entry in before.EnumerateArray())
-            CollectDestructiveArrayPaths(entry, afterById[EntryId(entry)!], path + "[]", scan);
+            CollectDestructiveArrayPaths(entry, afterById[EntryId(entry)!], path + "[]", segments, idKeyedList ?? segments, scan);
     }
 
     private static bool IsIdKeyed(JsonElement array) =>
@@ -350,14 +359,12 @@ internal static class ConfigEditorModel
             ? value
             : null;
 
-    private static bool SameArrayIn(JsonElement root, JsonElement origin, string path)
+    // Segments name the outermost array, so nested id-keyed paths are checked as a whole.
+    private static bool SameArrayIn(JsonElement root, JsonElement origin, string[] segments)
     {
-        // Compare the outermost array so nested id-keyed paths are checked as a whole.
-        var arrayPath = path.Split("[]", 2)[0];
-        var inRoot = TryGetPath(root, arrayPath, out var current);
-        var inOrigin = TryGetPath(origin, arrayPath, out var original);
-        // A removal path always resolves in the snapshot it came from unless a key contains a dot,
-        // which the dotted path cannot address, so treat that as changed rather than skip the check.
+        var inRoot = TryGetPath(root, segments, out var current);
+        var inOrigin = TryGetPath(origin, segments, out var original);
+        // A removal path resolves in the snapshot it came from; treat anything else as changed.
         if (!inRoot && !inOrigin)
             return false;
         // Hidden values look the same in both snapshots even if another writer rotated them.

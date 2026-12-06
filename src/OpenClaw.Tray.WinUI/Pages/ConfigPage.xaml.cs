@@ -744,6 +744,14 @@ public sealed partial class ConfigPage : Page
                     InfoBarSeverity.Warning);
                 return;
             }
+            if (plan.AmbiguousReplacePaths.Count > 0)
+            {
+                ShowStatus(
+                    L("ConfigPage_StatusSaveFailedTitle"),
+                    Lf("ConfigPage_StatusAmbiguousListPathsMessageFormat", string.Join(", ", plan.AmbiguousReplacePaths)),
+                    InfoBarSeverity.Warning);
+                return;
+            }
             var result = await client.PatchConfigDetailedAsync(
                 plan.Updated, saveBase.BaseHash, replacePaths: plan.ReplacePaths, requireReplacePaths: plan.RemovesId);
             if (!result.Ok)

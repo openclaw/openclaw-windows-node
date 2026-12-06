@@ -5700,13 +5700,16 @@ Ouvrir Canaux dans le tableau de bord web.</value>
     <value>Cette version de la passerelle ne peut pas supprimer d&apos;entrées de ces listes. Vos modifications sont conservées. Mettez à jour la passerelle, puis enregistrez à nouveau.</value>
   </data>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
-    <value>Ces listes ont changé sur la passerelle après vos modifications, ou contiennent des valeurs masquées qui ne peuvent pas être comparées : {0}. Vos modifications sont conservées, mais les enregistrer maintenant pourrait supprimer des entrées ajoutées ailleurs. Ouvrez chaque section indiquée, sélectionnez Réinitialiser la section, puis modifiez à nouveau ces listes. Vos modifications dans les autres sections sont conservées.</value>
+    <value>Ces listes ont changé sur la passerelle après vos modifications, ou contiennent des valeurs masquées qui ne peuvent pas être comparées : {0}. Vos modifications sont conservées, mais les enregistrer maintenant pourrait supprimer des entrées ajoutées ailleurs. Ouvrez la section où vous avez fait la modification, sélectionnez Réinitialiser la section, puis modifiez à nouveau ces listes. Vos modifications dans les autres sections sont conservées.</value>
   </data>
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>Enregistrez ces modifications de liste séparément : {0}. Supprimer une entrée de l&apos;une de ces listes remplace cette liste dans chaque entrée, ce qui annulerait les modifications fusionnées dans les autres. Vos modifications sont conservées. Annulez les autres modifications de ces listes, enregistrez la suppression, puis refaites-les.</value>
   </data>
   <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
     <value>Corrigez les identifiants en double avant d&apos;enregistrer : {0}. Supprimer une entrée remplace toute cette liste, et une liste remplacée n&apos;est pas vérifiée pour les entrées qui partagent un identifiant. Vos modifications sont conservées. Donnez à chaque entrée un identifiant unique, puis enregistrez de nouveau.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>Ces listes ne peuvent pas être enregistrées depuis cette page : {0}. Un nom de paramètre contenant un point correspond aussi au chemin d&apos;un autre paramètre, donc la passerelle pourrait remplacer la mauvaise liste. Vos modifications sont conservées. Annulez la suppression dans ces listes, puis enregistrez de nouveau.</value>
   </data>
   <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
     <value>Ces modifications non enregistrées ont été faites pour une autre passerelle que celle actuellement connectée, elles n&apos;ont donc pas été enregistrées. Vos modifications sont conservées. Reconnectez-vous à cette passerelle pour les enregistrer, ou abandonnez-les.</value>

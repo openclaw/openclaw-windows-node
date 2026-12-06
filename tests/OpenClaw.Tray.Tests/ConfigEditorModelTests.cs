@@ -537,6 +537,31 @@ public class ConfigEditorModelTests
             current.RootElement, changes, Origins(changes, editBase.RootElement)).Conflicts);
     }
 
+    [Theory]
+    // Clearing a dotted-key list another writer appended to is a conflict, found by the removal check alone.
+    [InlineData("""{ "a": { "vendor.urls": ["x", "y"] } }""", """{ "a": { "vendor.urls": ["x", "y", "z"] } }""", "a.vendor.urls", null)]
+    // Nobody else changed it, so the removal saves.
+    [InlineData("""{ "a": { "vendor.urls": ["x", "y"] } }""", """{ "a": { "vendor.urls": ["x", "y"] } }""", null, null)]
+    // A literal "vendor.urls" key beside a nested vendor.urls list: Gateway could replace either, so Save is refused.
+    [InlineData("""{ "a": { "vendor.urls": ["x", "y"], "vendor": { "urls": ["p"] } } }""",
+        """{ "a": { "vendor.urls": ["x", "y"], "vendor": { "urls": ["p"] } } }""", null, "a.vendor.urls")]
+    // The same twin with a concurrent add to the literal list is also a conflict.
+    [InlineData("""{ "a": { "vendor.urls": ["x", "y"], "vendor": { "urls": ["p"] } } }""",
+        """{ "a": { "vendor.urls": ["x", "y", "z"], "vendor": { "urls": ["p"] } } }""", "a.vendor.urls", "a.vendor.urls")]
+    public void PrepareSave_ChecksAClearedDottedKeyListByItsKeySegments(
+        string origin, string current, string? conflict, string? ambiguous)
+    {
+        using var editBase = JsonDocument.Parse(origin);
+        using var now = JsonDocument.Parse(current);
+        var changes = new Dictionary<string, object?> { ["a"] = new Dictionary<string, object?> { ["vendor.urls"] = null } };
+
+        var plan = ConfigEditorModel.PrepareSave(now.RootElement, changes, Origins(changes, editBase.RootElement));
+
+        Assert.Equal(conflict is null ? [] : [conflict], plan.Conflicts);
+        Assert.Equal(ambiguous is null ? [] : [ambiguous], plan.AmbiguousReplacePaths);
+        Assert.Equal(["a.vendor.urls"], plan.ReplacePaths);
+    }
+
     [Fact]
     public void PrepareSave_ReportsAnAppendToAListAnotherWriterChanged()
     {

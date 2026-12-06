@@ -5700,13 +5700,16 @@
     <value>此网关版本无法从这些列表中删除条目。你的编辑已保留。请更新网关，然后重新保存。</value>
   </data>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
-    <value>这些列表在你编辑后已在网关上更改，或包含无法比较的隐藏值：{0}。你的编辑已保留，但现在保存可能会删除在其他地方添加的条目。请打开列出的每个部分，选择“重置部分”，然后重新编辑这些列表。你在其他部分中的编辑会保留。</value>
+    <value>这些列表在你编辑后已在网关上更改，或包含无法比较的隐藏值：{0}。你的编辑已保留，但现在保存可能会删除在其他地方添加的条目。请打开你进行编辑的部分，选择“重置部分”，然后重新编辑这些列表。你在其他部分中的编辑会保留。</value>
   </data>
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>请分别保存这些列表更改：{0}。从其中一个列表中删除条目会替换每个条目中的该列表，从而撤销合并到其他条目中的更改。你的编辑已保留。请放弃对这些列表的其他更改，保存删除操作，然后重新进行这些更改。</value>
   </data>
   <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
     <value>请先修复重复的 ID 再保存：{0}。删除条目会替换整个列表，而替换后的列表不会检查是否有条目共用同一个 ID。你的编辑已保留。请为每个条目设置唯一的 ID，然后再次保存。</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>无法从此页面保存这些列表：{0}。包含点号的设置名称也与另一个设置的路径匹配，因此网关可能会替换错误的列表。你的编辑已保留。请撤销对这些列表的删除，然后再次保存。</value>
   </data>
   <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
     <value>这些未保存的更改是针对另一个网关所做的，而不是当前连接的网关，因此未保存。你的编辑已保留。请重新连接到该网关后保存，或放弃这些更改。</value>
