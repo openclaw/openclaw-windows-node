@@ -536,6 +536,62 @@ public sealed class SshTunnelServiceTests
         }
     }
 
+    // An ssh process that survives Kill and the stop wait must keep its ports reported even after a
+    // later tunnel is started and stopped, and release them only when it actually exits.
+    [Fact]
+    public async Task IsLocalPortForwarded_KeepsEachSurvivingStoppedSshUntilItsOwnExit()
+    {
+        var first = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
+        var second = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
+        int? survivorPid = null;
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new SshTunnelService(NullLogger.Instance)
+        {
+            SshExecutable = FindFakeSsh(),
+            StopExitWaitMs = 200,
+            AfterRetiredForwardReleased = () => released.TrySetResult(),
+            KillForStop = process =>
+            {
+                if (survivorPid is null)
+                    survivorPid = process.Id;
+                else
+                    process.Kill(entireProcessTree: true);
+            },
+        };
+        try
+        {
+            service.EnsureStarted(first.User, first.Host, first.RemotePort, first.LocalPort);
+            Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(first, CancellationToken.None));
+            service.Stop();
+            Assert.NotNull(survivorPid);
+            Assert.True(service.IsLocalPortForwarded(first.LocalPort));
+
+            service.EnsureStarted(second.User, second.Host, second.RemotePort, second.LocalPort);
+            Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(second, CancellationToken.None));
+            service.Stop();
+
+            Assert.True(service.IsLocalPortForwarded(first.LocalPort));
+            Assert.False(service.IsLocalPortForwarded(second.LocalPort));
+
+            using (var survivor = System.Diagnostics.Process.GetProcessById(survivorPid!.Value))
+            {
+                survivor.Kill();
+                survivor.WaitForExit(10_000);
+            }
+            await released.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.False(service.IsLocalPortForwarded(first.LocalPort));
+        }
+        finally
+        {
+            if (survivorPid is { } pid)
+            {
+                try { using var leftover = System.Diagnostics.Process.GetProcessById(pid); leftover.Kill(); }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+            }
+        }
+    }
+
     private static string FindFakeSsh()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

@@ -2727,7 +2727,10 @@ public sealed partial class ConnectionPage : Page
             // never send a direct record's token to a loopback port an ssh forward may still hold.
             using var dispatchLease = GatewayDashboardLauncher.TryAcquireDirectDispatch(
                 url, CurrentApp.TryAcquireDashboardDispatchLease, CurrentApp.IsDashboardPortForwardedBySsh);
-            if (dispatchLease is null)
+            if (dispatchLease is null ||
+                _gatewayRegistry?.GetById(gwId) is not { SshTunnel: null } current ||
+                current.Url != rec.Url ||
+                current.OperatorSharedGatewayToken != rec.OperatorSharedGatewayToken)
             {
                 CurrentApp.ShowTransientConnectionError(
                     LocalizationHelper.GetString("ConnectionPage_SavedDashboardDispatchBlocked"));

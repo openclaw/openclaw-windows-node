@@ -190,7 +190,7 @@ public sealed class SetupDashboardHandoffTests
                     ? new(gatewayUrl, profile.Token, false, CredentialResolver.SourceSharedGatewayToken)
                     : new(gatewayUrl, "bootstrap", true, CredentialResolver.SourceBootstrapToken);
             },
-            url => { steps.Add("browser"); opened?.Add(url); return Task.FromResult(true); },
+            url => { steps.Add(profile.DispatchLeaseHeld ? "browser" : "browser-unleased"); opened?.Add(url); return Task.FromResult(true); },
             reportFailure,
             resolveSshTunnel: () => profile.Tunnel,
             waitForOwnedForward: async (tunnel, ct) =>
@@ -729,6 +729,7 @@ public sealed class SetupDashboardHandoffTests
 
         Assert.True(await launcher.OpenAsync());
         Assert.Contains("browser", steps);
+        Assert.DoesNotContain("browser-unleased", steps);
         Assert.False(profile.DispatchLeaseHeld);
     }
 

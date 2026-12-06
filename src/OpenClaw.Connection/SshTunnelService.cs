@@ -33,10 +33,22 @@ public sealed class SshTunnelService : ISshTunnelManager
     internal string SshExecutable { get; init; } = "ssh";
     internal Func<WindowsTcpListenerSnapshotResult> CaptureListeners { get; init; } = WindowsTcpListenerSnapshot.Capture;
     internal Action? BeforeStopKill { get; init; }
+    internal Action<Process> KillForStop { get; init; } = process => process.Kill(entireProcessTree: true);
+    internal int StopExitWaitMs { get; init; } = DefaultStopExitWaitMs;
+    internal Action? AfterRetiredForwardReleased { get; init; }
 
-    // The forward of an ssh process that Stop has claimed but that has not exited yet. It can still
-    // accept connections, so IsLocalPortForwarded keeps reporting it until the process is gone.
-    private SshTunnelConfig? _stoppingConfig;
+    private const int DefaultStopExitWaitMs = 3000;
+
+    // Forwards of ssh processes that Stop has claimed but that have not exited yet, keyed by process.
+    // They can still accept connections, so IsLocalPortForwarded keeps reporting each one until that
+    // process exits. Abandoned entries outlived the stop wait; their exit handler removes and disposes them.
+    private readonly Dictionary<Process, RetiringForward> _retiring = new();
+
+    private sealed class RetiringForward(SshTunnelConfig config)
+    {
+        public SshTunnelConfig Config { get; } = config;
+        public bool Abandoned { get; set; }
+    }
 
     /// <summary>
     /// True when an ssh process this service launched may hold <paramref name="port"/> as its forward
@@ -48,7 +60,14 @@ public sealed class SshTunnelService : ISshTunnelManager
     {
         lock (_stateLock)
         {
-            return HoldsPort(_process is not null ? _currentConfig : null, port) || HoldsPort(_stoppingConfig, port);
+            if (HoldsPort(_process is not null ? _currentConfig : null, port))
+                return true;
+            foreach (var retiring in _retiring.Values)
+            {
+                if (HoldsPort(retiring.Config, port))
+                    return true;
+            }
+            return false;
         }
     }
 
@@ -258,8 +277,8 @@ public sealed class SshTunnelService : ISshTunnelManager
             _lifecycleGeneration++;
             process = _process;
             stopping = process is not null ? _currentConfig : null;
-            if (stopping is not null)
-                _stoppingConfig = stopping;
+            if (process is not null && stopping is not null)
+                _retiring[process] = new RetiringForward(stopping);
             _process = null;
             _processStarted = false;
             _currentConfig = null;
@@ -282,8 +301,8 @@ public sealed class SshTunnelService : ISshTunnelManager
             BeforeStopKill?.Invoke();
             if (!process.HasExited)
             {
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit(3000);
+                KillForStop(process);
+                process.WaitForExit(StopExitWaitMs);
             }
             exited = process.HasExited;
         }
@@ -293,17 +312,30 @@ public sealed class SshTunnelService : ISshTunnelManager
         }
         finally
         {
-            if (exited)
+            var dispose = true;
+            lock (_stateLock)
             {
-                lock (_stateLock)
+                if (exited)
                 {
-                    if (ReferenceEquals(_stoppingConfig, stopping))
-                        _stoppingConfig = null;
+                    _retiring.Remove(process);
+                }
+                else if (_retiring.TryGetValue(process, out var retiring))
+                {
+                    // Still alive: keep reporting its ports and let its exit handler release them.
+                    retiring.Abandoned = true;
+                    dispose = false;
+                    _logger.Warn("SSH tunnel process did not exit after stop; its forward ports stay reserved until it exits");
                 }
             }
-            try { process.Dispose(); }
-            catch (Exception disposeEx) { _logger.Debug($"SshTunnelService.Stop: process dispose failed: {disposeEx.Message}"); }
+            if (dispose)
+                DisposeProcess(process);
         }
+    }
+
+    private void DisposeProcess(Process process)
+    {
+        try { process.Dispose(); }
+        catch (Exception disposeEx) { _logger.Debug($"SshTunnelService.Stop: process dispose failed: {disposeEx.Message}"); }
     }
 
     public void ResetNotConfigured()
@@ -367,6 +399,22 @@ public sealed class SshTunnelService : ISshTunnelManager
 
         process.Exited += (_, _) =>
         {
+            var disposeRetired = false;
+            lock (_stateLock)
+            {
+                if (_retiring.TryGetValue(process, out var retiring))
+                {
+                    _retiring.Remove(process);
+                    disposeRetired = retiring.Abandoned;
+                }
+            }
+            if (disposeRetired)
+            {
+                DisposeProcess(process);
+                AfterRetiredForwardReleased?.Invoke();
+                return;
+            }
+
             SshTunnelExit? tunnelExit = null;
             lock (_stateLock)
             {
