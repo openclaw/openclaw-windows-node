@@ -5706,6 +5706,9 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>Sla deze lijstwijzigingen afzonderlijk op: {0}. Als u een item uit een van deze lijsten verwijdert, wordt die lijst in elk item vervangen, waardoor wijzigingen die in de andere zijn samengevoegd ongedaan worden gemaakt. Uw bewerkingen blijven behouden. Verwijder de andere wijzigingen in deze lijsten, sla de verwijdering op en breng ze daarna opnieuw aan.</value>
   </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Herstel dubbele id&apos;s voordat u opslaat: {0}. Als u een item verwijdert, wordt deze hele lijst vervangen, en een vervangen lijst wordt niet gecontroleerd op items met dezelfde id. Uw wijzigingen blijven bewaard. Geef elk item een unieke id en sla opnieuw op.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Opslaan mislukt</value>
   </data>

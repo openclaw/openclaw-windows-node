@@ -5705,6 +5705,9 @@
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>请分别保存这些列表更改：{0}。从其中一个列表中删除条目会替换每个条目中的该列表，从而撤销合并到其他条目中的更改。你的编辑已保留。请放弃对这些列表的其他更改，保存删除操作，然后重新进行这些更改。</value>
   </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>请先修复重复的 ID 再保存：{0}。删除条目会替换整个列表，而替换后的列表不会检查是否有条目共用同一个 ID。你的编辑已保留。请为每个条目设置唯一的 ID，然后再次保存。</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>保存失败</value>
   </data>

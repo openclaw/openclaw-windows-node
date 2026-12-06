@@ -16,9 +16,10 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
 
 /// <summary>
 /// A prepared Config page save. Send it only when <see cref="Conflicts"/>,
-/// <see cref="ShiftedRedactions"/> and <see cref="MixedListEdits"/> are empty. <see cref="RemovesId"/>
-/// marks a save that drops an id-keyed entry, which Gateways without replacePaths would silently keep.
+/// <see cref="ShiftedRedactions"/>, <see cref="MixedListEdits"/> and <see cref="DuplicateIdReplaces"/> are empty. <see cref="RemovesId"/>
+/// marks a save that drops an id-keyed entry, or clears a list whose ids may be hidden, which Gateways without replacePaths would silently keep.
 /// <see cref="MixedListEdits"/> lists nested replace paths that would also replace a list this save merges.
+/// <see cref="DuplicateIdReplaces"/> lists replaced lists whose remaining entries hold duplicate ids, which a replace would not reject.
 /// </summary>
 internal sealed record ConfigSavePlan(
     JsonElement Updated,
@@ -26,7 +27,8 @@ internal sealed record ConfigSavePlan(
     IReadOnlyList<string> Conflicts,
     IReadOnlyList<string> ShiftedRedactions,
     bool RemovesId,
-    IReadOnlyList<string> MixedListEdits);
+    IReadOnlyList<string> MixedListEdits,
+    IReadOnlyList<string> DuplicateIdReplaces);
 
 internal static class ConfigEditorModel
 {
@@ -150,6 +152,8 @@ internal static class ConfigEditorModel
         public SortedSet<string> Paths { get; } = new(StringComparer.Ordinal);
         // Id-keyed arrays the save changes but leaves to Gateway's merge by id.
         public SortedSet<string> MergedPaths { get; } = new(StringComparer.Ordinal);
+        // Replaced arrays whose remaining entries hold duplicate ids, which a replace would not validate.
+        public SortedSet<string> UnsafeReplaces { get; } = new(StringComparer.Ordinal);
         public bool RemovesId { get; set; }
     }
 
@@ -193,7 +197,7 @@ internal static class ConfigEditorModel
         // Gateway applies a path[].field replace path to that field in every entry, so it would also
         // replace a sibling's list that this save merges, skipping its merge and duplicate-id checks.
         IReadOnlyList<string> mixed = [.. scan.Paths.Where(path => path.Contains("[]", StringComparison.Ordinal) && scan.MergedPaths.Contains(path))];
-        return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed);
+        return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed, [.. scan.UnsafeReplaces]);
     }
 
     private static void CollectDestructiveArrayPaths(
@@ -212,6 +216,11 @@ internal static class ConfigEditorModel
             else if (!PreservesEntries(before, after))
             {
                 scan.Paths.Add(path);
+                // Hidden ids make the list look id-less, but an older Gateway still merges it by id and would keep removed entries.
+                scan.RemovesId |= before.EnumerateArray().Any(entry =>
+                    entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("id", out _));
+                if (ContainsDuplicateIds(after))
+                    scan.UnsafeReplaces.Add(path);
             }
             return;
         }
@@ -249,6 +258,9 @@ internal static class ConfigEditorModel
         if (removesId)
         {
             scan.Paths.Add(path);
+            // A replace skips Gateway's duplicate-id check for the lists inside the surviving entries.
+            if (after.EnumerateArray().Any(ContainsDuplicateIds))
+                scan.UnsafeReplaces.Add(path);
             return;
         }
         if (!JsonElement.DeepEquals(before, after))
@@ -259,6 +271,21 @@ internal static class ConfigEditorModel
 
     private static bool IsIdKeyed(JsonElement array) =>
         array.EnumerateArray().All(entry => EntryId(entry) is not null);
+
+    private static bool ContainsDuplicateIds(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+            return value.EnumerateObject().Any(property => ContainsDuplicateIds(property.Value));
+        if (value.ValueKind != JsonValueKind.Array)
+            return false;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in value.EnumerateArray())
+        {
+            if (EntryId(entry) is { } id && !ids.Add(id))
+                return true;
+        }
+        return value.EnumerateArray().Any(ContainsDuplicateIds);
+    }
 
     private static string? EntryId(JsonElement entry) =>
         entry.ValueKind == JsonValueKind.Object &&

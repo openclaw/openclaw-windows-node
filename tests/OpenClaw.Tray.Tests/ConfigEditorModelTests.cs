@@ -316,7 +316,8 @@ public class ConfigEditorModelTests
             ["agents.list"] = new[] { new Dictionary<string, object?> { ["id"] = Redacted, ["token"] = "b" } },
         }, null);
         Assert.Equal(["agents.list"], hiddenIdPlan.ShiftedRedactions);
-        Assert.False(hiddenIdPlan.RemovesId);
+        // Hidden ids may still be ids to an older Gateway, so the plain retry is disabled.
+        Assert.True(hiddenIdPlan.RemovesId);
     }
 
     [Fact]
@@ -378,6 +379,45 @@ public class ConfigEditorModelTests
         Assert.Empty(Save("""
             [{ "id": "a", "tools": [{ "id": "x" }, { "id": "y" }] }, { "id": "b", "tools": [{ "id": "z", "mode": "write" }] }]
             """).MixedListEdits);
+    }
+
+    [Fact]
+    public void PrepareSave_BlocksReplacingAListWhoseRemainingEntriesHaveDuplicateChildIds()
+    {
+        // Removing agent "b" replaces agents.list, and a replace skips the duplicate-id check for tools inside "a".
+        using var document = JsonDocument.Parse("""
+            { "agents": { "list": [
+              { "id": "a", "tools": [{ "id": "x" }] },
+              { "id": "b" }
+            ] } }
+            """);
+        ConfigSavePlan Save(string json)
+        {
+            using var value = JsonDocument.Parse(json);
+            return ConfigEditorModel.PrepareSave(document.RootElement,
+                new Dictionary<string, object?> { ["agents.list"] = value.RootElement.Clone() }, null);
+        }
+
+        var duplicateChild = Save("""[{ "id": "a", "tools": [{ "id": "x" }, { "id": "x" }] }]""");
+        Assert.Equal(["agents.list"], duplicateChild.DuplicateIdReplaces);
+        var unique = Save("""[{ "id": "a", "tools": [{ "id": "x" }, { "id": "y" }] }]""");
+        Assert.Empty(unique.DuplicateIdReplaces);
+        Assert.Equal(["agents.list"], unique.ReplacePaths);
+    }
+
+    [Fact]
+    public void PrepareSave_ClearingAListWithHiddenIdsDisablesThePlainRetry()
+    {
+        // An older Gateway merges this list by its (hidden) ids and would keep every entry.
+        using var document = JsonDocument.Parse("""
+            { "hooks": [{ "id": "__OPENCLAW_REDACTED__", "url": "a" }, { "id": "__OPENCLAW_REDACTED__", "url": "b" }] }
+            """);
+
+        var plan = ConfigEditorModel.PrepareSave(document.RootElement,
+            new Dictionary<string, object?> { ["hooks"] = Array.Empty<object?>() }, null);
+
+        Assert.Equal(["hooks"], plan.ReplacePaths);
+        Assert.True(plan.RemovesId);
     }
 
     [Fact]

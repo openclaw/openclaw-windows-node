@@ -5705,6 +5705,9 @@
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>請分別儲存這些清單變更：{0}。從其中一個清單移除項目會取代每個項目中的該清單，進而復原合併到其他項目的變更。您的編輯已保留。請捨棄對這些清單的其他變更，儲存移除動作，然後再重新進行這些變更。</value>
   </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>請先修正重複的 ID 再儲存：{0}。刪除項目會取代整個清單，而取代後的清單不會檢查是否有項目共用同一個 ID。您的編輯已保留。請為每個項目設定唯一的 ID，然後再次儲存。</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>儲存失敗</value>
   </data>
