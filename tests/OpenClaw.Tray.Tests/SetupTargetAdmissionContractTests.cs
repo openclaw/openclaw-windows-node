@@ -1,0 +1,63 @@
+namespace OpenClaw.Tray.Tests;
+
+/// <summary>
+/// Source contracts for the tray's shared WSL setup-target admission. Both owners are WinUI-hosted
+/// and only covered by source shape: a tray must not start gateway consumers against a target
+/// another setup run may replace, and local gateway removal must release the tray's lease for the
+/// child uninstall process that opens the same target exclusively.
+/// </summary>
+public sealed class SetupTargetAdmissionContractTests
+{
+    [Fact]
+    public void Startup_StartsGatewayConsumersOnlyAfterTargetAdmission()
+    {
+        var app = Read("src", "OpenClaw.Tray.WinUI", "App.xaml.cs");
+
+        Assert.Contains(
+            """
+                    if (TryAdmitSetupTarget(out var setupTargetMessage))
+                    {
+                        StartGatewayConsumers();
+                    }
+                    else
+            """.Replace("\r\n", "\n"),
+            app.Replace("\r\n", "\n"),
+            StringComparison.Ordinal);
+
+        var retry = app.IndexOf("private async Task RetrySetupTargetAdmissionAsync()", StringComparison.Ordinal);
+        Assert.True(retry > 0, "Deferred gateway consumers need a bounded admission retry.");
+        Assert.Contains(
+            "if (!TryAdmitSetupTarget(out _))\n                continue;",
+            app.Replace("\r\n", "\n"),
+            StringComparison.Ordinal);
+
+        var initialize = app.IndexOf("InitializeGatewayClient();", StringComparison.Ordinal);
+        Assert.True(initialize > 0, "Gateway initialization call missing.");
+        Assert.Equal(initialize, app.LastIndexOf("InitializeGatewayClient();", StringComparison.Ordinal));
+        Assert.True(
+            initialize > app.IndexOf("void StartGatewayConsumers()", StringComparison.Ordinal),
+            "The only gateway initialization call must live in the admitted consumer starter.");
+    }
+
+    [Fact]
+    public void LocalGatewayRemoval_ReleasesTheTrayLeaseForTheUninstallChild()
+    {
+        var page = Read("src", "OpenClaw.Tray.WinUI", "Pages", "SettingsPage.xaml.cs");
+
+        var suspension = page.IndexOf(
+            "SuspendSetupTargetLeaseForExclusiveOperation()",
+            StringComparison.Ordinal);
+        Assert.True(suspension > 0, "Local gateway removal must release the tray's shared target lease.");
+
+        var start = page.IndexOf("Process.Start(psi)", StringComparison.Ordinal);
+        Assert.True(start > suspension, "The lease must be released before the uninstall child starts.");
+
+        Assert.Contains(
+            "setupTargetLeaseHandoff?.Dispose();",
+            page,
+            StringComparison.Ordinal);
+    }
+
+    private static string Read(params string[] parts)
+        => File.ReadAllText(Path.Combine(new[] { TestRepositoryPaths.GetRepositoryRoot() }.Concat(parts).ToArray()));
+}

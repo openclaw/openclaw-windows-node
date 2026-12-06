@@ -49,7 +49,7 @@ public class SetupTargetLeaseTests : IDisposable
             Assert.False(SetupRunLock.TryAcquire(otherProfileDataDir, _localDir, out var setup, out var message));
             Assert.Null(setup);
             Assert.Contains("OpenClaw Companion or another setup run", message);
-            Assert.Contains(SetupRunLock.TargetLockFileName, message);
+            Assert.Contains(SetupTargetLease.TargetLockFileName, message);
         }
     }
 
@@ -97,7 +97,7 @@ public class SetupTargetLeaseTests : IDisposable
     public void GetLeasePath_UsesTheSetupRunLockTargetName()
     {
         Assert.Equal(
-            Path.Combine(_localDir, SetupRunLock.TargetLockFileName),
+            Path.Combine(_localDir, SetupTargetLease.TargetLockFileName),
             SetupTargetLease.GetLeasePath(_localDir));
     }
 }

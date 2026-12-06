@@ -154,8 +154,14 @@ public sealed class CreateWslInstanceStep : SetupStep
                 return StepResult.Fail($"App-owned WSL install path '{installPath}' is a reparse point; remove it manually and retry setup.");
 
             // The distro cleanup step only inspects directories, so a plain file at the managed
-            // install path carries no ownership proof. Removing it needs the same explicit consent
-            // as unregistering an unowned distro or deleting an unowned data directory.
+            // install path carries no ownership proof. PreserveExisting wins over destructive
+            // consent, so a caller that asked setup to leave existing state alone keeps the file
+            // even when consent was also supplied.
+            if (ctx.Config.PreserveExisting)
+                return BuildUnownedInstallPathFailure(ctx, installPath);
+
+            // Removing unproven state needs the same explicit consent as unregistering an
+            // unowned distro or deleting an unowned data directory.
             if (!CleanupStaleDistroStep.HasExplicitDestructiveConsent(ctx, distro))
                 return BuildUnownedInstallPathFailure(ctx, installPath);
 

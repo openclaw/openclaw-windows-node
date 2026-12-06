@@ -18,6 +18,9 @@ namespace OpenClaw.SetupEngine;
 /// </summary>
 public sealed class SetupTargetLease : IDisposable
 {
+    /// <summary>Shared-target file a running tray leases and a setup run opens exclusively.</summary>
+    public const string TargetLockFileName = "setup-target.lock";
+
     private FileStream? _stream;
 
     private SetupTargetLease(FileStream stream) => _stream = stream;
@@ -27,7 +30,7 @@ public sealed class SetupTargetLease : IDisposable
 
     /// <summary>Gets the lease file a setup run opens exclusively.</summary>
     public static string GetLeasePath(string localDataDir) =>
-        Path.Combine(localDataDir, SetupRunLock.TargetLockFileName);
+        Path.Combine(localDataDir, TargetLockFileName);
 
     /// <summary>
     /// Takes the shared lease. Trays in independent profiles coexist because every lease shares

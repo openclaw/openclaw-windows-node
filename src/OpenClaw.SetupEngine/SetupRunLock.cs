@@ -15,9 +15,6 @@ public sealed class SetupRunLock : IDisposable
 {
     private const string RunLockFileName = "setup.lock";
 
-    /// <summary>Shared-target file a running tray leases and a setup run opens exclusively.</summary>
-    public const string TargetLockFileName = "setup-target.lock";
-
     private readonly FileStream _runStream;
     private readonly string _runPath;
     private readonly FileStream _targetStream;
@@ -45,7 +42,7 @@ public sealed class SetupRunLock : IDisposable
             return false;
         }
 
-        var targetPath = Path.Combine(localDataDir, TargetLockFileName);
+        var targetPath = Path.Combine(localDataDir, SetupTargetLease.TargetLockFileName);
         FileStream? targetStream;
         try
         {
