@@ -554,6 +554,10 @@ public sealed class SetupDashboardHandoffTests
         var started = 0;
         Assert.False(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
             () => SshProfile, false, () => null, _ => { started++; return true; }, () => true));
+        // No lifecycle lease available (held, or no connection manager yet): the legacy tunnel is not started either.
+        Assert.False(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => null, legacyTunnelConfigured: true, () => null,
+            _ => { started++; return true; }, () => { started++; return true; }));
         // No profile at the first read (so no lease was needed), then an SSH profile appears: not started unleased.
         GatewayRecord? active = null;
         Assert.False(GatewayDashboardLauncher.EnsureActiveProfileTunnel(

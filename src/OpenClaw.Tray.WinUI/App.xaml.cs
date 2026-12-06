@@ -4425,17 +4425,16 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         GatewayDashboardLauncher.EnsureActiveProfileTunnel(
             () => _gatewayRegistry?.GetActive(),
             _settings is { UseSshTunnel: true },
-            _connectionManager is { } connectionManager
-                ? () =>
-                {
-                    // A gateway switch or setup apply stops and restarts the tunnel under this lease.
-                    // Try-acquire never blocks, so this cannot deadlock with a lease holder.
-                    var lease = connectionManager.TryAcquireGatewayLifecycleLease();
-                    if (lease is null)
-                        Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
-                    return lease;
-                }
-                : null,
+            () =>
+            {
+                // A gateway switch or setup apply stops and restarts the tunnel under this lease.
+                // Try-acquire never blocks, so this cannot deadlock with a lease holder. Without a
+                // connection manager (before startup or after shutdown) no lease exists: fail closed.
+                var lease = _connectionManager?.TryAcquireGatewayLifecycleLease();
+                if (lease is null)
+                    Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
+                return lease;
+            },
             StartDashboardProfileTunnel,
             EnsureSshTunnelConfigured);
 

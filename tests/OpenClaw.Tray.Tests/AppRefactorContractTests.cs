@@ -635,7 +635,7 @@ public sealed class AppRefactorContractTests
         AssertInOrder(ensure,
             "GatewayDashboardLauncher.EnsureActiveProfileTunnel(",
             "() => _gatewayRegistry?.GetActive(),",
-            "connectionManager.TryAcquireGatewayLifecycleLease()",
+            "_connectionManager?.TryAcquireGatewayLifecycleLease()",
             "StartDashboardProfileTunnel,",
             "EnsureSshTunnelConfigured);",
             "_sshTunnelService.EnsureStartedForDashboard(tunnel);");

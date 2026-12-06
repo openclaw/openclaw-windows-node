@@ -59,7 +59,7 @@ internal sealed class GatewayDashboardLauncher(
     internal static bool EnsureActiveProfileTunnel(
         Func<GatewayRecord?> readActive,
         bool legacyTunnelConfigured,
-        Func<IDisposable?>? tryAcquireLifecycleLease,
+        Func<IDisposable?> tryAcquireLifecycleLease,
         Func<SshTunnelConfig, bool> startProfileTunnel,
         Func<bool> startLegacyTunnel)
     {
@@ -67,8 +67,9 @@ internal sealed class GatewayDashboardLauncher(
         if (first is { SshTunnel: null })
             return true;
         var needsLease = first is not null || legacyTunnelConfigured;
-        using var lease = needsLease ? tryAcquireLifecycleLease?.Invoke() : null;
-        if (needsLease && tryAcquireLifecycleLease is not null && lease is null)
+        // A null lease (held elsewhere, or no lifecycle owner yet) means no tunnel is started.
+        using var lease = needsLease ? tryAcquireLifecycleLease() : null;
+        if (needsLease && lease is null)
             return false;
         var active = readActive();
         if (active is null)
