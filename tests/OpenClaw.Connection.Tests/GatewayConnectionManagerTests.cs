@@ -1021,6 +1021,121 @@ public class GatewayConnectionManagerTests : IDisposable
             e => e.Message == "Cancelled the pending endpoint verification retry");
     }
 
+    // A switch that starts before the initial connect arms its retry must still supersede it.
+    [Fact]
+    public async Task NativeGateway_SwitchBeforeRetryIsArmedStillCancelsIt()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var ensureEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEnsure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ensureCount = 0;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            DuringEnsure = async _ =>
+            {
+                ensureEntered.TrySetResult();
+                await releaseEnsure.Task;
+            },
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        var connect = manager.ConnectAsync();
+        await ensureEntered.Task.WaitAsync(StepTimeout);
+        var switchTask = manager.SwitchGatewayAsync("remote");
+        releaseEnsure.SetResult();
+        await connect.WaitAsync(StepTimeout);
+        await switchTask.WaitAsync(StepTimeout);
+
+        // Never released: only the switch's cancellation can end the armed retry.
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+        Assert.Equal(1, Volatile.Read(ref ensureCount));
+        Assert.DoesNotContain("ws://127.0.0.1:18789", _factory.CreatedGatewayUrls);
+    }
+
+    // The setup code's forced bootstrap credential applies only to its own attempt, so a retry
+    // armed there would reconnect with the stored device credential instead.
+    [Fact]
+    public async Task NativeGateway_FailedSetupCodeDoesNotArmRetry()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        var result = await manager.ApplySetupCodeAsync(
+            BuildSetupCode("ws://127.0.0.1:18789", "bootstrap-token"));
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+        Assert.Equal(0, delay.CallCount);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
+            e => e.Message.Contains("Retrying endpoint verification", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task NativeGateway_EachRetryDisposesItsOwnCancellationSource()
+    {
+        SetupNativeGateway();
+        var sources = new List<CancellationTokenSource>();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: _ => Task.CompletedTask, nativeGatewayRuntime: runtime);
+        manager.EndpointAuthorizationRetrySourceCreated = s => { lock (sources) sources.Add(s); };
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() =>
+            manager.Diagnostics.GetAll().Any(e => e.Message.Contains("Stopped automatic endpoint verification retries")));
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+
+        CancellationTokenSource[] created;
+        lock (sources) created = [.. sources];
+        Assert.Equal(5, created.Length);
+        Assert.Equal(created.Length, created.Distinct().Count());
+        Assert.All(created, s => Assert.Throws<ObjectDisposedException>(() => s.Token));
+    }
+
+    // Each retry links to the original caller, not to a disposed predecessor.
+    [Fact]
+    public async Task NativeGateway_CallerCancellationStillReachesALaterRetry()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        using var caller = new CancellationTokenSource();
+
+        await manager.ConnectAsync(null, caller.Token);
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        delay.Release();
+        await WaitUntilAsync(() => delay.CallCount == 2);
+        runtime.StartException = null;
+        caller.Cancel();
+
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+        Assert.Empty(_factory.CreatedCredentials);
+    }
+
     private sealed class GatedRetryDelay
     {
         private readonly SemaphoreSlim _released = new(0);

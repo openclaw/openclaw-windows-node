@@ -730,11 +730,15 @@ any client exists, a retryable denial of the initial connect is retried by
 (`EndpointAuthorizationRetryDelays`) that re-verifies ownership on every
 attempt; a newer connect, Gateway switch, user disconnect, cancellation or
 disposal abandons it, and terminal denials are never retried. Each retry
-attempt owns a fresh cancellation source that also cancels its ownership
-preflight; every user-initiated transition (connect, reconnect, disconnect,
-user disconnect, switch, setup code, shared-token connect, node-only connect)
-and disposal cancel it before waiting on the transition semaphore, so an
-in-flight retry cannot hold them for a startup wait. Automatic repair and SSH
+attempt owns a fresh cancellation source, linked to the original caller's
+token and disposed when that attempt ends, that also cancels its ownership
+preflight and backoff; every user-initiated transition (connect, reconnect,
+disconnect, user disconnect, switch, setup code, shared-token connect,
+node-only connect) and disposal cancel it before waiting on the transition
+semaphore, so an in-flight retry cannot hold them for a startup wait, and
+again after acquiring it, so a retry armed by the connect they waited behind
+is superseded too. A setup-code connect never arms a retry, because its forced
+bootstrap credential applies only to that attempt. Automatic repair and SSH
 tunnel recovery are background work, SSH tunnel restart is bounded by its own
 timeout and never applies to the native Gateways that retry, and the
 setup-completion conditional disconnect acts only when its snapshot still
