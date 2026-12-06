@@ -272,7 +272,9 @@ public abstract class WebSocketClientBase : IDisposable
     /// <see cref="ReconnectAuthorizationAsync"/> admits the first dial as well as later ones.
     /// Use when the endpoint is not yet authorized, for example a Gateway that is still starting.
     /// If the authorization delegate is later removed, the loop fails closed instead of dialing.
-    /// The wait ends when the client is disposed.
+    /// If the delegate is replaced while an authorization is in progress, that authorization's allow
+    /// does not dial; the loop treats it as a terminal denial and the wait ends.
+    /// The wait also ends when the client is disposed.
     /// </summary>
     public Task ConnectWhenReconnectAuthorizedAsync()
     {
