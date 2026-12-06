@@ -5291,6 +5291,9 @@
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>此已儲存的閘道位址無法開啟儀表板。請編輯已儲存的閘道，並使用 http、https、ws 或 wss 位址。</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>此已儲存的閘道使用的 SSH 通道未處於作用中狀態，因此未開啟儀表板。請先連線到此閘道。</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>連線失敗</value>
   </data>

@@ -2678,6 +2678,20 @@ public sealed partial class ConnectionPage : Page
         if (rec == null) return;
         try
         {
+            // An SSH-tunnel record must use the tray launcher, which sends credentials only after its own ssh
+            // owns the local forward. Do not start a second tunnel for an inactive record.
+            if (rec.SshTunnel is not null)
+            {
+                if (_gatewayRegistry?.GetActive()?.Id == rec.Id)
+                {
+                    await ((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedProfileId: rec.Id);
+                    return;
+                }
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardSshTunnelInactive"));
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
             {
                 var provenanceService = CurrentApp.ManagedLocalPortProvenance;
