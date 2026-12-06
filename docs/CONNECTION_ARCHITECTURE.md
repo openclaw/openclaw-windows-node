@@ -515,12 +515,15 @@ native operator inspection for the assistant-media HTTP credential. Before the
 HTTP credential is published or an allow returned, the manager rechecks the
 connection generation, user disconnect intent, cancellation, the registry's
 active Gateway and the record's credential-bearing fields, including its operator
-authentication mode; any change denies the
+authentication mode and resolved managed distro (stored or derived from a legacy
+`Local (<distro>)` name); any change denies the
 handoff and clears the HTTP credential. This recovers retryable states the
 native runtime already reports, such as an externally started Gateway that is
-still starting. Runtime states that `IsolatedGatewayRuntime` classifies as
-terminal, including a logon race the runtime does not report as retryable,
-remain terminal and still need a manual Reconnect.
+still starting or an inspection that is temporarily unavailable. Runtime states
+that `IsolatedGatewayRuntime` classifies as terminal, such as Companion's own
+start ending without a Gateway on the selected port, or a `running` state that
+reports no port before its listener appears, remain terminal and still need a
+manual Reconnect.
 
 `OpenClawGatewayClient.HandshakeObserved` exposes a separate, typed local
 observation stream. Each socket attempt has its transport generation, including

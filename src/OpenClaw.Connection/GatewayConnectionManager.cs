@@ -2893,6 +2893,10 @@ public sealed class GatewayConnectionManager :
             current.SetupManagedDistroName,
             expected.SetupManagedDistroName,
             StringComparison.Ordinal) &&
+        string.Equals(
+            GatewayRecordEditing.ResolveManagedDistroName(current),
+            GatewayRecordEditing.ResolveManagedDistroName(expected),
+            StringComparison.Ordinal) &&
         current.SshTunnel == expected.SshTunnel;
 
     private async Task HandleHandshakeSucceededAsync(long gen)

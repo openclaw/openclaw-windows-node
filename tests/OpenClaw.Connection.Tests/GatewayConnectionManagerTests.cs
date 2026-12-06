@@ -1468,14 +1468,18 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("registry-edit")]
     [InlineData("selection")]
     [InlineData("tailscale-toggle")]
+    [InlineData("legacy-distro")]
     public async Task HandshakeAuthorization_DeniesWhenSupersededDuringHttpCredentialCheck(string interruption)
     {
+        // The legacy row stores no distro; its managed distro comes from the "Local (<distro>)" name.
+        bool legacy = interruption == "legacy-distro";
         _registry.AddOrUpdate(new GatewayRecord
         {
             Id = "gw-local",
             Url = "ws://localhost:18789",
             IsLocal = true,
-            SetupManagedDistroName = "OpenClawGateway",
+            FriendlyName = legacy ? "Local (OpenClawGateway)" : null,
+            SetupManagedDistroName = legacy ? null : "OpenClawGateway",
             SharedGatewayToken = "shared-http-token",
         });
         _registry.SetActive("gw-local");
@@ -1532,6 +1536,10 @@ public class GatewayConnectionManagerTests : IDisposable
             {
                 OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
             });
+        }
+        else if (legacy)
+        {
+            _registry.AddOrUpdate(_registry.GetById("gw-local")! with { FriendlyName = "Local (OtherDistro)" });
         }
         releaseHttp.SetResult();
         var result = await handshake.WaitAsync(StepTimeout);
