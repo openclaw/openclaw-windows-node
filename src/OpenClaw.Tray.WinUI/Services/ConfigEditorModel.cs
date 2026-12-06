@@ -418,6 +418,49 @@ internal static class ConfigEditorModel
         return relative.Count == 0 ? section.Clone() : ApplyChanges(section, relative);
     }
 
+    /// <summary>
+    /// Applies draft baselines to a section. A null baseline means the path was absent, so its key is
+    /// removed rather than written as JSON null, which would hide the schema default it showed.
+    /// </summary>
+    public static JsonElement ApplyRelativeBaselines(
+        JsonElement section,
+        string sectionPath,
+        IReadOnlyDictionary<string, object?> baselines)
+    {
+        var relative = RelativeChangesFor(sectionPath, baselines);
+        if (relative.Count == 0)
+            return section.Clone();
+
+        var node = JsonNode.Parse(section.GetRawText()) ?? new JsonObject();
+        foreach (var (path, value) in relative)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                continue;
+            if (value is null)
+                RemovePath(node, path);
+            else
+                SetPath(node, path, JsonSerializer.SerializeToNode(value));
+        }
+
+        using var document = JsonDocument.Parse(node.ToJsonString());
+        return document.RootElement.Clone();
+    }
+
+    private static void RemovePath(JsonNode node, string dotPath)
+    {
+        var segments = dotPath.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var current = node;
+        foreach (var segment in segments[..^1])
+        {
+            if (current is not JsonObject obj || obj[segment] is not { } child)
+                return;
+            current = child;
+        }
+
+        if (segments.Length > 0 && current is JsonObject target)
+            target.Remove(segments[^1]);
+    }
+
     public static object? CoerceNumber(double value, string schemaType)
     {
         if (schemaType == "integer")

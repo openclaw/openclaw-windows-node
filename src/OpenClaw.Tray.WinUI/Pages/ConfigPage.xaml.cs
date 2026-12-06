@@ -83,6 +83,11 @@ public sealed partial class ConfigPage : Page
 
     private readonly Dictionary<TreeViewNode, (string Path, JsonElement Element)> _nodeMap = new();
     private readonly Dictionary<string, object?> _pendingChanges = new(StringComparer.Ordinal);
+    // The value each drafted path showed when its draft started (null when absent), kept until the draft clears.
+    private readonly Dictionary<string, object?> _draftBaselines = new(StringComparer.Ordinal);
+    private (string Path, JsonElement Baseline) _detailBaseline;
+    // The open editor shows an older list than the Gateway's; the next detail render refreshes it.
+    private bool _detailRefreshPending;
     private readonly Dictionary<string, string> _validationErrors = new(StringComparer.Ordinal);
 
     public ConfigPage()
@@ -438,6 +443,14 @@ public sealed partial class ConfigPage : Page
         if (!_lastSchema.HasValue)
             return;
 
+        // Every render shows the current Gateway config, so a deferred refresh is complete.
+        if (_detailRefreshPending)
+        {
+            _detailRefreshPending = false;
+            if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
+                _editSnapshot = _serverSnapshot;
+        }
+
         if (_searchField is { } target && target.Section != path) _searchField = null;
         DetailPanel.Children.Clear();
         DetailPlaceholder.Visibility = Visibility.Collapsed;
@@ -448,6 +461,11 @@ public sealed partial class ConfigPage : Page
 
         var nodeSchema = ConfigEditorModel.ResolveSchemaAtPath(GetSchemaRoot(_lastSchema.Value), path);
         var displayElement = ConfigEditorModel.ApplyRelativeChanges(element, path, _pendingChanges);
+        // Sensitive arrays compare edits with what was shown before the user touched them: the Gateway
+        // value for lists without a draft, and the value captured when the draft started for drafted lists.
+        PruneDraftBaselines();
+        var baseline = ConfigEditorModel.ApplyRelativeBaselines(element, path, _draftBaselines);
+        _detailBaseline = (path, baseline);
         var sectionDirty = CountPathsUnder(path, _pendingChanges.Keys) > 0;
         ResetSectionButton.Visibility = sectionDirty ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedJsonPreview(path, element, displayElement);
@@ -460,7 +478,7 @@ public sealed partial class ConfigPage : Page
             if (TryBuildRootLeafSchema(nodeSchema, out var leafSchema))
             {
                 var editor = new SchemaConfigEditor();
-                editor.LoadSchema(leafSchema, displayElement);
+                editor.LoadSchema(leafSchema, displayElement, baseline);
                 editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
                 editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
                 DetailPanel.Children.Add(editor);
@@ -493,7 +511,7 @@ public sealed partial class ConfigPage : Page
         if (nodeSchema.HasValue && displayElement.ValueKind == JsonValueKind.Object)
         {
             var editor = new SchemaConfigEditor();
-            editor.LoadSchema(nodeSchema.Value, displayElement);
+            editor.LoadSchema(nodeSchema.Value, displayElement, baseline);
             editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
             editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
             DetailPanel.Children.Add(editor);
@@ -535,11 +553,13 @@ public sealed partial class ConfigPage : Page
         if (!_serverSnapshot.HasRoot && !_editSnapshot.HasRoot)
             return;
 
-        // Invalid JSON drops its pending change but keeps a validation error; its edits still started from _editSnapshot.
-        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && _serverSnapshot.HasRoot)
+        // A stale editor, or one with invalid JSON, keeps the save base it was rendered from until it is refreshed.
+        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && !_detailRefreshPending && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
-        var shown = _detailRenderedFrom.HasRoot ? _detailRenderedFrom
+        PruneDraftBaselines();
+
+        var shownConfig = _detailRenderedFrom.HasRoot ? _detailRenderedFrom
             : _serverSnapshot.HasRoot ? _serverSnapshot : _editSnapshot;
         foreach (var (path, value) in args.Changes)
         {
@@ -550,13 +570,22 @@ public sealed partial class ConfigPage : Page
                 // Invalid JSON drops the draft until it is fixed; the fixed draft still started from this origin.
                 if (!args.ValidationErrors.ContainsKey(path))
                     _draftOrigins.Remove(fullPath);
+                // A canceled draft shows the value it started from, which may predate a Gateway push.
+                if (_draftBaselines.Remove(fullPath, out var started) && !MatchesServerValue(fullPath, started))
+                    _detailRefreshPending = true;
                 _validationErrors.Remove(fullPath);
             }
             else
             {
+                if (!_pendingChanges.ContainsKey(fullPath) && _detailBaseline.Path == sectionPath)
+                {
+                    _draftBaselines[fullPath] = TryGetElementAtPath(_detailBaseline.Baseline, path, out var shown)
+                        ? shown.Clone()
+                        : null;
+                }
                 _pendingChanges[fullPath] = value;
                 // Keep the first origin: a later edit at this path starts from the draft that origin produced.
-                _draftOrigins.TryAdd(fullPath, shown);
+                _draftOrigins.TryAdd(fullPath, shownConfig);
             }
         }
 
@@ -565,6 +594,19 @@ public sealed partial class ConfigPage : Page
         {
             var fullPath = string.IsNullOrEmpty(sectionPath) ? path : $"{sectionPath}.{path}";
             _validationErrors[fullPath] = error;
+        }
+
+        // With no edits left, Save should diff against the newer Gateway config, but the open editor still
+        // compares against the old one. Re-render it after this event finishes; the re-render moves the save
+        // base and keeps pending changes. Invalid JSON is not a pending value, so wait until it is fixed.
+        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot && !ReferenceEquals(_editSnapshot, _serverSnapshot))
+            _detailRefreshPending = true;
+        if (_detailRefreshPending && _validationErrors.Count == 0)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_detailRefreshPending && _validationErrors.Count == 0) RestoreSelectedDetail();
+            });
         }
 
         RenderTree();
@@ -1436,7 +1478,7 @@ public sealed partial class ConfigPage : Page
 
     private void ClearConfigViewForNoRead()
     {
-        _detailRenderVersion++;
+        CancelDetailRender();
         _loading = false;
         _lastConfig = null;
         _lastSchema = null;
@@ -1445,6 +1487,9 @@ public sealed partial class ConfigPage : Page
         _pendingChanges.Clear();
         _draftOrigins.Clear();
         _validationErrors.Clear();
+        _draftBaselines.Clear();
+        _detailBaseline = default;
+        _detailRefreshPending = false;
         _selectedPath = "";
         _showSchemaFallback = true;
         ConfigTree.RootNodes.Clear();
@@ -1539,6 +1584,19 @@ public sealed partial class ConfigPage : Page
             }
         }
         return null;
+    }
+
+    private bool MatchesServerValue(string path, object? value)
+    {
+        if (!_serverSnapshot.HasRoot) return true;
+        var present = TryGetElementAtPath(_serverSnapshot.Root, path, out var current);
+        return value is JsonElement element ? present && JsonElement.DeepEquals(element, current) : !present;
+    }
+
+    private void PruneDraftBaselines()
+    {
+        foreach (var draftPath in _draftBaselines.Keys.Where(key => !_pendingChanges.ContainsKey(key)).ToList())
+            _draftBaselines.Remove(draftPath);
     }
 
     private static bool TryGetElementAtPath(JsonElement root, string path, out JsonElement element)
