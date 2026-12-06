@@ -1390,6 +1390,9 @@ public sealed partial class ConfigPage : Page
         _editSnapshot = ConfigEditorSnapshot.Empty;
         _pendingChanges.Clear();
         _validationErrors.Clear();
+        _draftBaselines.Clear();
+        _detailBaseline = default;
+        _detailRefreshPending = false;
         _selectedPath = "";
         _showSchemaFallback = true;
         ConfigTree.RootNodes.Clear();

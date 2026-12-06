@@ -710,8 +710,10 @@ public sealed partial class SchemaConfigEditor : UserControl
             .OfType<Grid>()
             .Where(row => row.Children.Count >= 2)
             .ToArray();
-        var hasRedactedRow = rows.Any(row => row.Children[0] is PasswordBox { Tag: RedactedPlaceholder } passwordBox
-            && string.IsNullOrEmpty(passwordBox.Password));
+        // A typed marker is restored by position too, so it keeps the lock like an untouched entry.
+        var hasRedactedRow = rows.Any(row => row.Children[0] is PasswordBox passwordBox
+            && (passwordBox.Password == RedactedPlaceholder
+                || (string.IsNullOrEmpty(passwordBox.Password) && Equals(passwordBox.Tag, RedactedPlaceholder))));
         for (var i = 0; i < rows.Length; i++)
         {
             if (rows[i].Children[1] is Button removeBtn)

@@ -127,6 +127,40 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData("webhookUrls")]
+    [InlineData("privateKey")]
+    [InlineData("nsec")]
+    public async Task TypingTheRedactionMarkerDoesNotUnlockRemovingAHiddenEntry(string name)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync(name, [Redacted, Redacted]);
+            try
+            {
+                await ui.YieldToRenderAsync();
+                var passwords = Descendants<PasswordBox>(editor).ToArray();
+                Assert.Equal(2, passwords.Length);
+                Assert.Empty(Descendants<TextBox>(editor));
+                Assert.All(passwords, password => Assert.Empty(password.Password));
+                var buttons = Descendants<Button>(editor).Take(2).ToArray();
+                Assert.Equal([false, true], buttons.Select(button => button.IsEnabled));
+
+                // The Gateway still restores a typed marker by position, so it is not a replacement.
+                await ChangeAsync(editor, () => passwords[1].Password = "replacement1");
+                await ChangeAsync(editor, () => passwords[0].Password = Redacted);
+                Assert.Equal([false, true], buttons.Select(button => button.IsEnabled));
+
+                await ChangeAsync(editor, () => passwords[0].Password = "replacement0");
+                Assert.Equal([true, true], buttons.Select(button => button.IsEnabled));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
     [Fact]
     public async Task RemovingTheLastRedactedEntryKeepsEarlierStoredEntries()
     {
@@ -270,6 +304,55 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
                 Assert.Equal(2, Descendants<PasswordBox>(refreshed).Count());
                 await ChangeAsync(refreshed, () => Invoke(Descendants<Button>(refreshed).Take(2).Last()));
                 Assert.Equal(new object?[] { Redacted }, Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task OpeningASectionDuringADeferredRefreshFinishesTheRefresh()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                const string Pushed = "https://example.test/pushed";
+                using var editBase = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}"]}}""");
+                using var server = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}","{{{Pushed}}}"]}}""");
+                var pending = MountSection(page, editBase, server,
+                    new() { ["slack.webhookUrls"] = new object?[] { Redacted, "https://example.test/draft" } },
+                    out var editor);
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+
+                // Another field is invalid, so the refresh after canceling the draft is deferred.
+                await ChangeAsync(editor, () =>
+                {
+                    Invoke(Descendants<Button>(editor).Take(2).Last());
+                    ApplyEditorChanges(page, new() { ["extra"] = "not json" });
+                });
+                Assert.Empty(pending);
+                Assert.True((bool)GetField(page, "_detailRefreshPending"));
+                Assert.NotSame(GetField(page, "_serverSnapshot"), GetField(page, "_editSnapshot"));
+
+                // Tree navigation renders the section through ShowDetailWithProgress.
+                var show = (Task)typeof(ConfigPage)
+                    .GetMethod("ShowDetailWithProgress", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, ["slack", server.RootElement.GetProperty("slack").Clone()])!;
+                await show.WaitAsync(ChangeTimeout);
+
+                Assert.False((bool)GetField(page, "_detailRefreshPending"));
+                Assert.Same(GetField(page, "_serverSnapshot"), GetField(page, "_editSnapshot"));
+                var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
+                var mounted = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.NotSame(editor, mounted);
+                mounted.UpdateLayout();
+                Assert.Equal(2, Descendants<PasswordBox>(mounted).Count());
             }
             finally
             {
