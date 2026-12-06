@@ -345,6 +345,42 @@ public class ConfigEditorModelTests
     }
 
     [Fact]
+    public void PrepareSave_BlocksANestedReplaceThatWouldAlsoReplaceASiblingsMergedList()
+    {
+        // agents.list[].tools in replacePaths replaces tools in every agent, not just the one that lost an id.
+        using var document = JsonDocument.Parse("""
+            { "agents": { "list": [
+              { "id": "a", "tools": [{ "id": "x" }, { "id": "y" }] },
+              { "id": "b", "tools": [{ "id": "z", "mode": "read" }] }
+            ] } }
+            """);
+        ConfigSavePlan Save(string json)
+        {
+            using var value = JsonDocument.Parse(json);
+            return ConfigEditorModel.PrepareSave(document.RootElement,
+                new Dictionary<string, object?> { ["agents.list"] = value.RootElement.Clone() }, null);
+        }
+
+        var mixed = Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }] }, { "id": "b", "tools": [{ "id": "z", "mode": "write" }] }]
+            """);
+        Assert.Equal(["agents.list[].tools"], mixed.MixedListEdits);
+        var duplicateSibling = Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }] }, { "id": "b", "tools": [{ "id": "z" }, { "id": "z" }] }]
+            """);
+        Assert.Equal(["agents.list[].tools"], duplicateSibling.MixedListEdits);
+
+        var removalOnly = Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }] }, { "id": "b", "tools": [{ "id": "z", "mode": "read" }] }]
+            """);
+        Assert.Empty(removalOnly.MixedListEdits);
+        Assert.Equal(["agents.list[].tools"], removalOnly.ReplacePaths);
+        Assert.Empty(Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }, { "id": "y" }] }, { "id": "b", "tools": [{ "id": "z", "mode": "write" }] }]
+            """).MixedListEdits);
+    }
+
+    [Fact]
     public void PrepareSave_BlocksDroppingSomeIdenticalHiddenEntriesInNestedAndIdKeyedLists()
     {
         // Identical hidden entries are restored by position, so keeping only some of them keeps the wrong ones.

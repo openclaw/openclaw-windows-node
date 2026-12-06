@@ -5702,6 +5702,9 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
     <value>Ces listes ont changé sur la passerelle après vos modifications : {0}. Vos modifications sont conservées, mais les enregistrer maintenant pourrait supprimer des entrées ajoutées ailleurs. Abandonnez vos modifications, puis modifiez à nouveau ces listes.</value>
   </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Enregistrez ces modifications de liste séparément : {0}. Supprimer une entrée de l&apos;une de ces listes remplace cette liste dans chaque entrée, ce qui annulerait les modifications fusionnées dans les autres. Vos modifications sont conservées. Annulez les autres modifications de ces listes, enregistrez la suppression, puis refaites-les.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Échec de l'enregistrement</value>
   </data>

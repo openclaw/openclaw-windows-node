@@ -2525,7 +2525,13 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch, null, false)
             : Task.FromException<ConfigPatchResult>(new InvalidOperationException(ConnectionChangedBeforeSendError));
 
-    private const string UnsupportedReplacePathsError = "unexpected property 'replacePaths'";
+    // The exact pre-write params rejection from Gateways that predate replacePaths.
+    private const string UnsupportedReplacePathsError = "invalid config.patch params: at root: unexpected property 'replacePaths'";
+
+    private static bool IsUnsupportedReplacePathsRejection(Exception ex) =>
+        GatewayRequestErrors.TryGetCodes(ex, out var code, out _) &&
+        code == "INVALID_REQUEST" &&
+        string.Equals(ex.Message, UnsupportedReplacePathsError, StringComparison.Ordinal);
 
     // Test hook: runs just before the legacy retry so tests can model a reconnect at that point.
     internal Action? BeforeLegacyConfigPatchRetry { get; set; }
@@ -2565,8 +2571,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 RawResponse = response.ValueKind == JsonValueKind.Undefined ? null : response.GetRawText(),
             };
         }
-        catch (Exception ex) when (sendReplacePaths &&
-            ex.Message.Contains(UnsupportedReplacePathsError, StringComparison.Ordinal))
+        catch (Exception ex) when (sendReplacePaths && IsUnsupportedReplacePathsRejection(ex))
         {
             if (requireReplacePaths)
             {

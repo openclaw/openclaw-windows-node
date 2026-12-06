@@ -15,16 +15,18 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
 }
 
 /// <summary>
-/// A prepared Config page save. Send it only when <see cref="Conflicts"/> and
-/// <see cref="ShiftedRedactions"/> are empty. <see cref="RemovesId"/> marks a save that drops an
-/// id-keyed entry, which Gateways without replacePaths would silently keep.
+/// A prepared Config page save. Send it only when <see cref="Conflicts"/>,
+/// <see cref="ShiftedRedactions"/> and <see cref="MixedListEdits"/> are empty. <see cref="RemovesId"/>
+/// marks a save that drops an id-keyed entry, which Gateways without replacePaths would silently keep.
+/// <see cref="MixedListEdits"/> lists nested replace paths that would also replace a list this save merges.
 /// </summary>
 internal sealed record ConfigSavePlan(
     JsonElement Updated,
     IReadOnlyList<string> ReplacePaths,
     IReadOnlyList<string> Conflicts,
     IReadOnlyList<string> ShiftedRedactions,
-    bool RemovesId);
+    bool RemovesId,
+    IReadOnlyList<string> MixedListEdits);
 
 internal static class ConfigEditorModel
 {
@@ -146,6 +148,8 @@ internal static class ConfigEditorModel
     private sealed class ArrayScan
     {
         public SortedSet<string> Paths { get; } = new(StringComparer.Ordinal);
+        // Id-keyed arrays the save changes but leaves to Gateway's merge by id.
+        public SortedSet<string> MergedPaths { get; } = new(StringComparer.Ordinal);
         public bool RemovesId { get; set; }
     }
 
@@ -186,7 +190,10 @@ internal static class ConfigEditorModel
         }
         var shifted = new SortedSet<string>(StringComparer.Ordinal);
         CollectShiftedRedactions(root, updated, "", shifted);
-        return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId);
+        // Gateway applies a path[].field replace path to that field in every entry, so it would also
+        // replace a sibling's list that this save merges, skipping its merge and duplicate-id checks.
+        IReadOnlyList<string> mixed = [.. scan.Paths.Where(path => path.Contains("[]", StringComparison.Ordinal) && scan.MergedPaths.Contains(path))];
+        return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed);
     }
 
     private static void CollectDestructiveArrayPaths(
@@ -235,12 +242,17 @@ internal static class ConfigEditorModel
         scan.RemovesId |= removesId;
         // Leave duplicate ids to the Gateway's duplicate-id rejection, which replacePaths would skip.
         if (duplicateIds)
+        {
+            scan.MergedPaths.Add(path);
             return;
+        }
         if (removesId)
         {
             scan.Paths.Add(path);
             return;
         }
+        if (!JsonElement.DeepEquals(before, after))
+            scan.MergedPaths.Add(path);
         foreach (var entry in before.EnumerateArray())
             CollectDestructiveArrayPaths(entry, afterById[EntryId(entry)!], path + "[]", scan);
     }

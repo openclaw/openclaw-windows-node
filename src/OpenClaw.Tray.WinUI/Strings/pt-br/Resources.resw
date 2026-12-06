@@ -5679,6 +5679,9 @@ Abrir Canais no painel web.</value>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
     <value>Estas listas foram alteradas no Gateway depois que você as editou: {0}. Suas edições foram preservadas, mas salvá-las agora pode remover entradas adicionadas em outro lugar. Descarte suas alterações e edite essas listas novamente.</value>
   </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Salve estas alterações de lista separadamente: {0}. Remover uma entrada de uma destas listas substitui essa lista em todas as entradas, o que desfaria alterações mescladas nas outras. Suas edições foram preservadas. Descarte as outras alterações nessas listas, salve a remoção e depois faça-as novamente.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Falha ao salvar</value>
   </data>

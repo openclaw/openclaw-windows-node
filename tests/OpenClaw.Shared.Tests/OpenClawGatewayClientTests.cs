@@ -2581,10 +2581,14 @@ public class OpenClawGatewayClientTests
     }
 
     [Theory]
-    [InlineData("invalid config.patch params: at root: unexpected property 'replacePaths'", true)]
-    [InlineData("config.patch would remove entries from array path(s): tools.allow. Pass replacePaths with the exact path(s) to confirm.", false)]
+    [InlineData("INVALID_REQUEST", "invalid config.patch params: at root: unexpected property 'replacePaths'", true)]
+    [InlineData("INVALID_REQUEST", "config.patch would remove entries from array path(s): tools.allow. Pass replacePaths with the exact path(s) to confirm.", false)]
+    // Only the Gateway's exact pre-write params rejection proves nothing was written.
+    [InlineData("UNAVAILABLE", "invalid config.patch params: at root: unexpected property 'replacePaths'", false)]
+    [InlineData("INVALID_REQUEST", "config write failed after validation: unexpected property 'replacePaths'", false)]
+    [InlineData("INVALID_REQUEST", "invalid config.patch params: at root: unexpected property 'replacePaths'; at root: unexpected property 'note'", false)]
     public async Task PatchConfigDetailedAsync_RetriesWithoutReplacePathsOnlyWhenGatewayRejectsTheProperty(
-        string rejection, bool retries)
+        string code, string rejection, bool retries)
     {
         using var server = new LoopbackWebSocketServer();
         using var identity = new TempDirectory("config-patch-");
@@ -2602,7 +2606,7 @@ public class OpenClawGatewayClientTests
         configDocument.Dispose();
         await server.SendTextAsync(JsonSerializer.Serialize(new
         {
-            type = "res", id = ReadRequestId(first), ok = false, error = new { message = rejection }
+            type = "res", id = ReadRequestId(first), ok = false, error = new { code, message = rejection }
         }));
 
         if (retries)
@@ -2650,7 +2654,7 @@ public class OpenClawGatewayClientTests
         await server.SendTextAsync(JsonSerializer.Serialize(new
         {
             type = "res", id = ReadRequestId(first), ok = false,
-            error = new { message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
+            error = new { code = "INVALID_REQUEST", message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
         }));
 
         Assert.False((await responseTask.WaitAsync(StepTimeout)).Ok);
@@ -2723,7 +2727,7 @@ public class OpenClawGatewayClientTests
         await server.SendTextAsync(JsonSerializer.Serialize(new
         {
             type = "res", id = ReadRequestId(first), ok = false,
-            error = new { message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
+            error = new { code = "INVALID_REQUEST", message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
         }));
 
         var result = await responseTask.WaitAsync(StepTimeout);
