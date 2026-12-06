@@ -4411,6 +4411,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private bool EnsureDashboardSshTunnelConfigured()
     {
         var active = _gatewayRegistry?.GetActive();
+        if (active is { SshTunnel: null })
+            return true;
+        // A gateway switch or setup apply stops and restarts the tunnel; starting one here would race it.
+        if (_connectionManager?.IsManualGatewayLifecycleInProgress == true &&
+            (active is not null || _settings is { UseSshTunnel: true }))
+        {
+            Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
+            return false;
+        }
         if (active is null)
             return EnsureSshTunnelConfigured();
         if (active.SshTunnel is not { } tunnel)

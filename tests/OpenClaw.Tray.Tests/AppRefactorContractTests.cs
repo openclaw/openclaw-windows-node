@@ -634,6 +634,12 @@ public sealed class AppRefactorContractTests
             ensure.IndexOf("return EnsureSshTunnelConfigured();", StringComparison.Ordinal));
         Assert.Contains("active.SshTunnel is not { } tunnel", ensure);
         Assert.Contains("tunnel.IncludeBrowserProxyForward", ensure);
+        // A switch or setup apply owns the tunnel lifecycle; fail closed instead of racing it.
+        AssertInOrder(ensure,
+            "_connectionManager?.IsManualGatewayLifecycleInProgress == true",
+            "return false;",
+            "return EnsureSshTunnelConfigured();",
+            "_sshTunnelService.EnsureStarted(");
         Assert.Contains("GatewayDashboardLauncher.ResolveProfileTunnel(", launcher);
         Assert.Contains("new DashboardBrowser(", launcher);
         Assert.DoesNotContain("Process.Start", launcher);
@@ -643,6 +649,31 @@ public sealed class AppRefactorContractTests
         Assert.Contains("_dashboardShutdownCts.Cancel();", shutdown[..shutdown.IndexOf("},", StringComparison.Ordinal)]);
         Assert.DoesNotContain("GatewayDashboardUrlBuilder.Build", method);
         Assert.DoesNotContain("Process.Start", method);
+    }
+
+    [Fact]
+    public void SavedDashboard_SshTunnelRecord_OpensOnlyThroughOwnershipCheckedLauncher()
+    {
+        var source = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs"));
+        var method = ExtractMethod(source, "OnSavedRowOpenDashboardAsync");
+
+        // Every SSH-tunnel record returns before the direct LaunchUriAsync: the active one through the
+        // tray launcher (which verifies ssh owns the forward), an inactive one with a token is blocked.
+        var sshBranch = method[method.IndexOf("if (rec.SshTunnel is not null)", StringComparison.Ordinal)..];
+        sshBranch = sshBranch[..sshBranch.IndexOf("GatewayDashboardUrlBuilder.TryBuild(", StringComparison.Ordinal)];
+        AssertInOrder(sshBranch,
+            "_gatewayRegistry?.GetActive()?.Id == rec.Id",
+            "((IAppCommands)CurrentApp).TryOpenDashboardAsync()",
+            "return;",
+            "!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken)",
+            "CurrentApp.ShowTransientConnectionError(",
+            "return;");
+        Assert.DoesNotContain("LaunchUriAsync", sshBranch);
+        Assert.DoesNotContain("EnsureStarted", sshBranch);
+        Assert.True(method.IndexOf("if (rec.SshTunnel is not null)", StringComparison.Ordinal) <
+            method.IndexOf("Launcher.LaunchUriAsync(", StringComparison.Ordinal));
     }
 
     [Fact]
