@@ -234,7 +234,16 @@ public sealed class PreflightWslStep : SetupStep
             if (process == null)
                 return StepResult.Fail("Could not start elevated WSL platform installer.");
 
-            await process.WaitForExitAsync(ct);
+            var wait = await WslPlatformInstallDeadline.WaitAsync(
+                process, WslPlatformInstallDeadline.Resolve(), ct).ConfigureAwait(false);
+            if (!wait.Exited)
+            {
+                var message = wait.Stopped
+                    ? "WSL platform install did not finish before the deadline."
+                    : "WSL platform install did not finish before the deadline. The elevated installer may still be running.";
+                ctx.Logger.Warn(message);
+                return StepResult.Fail(message);
+            }
 
             if (process.ExitCode == 3010)
                 return StepResult.RestartRequired("WSL platform install requires a restart. Reboot Windows, then run setup again.");
