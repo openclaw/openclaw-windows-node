@@ -60,10 +60,12 @@ internal sealed class GatewayDashboardLauncher(
         current.Url == clicked.Url &&
         current.OperatorSharedGatewayToken == clicked.OperatorSharedGatewayToken &&
         current.IsLocal == clicked.IsLocal &&
-        current.SetupManagedDistroName == clicked.SetupManagedDistroName &&
         current.NativePackageFamilyName == clicked.NativePackageFamilyName &&
         current.NativeRuntimeContract == clicked.NativeRuntimeContract &&
         current.OperatorAuthentication == clicked.OperatorAuthentication &&
+        // Native records ignore the resolved distro, so they keep the raw field check; for WSL records a
+        // legacy name migrated to the same explicit distro is the same owner.
+        (clicked.NativePackageFamilyName is null || current.SetupManagedDistroName == clicked.SetupManagedDistroName) &&
         GatewayRecordEditing.ResolveManagedDistroName(current) == GatewayRecordEditing.ResolveManagedDistroName(clicked);
 
     /// <summary>

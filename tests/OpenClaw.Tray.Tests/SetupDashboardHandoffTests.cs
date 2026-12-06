@@ -735,6 +735,10 @@ public sealed class SetupDashboardHandoffTests
     [InlineData("tailscale operator", false)]
     [InlineData("legacy distro rename", false)]
     [InlineData("legacy name dropped", false)]
+    [InlineData("legacy spacing edit", true)]
+    [InlineData("legacy migrated to explicit", true)]
+    [InlineData("friendly rename", true)]
+    [InlineData("native distro", false)]
     public void SavedRowDirectRecord_LaunchesOnlyWhenUnchangedUnderTheLease(string change, bool launches)
     {
         var clicked = new GatewayRecord
@@ -756,7 +760,7 @@ public sealed class SetupDashboardHandoffTests
             "distro" => clicked with { SetupManagedDistroName = "OtherDistro" },
             "package" => clicked with { NativePackageFamilyName = "Other.Package_abc" },
             "runtime contract" => clicked with { NativeRuntimeContract = "other-contract" },
-            "tailscale operator" => clicked with { OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale },
+            "friendly rename" => clicked with { FriendlyName = "Renamed Gateway" },
             _ => clicked with { },
         };
         // Legacy rows carry their managed distro only in a "Local (<distro>)" display name.
@@ -765,8 +769,27 @@ public sealed class SetupDashboardHandoffTests
             clicked = clicked with { SetupManagedDistroName = null, FriendlyName = "Local (OpenClawGateway)" };
             current = clicked with
             {
-                FriendlyName = change == "legacy distro rename" ? "Local (OtherDistro)" : "My Gateway",
+                FriendlyName = change switch
+                {
+                    "legacy distro rename" => "Local (OtherDistro)",
+                    "legacy spacing edit" => "Local ( OpenClawGateway )",
+                    "legacy migrated to explicit" => clicked.FriendlyName,
+                    _ => "My Gateway",
+                },
+                SetupManagedDistroName = change == "legacy migrated to explicit" ? "OpenClawGateway" : null,
             };
+        }
+        // Native records keep the raw distro field even though it never resolves to a WSL owner.
+        if (change == "native distro")
+        {
+            clicked = clicked with { SetupManagedDistroName = null, NativePackageFamilyName = "Native.Package_abc" };
+            current = clicked with { SetupManagedDistroName = "OtherDistro" };
+        }
+        // Same effective (absent) token, so only the operator mode differs.
+        if (change == "tailscale operator")
+        {
+            clicked = clicked with { SharedGatewayToken = null };
+            current = clicked with { OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale };
         }
 
         Assert.Equal(launches, GatewayDashboardLauncher.IsUnchangedDirectRecord(clicked, current));

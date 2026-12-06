@@ -542,9 +542,9 @@ public sealed class SshTunnelServiceTests
     public async Task IsLocalPortForwarded_KeepsEachSurvivingStoppedSshUntilItsOwnExit()
     {
         var first = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
-        var second = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
-        int? survivorPid = null; // cleared once the in-test kill has reaped it
-        int? releasePid = null;
+        // Our own handle to the surviving fake ssh, opened while it is alive, so cleanup never targets a reused pid.
+        System.Diagnostics.Process? survivor = null;
+        var secondExited = false; // asserted outside the hook, since Stop logs and swallows hook exceptions
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new SshTunnelService(NullLogger.Instance)
         {
@@ -552,19 +552,19 @@ public sealed class SshTunnelServiceTests
             StopExitWaitMs = 200,
             AfterRetiredForwardReleased = process =>
             {
-                if (process.Id == releasePid)
+                if (survivor is not null && process.Id == survivor.Id)
                     released.TrySetResult();
             },
             KillForStop = process =>
             {
-                if (survivorPid is null)
+                if (survivor is null)
                 {
-                    survivorPid = releasePid = process.Id;
+                    survivor = System.Diagnostics.Process.GetProcessById(process.Id);
                     return;
                 }
                 // Make the second stop deterministic: it must not depend on exiting within StopExitWaitMs.
                 process.Kill(entireProcessTree: true);
-                process.WaitForExit(10_000);
+                secondExited = process.WaitForExit(10_000);
             },
         };
         try
@@ -572,34 +572,32 @@ public sealed class SshTunnelServiceTests
             service.EnsureStarted(first.User, first.Host, first.RemotePort, first.LocalPort);
             Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(first, CancellationToken.None));
             service.Stop();
-            Assert.NotNull(survivorPid);
+            Assert.NotNull(survivor);
             Assert.True(service.IsLocalPortForwarded(first.LocalPort));
 
+            // Allocate only now that the first fake ssh owns its port, so the two ports cannot collide.
+            var second = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
             service.EnsureStarted(second.User, second.Host, second.RemotePort, second.LocalPort);
             Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(second, CancellationToken.None));
             service.Stop();
+            Assert.True(secondExited);
 
             Assert.True(service.IsLocalPortForwarded(first.LocalPort));
             Assert.False(service.IsLocalPortForwarded(second.LocalPort));
 
-            using (var survivor = System.Diagnostics.Process.GetProcessById(survivorPid!.Value))
-            {
-                survivor.Kill();
-                survivor.WaitForExit(10_000);
-            }
-            // The survivor has exited; never reopen its pid later, since it could be reused.
-            survivorPid = null;
+            survivor!.Kill();
+            Assert.True(survivor.WaitForExit(10_000));
             await released.Task.WaitAsync(TimeSpan.FromSeconds(30));
             Assert.False(service.IsLocalPortForwarded(first.LocalPort));
         }
         finally
         {
             service.Dispose();
-            if (survivorPid is { } pid)
+            if (survivor is not null)
             {
-                try { using var leftover = System.Diagnostics.Process.GetProcessById(pid); leftover.Kill(); }
-                catch (ArgumentException) { }
+                try { if (!survivor.HasExited) survivor.Kill(); }
                 catch (InvalidOperationException) { }
+                survivor.Dispose();
             }
         }
     }
