@@ -196,17 +196,23 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
             EndpointRole role = await ClassifyEndpointAsync(status, endpoint, cancellationToken).ConfigureAwait(false);
             // One snapshot decides between a pending listener (retryable) and a listener that appeared
             // after the status read (refresh the status). A second snapshot could see the listener
-            // appear between the two and turn the stale status into a terminal denial.
-            // An incomplete snapshot cannot rule out a pending listener, so it stays retryable too.
+            // appear between the two and turn the stale status into a terminal denial. An incomplete
+            // snapshot is not evidence of startup progress, so it stays terminal as before. A session
+            // that already serves the Gateway protocol on another owned port has moved rather than
+            // still starting, so that mismatch stays terminal too.
             var listenerPending = false;
             if (role == EndpointRole.NotServing && status.State == "running" && status.Port is null &&
                 !status.IsRunningOn(endpoint.Port))
             {
-                var snapshot = InspectSnapshot(endpoint.Port, null);
-                if (snapshot.Kind == GatewayEndpointProvenanceKind.NoListener ||
-                    snapshot.FailureReason == GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged)
+                WindowsTcpListenerSnapshotResult snapshot = _capture();
+                if (!snapshot.Ipv4Complete || !snapshot.Ipv6Complete)
                 {
-                    listenerPending = true;
+                    // Preserve the terminal failure below.
+                }
+                else if (!snapshot.Listeners.Any(listener => listener.Port == endpoint.Port))
+                {
+                    listenerPending = await NoOtherOwnedPortServesGatewayAsync(status, endpoint, cancellationToken)
+                        .ConfigureAwait(false);
                 }
                 else
                 {
@@ -312,6 +318,32 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
 
     private static string UnconfirmedEndpointMessage(int port) =>
         NativeGatewayLocalization.Format(NativeGatewayLocalization.EndpointProbeUnansweredFormatKey, port);
+
+    // A running package status always attests at least one owned listener. When it omits its port,
+    // every other attested listener must positively answer as a non-Gateway (for example a helper)
+    // before the selected port counts as still starting. Limitations: the status parser cannot tell a
+    // single helper port from a Gateway that has not bound yet, and a status with no listeners on
+    // other ports passes vacuously. All probes share one inspection timeout so time cannot multiply.
+    private async Task<bool> NoOtherOwnedPortServesGatewayAsync(
+        IsolatedGatewayStatus status, Uri endpoint, CancellationToken cancellationToken)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(_inspectionTimeout);
+        Task<GatewayProtocolProbeResult>[] probes = status.Listeners.Select(listener => listener.Port)
+            .Where(port => port != endpoint.Port).Distinct()
+            .Select(port => _probeGatewayProtocol(
+                new UriBuilder(endpoint) { Port = port }.Uri, _inspectionTimeout, budget.Token))
+            .ToArray();
+        try
+        {
+            GatewayProtocolProbeResult[] results = await Task.WhenAll(probes).ConfigureAwait(false);
+            return results.All(result => result == GatewayProtocolProbeResult.OtherProtocol);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
 
     private async Task<IsolatedGatewayStatus> RepairConfigurationAsync(
         GatewayRecord record,
@@ -773,10 +805,7 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
     {
         WindowsTcpListenerSnapshotResult first = _capture();
         if (!first.Ipv4Complete || !first.Ipv6Complete)
-            // Shares the changed-snapshot reason, so callers that treat a changed snapshot as temporary
-            // (the reconnect loop and setup restart recovery) also re-observe an incomplete one.
-            return Unknown("The Gateway listener snapshot is incomplete.",
-                GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged);
+            return Unknown("The Gateway listener snapshot is incomplete.");
         WindowsTcpListenerInfo[] listeners = first.Listeners.Where(listener => listener.Port == port).ToArray();
         if (listeners.Length == 0)
             return status is null

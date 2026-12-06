@@ -255,7 +255,18 @@ public sealed class GatewayConnectionManager :
 
     public Task ConnectAsync(string? gatewayId = null) => ConnectAsync(gatewayId, CancellationToken.None);
 
-    public async Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken)
+    public Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken) =>
+        ConnectWithIntentAsync(gatewayId, cancellationToken, deferRetryableEndpointDenial: false);
+
+    /// <summary>
+    /// Unattended startup connect. A Gateway that is still starting is left to the client's reconnect
+    /// loop, which proves endpoint ownership before every dial. Interactive callers use ConnectAsync.
+    /// </summary>
+    public Task ConnectAtStartupAsync(string? gatewayId, CancellationToken cancellationToken = default) =>
+        ConnectWithIntentAsync(gatewayId, cancellationToken, deferRetryableEndpointDenial: true);
+
+    private async Task ConnectWithIntentAsync(
+        string? gatewayId, CancellationToken cancellationToken, bool deferRetryableEndpointDenial)
     {
         ThrowIfDisposed();
         await _transitionSemaphore.WaitAsync(cancellationToken);
@@ -264,7 +275,7 @@ public sealed class GatewayConnectionManager :
             var targetId = gatewayId ?? _registry.ActiveGatewayId;
             if (targetId is not null)
                 SetGatewayConnectionIntent(targetId, shouldBeConnected: true);
-            await ConnectCoreAsync(gatewayId, "connect", cancellationToken, deferRetryableEndpointDenial: true);
+            await ConnectCoreAsync(gatewayId, "connect", cancellationToken, deferRetryableEndpointDenial);
         }
         finally
         {
@@ -442,6 +453,7 @@ public sealed class GatewayConnectionManager :
                 return;
             }
 
+            var connectWhenEndpointAuthorized = false;
             var endpointAuthorization = await AuthorizeCredentialForEndpointAsync(
                     record,
                     credential,
@@ -458,7 +470,9 @@ public sealed class GatewayConnectionManager :
                 // A temporary endpoint state (for example the package startup task still starting the
                 // Gateway) is handled like a transport failure: the client's reconnect loop re-proves
                 // ownership before every attempt and sends credentials only after that succeeds.
-                // Callers that report their own result (setup code, shared token) still fail fast.
+                // The client then dials only after that loop's authorization, never before it.
+                // Only unattended startup opts in; callers that report their own result fail fast.
+                connectWhenEndpointAuthorized = true;
                 _diagnostics.Record(
                     "setup",
                     "Deferred operator credential until the endpoint is ready",
@@ -588,7 +602,12 @@ public sealed class GatewayConnectionManager :
                         record,
                         credential);
                 var interactiveHttpToken = string.Empty;
-                if (httpCredential is not null)
+                if (connectWhenEndpointAuthorized)
+                {
+                    // The endpoint was just denied; reconnect authorization attaches the HTTP
+                    // credential once ownership is proven, so do not preflight it under the lock.
+                }
+                else if (httpCredential is not null)
                 {
                     var httpAuthorization = await AuthorizeCredentialForEndpointAsync(
                             record,
@@ -838,7 +857,10 @@ public sealed class GatewayConnectionManager :
             {
                 try
                 {
-                    await lifecycle.ConnectAsync(ct);
+                    if (connectWhenEndpointAuthorized)
+                        await lifecycle.ConnectWhenEndpointAuthorizedAsync(ct);
+                    else
+                        await lifecycle.ConnectAsync(ct);
                 }
                 catch (OperationCanceledException) { /* Expected: connect was cancelled. */ }
                 catch (Exception ex)

@@ -267,6 +267,19 @@ public abstract class WebSocketClientBase : IDisposable
             replaceCurrentConnection: true).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Connects through the reconnect loop without an initial dial, so
+    /// <see cref="ReconnectAuthorizationAsync"/> admits the first dial as well as later ones.
+    /// Use when the endpoint is not yet authorized, for example a Gateway that is still starting.
+    /// </summary>
+    public Task ConnectWhenReconnectAuthorizedAsync()
+    {
+        if (ReconnectAuthorizationAsync is null)
+            throw new InvalidOperationException("Reconnect authorization is required before an authorized connect.");
+        var (socket, generation) = CaptureConnection();
+        return ReconnectWithBackoffAsync(socket, generation);
+    }
+
     internal static void ConfigureConnectProxy(ClientWebSocket socket, Uri gatewayUri)
     {
         ArgumentNullException.ThrowIfNull(socket);

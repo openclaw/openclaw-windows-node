@@ -643,20 +643,8 @@ public class GatewayConnectionManagerTests : IDisposable
             nodeConnector: node, nativeGatewayRuntime: runtime);
 
         await manager.ConnectAsync();
-        if (kind == GatewayEndpointProvenanceKind.NoListener)
-        {
-            // A missing listener is temporary, so startup defers to the reconnect loop. The client
-            // holds the credential but its handshake gate never sends it to an unowned endpoint.
-            var client = Assert.Single(_factory.CreatedClients);
-            Assert.False((await client.DataClient.HandshakeAuthorizationAsync!(CancellationToken.None)).Allowed);
-            Assert.False((await client.DataClient.ReconnectAuthorizationAsync!(CancellationToken.None)).Allowed);
-            await manager.DisconnectAsync();
-        }
-        else
-        {
-            Assert.Empty(_factory.CreatedCredentials);
-            Assert.Equal(OverallConnectionState.Error, manager.CurrentSnapshot.OverallState);
-        }
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(OverallConnectionState.Error, manager.CurrentSnapshot.OverallState);
         await manager.ConnectNodeOnlyAsync();
         Assert.Equal(0, node.ConnectCount);
         Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.NodeState);
@@ -729,14 +717,8 @@ public class GatewayConnectionManagerTests : IDisposable
         await using var manager = new GatewayConnectionManager(
             _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
         await manager.ConnectAsync();
-        // Unavailable inspection is temporary: startup defers to the reconnect loop, whose denial
-        // reports a network failure rather than a port conflict and withholds the credential.
-        var client = Assert.Single(_factory.CreatedClients);
-        var authorization = await client.DataClient.ReconnectAuthorizationAsync!(CancellationToken.None);
-        Assert.False(authorization.Allowed);
-        Assert.True(authorization.Retryable);
-        Assert.Equal(GatewayErrorKind.Network, authorization.FailureKind);
-        await WaitUntilAsync(() => manager.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.Network);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.Equal(GatewayErrorKind.Network, manager.CurrentSnapshot.OperatorErrorKind);
     }
 
     [Theory]
@@ -992,22 +974,28 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     // #2452: at sign-in the package startup task may still be starting the Gateway. Startup hands the
-    // client to its reconnect loop instead of stopping, and credentials wait for proven ownership.
+    // client to its reconnect loop, which proves ownership before the first dial and every later one.
     [Fact]
     public async Task NativeGateway_StartupWhileGatewayIsStartingConnectsWhenItFinishes()
     {
         SetupNativeGateway();
+        var ensureCalls = 0;
         var runtime = new FakeNativeGatewayRuntime
         {
             StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
             Kind = GatewayEndpointProvenanceKind.NoListener,
+            BeforeEnsure = () => ensureCalls++,
         };
         await using var manager = new GatewayConnectionManager(
             _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
 
-        await manager.ConnectAsync();
+        await manager.ConnectAtStartupAsync(null);
 
         var client = Assert.Single(_factory.CreatedClients);
+        await WaitUntilAsync(() => client.AuthorizedConnectCalls == 1);
+        Assert.Equal(0, client.DialFirstCalls);
+        // The denied endpoint is not preflighted again for the HTTP credential under the lock.
+        Assert.Equal(1, ensureCalls);
         var authorizeHandshake = Assert.IsType<Func<CancellationToken, Task<ReconnectAuthorizationResult>>>(
             client.DataClient.HandshakeAuthorizationAsync);
         var authorizeReconnect = Assert.IsType<Func<CancellationToken, Task<ReconnectAuthorizationResult>>>(
@@ -1028,10 +1016,11 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Single(_factory.CreatedClients);
     }
 
-    // Only the unattended connect defers a temporary denial. A terminal denial, and any command that
-    // reports its own result, still stop before a client exists.
+    // Only unattended startup defers a temporary denial. A terminal denial, and any command that
+    // reports its own result (direct/setup connect, rollback, reconnect), still stop before a client exists.
     [Theory]
-    [InlineData(false, "connect")]
+    [InlineData(false, "startup")]
+    [InlineData(true, "connect")]
     [InlineData(true, "reconnect")]
     public async Task NativeGateway_DenialWithoutDeferralCreatesNoClient(bool retryable, string command)
     {
@@ -1046,13 +1035,42 @@ public class GatewayConnectionManagerTests : IDisposable
         await using var manager = new GatewayConnectionManager(
             _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
 
-        if (command == "connect")
+        if (command == "startup")
+            await manager.ConnectAtStartupAsync(null);
+        else if (command == "connect")
             await manager.ConnectAsync();
         else
             await manager.ReconnectAsync();
 
         Assert.Empty(_factory.CreatedClients);
         Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+        Assert.Equal(retryable ? "starting" : "not running", manager.CurrentSnapshot.OperatorError);
+    }
+
+    [Fact]
+    public async Task NativeGateway_DisconnectWhileStartupIsDeferredNeverDials()
+    {
+        SetupNativeGateway();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+            Kind = GatewayEndpointProvenanceKind.NoListener,
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        await manager.ConnectAtStartupAsync(null);
+        var client = Assert.Single(_factory.CreatedClients);
+        await WaitUntilAsync(() => client.AuthorizedConnectCalls == 1);
+        var authorizeReconnect = client.DataClient.ReconnectAuthorizationAsync!;
+
+        await manager.DisconnectAsync();
+        runtime.StartException = null;
+        runtime.Kind = GatewayEndpointProvenanceKind.ExpectedManagedGateway;
+
+        Assert.True(client.IsDisposed);
+        Assert.False((await authorizeReconnect(CancellationToken.None)).Allowed);
+        Assert.Equal(0, client.DialFirstCalls);
+        Assert.Single(_factory.CreatedClients);
     }
 
     [Fact]
@@ -6643,7 +6661,20 @@ public class GatewayConnectionManagerTests : IDisposable
         public event EventHandler<ConnectionStatus>? StatusChanged;
         public event EventHandler<string>? AuthenticationFailed;
 
-        public Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
+        public int DialFirstCalls { get; private set; }
+        public int AuthorizedConnectCalls { get; private set; }
+
+        public Task ConnectAsync(CancellationToken ct)
+        {
+            DialFirstCalls++;
+            return Task.CompletedTask;
+        }
+
+        public Task ConnectWhenEndpointAuthorizedAsync(CancellationToken ct)
+        {
+            AuthorizedConnectCalls++;
+            return Task.CompletedTask;
+        }
 
         public void SimulateStatusChanged(ConnectionStatus status)
         {
