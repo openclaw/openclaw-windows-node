@@ -642,6 +642,9 @@ public sealed class AppRefactorContractTests
         Assert.DoesNotContain("_sshTunnelService.EnsureStarted(", ensure);
         // Credential, tunnel and profile id come from one active-record read.
         Assert.Contains("resolveTarget: () => ResolveDashboardTarget(setupCompletion)", launcher);
+        // Every dispatch sees the lifecycle lease and the running ssh forward's ports.
+        Assert.Contains("isGatewayLifecycleInProgress: () => _connectionManager?.IsManualGatewayLifecycleInProgress == true", launcher);
+        Assert.Contains("isLocalPortForwardedBySsh: port => _sshTunnelService?.ActiveConfig is { } forward", launcher);
         var target = launcher[launcher.IndexOf("private GatewayDashboardTarget? ResolveDashboardTarget(", StringComparison.Ordinal)..];
         Assert.Contains("GatewayDashboardLauncher.ResolveTarget(_gatewayRegistry?.GetActive(),", target);
         Assert.Contains("ResolveInteractiveCredential(active, setupCompletion)", target);

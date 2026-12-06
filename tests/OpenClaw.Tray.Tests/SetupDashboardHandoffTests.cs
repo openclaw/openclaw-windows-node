@@ -558,13 +558,66 @@ public sealed class SetupDashboardHandoffTests
         Assert.False(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
             () => null, legacyTunnelConfigured: true, () => null,
             _ => { started++; return true; }, () => { started++; return true; }));
-        // No profile at the first read (so no lease was needed), then an SSH profile appears: not started unleased.
+        // No profile at the first read and no legacy tunnel: nothing is started without a lease.
         GatewayRecord? active = null;
-        Assert.False(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+        Assert.True(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
             () => { var current = active; active = SshProfile; return current; }, false,
             () => throw new InvalidOperationException("No lease is needed without a profile or legacy tunnel"),
             _ => { started++; return true; }, () => true));
         Assert.Equal(0, started);
+    }
+
+    // Without a profile or a legacy SSH tunnel, the legacy starter (EnsureSshTunnelConfigured) would call
+    // Stop() on the shared tunnel service without holding the lease, interrupting another lifecycle owner.
+    // Negative control: a configured legacy tunnel is started, under the lease.
+    [Fact]
+    public void NoProfileAndNoLegacyTunnel_DoesNotTouchTheTunnelService()
+    {
+        var legacyCalls = 0;
+        var leaseHeld = false;
+        Assert.True(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => null, legacyTunnelConfigured: false,
+            () => throw new InvalidOperationException("No lease is needed"),
+            _ => throw new InvalidOperationException("No profile tunnel"),
+            () => { legacyCalls++; return true; }));
+        Assert.Equal(0, legacyCalls);
+
+        Assert.True(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => null, legacyTunnelConfigured: true,
+            () => { leaseHeld = true; return new LeaseStub(() => leaseHeld = false); },
+            _ => throw new InvalidOperationException("No profile tunnel"),
+            () => { Assert.True(leaseHeld); legacyCalls++; return true; }));
+        Assert.Equal(1, legacyCalls);
+    }
+
+    // SwitchGatewayAsync, under the lifecycle lease: SetActive(B), disconnect, then a bounded (5 s) stop of
+    // profile A's tunnel. A direct profile B whose loopback URL shares A's forward port would otherwise send
+    // B's token through A's still-running ssh forward, during the switch or after a timed-out stop.
+    [Theory]
+    [InlineData("ws://127.0.0.1:19001", true, 19001, false)]
+    [InlineData("ws://localhost:19001", false, 19001, false)]
+    [InlineData("ws://127.0.0.1:19003", false, 19001, false)]
+    [InlineData("wss://direct.example", true, null, false)]
+    [InlineData("ws://127.0.0.1:19001", false, null, true)]
+    [InlineData("ws://127.0.0.1:19001", false, 19011, true)]
+    [InlineData("wss://direct.example", false, 443, true)]
+    public async Task DirectProfile_NeverDispatchesDuringASwitchOrThroughARunningSshForward(
+        string url, bool lifecycleInProgress, int? forwardedPort, bool opens)
+    {
+        var direct = DirectProfile with { Url = url };
+        var launches = 0;
+        var failures = 0;
+        var launcher = new GatewayDashboardLauncher(() => true,
+            () => throw new InvalidOperationException("The snapshot target replaces separate credential reads"),
+            _ => { launches++; return Task.FromResult(true); },
+            () => failures++,
+            waitForOwnedForward: (_, _) => throw new InvalidOperationException("A direct profile has no forward"),
+            isGatewayLifecycleInProgress: () => lifecycleInProgress,
+            resolveTarget: () => GatewayDashboardLauncher.ResolveTarget(direct, null, CredentialFor),
+            isLocalPortForwardedBySsh: port => port == forwardedPort || port == forwardedPort + 2);
+
+        Assert.Equal(opens, await launcher.OpenAsync());
+        Assert.Equal(opens ? (1, 0) : (0, 1), (launches, failures));
     }
 
     // Saved Gateways > Open Dashboard is bound to the clicked profile; background adoption that changes the

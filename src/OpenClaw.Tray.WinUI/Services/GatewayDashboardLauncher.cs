@@ -25,7 +25,8 @@ internal sealed class GatewayDashboardLauncher(
     Func<SshTunnelConfig, CancellationToken, Task<long?>>? waitForOwnedForward = null,
     Func<SshTunnelConfig, long, bool>? isForwardStillOwned = null,
     Func<bool>? isGatewayLifecycleInProgress = null,
-    Func<GatewayDashboardTarget?>? resolveTarget = null)
+    Func<GatewayDashboardTarget?>? resolveTarget = null,
+    Func<int, bool>? isLocalPortForwardedBySsh = null)
 {
     internal const string FailureNotificationId = "setup-dashboard-launch";
 
@@ -54,7 +55,9 @@ internal sealed class GatewayDashboardLauncher(
     /// Starts the tunnel the active profile needs. The lifecycle lease is try-acquired before the profile
     /// is read, so a switch that completed first is observed and one that starts later cannot run until
     /// the tunnel has started. A direct profile needs no tunnel and no lease. Without an active profile the
-    /// legacy settings tunnel applies. Returns false (fail closed) when the lease is held elsewhere.
+    /// legacy settings tunnel applies. Without either, nothing is started or stopped: an unleased legacy
+    /// call could otherwise stop a tunnel another lifecycle operation owns. Returns false (fail closed)
+    /// when the lease is held elsewhere.
     /// </summary>
     internal static bool EnsureActiveProfileTunnel(
         Func<GatewayRecord?> readActive,
@@ -67,17 +70,16 @@ internal sealed class GatewayDashboardLauncher(
         if (first is { SshTunnel: null })
             return true;
         var needsLease = first is not null || legacyTunnelConfigured;
+        if (!needsLease)
+            return true;
         // A null lease (held elsewhere, or no lifecycle owner yet) means no tunnel is started.
-        using var lease = needsLease ? tryAcquireLifecycleLease() : null;
-        if (needsLease && lease is null)
+        using var lease = tryAcquireLifecycleLease();
+        if (lease is null)
             return false;
         var active = readActive();
         if (active is null)
             return startLegacyTunnel();
-        if (active.SshTunnel is not { } tunnel)
-            return true;
-        // An SSH profile appeared after a read that needed no lease: do not start it unleased.
-        return needsLease && startProfileTunnel(tunnel);
+        return active.SshTunnel is not { } tunnel || startProfileTunnel(tunnel);
     }
 
     private GatewayDashboardTarget? ResolveCurrentTarget(string? expectedProfileId)
@@ -112,12 +114,15 @@ internal sealed class GatewayDashboardLauncher(
             authorizeDispatch?.Invoke();
             // The forward wait yields, and a background registry change can land at any point, so recheck
             // the same profile, credential and tunnel with no await before dispatch, even without a tunnel.
-            // With a verified forward, also recheck the ssh generation and the lifecycle lease: a switch that
-            // has taken the lease may not have changed the profile yet.
+            // A Gateway switch publishes the new profile before it stops the old tunnel, all under the
+            // lifecycle lease, so no profile is dispatched while a lifecycle operation is in progress.
+            // A direct profile's token must also not go to a loopback port a running ssh forward still
+            // owns (a switch's bounded tunnel stop can time out, and registry adoption takes no lease).
+            // With a verified forward, also recheck the ssh generation.
             if (!Equals(ResolveCurrentTarget(expectedProfileId), target) ||
-                forwardGeneration is { } generation &&
-                (isGatewayLifecycleInProgress?.Invoke() == true ||
-                 isForwardStillOwned?.Invoke(tunnel!, generation) != true))
+                isGatewayLifecycleInProgress?.Invoke() == true ||
+                tunnel is null && IsLoopbackPortForwardedBySsh(url) ||
+                forwardGeneration is { } generation && isForwardStillOwned?.Invoke(tunnel!, generation) != true)
                 throw new InvalidOperationException("The Gateway profile or tunnel changed before the Dashboard opened.");
             cancellationToken.ThrowIfCancellationRequested();
             if (!await launchBrowser(url))
@@ -175,6 +180,12 @@ internal sealed class GatewayDashboardLauncher(
     }
 
     private enum DashboardHost { Remote, TunnelForward, UnownedLocal }
+
+    private bool IsLoopbackPortForwardedBySsh(string dashboardUrl) =>
+        isLocalPortForwardedBySsh is not null &&
+        Uri.TryCreate(dashboardUrl, UriKind.Absolute, out var uri) &&
+        ClassifyHost(uri) != DashboardHost.Remote &&
+        isLocalPortForwardedBySsh(uri.Port);
 
     // Returns the URL pointing at the 127.0.0.1 endpoint ssh owns, or null when that needs a
     // certificate-breaking host change.

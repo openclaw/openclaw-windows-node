@@ -4417,7 +4417,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             ?? Task.FromResult<long?>(null),
         isForwardStillOwned: (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true,
         isGatewayLifecycleInProgress: () => _connectionManager?.IsManualGatewayLifecycleInProgress == true,
-        resolveTarget: () => ResolveDashboardTarget(setupCompletion));
+        resolveTarget: () => ResolveDashboardTarget(setupCompletion),
+        isLocalPortForwardedBySsh: port => _sshTunnelService?.ActiveConfig is { } forward &&
+            (forward.LocalPort == port || forward.IncludeBrowserProxyForward && forward.LocalPort + 2 == port));
 
     // With an active profile, start or reuse its record's tunnel, as GatewayConnectionManager does. Legacy
     // settings can be stale after a profile switch, so they apply only when no profile is active.
