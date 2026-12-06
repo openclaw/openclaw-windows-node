@@ -45,7 +45,7 @@ internal sealed class KeyedMenuRows(bool poolRetiredRows = false)
     /// </summary>
     public IReadOnlyList<object> Sync(
         IList<object> items, int start, IReadOnlyList<string> keys, Func<string, object> create,
-        Action<string, object>? reuse = null)
+        Action<string, object>? reuse = null, object? keepMounted = null)
     {
         if (poolRetiredRows && reuse is null)
             throw new ArgumentNullException(nameof(reuse), "A pooling instance needs reuse, or its pool never drains.");
@@ -90,7 +90,7 @@ internal sealed class KeyedMenuRows(bool poolRetiredRows = false)
         var kept = new HashSet<object>(desired, ReferenceEqualityComparer.Instance);
         foreach (var stale in items.Where(item => owned.Contains(item) && !kept.Contains(item)).ToArray())
             items.Remove(stale);
-        WorkspaceItemsSync.Arrange(items, start, desired);
+        WorkspaceItemsSync.Arrange(items, start, desired, keepMounted);
         return desired;
     }
 }

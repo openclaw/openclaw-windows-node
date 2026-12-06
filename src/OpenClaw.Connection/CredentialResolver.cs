@@ -5,7 +5,7 @@ namespace OpenClaw.Connection;
 /// <summary>
 /// Canonical credential resolver implementing the northstar resolution order.
 /// <para>
-/// Operator order: DeviceToken → SharedGatewayToken → BootstrapToken → null.
+/// Operator order: DeviceToken → SharedGatewayToken (skipped for Tailscale sign-in) → BootstrapToken → null.
 /// Node order:     NodeDeviceToken → SharedGatewayToken → BootstrapToken → null.
 /// </para>
 /// <para>
@@ -35,12 +35,22 @@ public sealed class CredentialResolver : ICredentialResolver
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        return ResolveRole(
+        var resolution = ResolveRole(
             _identityReader.ReadStoredDeviceToken(identityPath),
             SourceDeviceToken,
-            record.SharedGatewayToken,
+            record.OperatorSharedGatewayToken,
             record.BootstrapToken);
+        // The Gateway pairs a device before it admits its Tailscale person, so an unpaired PC
+        // has nothing to send. Say how to recover rather than falling back to the shared token.
+        return resolution.Credential is null &&
+            record.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale
+            ? resolution with { Detail = PersonalSignInNeedsPairingDetail }
+            : resolution;
     }
+
+    public const string PersonalSignInNeedsPairingDetail =
+        "Sign in with my Tailscale account needs this PC to be paired with the Gateway. " +
+        "Pair it with a setup code, or turn off Tailscale sign-in for this Gateway.";
 
     public GatewayCredential? ResolveNode(GatewayRecord record, string identityPath) =>
         ResolveNodeDetailed(record, identityPath).Credential;

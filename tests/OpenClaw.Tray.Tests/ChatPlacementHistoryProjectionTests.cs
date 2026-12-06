@@ -1,5 +1,6 @@
 using OpenClaw.Chat;
 using OpenClaw.Shared;
+using OpenClaw.Shared.Sessions;
 using OpenClawTray.Chat;
 
 namespace OpenClaw.Tray.Tests;
@@ -23,6 +24,60 @@ public sealed class ChatPlacementHistoryProjectionTests
         Assert.Equal("parent", threads[1].ParentSessionKey);
         Assert.Equal("Checking results", threads[1].CurrentActivity);
         Assert.Null(threads[2].CurrentActivity);
+    }
+
+    [Theory]
+    [InlineData(null, "Paused")]
+    [InlineData(1, "Background")]
+    public void ConfirmedHandoffProjectsYieldedChildrenWithoutActiveSubagentFlag(
+        int? backgroundProcessCount, string expectedStatus)
+    {
+        var started = DateTimeOffset.FromUnixTimeSeconds(100);
+        var yielded = started.AddMinutes(1);
+        var ended = started.AddMinutes(2);
+        var snapshot = ChatSnapshotProjector.Project(Input(ConnectionStatus.Connected) with
+        {
+            Sessions =
+            [
+                new SessionInfo
+                {
+                    Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = false,
+                    Status = "done", StartedAt = started.UtcDateTime, EndedAt = ended.ToUnixTimeMilliseconds(),
+                },
+                new SessionInfo
+                {
+                    Key = "child", ParentSessionKey = "main", Classification = "subagent",
+                    HasActiveRun = false, Status = "done", SubagentRunState = "paused",
+                    BackgroundProcessCount = backgroundProcessCount,
+                    StartedAt = started.AddSeconds(30).UtcDateTime,
+                    EndedAt = ended.AddSeconds(-30).ToUnixTimeMilliseconds(),
+                },
+            ],
+        });
+        var parent = snapshot.Threads.Single(thread => thread.Id == "main");
+        Assert.False(parent.WaitingForSubagents);
+
+        var timeline = ChatTimelineState.Initial() with
+        {
+            Entries =
+            [
+                new("yield", ChatTimelineItemKind.ToolCall, "", ToolName: "sessions_yield",
+                    ToolCallId: "yield-call", ToolRunId: "parent-run", ToolResult: ChatToolCallStatus.Success,
+                    HandoffInput: new("sessions_yield", false),
+                    HandoffReceipt: new("sessions_yield", "Waiting.")),
+            ],
+            RunUsage = new("parent-run"),
+        };
+        var metadata = new Dictionary<string, ChatEntryMetadata>
+        {
+            ["yield"] = new(yielded, null) { HandoffStartTimestampMs = yielded.ToUnixTimeMilliseconds() },
+        };
+
+        var wait = Assert.IsType<ChatSubagentWaitPresentation>(
+            ChatSubagentPresentation.ProjectWait(parent, timeline, snapshot.Threads, metadata));
+
+        Assert.Equal(expectedStatus,
+            ChatSubagentPresentation.ClassifyHandoffChild(Assert.Single(wait.Sessions)).ToString());
     }
 
     [Theory]
@@ -160,7 +215,8 @@ public sealed class ChatPlacementHistoryProjectionTests
         Assert.Contains("string.Equals(snapshot.ComposeTarget.SessionKey, effectiveThread?.Id, StringComparison.Ordinal)", readiness);
         Assert.Contains("snapshot.CurrentHistoryThreads?.Contains(effectiveThread.Id) == true", readiness);
         Assert.DoesNotContain("HistoryLoaded", readiness);
-        Assert.Contains("ShowPlacementPickers = !props.Compact && placementHistoryReady && mode == ReactorChatTimelineMode.Empty", root);
+        Assert.Contains("ShowPlacementPickers = !props.Compact && placementHistoryReady", root);
+        Assert.Contains("&& mode == ReactorChatTimelineMode.Empty", root);
         Assert.Contains("PlacementHistoryReady = placementHistoryReady", root);
         Assert.Contains("PlacementTargetIsEmpty = isEmptyConversation", root);
         Assert.Contains("PlacementTargetIsNew = isComposeOnly", root);

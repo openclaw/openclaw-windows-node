@@ -88,13 +88,46 @@ public class LocalCustomModelTests
         Assert.Equal("Q4_K_M", LocalCustomModel.ToModelInfo(recipe).Quantization);
     }
 
-    [Fact]
-    public void CustomModel_ProfilesNeverExceedTrainedContext()
+    [Theory]
+    [InlineData(2048, 2048)]
+    [InlineData(4096, 4096)]
+    [InlineData(40960, 40960)]
+    [InlineData(131072, 131072)]
+    public void CustomModel_ProfilesPreserveThePreferredContextAndRespectTheTrainedLimit(
+        int trainedContext, int preferredContext)
     {
-        Assert.Equal(["ctx-40960-f16", "ctx-40960-q8_0"],
-            LocalCustomModel.GetProfiles(Recipe(GiB, trainedContext: 40960)).Select(p => p.Id));
-        Assert.Equal(["ctx-131072-f16", "ctx-131072-q8_0", "ctx-65536-f16", "ctx-65536-q8_0"],
-            LocalCustomModel.GetProfiles(Recipe(GiB, trainedContext: 131072)).Select(p => p.Id));
+        var profiles = LocalCustomModel.GetProfiles(Recipe(GiB, trainedContext));
+
+        Assert.Equal($"ctx-{preferredContext}-f16", profiles[0].Id);
+        Assert.Equal($"ctx-{preferredContext}-q8_0", profiles[1].Id);
+        Assert.All(profiles, profile => Assert.InRange(profile.ContextTokens, 1, trainedContext));
+        Assert.Equal(profiles.Count, profiles.Select(profile => profile.Id).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData(8, LocalInferenceEligibilityStatus.Eligible)]
+    [InlineData(1, LocalInferenceEligibilityStatus.EligibleButBusy)]
+    public void CustomModel_LongContextQwen4BUsesShorterProfileOnEightGiB(
+        int freeVramGiB, LocalInferenceEligibilityStatus expectedStatus)
+    {
+        var recipe = Recipe(2_783_447_104, trainedContext: 262144) with
+        {
+            Architecture = "qwen35",
+            BlockCount = 33,
+            KeyValueHeadCount = 4,
+            KeyValueHeadDimension = 256,
+        };
+        LocalModelInfo model = LocalCustomModel.ToModelInfo(recipe);
+        HostHardwareInfo hardware = Hardware(8 * GiB);
+        hardware = hardware with { Gpus = [hardware.Gpus[0] with { FreeGpuVisibleMemoryBytes = freeVramGiB * GiB }] };
+
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.EvaluateCustom(hardware, model);
+
+        Assert.Equal(expectedStatus, result.Status);
+        Assert.InRange(result.RequiredTotalMemoryBytes, 1, 8 * GiB);
+        Assert.Equal(model.Id, result.Plan!.Model.Id);
+        Assert.Equal("llama.cpp", result.Plan.Runtime.Family);
+        Assert.Equal("ctx-16384-q8_0", result.Plan.Profile.Id);
     }
 
     [Fact]
@@ -110,7 +143,7 @@ public class LocalCustomModelTests
         LocalInferenceEligibilityResult tooBig = LocalInferenceEligibility.EvaluateCustom(
             hardware, LocalCustomModel.ToModelInfo(Recipe(30 * GiB, trainedContext: 40960)));
         Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientGpuMemory, tooBig.FailureCode);
-        Assert.Equal("ctx-40960-q8_0", tooBig.Plan!.Profile.Id);
+        Assert.Equal("ctx-4096-q8_0", tooBig.Plan!.Profile.Id);
         Assert.Equal("GPU-test", tooBig.SelectedGpu!.StableId);
     }
 

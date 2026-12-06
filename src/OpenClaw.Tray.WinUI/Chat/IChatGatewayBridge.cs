@@ -95,9 +95,15 @@ public interface IChatGatewayBridge : IDisposable
     /// </summary>
     Task ClearSessionThinkingLevelAsync(string sessionKey);
     Task<ChatHistoryInfo> RequestChatHistoryAsync(string? sessionKey);
+    Task<ChatHistoryTerminalRun?> RequestChatHistoryQueueConfirmationAsync(string sessionKey, string sessionId,
+        long connectionEpoch, CancellationToken cancellationToken) => Task.FromResult<ChatHistoryTerminalRun?>(null);
     Task<ChatHistoryInfo> RequestOlderChatHistoryAsync(string sessionKey, ChatHistoryPageRequest page) =>
         Task.FromException<ChatHistoryInfo>(new NotSupportedException("Older history is not available on this bridge."));
     long? ChatMessageReadConnectionEpoch => null;
+    object GatewayAuthorityIdentity => this;
+    bool IsAgentsListUnsupported => false;
+    Task PatchSessionConfirmedAsync(string sessionKey, SessionPatch patch, long connectionEpoch) =>
+        Task.FromException(new NotSupportedException("Response-confirmed session patches are unavailable on this bridge."));
     /// <summary>Reads the session's file list through <c>sessions.files.list</c>; unsupported when the bridge has no Gateway.</summary>
     Task<SessionFileList> ListSessionFilesAsync(string sessionKey) =>
         Task.FromResult(new SessionFileList { Key = sessionKey, IsSupported = false });
@@ -127,12 +133,21 @@ public interface IChatGatewayBridge : IDisposable
         ChatMediaContentInfo media,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(AssistantFileDownloadStatus.Unavailable);
+    /// <summary>True when the current connection advertises <c>skills.workshop.undo</c> with <c>operator.admin</c>.</summary>
+    bool CanUndoSkillChanges => false;
+    /// <summary>
+    /// Reverts one learned-skill notice's review as a unit. A timeout, disconnect or Gateway error reports
+    /// <see cref="ChatSkillUndoOutcome.Failed"/>; the Gateway's idempotent Undo makes a manual retry safe.
+    /// </summary>
+    Task<ChatSkillUndoOutcome> UndoSkillChangesAsync(ChatSkillChangeNotice notice, CancellationToken cancellationToken) =>
+        Task.FromResult(ChatSkillUndoOutcome.Unavailable);
     Task SendChatAbortAsync(string runId, string? sessionKey = null);
     Task ResolveExecApprovalAsync(string approvalId, string decision);
 
     event EventHandler<ConnectionStatus>? StatusChanged;
     event EventHandler<SessionInfo[]>? SessionsUpdated;
     event EventHandler<SessionUsageSnapshot>? SessionUsageSnapshotUpdated;
+    event EventHandler<SessionListChange>? SessionListChanged { add { } remove { } }
     event EventHandler<SessionCommandResult>? SessionCommandCompleted;
     event EventHandler<ChatMessageInfo>? ChatMessageReceived;
     event EventHandler<AgentEventInfo>? AgentEventReceived;
@@ -147,12 +162,13 @@ public interface IChatGatewayBridge : IDisposable
 /// <summary>
 /// Production bridge wrapping a real <see cref="OpenClawGatewayClient"/>.
 /// </summary>
-public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionGateway
+public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionGateway, IChatTaskSuggestionGateway
 {
     private readonly OpenClawGatewayClient _client;
     private readonly EventHandler<ConnectionStatus> _statusChangedHandler;
     private readonly EventHandler<SessionInfo[]> _sessionsUpdatedHandler;
     private readonly EventHandler<SessionUsageSnapshot> _sessionUsageSnapshotUpdatedHandler;
+    private readonly EventHandler<SessionListChange> _sessionListChangedHandler;
     private readonly EventHandler<SessionCommandResult> _sessionCommandCompletedHandler;
     private readonly EventHandler<ChatMessageInfo> _chatMessageReceivedHandler;
     private readonly EventHandler<AgentEventInfo> _agentEventReceivedHandler;
@@ -203,6 +219,7 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         _sessionsUpdatedHandler = (s, e) => SessionsUpdated?.Invoke(s, e);
         _sessionUsageSnapshotUpdatedHandler = (s, e) =>
             SessionUsageSnapshotUpdated?.Invoke(s, e);
+        _sessionListChangedHandler = (s, e) => SessionListChanged?.Invoke(s, e);
         _sessionCommandCompletedHandler = (s, e) => SessionCommandCompleted?.Invoke(s, e);
         _chatMessageReceivedHandler = (s, e) => ChatMessageReceived?.Invoke(s, e);
         _agentEventReceivedHandler = (s, e) => AgentEventReceived?.Invoke(s, e);
@@ -212,7 +229,11 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
             ModelsListUpdated?.Invoke(s, e);
         };
         _modelCatalogInvalidatedHandler = (s, e) => ModelCatalogInvalidated?.Invoke(s, e);
-        _toolDetailsInvalidatedHandler = (_, _) => RefreshToolDetailsProfile(profileInvalidated: true);
+        _toolDetailsInvalidatedHandler = (_, _) =>
+        {
+            TaskOperatorIdentityInvalidated?.Invoke(this, EventArgs.Empty);
+            RefreshToolDetailsProfile(profileInvalidated: true);
+        };
 
         // Subscribe StatusChanged BEFORE reading the seed so any
         // ``StatusChanged → X`` edge that fires during construction is
@@ -230,6 +251,7 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         _client.StatusChanged += _statusChangedHandler;
         _client.SessionsUpdated += _sessionsUpdatedHandler;
         _client.SessionUsageSnapshotUpdated += _sessionUsageSnapshotUpdatedHandler;
+        _client.SessionListChanged += _sessionListChangedHandler;
         _client.SessionCommandCompleted += _sessionCommandCompletedHandler;
         _client.ChatMessageReceived += _chatMessageReceivedHandler;
         _client.AgentEventReceived += _agentEventReceivedHandler;
@@ -284,6 +306,31 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         add => _client.QuestionProtocolError += value;
         remove => _client.QuestionProtocolError -= value;
     }
+    public event EventHandler? TaskOperatorIdentityInvalidated;
+    public long? TaskConnectionEpoch => _client.SessionMutationConnectionEpoch;
+    public bool TaskSuggestionsSupported => _client.SupportsTaskSuggestions;
+    public bool TaskCloudSupported => _client.SupportsTaskSuggestionCloud;
+    public bool TaskAcceptanceSupported => _client.CanAcceptTaskSuggestions && _client.SupportsTaskSuggestionModes;
+    public bool TaskAdministratorRequired => _client.TaskSuggestionAdministratorRequired;
+    public async Task<string?> ReadTaskOperatorIdentityAsync(long epoch)
+    {
+        var device = _client.AuthenticatedSigningDeviceId;
+        if (device is null || !_client.SupportsTaskSuggestions) return null;
+        var response = await _client.ReadTaskSuggestionOperatorProfileAsync(epoch,
+            WorkspaceIdentitySource.UserSelfTimeoutMs()).ConfigureAwait(false);
+        var profile = WorkspaceIdentitySource.ReadProfile(response).ProfileId;
+        if (_client.SessionMutationConnectionEpoch != epoch || _client.AuthenticatedSigningDeviceId != device) return null;
+        return System.Text.Json.JsonSerializer.Serialize(new[] { device, profile });
+    }
+    public bool TaskDismissalSupported => _client.CanDismissTaskSuggestions;
+    public event EventHandler? TaskSuggestionsInvalidated
+    {
+        add => _client.TaskSuggestionsInvalidated += value;
+        remove => _client.TaskSuggestionsInvalidated -= value;
+    }
+    public Task<GatewayTaskSuggestionList> ListTaskSuggestionsAsync(long epoch) => _client.ListTaskSuggestionsAsync(epoch);
+    public Task<string> AcceptTaskSuggestionAsync(GatewayTaskAcceptance request, long epoch) => _client.AcceptTaskSuggestionAsync(request, epoch);
+    public Task<bool> DismissTaskSuggestionAsync(string id, long epoch) => _client.DismissTaskSuggestionAsync(id, epoch);
     public Task<GatewayQuestionList> ListQuestionsAsync() => _client.ListQuestionsAsync();
     public Task<GatewayQuestionRequest> GetQuestionAsync(string id) => _client.GetQuestionAsync(id);
     public Task<string> ResolveQuestionAsync(string id, IReadOnlyDictionary<string, string[]>? answers) =>
@@ -313,6 +360,9 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
 
     public Task PatchSessionModelAsync(string sessionKey, string model) =>
         _client.PatchSessionAsync(sessionKey, new SessionPatch { Model = model });
+
+    public Task PatchSessionConfirmedAsync(string sessionKey, SessionPatch patch, long connectionEpoch) =>
+        _client.PatchSessionConfirmedAsync(sessionKey, patch, connectionEpoch);
 
     public Task ClearSessionModelAsync(string sessionKey) =>
         _client.PatchSessionAsync(sessionKey, new SessionPatch { Model = SessionPatch.Clear });
@@ -349,10 +399,15 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
 
     public Task<ChatHistoryInfo> RequestChatHistoryAsync(string? sessionKey) =>
         _client.RequestChatHistoryAsync(sessionKey);
+    public Task<ChatHistoryTerminalRun?> RequestChatHistoryQueueConfirmationAsync(string sessionKey, string sessionId,
+        long connectionEpoch, CancellationToken cancellationToken) =>
+        _client.RequestChatHistoryQueueConfirmationAsync(sessionKey, sessionId, connectionEpoch, cancellationToken);
     public Task<ChatHistoryInfo> RequestOlderChatHistoryAsync(string sessionKey, ChatHistoryPageRequest page) =>
         _client.RequestChatHistoryAsync(sessionKey, page: page);
 
     public long? ChatMessageReadConnectionEpoch => _client.SessionMutationConnectionEpoch;
+    public object GatewayAuthorityIdentity => _client;
+    public bool IsAgentsListUnsupported => _client.IsAgentsListUnsupported;
     public Task<SessionFileList> ListSessionFilesAsync(string sessionKey) =>
         // Ask only Gateways that advertise the method; hello fills the list before Connected is raised.
         _client.AdvertisedServerMethods.Contains("sessions.files.list", StringComparer.Ordinal)
@@ -390,6 +445,27 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
             _launchUri,
             cancellationToken);
 
+    public bool CanUndoSkillChanges => _client.CanUndoSkillWorkshopReview;
+
+    public async Task<ChatSkillUndoOutcome> UndoSkillChangesAsync(
+        ChatSkillChangeNotice notice, CancellationToken cancellationToken)
+    {
+        if (_client.SessionMutationConnectionEpoch is not { } epoch)
+            return ChatSkillUndoOutcome.Failed;
+        try
+        {
+            return await _client.UndoSkillWorkshopReviewAsync(notice.AgentId, notice.RunId, epoch, cancellationToken)
+                    .ConfigureAwait(false) == SkillWorkshopUndoStatus.Undone
+                ? ChatSkillUndoOutcome.Undone
+                : ChatSkillUndoOutcome.Unavailable;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            Logger.Warn($"[ChatBridge] skills.workshop.undo failed ({ex.GetType().Name}).");
+            return ChatSkillUndoOutcome.Failed;
+        }
+    }
+
     public Task SendChatAbortAsync(string runId, string? sessionKey = null) => _client.SendChatAbortAsync(runId, sessionKey);
 
     public Task ResolveExecApprovalAsync(string approvalId, string decision) =>
@@ -398,6 +474,7 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
     public event EventHandler<ConnectionStatus>? StatusChanged;
     public event EventHandler<SessionInfo[]>? SessionsUpdated;
     public event EventHandler<SessionUsageSnapshot>? SessionUsageSnapshotUpdated;
+    public event EventHandler<SessionListChange>? SessionListChanged;
     public event EventHandler<SessionCommandResult>? SessionCommandCompleted;
     public event EventHandler<ChatMessageInfo>? ChatMessageReceived;
     public event EventHandler<AgentEventInfo>? AgentEventReceived;
@@ -412,6 +489,7 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         _client.StatusChanged -= _statusChangedHandler;
         _client.SessionsUpdated -= _sessionsUpdatedHandler;
         _client.SessionUsageSnapshotUpdated -= _sessionUsageSnapshotUpdatedHandler;
+        _client.SessionListChanged -= _sessionListChangedHandler;
         _client.SessionCommandCompleted -= _sessionCommandCompletedHandler;
         _client.ChatMessageReceived -= _chatMessageReceivedHandler;
         _client.AgentEventReceived -= _agentEventReceivedHandler;
@@ -424,6 +502,7 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         ToolDetailsInvalidated = null;
         SessionsUpdated = null;
         SessionUsageSnapshotUpdated = null;
+        SessionListChanged = null;
         SessionCommandCompleted = null;
         ChatMessageReceived = null;
         AgentEventReceived = null;

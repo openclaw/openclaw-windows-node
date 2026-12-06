@@ -31,12 +31,19 @@ public sealed partial class ChatPage : Page
     private static App CurrentApp => (App)Microsoft.UI.Xaml.Application.Current!;
     private Window? _ownerWindow;
     internal event Action<string, string?>? SessionSelected;
+    internal event Action<string, string>? SessionPromoted;
     private string? _pendingSessionKey;
+    private readonly Dictionary<string, ChatDraft> _pendingDrafts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _knownCreatedSessionKeys = new(StringComparer.Ordinal);
+    private object? _draftAuthorityIdentity;
+    private string? _deferredWebViewSessionKey;
+    private bool _composerHadUnsentContent;
     private readonly PendingVoiceActivation _pendingVoice = new();
     private MountedReactorChat? _reactorHost;
     private ChatDashboardBinding? _dashboards;
     private string _userDisplayName = "";
     private Microsoft.UI.Xaml.Media.ImageSource? _userProfilePicture;
+    private bool _askOpenClawAvailable;
     private IChatDataProvider? _mountedProvider;
     private IChatDataProvider? _accessibilityTestProvider;
     private string? _mountedThreadId;
@@ -52,7 +59,9 @@ public sealed partial class ChatPage : Page
     // Invalidates queued refreshes and async credential work on surface, binding, or lifetime changes.
     private int _surfaceGeneration;
 
-    internal string? CurrentSessionKey => _reactorHost?.CurrentThreadId ?? _mountedThreadId;
+    internal string? CurrentSessionKey => _sessionRemoved
+        ? null
+        : _reactorHost?.CurrentThreadId ?? _mountedThreadId;
 
     /// <summary>Side-panel state of the visible native chat, or null while none is mounted or shown.</summary>
     internal ChatConversationPanelState? ConversationPanels =>
@@ -69,6 +78,13 @@ public sealed partial class ChatPage : Page
         _userDisplayName = displayName;
         _userProfilePicture = profilePicture;
         _reactorHost?.ApplyUserIdentity(displayName, profilePicture);
+    }
+
+    /// <summary>Workspace mirrors whether the Gateway offers Ask OpenClaw, which owns the system-health starter.</summary>
+    internal void ApplyAskOpenClawAvailable(bool available)
+    {
+        _askOpenClawAvailable = available;
+        _reactorHost?.ApplyAskOpenClawAvailable(available);
     }
 
     private void RequireNativeSetupOwner()
@@ -101,8 +117,9 @@ public sealed partial class ChatPage : Page
         if (_nativeSetupPresentation.Bind(_nativeSetupBinding.Request))
         {
             _surfaceGeneration++;
-            _pendingSessionKey = null;
-            if (_nativeSetupBinding.Request is not null)
+            var request = _nativeSetupBinding.Request;
+            _pendingSessionKey = request?.Completion.Target.SessionKey;
+            if (!string.IsNullOrEmpty(_pendingSessionKey))
                 _sessionRemoved = false;
             ApplyNativeSetupWarning(SetupNativeChatWarning.None, "binding change");
         }
@@ -236,7 +253,7 @@ public sealed partial class ChatPage : Page
         if (!_pageActive) _surfaceGeneration++;
         _pageActive = true;
         _ownerWindow = ownerWindow;
-        _reactorHost?.SetHostVisible(true);
+        _reactorHost?.SetHostVisible(!_sessionRemoved);
 
         // Re-mount on settings change so toggling "Use standard Gateway Chat
         // interface" swaps the surface live.
@@ -327,28 +344,92 @@ public sealed partial class ChatPage : Page
 
     internal void InvalidatePendingSessionNavigation() => _reactorHost?.InvalidatePendingSessionNavigation();
 
+    internal string QueueNewChatDraft(
+        IChatDataProvider provider, string? agentId, bool useGatewayDefaultAgent = false)
+    {
+        BindDraftAuthority(provider);
+        var draft = ChatDraft.Create(agentId, useGatewayDefaultAgent);
+        _pendingDrafts.Add(draft.Key, draft);
+        return draft.Key;
+    }
+
+    private ChatDraft[] TakePendingDrafts(IChatDataProvider provider)
+    {
+        BindDraftAuthority(provider);
+        if (!HasUnsentComposerContent)
+            foreach (var key in _pendingDrafts.Where(pair => pair.Value.IsCompleted)
+                         .Select(pair => pair.Key).ToArray())
+                _pendingDrafts.Remove(key);
+        return _pendingDrafts.Values.Where(draft => !draft.IsCompleted).ToArray();
+    }
+
+    private void BindDraftAuthority(IChatDataProvider provider)
+    {
+        var identity = GetDraftAuthorityIdentity(provider);
+        if (_draftAuthorityIdentity is not null && !ReferenceEquals(_draftAuthorityIdentity, identity))
+        {
+            _pendingDrafts.Clear();
+            _knownCreatedSessionKeys.Clear();
+        }
+        _draftAuthorityIdentity = identity;
+    }
+
+    private static object GetDraftAuthorityIdentity(IChatDataProvider provider) =>
+        provider is OpenClawChatDataProvider native
+            ? native.GatewayAuthorityIdentity
+            : provider;
+
+    internal void RememberCreatedSession(string sessionKey)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey)) return;
+        if (CurrentApp.ChatProvider is { } provider)
+            BindDraftAuthority(provider);
+        _knownCreatedSessionKeys.Add(sessionKey);
+        _reactorHost?.MarkCreatedSession(sessionKey);
+    }
+
+    private void RememberCreatedSession(IChatDataProvider provider, string sessionKey)
+    {
+        var identity = provider is OpenClawChatDataProvider native
+            ? native.GatewayAuthorityIdentity
+            : provider;
+        if (!ReferenceEquals(_draftAuthorityIdentity, identity)) return;
+        RememberCreatedSession(sessionKey);
+    }
+
     internal void ClearRemovedSession(string key)
     {
-        CurrentApp.ChatSpeech?.StopGatewaySpeaking();
-        CurrentApp.ChatSpeech?.SetSpeechTarget(null);
+        var app = App.Current as App;
+        app?.ChatSpeech?.StopGatewaySpeaking();
+        app?.ChatSpeech?.SetSpeechTarget(null);
         _sessionRemoved = true;
         _surfaceGeneration++;
         _pendingSessionKey = null;
         _pendingWebViewSessionKey = null;
-        if (CurrentApp.PendingChatSessionKey == key)
-            CurrentApp.PendingChatSessionKey = null;
-        if (CurrentApp.PendingChatDashboardSessionKey == key)
-            CurrentApp.PendingChatDashboardSessionKey = null;
+        if (app is not null && app.PendingChatSessionKey == key)
+            app.PendingChatSessionKey = null;
+        if (app is not null && app.PendingChatDashboardSessionKey == key)
+            app.PendingChatDashboardSessionKey = null;
         _dashboards?.CancelPendingOpen();
         InvalidateNativeSetupForNavigation();
         _pendingVoice.Cancel();
         _navigationCts?.Cancel();
         _navigationStarted = false;
         _chatUrl = null;
-        DisposeReactorHost();
+        _mountedThreadId = null;
+        _reactorHost?.InvalidatePendingSessionNavigation();
+        if (_reactorHost is { } host)
+        {
+            host.DiscardConversationDraft(key);
+            // Hide rather than dispose so drafts in other conversations survive removal.
+            host.SetHostVisible(false);
+        }
         StopWebViewNavigation();
         ShowRemovedSession();
     }
+
+    internal void DiscardSessionDraft(string key) =>
+        _reactorHost?.DiscardConversationDraft(key);
 
     private void ShowRemovedSession()
     {
@@ -361,12 +442,98 @@ public sealed partial class ChatPage : Page
 
     internal void OnComposerSessionSelected(string sessionKey, string? previousSessionKey = null)
     {
+        if (_sessionRemoved)
+            return;
         if (_nativeSetupBinding.Request is { } request &&
             sessionKey != request.Completion.Target.SessionKey)
             InvalidateNativeSetupForNavigation();
         (App.Current as App)?.ChatSpeech?.SetSpeechTarget(sessionKey);
         _mountedThreadId = sessionKey;
         SessionSelected?.Invoke(sessionKey, previousSessionKey);
+    }
+
+    private void OnComposerSessionPromoted(
+        IChatDataProvider sourceProvider,
+        string draftKey,
+        string sessionKey)
+    {
+        if (CurrentApp.ChatProvider is not { } currentProvider)
+            return;
+        var currentIdentity = GetDraftAuthorityIdentity(currentProvider);
+        if (!ReferenceEquals(currentIdentity, GetDraftAuthorityIdentity(sourceProvider)))
+        {
+            BindDraftAuthority(currentProvider);
+            return;
+        }
+
+        BindDraftAuthority(currentProvider);
+        if (!_pendingDrafts.TryGetValue(draftKey, out var draft) ||
+            !string.Equals(draft.TargetKey, sessionKey, StringComparison.Ordinal))
+            return;
+
+        var activeSessionKey = _pendingSessionKey
+            ?? CurrentApp.PendingChatSessionKey
+            ?? _reactorHost?.CurrentThreadId
+            ?? _mountedThreadId;
+        var isActivePromotion =
+            string.Equals(activeSessionKey, draftKey, StringComparison.Ordinal) ||
+            string.Equals(activeSessionKey, sessionKey, StringComparison.Ordinal);
+        var newlyKnown = !_knownCreatedSessionKeys.Contains(sessionKey);
+        if (newlyKnown)
+            RememberCreatedSession(currentProvider, sessionKey);
+        SessionPromoted?.Invoke(draftKey, sessionKey);
+        if (!isActivePromotion || _sessionRemoved)
+            return;
+
+        _pendingSessionKey = sessionKey;
+        if (_pageActive && draft.IsCompleted)
+            ApplyChatSurface("draft session materialized");
+    }
+
+    private bool HasPendingDraftForActiveSession()
+    {
+        if (_sessionRemoved)
+            return false;
+        var activeSessionKey = _pendingSessionKey
+            ?? CurrentApp.PendingChatSessionKey
+            ?? _reactorHost?.CurrentThreadId
+            ?? _mountedThreadId;
+        if (string.IsNullOrWhiteSpace(activeSessionKey))
+            return false;
+        var hasUnsentContent = HasUnsentComposerContent;
+        return _pendingDrafts.Values.Any(draft =>
+            (!draft.IsCompleted || hasUnsentContent) &&
+            (string.Equals(draft.Key, activeSessionKey, StringComparison.Ordinal) ||
+             string.Equals(draft.TargetKey, activeSessionKey, StringComparison.Ordinal)));
+    }
+
+    private bool HasUnsentComposerContent => _reactorHost?.HasUnsentComposerContent == true;
+
+    /// <summary>Fills an empty composer without sending or focusing it; false when the composer is absent or in use.</summary>
+    internal bool TryPrefillComposerDraft(string text) => _reactorHost?.TryPrefillDraft(text) == true;
+
+    private void OnComposerChanged(IChatDataProvider sourceProvider)
+    {
+        if (!_pageActive ||
+            CurrentApp.ChatProvider is not { } currentProvider ||
+            !ReferenceEquals(
+                GetDraftAuthorityIdentity(currentProvider),
+                GetDraftAuthorityIdentity(sourceProvider)))
+        {
+            return;
+        }
+
+        var hasUnsentContent = HasUnsentComposerContent;
+        if (hasUnsentContent == _composerHadUnsentContent)
+            return;
+        _composerHadUnsentContent = hasUnsentContent;
+
+        if (!hasUnsentContent &&
+            CurrentApp.Settings is { } settings &&
+            ChatSurfaceResolver.UseLegacyWebChat(settings.UseLegacyWebChat))
+        {
+            QueueSurfaceRefresh("composer cleared");
+        }
     }
 
     private void OnWorkspaceOpenConnection(object sender, RoutedEventArgs e) =>
@@ -404,7 +571,10 @@ public sealed partial class ChatPage : Page
             return;
         }
 
-        if (ChatSurfaceResolver.UseLegacyWebChat(settings.UseLegacyWebChat))
+        if (ChatSurfaceResolver.ShouldUseLegacyWebChat(
+            ChatSurfaceResolver.UseLegacyWebChat(settings.UseLegacyWebChat),
+            HasPendingDraftForActiveSession(),
+            HasUnsentComposerContent))
             _ = ApplyWebViewSurfaceAsync(settings, generation);
         else
             ShowReactorSurface();
@@ -485,6 +655,14 @@ public sealed partial class ChatPage : Page
 
     private void ShowReactorSurface()
     {
+        if (_sessionRemoved &&
+            string.IsNullOrEmpty(_pendingSessionKey) &&
+            string.IsNullOrEmpty((App.Current as App)?.PendingChatSessionKey))
+        {
+            ShowRemovedSession();
+            return;
+        }
+
         // Hide WebView2-specific UI; mount the Reactor host (idempotent).
         _webViewMode = false;
         StopWebViewNavigation();
@@ -517,6 +695,7 @@ public sealed partial class ChatPage : Page
         var pendingSessionKey = _pendingSessionKey ?? (App.Current as App)?.PendingChatSessionKey;
         if (!string.IsNullOrEmpty(pendingSessionKey))
         {
+            _deferredWebViewSessionKey = pendingSessionKey;
             _pendingSessionKey = null;
             if (App.Current is App currentApp)
             {
@@ -530,6 +709,11 @@ public sealed partial class ChatPage : Page
         }
         var threadIdToMount = pendingSessionKey ?? _mountedThreadId;
         var forceRemount = !string.IsNullOrEmpty(pendingSessionKey);
+        var newDrafts = provider is not null && composerFactory is not null
+            ? TakePendingDrafts(provider) : [];
+        if (_reactorHost is not null && ReferenceEquals(_mountedProvider, provider))
+            foreach (var draft in newDrafts)
+                _reactorHost.RegisterDraft(draft);
         if (forceRemount && _reactorHost is not null
             && ReferenceEquals(_mountedProvider, provider)
             && _reactorHost.TrySelectSession(pendingSessionKey!))
@@ -595,9 +779,17 @@ public sealed partial class ChatPage : Page
             },
             onSpeechTargetChanged: sessionKey =>
             {
-                if (_pageActive && ReferenceEquals(_reactorHost, mountedHost))
+                if (_pageActive && !_sessionRemoved && ReferenceEquals(_reactorHost, mountedHost))
                     CurrentApp.ChatSpeech?.SetSpeechTarget(sessionKey);
-            });
+            },
+            onSessionCreated: sessionKey => RememberCreatedSession(provider, sessionKey),
+            onSessionPromoted: (draftKey, sessionKey) =>
+                OnComposerSessionPromoted(provider, draftKey, sessionKey),
+            onComposerChanged: () => OnComposerChanged(provider));
+        foreach (var draft in newDrafts)
+            composerSession.Controller.RegisterDraft(draft);
+        foreach (var key in _knownCreatedSessionKeys)
+            composerSession.Placement?.MarkCreatedSession(key);
         mountedHost = ownerWindow.MountReactorChat(
             ChatHost,
             provider,
@@ -605,29 +797,21 @@ public sealed partial class ChatPage : Page
             initialThreadId: threadIdToMount,
             onReadAloud: readAloud,
             onStopSpeaking: () => app?.StopChatSpeaking(),
-            onOpenCheckpoints: OpenSessionCheckpoints,
             initialThreadIsExplicitSelection: !string.IsNullOrEmpty(pendingSessionKey),
             userDisplayName: _userDisplayName,
             userProfilePicture: _userProfilePicture,
             agentRosterSource: app?.AppState,
-            dashboards: _dashboards);
+            dashboards: _dashboards,
+            askOpenClawAvailable: _askOpenClawAvailable);
         _reactorHost = mountedHost;
         _mountedProvider = provider;
         _mountedThreadId = threadIdToMount;
+        _composerHadUnsentContent = mountedHost.HasUnsentComposerContent;
         ConversationPanelsChanged?.Invoke();
         CurrentApp.ChatSpeech?.SetSpeechTarget(_reactorHost?.CurrentThreadId ?? threadIdToMount);
 
         ConsumePendingVoice();
     }
-
-    private void OpenSessionCheckpoints(string sessionKey) =>
-        AsyncEventHandlerGuard.Run(
-            () => SessionCheckpointDialogCoordinator.ShowAsync(
-                XamlRoot,
-                sessionKey,
-                isHostAvailable: () => _pageActive && XamlRoot is not null),
-            new OpenClawTray.AppLogger(),
-            nameof(OpenSessionCheckpoints));
 
     private IChatDataProvider? ResolveChatProvider(App? app)
     {
@@ -888,9 +1072,18 @@ public sealed partial class ChatPage : Page
 
     private void ShowWebViewSurface(InteractiveGatewayCredential? credential)
     {
+        if (HasUnsentComposerContent)
+        {
+            ShowReactorSurface();
+            return;
+        }
+
         _pendingVoice.Cancel();
         // Consume pending session key for WebView mode.
-        var pendingSessionKey = _pendingSessionKey ?? (App.Current as App)?.PendingChatSessionKey;
+        var pendingSessionKey = _pendingSessionKey
+            ?? _deferredWebViewSessionKey
+            ?? (App.Current as App)?.PendingChatSessionKey;
+        _deferredWebViewSessionKey = null;
         if (!string.IsNullOrEmpty(pendingSessionKey))
         {
             _pendingSessionKey = null;
@@ -946,9 +1139,7 @@ public sealed partial class ChatPage : Page
         var url = _chatUrl;
         if (!string.IsNullOrEmpty(_pendingWebViewSessionKey))
         {
-            var baseUrl = System.Text.RegularExpressions.Regex.Replace(_chatUrl, @"[&?]session=[^&]*", "");
-            var separator = baseUrl.Contains('?') ? "&" : "?";
-            url = $"{baseUrl}{separator}session={Uri.EscapeDataString(_pendingWebViewSessionKey)}";
+            url = ChatSurfaceResolver.BuildChatUrlForSession(_chatUrl, _pendingWebViewSessionKey);
             _pendingWebViewSessionKey = null;
         }
 
@@ -1314,17 +1505,19 @@ public sealed partial class ChatPage : Page
             return null;
         }
 
-        // Subscribe to streaming events during recording
+        // A partial is posted to the dispatcher and can run after the listen returns,
+        // including after a fresh recording has already shown its own preview.
+        var preview = new VoiceCapturePreviewGate();
         bool IsCurrentCapture() => !cancellationToken.IsCancellationRequested && _pageActive &&
             generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost);
-        void OnTranscription(string text) => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (IsCurrentCapture()) host?.SetVoiceTranscript(text);
-        });
-        void OnAudioLevel(float level) => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (IsCurrentCapture()) host?.SetVoiceAudioLevel(level);
-        });
+        void OnTranscription(string text) => preview.Post(
+            body => { DispatcherQueue.TryEnqueue(() => body()); },
+            IsCurrentCapture,
+            () => host?.SetVoiceTranscript(text));
+        void OnAudioLevel(float level) => preview.Post(
+            body => { DispatcherQueue.TryEnqueue(() => body()); },
+            IsCurrentCapture,
+            () => host?.SetVoiceAudioLevel(level));
 
         onRecordingStarted?.Invoke();
         try
@@ -1339,11 +1532,14 @@ public sealed partial class ChatPage : Page
         }
         finally
         {
-            if (_pageActive && generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost))
-            {
-                host?.SetVoiceTranscript(null);
-                host?.SetVoiceAudioLevel(0f);
-            }
+            // Stop cancels the token before this runs. Still clear this surface.
+            preview.Complete(
+                _pageActive && generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost),
+                () =>
+                {
+                    host?.SetVoiceTranscript(null);
+                    host?.SetVoiceAudioLevel(0f);
+                });
         }
     }
 
@@ -1487,13 +1683,14 @@ public sealed partial class ChatPage : Page
         ((IAppCommands)CurrentApp).Navigate("permissions");
     }
 
-    private void OnAttachClicked()
+    private void OnAttachClicked(Action<IReadOnlyList<ChatAttachment>> addAttachments)
     {
         Logger.Info("[ChatPage] OnAttachClicked invoked");
-        _ = PickAndAttachFileAsync();
+        _ = PickAndAttachFileAsync(addAttachments);
     }
 
-    private async Task PickAndAttachFileAsync()
+    private async Task PickAndAttachFileAsync(
+        Action<IReadOnlyList<ChatAttachment>> addAttachments)
     {
         try
         {
@@ -1517,7 +1714,7 @@ public sealed partial class ChatPage : Page
                 Logger.Info($"[ChatPage] File selected: {path}");
                 attachments.Add(await ChatAttachment.FromFileAsync(path));
             }
-            _reactorHost?.AttachFiles(attachments);
+            addAttachments(attachments);
         }
         catch (InvalidOperationException ex)
         {

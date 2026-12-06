@@ -127,10 +127,9 @@ public class LocalizationValidationTests
         "PermissionsPage_Cap_SystemRun_Label",
         "PermissionsPage_Cap_SystemRun_Description",
         "PermissionsPage_NodeStatus_Disabled",
-        // Gateway info strings remain seeded in English across locales until
+        // Gateway info row labels remain seeded in English across locales until
         // the next translation pass; they are still present everywhere so
         // resource-key parity remains strict.
-        "SettingsPage_GatewayInfoExpander.Header",
         "SettingsPage_GatewayInfoLabel_Version.Text",
         "SettingsPage_GatewayInfoLabel_Protocol.Text",
         "SettingsPage_GatewayInfoLabel_AuthMode.Text",
@@ -724,6 +723,25 @@ public class LocalizationValidationTests
         }
     }
 
+    [Theory]
+    [InlineData("en-us", "requires a compatible NVIDIA GPU and driver", "are not supported by this setup", "If this computer also has an NVIDIA GPU")]
+    [InlineData("fr-fr", "nécessite un GPU NVIDIA compatible et son pilote", "ne sont pas pris en charge par cette installation", "Si cet ordinateur possède également un GPU NVIDIA")]
+    [InlineData("nl-nl", "vereist een compatibele NVIDIA-GPU en bijbehorend stuurprogramma", "worden niet ondersteund door deze installatie", "Als deze computer ook een NVIDIA-GPU heeft")]
+    [InlineData("pt-br", "requer uma GPU NVIDIA compatível e seu driver", "não são compatíveis com esta instalação", "Se este computador também tiver uma GPU NVIDIA")]
+    [InlineData("zh-cn", "需要兼容的 NVIDIA GPU 及其驱动程序", "不支持 Intel Arc 和其他非 NVIDIA GPU", "如果此计算机还配有 NVIDIA GPU")]
+    [InlineData("zh-tw", "需要相容的 NVIDIA GPU 及其驅動程式", "不支援 Intel Arc 和其他非 NVIDIA GPU", "如果這部電腦也配備 NVIDIA GPU")]
+    public void LocalAi_NoNvidiaGuidance_ExplainsManagedSupportAndConditionalDriverAdvice(
+        string locale, string requirement, string unsupported, string conditionalDriverAdvice)
+    {
+        var resources = LoadResw(Path.Combine(GetStringsDirectory(), locale, "Resources.resw"));
+        var reason = resources["LocalAi_Reason_NoNvidiaGpu"];
+        Assert.Contains(requirement, reason);
+        Assert.Contains("Intel Arc", reason);
+        Assert.Contains(unsupported, reason);
+        Assert.Contains(conditionalDriverAdvice, reason);
+        Assert.False(string.IsNullOrWhiteSpace(resources["LocalAiPage_RequirementsLink.Content"]));
+    }
+
     [Fact]
     public void AccessibilityNames_ExistInEveryLocale()
     {
@@ -1083,6 +1101,37 @@ public class LocalizationValidationTests
     }
 
     [Fact]
+    public void WorkspaceHomeTabs_AllRuntimeReferencesResolveInEveryLocale()
+    {
+        var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var cardsSource = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorAskOpenClawCards.cs"));
+        // Text() prefixes WorkspaceShell_, so a key owned elsewhere renders as its raw name.
+        var keys = Regex.Matches(source, """(?<![\w.])Text\("(?<key>\w+)"\)""")
+            .Select(match => "WorkspaceShell_" + match.Groups["key"].Value)
+            .Concat(Regex.Matches(source, """LocalizationHelper\.GetString\("(?<key>[^"]+)"\)""")
+                .Select(match => match.Groups["key"].Value))
+            .Concat(Regex.Matches(cardsSource, """\bL\("(?<key>[^"]+)"\s*,""")
+                .Select(match => match.Groups["key"].Value))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Contains("WorkspaceShell_HomeTab_AskOpenClaw", keys);
+        Assert.Contains("AskOpenClaw_ComposerPlaceholder", keys);
+        Assert.Contains("AskOpenClaw_NotSentLabel", keys);
+        var failures = new List<string>();
+        foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
+        {
+            var locale = Path.GetFileName(localeDir);
+            var resources = LoadResw(Path.Combine(localeDir, "Resources.resw"));
+            failures.AddRange(keys
+                .Where(key => !resources.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value))
+                .Select(key => $"{locale}: missing {key}"));
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    [Fact]
     public void NoLocale_HasDuplicateKeys()
     {
         var stringsDir = GetStringsDirectory();
@@ -1204,6 +1253,44 @@ public class LocalizationValidationTests
             $"Found {empties.Count} resw entries with empty/whitespace values: {string.Join(", ", empties)}");
     }
 
+    // Issue #2186: workspace navigation, account menu and application settings copy
+    // reported in English on zh-CN Windows.
+    [Theory]
+    [InlineData("zh-cn")]
+    [InlineData("zh-tw")]
+    public void WorkspaceNavigationAndSettingsCopy_IsTranslatedForChinese(string locale)
+    {
+        string[] keys =
+        [
+            "WorkspaceShell_Home",
+            "WorkspaceShell_Sessions",
+            "WorkspaceShell_SessionsLabel.Text",
+            "WorkspaceShell_NoSessions",
+            "WorkspaceShell_Settings",
+            "WorkspaceShell_PairDevice",
+            "WorkspaceShell_Help",
+            "WorkspaceShell_GetApps",
+            "WorkspaceShell_ConnectionTimeline",
+            "WorkspaceShell_About",
+            "DiagnosticsPage_Card_EventTimeline.Header",
+            "SettingsPage_GatewayInfoExpander.Header",
+            "SettingsRow_AutoStart_Description.Text",
+            "SettingsRow_GlobalHotkey_Description.Text",
+            "SettingsRow_LegacyChat_Description.Text",
+            "SettingsRow_Notifications_Description.Text",
+            "SettingsRow_NotifSound_Description.Text",
+            "SettingsRow_ScreenRec_Description.Text",
+            "SettingsRow_CamRec_Description.Text",
+        ];
+        var stringsDir = GetStringsDirectory();
+        var english = LoadResw(Path.Combine(stringsDir, "en-us", "Resources.resw"));
+        var localized = LoadResw(Path.Combine(stringsDir, locale, "Resources.resw"));
+
+        var untranslated = keys.Where(k => localized[k] == english[k]).ToList();
+
+        Assert.True(untranslated.Count == 0, $"{locale} still uses English for: {string.Join(", ", untranslated)}");
+    }
+
     [Fact]
     public void Resources_AreTranslatedAllOrNoneAcrossNonEnglishLocales()
     {
@@ -1244,7 +1331,8 @@ public class LocalizationValidationTests
                     "Dashboards_Title" or "HubWindow_NavDashboards.Content" or "Dashboards_Live" => ["nl-nl"],
                     // Usage page cognates: the natural term in these languages.
                     "Usage_Metric_Tokens" => ["nl-nl", "pt-br"],
-                    "Usage_Overview_Messages" or "Usage_Overview_Sessions" or "Usage_Sessions_Title" or "Usage_Options" => ["fr-fr"],
+                    "Usage_Overview_Messages" or "Usage_Overview_Sessions" or "Usage_Sessions_Title" or "Usage_Options"
+                        or "WorkspaceShell_Sessions" or "WorkspaceShell_SessionsLabel.Text" => ["fr-fr"],
                     "Usage_Facet_agent" or "Usage_Contributors_Agent" => ["fr-fr", "nl-nl"],
                     "Usage_Facet_model" => ["nl-nl"],
                     "Systems_Capability_Browser" or "Systems_Capability_Camera" => ["nl-nl"],

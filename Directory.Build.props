@@ -1,7 +1,8 @@
 <Project>
 
   <PropertyGroup>
-    <MicrosoftWindowsAppSDKVersion>2.6.5</MicrosoftWindowsAppSDKVersion>
+    <GitVersion_CommandLineArguments>$(GitVersion_CommandLineArguments) --telemetry-opt-out</GitVersion_CommandLineArguments>
+    <MicrosoftWindowsAppSDKVersion>2.7.0</MicrosoftWindowsAppSDKVersion>
     <MicrosoftWindowsSdkBuildToolsVersion>10.0.28000.2957</MicrosoftWindowsSdkBuildToolsVersion>
   </PropertyGroup>
 

@@ -43,6 +43,16 @@ configuration revision. A write-ahead pending flag is flushed before dispatch.
 An unacknowledged mutation remains pending across app restarts, with no blind
 replay or offline cleanup. A different Gateway cannot adopt the receipt.
 
+When a verified native endpoint already has an exact legacy provider, a failed
+read-only effort-support check retains that route and listener. A metadata
+migration whose write outcome or readback is unconfirmed also retains them. Publication still
+reports failure and requires reconciliation; the runtime must not turn either
+result into teardown or infer that the requested effort metadata is active.
+Ordinary publication failures and unsafe-listener cleanup keep their existing
+withdrawal rules. WSL publication selects the legacy shape only from a structured
+dry-run report confirming that the schema check ran and rejected it, never from
+repeated nonzero CLI exit codes.
+
 Explicit Stop persists `AutomaticRecoveryEnabled=false` in that same receipt
 without relinquishing ownership. Connection notifications use guarded runtime
 Resume rather than explicit Start; the runtime operation gate also prevents a
@@ -236,8 +246,16 @@ sessions, and the entire footer disappear, and content fills the vacated width.
 While the pane is hidden, the same footer control shows only Dashboard and the
 bell in the native `TitleBar` right header; it collapses again when the pane
 reopens or Settings is shown, so the actions never appear twice.
-The native 160ms slide goes directly to zero width; `PaneClosed` hides offscreen
-controls without a second layout step. Native motion preferences still apply.
+With Windows animations on, the pane's width eases over 220 ms (cubic in and
+out) once per drawn frame (`WorkspacePaneAnimator`), so the content beside it
+widens or narrows with the pane instead of snapping to its final width under
+the native 160ms slide. The pane's content keeps its full width and slides
+with the pane's trailing edge, and the reopen row grows or shrinks in step so
+the content moves down or up with the slide. A close hides the pane only once
+it reaches zero width; a toggle during the motion reverses from the current
+width. Dashboard and the bell fade into the title bar over 150 ms. With Windows
+animations off, the native slide goes directly to zero width and `PaneClosed`
+hides offscreen controls without a second layout step.
 Both toggle states share a stable overlay position outside the animated pane,
 so native focus restoration and intermediate layout cannot move the target.
 A floating-style subtle reopen button reserves a dedicated 56 DIP row at
@@ -472,7 +490,15 @@ attempt owns a new generation, including while its HTTP upgrade is pending.
 Successful handshakes and failed transport attempts clear stored startup state
 rather than relabeling a network error as startup.
 Reconnect and pre-credential handshake authorization still run on every fresh
-socket. Native setup retains its existing 20-second handshake wait and linked
+socket. A denial is terminal unless the endpoint owner marks
+`ReconnectAuthorizationResult.Retryable` for a structured temporary cause, such
+as a package-managed native Gateway that is restarting. The reconnect loop then
+reports `Error`, sends no credential, and authorizes again after its normal
+capped backoff. Setup flows never mark denials retryable. For native Gateways only
+reconnect authorization, before a new socket opens, may start or wait for the
+Gateway; handshake authorization on an already-accepted socket only re-inspects
+ownership, so a peer that accepted the socket cannot receive credentials after
+the real Gateway takes the port. Native setup retains its existing 20-second handshake wait and linked
 cancellation lifetime. If that deadline expires while a typed startup rejection
 is current, it throws `GatewayStartupUnavailableException`, not an auth or
 pairing failure, without extending the deadline or changing credentials.
@@ -814,7 +840,7 @@ events without exposing token values.
 %APPDATA%\OpenClawTray\gateways\<id>\device-key-ed25519.json  - keypair + tokens
 ```
 
-Each `GatewayRecord` contains: `Id`, `Url`, `FriendlyName`, `SharedGatewayToken`, `BootstrapToken`, `LastConnected`, `SshTunnel` config, `IsLocal`, `RequiresV2Signature`, `SetupManagedDistroName`, and `BrowserControlPort`. The `IdentityDirName` property is computed from `Id`.
+Each `GatewayRecord` contains: `Id`, `Url`, `FriendlyName`, `SharedGatewayToken`, `BootstrapToken`, `LastConnected`, `SshTunnel` config, `IsLocal`, `RequiresV2Signature`, `SetupManagedDistroName`, `BrowserControlPort`, and `OperatorAuthentication`. The `IdentityDirName` property is computed from `Id`.
 
 Many gateway records may be saved, but only `ActiveId` in `gateways.json` is the effective gateway. Active gateway changes must be made through `GatewayRegistry.SetActive(...)` and saved immediately by connection flows that switch or apply credentials. `SetActive(...)` raises `GatewayRegistry.Changed`, so UI and diagnostics can observe a gateway switch even before the new connection finishes. Each active gateway resolves identity from `%APPDATA%\OpenClawTray\gateways\<id>\`; old gateway events are ignored by `GatewayConnectionManager` generation + gateway-id guards after a switch.
 
@@ -900,6 +926,8 @@ Node credential precedence follows the same invariant with a distinct stored tok
 4. **No credential** - caller logs and skips node client init.
 
 **`InteractiveGatewayCredentialResolver`** resolves credentials for HTTP surfaces (chat URL `?token=` auth). It **prefers SharedGatewayToken** over DeviceToken because HTTP endpoints expect the shared token, not the per-device WebSocket token. Browser proxy diagnostics should treat the missing shared token as a browser-control caveat, not as proof that the operator or node gateway connection is disconnected.
+
+**Sign in with my Tailscale account.** `GatewayRecord.OperatorAuthentication = PersonalTailscale` (saved-row menu on the Connection page, offered for `wss://*.ts.net` Gateways) removes `SharedGatewayToken` from every operator surface: WebSocket resolution, device-token recovery, the saved-row and launcher Dashboard URL, and assistant-media HTTP. The operator then uses its paired device token, and the Gateway admits the Tailscale person verified through Tailscale Serve instead of the shared owner. The node connection keeps the shared token. If the Gateway refuses, Companion shows that refusal and does not retry with the shared token. The field is omitted from `gateways.json` when off.
 
 The legacy web-chat readiness probe bypasses the process proxy only for loopback
 URLs; remote HTTPS gateways retain proxy support. It accepts the original

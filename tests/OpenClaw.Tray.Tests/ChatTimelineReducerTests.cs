@@ -469,6 +469,30 @@ public class ChatTimelineReducerTests
     }
 
     [Fact]
+    public void TurnStartingStatus_RetiresPreviousStreamingAndToolStateWithoutAdmittingRun()
+    {
+        var notice = new ChatStatusEvent("Run routine again", ChatTone.Dim, StartsTurn: true);
+        Assert.False(ChatTimelineReducer.Apply(ChatTimelineState.Initial(), notice).TurnActive);
+
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatMessageDeltaEvent("Previous reply"));
+        state = ChatTimelineReducer.Apply(state, new ChatReasoningDeltaEvent("Previous reasoning"));
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("read", "read", ToolCallId: "old-call"));
+        state = ChatTimelineReducer.Apply(state, notice);
+
+        Assert.DoesNotContain(state.Entries, entry => entry.IsStreaming);
+        Assert.Equal(ChatToolCallStatus.Interrupted,
+            Assert.Single(state.Entries, entry => entry.Kind == ChatTimelineItemKind.ToolCall).ToolResult);
+        Assert.Empty(state.ActiveToolCalls);
+        Assert.Null(state.ActiveAssistantId);
+        Assert.Null(state.ReconcilableAssistantId);
+        Assert.Null(state.ActiveReasoningId);
+
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("Next reply", ReconcilePrevious: true));
+        Assert.Equal(["Previous reply", "Next reply"],
+            state.Entries.Where(entry => entry.Kind == ChatTimelineItemKind.Assistant).Select(entry => entry.Text));
+    }
+
+    [Fact]
     public void AddLocalUser_AsTurnBoundary_PreventsCrossTurnOverwrite()
     {
         // Same regression as above but exercises the PRODUCTION typed-message
@@ -2475,6 +2499,49 @@ public class ChatTimelineReducerTests
         // The candidate must NOT have been blanked.
         Assert.Equal(a2Tail, assistants[1].Text);
         Assert.Equal(a2Id, assistants[1].Id);
+    }
+
+    [Fact]
+    public void IntraTurnFastPath_RegressionCumulative_DoesNotBlankActiveBubble()
+    {
+        // The active assistant is still the timeline tail, so the replace
+        // takes the fast path. A stale cumulative frame that contains only
+        // the earlier bubble strips to empty. That must not wipe the tail.
+        const string a1 = "Investigating the workspace layout in detail now.";
+        const string a2Tail = "Here's the partial finding so far for A2.";
+        const string a2Next = "Here's the partial finding so far for A2. More arrived.";
+
+        var state = ChatTimelineReducer.Apply(
+            ChatTimelineState.Initial(),
+            new ChatUserMessageEvent("Look at the repo."));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(a1, ReconcilePrevious: true, IsStreaming: false));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolStartEvent("ls", "ls", ToolCallId: "tc-1"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolOutputEvent("", ToolCallId: "tc-1"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(a1 + "\n\n" + a2Tail, ReconcilePrevious: true, IsStreaming: true));
+
+        var before = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, before.Count);
+        Assert.Equal(a2Tail, before[1].Text);
+        var a2Id = before[1].Id;
+        Assert.Equal(a2Id, state.ActiveAssistantId);
+
+        var stale = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(a1, ReconcilePrevious: true, IsStreaming: true));
+        var afterStale = stale.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, afterStale.Count);
+        Assert.Equal(a1, afterStale[0].Text);
+        Assert.Equal(a2Tail, afterStale[1].Text);
+        Assert.Equal(a2Id, afterStale[1].Id);
+
+        var continued = ChatTimelineReducer.Apply(stale,
+            new ChatMessageEvent(a1 + "\n\n" + a2Next, ReconcilePrevious: true, IsStreaming: true));
+        var afterContinue = continued.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(a2Next, afterContinue[1].Text);
+        Assert.Equal(a2Id, afterContinue[1].Id);
     }
 
     [Fact]

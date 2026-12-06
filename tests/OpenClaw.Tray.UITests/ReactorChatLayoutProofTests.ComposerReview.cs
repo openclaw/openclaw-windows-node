@@ -20,6 +20,58 @@ namespace OpenClaw.Tray.UITests;
 public sealed partial class ReactorChatLayoutProofTests
 {
     [Fact]
+    public async Task ComposerDraft_DispatchClearsNativeTextAndSessionSwitchRestoresOnlyItsOwnDraft()
+    {
+        await WithChatAsync(800, async (surface, _, session, provider) =>
+        {
+            var acknowledgement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.SendMessageGate = acknowledgement;
+            Task<bool>? sending = null;
+            try
+            {
+                await ui.RunOnUIAsync(() =>
+                {
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Send this now";
+                    sending = session.Controller.SendAsync();
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => FindControl<TextBox>(surface, "ChatComposerInput").Text.Length == 0,
+                    "the native editor clears before send acknowledgement"));
+                Assert.False(sending!.IsCompleted);
+                await ui.RunOnUIAsync(() =>
+                {
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Keep the first chat draft";
+                    Assert.True(session.Controller.TrySelectSession("other"));
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => session.ViewModel.Inputs?.CurrentThread.Id == "other" &&
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text.Length == 0,
+                    "the other chat has its own empty draft"));
+                await ui.RunOnUIAsync(() =>
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Keep the second chat draft");
+
+                acknowledgement.SetResult();
+                Assert.True(await sending);
+                await ui.RunOnUIAsync(() =>
+                {
+                    Assert.Equal("Keep the second chat draft",
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                    Assert.True(session.Controller.TrySelectSession("proof"));
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => session.ViewModel.Inputs?.CurrentThread.Id == "proof" &&
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text == "Keep the first chat draft",
+                    "returning to the first chat restores its unsent draft"));
+                Assert.Equal(new[] { ("proof", "Send this now") }, provider.SentMessages);
+            }
+            finally
+            {
+                acknowledgement.TrySetResult();
+            }
+        });
+    }
+
+    [Fact]
     public async Task ComposerContrast_UpdatesMountedSurfacesAndClearsPooledPlaceholder()
     {
         var oldProbe = ChatThemeChanges.IsHighContrast;
@@ -136,6 +188,8 @@ public sealed partial class ReactorChatLayoutProofTests
                 var values = FindDescendants<TextBlock>(popup).Select(text => text.Text).ToArray();
                 Assert.Contains("Input 120", values);
                 Assert.Contains("Output 0", values);
+                Assert.Equal("— tps · μ — · p95 —",
+                    FindControl<TextBlock>(popup, "ChatContextUsageThroughput").Text);
                 session.ViewModel.SetDraft("Typing must not rebuild context geometry.");
             });
             await SettleAsync();
@@ -144,6 +198,27 @@ public sealed partial class ReactorChatLayoutProofTests
                 var ring = FindControl<Button>(surface, "ChatContextUsage");
                 Assert.Same(latestGeometry, Assert.Single(FindDescendants<ShapePath>(ring), path => path.Opacity == 1).Data);
                 Assert.Same(popup, Assert.IsType<Flyout>(ring.Flyout).Content);
+            });
+
+            // A throughput change re-renders only the indicator; the open popover shows the
+            // reported session rate instead of the unavailable placeholder.
+            await ui.RunOnUIAsync(() => provider.PublishThroughput(snapshot.Threads[0].Id,
+                new ChatThroughputStats(42.26, 61.04, 38.5, 51.0, 3)));
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                {
+                    var ring = FindControl<Button>(surface, "ChatContextUsage");
+                    return ring.Flyout is Flyout { IsOpen: true, Content: FrameworkElement content }
+                        && FindDescendants<TextBlock>(content).Any(text =>
+                            AutomationProperties.GetAutomationId(text) == "ChatContextUsageThroughput"
+                            && text.Text == "42.3 tps · μ 38.5 · p95 51.0");
+                }, "open popover shows the reported session throughput"));
+            await ui.RunOnUIAsync(() =>
+            {
+                var flyout = Assert.IsType<Flyout>(FindControl<Button>(surface, "ChatContextUsage").Flyout);
+                Assert.True(flyout.IsOpen);
+                var content = Assert.IsAssignableFrom<FrameworkElement>(flyout.Content);
+                Assert.Equal("42.3 tps · μ 38.5 · p95 51.0",
+                    FindControl<TextBlock>(content, "ChatContextUsageThroughput").Text);
             });
             await ChangeFlyoutAsync(surface, "ChatContextUsage", false);
             foreach (var percent in new[] { 100, 25 })
@@ -339,13 +414,19 @@ public sealed partial class ReactorChatLayoutProofTests
             await ui.RunOnUIAsync(async () =>
             {
                 var sprite = Assert.IsType<SpriteVisual>(ElementCompositionPreview.GetElementChildVisual(host!));
-                Assert.Equal(32, sprite.Size.Y);
+                var band = (float)ChatVisuals.TranscriptFadeHeight;
+                Assert.Equal(band, sprite.Size.Y);
                 var mask = Assert.IsType<CompositionMaskBrush>(sprite.Brush);
                 var source = Assert.IsType<CompositionVisualSurface>(Assert.IsType<CompositionSurfaceBrush>(mask.Source).Surface);
-                Assert.Equal(32, source.SourceSize.Y);
-                Assert.InRange(source.SourceOffset.Y, 367.999f, 368.001f);
+                Assert.Equal(band, source.SourceSize.Y);
+                Assert.InRange(source.SourceOffset.Y, 400 - band - .001f, 400 - band + .001f);
+                // The mask eases in, so its top edge does not start with a visible step.
+                var stops = Assert.IsType<CompositionLinearGradientBrush>(mask.Mask).ColorStops;
+                Assert.Equal(255, stops.First().Color.A);
+                Assert.Equal(0, stops.Last().Color.A);
+                Assert.InRange(stops.ElementAt(1).Color.A, 250, 255);
                 Assert.Equal(1, ElementCompositionPreview.GetElementVisual(content!).Opacity);
-                Assert.Equal(32, Assert.IsType<InsetClip>(ElementCompositionPreview.GetElementVisual(clipper!).Clip).BottomInset);
+                Assert.Equal(band, Assert.IsType<InsetClip>(ElementCompositionPreview.GetElementVisual(clipper!).Clip).BottomInset);
                 var bitmap = new RenderTargetBitmap();
                 await bitmap.RenderAsync(host);
                 var pixels = (await bitmap.GetPixelsAsync()).ToArray();
@@ -414,9 +495,10 @@ public sealed partial class ReactorChatLayoutProofTests
                 () => scroll!.ScrollableHeight > 0, "fade probe scroller laid out"));
             await ui.RunOnUIAsync(() => target!.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false }));
             // Minimal downward bring would align the target's bottom (620) with the viewport
-            // bottom (offset 220), inside the 32-pixel fade; it must clear the band instead.
+            // bottom (offset 220), inside the fade; it must clear the band instead.
+            var clearedOffset = 220 + ChatVisuals.TranscriptFadeHeight;
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
-                () => Math.Abs(scroll!.VerticalOffset - 252) <= 1, "bring clears the fade band",
+                () => Math.Abs(scroll!.VerticalOffset - clearedOffset) <= 1, "bring clears the fade band",
                 () => $"offset={scroll!.VerticalOffset}"));
 
             await ui.RunOnUIAsync(() =>
@@ -493,7 +575,8 @@ public sealed partial class ReactorChatLayoutProofTests
                     using var first = new System.Drawing.Bitmap(System.IO.Path.Combine(captureDirectory, "fade-scroll-red.png"));
                     using var second = new System.Drawing.Bitmap(System.IO.Path.Combine(captureDirectory, "fade-scroll-blue.png"));
                     var root = Assert.IsAssignableFrom<FrameworkElement>(ui.TestWindow.Content);
-                    var point = host!.TransformToVisual(root).TransformPoint(new(host.ActualWidth / 2, host.ActualHeight - 16));
+                    var point = host!.TransformToVisual(root).TransformPoint(new(host.ActualWidth / 2,
+                        host.ActualHeight - ChatVisuals.TranscriptFadeHeight / 2));
                     var scale = root.XamlRoot.RasterizationScale;
                     var client = ui.TestWindow.AppWindow.ClientSize;
                     var border = (first.Width - client.Width) / 2d;

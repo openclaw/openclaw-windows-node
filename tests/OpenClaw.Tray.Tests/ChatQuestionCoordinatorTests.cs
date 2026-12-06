@@ -36,7 +36,7 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
-    public void FailedRefresh_RetriesAtOneTwoFourSeconds_ThenLeavesManualRecovery()
+    public void FailedRefresh_RetriesAtOneTwoFourSeconds_ThenEveryFourUntilRecovered()
     {
         var clock = new ManualTimeProvider();
         var calls = 0;
@@ -56,9 +56,24 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(3, calls);
         clock.Advance(TimeSpan.FromSeconds(4));
         Assert.Equal(4, calls);
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromSeconds(3));
         Assert.Equal(4, calls);
-        Assert.NotNull(owner.Snapshot().Error);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(5, calls);
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(6, calls);
+        Assert.Null(owner.Snapshot().Error);
+
+        gateway.List = () =>
+        {
+            calls++;
+            return Task.FromResult(new GatewayQuestionList(true, [Request()]));
+        };
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(7, calls);
+        Assert.Equal("request-1", Assert.Single(owner.Snapshot().Prompts).Request.Id);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(7, calls);
     }
 
     [Theory]
@@ -146,6 +161,102 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
+    public async Task InFlightRefresh_ReschedulesExpiryRequestedAfterItsRevision()
+    {
+        var clock = new ManualTimeProvider();
+        var delayedList = new TaskCompletionSource<GatewayQuestionList>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        var expiresAt = clock.GetUtcNow().AddMilliseconds(1500).ToUnixTimeMilliseconds();
+        gateway.Request(Request("expired") with { ExpiresAtMs = expiresAt });
+        gateway.List = () => delayedList.Task;
+
+        var refreshing = owner.RefreshAsync();
+        clock.Advance(TimeSpan.FromSeconds(3));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        Assert.True(expired.NeedsRefresh);
+
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, []));
+        delayedList.SetResult(new(true, []));
+        await refreshing;
+        Assert.True(Assert.Single(owner.Snapshot().Prompts).NeedsRefresh);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("expired", recovered.Request.Status);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.Equal(1, gateway.Reads);
+
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+        Assert.Equal(1, gateway.Reads);
+    }
+
+    [Fact]
+    public void UnsupportedList_StopsRetryingLocallyExpiredQuestionAndBoundsRetention()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            List = () => Task.FromResult(new GatewayQuestionList(false, [])),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        var expiresAt = clock.GetUtcNow().AddMilliseconds(1500).ToUnixTimeMilliseconds();
+        gateway.Request(Request("expired") with { ExpiresAtMs = expiresAt });
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("expired", expired.Request.Status);
+        Assert.True(expired.LocallyExpired);
+        Assert.False(expired.NeedsRefresh);
+        // The outcome was never read, so the panel must not present this as a final expiry.
+        Assert.Equal(ChatQuestionCoordinator.ReadError, expired.Error);
+
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+        Assert.Equal(0, gateway.Reads);
+
+        // Once no recovery is possible, the local expiry counts toward the terminal history limit.
+        for (var index = 2; index <= 4; index++)
+            gateway.Request(Request($"request-{index}") with { Status = "answered", CreatedAtMs = index * 1000 });
+        Assert.Equal(["request-2", "request-3", "request-4"],
+            owner.Snapshot().Prompts.Select(prompt => prompt.Request.Id));
+    }
+
+    [Fact]
+    public async Task UnsupportedList_StopsRetryingUnresolvedSubmission()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            List = () => Task.FromResult(new GatewayQuestionList(false, [])),
+            Resolve = (_, _) => Task.FromException<string>(new TimeoutException()),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.NeedsRefresh);
+        Assert.True(prompt.AwaitingResolution);
+        Assert.Equal("An agent question could not be read. Open web chat to respond.", prompt.Error);
+
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+        Assert.Equal(0, gateway.Reads);
+    }
+
+    [Fact]
     public async Task UnavailableSubmitReply_DoesNotReplaceKnownLiveAnswer()
     {
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -185,7 +296,7 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
-    public async Task AlreadyTerminalSubmit_PendingCommitKeepsFenceThroughBoundedReadsAndReconnect()
+    public async Task AlreadyTerminalSubmit_PendingCommitKeepsFenceThroughPollingAndReconnect()
     {
         var clock = new ManualTimeProvider();
         var gateway = new Gateway
@@ -203,8 +314,12 @@ public sealed class ChatQuestionCoordinatorTests
         foreach (var seconds in new[] { 1, 2, 4 })
             clock.Advance(TimeSpan.FromSeconds(seconds));
         Assert.Equal(4, gateway.Reads);
-        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromSeconds(3));
         Assert.Equal(4, gateway.Reads);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(5, gateway.Reads);
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(6, gateway.Reads);
         await owner.SubmitAsync("session-a", "main", "request-1", null);
         await owner.RefreshAsync();
         await owner.SubmitAsync("session-a", "main", "request-1", null);
@@ -217,6 +332,9 @@ public sealed class ChatQuestionCoordinatorTests
         gateway.ResolveEvent("request-1", "answered");
         Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
         Assert.False(Assert.Single(owner.Snapshot().Prompts).NeedsRefresh);
+        var reads = gateway.Reads;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(reads, gateway.Reads);
     }
 
     [Fact]
@@ -415,6 +533,256 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Fact]
+    public async Task UnsentAnswer_CanBeSubmittedAgainWithoutWaitingForStatus()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => Task.FromException<string>(new GatewayRequestNotSentException("not sent")),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("pending", prompt.Request.Status);
+        Assert.False(prompt.Submitting);
+        Assert.False(prompt.NeedsRefresh);
+        Assert.False(prompt.AwaitingResolution);
+        Assert.Equal("Could not submit your answer. Try again.", prompt.Error);
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(lists, gateway.Lists);
+
+        gateway.Resolve = (_, _) => Task.FromResult("cancelled");
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal("cancelled", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+        Assert.Equal(2, gateway.Resolutions);
+    }
+
+    [Fact]
+    public async Task LocalExpiry_DropsSubmitErrorThatNoLongerApplies()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => Task.FromException<string>(new GatewayRequestNotSentException("not sent")),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal("Could not submit your answer. Try again.", Assert.Single(owner.Snapshot().Prompts).Error);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        Assert.True(expired.NeedsRefresh);
+        Assert.Null(expired.Error);
+    }
+
+    [Fact]
+    public async Task LocalExpiry_KeepsUnconfirmedAnswerNoticeWhileReadsFail()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => Task.FromException<string>(new TimeoutException()),
+            List = () => Task.FromException<GatewayQuestionList>(new TimeoutException()),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request() with { ExpiresAtMs = 1500 });
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal(3, gateway.Lists);
+        Assert.True(expired.AwaitingResolution);
+        Assert.True(expired.LocallyExpired);
+        Assert.Equal("The answer was not confirmed. Checking its status.", expired.Error);
+
+        // A later pending read past the deadline still has not confirmed the answer.
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request() with { ExpiresAtMs = 1500 }]));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        var overdue = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal(4, gateway.Lists);
+        Assert.True(overdue.AwaitingResolution);
+        Assert.True(overdue.NeedsRefresh);
+        Assert.Equal("The answer was not confirmed. Checking its status.", overdue.Error);
+    }
+
+    [Fact]
+    public void ReadErrors_MarkOnlyUnreadQuestionsAfterConsecutiveFailures()
+    {
+        var clock = new ManualTimeProvider();
+        clock.Advance(TimeSpan.FromSeconds(3));
+        var gateway = new Gateway { Get = _ => Task.FromException<GatewayQuestionRequest>(new TimeoutException()) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request("unread"));
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request("overdue") with { ExpiresAtMs = 2000 }]));
+        gateway.Status(false);
+        gateway.Status(true);
+        ChatQuestionPrompt Prompt(string id) => owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == id);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(3, gateway.Reads);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Prompt("unread").Error);
+        // The overdue question was read in every attempt, so the failure notice is not its own.
+        Assert.True(Prompt("overdue").NeedsRefresh);
+        Assert.Null(Prompt("overdue").Error);
+
+        gateway.Get = id => Task.FromResult(Request(id));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Null(Prompt("unread").Error);
+
+        // A complete refresh resets the count, so one new failure does not show the notice.
+        gateway.Get = _ => Task.FromException<GatewayQuestionRequest>(new TimeoutException());
+        clock.Advance(TimeSpan.FromSeconds(4));
+        Assert.Equal(5, gateway.Reads);
+        Assert.True(Prompt("unread").NeedsRefresh);
+        Assert.Null(Prompt("unread").Error);
+    }
+
+    [Fact]
+    public async Task LocalExpiryDuringFailingRead_DoesNotDelayReadError()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request("held") with { ExpiresAtMs = 4000 });
+        gateway.Request(Request("fetched"));
+        var held = new TaskCompletionSource<GatewayQuestionRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<GatewayQuestionRequest> Read(string id, Task<GatewayQuestionRequest> unread) =>
+            id == "fetched" ? Task.FromResult(Request(id) with { ExpiresAtMs = 0 }) : unread;
+        gateway.Get = id => Read(id, Task.FromException<GatewayQuestionRequest>(new TimeoutException()));
+        gateway.Status(false);
+        gateway.Status(true);
+        ChatQuestionPrompt Prompt(string id) => owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == id);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gateway.Get = id => Read(id, held.Task);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(Prompt("held").LocallyExpired);
+        Assert.Null(Prompt("held").Error);
+
+        // The third read fails after the local deadline. Expiry is not a read, so the notice is due now.
+        var refresh = owner.RefreshAsync();
+        held.SetException(new TimeoutException());
+        await refresh;
+        Assert.Equal(6, gateway.Reads);
+        Assert.True(Prompt("held").NeedsRefresh);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Prompt("held").Error);
+        Assert.True(Prompt("fetched").NeedsRefresh);
+        Assert.Null(Prompt("fetched").Error);
+    }
+
+    [Fact]
+    public void RepeatedReadFailures_ReplaceCheckingNoticeWithReadError()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        gateway.List = () => Task.FromException<GatewayQuestionList>(new TimeoutException());
+        gateway.Status(false);
+        gateway.Status(true);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var checking = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(checking.NeedsRefresh);
+        Assert.Null(checking.Error);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Assert.Single(owner.Snapshot().Prompts).Error);
+
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request()]));
+        clock.Advance(TimeSpan.FromSeconds(4));
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.Null(recovered.Error);
+    }
+
+    [Fact]
+    public void UnreadQuestion_KeepsReadErrorThroughLocalExpiryAndStaysBounded()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        for (var index = 1; index <= 3; index++)
+            gateway.Request(Request($"answered-{index}") with { Status = "answered", CreatedAtMs = index });
+        gateway.Request(Request() with { ExpiresAtMs = 5000 });
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(false, []));
+        gateway.Status(false);
+        gateway.Status(true);
+        ChatQuestionPrompt Unread() => owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == "request-1");
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Unread().Error);
+        Assert.Equal(4, owner.Snapshot().Prompts.Count);
+
+        // The user was sent to web chat and may have answered there, so this is not a confirmed expiry.
+        clock.Advance(TimeSpan.FromSeconds(6));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal("expired", Unread().Request.Status);
+        Assert.False(Unread().NeedsRefresh);
+        Assert.True(Unread().LocallyExpired);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Unread().Error);
+        // Polling stopped, so it is bounded history and the oldest entry is trimmed.
+        Assert.Equal(["answered-2", "answered-3", "request-1"],
+            owner.Snapshot().Prompts.Select(prompt => prompt.Request.Id));
+
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+    }
+
+    [Fact]
+    public async Task PendingReadPastLocalDeadline_StaysUnconfirmedUntilGatewayExpiresIt()
+    {
+        var clock = new ManualTimeProvider();
+        clock.Advance(TimeSpan.FromSeconds(3));
+        var gateway = new Gateway
+        {
+            List = () => Task.FromResult(new GatewayQuestionList(true, [Request() with { ExpiresAtMs = 2000 }])),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        for (var index = 1; index <= 3; index++)
+            gateway.Request(Request($"answered-{index}") with { Status = "answered", CreatedAtMs = 2000 + index });
+        ChatQuestionPrompt? Overdue() => owner.Snapshot().Prompts.SingleOrDefault(prompt => prompt.Request.Id == "request-1");
+
+        // Unconfirmed prompts do not count toward the terminal history limit.
+        Assert.Equal("expired", Overdue()!.Request.Status);
+        Assert.True(Overdue()!.LocallyExpired);
+        Assert.True(Overdue()!.NeedsRefresh);
+        Assert.Equal(4, owner.Snapshot().Prompts.Count);
+
+        // The Gateway still reports it pending, so polling continues until its own timer expires it.
+        var lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(lists + 1, gateway.Lists);
+        Assert.True(Overdue()!.LocallyExpired);
+
+        // Once the Gateway confirms expiry, the prompt is ordinary history and the oldest entry is trimmed.
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, []));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, gateway.Reads);
+        Assert.Null(Overdue());
+        Assert.Equal(3, owner.Snapshot().Prompts.Count);
+
+        lists = gateway.Lists;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+    }
+
+    [Fact]
     public async Task WrongConversationOrAgent_CannotRespond()
     {
         var gateway = new Gateway();
@@ -568,6 +936,323 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
         await owner.SubmitAsync("session-a", "main", "request-1", null);
         Assert.Equal(0, gateway.Resolutions);
+    }
+
+    [Theory]
+    [InlineData("answered")]
+    [InlineData("unavailable")] // The Gateway drops resolved questions after a short grace period.
+    public async Task LocallyExpiredQuestion_ReadsGatewayOutcomeWhileConnected(string outcome)
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            Get = id => outcome == "answered"
+                ? Task.FromResult(Request(id) with { Status = "answered" })
+                : Task.FromException<GatewayQuestionRequest>(new GatewayQuestionUnavailableException()),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        Assert.Equal(0, gateway.Reads);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal(outcome, recovered.Request.Status);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.False(recovered.LocallyExpired);
+        Assert.Null(recovered.Error);
+        Assert.Equal(1, gateway.Reads);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, gateway.Reads);
+    }
+
+    [Fact]
+    public async Task LocallyExpiredSubmission_ReconnectRecoversGatewayAcceptedAnswer()
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => reply.Task,
+            List = () => Task.FromResult(new GatewayQuestionList(true, [])),
+            Get = id => Task.FromResult(Request(id) with { ExpiresAtMs = 2000, Status = "answered" }),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request() with { ExpiresAtMs = 2000 });
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1",
+            new Dictionary<string, string[]> { ["choice"] = ["win"] });
+        gateway.Status(false);
+        clock.Advance(TimeSpan.FromSeconds(3));
+        Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+
+        gateway.Status(true);
+        await owner.RefreshAsync();
+
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("answered", recovered.Request.Status);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.Equal(1, gateway.Reads);
+        Assert.Equal(1, gateway.Resolutions);
+
+        reply.SetResult("answered");
+        await submission;
+        Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+    }
+
+    [Fact]
+    public async Task LocallyExpiredInFlightSubmission_FailedReplyRecoversGatewayAnswerWhileConnected()
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway
+        {
+            Resolve = (_, _) => reply.Task,
+            Get = id => Task.FromResult(Request(id) with { Status = "answered" }),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1",
+            new Dictionary<string, string[]> { ["choice"] = ["win"] });
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+
+        // The Gateway accepted the answer, but its reply never arrived.
+        reply.SetException(new TimeoutException());
+        await submission;
+        var unconfirmed = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("expired", unconfirmed.Request.Status);
+        Assert.Equal("The answer was not confirmed. Checking its status.", unconfirmed.Error);
+        Assert.Equal(0, gateway.Reads);
+        // Local expiry armed the first recovery retry, which reads the Gateway one second later.
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var recovered = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("answered", recovered.Request.Status);
+        Assert.False(recovered.NeedsRefresh);
+        Assert.False(recovered.LocallyExpired);
+        Assert.Equal(1, gateway.Resolutions);
+        Assert.Equal(1, gateway.Reads);
+    }
+
+    [Fact]
+    public async Task LocallyExpiredInFlightSubmission_PendingReadCannotSendSecondAnswer()
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway { Resolve = (_, _) => reply.Task };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+        var answers = new Dictionary<string, string[]> { ["choice"] = ["win"] };
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.True(Assert.Single(owner.Snapshot().Prompts).LocallyExpired);
+
+        // After a local clock correction, the Gateway still reports the question as pending.
+        var current = Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 600_000 };
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [current]));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var pending = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("pending", pending.Request.Status);
+        Assert.True(pending.NeedsRefresh);
+
+        var second = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        Assert.Equal(1, gateway.Resolutions);
+
+        reply.SetResult("answered");
+        await Task.WhenAll(submission, second);
+        Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+    }
+
+    [Fact]
+    public async Task InFlightSubmission_ReadPastDeadlineKeepsAnswerFence()
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway { Resolve = (_, _) => reply.Task };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        var request = Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 };
+        gateway.Request(request);
+        var answers = new Dictionary<string, string[]> { ["choice"] = ["win"] };
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        // The once-a-second expiry check runs before the deadline, so a read sees it first.
+        clock.Advance(TimeSpan.FromSeconds(1.4));
+        clock.Advance(TimeSpan.FromSeconds(0.2));
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [request]));
+        await owner.RefreshAsync();
+        var overdue = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(overdue.LocallyExpired);
+        Assert.True(overdue.AwaitingResolution);
+
+        var current = request with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 600_000 };
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [current]));
+        await owner.RefreshAsync();
+        var pending = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("pending", pending.Request.Status);
+        Assert.True(pending.NeedsRefresh);
+
+        var second = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        Assert.Equal(1, gateway.Resolutions);
+
+        reply.SetResult("answered");
+        await Task.WhenAll(submission, second);
+        Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+    }
+
+    [Fact]
+    public async Task LocallyExpiredInFlightSubmission_ReconnectKeepsUnconfirmedNotice()
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway { Resolve = (_, _) => reply.Task };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1",
+            new Dictionary<string, string[]> { ["choice"] = ["win"] });
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Null(Assert.Single(owner.Snapshot().Prompts).Error);
+
+        // The reconnect drops the reply, and reads keep failing past the read-error threshold.
+        gateway.List = () => Task.FromException<GatewayQuestionList>(new TimeoutException());
+        gateway.Status(false);
+        gateway.Status(true);
+        await owner.RefreshAsync();
+        await owner.RefreshAsync();
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.NeedsRefresh);
+        Assert.Equal("The answer was not confirmed. Checking its status.", prompt.Error);
+
+        reply.SetResult("answered");
+        await submission;
+        Assert.Equal("expired", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocallyExpiredUnwrittenAnswer_CanBeSubmittedAfterPendingRead(bool invalidAnswer)
+    {
+        var clock = new ManualTimeProvider();
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway { Resolve = (_, _) => reply.Task };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        await owner.RefreshAsync();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 1500 });
+        var answers = new Dictionary<string, string[]> { ["choice"] = ["win"] };
+
+        var submission = owner.SubmitAsync("session-a", "main", "request-1", answers);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        reply.SetException(invalidAnswer
+            ? new GatewayQuestionInvalidAnswerException()
+            : new GatewayRequestNotSentException("not sent"));
+        await submission;
+
+        var current = Request() with { ExpiresAtMs = clock.GetUtcNow().ToUnixTimeMilliseconds() + 600_000 };
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [current]));
+        gateway.Resolve = (_, _) => Task.FromResult("answered");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var pending = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("pending", pending.Request.Status);
+        Assert.False(pending.NeedsRefresh);
+
+        await owner.SubmitAsync("session-a", "main", "request-1", answers);
+        Assert.Equal(2, gateway.Resolutions);
+        Assert.Equal("answered", Assert.Single(owner.Snapshot().Prompts).Request.Status);
+    }
+
+    [Fact]
+    public async Task LocallyExpiredPrompts_ExceedingTerminalLimitRemainRecoverable()
+    {
+        var clock = new ManualTimeProvider();
+        var ids = Enumerable.Range(1, 4).Select(index => $"request-{index}").ToArray();
+        var gateway = new Gateway
+        {
+            List = () => Task.FromResult(new GatewayQuestionList(true, [])),
+            Get = id => Task.FromResult(Request(id) with
+            {
+                ExpiresAtMs = 2000,
+                Status = "answered",
+                CreatedAtMs = 1000 + Array.IndexOf(ids, id),
+            }),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        for (var index = 0; index < ids.Length; index++)
+            gateway.Request(Request(ids[index]) with { ExpiresAtMs = 2000, CreatedAtMs = 1000 + index });
+
+        gateway.Status(false);
+        clock.Advance(TimeSpan.FromSeconds(3));
+        var expired = owner.Snapshot().Prompts;
+        Assert.Equal(ids.Length, expired.Count);
+        Assert.All(expired, prompt =>
+        {
+            Assert.Equal("expired", prompt.Request.Status);
+            Assert.True(prompt.NeedsRefresh);
+        });
+
+        gateway.Status(true);
+        await owner.RefreshAsync();
+
+        var prompts = owner.Snapshot().Prompts;
+        Assert.Equal(3, prompts.Count);
+        Assert.Equal(ids.Skip(1), prompts.Select(prompt => prompt.Request.Id));
+        Assert.All(prompts, prompt => Assert.Equal("answered", prompt.Request.Status));
+        Assert.Equal(ids.Length, gateway.Reads);
+    }
+
+    [Fact]
+    public async Task GatewayResolution_AfterLocalExpiryClearsRecoveryStateAndTerminalRetentionIsBounded()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request("request-1") with { ExpiresAtMs = 2000, CreatedAtMs = 1000 });
+        clock.Advance(TimeSpan.FromSeconds(3));
+
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        Assert.True(expired.NeedsRefresh);
+
+        gateway.ResolveEvent("request-1", "answered");
+        gateway.Status(false);
+        var resolved = Assert.Single(owner.Snapshot().Prompts);
+        Assert.Equal("answered", resolved.Request.Status);
+        Assert.False(resolved.LocallyExpired);
+        Assert.False(resolved.NeedsRefresh);
+        gateway.Status(true);
+        await owner.RefreshAsync();
+
+        for (var index = 2; index <= 5; index++)
+            gateway.Request(Request($"request-{index}") with
+            {
+                Status = "answered",
+                CreatedAtMs = index * 1000,
+            });
+
+        var prompts = owner.Snapshot().Prompts;
+        Assert.Equal(["request-3", "request-4", "request-5"],
+            prompts.Select(prompt => prompt.Request.Id));
     }
 
     [Fact]

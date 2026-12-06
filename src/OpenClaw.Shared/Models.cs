@@ -223,8 +223,9 @@ public sealed class SessionWorktreeInfo
     public string? RepoRoot { get; set; }
 }
 
-/// <summary>A <c>sessions.changed</c> push: its <c>reason</c> and <c>sessionKey</c>, each null when absent.</summary>
-public sealed record SessionListChange(string? Reason, string? SessionKey);
+/// <summary>A <c>sessions.changed</c> push: its <c>reason</c>, <c>sessionKey</c>, and owning <c>agentId</c>, each null when absent.</summary>
+public sealed record SessionListChange(string? Reason, string? SessionKey, string? AgentId = null,
+    bool TranscriptInvalidated = false, string? SessionId = null);
 
 /// <summary>Assignable session owner projected by the Gateway (<c>owner.actor</c>).</summary>
 public sealed record SessionOwnerInfo(string Type, string? Id, string? Label);
@@ -306,6 +307,10 @@ public class SessionInfo
     public bool? HasActiveRun { get; set; }
     /// <summary>Supplied child-run liveness. Omitted on older Gateways.</summary>
     public bool? HasActiveSubagentRun { get; set; }
+    /// <summary>Gateway's latest child run state, when available (for example, <c>paused</c>).</summary>
+    public string? SubagentRunState { get; set; }
+    /// <summary>Current background exec count, omitted when none are running or by older Gateways.</summary>
+    public int? BackgroundProcessCount { get; set; }
     public SessionProviderReviewInfo? ProviderReview { get; set; }
     public bool Pinned { get; set; }
     public long? PinnedAt { get; set; }
@@ -1830,6 +1835,18 @@ public class ChatMessageInfo
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsTranscriptSnapshot { get; set; }
 
+    /// <summary>The physical session attached to a persisted transcript snapshot.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TranscriptSessionId { get; set; }
+
+    /// <summary>The run ID stamped on a saved transcript row, without display fallbacks.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PersistedRunId { get; set; }
+
+    /// <summary>An idle transcript snapshot can trigger a history read, not complete the run.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TranscriptIdleHint { get; set; }
+
     /// <summary>Set by synchronous chat consumers when this frame must not produce a notification.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsNotificationSuppressed { get; private set; }
@@ -1953,6 +1970,7 @@ public sealed record ChatMessageReadResult(ChatMessageReadStatus Status, ChatMes
 
 public class ChatToolContentInfo
 {
+    public ChatToolActivityFacts? ActivityFacts { get; set; }
     public ChatToolContentKind Kind { get; set; }
     public string? CallId { get; set; }
     /// <summary>Recorded call ID of the wrapping tool call (Gateway <c>parentToolCallId</c>); never inferred.</summary>
@@ -2019,8 +2037,20 @@ public sealed record ChatMessagePresentation(
     string? SenderAgentId = null,
     string? SenderLabel = null,
     string? SourceRole = null,
-    bool IsImported = false)
+    bool IsImported = false,
+    ChatSkillChangeNotice? SkillChanges = null,
+    bool LegacySkillNotice = false,
+    ChatModelFallbackNotice? ModelFallback = null,
+    ChatRunFailureNotice? RunFailure = null,
+    string? PluginSteeringName = null)
 {
+    /// <summary>
+    /// True when the Gateway marked this row as a typed transcript notice that clients render
+    /// outside assistant answer ownership, even when the row carries no display text.
+    /// </summary>
+    public bool HasStructuredNotice =>
+        RunFailure is not null || SkillChanges is not null || LegacySkillNotice || ModelFallback is not null;
+
     public bool IsIndependent =>
         ProvenanceKind == "inter_session" && SourceTool == "sessions_send" ||
         ProvenanceKind == "internal_system" && SourceTool == "cron" &&
@@ -2030,6 +2060,59 @@ public sealed record ChatMessagePresentation(
             !string.IsNullOrWhiteSpace(AutomationRunId);
 
     public bool EndsInFailure => Interrupted || StopReason == "error";
+}
+
+/// <summary>A learned-skill change reported by the Skill Workshop plugin notice.</summary>
+public enum ChatSkillChangeAction
+{
+    Created,
+    Updated,
+    Archived,
+    Restored,
+}
+
+public sealed record ChatSkillChange(string Name, ChatSkillChangeAction Action, string? Summary = null);
+
+/// <summary>
+/// Skill Workshop <c>skills-changed</c> plugin notice. <see cref="RunId"/> identifies the background
+/// review whose changes <c>skills.workshop.undo</c> reverts as one unit.
+/// </summary>
+public sealed record ChatSkillChangeNotice(string AgentId, string RunId, IReadOnlyList<ChatSkillChange> Skills)
+{
+    public bool Equals(ChatSkillChangeNotice? other) =>
+        other is not null && AgentId == other.AgentId && RunId == other.RunId && Skills.SequenceEqual(other.Skills);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(AgentId);
+        hash.Add(RunId);
+        foreach (var skill in Skills)
+            hash.Add(skill);
+        return hash.ToHashCode();
+    }
+}
+
+/// <summary>Transcript-only model fallback fact; it never changes the selected model.</summary>
+public sealed record ChatModelFallbackNotice(
+    string RunId,
+    string FromModel,
+    string ToModel,
+    string? Reason = null,
+    bool Restored = false);
+
+/// <summary>Diagnostic run-failure row owned by the settled run, not by a model attempt.</summary>
+public sealed record ChatRunFailureNotice(
+    string RunId,
+    string Summary,
+    string? CauseProvider = null,
+    string? FailoverReason = null);
+
+/// <summary>Result of <c>skills.workshop.undo</c>; the Gateway's <c>already-undone</c> also reports <see cref="Undone"/>.</summary>
+public enum SkillWorkshopUndoStatus
+{
+    Undone,
+    Unsupported,
 }
 
 public enum ChatMediaContentKind
@@ -2079,6 +2162,13 @@ public sealed class ChatMediaContentInfo
 
     internal string? GatewaySource { get; set; }
 
+    /// <summary>
+    /// Validated <c>data:image/...;base64,</c> payload carried inline by the Gateway
+    /// (for example <c>input_image</c> reply blocks). It is decoded locally and must
+    /// never be fetched, displayed, logged, or persisted.
+    /// </summary>
+    internal string? InlineDataUrl { get; set; }
+
     /// <summary>Compares media identity and content without exposing private legacy transport references.</summary>
     public bool HasSameContent(ChatMediaContentInfo other) =>
         Kind == other.Kind &&
@@ -2096,7 +2186,8 @@ public sealed class ChatMediaContentInfo
         SizeBytes == other.SizeBytes &&
         DurationSeconds == other.DurationSeconds &&
         Playback == other.Playback &&
-        GatewaySource == other.GatewaySource;
+        GatewaySource == other.GatewaySource &&
+        InlineDataUrl == other.InlineDataUrl;
 }
 
 /// <summary>
@@ -2131,7 +2222,11 @@ public class ChatHistoryInfo
 }
 
 /// <summary>Explicit same-session idle run observation from a history response, not a cached session row.</summary>
-public sealed record ChatHistoryTerminalRun(string RunId, string State, string? ErrorMessage = null);
+public sealed record ChatHistoryTerminalRun(string RunId, string State, string? ErrorMessage = null,
+    bool HasNoQueuedInputs = false)
+{
+    public bool LegacyQueueAppearsEmpty { get; init; }
+}
 
 /// <summary>Gateway cursor or canonical message boundary, fenced to the loaded session instance.</summary>
 public sealed record ChatHistoryPageRequest(string? Cursor, string SessionId, string? MessageId = null);
