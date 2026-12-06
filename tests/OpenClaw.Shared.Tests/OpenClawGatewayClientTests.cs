@@ -2535,15 +2535,19 @@ public class OpenClawGatewayClientTests
     }
 
     [Theory]
-    [InlineData("INVALID_REQUEST", true)]
-    [InlineData(null, false)]
-    [InlineData("UNAVAILABLE", false)]
-    public async Task PatchConfigDetailedAsync_GatewayConfigChangedSinceLoad_IsStaleBaseHash(string? code, bool expected)
+    [InlineData("INVALID_REQUEST", "config changed since last load; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "included config changed since last load; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "included config target changed since last load; re-run config.get and retry", true)]
+    [InlineData(null, "config changed since last load; re-run config.get and retry", false)]
+    [InlineData("UNAVAILABLE", "config changed since last load; re-run config.get and retry", false)]
+    // Near miss with the same code: without the retry advice the Gateway reports a conflict a refresh cannot resolve.
+    [InlineData("INVALID_REQUEST", "config changed since last load", false)]
+    public async Task PatchConfigDetailedAsync_GatewayConfigChangedSinceLoad_IsStaleBaseHash(string? code, string message, bool expected)
     {
-        var config = JsonSerializer.SerializeToElement(new { a = new { urls = new[] { "x" } } });
+        // A secret that equals the message redacts the sanitized text, so only the raw text can match.
+        var config = JsonSerializer.SerializeToElement(new { a = new { apiKey = message } });
 
-        var (result, _) = await RejectConfigPatchAsync(
-            config, "config changed since last load; re-run config.get and retry", code: code);
+        var (result, _) = await RejectConfigPatchAsync(config, message, code: code);
 
         Assert.False(result.Ok);
         Assert.Equal(expected, result.LooksLikeStaleBaseHash);

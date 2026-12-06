@@ -537,6 +537,26 @@ public class ConfigEditorModelTests
             current.RootElement, changes, Origins(changes, editBase.RootElement)).Conflicts);
     }
 
+    [Fact]
+    public void PrepareSave_ReportsAnAppendToAListAnotherWriterChanged()
+    {
+        using var editBase = JsonDocument.Parse("""{ "tools": { "allow": ["a", "b"], "deny": ["x"] } }""");
+        // Another writer removed b and nothing else before the stale save was retried.
+        using var current = JsonDocument.Parse("""{ "tools": { "allow": ["a"], "deny": ["x"] } }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["tools.allow"] = new object?[] { "a", "b", "c" },
+            ["tools.deny"] = new object?[] { "x", "y" },
+            ["tools.extra"] = new object?[] { "z" },
+        };
+
+        var plan = ConfigEditorModel.PrepareSave(current.RootElement, changes, Origins(changes, editBase.RootElement));
+
+        // Sending [a, b, c] would bring b back; the untouched and new lists still save.
+        Assert.Equal(["tools.allow"], plan.Conflicts);
+        Assert.Empty(ConfigEditorModel.PrepareSave(current.RootElement, changes, null).Conflicts);
+    }
+
     private static Dictionary<string, JsonElement> Origins(IReadOnlyDictionary<string, object?> changes, JsonElement origin) =>
         changes.Keys.ToDictionary(path => path, _ => origin);
 

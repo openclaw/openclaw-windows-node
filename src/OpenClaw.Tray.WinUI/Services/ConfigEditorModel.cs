@@ -203,6 +203,12 @@ internal static class ConfigEditorModel
             var removals = DestructiveArrayPaths(root, ApplyChanges(root, change), change)
                 .Union(DestructiveArrayPaths(origin, ApplyChanges(origin, change), change));
             conflicts.UnionWith(ArrayPathsChangedSince(root, origin, removals));
+            // A plain list is sent whole, so a draft that edits one another writer also changed
+            // would undo their edit, for example by restoring an entry they removed.
+            var edited = new SortedSet<string>(StringComparer.Ordinal);
+            if (TryGetPath(ApplyChanges(origin, change), path, out var draft))
+                CollectEditedLists(TryGetPath(origin, path, out var original) ? original : default, draft, path, edited);
+            conflicts.UnionWith(edited.Where(list => ListChangedSince(root, origin, list)));
         }
         var shifted = new SortedSet<string>(StringComparer.Ordinal);
         CollectShiftedRedactions(root, updated, "", shifted);
@@ -210,6 +216,47 @@ internal static class ConfigEditorModel
         // replace a sibling's list that this save merges, skipping its merge and duplicate-id checks.
         IReadOnlyList<string> mixed = [.. scan.Paths.Where(path => path.Contains("[]", StringComparison.Ordinal) && scan.MergedPaths.Contains(path))];
         return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed, [.. scan.UnsafeReplaces]);
+    }
+
+    // Lists that are not merged by id and that the draft changes or creates.
+    private static void CollectEditedLists(JsonElement before, JsonElement after, string path, SortedSet<string> lists)
+    {
+        if (after.ValueKind == JsonValueKind.Array)
+        {
+            if (before.ValueKind == JsonValueKind.Array && IsIdKeyed(before) && IsIdKeyed(after))
+            {
+                var beforeById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                foreach (var entry in before.EnumerateArray())
+                    beforeById.TryAdd(EntryId(entry)!, entry);
+                foreach (var entry in after.EnumerateArray())
+                {
+                    if (beforeById.TryGetValue(EntryId(entry)!, out var previous))
+                        CollectEditedLists(previous, entry, path + "[]", lists);
+                }
+            }
+            else if (before.ValueKind != JsonValueKind.Array || !JsonElement.DeepEquals(before, after))
+            {
+                lists.Add(path);
+            }
+            return;
+        }
+        if (after.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var property in after.EnumerateObject())
+        {
+            var previous = before.ValueKind == JsonValueKind.Object && before.TryGetProperty(property.Name, out var value) ? value : default;
+            CollectEditedLists(previous, property.Value, path + "." + property.Name, lists);
+        }
+    }
+
+    // Unlike SameArrayIn, a list absent from both snapshots is new, not changed, and hidden values are
+    // restored from the current config by position, so a rotation behind a placeholder is not a change.
+    private static bool ListChangedSince(JsonElement root, JsonElement origin, string path)
+    {
+        var arrayPath = path.Split("[]", 2)[0];
+        var inRoot = TryGetPath(root, arrayPath, out var current);
+        var inOrigin = TryGetPath(origin, arrayPath, out var original);
+        return inRoot != inOrigin || (inRoot && !JsonElement.DeepEquals(current, original));
     }
 
     private static void CollectDestructiveArrayPaths(

@@ -2594,7 +2594,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             var gatewayCode = GatewayRequestErrors.Code(ex);
             var sanitizedError = SanitizeConfigPatchError(ex.Message, submittedConfig.RootElement);
             var staleBaseHash = ConfigPatchResult.IsStaleBaseHashError(sanitizedError) ||
-                ConfigPatchResult.IsConfigChangedSinceLoadError(gatewayCode, sanitizedError);
+                // An exact pinned Gateway message cannot carry a credential, so match the raw text.
+                ConfigPatchResult.IsConfigChangedSinceLoadError(gatewayCode, ex.Message);
             var code = gatewayCode is not null ? $" code={gatewayCode}" : "";
             _logger.Warn($"config.patch failed ({ex.GetType().Name}{code}); staleBaseHash={staleBaseHash}");
             return new ConfigPatchResult
