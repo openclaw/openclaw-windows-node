@@ -1461,6 +1461,101 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal("shared-http-token", client.AssistantMediaAuthToken);
     }
 
+    [Theory]
+    [InlineData("none")]
+    [InlineData("disconnect")]
+    [InlineData("cancel")]
+    public async Task HandshakeAuthorization_DeniesWhenSupersededDuringHttpCredentialCheck(string interruption)
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-local",
+            Url = "ws://localhost:18789",
+            IsLocal = true,
+            SetupManagedDistroName = "OpenClawGateway",
+            SharedGatewayToken = "shared-http-token",
+        });
+        _registry.SetActive("gw-local");
+        _resolver.OperatorCredential = new GatewayCredential(
+            "paired-device-token",
+            false,
+            CredentialResolver.SourceDeviceToken);
+        var provenance = new GatewayEndpointProvenance(
+            GatewayEndpointProvenanceKind.ExpectedManagedGateway,
+            18789);
+        int probes = 0;
+        int blockAt = int.MaxValue;
+        var httpEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHttp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var manager = new GatewayConnectionManager(
+            _resolver,
+            _factory,
+            _registry,
+            NullLogger.Instance,
+            endpointProvenanceProbe: async (_, cancellationToken) =>
+            {
+                if (Interlocked.Increment(ref probes) == blockAt)
+                {
+                    httpEntered.TrySetResult();
+                    await releaseHttp.Task.WaitAsync(cancellationToken);
+                }
+                return provenance;
+            });
+
+        await manager.ConnectAsync("gw-local");
+        var client = Assert.Single(_factory.CreatedClients);
+        Assert.Equal("shared-http-token", client.AssistantMediaAuthToken);
+
+        // The operator check is the first probe; the HTTP credential check is the second.
+        probes = 0;
+        blockAt = 2;
+        using var handshakeCts = new CancellationTokenSource();
+        var handshake = client.DataClient.HandshakeAuthorizationAsync!(handshakeCts.Token);
+        await httpEntered.Task.WaitAsync(StepTimeout);
+        if (interruption == "disconnect")
+            await manager.DisconnectAsync();
+        else if (interruption == "cancel")
+            handshakeCts.Cancel();
+        releaseHttp.SetResult();
+        var result = await handshake.WaitAsync(StepTimeout);
+
+        Assert.Equal(2, probes);
+        if (interruption == "none")
+        {
+            Assert.True(result.Allowed);
+            Assert.Equal("shared-http-token", client.AssistantMediaAuthToken);
+        }
+        else
+        {
+            Assert.False(result.Allowed);
+            Assert.Null(client.AssistantMediaAuthToken);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NativeGateway_HttpCredentialFollowsTheSingleOperatorInspection(bool owned)
+    {
+        SetupNativeGateway();
+        var runtime = new FakeNativeGatewayRuntime();
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        await manager.ConnectAsync();
+        var client = _factory.CreatedClients.Last();
+        string? connectedHttpToken = client.AssistantMediaAuthToken;
+        Assert.NotNull(connectedHttpToken);
+
+        int inspections = runtime.InspectCount;
+        if (!owned)
+            runtime.Kind = GatewayEndpointProvenanceKind.UnknownListener;
+        var result = await client.DataClient.HandshakeAuthorizationAsync!(CancellationToken.None);
+
+        Assert.Equal(inspections + 1, runtime.InspectCount);
+        Assert.Equal(owned, result.Allowed);
+        Assert.Equal(owned ? connectedHttpToken : null, client.AssistantMediaAuthToken);
+    }
+
     [Fact]
     public async Task ReconnectAuthorization_RefreshesFallbackDeviceCredential()
     {

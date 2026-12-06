@@ -981,184 +981,6 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task RunningServiceBeforeItsListenerIsRetryableWithoutTakingOwnership()
-    {
-        // #2452: the package startup task reports running before Companion's port is listening.
-        _state = "running";
-        _listeners = [];
-        _omitReportedPort = true;
-        _reportedPort = Port + 1;
-
-        EndpointCredentialAuthorization first =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-        Assert.False(first.Allowed);
-        Assert.True(first.Retryable);
-        Assert.Contains("gateway running", first.Detail, StringComparison.Ordinal);
-
-        _reportedPort = Port;
-        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
-        EndpointCredentialAuthorization retry =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-
-        Assert.True(retry.Allowed, retry.Detail);
-        Assert.DoesNotContain(_calls, call =>
-            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
-            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task IncompleteListenerSnapshotStaysTerminalEvenWhileTheServiceStarts()
-    {
-        // The status reads running with no listener, but the snapshot is incomplete. A persistent
-        // listener-table failure is not evidence of startup progress, so it is not retried.
-        _state = "running";
-        _listeners = [];
-        _omitReportedPort = true;
-        _reportedPort = Port + 1;
-        _snapshotComplete = false;
-
-        EndpointCredentialAuthorization first =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-        Assert.False(first.Allowed);
-        Assert.False(first.Retryable, first.Detail);
-
-        // Inspection also keeps reporting a plain failure, not a changed snapshot that setup restart
-        // recovery would retry like a startup race.
-        _reportedPort = Port;
-        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
-        GatewayEndpointProvenance inspection = await _runtime.InspectAsync(_record, CancellationToken.None);
-        Assert.Equal(GatewayEndpointProvenanceKind.UnknownListener, inspection.Kind);
-        Assert.Equal(GatewayEndpointProvenanceFailureReason.None, inspection.FailureReason);
-
-        _snapshotComplete = true;
-        _reportedPort = Port;
-        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
-        EndpointCredentialAuthorization retry =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-
-        Assert.True(retry.Allowed, retry.Detail);
-        Assert.DoesNotContain(_calls, call =>
-            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
-            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task ListenerAppearingAfterRunningStatusReadIsVerifiedAgainstAFreshStatus()
-    {
-        // The status read sees running with no listener; Companion's listener is up by the snapshot.
-        _state = "running";
-        _listeners = [];
-        _omitReportedPort = true;
-        _reportedPort = Port + 1;
-        _onCapture = () =>
-        {
-            _onCapture = null;
-            _reportedPort = Port;
-            _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
-        };
-
-        EndpointCredentialAuthorization authorization =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-
-        Assert.True(authorization.Allowed, authorization.Detail);
-        Assert.DoesNotContain(_calls, call =>
-            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
-            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task ListenerAppearingAfterThePendingListenerSnapshotStaysRetryable()
-    {
-        // The status reads running with no listener; the listener comes up right after the snapshot
-        // that judged it pending. A later snapshot must not turn the stale status into a terminal denial.
-        _state = "running";
-        _listeners = [];
-        _omitReportedPort = true;
-        _reportedPort = Port + 1;
-        bool captured = false;
-        _onCapture = () =>
-        {
-            if (captured)
-            {
-                _reportedPort = Port;
-                _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
-            }
-            captured = true;
-        };
-
-        EndpointCredentialAuthorization first =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-        Assert.False(first.Allowed);
-        Assert.True(first.Retryable, first.Detail);
-
-        _onCapture = null;
-        _reportedPort = Port;
-        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
-        EndpointCredentialAuthorization retry =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-
-        Assert.True(retry.Allowed, retry.Detail);
-        Assert.DoesNotContain(_calls, call =>
-            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
-            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RunningServiceWithoutPortStaysTerminalWhenAnotherOwnedPortMayBeTheGateway(bool answersGateway)
-    {
-        // The status omits the port and the selected port is vacant, but another owned port already
-        // serves the Gateway protocol (or cannot rule it out). The Gateway moved; it is not starting.
-        _state = "running";
-        _listeners = [];
-        _omitReportedPort = true;
-        _reportedPort = Port + 1;
-        if (answersGateway)
-            _gatewayProtocolPorts = [Port + 1];
-        else
-            _unansweredProtocolPorts = [Port + 1];
-
-        EndpointCredentialAuthorization authorization =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-
-        Assert.False(authorization.Allowed);
-        Assert.False(authorization.Retryable, authorization.Detail);
-    }
-
-    [Fact]
-    public async Task ForeignListenerBesideARunningStatusStaysTerminalAfterRefresh()
-    {
-        _state = "running";
-        _omitReportedPort = true;
-        _reportedPort = Port + 1;
-        _listeners = [new(IPAddress.Loopback, Port, 4567, "other", null)];
-
-        EndpointCredentialAuthorization authorization =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-
-        Assert.False(authorization.Allowed);
-        Assert.False(authorization.Retryable);
-    }
-
-    [Fact]
-    public async Task OwnedStartRunningWithoutCompanionsListenerStaysTerminal()
-    {
-        // Retrying Companion's own failed start would start the Gateway again on every attempt.
-        _state = "stopped";
-        _listeners = [];
-        _omitReportedPort = true;
-        _reportedPort = Port + 1;
-
-        EndpointCredentialAuthorization authorization =
-            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
-
-        Assert.False(authorization.Allowed);
-        Assert.False(authorization.Retryable);
-        Assert.Equal(1, _calls.Count(call => call.StartsWith("gateway-service start", StringComparison.Ordinal)));
-    }
-
-    [Fact]
     public async Task RestartRefusesBeforeStoppingWhenCompanionsPortIsOnlyTheSandbox()
     {
         ArrangeSandboxOnCompanionsPort();
@@ -1489,6 +1311,42 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
         _clock.Advance(TimeSpan.FromSeconds(2));
         await fresh.WaitAsync(StepTimeout);
         _beforeStatus = null;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CredentialAuthorizationRetriesOnlyAnExternalStartUntilItServesTheConfiguredPort(bool external)
+    {
+        // The package reports a pending start as {"state":"starting"} with no port or listeners.
+        _state = external ? "starting" : "stopped";
+        _startState = "starting";
+        _listeners = [];
+        var first = NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default);
+        _clock.Advance(IsolatedGatewayRuntime.StartupTimeout);
+        var pending = await first.WaitAsync(StepTimeout);
+        Assert.False(pending.Allowed);
+        Assert.Equal(GatewayErrorKind.Network, pending.FailureKind);
+        Assert.Equal(external, pending.Retryable);
+        if (!external)
+        {
+            // Companion's own start failed, so reconnect must not wait on it again.
+            Assert.Single(_calls, "gateway-service start --json");
+            return;
+        }
+
+        var stillPending = await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default)
+            .WaitAsync(StepTimeout);
+        Assert.False(stillPending.Allowed);
+        Assert.True(stillPending.Retryable);
+
+        _state = "running";
+        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+        var ready = await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default)
+            .WaitAsync(StepTimeout);
+        Assert.True(ready.Allowed);
+        Assert.Equal(GatewayEndpointProvenanceKind.ExpectedManagedGateway, _runtime.Inspect(_record).Kind);
+        Assert.DoesNotContain(_calls, call => call.StartsWith("gateway-service start", StringComparison.Ordinal));
     }
 
     [Fact]

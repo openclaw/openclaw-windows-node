@@ -733,12 +733,25 @@ public sealed class GatewayConnectionManager :
                         }
                         else
                         {
-                            var httpAuthorization = await AuthorizeCredentialForEndpointAsync(
-                                    currentRecord,
-                                    reconnectHttpCredential,
-                                    cancellationToken,
-                                    allowRuntimeStart: allowRuntimeStart)
-                                .ConfigureAwait(false);
+                            // Native ownership does not depend on the credential, so the HTTP
+                            // credential follows the operator inspection instead of a second one.
+                            EndpointCredentialAuthorization httpAuthorization;
+                            try
+                            {
+                                httpAuthorization = currentRecord.NativePackageFamilyName is not null
+                                    ? EndpointCredentialAuthorization.AllowedResult
+                                    : await AuthorizeCredentialForEndpointAsync(
+                                            currentRecord,
+                                            reconnectHttpCredential,
+                                            cancellationToken,
+                                            allowRuntimeStart: allowRuntimeStart)
+                                        .ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                            {
+                                // The supersession check below denies this handoff.
+                                httpAuthorization = new(false, GatewayErrorKind.Unknown, string.Empty);
+                            }
                             if (IsCurrentGatewayAttempt(gen, record.Id) &&
                                 IsAutomaticReconnectAllowed(record.Id))
                             {
@@ -757,6 +770,21 @@ public sealed class GatewayConnectionManager :
                             }
                         }
                     }
+                }
+
+                // The HTTP check awaits, so a disconnect, switch or cancellation may have
+                // superseded this attempt after the operator credential was allowed.
+                if (authorization.Allowed &&
+                    (!IsCurrentGatewayAttempt(gen, record.Id) ||
+                        !IsAutomaticReconnectAllowed(record.Id) ||
+                        cancellationToken.IsCancellationRequested ||
+                        operatorOperationCancellation.IsCancellationRequested))
+                {
+                    lifecycle.DataClient.SetAssistantMediaAuthToken(null);
+                    return new ReconnectAuthorizationResult(
+                        false,
+                        GatewayErrorKind.Unknown,
+                        "operator connection attempt was superseded.");
                 }
 
                 return authorization;
