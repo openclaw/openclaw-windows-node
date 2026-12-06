@@ -469,7 +469,12 @@ public sealed class SshTunnelServiceTests
     public async Task TryRestart_DeclinesADashboardStartedTunnelButRestartsASettingsTunnel(bool dashboard)
     {
         var config = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
-        using var service = new SshTunnelService(NullLogger.Instance) { SshExecutable = FindFakeSsh() };
+        WindowsTcpListenerSnapshotResult? lastVerifiedSnapshot = null;
+        using var service = new SshTunnelService(NullLogger.Instance)
+        {
+            SshExecutable = FindFakeSsh(),
+            CaptureListeners = () => lastVerifiedSnapshot = WindowsTcpListenerSnapshot.Capture(),
+        };
         var exited = new TaskCompletionSource<SshTunnelExit>(TaskCreationOptions.RunContinuationsAsynchronously);
         service.TunnelExited += (_, exit) => exited.TrySetResult(exit);
         if (dashboard)
@@ -478,17 +483,18 @@ public sealed class SshTunnelServiceTests
             service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort);
         var generation = await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None);
         Assert.NotNull(generation);
-        // Kill the exact 127.0.0.1 listener the readiness check verified, not whichever listener is first.
-        var sshPid = WindowsTcpListenerSnapshot.Capture().Listeners
-            .Single(listener => listener.Port == config.LocalPort && listener.Address.Equals(IPAddress.Loopback))
+        // Readiness and IsCurrentForwardOwned validate the snapshot they capture against the service's own
+        // ssh process id, so the 127.0.0.1 listener in that snapshot is the verified process.
+        static int VerifiedPid(WindowsTcpListenerSnapshotResult? snapshot, int port) => snapshot!.Listeners
+            .Single(listener => listener.Port == port && listener.Address.Equals(IPAddress.Loopback))
             .ProcessId;
-        using (var ssh = System.Diagnostics.Process.GetProcessById(sshPid))
+        var readinessPid = VerifiedPid(lastVerifiedSnapshot, config.LocalPort);
+        using (var ssh = System.Diagnostics.Process.GetProcessById(readinessPid))
         {
             _ = ssh.SafeHandle;
+            lastVerifiedSnapshot = null;
             Assert.True(service.IsCurrentForwardOwned(config, generation.Value));
-            Assert.Equal(sshPid, WindowsTcpListenerSnapshot.Capture().Listeners
-                .Single(listener => listener.Port == config.LocalPort && listener.Address.Equals(IPAddress.Loopback))
-                .ProcessId);
+            Assert.Equal(readinessPid, VerifiedPid(lastVerifiedSnapshot, config.LocalPort));
             ssh.Kill();
         }
 
