@@ -6,6 +6,28 @@ namespace OpenClaw.Tray.Tests;
 public sealed class AppRefactorContractTests
 {
     [Fact]
+    public void NativeAuxiliarySelection_IsNotWrittenOnConnectionChanges()
+    {
+        var source = ReadAppSources();
+        // Retire when startup and reconnect can assert unchanged Gateway model configuration.
+        Assert.DoesNotContain("LocalAuxiliaryDefaultTrigger", source);
+        Assert.DoesNotContain("LocalAuxiliaryDefaultWriter", source);
+        Assert.DoesNotContain("defaultTarget", ExtractMethod(source, "OnManagerStateChanged"));
+    }
+
+    [Fact]
+    public void NativeInference_IsNotRegisteredThroughNodeTransport()
+    {
+        var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Services", "NodeService.cs"));
+        // Retire when node registration can be tested without launching app services.
+        Assert.DoesNotContain("InferenceCapability", source);
+        Assert.DoesNotContain("FoundryLocalInferenceBackend", source);
+        Assert.DoesNotContain("WindowsAiInferenceBackend", source);
+        Assert.Contains("new OllamaCapability", source);
+    }
+
+    [Fact]
     public void ActiveSavedGatewayRemoval_RecordsPinnedUserIntentAfterSavingRemoval()
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();

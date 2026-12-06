@@ -1,0 +1,50 @@
+<!--
+  Experimental unpackaged Windows AI helper for a same-PC Gateway provider.
+
+  The helper speaks a bounded JSONL protocol over stdin/stdout (see README.md) and activates the
+  Aion Instruct Preview language model through runtime package dependencies, following the
+  unpackaged-console sample at microsoft/Aion-Instruct-Preview-Sample@34912e76.
+
+  This project is intentionally outside openclaw-windows-node.slnx and build.ps1: its SDK package
+  is a GitHub-only preview release that each developer acquires under its license.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.22621.0</SupportedOSPlatformVersion>
+    <RootNamespace>OpenClaw.WindowsAi.Helper</RootNamespace>
+    <AssemblyName>OpenClaw.WindowsAi.Helper</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <SelfContained>false</SelfContained>
+    <!-- The IID optimizer needs an x64 .NET 6 host; it only trims WinRT IID lookups. -->
+    <CsWinRTIIDOptimizerOptOut>true</CsWinRTIIDOptimizerOptOut>
+
+    <Platforms>ARM64;x64</Platforms>
+    <!-- Match the sample: default unqualified builds to the host's native architecture. -->
+    <OpenClawHelperNativeArch>$([MSBuild]::ValueOrDefault('$(PROCESSOR_ARCHITEW6432)', '$(PROCESSOR_ARCHITECTURE)'))</OpenClawHelperNativeArch>
+    <Platform Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">$(OpenClawHelperNativeArch.Replace('AMD64', 'x64'))</Platform>
+    <RuntimeIdentifiers>win-arm64;win-x64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'x64'">win-x64</RuntimeIdentifier>
+
+    <RestoreConfigFile>$(MSBuildThisFileDirectory)nuget.config</RestoreConfigFile>
+    <!-- No native speech stack: use the repository targets without the src VC runtime copy. -->
+    <DirectoryBuildTargetsPath>$(MSBuildThisFileDirectory)..\..\Directory.Build.targets</DirectoryBuildTargetsPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Remove="VCRuntime.CefSharp.140" />
+    <PackageReference Include="AionInstructPreview.Text.Framework" Version="[1.1.1]" />
+    <PackageReference Include="Microsoft.Windows.CsWinRT" Version="2.1.5" />
+    <!-- Microsoft.WindowsAppSDK.AI 2.0.185 requests Foundation >= 2.0.19, which nuget.org does not
+         serve; pin the version NuGet resolves instead of suppressing NU1603. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.0.20" />
+    <InternalsVisibleTo Include="OpenClaw.WindowsAi.Helper.Tests" />
+  </ItemGroup>
+
+</Project>
