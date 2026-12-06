@@ -320,7 +320,7 @@ public sealed class DefaultModelPageViewModelTests
     {
         var viewModel = new DefaultModelPageViewModel(gateway,
             new PermissionsPageRuntimeSource(new FakePermissionsPageRuntimeHost()), runtime,
-            new FakeAppCommands(), new RecordingUiDispatcher(), new FakeModelProviderGateway());
+            new FakeAppCommands(), new RecordingUiDispatcher(), new FakeModelProviderGateway(), new FakeModelLister());
         viewModel.Activate(null);
         return viewModel;
     }

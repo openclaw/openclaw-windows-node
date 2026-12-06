@@ -6402,6 +6402,10 @@ Open Kanalen in het webdashboard.</value>
   <data name="DefaultModelPage_CustomProviderApiKey.Header" xml:space="preserve"><value>API-sleutel (optioneel voor OpenAI-compatibel)</value></data>
   <data name="DefaultModelPage_CustomProviderModels.Header" xml:space="preserve"><value>Model-ID's</value></data>
   <data name="DefaultModelPage_CustomProviderModelsField.PlaceholderText" xml:space="preserve"><value>model-a, model-b</value></data>
+  <data name="DefaultModelPage_CustomModelsDiscovering" xml:space="preserve"><value>Dit endpoint controleren op modellen...</value></data>
+  <data name="DefaultModelPage_CustomModelsFoundFormat" xml:space="preserve"><value>Modellen gevonden op dit endpoint: {0}. Pas de lijst zo nodig aan.</value></data>
+  <data name="DefaultModelPage_CustomModelsEmpty" xml:space="preserve"><value>Dit endpoint heeft geen modellen vermeld. Voer model-ID's handmatig in.</value></data>
+  <data name="DefaultModelPage_CustomModelsFailed" xml:space="preserve"><value>Kan geen modellen ophalen van dit endpoint. Voer model-ID's handmatig in.</value></data>
   <data name="DefaultModelPage_AddCustomProviderButton.Content" xml:space="preserve"><value>Provider toevoegen</value></data>
   <data name="DefaultModelPage_ProviderConnectedFormat" xml:space="preserve"><value>{0} (verbonden)</value></data>
   <data name="DefaultModelPage_ProviderCatalogLoading" xml:space="preserve"><value>Providers laden...</value></data>

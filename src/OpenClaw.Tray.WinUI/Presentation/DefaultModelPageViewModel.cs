@@ -54,7 +54,8 @@ internal sealed class DefaultModelPageViewModel : INavigationAware, IDisposable,
         ILocalAiRuntime localAi,
         IAppCommands commands,
         IUiDispatcher dispatcher,
-        IModelProviderGatewayService providers)
+        IModelProviderGatewayService providers,
+        ICustomEndpointModelLister modelLister)
     {
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
         _gatewaySource = gatewaySource ?? throw new ArgumentNullException(nameof(gatewaySource));
@@ -62,8 +63,10 @@ internal sealed class DefaultModelPageViewModel : INavigationAware, IDisposable,
         _commands = commands ?? throw new ArgumentNullException(nameof(commands));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         ArgumentNullException.ThrowIfNull(providers);
+        ArgumentNullException.ThrowIfNull(modelLister);
         Providers = new ModelProviderSetupViewModel(
             providers,
+            modelLister,
             () => _state.Models.Select(model => model.Provider).OfType<string>(),
             ModelProviderSetupViewModel.DefaultLoginPollInterval);
         // The page observes only this view model; surface provider-flow changes through it.
