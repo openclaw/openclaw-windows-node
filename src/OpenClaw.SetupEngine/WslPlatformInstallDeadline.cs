@@ -65,8 +65,7 @@ internal static class WslPlatformInstallDeadline
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            var stopped = await StopAndObserveAsync(process, stop).ConfigureAwait(false);
-            _ = stopped;
+            await StopAndObserveAsync(process, stop).ConfigureAwait(false);
             throw;
         }
         catch (OperationCanceledException)
@@ -78,7 +77,7 @@ internal static class WslPlatformInstallDeadline
 
     private static async Task<bool> StopAndObserveAsync(Process process, Func<Process, bool>? stop)
     {
-        var killAccepted = stop is not null ? stop(process) : TryKill(process);
+        var killAccepted = TryKill(process, stop);
         if (HasExited(process))
             return true;
         if (!killAccepted)
@@ -96,23 +95,39 @@ internal static class WslPlatformInstallDeadline
         }
     }
 
-    private static bool TryKill(Process process)
+    private static bool TryKill(Process process, Func<Process, bool>? stop)
     {
         try
         {
+            if (stop is not null)
+                return stop(process);
             if (!HasExited(process))
                 process.Kill(entireProcessTree: true);
             return true;
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception
-            or InvalidOperationException
-            or NotSupportedException)
+        catch (Exception ex) when (IsBestEffortStopFailure(ex))
         {
             Trace.TraceWarning(
                 "WSL platform install could not be stopped ({0}).",
                 ex.GetType().Name);
             return false;
         }
+    }
+
+    // Kill(entireProcessTree: true) wraps access-denied failures from the
+    // Windows process tree in AggregateException. Those are a refused stop,
+    // not a setup crash, and must not replace caller cancellation.
+    private static bool IsBestEffortStopFailure(Exception ex)
+    {
+        if (ex is AggregateException aggregate)
+        {
+            var inners = aggregate.Flatten().InnerExceptions;
+            return inners.Count > 0 && inners.All(IsBestEffortStopFailure);
+        }
+
+        return ex is System.ComponentModel.Win32Exception
+            or InvalidOperationException
+            or NotSupportedException;
     }
 
     private static bool HasExited(Process process)

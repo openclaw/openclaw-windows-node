@@ -214,7 +214,14 @@ public sealed class PreflightWslStep : SetupStep
         return message;
     }
 
-    internal static async Task<StepResult> InstallWslPlatformAsync(SetupContext ctx, CancellationToken ct)
+    internal static Task<StepResult> InstallWslPlatformAsync(SetupContext ctx, CancellationToken ct) =>
+        InstallWslPlatformAsync(ctx, ct, start: null, stop: null);
+
+    internal static async Task<StepResult> InstallWslPlatformAsync(
+        SetupContext ctx,
+        CancellationToken ct,
+        Func<ProcessStartInfo, Process?>? start,
+        Func<Process, bool>? stop)
     {
         ctx.Logger.Warn("WSL platform appears to be missing; launching elevated WSL platform install");
         try
@@ -230,17 +237,15 @@ public sealed class PreflightWslStep : SetupStep
             psi.ArgumentList.Add("--install");
             psi.ArgumentList.Add("--no-distribution");
 
-            using var process = Process.Start(psi);
+            using var process = start is null ? Process.Start(psi) : start(psi);
             if (process == null)
                 return StepResult.Fail("Could not start elevated WSL platform installer.");
 
             var wait = await WslPlatformInstallDeadline.WaitAsync(
-                process, WslPlatformInstallDeadline.Resolve(), ct).ConfigureAwait(false);
+                process, WslPlatformInstallDeadline.Resolve(), ct, stop).ConfigureAwait(false);
             if (!wait.Exited)
             {
-                var message = wait.Stopped
-                    ? "WSL platform install did not finish before the deadline."
-                    : "WSL platform install did not finish before the deadline. The elevated installer may still be running.";
+                var message = WslPlatformInstallDiagnostics.DescribeTimeout(wait.Stopped);
                 ctx.Logger.Warn(message);
                 return StepResult.Fail(message);
             }
