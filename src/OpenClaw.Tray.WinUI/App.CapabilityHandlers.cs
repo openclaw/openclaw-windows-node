@@ -328,6 +328,7 @@ public partial class App
             if (_gatewayDirectConnectService is null)
                 return new { outcome = "ConnectionFailed", error = "Gateway settings service is not initialized", connected = false };
 
+            GatewayDirectConnectService.ConnectionSettingsSnapshot? beforeSettings = null;
             var result = await _connectionManager.ConnectWithSharedTokenAsync(
                 gatewayUrl,
                 token,
@@ -335,6 +336,17 @@ public partial class App
                 onGatewayCommitted: (record, _) =>
                 {
                     _gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(record);
+                    return Task.CompletedTask;
+                },
+                onAttemptStarted: _ =>
+                {
+                    beforeSettings = _gatewayDirectConnectService.CaptureConnectionSettings();
+                    return Task.CompletedTask;
+                },
+                onNoActiveGateway: _ =>
+                {
+                    if (beforeSettings is { } snapshot)
+                        _gatewayDirectConnectService.RestoreConnectionSettings(snapshot);
                     return Task.CompletedTask;
                 });
             return new
