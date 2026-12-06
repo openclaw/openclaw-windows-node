@@ -362,6 +362,45 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
     }
 
     [Fact]
+    public async Task AGatewayUpdateDuringNavigationMountsTheRowsTheSaveHashDescribes()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var older = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}"]}}""");
+                using var newer = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}","https://example.test/pushed"]}}""");
+                MountSection(page, older, older, [], out _);
+                SetField(page, "_editSnapshot", Snapshot(older.RootElement.Clone(), "older"));
+                SetField(page, "_serverSnapshot", GetField(page, "_editSnapshot"));
+
+                // Tree navigation captures the section, then yields before rendering it.
+                var show = (Task)typeof(ConfigPage)
+                    .GetMethod("ShowDetailWithProgress", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, ["slack", older.RootElement.GetProperty("slack").Clone()])!;
+                // A Gateway update lands during that wait; with no drafts it also becomes the save base.
+                var pushed = Snapshot(newer.RootElement.Clone(), "newer");
+                SetField(page, "_serverSnapshot", pushed);
+                SetField(page, "_editSnapshot", pushed);
+                await show.WaitAsync(ChangeTimeout);
+
+                var detail = Assert.IsType<StackPanel>(page.FindName("DetailPanel"));
+                var mounted = Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                mounted.UpdateLayout();
+                Assert.Equal(2, Descendants<PasswordBox>(mounted).Count());
+                Assert.Equal("newer", GetField(page, "_editSnapshot").GetType().GetProperty("BaseHash")!
+                    .GetValue(GetField(page, "_editSnapshot")));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
     public async Task CancelingTheLastEditWhileAnotherFieldIsInvalidRerendersOnceItIsFixed()
     {
         await ui.RunOnUIAsync(async () =>
@@ -684,10 +723,10 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         return editor;
     }
 
-    private static object Snapshot(JsonElement root)
+    private static object Snapshot(JsonElement root, string hash = "base-hash")
     {
         var type = typeof(ConfigPage).GetField("_editSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType;
-        return Activator.CreateInstance(type, root, "base-hash")!;
+        return Activator.CreateInstance(type, root, hash)!;
     }
 
     private static void UnlockEditing(ConfigPage page) => SetPermission(page, "ReadWrite");

@@ -1537,6 +1537,7 @@ public sealed partial class ConfigPage : Page
     private async Task ShowDetailWithProgress(string path, JsonElement element)
     {
         var renderVersion = ++_detailRenderVersion;
+        var snapshot = _serverSnapshot;
         DetailPath.Text = string.IsNullOrEmpty(path) ? "Full config" : path;
         DetailType.Text = "Loading section...";
         ResetSectionButton.Visibility = Visibility.Collapsed;
@@ -1548,6 +1549,10 @@ public sealed partial class ConfigPage : Page
 
         if (renderVersion != _detailRenderVersion)
             return;
+
+        // A Gateway push during the delay replaced the config Save diffs against; render the section from it.
+        if (!ReferenceEquals(snapshot, _serverSnapshot) && _serverSnapshot.HasRoot)
+            element = TryGetElementAtPath(_serverSnapshot.Root, path, out var current) ? current : s_emptyObject;
 
         try
         {
