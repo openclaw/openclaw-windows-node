@@ -519,8 +519,10 @@ authentication mode and resolved managed distro (stored or derived from a legacy
 `Local (<distro>)` name); any change denies the
 handoff and clears the HTTP credential. This recovers retryable states the
 native runtime already reports, such as an externally started Gateway that is
-still starting or a failure surfaced as `InspectionUnavailable` (in the pre-dial
-check, only a timed-out status read is translated that way). Runtime states that
+still starting or a failure the runtime surfaces as `InspectionUnavailable`:
+a timed-out initial status read, an `unknown` state during an external restart,
+and, in the follow-up ownership inspection, an unknown status, an unconfirmed
+endpoint, a timed-out or busy lifecycle, or an I/O or COM failure. Runtime states that
 `IsolatedGatewayRuntime` classifies as terminal remain terminal and still need a
 manual Reconnect. These include Companion's own start ending without a Gateway
 on the selected port and, on the pre-dial or start path, a `running` state that
