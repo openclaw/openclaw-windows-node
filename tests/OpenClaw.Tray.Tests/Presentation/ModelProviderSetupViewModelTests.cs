@@ -118,6 +118,133 @@ public sealed class ModelProviderSetupViewModelTests
     }
 
     [Fact]
+    public void ParseModelListIds_ReadsOpenAiListIds()
+    {
+        string longId = new('m', 257);
+        using var payload = JsonDocument.Parse($$"""
+            {"object":"list","data":[
+              {"id":"qwen","object":"model","owned_by":"vllm","max_model_len":262144},
+              {"id":"qwen"},{"id":" llama "},{"id":"has space"},{"id":""},{"id":"{{longId}}"},{"id":5},"bare"
+            ]}
+            """);
+
+        Assert.Equal(["qwen", "llama"], ModelProviderWire.ParseModelListIds(payload.RootElement));
+
+        using var notList = JsonDocument.Parse("""{"object":"list"}""");
+        Assert.Throws<InvalidDataException>(() => ModelProviderWire.ParseModelListIds(notList.RootElement));
+        using var array = JsonDocument.Parse("[]");
+        Assert.Throws<InvalidDataException>(() => ModelProviderWire.ParseModelListIds(array.RootElement));
+    }
+
+    [Theory]
+    [InlineData("http://sparky.dmz:8000/v1", "http://sparky.dmz:8000/v1/models")]
+    [InlineData("http://h/v1/", "http://h/v1/models")]
+    [InlineData("https://h", "https://h/models")]
+    public void BuildModelListUri_AppendsModelsToBasePath(string baseUrl, string expected) =>
+        Assert.Equal(expected, ModelProviderWire.BuildModelListUri(new Uri(baseUrl)).AbsoluteUri);
+
+    [Fact]
+    public async Task DiscoverCustomModels_ReturnsIdsAndReportsFound()
+    {
+        var lister = new FakeModelLister { Handler = (_, _, _) => Task.FromResult<IReadOnlyList<string>>(["qwen"]) };
+        var vm = Create(new FakeModelProviderGateway { Capabilities = All }, lister: lister);
+
+        IReadOnlyList<string>? ids = await vm.DiscoverCustomModelsAsync(" http://sparky.dmz:8000/v1 ", "openai-completions", " k ");
+
+        Assert.Equal(["qwen"], ids);
+        Assert.Equal(CustomModelDiscoveryState.Found, vm.ModelDiscovery);
+        Assert.Equal(1, vm.DiscoveredModelCount);
+        (Uri uri, string? key) = Assert.Single(lister.Calls);
+        Assert.Equal(new Uri("http://sparky.dmz:8000/v1"), uri);
+        Assert.Equal("k", key);
+    }
+
+    [Fact]
+    public async Task DiscoverCustomModels_SkipsAnthropicInvalidUrlAndUnchangedEndpoint()
+    {
+        var lister = new FakeModelLister { Handler = (_, _, _) => Task.FromResult<IReadOnlyList<string>>(["m"]) };
+        var vm = Create(new FakeModelProviderGateway { Capabilities = All }, lister: lister);
+
+        Assert.Null(await vm.DiscoverCustomModelsAsync("http://h/v1", "anthropic-messages", "k"));
+        Assert.Null(await vm.DiscoverCustomModelsAsync("not a url", "openai-completions", null));
+        Assert.Equal(CustomModelDiscoveryState.Idle, vm.ModelDiscovery);
+        Assert.Empty(lister.Calls);
+
+        Assert.NotNull(await vm.DiscoverCustomModelsAsync("http://h/v1", "openai-completions", "k"));
+        Assert.Null(await vm.DiscoverCustomModelsAsync("http://h/v1", "openai-responses", " k "));
+        Assert.Single(lister.Calls);
+
+        Assert.NotNull(await vm.DiscoverCustomModelsAsync("http://h/v1", "openai-completions", "other"));
+        Assert.Equal(2, lister.Calls.Count);
+    }
+
+    [Fact]
+    public async Task DiscoverCustomModels_DropsSupersededResult()
+    {
+        var first = new TaskCompletionSource<IReadOnlyList<string>>();
+        CancellationToken firstToken = default;
+        var lister = new FakeModelLister
+        {
+            Handler = (uri, _, token) =>
+            {
+                if (uri.Host != "first")
+                    return Task.FromResult<IReadOnlyList<string>>(["b"]);
+                firstToken = token;
+                return first.Task;
+            },
+        };
+        var vm = Create(new FakeModelProviderGateway { Capabilities = All }, lister: lister);
+
+        Task<IReadOnlyList<string>?> superseded = vm.DiscoverCustomModelsAsync("http://first/v1", "openai-completions", null);
+        Assert.Equal(CustomModelDiscoveryState.Loading, vm.ModelDiscovery);
+        Assert.Equal(["b"], await vm.DiscoverCustomModelsAsync("http://second/v1", "openai-completions", null));
+        first.SetResult(["a", "c"]);
+
+        Assert.Null(await superseded);
+        Assert.True(firstToken.IsCancellationRequested);
+        Assert.Equal(CustomModelDiscoveryState.Found, vm.ModelDiscovery);
+        Assert.Equal(1, vm.DiscoveredModelCount);
+    }
+
+    [Fact]
+    public async Task DiscoverCustomModels_FailureReportsFailedAndRetries()
+    {
+        var lister = new FakeModelLister { Handler = (_, _, _) => throw new HttpRequestException("refused") };
+        var vm = Create(new FakeModelProviderGateway { Capabilities = All }, lister: lister);
+
+        Assert.Null(await vm.DiscoverCustomModelsAsync("http://127.0.0.1:9/v1", "openai-completions", null));
+        Assert.Equal(CustomModelDiscoveryState.Failed, vm.ModelDiscovery);
+
+        Assert.Null(await vm.DiscoverCustomModelsAsync("http://127.0.0.1:9/v1", "openai-completions", null));
+        Assert.Equal(2, lister.Calls.Count);
+    }
+
+    [Fact]
+    public async Task DiscoverCustomModels_EmptyListReportsEmpty()
+    {
+        var vm = Create(new FakeModelProviderGateway { Capabilities = All });
+
+        Assert.Null(await vm.DiscoverCustomModelsAsync("http://h/v1", "openai-completions", null));
+
+        Assert.Equal(CustomModelDiscoveryState.Empty, vm.ModelDiscovery);
+        Assert.Equal(0, vm.DiscoveredModelCount);
+    }
+
+    [Fact]
+    public async Task AddCustomProvider_ResetsDiscovery()
+    {
+        var lister = new FakeModelLister { Handler = (_, _, _) => Task.FromResult<IReadOnlyList<string>>(["qwen"]) };
+        var vm = Create(new FakeModelProviderGateway { Capabilities = All }, lister: lister);
+        Assert.NotNull(await vm.DiscoverCustomModelsAsync("http://h/v1", "openai-completions", null));
+
+        Assert.True(await vm.AddCustomProviderAsync("my-box", "http://h/v1", "openai-completions", null, "qwen"));
+
+        Assert.Equal(CustomModelDiscoveryState.Idle, vm.ModelDiscovery);
+        Assert.NotNull(await vm.DiscoverCustomModelsAsync("http://h/v1", "openai-completions", null));
+        Assert.Equal(2, lister.Calls.Count);
+    }
+
+    [Fact]
     public async Task SignIn_PollsGatewayStepsThenAnswersAndCompletes()
     {
         var gateway = new FakeModelProviderGateway { Capabilities = All };
@@ -276,15 +403,29 @@ public sealed class ModelProviderSetupViewModelTests
         Assert.Equal("example/browser", vm.SelectedLoginOptionId);
     }
 
-    private static ModelProviderSetupViewModel Create(FakeModelProviderGateway gateway, IEnumerable<string>? knownProviders = null)
+    private static ModelProviderSetupViewModel Create(
+        FakeModelProviderGateway gateway, IEnumerable<string>? knownProviders = null, FakeModelLister? lister = null)
     {
-        var vm = new ModelProviderSetupViewModel(gateway, () => knownProviders ?? [], TimeSpan.Zero);
+        var vm = new ModelProviderSetupViewModel(gateway, lister ?? new FakeModelLister(), () => knownProviders ?? [], TimeSpan.Zero);
         vm.UpdateCapabilities();
         return vm;
     }
 
     private static GatewayAiSetupWizardResult Running(GatewayAiSetupWizardStep step) =>
         new() { Done = false, Status = "running", Step = step };
+}
+
+internal sealed class FakeModelLister : ICustomEndpointModelLister
+{
+    public Func<Uri, string?, CancellationToken, Task<IReadOnlyList<string>>> Handler { get; set; } =
+        (_, _, _) => Task.FromResult<IReadOnlyList<string>>([]);
+    public List<(Uri Uri, string? Key)> Calls { get; } = [];
+
+    public Task<IReadOnlyList<string>> ListModelIdsAsync(Uri baseUrl, string? apiKey, CancellationToken cancellationToken)
+    {
+        Calls.Add((baseUrl, apiKey));
+        return Handler(baseUrl, apiKey, cancellationToken);
+    }
 }
 
 internal sealed class FakeModelProviderGateway : IModelProviderGatewayService

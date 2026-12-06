@@ -6438,6 +6438,10 @@ Abrir Canais no painel web.</value>
   <data name="DefaultModelPage_CustomProviderApiKey.Header" xml:space="preserve"><value>Chave de API (opcional para compatível com OpenAI)</value></data>
   <data name="DefaultModelPage_CustomProviderModels.Header" xml:space="preserve"><value>IDs dos modelos</value></data>
   <data name="DefaultModelPage_CustomProviderModelsField.PlaceholderText" xml:space="preserve"><value>model-a, model-b</value></data>
+  <data name="DefaultModelPage_CustomModelsDiscovering" xml:space="preserve"><value>Procurando modelos neste endpoint...</value></data>
+  <data name="DefaultModelPage_CustomModelsFoundFormat" xml:space="preserve"><value>Modelos encontrados neste endpoint: {0}. Edite a lista se necessário.</value></data>
+  <data name="DefaultModelPage_CustomModelsEmpty" xml:space="preserve"><value>Este endpoint não listou nenhum modelo. Insira os IDs de modelo manualmente.</value></data>
+  <data name="DefaultModelPage_CustomModelsFailed" xml:space="preserve"><value>Não foi possível listar os modelos deste endpoint. Insira os IDs de modelo manualmente.</value></data>
   <data name="DefaultModelPage_AddCustomProviderButton.Content" xml:space="preserve"><value>Adicionar provedor</value></data>
   <data name="DefaultModelPage_ProviderConnectedFormat" xml:space="preserve"><value>{0} (conectado)</value></data>
   <data name="DefaultModelPage_ProviderCatalogLoading" xml:space="preserve"><value>Carregando provedores...</value></data>

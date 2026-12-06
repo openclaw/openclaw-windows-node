@@ -159,6 +159,7 @@
                     <toolkit:SettingsCard x:Name="CustomProviderBaseUrlCard" x:Uid="DefaultModelPage_CustomProviderBaseUrl"
                                           Header="Base URL">
                         <TextBox x:Name="CustomProviderBaseUrlBox" PlaceholderText="http://localhost:8000/v1"
+                                 LostFocus="OnCustomEndpointLostFocus"
                                  MinWidth="{StaticResource SettingsFieldMinWidth}" MaxWidth="360" HorizontalAlignment="Left"
                                  AutomationProperties.Name="{Binding Header, ElementName=CustomProviderBaseUrlCard}"
                                  AutomationProperties.AutomationId="DefaultModelCustomProviderBaseUrl"/>
@@ -166,6 +167,7 @@
                     <toolkit:SettingsCard x:Name="CustomProviderApiCard" x:Uid="DefaultModelPage_CustomProviderApi"
                                           Header="API type">
                         <ComboBox x:Name="CustomProviderApiSelector" SelectedIndex="0"
+                                  SelectionChanged="OnCustomProviderApiChanged"
                                   MinWidth="{StaticResource SettingsFieldMinWidth}" MaxWidth="360" HorizontalAlignment="Left"
                                   AutomationProperties.Name="{Binding Header, ElementName=CustomProviderApiCard}"
                                   AutomationProperties.AutomationId="DefaultModelCustomProviderApi">
@@ -180,12 +182,19 @@
                     <toolkit:SettingsCard x:Name="CustomProviderApiKeyCard" x:Uid="DefaultModelPage_CustomProviderApiKey"
                                           Header="API key (optional for OpenAI-compatible)">
                         <PasswordBox x:Name="CustomProviderApiKeyBox"
+                                     LostFocus="OnCustomEndpointLostFocus"
                                      MinWidth="{StaticResource SettingsFieldMinWidth}" MaxWidth="360" HorizontalAlignment="Left"
                                      AutomationProperties.Name="{Binding Header, ElementName=CustomProviderApiKeyCard}"
                                      AutomationProperties.AutomationId="DefaultModelCustomProviderApiKey"/>
                     </toolkit:SettingsCard>
                     <toolkit:SettingsCard x:Name="CustomProviderModelsCard" x:Uid="DefaultModelPage_CustomProviderModels"
                                           Header="Model IDs">
+                        <toolkit:SettingsCard.Description>
+                            <TextBlock x:Name="CustomModelDiscoveryText" TextWrapping="Wrap" Visibility="Collapsed"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       AutomationProperties.AutomationId="DefaultModelCustomModelDiscovery"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                        </toolkit:SettingsCard.Description>
                         <TextBox x:Name="CustomProviderModelsBox" x:Uid="DefaultModelPage_CustomProviderModelsField"
                                  PlaceholderText="model-a, model-b"
                                  MinWidth="{StaticResource SettingsFieldMinWidth}" MaxWidth="360" HorizontalAlignment="Left"
