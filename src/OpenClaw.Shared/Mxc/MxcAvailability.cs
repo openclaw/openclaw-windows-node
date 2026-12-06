@@ -6,10 +6,7 @@ namespace OpenClaw.Shared.Mxc;
 /// <summary>SDK component readiness, process admission and independent OS session capability.</summary>
 public sealed class MxcAvailability
 {
-    private const int MaxDiagnosticInputChars = 4096;
-    private const int MaxDiagnosticFieldChars = 512;
     private const int MaxDiagnosticExceptions = 8;
-    private const int MaxProbeFailureLogChars = 8192;
 
     public bool IsAppContainerAvailable { get; }
     public bool IsIsolationSessionAvailable { get; }
@@ -93,7 +90,7 @@ public sealed class MxcAvailability
         catch (Exception ex) when (ex is MxcException or DllNotFoundException or EntryPointNotFoundException or
             BadImageFormatException or System.Text.Json.JsonException or TypeInitializationException)
         {
-            (logger ?? NullLogger.Instance).Warn(SafeFormatProbeFailure(ex));
+            (logger ?? NullLogger.Instance).Warn(FormatProbeFailure(ex));
             return new(false, false, false,
                 ["The official MXC SDK native components could not be loaded or probed. Repair the installation and retry."],
                 probeErrored: true);
@@ -101,107 +98,33 @@ public sealed class MxcAvailability
     }
 
     private const string ProbeFailurePrefix = "[mxc] operation=probe-failed";
-    private const string ProbePathPlaceholder = "<path>";
-    private static readonly TimeSpan ProbePathPatternTimeout = TimeSpan.FromMilliseconds(250);
 
-    // Runs after TokenSanitizer. Replaces each rooted path (drive `X:\` or `X:/`, UNC or `\\?\` including
-    // JSON-escaped forms, `//host/`, sanitizer host tokens `<host>`, `<ip>` or `<ipv6>` followed by a separator,
-    // `file:` URLs, or the sanitizer's folder
-    // placeholders %USERPROFILE%, %APPDATA%, %LOCALAPPDATA% and $HOME) through to the next quote or line
-    // break with a fixed placeholder, so no directory, share, server or user name can be logged. Same-line
-    // text after a path is dropped too (fail closed). Unrooted text such as `HKLM\SOFTWARE\...`, `\d+`,
-    // `\Device\...` or `/var/lib/...` is left alone.
-    private static readonly System.Text.RegularExpressions.Regex ProbePathPattern = new(
-        """
-        (?:
-          (?<![A-Za-z0-9])[A-Za-z]:[\\/]
-          | \\{2,}(?:\?\\|[^\\/\s"]+[\\/])
-          | (?<![:/])//[^/\s"]+/
-          | (?<!//)<(?:host|ip|ipv6)>[\\/]
-          | (?i:\bfile:/)
-          | %(?:USERPROFILE|APPDATA|LOCALAPPDATA)%
-          | \$HOME
-        )
-        [^"\r\n\u0085\u2028\u2029]*
-        """,
-        System.Text.RegularExpressions.RegexOptions.IgnorePatternWhitespace |
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant,
-        ProbePathPatternTimeout);
-
-    private static string ShortenProbePaths(string value) => ProbePathPattern.Replace(value, ProbePathPlaceholder);
-
-    // Exception members such as Message are virtual; a throwing override must not skip Probe's fallback result.
-    private static string SafeFormatProbeFailure(Exception exception)
-    {
-        try { return FormatProbeFailure(exception); }
-        catch (Exception) { return $"{ProbeFailurePrefix} error={exception.GetType().Name}"; }
-    }
-
+    // Logs only fixed-form facts: type names, HResults, the SDK error code and a numeric native code.
+    // Messages, operation and remediation are free text that can carry paths, user names or secrets, so they are
+    // never logged and the virtual Message is never read. Fields are fixed-size and the chain is capped.
     private static string FormatProbeFailure(Exception exception)
     {
-        var fields = new List<string>();
+        var text = new System.Text.StringBuilder(ProbeFailurePrefix);
         Exception? current = exception;
         for (var depth = 0; current is not null && depth < MaxDiagnosticExceptions; depth++)
         {
-            fields.Add($"{(depth == 0 ? "" : $"inner[{depth}] ")}error={current.GetType().Name}");
-            fields.Add($"hresult=0x{current.HResult:X8}");
-            fields.Add($"message={DiagnosticField(current.Message)}");
+            text.Append(depth == 0 ? " " : $" inner[{depth}] ")
+                .Append($"error={current.GetType().Name} hresult=0x{current.HResult:X8}");
             if (current is MxcException mxc)
-            {
-                fields.Add($"code={mxc.Code}");
-                fields.Add($"operation={DiagnosticField(mxc.Operation)}");
-                fields.Add($"nativeCode={DiagnosticField(mxc.NativeCode)}");
-                fields.Add($"remediation={DiagnosticField(mxc.Remediation)}");
-            }
+                text.Append($" code={mxc.Code} nativeCode={NumericNativeCode(mxc.NativeCode)}");
             current = current.InnerException;
         }
         if (current is not null)
-            fields.Add("[inner chain truncated]");
-
-        // Append whole fields only, so the cap never splits an escape sequence or a quoted value.
-        const string truncated = " [diagnostics truncated]";
-        var text = new System.Text.StringBuilder(ProbeFailurePrefix);
-        for (var i = 0; i < fields.Count; i++)
-        {
-            var reserve = i == fields.Count - 1 ? 0 : truncated.Length;
-            if (text.Length + 1 + fields[i].Length + reserve > MaxProbeFailureLogChars)
-                return text.Append(truncated).ToString();
-            text.Append(' ').Append(fields[i]);
-        }
+            text.Append(" [inner chain truncated]");
         return text.ToString();
     }
 
-    private static string DiagnosticField(string? value)
-    {
-        // Never cut raw text before redaction: a partial credential can evade the sanitizer.
-        // Omit arbitrary Data and stack traces; only the SDK's documented fields are included.
-        if (value?.Length > MaxDiagnosticInputChars)
-            return "\"[oversized diagnostic omitted]\"";
-        var safe = ShortenProbePaths(TokenSanitizer.SanitizeLogMessage(value));
-        if (safe.Length > MaxDiagnosticFieldChars)
-        {
-            var cut = char.IsHighSurrogate(safe[MaxDiagnosticFieldChars - 1]) ?
-                MaxDiagnosticFieldChars - 1 : MaxDiagnosticFieldChars;
-            safe = safe[..cut] + " [truncated]";
-        }
-        return QuoteDiagnostic(safe);
-    }
+    // SDK 1.0.0 exposes NativeCode as a string; echo it only when it is a plain decimal or hex number.
+    private static readonly System.Text.RegularExpressions.Regex NumericNativeCodePattern = new(
+        @"^(?:0[xX][0-9A-Fa-f]{1,16}|-?[0-9]{1,20})\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
-    // Minimal escaping keeps localized text readable while preventing line and field injection.
-    private static string QuoteDiagnostic(string value)
-    {
-        var text = new System.Text.StringBuilder(value.Length + 2).Append('"');
-        foreach (var c in value)
-        {
-            if (c is '"' or '\\')
-                text.Append('\\').Append(c);
-            else if (char.IsControl(c) || c is '\u2028' or '\u2029')
-                text.Append($"\\u{(int)c:X4}");
-            else
-                text.Append(c);
-        }
-        return text.Append('"').ToString();
-    }
+    private static string NumericNativeCode(string? value) =>
+        string.IsNullOrEmpty(value) ? "none" : NumericNativeCodePattern.IsMatch(value) ? value : "non-numeric";
 
     internal static bool? DetectWindowsServerSku()
     {

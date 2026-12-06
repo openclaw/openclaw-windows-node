@@ -62,177 +62,102 @@ public class MxcAvailabilityTests
     }
 
     [Fact]
-    public void ProbeFailure_LogsMessageHResultAndSdkCode()
+    public void ProbeFailure_LogsTypeHResultAndSdkCode()
     {
         var logger = new ProbeLogger();
         var error = new MxcException(ErrorCode.BackendError, "Controlled native probe failure");
         var result = MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
 
-        var warning = Assert.Single(logger.Warnings);
-        Assert.Contains("operation=probe-failed error=MxcException", warning);
-        Assert.Contains("Controlled native probe failure", warning);
-        Assert.Contains("hresult=0x80131500", warning);
-        Assert.Contains("code=BackendError", warning);
+        Assert.Equal(
+            "[mxc] operation=probe-failed error=MxcException hresult=0x80131500 code=BackendError nativeCode=none",
+            Assert.Single(logger.Warnings));
         Assert.True(result.ProbeErrored);
         Assert.False(result.IsWindowsUnsupported);
     }
 
     [Fact]
-    public void ProbeFailure_LogsInnerChainWithoutSecretsOrLogInjection()
+    public void ProbeFailure_LogsInnerChainTypesAndHResults()
     {
         var logger = new ProbeLogger();
-        var inner = new DllNotFoundException(
-            "Native load failed token=probe-secret-value at C:\\Users\\ProbeUser\\private.dll\r\nFORGED");
-        var error = new TypeInitializationException("Probe", inner);
-        error.Data["private"] = "never-log-exception-data";
+        var error = new TypeInitializationException("Probe", new DllNotFoundException("Native load failed"));
         MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
 
-        var warning = Assert.Single(logger.Warnings);
-        Assert.Contains("inner[1]", warning);
-        Assert.Contains("DllNotFoundException", warning);
-        Assert.Contains("Native load failed", warning);
-        Assert.Contains("hresult=0x80131524", warning);
-        Assert.DoesNotContain("ProbeUser", warning);
-        Assert.DoesNotContain("probe-secret-value", warning);
-        Assert.DoesNotContain("never-log-exception-data", warning);
-        Assert.DoesNotContain('\r', warning);
-        Assert.DoesNotContain('\n', warning);
+        Assert.Equal(
+            "[mxc] operation=probe-failed error=TypeInitializationException hresult=0x80131534 " +
+            "inner[1] error=DllNotFoundException hresult=0x80131524",
+            Assert.Single(logger.Warnings));
     }
 
     [Fact]
-    public void ProbeFailure_BoundsOversizedMessagesAndDeepChains()
+    public void ProbeFailure_NeverLogsExceptionFreeText()
+    {
+        const string freeText = "Load failed for ProbeUser at C:\\Users\\ProbeUser\\Private\\mxc.dll token=probe-secret-value\r\nFORGED";
+        var mxc = CreateMxcException(ErrorCode.BackendError, freeText, freeText, "0x80070005", freeText);
+        mxc.Data["private"] = "never-log-exception-data";
+        var error = new TypeInitializationException(freeText, mxc);
+        var logger = new ProbeLogger();
+        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Equal(
+            "[mxc] operation=probe-failed error=TypeInitializationException hresult=0x80131534 " +
+            "inner[1] error=MxcException hresult=0x80131500 code=BackendError nativeCode=0x80070005",
+            warning);
+        foreach (var leaked in new[] { "Load failed", "ProbeUser", "Private", "mxc.dll", "probe-secret-value", "FORGED", "never-log-exception-data" })
+            Assert.DoesNotContain(leaked, warning);
+    }
+
+    [Theory]
+    [InlineData("0x80070005", "0x80070005")]
+    [InlineData("-2147024891", "-2147024891")]
+    [InlineData("5", "5")]
+    [InlineData("5\n", "non-numeric")]
+    [InlineData(@"C:\Users\ProbeUser\x.dll", "non-numeric")]
+    [InlineData("access denied", "non-numeric")]
+    public void ProbeFailure_LogsNativeCodeOnlyWhenNumeric(string nativeCode, string expected)
     {
         var logger = new ProbeLogger();
-        Exception error = new DllNotFoundException(new string('x', 20_000) + " token=private-tail");
+        var error = CreateMxcException(ErrorCode.BackendError, "probe failed", "ProbeContainer", nativeCode, "Update Windows");
+        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
+
+        Assert.EndsWith($" nativeCode={expected}", Assert.Single(logger.Warnings));
+    }
+
+    [Fact]
+    public void ProbeFailure_BoundsDeepChains()
+    {
+        var logger = new ProbeLogger();
+        Exception error = new DllNotFoundException("root");
         for (var i = 0; i < 20; i++)
             error = new TypeInitializationException("Probe", error);
         MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
 
         var warning = Assert.Single(logger.Warnings);
-        Assert.True(warning.Length <= 8192);
-        Assert.Contains("[inner chain truncated]", warning);
-        logger.Warnings.Clear();
-        MxcAvailability.Probe(logger, () => throw new DllNotFoundException(
-            new string('x', 20_000) + " token=private-tail"), () => false, () => true);
-        warning = Assert.Single(logger.Warnings);
-        Assert.Contains("[oversized diagnostic omitted]", warning);
-        Assert.DoesNotContain("private-tail", warning);
-
-        logger.Warnings.Clear();
-        error = new DllNotFoundException(new string('\u2028', 500));
-        for (var i = 0; i < 7; i++)
-            error = new TypeInitializationException(new string('\u2028', 500), error);
-        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
-        warning = Assert.Single(logger.Warnings);
-        Assert.True(warning.Length <= 8192);
-        Assert.EndsWith(" [diagnostics truncated]", warning);
-        var body = warning[..^" [diagnostics truncated]".Length];
-        Assert.DoesNotMatch(@"\\u(?![0-9A-F]{4})", body);
-        Assert.Equal(0, body.Replace("\\\\", "").Replace("\\\"", "").Count(c => c == '"') % 2);
+        Assert.Contains("inner[7] ", warning);
+        Assert.DoesNotContain("inner[8]", warning);
+        Assert.EndsWith(" [inner chain truncated]", warning);
     }
 
     [Fact]
-    public void ProbeFailure_FallsBackToTypeWhenMessageThrows()
+    public void ProbeFailure_DoesNotReadMessage()
     {
         var logger = new ProbeLogger();
         var result = MxcAvailability.Probe(logger, () => throw new ThrowingMessageException(), () => false, () => true);
 
-        Assert.Equal("[mxc] operation=probe-failed error=ThrowingMessageException", Assert.Single(logger.Warnings));
+        Assert.Equal("[mxc] operation=probe-failed error=ThrowingMessageException hresult=0x80131524", Assert.Single(logger.Warnings));
         Assert.True(result.ProbeErrored);
         Assert.False(result.IsSdkReady);
     }
 
-    [Fact]
-    public void ProbeFailure_KeepsLocalizedTextReadable()
+    // SDK 1.0.0 only sets Operation, NativeCode and Remediation through this internal constructor.
+    private static MxcException CreateMxcException(
+        ErrorCode code, string message, string operation, string nativeCode, string remediation)
     {
-        var logger = new ProbeLogger();
-        MxcAvailability.Probe(logger, () => throw new DllNotFoundException(
-            "Échec du chargement: 無効なハンドル \"quoted\"\u0085next"), () => false, () => true);
-
-        var warning = Assert.Single(logger.Warnings);
-        Assert.Contains("message=\"Échec du chargement: 無効なハンドル \\\"quoted\\\"\\u0085next\"", warning);
-    }
-
-    [Fact]
-    public void ProbeFailure_LogsSdkOperationNativeCodeAndRemediation()
-    {
-        // SDK 1.0.0 only constructs these fields internally; the pinned constructor shape is part of the fixture.
         var ctor = typeof(MxcException).GetConstructor(
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
             [typeof(ErrorCode), typeof(string), typeof(string), typeof(string), typeof(string)], null);
         Assert.NotNull(ctor);
-        var error = (MxcException)ctor.Invoke(
-            [ErrorCode.BackendError, "Native probe failed", "ProbeContainer", "0x80070005", "Update Windows"]);
-        var logger = new ProbeLogger();
-        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
-
-        var warning = Assert.Single(logger.Warnings);
-        Assert.Contains("operation=\"ProbeContainer\"", warning);
-        Assert.Contains("nativeCode=\"0x80070005\"", warning);
-        Assert.Contains("remediation=\"Update Windows\"", warning);
-    }
-
-    [Theory]
-    [InlineData(@"Load failed: \\192.0.2.15\Users\example\Private\mxc.dll", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: \\[fe80::1]\c$\Users\bob\x.dll", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: C:\Users\Jane Example", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: \\srv\Users$\bob", "message=\"Load failed: <path>\"")]
-    [InlineData("Load failed: //srv/Team Share/Private/mxc.dll", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: \\?\UNC\fileserver\share\otheruser\mxc.dll", "message=\"Load failed: <path>\"")]
-    [InlineData("Load failed: C:/Users/otheruser", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: C:\repo\src\Users\UserService.cs", "message=\"Load failed: <path>\"")]
-    [InlineData(@"path:\\fileserver\share\mxc.dll", "message=\"path:<path>\"")]
-    [InlineData("""{"path":"\\\\fileserver\\Users\\otheruser\\mxc.dll","code":126} retry later""",
-        "message=\"{\\\"path\\\":\\\"<path>\\\",\\\"code\\\":126} retry later\"")]
-    [InlineData(@"Pattern \d+\s+\w+ and \\d+ under HKLM\SOFTWARE\Microsoft\Windows",
-        @"message=""Pattern \\d+\\s+\\w+ and \\\\d+ under HKLM\\SOFTWARE\\Microsoft\\Windows""")]
-    [InlineData("Load failed: file://fileserver/share/Private/mxc.dll", "message=\"Load failed: <path>\"")]
-    [InlineData("Load failed: file:///C:/Users/otheruser/Private/mxc.dll", "message=\"Load failed: <path>\"")]
-    [InlineData("Load failed: /home/otheruser/Private/mxc.so", "message=\"Load failed: <path>\"")]
-    [InlineData("Load failed: /Users/otheruser/Private/mxc.dylib", "message=\"Load failed: <path>\"")]
-    [InlineData("Load failed: $HOME/.ssh/id_rsa Private", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: %APPDATA%\Private\mxc.dll", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: %LOCALAPPDATA%\Private\mxc.dll", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: 192.0.2.15\share\otheruser\x.dll", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: <host>\x\otheruser", "message=\"Load failed: <path>\"")]
-    [InlineData(@"Load failed: <ipv6>/share/otheruser", "message=\"Load failed: <path>\"")]
-    [InlineData("See https://example.test/docs for help", "message=\"See https://<host>/docs for help\"")]
-    [InlineData(@"see C:\a\x.dll [Win32:5]", "message=\"see <path>\"")]
-    [InlineData(@"Device \Device\HarddiskVolume3\mxc.dll and /var/lib/mxc unchanged",
-        @"message=""Device \\Device\\HarddiskVolume3\\mxc.dll and /var/lib/mxc unchanged""")]
-    [InlineData("Plain probe failure: access/denial, code 5.", "message=\"Plain probe failure: access/denial, code 5.\"")]
-    [InlineData("first line\nsecond line", "message=\"first line\\u000Asecond line\"")]
-    public void ProbeFailure_ReplacesRootedPathsWithPlaceholder(string message, string expected)
-    {
-        var logger = new ProbeLogger();
-        MxcAvailability.Probe(logger, () => throw new DllNotFoundException(message), () => false, () => true);
-
-        var warning = Assert.Single(logger.Warnings);
-        Assert.Contains(expected, warning);
-        foreach (var name in new[] { "fileserver", "otheruser", "Jane", "Example", "example", "bob", "Team", "Private" })
-            Assert.DoesNotContain(name, warning);
-    }
-
-    [Theory]
-    [InlineData(Environment.SpecialFolder.UserProfile)]
-    [InlineData(Environment.SpecialFolder.ApplicationData)]
-    [InlineData(Environment.SpecialFolder.LocalApplicationData)]
-    [InlineData(Environment.SpecialFolder.MyDocuments)]
-    public void ProbeFailure_ReplacesSanitizerFolderPlaceholdersWithPlaceholder(Environment.SpecialFolder folder)
-    {
-        var root = Environment.GetFolderPath(folder);
-        Assert.False(string.IsNullOrEmpty(root));
-        var logger = new ProbeLogger();
-        MxcAvailability.Probe(
-            logger,
-            () => throw new DllNotFoundException($"Load failed: {Path.Combine(root, "SecretProj", "x.dll")}"),
-            () => false,
-            () => true);
-
-        var warning = Assert.Single(logger.Warnings);
-        Assert.Contains("message=\"Load failed: <path>\"", warning);
-        Assert.DoesNotContain("SecretProj", warning);
-        Assert.DoesNotContain("%", warning);
+        return (MxcException)ctor.Invoke([code, message, operation, nativeCode, remediation]);
     }
 
     private sealed class ThrowingMessageException : DllNotFoundException
