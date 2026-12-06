@@ -167,28 +167,42 @@ public sealed class SetupDashboardHandoffTests
 
     private static readonly SshTunnelConfig DashboardTunnel = new("user", "ssh.example", 18789, 19001);
 
+    // Mutable profile state so a test can switch the profile or replace the tunnel during the wait.
+    private sealed class DashboardProfile
+    {
+        public string Token = "shared";
+        public SshTunnelConfig Tunnel = DashboardTunnel;
+        public long Generation = 7;
+    }
+
     private static GatewayDashboardLauncher ForwardLauncher(
         string gatewayUrl, List<string> steps, bool forwardOwned, Action reportFailure, List<string>? opened = null,
-        bool sharedToken = true, Func<CancellationToken, Task>? onForwardWait = null) =>
-        new(() => { steps.Add("tunnel"); return true; },
+        bool sharedToken = true, Func<CancellationToken, Task>? onForwardWait = null, DashboardProfile? profile = null)
+    {
+        profile ??= new DashboardProfile();
+        return new(() => { steps.Add("tunnel"); return true; },
             () =>
             {
                 steps.Add("credential");
                 return sharedToken
-                    ? new(gatewayUrl, "shared", false, CredentialResolver.SourceSharedGatewayToken)
+                    ? new(gatewayUrl, profile.Token, false, CredentialResolver.SourceSharedGatewayToken)
                     : new(gatewayUrl, "bootstrap", true, CredentialResolver.SourceBootstrapToken);
             },
             url => { steps.Add("browser"); opened?.Add(url); return Task.FromResult(true); },
             reportFailure,
-            resolveSshTunnel: () => DashboardTunnel,
+            resolveSshTunnel: () => profile.Tunnel,
             waitForOwnedForward: async (tunnel, ct) =>
             {
                 Assert.Equal(DashboardTunnel, tunnel);
                 steps.Add("forward");
+                var generation = profile.Generation;
                 if (onForwardWait is not null)
                     await onForwardWait(ct);
-                return forwardOwned;
-            });
+                return forwardOwned ? generation : null;
+            },
+            isForwardStillOwned: (tunnel, generation) =>
+                tunnel == profile.Tunnel && generation == profile.Generation);
+    }
 
     [Theory]
     [InlineData("ws://localhost:19001")]
@@ -239,7 +253,7 @@ public sealed class SetupDashboardHandoffTests
         var launcher = ForwardLauncher(gatewayUrl + "/chat", steps, forwardOwned: true,
             () => throw new InvalidOperationException("Unexpected failure"), opened);
         Assert.True(await launcher.OpenAsync());
-        Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
+        Assert.Equal(["tunnel", "credential", "forward", "credential", "browser"], steps);
         Assert.Equal(expected, Assert.Single(opened));
     }
 
@@ -271,7 +285,7 @@ public sealed class SetupDashboardHandoffTests
         var launcher = ForwardLauncher(gatewayUrl + "/chat", steps, forwardOwned: true,
             () => throw new InvalidOperationException("Unexpected failure"), opened);
         Assert.True(await launcher.OpenAsync());
-        Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
+        Assert.Equal(["tunnel", "credential", "forward", "credential", "browser"], steps);
         var openedUri = new Uri(Assert.Single(opened));
         Assert.Equal("127.0.0.1", openedUri.Host);
         Assert.Equal(19001, openedUri.Port);
@@ -341,6 +355,35 @@ public sealed class SetupDashboardHandoffTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => launcher.OpenAsync(cancellationToken: cts.Token));
         Assert.Equal(["tunnel", "credential", "forward"], steps);
         Assert.Equal(0, failures);
+    }
+
+    // The wait yields, so the tunnel or profile can change before the browser is asked to open. The
+    // launcher must recheck the same credential, tunnel and ssh generation with no await before dispatch.
+    [Theory]
+    [InlineData("tunnel replaced")]
+    [InlineData("tunnel config changed")]
+    [InlineData("profile switched")]
+    public async Task ChangeDuringForwardWait_FailsClosedWithoutBrowserDispatch(string change)
+    {
+        var steps = new List<string>();
+        var failures = 0;
+        var profile = new DashboardProfile();
+        var launcher = ForwardLauncher("ws://localhost:19001", steps, forwardOwned: true, () => failures++,
+            onForwardWait: _ =>
+            {
+                switch (change)
+                {
+                    case "tunnel replaced": profile.Generation++; break;
+                    case "tunnel config changed": profile.Tunnel = DashboardTunnel with { RemotePort = 18790 }; break;
+                    default: profile.Token = "other-profile"; break;
+                }
+                return Task.CompletedTask;
+            },
+            profile: profile);
+
+        Assert.False(await launcher.OpenAsync());
+        Assert.DoesNotContain("browser", steps);
+        Assert.Equal(1, failures);
     }
 
     [Fact]

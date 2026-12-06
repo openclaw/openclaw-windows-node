@@ -28,6 +28,10 @@ public sealed class SshTunnelService : ISshTunnelManager
         _logger = logger;
     }
 
+    // Test seams: a fake ssh executable and a listener snapshot hook. Production uses the defaults.
+    internal string SshExecutable { get; init; } = "ssh";
+    internal Func<WindowsTcpListenerSnapshotResult> CaptureListeners { get; init; } = WindowsTcpListenerSnapshot.Capture;
+
     public bool IsRunning
     {
         get
@@ -279,7 +283,7 @@ public sealed class SshTunnelService : ISshTunnelManager
         var sshPort = tunnel.SshPort;
         var psi = new ProcessStartInfo
         {
-            FileName = "ssh",
+            FileName = SshExecutable,
             Arguments = SshTunnelCommandLine.BuildArguments(
                 user,
                 host,
@@ -560,73 +564,114 @@ public sealed class SshTunnelService : ISshTunnelManager
 
     /// <summary>
     /// Waits until the currently running ssh process forwards <paramref name="config"/>'s
-    /// destination and owns its local port. The browser-proxy flag is ignored because only the
-    /// main forward is checked. Returns false, without stopping the tunnel, when no matching
-    /// tunnel runs, another process holds the port, or ownership is not established in time.
+    /// destination and owns 127.0.0.1:LocalPort, the only endpoint it binds. The browser-proxy
+    /// flag is ignored because only the main forward is checked. Returns the tunnel's ownership
+    /// generation, or null, without stopping the tunnel, when no matching tunnel runs, another
+    /// process holds the endpoint, or ownership is not established in time.
     /// </summary>
-    public async Task<bool> WaitForCurrentForwardReadyAsync(SshTunnelConfig config, CancellationToken ct)
+    public async Task<long?> WaitForCurrentForwardReadyAsync(SshTunnelConfig config, CancellationToken ct)
     {
+        if (!TryCaptureCurrentForward(config, out var process, out var generation, out var processStartTimeUtc))
+            return null;
+
+        try
+        {
+            await WaitForOwnedLocalListenerAsync(
+                config.LocalPort,
+                process,
+                generation,
+                process.Id,
+                processStartTimeUtc,
+                ct,
+                exactIPv4Loopback: true).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
+        {
+            _logger.Warn($"SSH forward on local port {config.LocalPort} is not owned by the tunnel: {ex.Message}");
+            return null;
+        }
+
+        // The snapshot proves ownership at capture time; confirm the same ssh is still current.
+        if (IsStillCurrent(process, generation))
+            return generation;
+        _logger.Warn($"SSH tunnel changed after its local port {config.LocalPort} ownership check.");
+        return null;
+    }
+
+    /// <summary>
+    /// Synchronously confirms that the tunnel generation returned by
+    /// <see cref="WaitForCurrentForwardReadyAsync"/> is still current for <paramref name="config"/>
+    /// and still owns 127.0.0.1:LocalPort. Callers use it immediately before handing the forward
+    /// a credential, after any await that followed the wait.
+    /// </summary>
+    public bool IsCurrentForwardOwned(SshTunnelConfig config, long ownershipGeneration)
+    {
+        if (!TryCaptureCurrentForward(config, out var process, out var generation, out var processStartTimeUtc) ||
+            generation != ownershipGeneration)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!ValidateListenerOwnership(
+                    CaptureListeners(), config.LocalPort, process.Id, processStartTimeUtc, exactIPv4Loopback: true))
+                return false;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.Warn($"SSH forward on local port {config.LocalPort} is not owned by the tunnel: {ex.Message}");
+            return false;
+        }
+
+        return IsStillCurrent(process, generation);
+    }
+
+    private bool TryCaptureCurrentForward(
+        SshTunnelConfig config, out Process process, out long generation, out DateTime processStartTimeUtc)
+    {
+        process = null!;
+        generation = 0;
+        processStartTimeUtc = default;
         var normalizedConfig = config with
         {
             User = config.User.Trim(),
             Host = config.Host.Trim(),
+            IncludeBrowserProxyForward = false,
         };
-        Process process;
-        long generation;
-        DateTime processStartTimeUtc;
         lock (_stateLock)
         {
             if (!IsRunningLocked() ||
                 _process is null ||
                 _currentConfig is not { } current ||
-                !Equals(
-                    current with { IncludeBrowserProxyForward = false },
-                    normalizedConfig with { IncludeBrowserProxyForward = false }))
+                !Equals(current with { IncludeBrowserProxyForward = false }, normalizedConfig))
             {
                 return false;
             }
 
-            process = _process;
-            generation = _lifecycleGeneration;
             try
             {
-                processStartTimeUtc = process.StartTime.ToUniversalTime();
+                processStartTimeUtc = _process.StartTime.ToUniversalTime();
             }
             catch (Exception ex)
             {
                 _logger.Debug($"SSH forward ownership process inspection failed: {ex.Message}");
                 return false;
             }
+            process = _process;
+            generation = _lifecycleGeneration;
+            return true;
         }
+    }
 
-        try
-        {
-            await WaitForOwnedLocalListenerAsync(
-                normalizedConfig.LocalPort,
-                process,
-                generation,
-                process.Id,
-                processStartTimeUtc,
-                ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
-        {
-            _logger.Warn($"SSH forward on local port {normalizedConfig.LocalPort} is not owned by the tunnel: {ex.Message}");
-            return false;
-        }
-
-        // The snapshot proves ownership at capture time; confirm the same ssh is still current.
+    private bool IsStillCurrent(Process process, long generation)
+    {
         lock (_stateLock)
         {
-            if (generation == _lifecycleGeneration &&
+            return generation == _lifecycleGeneration &&
                 ReferenceEquals(_process, process) &&
-                IsRunningLocked())
-            {
-                return true;
-            }
+                IsRunningLocked();
         }
-        _logger.Warn($"SSH tunnel changed after its local port {normalizedConfig.LocalPort} ownership check.");
-        return false;
     }
 
     public async Task<SshTunnelStartResult> StartOwnedAsync(
@@ -760,7 +805,8 @@ public sealed class SshTunnelService : ISshTunnelManager
         long generation,
         int processId,
         DateTime processStartTimeUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool exactIPv4Loopback = false)
     {
         var deadline = Stopwatch.GetTimestamp() + (long)(ForwardReadyTimeout.TotalSeconds * Stopwatch.Frequency);
         while (Stopwatch.GetTimestamp() < deadline)
@@ -778,10 +824,11 @@ public sealed class SshTunnelService : ISshTunnelManager
             }
 
             if (ValidateListenerOwnership(
-                WindowsTcpListenerSnapshot.Capture(),
+                CaptureListeners(),
                 localPort,
                 processId,
-                processStartTimeUtc))
+                processStartTimeUtc,
+                exactIPv4Loopback))
             {
                 return;
             }
@@ -819,11 +866,18 @@ public sealed class SshTunnelService : ISshTunnelManager
             throw new InvalidOperationException($"Local port {localPort} is already owned by another process.");
     }
 
+    /// <summary>
+    /// Returns true when the launched ssh process owns the port's loopback listeners, false when
+    /// none exists yet, and throws for a wildcard or foreign listener. With
+    /// <paramref name="exactIPv4Loopback"/>, only 127.0.0.1 is checked: that is the endpoint ssh
+    /// binds and a Dashboard opens, so a listener on another loopback address cannot receive it.
+    /// </summary>
     internal static bool ValidateListenerOwnership(
         WindowsTcpListenerSnapshotResult snapshot,
         int localPort,
         int processId,
-        DateTime processStartTimeUtc)
+        DateTime processStartTimeUtc,
+        bool exactIPv4Loopback = false)
     {
         EnsureCompleteListenerSnapshot(snapshot);
         var onPort = snapshot.Listeners
@@ -836,7 +890,9 @@ public sealed class SshTunnelService : ISshTunnelManager
         }
 
         var listeners = onPort
-            .Where(listener => IPAddress.IsLoopback(listener.Address))
+            .Where(listener => exactIPv4Loopback
+                ? listener.Address.Equals(IPAddress.Loopback)
+                : IPAddress.IsLoopback(listener.Address))
             .ToArray();
         if (listeners.Length == 0)
             return false;

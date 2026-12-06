@@ -389,9 +389,108 @@ public sealed class SshTunnelServiceTests
     {
         using var service = new SshTunnelService(NullLogger.Instance);
 
-        Assert.False(await service.WaitForCurrentForwardReadyAsync(
+        Assert.Null(await service.WaitForCurrentForwardReadyAsync(
             new SshTunnelConfig("user", "host", 18789, 45678),
             CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task WaitForCurrentForwardReady_ReturnsTheGenerationOnceTheLaunchedSshOwnsTheForward()
+    {
+        var config = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
+        using var service = new SshTunnelService(NullLogger.Instance) { SshExecutable = FindFakeSsh() };
+        service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort);
+
+        var generation = await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None);
+
+        Assert.Equal(service.OwnershipGeneration, generation);
+        Assert.True(service.IsCurrentForwardOwned(config, generation!.Value));
+        Assert.False(service.IsCurrentForwardOwned(config with { RemotePort = 18790 }, generation.Value));
+        service.Stop();
+        Assert.False(service.IsCurrentForwardOwned(config, generation.Value));
+    }
+
+    [Fact]
+    public async Task WaitForCurrentForwardReady_RejectsATunnelStoppedAfterTheOwnedSnapshot()
+    {
+        var config = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
+        SshTunnelService? service = null;
+        var stoppedAfterOwnedSnapshot = false;
+        service = new SshTunnelService(NullLogger.Instance)
+        {
+            SshExecutable = FindFakeSsh(),
+            CaptureListeners = () =>
+            {
+                var snapshot = WindowsTcpListenerSnapshot.Capture();
+                if (!stoppedAfterOwnedSnapshot && snapshot.Listeners.Any(listener =>
+                    listener.Port == config.LocalPort && listener.Address.Equals(IPAddress.Loopback)))
+                {
+                    service!.Stop();
+                    stoppedAfterOwnedSnapshot = true;
+                }
+                return snapshot;
+            },
+        };
+        using (service)
+        {
+            service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort);
+
+            Assert.Null(await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None));
+            Assert.True(stoppedAfterOwnedSnapshot);
+        }
+    }
+
+    [Fact]
+    public void ValidateExactForwardOwnership_IgnoresForeignIpv6LoopbackButNotForeignIpv4()
+    {
+        // ssh binds only 127.0.0.1 and the Dashboard opens there, so [::1] cannot receive it.
+        var startedAt = DateTime.UtcNow;
+        var owned = new WindowsTcpListenerInfo(
+            IPAddress.Loopback, 45678, 4321, "ssh", @"C:\Windows\System32\OpenSSH\ssh.exe", startedAt);
+        var foreignIpv6 = new WindowsTcpListenerInfo(
+            IPAddress.IPv6Loopback, 45678, 9999, "other", @"C:\other.exe", startedAt);
+        var snapshot = new WindowsTcpListenerSnapshotResult([owned, foreignIpv6], Ipv4Complete: true, Ipv6Complete: true);
+
+        Assert.True(SshTunnelService.ValidateListenerOwnership(
+            snapshot, 45678, 4321, startedAt, exactIPv4Loopback: true));
+        Assert.False(SshTunnelService.ValidateListenerOwnership(
+            snapshot with { Listeners = [foreignIpv6] }, 45678, 4321, startedAt, exactIPv4Loopback: true));
+        Assert.Throws<InvalidOperationException>(() => SshTunnelService.ValidateListenerOwnership(
+            snapshot with { Listeners = [owned, owned with { ProcessId = 9999 }] },
+            45678, 4321, startedAt, exactIPv4Loopback: true));
+        Assert.Throws<InvalidOperationException>(() => SshTunnelService.ValidateListenerOwnership(
+            snapshot with { Listeners = [owned, foreignIpv6 with { Address = IPAddress.IPv6Any }] },
+            45678, 4321, startedAt, exactIPv4Loopback: true));
+    }
+
+    private static int FreeLoopbackPort()
+    {
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static string FindFakeSsh()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null
+            && !File.Exists(Path.Combine(current.FullName, "openclaw-windows-node.slnx")))
+        {
+            current = current.Parent;
+        }
+
+        Assert.NotNull(current);
+        var configuration = System.Reflection.Assembly.GetExecutingAssembly()
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyConfigurationAttribute), false)
+            .OfType<System.Reflection.AssemblyConfigurationAttribute>()
+            .Single().Configuration;
+        var hostPath = Path.Combine(
+            current.FullName, "tests", "OpenClaw.Shared.TestHost", "bin", configuration, "net10.0",
+            "OpenClaw.Shared.TestHost.exe");
+        Assert.True(File.Exists(hostPath), $"Process test host was not built: {hostPath}");
+        return hostPath;
     }
 
     [Fact]

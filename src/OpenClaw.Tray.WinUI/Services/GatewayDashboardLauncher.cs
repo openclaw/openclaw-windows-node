@@ -15,7 +15,8 @@ internal sealed class GatewayDashboardLauncher(
     Action reportFailure,
     Action? reportOpened = null,
     Func<SshTunnelConfig?>? resolveSshTunnel = null,
-    Func<SshTunnelConfig, CancellationToken, Task<bool>>? waitForOwnedForward = null)
+    Func<SshTunnelConfig, CancellationToken, Task<long?>>? waitForOwnedForward = null,
+    Func<SshTunnelConfig, long, bool>? isForwardStillOwned = null)
 {
     internal const string FailureNotificationId = "setup-dashboard-launch";
     public async Task<bool> OpenAsync(
@@ -27,11 +28,19 @@ internal sealed class GatewayDashboardLauncher(
                 throw new InvalidOperationException("The Gateway tunnel is unavailable.");
             var credential = resolveCredential()
                 ?? throw new InvalidOperationException("The Gateway credential is unavailable.");
+            var tunnel = resolveSshTunnel?.Invoke();
             var url = GatewayDashboardUrlBuilder.Build(credential.GatewayUrl, path, credential.Token,
                 !credential.IsBootstrapToken && credential.Source == CredentialResolver.SourceSharedGatewayToken);
-            url = await ResolveForwardSafeUrlAsync(url, cancellationToken)
-                ?? throw new InvalidOperationException("The Gateway tunnel forward is not ready.");
+            var (safeUrl, forwardGeneration) = await ResolveForwardSafeUrlAsync(url, tunnel, cancellationToken);
+            url = safeUrl ?? throw new InvalidOperationException("The Gateway tunnel forward is not ready.");
             authorizeDispatch?.Invoke();
+            // The forward wait yields, so the profile or tunnel can change before this continuation runs.
+            // Recheck the same credential, tunnel and ssh generation with no await before dispatch.
+            if (forwardGeneration is { } generation &&
+                (!Equals(resolveCredential(), credential) ||
+                 !Equals(resolveSshTunnel?.Invoke(), tunnel) ||
+                 isForwardStillOwned?.Invoke(tunnel!, generation) != true))
+                throw new InvalidOperationException("The Gateway profile or tunnel changed before the Dashboard opened.");
             if (!await launchBrowser(url))
                 throw new InvalidOperationException("Windows did not open the Dashboard.");
         }
@@ -58,28 +67,31 @@ internal sealed class GatewayDashboardLauncher(
     /// issued for it. Other local addresses (127.0.0.2, ::1 literals, 0.0.0.0) fail closed.
     /// The Gateway connection authenticates only through the SSH forward, so a remote URL on an
     /// SSH profile is unverified and may open only when it carries no token.
-    /// Returns the URL to open, or null to refuse.
-    /// Residual risk: ownership is checked before the browser connects. If ssh exits and another
-    /// process binds 127.0.0.1:LocalPort in that window, it could receive the URL.
+    /// Returns the URL to open, or null to refuse, plus the ssh ownership generation when the
+    /// forward was verified.
+    /// Residual risk: ownership is rechecked just before the browser is asked to open, not when it
+    /// connects. If ssh exits and another process binds 127.0.0.1:LocalPort in that window, it could
+    /// receive the URL. The Dashboard's later reconnects are not rechecked either.
     /// </summary>
-    private async Task<string?> ResolveForwardSafeUrlAsync(string dashboardUrl, CancellationToken cancellationToken)
+    private async Task<(string? Url, long? ForwardGeneration)> ResolveForwardSafeUrlAsync(
+        string dashboardUrl, SshTunnelConfig? tunnel, CancellationToken cancellationToken)
     {
-        if (resolveSshTunnel?.Invoke() is not { } tunnel)
-            return dashboardUrl;
+        if (tunnel is null)
+            return (dashboardUrl, null);
         if (!Uri.TryCreate(dashboardUrl, UriKind.Absolute, out var uri))
-            return null;
+            return (null, null);
 
         switch (ClassifyHost(uri))
         {
             case DashboardHost.Remote:
-                return CarriesToken(uri) ? null : dashboardUrl;
+                return (CarriesToken(uri) ? null : dashboardUrl, null);
             case DashboardHost.TunnelForward when uri.Port == tunnel.LocalPort &&
                 OwnedEndpointUrl(uri, dashboardUrl) is { } ownedUrl &&
                 waitForOwnedForward is not null &&
-                await waitForOwnedForward(tunnel, cancellationToken):
-                return ownedUrl;
+                await waitForOwnedForward(tunnel, cancellationToken) is { } generation:
+                return (ownedUrl, generation);
             default:
-                return null;
+                return (null, null);
         }
     }
 

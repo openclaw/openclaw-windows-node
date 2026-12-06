@@ -242,6 +242,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private SettingsManager? _settings;
     private OpenTelemetryEndpointConnection? _openTelemetryConnection;
     private SshTunnelService? _sshTunnelService;
+    // Cancelled when shutdown begins, so a tray Open Dashboard stops waiting for the SSH forward.
+    private readonly CancellationTokenSource _dashboardShutdownCts = new();
     private readonly SshTunnelRecoveryBudget _sshTunnelRecoveryBudget = new();
     private GlobalHotkeyService? _globalHotkey;
     private Mutex? _mutex;
@@ -4354,14 +4356,21 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             new AppLogger(), nameof(OpenDashboard));
     }
 
-    private Task<bool> TryOpenDashboardAsync(string? path)
+    private async Task<bool> TryOpenDashboardAsync(string? path)
     {
         var launcher = CreateDashboardLauncher(
             () => AsyncEventHandlerGuard.Run(
                 () => _windowManager?.ShowDashboardLaunchFailureAsync(
                     () => OpenDashboard(path))
                     ?? Task.CompletedTask, new AppLogger(), "Dashboard launch error"));
-        return launcher.OpenAsync(path);
+        try
+        {
+            return await launcher.OpenAsync(path, cancellationToken: _dashboardShutdownCts.Token);
+        }
+        catch (OperationCanceledException) when (_dashboardShutdownCts.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     private bool IsSetupDashboardCredentialAllowed(SetupNativeCompletion completion, GatewayRecord record)
@@ -4392,21 +4401,23 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId),
         ResolveDashboardSshTunnel,
         (tunnel, ct) => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, ct)
-            ?? Task.FromResult(false));
+            ?? Task.FromResult<long?>(null),
+        (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true);
 
     private SshTunnelConfig? ResolveDashboardSshTunnel()
     {
-        // EnsureSshTunnelConfigured runs the settings tunnel regardless of the record, so keep it as the fallback.
-        if (_gatewayRegistry?.GetActive()?.SshTunnel is { } activeTunnel)
-            return activeTunnel;
-        if (_settings is not { UseSshTunnel: true } settings)
-            return null;
-        return new SshTunnelConfig(
-            settings.SshTunnelUser,
-            settings.SshTunnelHost,
-            settings.SshTunnelRemotePort,
-            settings.SshTunnelLocalPort,
-            SshPort: settings.SshTunnelSshPort);
+        // EnsureSshTunnelConfigured starts the tunnel from settings, so check the same config. A record
+        // tunnel without a settings tunnel has no running forward, so it stays as a fail-closed check.
+        if (_settings is { UseSshTunnel: true } settings)
+        {
+            return new SshTunnelConfig(
+                settings.SshTunnelUser,
+                settings.SshTunnelHost,
+                settings.SshTunnelRemotePort,
+                settings.SshTunnelLocalPort,
+                SshPort: settings.SshTunnelSshPort);
+        }
+        return _gatewayRegistry?.GetActive()?.SshTunnel;
     }
 
     // ── IAppCommands implementation ─────────────────────────────────────

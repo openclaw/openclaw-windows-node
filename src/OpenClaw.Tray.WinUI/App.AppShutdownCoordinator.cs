@@ -279,6 +279,7 @@ public partial class App
             BeginShutdown: () =>
             {
                 _settingsChangeCoordinator = null;
+                _dashboardShutdownCts.Cancel();
                 _windowManager?.BeginShutdown();
                 _trayController?.BeginShutdown();
                 Logger.Info("Application exiting");

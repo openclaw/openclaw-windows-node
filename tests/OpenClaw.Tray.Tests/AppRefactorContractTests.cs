@@ -631,6 +631,9 @@ public sealed class AppRefactorContractTests
         Assert.Contains("new DashboardBrowser(", launcher);
         Assert.DoesNotContain("Process.Start", launcher);
         Assert.Contains("ShowDashboardLaunchFailureAsync", method);
+        Assert.Contains("cancellationToken: _dashboardShutdownCts.Token", method);
+        var shutdown = source[source.IndexOf("BeginShutdown: () =>", StringComparison.Ordinal)..];
+        Assert.Contains("_dashboardShutdownCts.Cancel();", shutdown[..shutdown.IndexOf("},", StringComparison.Ordinal)]);
         Assert.DoesNotContain("GatewayDashboardUrlBuilder.Build", method);
         Assert.DoesNotContain("Process.Start", method);
     }
