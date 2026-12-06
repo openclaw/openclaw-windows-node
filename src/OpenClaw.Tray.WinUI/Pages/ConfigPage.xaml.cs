@@ -166,6 +166,8 @@ public sealed partial class ConfigPage : Page
                 // Invalid JSON drops its pending value but must keep the snapshot it was edited from.
                 if (_pendingChanges.Count == 0 && _validationErrors.Count == 0)
                     _editSnapshot = _serverSnapshot;
+                if (!_serverSnapshot.HasRoot)
+                    ClearDetailWithoutConfig();
 
                 if (configSnapshot.TryGetProperty("path", out var pathEl) &&
                     pathEl.ValueKind == JsonValueKind.String)
@@ -516,6 +518,10 @@ public sealed partial class ConfigPage : Page
     private void ApplyEditorChanges(string sectionPath, SchemaConfigChangedEventArgs args)
     {
         if (IsConfigEditingLocked(GetConfigPermissionState()))
+            return;
+
+        // Without a usable config there is no base to diff against; a later config's hash must not adopt these edits.
+        if (!_serverSnapshot.HasRoot && !_editSnapshot.HasRoot)
             return;
 
         // Invalid JSON drops its pending change but keeps a validation error; its edits still started from _editSnapshot.
@@ -1531,6 +1537,12 @@ public sealed partial class ConfigPage : Page
         if (renderVersion != _detailRenderVersion)
             return;
 
+        if (_lastConfig.HasValue && !_serverSnapshot.HasRoot)
+        {
+            ClearDetailWithoutConfig();
+            return;
+        }
+
         // A Gateway push during the delay replaced the config Save diffs against; render the section from it.
         if (!ReferenceEquals(snapshot, _serverSnapshot) && _serverSnapshot.HasRoot)
             element = TryGetElementAtPath(_serverSnapshot.Root, path, out var current) ? current : s_emptyObject;
@@ -1545,6 +1557,15 @@ public sealed partial class ConfigPage : Page
             if (renderVersion == _detailRenderVersion)
                 DetailLoadingOverlay.Visibility = Visibility.Collapsed;
         }
+    }
+
+    // An editor rendered from an earlier config must not stay editable once the Gateway sends one without a usable root.
+    private void ClearDetailWithoutConfig()
+    {
+        CancelDetailRender();
+        DetailPanel.Children.Clear();
+        DetailPlaceholder.Text = L("ConfigPage_StatusConfigNotLoadedMessage");
+        DetailPlaceholder.Visibility = Visibility.Visible;
     }
 
     private void CancelDetailRender()

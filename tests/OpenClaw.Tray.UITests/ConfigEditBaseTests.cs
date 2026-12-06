@@ -81,6 +81,58 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Fact]
+    public async Task AnUnusableGatewayConfigClosesTheEditorSoNoStaleEditSavesAfterRecovery()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{"a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                using var first = JsonDocument.Parse("""{"hash":"first","parsed":{"a":{"urls":["one"]}}}""");
+                page.UpdateConfig(first.RootElement);
+                await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
+                var detail = Assert.IsAssignableFrom<Panel>(page.FindName("DetailPanel"));
+                Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+
+                using var unusable = JsonDocument.Parse("""{"hash":"bad","parsed":null}""");
+                page.UpdateConfig(unusable.RootElement);
+                Assert.Empty(detail.Children.OfType<SchemaConfigEditor>());
+
+                // Opening a section while the config is unusable must not mount an editor either.
+                await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
+                Assert.Empty(detail.Children.OfType<SchemaConfigEditor>());
+
+                // A late event from the old editor has no valid base, so it must not be staged.
+                using var removal = JsonDocument.Parse("[]");
+                Apply(page, "a.urls", removal.RootElement.Clone(), error: null);
+
+                using var recovered = JsonDocument.Parse("""{"hash":"recovered","parsed":{"a":{"urls":["one","two"]}}}""");
+                page.UpdateConfig(recovered.RootElement);
+                await ui.YieldToRenderAsync();
+
+                var pending = (System.Collections.IDictionary)typeof(ConfigPage)
+                    .GetField("_pendingChanges", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                Assert.Empty(pending);
+                Assert.Equal("recovered", BaseHash(page));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private static Task ShowDetail(ConfigPage page, string path, JsonElement element) =>
+        (Task)typeof(ConfigPage).GetMethod("ShowDetailWithProgress", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, [path, element])!;
+
     private static void Push(ConfigPage page, string hash, int value)
     {
         using var config = JsonDocument.Parse($$$"""{"hash":"{{{hash}}}","parsed":{"a":{{{value}}}}}""");
