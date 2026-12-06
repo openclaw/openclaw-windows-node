@@ -604,6 +604,44 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         });
     }
 
+    [Fact]
+    public async Task LosingReadPermissionClearsFieldBaselinesAndAnInFlightSectionRender()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var config = JsonDocument.Parse($$$"""{"slack":{"webhookUrls":["{{{Redacted}}}"]}}""");
+                MountSection(page, config, config,
+                    new() { ["slack.webhookUrls"] = new object?[] { Redacted, "https://example.test/draft" } },
+                    out _);
+                Assert.NotEmpty((Dictionary<string, object?>)GetField(page, "_draftBaselines"));
+
+                // Tree navigation starts a section render, then the token loses operator.read before it mounts.
+                var show = (Task)typeof(ConfigPage)
+                    .GetMethod("ShowDetailWithProgress", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, ["slack", config.RootElement.GetProperty("slack").Clone()])!;
+                SetPermission(page, "NoRead");
+                typeof(ConfigPage).GetMethod("UpdatePermissionBanner", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, []);
+                await show.WaitAsync(ChangeTimeout);
+
+                Assert.Empty((Dictionary<string, object?>)GetField(page, "_draftBaselines"));
+                Assert.Null((((string, JsonElement))GetField(page, "_detailBaseline")).Item1);
+                Assert.Empty(Assert.IsType<StackPanel>(page.FindName("DetailPanel")).Children.OfType<SchemaConfigEditor>());
+                var overlay = Assert.IsAssignableFrom<UIElement>(typeof(ConfigPage)
+                    .GetField("DetailLoadingOverlay", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
+                Assert.Equal(Visibility.Collapsed, overlay.Visibility);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
     private Dictionary<string, object?> MountSection(
         ConfigPage page, JsonDocument editBase, JsonDocument server, Dictionary<string, object?> draft,
         out SchemaConfigEditor editor)
@@ -652,12 +690,14 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         return Activator.CreateInstance(type, root, "base-hash")!;
     }
 
-    private static void UnlockEditing(ConfigPage page)
+    private static void UnlockEditing(ConfigPage page) => SetPermission(page, "ReadWrite");
+
+    private static void SetPermission(ConfigPage page, string state)
     {
         var field = typeof(ConfigPage).GetField("_permissionStateOverride", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var stateType = field.FieldType.GetGenericArguments()[0];
-        var readWrite = Expression.Constant(Enum.Parse(stateType, "ReadWrite"), stateType);
-        field.SetValue(page, Expression.Lambda(field.FieldType, readWrite).Compile());
+        var value = Expression.Constant(Enum.Parse(stateType, state), stateType);
+        field.SetValue(page, Expression.Lambda(field.FieldType, value).Compile());
     }
 
     private static object GetField(ConfigPage page, string name) =>

@@ -1382,7 +1382,7 @@ public sealed partial class ConfigPage : Page
 
     private void ClearConfigViewForNoRead()
     {
-        _detailRenderVersion++;
+        CancelDetailRender();
         _loading = false;
         _lastConfig = null;
         _lastSchema = null;
