@@ -287,6 +287,37 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
     }
 
     [Fact]
+    public async Task ARemovalWhoseReplacePathNamesTwoArraysIsRefusedAndKeepsTheDraft()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                page.UpdateConfigSchema(UrlsSchema.RootElement);
+                // A root key literally named "a.urls" has the same replace path as a: { urls }.
+                using var config = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"urls":["x","y"]},"a.urls":["z"]}}""");
+                page.UpdateConfig(config.RootElement);
+                await ShowDetail(page, "a", config.RootElement.GetProperty("parsed").GetProperty("a"));
+
+                using var kept = JsonDocument.Parse("""["x"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+                await Save(page);
+
+                Assert.Empty(gateway.Patches);
+                Assert.True(Pending(page).Contains("a.urls"));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
     public async Task RemovingAnIdKeyedEntryFromAListWithAHiddenTokenSavesWithoutAPush()
     {
         await ui.RunOnUIAsync(async () =>

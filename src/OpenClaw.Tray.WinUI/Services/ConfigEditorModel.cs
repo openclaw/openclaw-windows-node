@@ -29,8 +29,8 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
 /// marks a save that drops an id-keyed entry, or clears a list whose ids may be hidden, which Gateways without replacePaths would silently keep.
 /// <see cref="MixedListEdits"/> lists nested replace paths that would also replace a list this save merges.
 /// <see cref="DuplicateIdReplaces"/> lists replaced lists whose remaining entries hold duplicate ids, which a replace would not reject.
-/// <see cref="AmbiguousReplacePaths"/> lists replace paths that name both a key containing a dot and a nested path, such as a
-/// literal "vendor.urls" key beside vendor.urls, so Gateway could replace the wrong list.
+/// <see cref="AmbiguousReplacePaths"/> lists replace paths whose dotted text names more than one array, such as a literal
+/// "vendor.urls" key beside vendor: { urls }, so Gateway could replace the wrong list.
 /// </summary>
 internal sealed record ConfigSavePlan(
     JsonElement Updated,
@@ -220,12 +220,39 @@ internal static class ConfigEditorModel
         // Gateway applies a path[].field replace path to that field in every entry, so it would also
         // replace a sibling's list that this save merges, skipping its merge and duplicate-id checks.
         IReadOnlyList<string> mixed = [.. scan.Paths.Where(path => path.Contains("[]", StringComparison.Ordinal) && scan.MergedPaths.Contains(path))];
-        // Gateway addresses a replace path by its dotted text, so a key containing a dot must not also match a nested path.
-        IReadOnlyList<string> ambiguous = [.. scan.Removals
-            .Where(removal => removal.Compared.Any(segment => segment.Contains('.')))
-            .Where(removal => TryGetPath(root, removal.Path.Split("[]", 2)[0], out _) || TryGetPath(updated, removal.Path.Split("[]", 2)[0], out _))
-            .Select(removal => removal.Path).Distinct()];
+        // Gateway joins keys with '.' and matches a replace path exactly, so a path that names two arrays is ambiguous.
+        var arrays = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        CollectArrayLocations(root, "", "", arrays);
+        CollectArrayLocations(updated, "", "", arrays);
+        IReadOnlyList<string> ambiguous = [.. replacePaths.Where(path => arrays.TryGetValue(path, out var keys) && keys.Count > 1)];
         return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed, [.. scan.UnsafeReplaces], ambiguous);
+    }
+
+    // Maps each array's dotted path, formatted as Gateway formats it (entries of a list as "list[]"),
+    // to the distinct key sequences that produce it.
+    private static void CollectArrayLocations(
+        JsonElement value, string path, string keys, Dictionary<string, HashSet<string>> arrays)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in value.EnumerateObject())
+            {
+                var childPath = path.Length == 0 ? property.Name : path + "." + property.Name;
+                var childKeys = keys + "\u0000" + property.Name;
+                if (property.Value.ValueKind == JsonValueKind.Array)
+                {
+                    if (!arrays.TryGetValue(childPath, out var set))
+                        arrays[childPath] = set = new HashSet<string>(StringComparer.Ordinal);
+                    set.Add(childKeys);
+                    foreach (var entry in property.Value.EnumerateArray())
+                        CollectArrayLocations(entry, childPath + "[]", childKeys + "\u0000[]", arrays);
+                }
+                else
+                {
+                    CollectArrayLocations(property.Value, childPath, childKeys, arrays);
+                }
+            }
+        }
     }
 
     // A list the draft sends, named by its display path and located by key segments, so a literal

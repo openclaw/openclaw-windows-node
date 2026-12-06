@@ -562,6 +562,30 @@ public class ConfigEditorModelTests
         Assert.Equal(["a.vendor.urls"], plan.ReplacePaths);
     }
 
+    [Theory]
+    // Removing the nested vendor.urls beside a literal "vendor.urls" list: the replace path names both.
+    [InlineData("""{ "a": { "vendor.urls": ["x"], "vendor": { "urls": ["p", "q"] } } }""", "a.vendor", """{ "urls": ["p"] }""", "a.vendor.urls", true)]
+    // Dots split differently still give the same replace path.
+    [InlineData("""{ "a.b": { "c": ["x", "y"] }, "a": { "b.c": ["z"] } }""", "a", """{ "b.c": [] }""", "a.b.c", true)]
+    // A scalar twin is never replaced as a list, so the removal saves.
+    [InlineData("""{ "a": { "vendor.urls": "s", "vendor": { "urls": ["p", "q"] } } }""", "a.vendor", """{ "urls": ["p"] }""", "a.vendor.urls", false)]
+    // An empty key segment is kept, so "vendor..urls" does not collide with vendor.urls.
+    [InlineData("""{ "a": { "vendor..urls": ["x", "y"], "vendor": { "urls": ["p"] } } }""", "a", """{ "vendor..urls": ["x"], "vendor": { "urls": ["p"] } }""", "a.vendor..urls", false)]
+    // Inside id-keyed entries the list[] path is checked the same way.
+    [InlineData("""{ "l": [{ "id": "x", "v.u": ["a", "b"], "v": { "u": ["c"] } }] }""", "l", """[{ "id": "x", "v.u": ["a"], "v": { "u": ["c"] } }]""", "l[].v.u", true)]
+    public void PrepareSave_RefusesAReplacePathThatNamesTwoArrays(
+        string config, string path, string draft, string replacePath, bool ambiguous)
+    {
+        using var root = JsonDocument.Parse(config);
+        using var value = JsonDocument.Parse(draft);
+        var changes = new Dictionary<string, object?> { [path] = value.RootElement.Clone() };
+
+        var plan = ConfigEditorModel.PrepareSave(root.RootElement, changes, null);
+
+        Assert.Equal([replacePath], plan.ReplacePaths);
+        Assert.Equal(ambiguous ? [replacePath] : [], plan.AmbiguousReplacePaths);
+    }
+
     [Fact]
     public void PrepareSave_ReportsAnAppendToAListAnotherWriterChanged()
     {
