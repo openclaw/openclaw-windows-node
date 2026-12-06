@@ -6765,7 +6765,7 @@ public class GatewayConnectionManagerTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task ConnectWhenEndpointAuthorizedAsync(CancellationToken ct)
+        public Task ConnectWhenEndpointAuthorizedAsync()
         {
             AuthorizedConnectCalls++;
             return Task.CompletedTask;

@@ -886,7 +886,7 @@ public sealed class GatewayConnectionManager :
                 try
                 {
                     if (connectWhenEndpointAuthorized)
-                        await lifecycle.ConnectWhenEndpointAuthorizedAsync(ct);
+                        await lifecycle.ConnectWhenEndpointAuthorizedAsync();
                     else
                         await lifecycle.ConnectAsync(ct);
                 }

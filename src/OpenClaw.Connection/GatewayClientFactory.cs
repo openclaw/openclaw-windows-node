@@ -61,7 +61,7 @@ internal sealed class GatewayClientLifecycleAdapter : IGatewayClientLifecycle
 
     public Task ConnectAsync(CancellationToken ct) => _client.ConnectAsync();
 
-    public Task ConnectWhenEndpointAuthorizedAsync(CancellationToken ct) => _client.ConnectWhenReconnectAuthorizedAsync();
+    public Task ConnectWhenEndpointAuthorizedAsync() => _client.ConnectWhenReconnectAuthorizedAsync();
 
     public void Dispose() => _client.Dispose();
 }
