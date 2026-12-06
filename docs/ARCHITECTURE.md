@@ -233,7 +233,7 @@ new attempt. This boundary does not change release signing or Windows policy.
 | Audited optional onboarding defaults shared by native, WSL and headless setup | `WizardOnboardingPolicy` | authoritative |
 | Optional-tail cancellation acknowledgement and saved-config/authenticated-health gates | `WizardOptionalSetupHandoff` | authoritative |
 | Native terminal TUI onboarding and pre-wizard registry publication | `NativeGatewaySetupHost` / `NativeGatewaySetupService` | closed |
-| Native Gateway credential preflight and retry authorization | `NativeGatewayEndpointSecurity` owns the bounded native readiness allowance and sanitized startup-timeout classification; `GatewayConnectionManager` applies that allowance without changing non-native handoff deadlines or authority fences | authoritative |
+| Native Gateway credential preflight and retry authorization | `NativeGatewayEndpointSecurity` owns the bounded native readiness allowance and sanitized startup-timeout classification; `GatewayConnectionManager` applies that allowance without changing non-native handoff deadlines or authority fences. An unattended `ConnectAsync` hands a retryable initial endpoint denial (for example a Gateway still starting) to the client reconnect loop, which re-proves ownership before sending credentials; setup-code, shared-token, reconnect and switch commands still fail fast | authoritative |
 | HTTP/dashboard/web-chat credential handoff routing and fresh native inspection | `InteractiveGatewayEndpointAuthorizer`, borrowing the manager-owned runtime | authoritative |
 | Local AI gateway-record ownership and WSL distro binding | `LocalAiGatewayDistroResolver` | authoritative |
 | Local AI provider policy and configuration execution | `LocalAiGatewayProviderCoordinator` owns publication/fallback; `ILocalAiGatewayConfigurationTransport` separates execution, with `WslLocalAiGatewayConfigurationTransport` retaining pinned-distro commands | authoritative |
@@ -709,13 +709,8 @@ Endpoint denials carry a typed retry disposition that defaults to terminal.
 `NativeGatewayEndpointSecurity` marks only temporary causes retryable and reports
 them as `Network`, never port-conflict guidance: no
 listener, unavailable or busy inspection, a listener snapshot that changed during
-verification or was incomplete, and a not-running state, a `running` state with no reported port
-and no listener yet, or a startup timeout for a lifecycle Companion did not
-request. Companion's own start that ends without its listener stays terminal. A
-`running` status with no reported port is classified from one listener snapshot:
-no listener is retryable, and a listener seen in that snapshot makes it read the
-status again before classifying, so a stale status cannot make a listener that
-appears between the two reads a terminal denial. A pre-existing `unhealthy` or `unknown` service is not
+verification, and a not-running state or startup timeout for a lifecycle
+Companion did not request. A pre-existing `unhealthy` or `unknown` service is not
 waited on within one attempt, but it is such a state, so reconnect keeps
 observing it until it recovers or the user disconnects. Each role then reads
 `clawctl` status once per reconnect attempt; the delay grows from one second to
@@ -728,48 +723,7 @@ can include one startup wait. The `WebSocketClientBase` reconnect
 loop is the single retry owner: a retryable denial reports `Error` like a
 transport failure and observes again after the normal capped backoff, while
 terminal denials (unattributed listeners, missing process identity, contract
-failures, Companion's own failed start, changed records) still stop it. Before
-any client exists, a retryable denial of the initial connect is retried by
-`GatewayConnectionManager` instead, with a bounded 2s to 30s backoff
-(`EndpointAuthorizationRetryDelays`) that re-verifies ownership on every
-attempt; terminal denials are never retried. The retry only covers unattended
-startup, so every user-initiated command (connect, reconnect, disconnect, user
-disconnect, switch, setup code, shared-token connect, node-only connect) and
-disposal supersede it, even when the command is then rejected (including an
-invalid setup code or Gateway URL): each cancels the
-retry before waiting on the transition semaphore, so an in-flight retry cannot
-hold it for a startup wait, and again after acquiring it, so a retry armed by
-the connect it waited behind is superseded too. Each cancellation advances a
-retry epoch, and a connect arms a retry only if the epoch has not moved since it
-started, so a command whose wait is cancelled still supersedes it. A retry keeps
-the epoch it was armed under across attempts. At handoff a retry also rechecks that its Gateway is still the active one with automatic
-reconnect allowed, and it hands off only when it publishes its client, atomically
-with that publication. Publication rechecks the retry's ownership, the active
-Gateway and automatic reconnect, so a cancellation or selection change during
-client construction discards the client unconnected. An abandoned attempt closes its telemetry span. A cancelled retry is never
-resumed. Each retry attempt owns a fresh cancellation source, linked to the
-original caller's token and disposed when that attempt ends, that also cancels
-its ownership preflight and backoff. A setup-code connect never arms a retry, because its forced
-bootstrap credential applies only to that attempt. A shared-token connect reports its
-own result, so it never arms a retry either. Automatic repair, SSH tunnel
-recovery and SSH tunnel restart report their own outcome, so their connects
-never arm a retry; manager-owned post-bootstrap and token-recovery reconnects
-still may. The
-setup-completion conditional disconnect acts only when its snapshot still
-matches, so it does not cancel the retry up front. The
-source is released only after every ownership preflight finishes,
-just before the client is created, and the handed-off operation stays linked
-to the original caller's token, as a direct connect is. That handoff is mutually exclusive with
-cancellation: a retry that was already cancelled abandons instead of publishing
-a client. A connect cancelled after it published its client but before the
-dispatched connect starts withdraws that client and leaves Connecting, unless a
-newer transition already replaced it. A connect queued ahead of that withdrawal
-performs it itself under the transition semaphore, so it is not refused by the
-stale Connecting state; a cancelled manual SSH restart still
-stops its own tunnel after that withdrawal. A retry whose semaphore Dispose released and disposed tolerates
-that on release. An
-attempt abandoned after entering Connecting returns to Idle so a newer connect
-is not refused. A
+failures, Companion's own failed start, changed records) still stop it. A
 deferral also discards any retained `startup-sidecars` retry hint, so the
 normal backoff grows instead of repeating the Gateway's short hint. No
 denied attempt sends a credential. For a retryable denial the node client raises
