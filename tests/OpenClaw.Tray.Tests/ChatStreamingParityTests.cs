@@ -598,6 +598,44 @@ public sealed class ChatStreamingParityTests
     }
 
     [Theory]
+    [InlineData("msg-2", 2, 2)]
+    [InlineData("msg-2", null, 2)]
+    [InlineData(null, 2, 2)]
+    [InlineData(null, null, 1)]
+    public void OlderPageKeepsRepeatedMessageOnlyWhenItsIdentityDiffers(
+        string? olderMessageId, int? olderSequence, int expectedCount)
+    {
+        var visible = new ChatTimelineItem("live-ok", ChatTimelineItemKind.User, "ok");
+        var older = new ChatTimelineItem("older-ok", ChatTimelineItemKind.User, "ok");
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [older] },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["older-ok"] = new(Start, null, GatewayMessageId: olderMessageId, OpenClawSeq: olderSequence),
+            }, 0);
+
+        var (merged, metadata) = ChatHistoryState.PrependOlderPage(
+            plan,
+            ChatTimelineState.Initial() with { Entries = [visible] },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["live-ok"] = new(Start, null, GatewayMessageId: "msg-1", OpenClawSeq: 1),
+            });
+
+        Assert.Equal(expectedCount, merged.Entries.Count);
+        Assert.Equal("live-ok", merged.Entries[^1].Id);
+        Assert.Equal("msg-1", metadata["live-ok"].GatewayMessageId);
+        Assert.Equal(1, metadata["live-ok"].OpenClawSeq);
+        if (expectedCount != 2)
+            return;
+
+        var olderId = merged.Entries[0].Id;
+        Assert.NotEqual("live-ok", olderId);
+        Assert.Equal(olderMessageId, metadata[olderId].GatewayMessageId);
+        Assert.Equal(olderSequence, metadata[olderId].OpenClawSeq);
+    }
+
+    [Theory]
     [InlineData(false, 99_000, false)]
     [InlineData(true, 123_456, true)]
     public void OlderHandoffPageReunionAddsHistoryTimingWithoutOverwritingLiveProducer(
