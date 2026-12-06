@@ -2667,6 +2667,34 @@ public class OpenClawGatewayClientTests
         await fence.WaitAsync(StepTimeout);
     }
 
+    [Fact]
+    public async Task PatchConfigDetailedAsync_DoesNotSendBeforeAConnectionIsReady()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        using var config = JsonDocument.Parse("""{"tools":{"allow":["read"]}}""");
+
+        // Without a ready connection there is no epoch to pin a legacy retry to, so nothing is sent.
+        Assert.Null(client.SessionMutationConnectionEpoch);
+        var result = await client.PatchConfigDetailedAsync(config.RootElement, "original-hash", replacePaths: ["tools.allow"])
+            .WaitAsync(StepTimeout);
+        Assert.False(result.Ok);
+
+        helper.MarkHandshakeReady();
+        var fence = client.SendWizardRequestAsync("health", timeoutMs: 10_000);
+        using var next = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("health", next.RootElement.GetProperty("method").GetString());
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = next.RootElement.GetProperty("id").GetString(), ok = true, payload = new { }
+        }));
+        await fence.WaitAsync(StepTimeout);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

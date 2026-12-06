@@ -405,7 +405,7 @@ public class ConfigEditorModelTests
         using var snapshot = JsonDocument.Parse($$"""{ "slack": { "webhookUrls": ["{{Redacted}}", "https://plain"] } }""");
         var changes = new Dictionary<string, object?> { ["slack.webhookUrls"] = new[] { Redacted } };
 
-        var stale = ConfigEditorModel.PrepareSave(snapshot.RootElement, changes, snapshot.RootElement);
+        var stale = ConfigEditorModel.PrepareSave(snapshot.RootElement, changes, Origins(changes, snapshot.RootElement));
         Assert.Equal(["slack.webhookUrls"], stale.ReplacePaths);
         Assert.Equal(["slack.webhookUrls"], stale.Conflicts);
         Assert.Empty(ConfigEditorModel.PrepareSave(snapshot.RootElement, changes, null).Conflicts);
@@ -426,7 +426,7 @@ public class ConfigEditorModelTests
             ["agents.list"] = new object?[] { new Dictionary<string, object?> { ["id"] = "a" } },
         };
 
-        var plan = ConfigEditorModel.PrepareSave(current.RootElement, changes, editBase.RootElement);
+        var plan = ConfigEditorModel.PrepareSave(current.RootElement, changes, Origins(changes, editBase.RootElement));
         var (replacePaths, conflicts) = (plan.ReplacePaths, plan.Conflicts);
 
         Assert.Equal(["agents.list", "tools.allow", "tools.deny"], replacePaths);
@@ -437,33 +437,39 @@ public class ConfigEditorModelTests
         // config, but saving would resurrect the user's remaining entries.
         using var emptied = JsonDocument.Parse("""{ "tools": { "allow": [], "deny": ["exec"] } }""");
         var narrowed = new Dictionary<string, object?> { ["tools.allow"] = new object?[] { "read" } };
-        var emptiedSave = ConfigEditorModel.PrepareSave(emptied.RootElement, narrowed, editBase.RootElement);
+        var emptiedSave = ConfigEditorModel.PrepareSave(emptied.RootElement, narrowed, Origins(narrowed, editBase.RootElement));
         Assert.Empty(emptiedSave.ReplacePaths);
         Assert.Equal(["tools.allow"], emptiedSave.Conflicts);
 
-        var rebased = ConfigEditorModel.RebaseSection(editBase.RootElement, current.RootElement, "tools");
-        Assert.Equal(
-            ["agents.list"],
-            ConfigEditorModel.ArrayPathsChangedSince(current.RootElement, rebased, replacePaths));
-        Assert.Empty(ConfigEditorModel.ArrayPathsChangedSince(
-            current.RootElement,
-            ConfigEditorModel.RebaseSection(rebased, current.RootElement, "agents"),
-            replacePaths));
+        // Only drafts whose origin differs from the save base are checked.
+        var toolsOnly = new Dictionary<string, JsonElement> { ["tools.allow"] = editBase.RootElement };
+        Assert.Equal(["tools.allow"], ConfigEditorModel.PrepareSave(current.RootElement, changes, toolsOnly).Conflicts);
     }
 
     [Fact]
-    public void ConfigPageKeepsTheStaleEditBaseUntilSaveDiscardOrReset()
+    public void PrepareSave_TreatsARemovalPathThatCannotBeResolvedAsChanged()
     {
-        // Tray.Tests cannot drive ConfigPage saves. Temporarily invalid JSON empties the pending
-        // changes, so clearing the stale base there would let a corrected edit delete another writer's entries.
+        // A dotted key cannot be addressed by a dotted path, so the comparison must not pass by default.
+        using var editBase = JsonDocument.Parse("""{ "a": { "vendor": { "vendor.urls": ["x", "y"] } } }""");
+        using var current = JsonDocument.Parse("""{ "a": { "vendor": { "vendor.urls": ["x", "z"] } } }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["a.vendor"] = new Dictionary<string, object?> { ["vendor.urls"] = new object?[] { "x" } },
+        };
+
+        Assert.Equal(["a.vendor.vendor.urls"], ConfigEditorModel.PrepareSave(
+            current.RootElement, changes, Origins(changes, editBase.RootElement)).Conflicts);
+    }
+
+    private static Dictionary<string, JsonElement> Origins(IReadOnlyDictionary<string, object?> changes, JsonElement origin) =>
+        changes.Keys.ToDictionary(path => path, _ => origin);
+
+    [Fact]
+    public void ConfigPageRefusesConflictingOrShiftedSavesAndRequiresReplacePathsForIdRemovals()
+    {
+        // Tray.Tests cannot drive ConfigPage saves; the mounted UI tests cover the conflict flows.
         var source = File.ReadAllText(Path.Combine(
             TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Pages", "ConfigPage.xaml.cs"));
-        var applyEdits = source[source.IndexOf("private void ApplyEditorChanges", StringComparison.Ordinal)..
-            source.IndexOf("private void OnSave(", StringComparison.Ordinal)];
-        Assert.DoesNotContain("_staleEditBase", applyEdits);
-        // Field initializer plus the save-success, Discard and no-read resets.
-        Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(
-            source, @"_staleEditBase = ConfigEditorSnapshot\.Empty;").Count);
         Assert.Contains("if (plan.Conflicts.Count > 0)", source);
         Assert.Contains("if (plan.ShiftedRedactions.Count > 0)", source);
         Assert.Contains("requireReplacePaths: plan.RemovesId", source);

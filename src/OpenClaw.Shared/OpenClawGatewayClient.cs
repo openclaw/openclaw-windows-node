@@ -2536,7 +2536,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     {
         var raw = fullConfig.GetRawText();
         // Pin this save to one connection so the legacy retry cannot reach a different Gateway.
+        // Without a ready connection now, the send could pick up a handshake that completes later and leave
+        // the retry unpinned, so refuse before sending; a not-ready send would fail anyway.
         expectedConnectionEpoch ??= SessionMutationConnectionEpoch;
+        if (expectedConnectionEpoch is null)
+        {
+            _logger.Warn("config.patch: Gateway connection is not ready; not sending");
+            return new ConfigPatchResult { Ok = false };
+        }
         // Older Gateways reject unknown config.patch properties, so only send replacePaths when needed.
         // A required but empty list is still sent, so older Gateways fail instead of keeping a removed id.
         var sendReplacePaths = replacePaths is { Count: > 0 } || requireReplacePaths;

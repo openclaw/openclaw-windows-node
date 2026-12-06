@@ -253,6 +253,121 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Fact]
+    public async Task RemovingAPlainEntryBesideAHiddenOneSavesWithoutAPush()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                page.UpdateConfigSchema(UrlsSchema.RootElement);
+                using var config = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"urls":["__OPENCLAW_REDACTED__","plain"]}}}""");
+                page.UpdateConfig(config.RootElement);
+                await ShowDetail(page, "a", config.RootElement.GetProperty("parsed").GetProperty("a"));
+
+                using var kept = JsonDocument.Parse("""["__OPENCLAW_REDACTED__"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+                await Save(page);
+
+                var patch = Assert.Single(gateway.Patches);
+                Assert.Equal("h", patch.BaseHash);
+                Assert.Equal(["a.urls"], patch.ReplacePaths);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task RemovingAnIdKeyedEntryFromAListWithAHiddenTokenSavesWithoutAPush()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{"a":{"type":"object","properties":{"list":{"type":"array","items":{
+                      "type":"object","properties":{"id":{"type":"string"},"token":{"type":"string"}}}}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                using var config = JsonDocument.Parse("""
+                    {"hash":"h","parsed":{"a":{"list":[{"id":"x","token":"__OPENCLAW_REDACTED__"},{"id":"y"}]}}}
+                    """);
+                page.UpdateConfig(config.RootElement);
+                await ShowDetail(page, "a", config.RootElement.GetProperty("parsed").GetProperty("a"));
+
+                using var kept = JsonDocument.Parse("""[{"id":"x","token":"__OPENCLAW_REDACTED__"}]""");
+                Apply(page, "a.list", kept.RootElement.Clone(), error: null);
+                await Save(page);
+
+                var patch = Assert.Single(gateway.Patches);
+                Assert.Equal("h", patch.BaseHash);
+                Assert.Equal(["a.list"], patch.ReplacePaths);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AConflictMovesAStaleSaveBaseToTheLatestConfigSoTheNextSaveCanProceed()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{
+                      "a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}},
+                      "b":{"type":"object","properties":{"n":{"type":"integer"}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                using var first = JsonDocument.Parse("""{"hash":"A","parsed":{"a":{"urls":["x","y"]},"b":{"n":1}}}""");
+                page.UpdateConfig(first.RootElement);
+                await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
+                Apply(page, "b.n", 2, error: null);
+
+                using var second = JsonDocument.Parse("""{"hash":"B","parsed":{"a":{"urls":["x","z"]},"b":{"n":1}}}""");
+                page.UpdateConfig(second.RootElement);
+                using var kept = JsonDocument.Parse("""["x"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+
+                // The list draft started from B, so saving it against A is refused and the base moves to B.
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Equal(2, Pending(page).Count);
+                Assert.Equal("B", BaseHash(page));
+
+                await Save(page);
+                var patch = Assert.Single(gateway.Patches);
+                Assert.Equal("B", patch.BaseHash);
+                Assert.Equal(["a.urls"], patch.ReplacePaths);
+                Assert.Equal(["x"], patch.Config.GetProperty("a").GetProperty("urls").EnumerateArray().Select(u => u.GetString()));
+                Assert.Equal(2, patch.Config.GetProperty("b").GetProperty("n").GetInt32());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
     private static readonly JsonDocument UrlsSchema = JsonDocument.Parse("""
         {"type":"object","properties":{"a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}}}}
         """);

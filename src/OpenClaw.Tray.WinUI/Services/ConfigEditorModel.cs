@@ -160,52 +160,33 @@ internal static class ConfigEditorModel
 
     /// <summary>
     /// Builds a save from <paramref name="root"/>: the updated config, the replacePaths Gateway
-    /// needs for removals, the removal paths that conflict with a stale <paramref name="editBase"/>,
-    /// and the arrays whose hidden entries Gateway could restore at the wrong position.
-    /// A save with conflicts or shifted redactions must not be sent.
+    /// needs for removals, the removal paths that conflict with the config each draft was edited
+    /// against, and the arrays whose hidden entries Gateway could restore at the wrong position.
+    /// <paramref name="origins"/> maps a draft path to the config it was edited against; pass only
+    /// drafts whose origin differs from <paramref name="root"/>. A save with conflicts or shifted
+    /// redactions must not be sent.
     /// </summary>
     public static ConfigSavePlan PrepareSave(
-        JsonElement root, IReadOnlyDictionary<string, object?> changes, JsonElement? editBase)
+        JsonElement root, IReadOnlyDictionary<string, object?> changes,
+        IReadOnlyDictionary<string, JsonElement>? origins)
     {
         var updated = ApplyChanges(root, changes);
         var scan = ScanArrays(root, updated, changes);
         IReadOnlyList<string> replacePaths = [.. scan.Paths];
-        IReadOnlyList<string> conflicts = [];
-        if (editBase is { } origin)
+        var conflicts = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var (path, origin) in origins ?? new Dictionary<string, JsonElement>())
         {
-            // Removals the user made against the edit base count too, even if another writer already emptied the array.
-            var removals = replacePaths.Union(DestructiveArrayPaths(origin, ApplyChanges(origin, changes), changes));
-            conflicts = ArrayPathsChangedSince(root, origin, removals.Order(StringComparer.Ordinal));
+            if (!changes.TryGetValue(path, out var value))
+                continue;
+            var change = new Dictionary<string, object?> { [path] = value };
+            // Removals the user made against the origin count too, even if another writer already emptied the array.
+            var removals = DestructiveArrayPaths(root, ApplyChanges(root, change), change)
+                .Union(DestructiveArrayPaths(origin, ApplyChanges(origin, change), change));
+            conflicts.UnionWith(ArrayPathsChangedSince(root, origin, removals));
         }
         var shifted = new SortedSet<string>(StringComparer.Ordinal);
         CollectShiftedRedactions(root, updated, "", shifted);
-        return new ConfigSavePlan(updated, replacePaths, conflicts, [.. shifted], scan.RemovesId);
-    }
-
-    /// <summary>
-    /// Returns <paramref name="editBase"/> with <paramref name="section"/> taken from
-    /// <paramref name="current"/>. After the user resets a section, its later edits start from the
-    /// current config, so that section no longer conflicts with the original edit base.
-    /// </summary>
-    public static JsonElement RebaseSection(JsonElement editBase, JsonElement current, string section)
-    {
-        if (string.IsNullOrEmpty(section))
-            return current.Clone();
-        var node = JsonNode.Parse(editBase.GetRawText()) ?? new JsonObject();
-        if (TryGetPath(current, section, out var value))
-        {
-            SetPath(node, section, JsonNode.Parse(value.GetRawText()));
-        }
-        else
-        {
-            var separator = section.LastIndexOf('.');
-            var parentPath = separator < 0 ? "" : section[..separator];
-            var parent = parentPath.Split('.', StringSplitOptions.RemoveEmptyEntries)
-                .Aggregate<string, JsonNode?>(node, (step, segment) => (step as JsonObject)?[segment]);
-            (parent as JsonObject)?.Remove(section[(separator + 1)..]);
-        }
-        using var document = JsonDocument.Parse(node.ToJsonString());
-        return document.RootElement.Clone();
+        return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId);
     }
 
     private static void CollectDestructiveArrayPaths(
@@ -282,8 +263,12 @@ internal static class ConfigEditorModel
         var arrayPath = path.Split("[]", 2)[0];
         var inRoot = TryGetPath(root, arrayPath, out var current);
         var inOrigin = TryGetPath(origin, arrayPath, out var original);
+        // A removal path always resolves in the snapshot it came from unless a key contains a dot,
+        // which the dotted path cannot address, so treat that as changed rather than skip the check.
+        if (!inRoot && !inOrigin)
+            return false;
         // Hidden values look the same in both snapshots even if another writer rotated them.
-        return inRoot == inOrigin && (!inRoot || (!ContainsRedaction(current) && JsonElement.DeepEquals(current, original)));
+        return inRoot == inOrigin && !ContainsRedaction(current) && JsonElement.DeepEquals(current, original);
     }
 
     // Gateway restores every hidden value in config.patch from the stored config at the same
