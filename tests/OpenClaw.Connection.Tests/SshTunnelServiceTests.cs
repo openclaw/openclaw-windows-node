@@ -476,12 +476,19 @@ public sealed class SshTunnelServiceTests
             service.EnsureStartedForDashboard(config);
         else
             service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort);
-        Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None));
+        var generation = await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None);
+        Assert.NotNull(generation);
+        // Kill the exact 127.0.0.1 listener the readiness check verified, not whichever listener is first.
         var sshPid = WindowsTcpListenerSnapshot.Capture().Listeners
-            .First(listener => listener.Port == config.LocalPort).ProcessId;
+            .Single(listener => listener.Port == config.LocalPort && listener.Address.Equals(IPAddress.Loopback))
+            .ProcessId;
         using (var ssh = System.Diagnostics.Process.GetProcessById(sshPid))
         {
             _ = ssh.SafeHandle;
+            Assert.True(service.IsCurrentForwardOwned(config, generation.Value));
+            Assert.Equal(sshPid, WindowsTcpListenerSnapshot.Capture().Listeners
+                .Single(listener => listener.Port == config.LocalPort && listener.Address.Equals(IPAddress.Loopback))
+                .ProcessId);
             ssh.Kill();
         }
 
@@ -565,8 +572,9 @@ public sealed class SshTunnelServiceTests
                 if (survivor is null)
                 {
                     retired = process;
-                    survivor = System.Diagnostics.Process.GetProcessById(process.Id);
-                    _ = survivor.SafeHandle;
+                    var opened = System.Diagnostics.Process.GetProcessById(process.Id);
+                    _ = opened.SafeHandle;
+                    survivor = opened;
                     return;
                 }
                 // Make the second stop deterministic: it must not depend on exiting within StopExitWaitMs.

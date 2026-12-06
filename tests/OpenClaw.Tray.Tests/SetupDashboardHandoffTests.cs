@@ -758,7 +758,6 @@ public sealed class SetupDashboardHandoffTests
             "token" => clicked with { SharedGatewayToken = "token-b" },
             "is local" => clicked with { IsLocal = false },
             "distro" => clicked with { SetupManagedDistroName = "OtherDistro" },
-
             "runtime contract" => clicked with { NativeRuntimeContract = "other-contract" },
             "friendly rename" => clicked with { FriendlyName = "Renamed Gateway" },
             _ => clicked with { },
@@ -782,13 +781,13 @@ public sealed class SetupDashboardHandoffTests
         // Native to native: only the package identity differs.
         if (change == "package")
         {
-            clicked = clicked with { SetupManagedDistroName = null, NativePackageFamilyName = "Native.Package_abc" };
-            current = clicked with { NativePackageFamilyName = "Other.Package_abc" };
+            clicked = clicked with { SetupManagedDistroName = null, NativePackageFamilyName = "OpenClaw.Gateway_4z8rq6x2v1m9t" };
+            current = clicked with { NativePackageFamilyName = "Contoso.Gateway_4z8rq6x2v1m9t" };
         }
         // Native records keep the raw distro field even though it never resolves to a WSL owner.
         if (change == "native distro")
         {
-            clicked = clicked with { SetupManagedDistroName = null, NativePackageFamilyName = "Native.Package_abc" };
+            clicked = clicked with { SetupManagedDistroName = null, NativePackageFamilyName = "OpenClaw.Gateway_4z8rq6x2v1m9t" };
             current = clicked with { SetupManagedDistroName = "OtherDistro" };
         }
         // Same effective (absent) token, so only the operator mode differs.
