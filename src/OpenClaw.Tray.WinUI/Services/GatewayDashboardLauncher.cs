@@ -19,6 +19,28 @@ internal sealed class GatewayDashboardLauncher(
     Func<SshTunnelConfig, long, bool>? isForwardStillOwned = null)
 {
     internal const string FailureNotificationId = "setup-dashboard-launch";
+
+    /// <summary>
+    /// The running tunnel comes from settings, while the credential comes from the active profile.
+    /// Returns the tunnel only when both describe the same forward; otherwise the Dashboard could verify
+    /// one profile's tunnel and send another profile's token through it, so this throws to fail closed.
+    /// Without an active profile, the legacy settings credential and tunnel belong together.
+    /// </summary>
+    internal static SshTunnelConfig? ResolveProfileTunnel(
+        bool hasActiveProfile, SshTunnelConfig? profileTunnel, SshTunnelConfig? settingsTunnel)
+    {
+        if (!hasActiveProfile)
+            return settingsTunnel;
+        if (profileTunnel is null && settingsTunnel is null)
+            return null;
+        // The browser-proxy flag adds a second forward but does not change the Gateway forward.
+        if (profileTunnel is null || settingsTunnel is null ||
+            profileTunnel with { IncludeBrowserProxyForward = false } !=
+                settingsTunnel with { IncludeBrowserProxyForward = false })
+            throw new InvalidOperationException("The active Gateway profile does not match the running SSH tunnel.");
+        return settingsTunnel;
+    }
+
     public async Task<bool> OpenAsync(
         string? path = null, Action? authorizeDispatch = null, CancellationToken cancellationToken = default)
     {
@@ -41,6 +63,7 @@ internal sealed class GatewayDashboardLauncher(
                  !Equals(resolveSshTunnel?.Invoke(), tunnel) ||
                  isForwardStillOwned?.Invoke(tunnel!, generation) != true))
                 throw new InvalidOperationException("The Gateway profile or tunnel changed before the Dashboard opened.");
+            cancellationToken.ThrowIfCancellationRequested();
             if (!await launchBrowser(url))
                 throw new InvalidOperationException("Windows did not open the Dashboard.");
         }

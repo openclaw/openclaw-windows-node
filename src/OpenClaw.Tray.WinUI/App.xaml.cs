@@ -4358,6 +4358,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     private async Task<bool> TryOpenDashboardAsync(string? path)
     {
+        if (_dashboardShutdownCts.IsCancellationRequested)
+            return false;
         var launcher = CreateDashboardLauncher(
             () => AsyncEventHandlerGuard.Run(
                 () => _windowManager?.ShowDashboardLaunchFailureAsync(
@@ -4392,7 +4394,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     private GatewayDashboardLauncher CreateDashboardLauncher(
         Action reportFailure, SetupNativeCompletion? setupCompletion = null) => new(
-        EnsureSshTunnelConfigured,
+        EnsureDashboardSshTunnelConfigured,
         () => TryResolveChatCredentials(out var url, out var token, out var source, out var bootstrap, setupCompletion)
             ? new InteractiveGatewayCredential(url, token, bootstrap, source) : null,
         new DashboardBrowser(
@@ -4404,20 +4406,26 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             ?? Task.FromResult<long?>(null),
         (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true);
 
+    // Throws before (re)starting the settings tunnel when it does not belong to the active profile.
+    private bool EnsureDashboardSshTunnelConfigured()
+    {
+        ResolveDashboardSshTunnel();
+        return EnsureSshTunnelConfigured();
+    }
+
     private SshTunnelConfig? ResolveDashboardSshTunnel()
     {
-        // EnsureSshTunnelConfigured starts the tunnel from settings, so check the same config. A record
-        // tunnel without a settings tunnel has no running forward, so it stays as a fail-closed check.
-        if (_settings is { UseSshTunnel: true } settings)
-        {
-            return new SshTunnelConfig(
+        // EnsureSshTunnelConfigured runs the settings tunnel; the credential comes from the active record.
+        var settingsTunnel = _settings is { UseSshTunnel: true } settings
+            ? new SshTunnelConfig(
                 settings.SshTunnelUser,
                 settings.SshTunnelHost,
                 settings.SshTunnelRemotePort,
                 settings.SshTunnelLocalPort,
-                SshPort: settings.SshTunnelSshPort);
-        }
-        return _gatewayRegistry?.GetActive()?.SshTunnel;
+                SshPort: settings.SshTunnelSshPort)
+            : null;
+        var active = _gatewayRegistry?.GetActive();
+        return GatewayDashboardLauncher.ResolveProfileTunnel(active is not null, active?.SshTunnel, settingsTunnel);
     }
 
     // ── IAppCommands implementation ─────────────────────────────────────

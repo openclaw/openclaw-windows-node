@@ -386,6 +386,71 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(1, failures);
     }
 
+    // Readiness can complete just as shutdown cancels. The final synchronous check must stop dispatch.
+    [Fact]
+    public async Task CancellationAfterForwardReady_PropagatesWithoutLaunchingOrReportingFailure()
+    {
+        var steps = new List<string>();
+        var failures = 0;
+        using var cts = new CancellationTokenSource();
+        var launcher = ForwardLauncher("ws://localhost:19001", steps, forwardOwned: true, () => failures++,
+            onForwardWait: _ =>
+            {
+                cts.Cancel();
+                return Task.CompletedTask;
+            });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => launcher.OpenAsync(cancellationToken: cts.Token));
+        Assert.DoesNotContain("browser", steps);
+        Assert.Equal(0, failures);
+    }
+
+    private static readonly SshTunnelConfig ProfileATunnel = new("userA", "hostA", 18789, 19001);
+
+    // Switching saved profiles changes the active record (and its token) but not the settings tunnel
+    // that ssh runs. With the same forward port, profile A's tunnel would pass the ownership check and
+    // carry profile B's token, so the Dashboard fails closed unless both describe the same tunnel.
+    [Theory]
+    [InlineData("other profile tunnel")]
+    [InlineData("profile without tunnel")]
+    [InlineData("settings without tunnel")]
+    public async Task ActiveProfileTunnelDifferentFromRunningTunnel_FailsClosedWithoutBrowserDispatch(string mismatch)
+    {
+        var (record, settings) = mismatch switch
+        {
+            "other profile tunnel" => (new SshTunnelConfig("userB", "hostB", 18789, 19001), ProfileATunnel),
+            "profile without tunnel" => ((SshTunnelConfig?)null, ProfileATunnel),
+            _ => (ProfileATunnel, (SshTunnelConfig?)null),
+        };
+        var steps = new List<string>();
+        var failures = 0;
+        var launcher = new GatewayDashboardLauncher(
+            () =>
+            {
+                steps.Add("tunnel");
+                GatewayDashboardLauncher.ResolveProfileTunnel(true, record, settings);
+                return true;
+            },
+            () => new("ws://localhost:19001", "profile-b-token", false, CredentialResolver.SourceSharedGatewayToken),
+            _ => { steps.Add("browser"); return Task.FromResult(true); },
+            () => failures++,
+            resolveSshTunnel: () => GatewayDashboardLauncher.ResolveProfileTunnel(true, record, settings),
+            waitForOwnedForward: (_, _) => Task.FromResult<long?>(7),
+            isForwardStillOwned: (_, _) => true);
+
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal(["tunnel"], steps);
+        Assert.Equal(1, failures);
+    }
+
+    [Fact]
+    public void ActiveProfileTunnel_MatchesRunningTunnelIgnoringBrowserProxyForward()
+    {
+        Assert.Equal(ProfileATunnel, GatewayDashboardLauncher.ResolveProfileTunnel(
+            true, ProfileATunnel with { IncludeBrowserProxyForward = true }, ProfileATunnel));
+        Assert.Null(GatewayDashboardLauncher.ResolveProfileTunnel(true, null, null));
+        Assert.Equal(ProfileATunnel, GatewayDashboardLauncher.ResolveProfileTunnel(false, null, ProfileATunnel));
+    }
+
     [Fact]
     public void EndpointBinding_ExcludesRotatingTokensButIncludesSshRealm()
     {

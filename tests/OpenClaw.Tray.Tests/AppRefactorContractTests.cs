@@ -627,7 +627,11 @@ public sealed class AppRefactorContractTests
         Assert.Contains("CreateDashboardLauncher(", method);
         var launcher = source[source.IndexOf("private GatewayDashboardLauncher CreateDashboardLauncher", StringComparison.Ordinal)..];
         launcher = launcher[..launcher.IndexOf("// ── IAppCommands", StringComparison.Ordinal)];
-        Assert.Contains("EnsureSshTunnelConfigured,", launcher);
+        Assert.Contains("EnsureDashboardSshTunnelConfigured,", launcher);
+        var ensure = ExtractMethod(source, "EnsureDashboardSshTunnelConfigured");
+        Assert.True(ensure.IndexOf("ResolveDashboardSshTunnel()", StringComparison.Ordinal) <
+            ensure.IndexOf("EnsureSshTunnelConfigured()", StringComparison.Ordinal));
+        Assert.Contains("GatewayDashboardLauncher.ResolveProfileTunnel(", launcher);
         Assert.Contains("new DashboardBrowser(", launcher);
         Assert.DoesNotContain("Process.Start", launcher);
         Assert.Contains("ShowDashboardLaunchFailureAsync", method);
