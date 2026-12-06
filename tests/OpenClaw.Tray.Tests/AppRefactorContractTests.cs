@@ -703,9 +703,7 @@ public sealed class AppRefactorContractTests
             "using var dispatchLease = GatewayDashboardLauncher.TryAcquireDirectDispatch(",
             "url, CurrentApp.TryAcquireDashboardDispatchLease, CurrentApp.IsDashboardPortForwardedBySsh);",
             "if (dispatchLease is null ||",
-            "_gatewayRegistry?.GetById(gwId) is not { SshTunnel: null } current",
-            "current.Url != rec.Url",
-            "current.OperatorSharedGatewayToken != rec.OperatorSharedGatewayToken",
+            "!GatewayDashboardLauncher.IsUnchangedDirectRecord(rec, _gatewayRegistry?.GetById(gwId))",
             "LocalizationHelper.GetString(\"ConnectionPage_SavedDashboardDispatchBlocked\")",
             "return;",
             "Launcher.LaunchUriAsync(new Uri(url))");

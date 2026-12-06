@@ -35,7 +35,7 @@ public sealed class SshTunnelService : ISshTunnelManager
     internal Action? BeforeStopKill { get; init; }
     internal Action<Process> KillForStop { get; init; } = process => process.Kill(entireProcessTree: true);
     internal int StopExitWaitMs { get; init; } = DefaultStopExitWaitMs;
-    internal Action? AfterRetiredForwardReleased { get; init; }
+    internal Action<Process>? AfterRetiredForwardReleased { get; init; }
 
     private const int DefaultStopExitWaitMs = 3000;
 
@@ -410,8 +410,8 @@ public sealed class SshTunnelService : ISshTunnelManager
             }
             if (disposeRetired)
             {
+                AfterRetiredForwardReleased?.Invoke(process);
                 DisposeProcess(process);
-                AfterRetiredForwardReleased?.Invoke();
                 return;
             }
 

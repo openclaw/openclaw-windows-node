@@ -50,6 +50,19 @@ internal sealed class GatewayDashboardLauncher(
     }
 
     /// <summary>
+    /// Saved Gateways > Open Dashboard re-reads a direct record under the dispatch lease. It may launch only
+    /// if that record is still direct and still has the same address, token and ownership (local flag,
+    /// managed WSL distro, native package) as the record whose URL was built and checked before the await.
+    /// </summary>
+    internal static bool IsUnchangedDirectRecord(GatewayRecord clicked, GatewayRecord? current) =>
+        current is { SshTunnel: null } &&
+        current.Url == clicked.Url &&
+        current.OperatorSharedGatewayToken == clicked.OperatorSharedGatewayToken &&
+        current.IsLocal == clicked.IsLocal &&
+        current.SetupManagedDistroName == clicked.SetupManagedDistroName &&
+        current.NativePackageFamilyName == clicked.NativePackageFamilyName;
+
+    /// <summary>
     /// The tunnel to start and verify belongs with the credential: the active profile's tunnel when a
     /// profile is active, since legacy settings can be stale after a profile switch. Verifying that tunnel
     /// means another profile's running forward on the same port fails the ownership check.

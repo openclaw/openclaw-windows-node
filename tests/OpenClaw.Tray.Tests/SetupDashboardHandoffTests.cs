@@ -393,7 +393,7 @@ public sealed class SetupDashboardHandoffTests
             profile: profile);
 
         Assert.False(await launcher.OpenAsync());
-        Assert.DoesNotContain("browser", steps);
+        Assert.DoesNotContain(steps, step => step.StartsWith("browser", StringComparison.Ordinal));
         Assert.Equal(1, failures);
     }
 
@@ -411,7 +411,7 @@ public sealed class SetupDashboardHandoffTests
                 return Task.CompletedTask;
             });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => launcher.OpenAsync(cancellationToken: cts.Token));
-        Assert.DoesNotContain("browser", steps);
+        Assert.DoesNotContain(steps, step => step.StartsWith("browser", StringComparison.Ordinal));
         Assert.Equal(0, failures);
     }
 
@@ -718,6 +718,43 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(dispatches, leaseHeld);
         lease?.Dispose();
         Assert.False(leaseHeld);
+    }
+
+    // The saved direct row re-reads its record under the lease; any address, token, tunnel or ownership
+    // change during the await (or removal) must fail closed.
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("removed", false)]
+    [InlineData("tunnel added", false)]
+    [InlineData("url", false)]
+    [InlineData("token", false)]
+    [InlineData("is local", false)]
+    [InlineData("distro", false)]
+    [InlineData("package", false)]
+    public void SavedRowDirectRecord_LaunchesOnlyWhenUnchangedUnderTheLease(string change, bool launches)
+    {
+        var clicked = new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "ws://127.0.0.1:19001",
+            SharedGatewayToken = "token-a",
+            IsLocal = true,
+            SetupManagedDistroName = "OpenClawGateway",
+            NativePackageFamilyName = null,
+        };
+        GatewayRecord? current = change switch
+        {
+            "removed" => null,
+            "tunnel added" => clicked with { SshTunnel = DashboardTunnel },
+            "url" => clicked with { Url = "ws://127.0.0.1:19002" },
+            "token" => clicked with { SharedGatewayToken = "token-b" },
+            "is local" => clicked with { IsLocal = false },
+            "distro" => clicked with { SetupManagedDistroName = "OtherDistro" },
+            "package" => clicked with { NativePackageFamilyName = "Other.Package_abc" },
+            _ => clicked with { },
+        };
+
+        Assert.Equal(launches, GatewayDashboardLauncher.IsUnchangedDirectRecord(clicked, current));
     }
 
     [Fact]

@@ -545,17 +545,25 @@ public sealed class SshTunnelServiceTests
         var second = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
         int? survivorPid = null;
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var service = new SshTunnelService(NullLogger.Instance)
+        var service = new SshTunnelService(NullLogger.Instance)
         {
             SshExecutable = FindFakeSsh(),
             StopExitWaitMs = 200,
-            AfterRetiredForwardReleased = () => released.TrySetResult(),
+            AfterRetiredForwardReleased = process =>
+            {
+                if (process.Id == survivorPid)
+                    released.TrySetResult();
+            },
             KillForStop = process =>
             {
                 if (survivorPid is null)
+                {
                     survivorPid = process.Id;
-                else
-                    process.Kill(entireProcessTree: true);
+                    return;
+                }
+                // Make the second stop deterministic: it must not depend on exiting within StopExitWaitMs.
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(10_000);
             },
         };
         try
@@ -583,6 +591,7 @@ public sealed class SshTunnelServiceTests
         }
         finally
         {
+            service.Dispose();
             if (survivorPid is { } pid)
             {
                 try { using var leftover = System.Diagnostics.Process.GetProcessById(pid); leftover.Kill(); }
