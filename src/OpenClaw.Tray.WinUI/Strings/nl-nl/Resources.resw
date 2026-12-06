@@ -5589,6 +5589,9 @@ Open Kanalen in het webdashboard.</value>
   <data name="CommandCenter_GatewayConnectionError" xml:space="preserve">
     <value>Gateway connection error</value>
   </data>
+  <data name="AppNotification_LegacyIdentityCopyFailed" xml:space="preserve">
+    <value>De opgeslagen apparaatidentiteit kon niet naar deze gateway worden gekopieerd. Opstarten heeft geen verbinding gemaakt met een zwakker token. Open Verbinding en koppel deze gateway opnieuw met een nieuwe installatiecode.</value>
+  </data>
   <data name="CommandCenter_GatewayHealthStale" xml:space="preserve">
     <value>Gateway health is stale</value>
   </data>

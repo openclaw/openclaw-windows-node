@@ -2428,7 +2428,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         Logger.Warn(
             $"Refusing startup connect during {context} because the saved device identity could not be copied into this gateway: {choice.CopyError}");
         ShowTransientConnectionError(
-            "Could not copy the saved device identity into this gateway. Startup did not connect with a weaker token.");
+            LocalizationHelper.GetString("AppNotification_LegacyIdentityCopyFailed"));
         return true;
     }
 

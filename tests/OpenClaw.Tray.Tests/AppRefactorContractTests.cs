@@ -900,6 +900,17 @@ public sealed class AppRefactorContractTests
         Assert.Contains("ChooseStartupNodeCredential(record, resolver, identityDir, copyLegacyIdentity)", connectMethod);
         Assert.Contains("if (!copyLegacyIdentity)", nodeCredentialMethod);
         Assert.Contains("RefuseUncopiedLegacyDeviceCredential(", connectMethod);
+        var refuseMethod = ExtractMethod(source, "RefuseUncopiedLegacyDeviceCredential");
+        Assert.Contains("LocalizationHelper.GetString(\"AppNotification_LegacyIdentityCopyFailed\")", refuseMethod);
+        var stringsRoot = Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Strings");
+        var english = ReadReswValues(Path.Combine(stringsRoot, "en-us", "Resources.resw"));
+        Assert.Contains("fresh setup code", english["AppNotification_LegacyIdentityCopyFailed"]);
+        foreach (var locale in new[] { "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        {
+            var localized = ReadReswValues(Path.Combine(stringsRoot, locale, "Resources.resw"));
+            Assert.NotEqual(english["AppNotification_LegacyIdentityCopyFailed"], localized["AppNotification_LegacyIdentityCopyFailed"]);
+        }
         Assert.Contains("_connectionManager.ConnectNodeOnlyAsync(record.Id)", connectMethod);
         Assert.Contains("LegacyStartupDeviceToken.Prefer(", nodeCredentialMethod);
         Assert.Contains("ResolveNodeDetailed(record, dir)", nodeCredentialMethod);

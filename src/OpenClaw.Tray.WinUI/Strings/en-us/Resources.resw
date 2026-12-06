@@ -5596,6 +5596,9 @@ Open Channels in the web dashboard.</value>
   <data name="CommandCenter_GatewayConnectionError" xml:space="preserve">
     <value>Gateway connection error</value>
   </data>
+  <data name="AppNotification_LegacyIdentityCopyFailed" xml:space="preserve">
+    <value>Could not copy the saved device identity into this gateway. Startup did not connect with a weaker token. Open Connection and pair this gateway again with a fresh setup code.</value>
+  </data>
   <data name="CommandCenter_GatewayHealthStale" xml:space="preserve">
     <value>Gateway health is stale</value>
   </data>

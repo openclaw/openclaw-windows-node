@@ -5588,6 +5588,9 @@
   <data name="CommandCenter_GatewayConnectionError" xml:space="preserve">
     <value>Gateway connection error</value>
   </data>
+  <data name="AppNotification_LegacyIdentityCopyFailed" xml:space="preserve">
+    <value>无法将已保存的设备身份复制到此网关。启动未使用较弱的令牌连接。请打开连接，并使用新的设置代码重新配对此网关。</value>
+  </data>
   <data name="CommandCenter_GatewayHealthStale" xml:space="preserve">
     <value>Gateway health is stale</value>
   </data>
