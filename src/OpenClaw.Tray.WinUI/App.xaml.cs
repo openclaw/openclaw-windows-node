@@ -884,7 +884,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     {
                         ct.ThrowIfCancellationRequested();
                         RequireSetupDashboardAuthority(completion);
-                    });
+                    }, ct);
                 }));
         _updateCoordinator = new UpdateCoordinator(
             _appState,
@@ -4391,7 +4391,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         reportFailure,
         () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId),
         ResolveDashboardSshTunnel,
-        tunnel => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, CancellationToken.None)
+        (tunnel, ct) => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, ct)
             ?? Task.FromResult(false));
 
     private SshTunnelConfig? ResolveDashboardSshTunnel()

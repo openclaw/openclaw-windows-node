@@ -444,10 +444,10 @@ public sealed class SshTunnelService : ISshTunnelManager
             }
         }
 
-        _logger.Info($"SSH tunnel started: 127.0.0.1:{localPort} -> 127.0.0.1:{remotePort} via {user}@{host}:{sshPort}");
+        _logger.Info($"SSH tunnel started: 127.0.0.1:{localPort} and [::1]:{localPort} -> 127.0.0.1:{remotePort} via {user}@{host}:{sshPort}");
         if (includeBrowserProxyForward)
         {
-            _logger.Info($"SSH tunnel browser proxy forward started: 127.0.0.1:{localPort + 2} -> 127.0.0.1:{remotePort + 2} via {user}@{host}:{sshPort}");
+            _logger.Info($"SSH tunnel browser proxy forward started: 127.0.0.1:{localPort + 2} and [::1]:{localPort + 2} -> 127.0.0.1:{remotePort + 2} via {user}@{host}:{sshPort}");
         }
     }
 
@@ -838,9 +838,6 @@ public sealed class SshTunnelService : ISshTunnelManager
         var listeners = onPort
             .Where(listener => IPAddress.IsLoopback(listener.Address))
             .ToArray();
-        if (listeners.Length == 0)
-            return false;
-
         if (listeners.Any(listener =>
             listener.ProcessId != processId ||
             listener.ProcessStartTimeUtc != processStartTimeUtc))
@@ -849,8 +846,15 @@ public sealed class SshTunnelService : ISshTunnelManager
                 $"Local port {localPort} is not owned exclusively by the launched SSH process.");
         }
 
-        return true;
+        // localhost can resolve to either address, so the forward is ready only when ssh holds both.
+        return listeners.Any(listener => listener.Address.Equals(IPAddress.Loopback)) &&
+            listeners.Any(listener => IsIpv6Loopback(listener.Address));
     }
+
+    private static bool IsIpv6Loopback(IPAddress address) =>
+        address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 &&
+        !address.IsIPv4MappedToIPv6 &&
+        IPAddress.IsLoopback(address);
 
     private static bool CanServeLoopback(IPAddress address) =>
         IPAddress.IsLoopback(address) ||

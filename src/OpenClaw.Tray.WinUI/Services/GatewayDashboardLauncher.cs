@@ -15,10 +15,11 @@ internal sealed class GatewayDashboardLauncher(
     Action reportFailure,
     Action? reportOpened = null,
     Func<SshTunnelConfig?>? resolveSshTunnel = null,
-    Func<SshTunnelConfig, Task<bool>>? waitForOwnedForward = null)
+    Func<SshTunnelConfig, CancellationToken, Task<bool>>? waitForOwnedForward = null)
 {
     internal const string FailureNotificationId = "setup-dashboard-launch";
-    public async Task<bool> OpenAsync(string? path = null, Action? authorizeDispatch = null)
+    public async Task<bool> OpenAsync(
+        string? path = null, Action? authorizeDispatch = null, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -28,7 +29,7 @@ internal sealed class GatewayDashboardLauncher(
                 ?? throw new InvalidOperationException("The Gateway credential is unavailable.");
             var url = GatewayDashboardUrlBuilder.Build(credential.GatewayUrl, path, credential.Token,
                 !credential.IsBootstrapToken && credential.Source == CredentialResolver.SourceSharedGatewayToken);
-            url = await ResolveForwardSafeUrlAsync(url)
+            url = await ResolveForwardSafeUrlAsync(url, cancellationToken)
                 ?? throw new InvalidOperationException("The Gateway tunnel forward is not ready.");
             authorizeDispatch?.Invoke();
             if (!await launchBrowser(url))
@@ -50,16 +51,17 @@ internal sealed class GatewayDashboardLauncher(
 
     /// <summary>
     /// A local dashboard URL behind an SSH tunnel carries the token to the local forward port.
-    /// ssh binds only 127.0.0.1:LocalPort, so allow a local URL only when it names that endpoint
-    /// and the current ssh process owns it. Plain http goes to the literal 127.0.0.1 so a
-    /// localhost lookup cannot reach a [::1] listener ssh does not own. https keeps its original
-    /// host: the certificate names it, and a [::1] listener without a trusted certificate for that
-    /// name cannot run script that reads the token fragment. Other local addresses
-    /// (127.0.0.2, ::1, 0.0.0.0) fail closed. Returns the URL to open, or null to refuse.
+    /// ssh binds 127.0.0.1:LocalPort and [::1]:LocalPort, so allow a local URL only when it names
+    /// that port and the current ssh process owns both addresses. The URL keeps its original host
+    /// (localhost, *.localhost or 127.0.0.1), so certificates and browser state for that origin
+    /// still apply. Other local addresses (127.0.0.2, ::1 literals, 0.0.0.0) fail closed.
+    /// The Gateway connection authenticates only through the SSH forward, so a remote URL on an
+    /// SSH profile is unverified and may open only when it carries no token.
+    /// Returns the URL to open, or null to refuse.
     /// Residual risk: ownership is checked before the browser connects. If ssh exits and another
-    /// process binds 127.0.0.1:LocalPort in that window, it could receive the URL.
+    /// process binds LocalPort in that window, it could receive the URL.
     /// </summary>
-    private async Task<string?> ResolveForwardSafeUrlAsync(string dashboardUrl)
+    private async Task<string?> ResolveForwardSafeUrlAsync(string dashboardUrl, CancellationToken cancellationToken)
     {
         if (resolveSshTunnel?.Invoke() is not { } tunnel)
             return dashboardUrl;
@@ -69,22 +71,22 @@ internal sealed class GatewayDashboardLauncher(
         switch (ClassifyHost(uri))
         {
             case DashboardHost.Remote:
-                return dashboardUrl;
+                return CarriesToken(uri) ? null : dashboardUrl;
             case DashboardHost.TunnelForward when uri.Port == tunnel.LocalPort &&
                 waitForOwnedForward is not null &&
-                await waitForOwnedForward(tunnel):
-                if (uri.Scheme == Uri.UriSchemeHttps)
-                    return dashboardUrl;
-                var hostPrefix = $"{uri.Scheme}://{uri.IdnHost}";
-                return dashboardUrl.StartsWith(hostPrefix, StringComparison.OrdinalIgnoreCase)
-                    ? $"{uri.Scheme}://127.0.0.1{dashboardUrl[hostPrefix.Length..]}"
-                    : null;
+                await waitForOwnedForward(tunnel, cancellationToken):
+                return dashboardUrl;
             default:
                 return null;
         }
     }
 
     private enum DashboardHost { Remote, TunnelForward, UnownedLocal }
+
+    // GatewayDashboardUrlBuilder carries the shared token only in the fragment.
+    private static bool CarriesToken(Uri uri) =>
+        uri.Fragment.TrimStart('#').Split('&').Any(part =>
+            Uri.UnescapeDataString(part.Split('=')[0]).Equals("token", StringComparison.OrdinalIgnoreCase));
 
     // Browsers drop a trailing dot and resolve localhost and *.localhost to loopback, which Uri.IsLoopback misses.
     private static DashboardHost ClassifyHost(Uri uri)

@@ -168,17 +168,26 @@ public sealed class SetupDashboardHandoffTests
     private static readonly SshTunnelConfig DashboardTunnel = new("user", "ssh.example", 18789, 19001);
 
     private static GatewayDashboardLauncher ForwardLauncher(
-        string gatewayUrl, List<string> steps, bool forwardOwned, Action reportFailure, List<string>? opened = null) =>
+        string gatewayUrl, List<string> steps, bool forwardOwned, Action reportFailure, List<string>? opened = null,
+        bool sharedToken = true, Func<CancellationToken, Task>? onForwardWait = null) =>
         new(() => { steps.Add("tunnel"); return true; },
-            () => { steps.Add("credential"); return new(gatewayUrl, "shared", false, CredentialResolver.SourceSharedGatewayToken); },
+            () =>
+            {
+                steps.Add("credential");
+                return sharedToken
+                    ? new(gatewayUrl, "shared", false, CredentialResolver.SourceSharedGatewayToken)
+                    : new(gatewayUrl, "bootstrap", true, CredentialResolver.SourceBootstrapToken);
+            },
             url => { steps.Add("browser"); opened?.Add(url); return Task.FromResult(true); },
             reportFailure,
             resolveSshTunnel: () => DashboardTunnel,
-            waitForOwnedForward: tunnel =>
+            waitForOwnedForward: async (tunnel, ct) =>
             {
                 Assert.Equal(DashboardTunnel, tunnel);
                 steps.Add("forward");
-                return Task.FromResult(forwardOwned);
+                if (onForwardWait is not null)
+                    await onForwardWait(ct);
+                return forwardOwned;
             });
 
     [Theory]
@@ -199,7 +208,7 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(1, failures);
     }
 
-    // ssh binds only 127.0.0.1, so other local addresses on the forward port are never its listener.
+    // Only localhost names and 127.0.0.1 reach the URL; other local literals fail closed.
     [Theory]
     [InlineData("ws://[::1]:19001")]
     [InlineData("ws://127.0.0.2:19001")]
@@ -216,30 +225,15 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(1, failures);
     }
 
-    // ssh owns only 127.0.0.1, so a localhost name must not let the browser try a [::1] listener.
+    // The readiness probe checks ssh's ownership of forward port 19001 on 127.0.0.1 and [::1];
+    // the opened URL keeps the Gateway's host so certificates and origin-scoped browser state still apply.
     [Theory]
-    [InlineData("ws://localhost:19001")]
-    [InlineData("ws://LOCALHOST.:19001")]
-    [InlineData("ws://\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54:19001")]
-    [InlineData("ws://dash.localhost:19001")]
-    [InlineData("ws://127.1:19001")]
-    [InlineData("ws://127.0.0.1.:19001")]
-    public async Task OwnedTunnelForward_OpensTheExactSshEndpointAfterVerification(string gatewayUrl)
-    {
-        var steps = new List<string>();
-        var opened = new List<string>();
-        var launcher = ForwardLauncher(gatewayUrl + "/chat", steps, forwardOwned: true,
-            () => throw new InvalidOperationException("Unexpected failure"), opened);
-        Assert.True(await launcher.OpenAsync());
-        Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
-        Assert.Equal("http://127.0.0.1:19001/chat#token=shared", Assert.Single(opened));
-    }
-
-    // A certificate names the host, so https keeps it; only the verified forward port is opened.
-    [Theory]
+    [InlineData("ws://localhost:19001", "http://localhost:19001/chat#token=shared")]
     [InlineData("wss://localhost:19001", "https://localhost:19001/chat#token=shared")]
+    [InlineData("ws://dash.localhost:19001", "http://dash.localhost:19001/chat#token=shared")]
     [InlineData("wss://dash.localhost:19001", "https://dash.localhost:19001/chat#token=shared")]
-    public async Task OwnedTlsTunnelForward_KeepsTheCertificateHostAfterVerification(string gatewayUrl, string expected)
+    [InlineData("ws://127.0.0.1:19001", "http://127.0.0.1:19001/chat#token=shared")]
+    public async Task OwnedTunnelForward_KeepsTheGatewayHostAfterVerification(string gatewayUrl, string expected)
     {
         var steps = new List<string>();
         var opened = new List<string>();
@@ -248,6 +242,23 @@ public sealed class SetupDashboardHandoffTests
         Assert.True(await launcher.OpenAsync());
         Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
         Assert.Equal(expected, Assert.Single(opened));
+    }
+
+    // Spellings browsers normalize to the forward are allowed only after the same verification.
+    [Theory]
+    [InlineData("ws://LOCALHOST.:19001")]
+    [InlineData("ws://\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54:19001")]
+    [InlineData("ws://127.1:19001")]
+    [InlineData("ws://127.0.0.1.:19001")]
+    public async Task OwnedTunnelForward_OpensNormalizedHostsOnlyAfterVerification(string gatewayUrl)
+    {
+        var steps = new List<string>();
+        var opened = new List<string>();
+        var launcher = ForwardLauncher(gatewayUrl + "/chat", steps, forwardOwned: true,
+            () => throw new InvalidOperationException("Unexpected failure"), opened);
+        Assert.True(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
+        Assert.Equal(19001, new Uri(Assert.Single(opened)).Port);
     }
 
     [Fact]
@@ -272,14 +283,48 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(1, failures);
     }
 
-    [Fact]
-    public async Task RemoteUrlWithTunnel_DoesNotWaitForTheLocalForward()
+    // The Gateway connection authenticates only through the SSH forward, so a remote host on an SSH
+    // profile is unverified and must not receive the shared token.
+    [Theory]
+    [InlineData("ws://gateway.example:18789")]
+    [InlineData("wss://gateway.example")]
+    public async Task TokenBearingRemoteUrlWithTunnel_FailsClosedWithoutBrowserDispatch(string gatewayUrl)
     {
         var steps = new List<string>();
-        var launcher = ForwardLauncher(Gateway.Url, steps, forwardOwned: false,
-            () => throw new InvalidOperationException("Unexpected failure"));
+        var failures = 0;
+        var launcher = ForwardLauncher(gatewayUrl, steps, forwardOwned: true, () => failures++);
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential"], steps);
+        Assert.Equal(1, failures);
+    }
+
+    [Fact]
+    public async Task TokenlessRemoteUrlWithTunnel_OpensWithoutWaitingForTheLocalForward()
+    {
+        var steps = new List<string>();
+        var opened = new List<string>();
+        var launcher = ForwardLauncher("ws://gateway.example:18789", steps, forwardOwned: false,
+            () => throw new InvalidOperationException("Unexpected failure"), opened, sharedToken: false);
         Assert.True(await launcher.OpenAsync());
         Assert.Equal(["tunnel", "credential", "browser"], steps);
+        Assert.Equal("http://gateway.example:18789", Assert.Single(opened));
+    }
+
+    [Fact]
+    public async Task CancelledForwardWait_PropagatesWithoutLaunchingOrReportingFailure()
+    {
+        var steps = new List<string>();
+        var failures = 0;
+        using var cts = new CancellationTokenSource();
+        var launcher = ForwardLauncher("ws://localhost:19001", steps, forwardOwned: true, () => failures++,
+            onForwardWait: async ct =>
+            {
+                cts.Cancel();
+                await Task.Delay(Timeout.Infinite, ct);
+            });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => launcher.OpenAsync(cancellationToken: cts.Token));
+        Assert.Equal(["tunnel", "credential", "forward"], steps);
+        Assert.Equal(0, failures);
     }
 
     [Fact]
