@@ -744,7 +744,8 @@ started, so a command whose wait is cancelled still supersedes it. A cancelled r
 resumed. Each retry attempt owns a fresh cancellation source, linked to the
 original caller's token and disposed when that attempt ends, that also cancels
 its ownership preflight and backoff. A setup-code connect never arms a retry, because its forced
-bootstrap credential applies only to that attempt. Automatic repair, SSH tunnel
+bootstrap credential applies only to that attempt. A shared-token connect reports its
+own result, so it never arms a retry either. Automatic repair, SSH tunnel
 recovery and SSH tunnel restart report their own outcome, so their connects
 never arm a retry; manager-owned post-bootstrap and token-recovery reconnects
 still may. The
@@ -756,7 +757,9 @@ to the original caller's token, as a direct connect is. That handoff is mutually
 cancellation: a retry that was already cancelled abandons instead of publishing
 a client. A connect cancelled after it published its client but before the
 dispatched connect starts withdraws that client and leaves Connecting, unless a
-newer transition already replaced it; a cancelled manual SSH restart still
+newer transition already replaced it. A connect queued ahead of that withdrawal
+performs it itself under the transition semaphore, so it is not refused by the
+stale Connecting state; a cancelled manual SSH restart still
 stops its own tunnel after that withdrawal. A retry whose semaphore Dispose released and disposed tolerates
 that on release. An
 attempt abandoned after entering Connecting returns to Idle so a newer connect

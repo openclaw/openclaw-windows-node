@@ -1166,6 +1166,60 @@ public class GatewayConnectionManagerTests : IDisposable
             e => e.Message.StartsWith("Retrying endpoint verification", StringComparison.Ordinal));
     }
 
+    // A connect queued on the transition lock ahead of a cancelled dispatch's unwind must not be
+    // refused by the Connecting state that unwind is about to clear.
+    [Fact]
+    public async Task NativeGateway_ConnectQueuedBeforeCancelledDispatchUnwindStillConnects()
+    {
+        SetupNativeGateway();
+        var runtime = new FakeNativeGatewayRuntime();
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: new GatedRetryDelay().DelayAsync, nativeGatewayRuntime: runtime);
+        using var caller = new CancellationTokenSource();
+        Task? newer = null;
+        _factory.OnCreated = () =>
+        {
+            if (newer is not null)
+                return;
+            newer = manager.ConnectAsync();
+            caller.Cancel();
+        };
+
+        await manager.ConnectAsync(null, caller.Token);
+        await newer!.WaitAsync(StepTimeout);
+
+        Assert.Equal(2, _factory.CreatedClients.Count);
+        Assert.True(_factory.CreatedClients[0].IsDisposed);
+        await WaitUntilAsync(() => _factory.CreatedClients[1].ConnectCalls == 1);
+        Assert.Equal(RoleConnectionState.Connecting, manager.CurrentSnapshot.OperatorState);
+    }
+
+    // A shared-token connect reports its own result, so a retryable denial must not keep retrying
+    // after the command has already returned ConnectionFailed.
+    [Fact]
+    public async Task NativeGateway_SharedTokenConnectDoesNotArmRetry()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        var result = await manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "shared-token");
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+        Assert.Equal(0, delay.CallCount);
+        Assert.Empty(_factory.CreatedCredentials);
+        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
+            e => e.Message.Contains("Retrying endpoint verification", StringComparison.Ordinal));
+    }
+
     // The setup code's forced bootstrap credential applies only to its own attempt, so a retry
     // armed there would reconnect with the stored device credential instead.
     [Fact]

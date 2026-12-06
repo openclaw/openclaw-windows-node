@@ -388,6 +388,15 @@ public sealed class GatewayConnectionManager :
                 return;
             }
 
+            // A connect queued ahead of a cancelled dispatch's unwind withdraws that client itself,
+            // instead of being refused by a Connecting state the unwind is about to clear.
+            if (_activeLifecycle is not null &&
+                _stateMachine.Current.OperatorState == RoleConnectionState.Connecting &&
+                _operationCts?.IsCancellationRequested == true)
+            {
+                await WithdrawCancelledClientAsync().ConfigureAwait(false);
+            }
+
             if (!_stateMachine.CanTransition(ConnectionTrigger.ConnectRequested))
             {
                 _logger.Warn($"[ConnMgr] Cannot connect from state {_stateMachine.Current.OperatorState}");
@@ -939,20 +948,26 @@ public sealed class GatewayConnectionManager :
             {
                 return;
             }
-            _logger.Info("[ConnMgr] Connect was cancelled before its client connected; withdrawing it");
-            _diagnostics.Record("connection", "Cancelled connect withdrew its operator client");
-            CancelOperatorTelemetryAttempt("canceled", ConnectionErrorCategory.Cancelled);
-            await DisposeActiveClientAsync().ConfigureAwait(false);
-            var prev = _stateMachine.Current.OverallState;
-            _stateMachine.TryTransition(ConnectionTrigger.Cancelled);
-            _diagnostics.RecordStateChange(prev, _stateMachine.Current.OverallState);
-            EmitStateChanged();
+            await WithdrawCancelledClientAsync().ConfigureAwait(false);
         }
         finally
         {
             try { _transitionSemaphore.Release(); }
             catch (ObjectDisposedException) when (_disposed) { }
         }
+    }
+
+    // Caller holds _transitionSemaphore.
+    private async Task WithdrawCancelledClientAsync()
+    {
+        _logger.Info("[ConnMgr] Connect was cancelled before its client connected; withdrawing it");
+        _diagnostics.Record("connection", "Cancelled connect withdrew its operator client");
+        CancelOperatorTelemetryAttempt("canceled", ConnectionErrorCategory.Cancelled);
+        await DisposeActiveClientAsync().ConfigureAwait(false);
+        var prev = _stateMachine.Current.OverallState;
+        _stateMachine.TryTransition(ConnectionTrigger.Cancelled);
+        _diagnostics.RecordStateChange(prev, _stateMachine.Current.OverallState);
+        EmitStateChanged();
     }
 
     /// <summary>
@@ -2204,8 +2219,8 @@ public sealed class GatewayConnectionManager :
                 if (!Directory.Exists(identityDir))
                     Directory.CreateDirectory(identityDir);
 
-                // Connect to the gateway
-                await ConnectCoreAsync(recordId);
+                // This command reports its own result, so it never arms a background retry.
+                await ConnectCoreAsync(recordId, allowEndpointAuthorizationRetry: false);
                 if (_stateMachine.Current.OperatorState == RoleConnectionState.Error)
                 {
                     return new SetupCodeResult(
