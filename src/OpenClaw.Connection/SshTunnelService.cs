@@ -410,8 +410,8 @@ public sealed class SshTunnelService : ISshTunnelManager
             }
             if (disposeRetired)
             {
-                AfterRetiredForwardReleased?.Invoke(process);
-                DisposeProcess(process);
+                try { AfterRetiredForwardReleased?.Invoke(process); }
+                finally { DisposeProcess(process); }
                 return;
             }
 

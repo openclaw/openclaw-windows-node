@@ -543,7 +543,8 @@ public sealed class SshTunnelServiceTests
     {
         var first = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
         var second = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
-        int? survivorPid = null;
+        int? survivorPid = null; // cleared once the in-test kill has reaped it
+        int? releasePid = null;
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new SshTunnelService(NullLogger.Instance)
         {
@@ -551,14 +552,14 @@ public sealed class SshTunnelServiceTests
             StopExitWaitMs = 200,
             AfterRetiredForwardReleased = process =>
             {
-                if (process.Id == survivorPid)
+                if (process.Id == releasePid)
                     released.TrySetResult();
             },
             KillForStop = process =>
             {
                 if (survivorPid is null)
                 {
-                    survivorPid = process.Id;
+                    survivorPid = releasePid = process.Id;
                     return;
                 }
                 // Make the second stop deterministic: it must not depend on exiting within StopExitWaitMs.
@@ -586,6 +587,8 @@ public sealed class SshTunnelServiceTests
                 survivor.Kill();
                 survivor.WaitForExit(10_000);
             }
+            // The survivor has exited; never reopen its pid later, since it could be reused.
+            survivorPid = null;
             await released.Task.WaitAsync(TimeSpan.FromSeconds(30));
             Assert.False(service.IsLocalPortForwarded(first.LocalPort));
         }

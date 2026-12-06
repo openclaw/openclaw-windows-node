@@ -731,6 +731,10 @@ public sealed class SetupDashboardHandoffTests
     [InlineData("is local", false)]
     [InlineData("distro", false)]
     [InlineData("package", false)]
+    [InlineData("runtime contract", false)]
+    [InlineData("tailscale operator", false)]
+    [InlineData("legacy distro rename", false)]
+    [InlineData("legacy name dropped", false)]
     public void SavedRowDirectRecord_LaunchesOnlyWhenUnchangedUnderTheLease(string change, bool launches)
     {
         var clicked = new GatewayRecord
@@ -751,8 +755,19 @@ public sealed class SetupDashboardHandoffTests
             "is local" => clicked with { IsLocal = false },
             "distro" => clicked with { SetupManagedDistroName = "OtherDistro" },
             "package" => clicked with { NativePackageFamilyName = "Other.Package_abc" },
+            "runtime contract" => clicked with { NativeRuntimeContract = "other-contract" },
+            "tailscale operator" => clicked with { OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale },
             _ => clicked with { },
         };
+        // Legacy rows carry their managed distro only in a "Local (<distro>)" display name.
+        if (change.StartsWith("legacy", StringComparison.Ordinal))
+        {
+            clicked = clicked with { SetupManagedDistroName = null, FriendlyName = "Local (OpenClawGateway)" };
+            current = clicked with
+            {
+                FriendlyName = change == "legacy distro rename" ? "Local (OtherDistro)" : "My Gateway",
+            };
+        }
 
         Assert.Equal(launches, GatewayDashboardLauncher.IsUnchangedDirectRecord(clicked, current));
     }
