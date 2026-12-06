@@ -180,6 +180,13 @@ public class MxcAvailabilityTests
         "message=\"{\\\"path\\\":\\\"mxc.dll\\\",\\\"code\\\":126} retry later\"")]
     [InlineData("Plain probe failure: access/denial, code 5.", "message=\"Plain probe failure: access/denial, code 5.\"")]
     [InlineData("first line\nsecond line", "message=\"first line\\u000Asecond line\"")]
+    [InlineData(@"Load failed: C:\Users\otheruser", "message=\"Load failed: %USERPROFILE%\"")]
+    [InlineData(@"Load failed: C:\Users\other user\mxc.dll", "message=\"Load failed: mxc.dll\"")]
+    [InlineData("Load failed: C:/Users/otheruser", "message=\"Load failed: %USERPROFILE%\"")]
+    [InlineData(@"Load failed: \\fileserver\Users\otheruser", "message=\"Load failed: %USERPROFILE%\"")]
+    [InlineData(@"Load failed: \\?\UNC\fileserver\share\Users\otheruser", "message=\"Load failed: %USERPROFILE%\"")]
+    [InlineData(@"path:\\fileserver\share\mxc.dll", "message=\"path:mxc.dll\"")]
+    [InlineData("see file://fileserver/share/mxc.dll", "message=\"see file://<host>/share/…\"")]
     public void ProbeFailure_ReducesPathsToFinalSegment(string message, string expected)
     {
         var logger = new ProbeLogger();
@@ -189,6 +196,7 @@ public class MxcAvailabilityTests
         Assert.Contains(expected, warning);
         Assert.DoesNotContain("fileserver", warning);
         Assert.DoesNotContain("otheruser", warning);
+        Assert.DoesNotContain("other user", warning);
     }
 
     private sealed class ThrowingMessageException : DllNotFoundException
