@@ -412,4 +412,16 @@ public sealed class SshTunnelServiceTests
         Assert.Throws<InvalidOperationException>(
             () => SshTunnelService.ValidateListenerOwnership(snapshot, 45678, 4321, startedAt));
     }
+
+    [Theory]
+    [InlineData(null, 20_000)]
+    [InlineData("", 20_000)]
+    [InlineData("0", 20_000)]
+    [InlineData("-5", 20_000)]
+    [InlineData("soon", 20_000)]
+    [InlineData("1500", 1_500)]
+    public void ForwardReadyTimeout_UsesAPositiveOverrideElseTheDefault(string? raw, int expectedMs)
+    {
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedMs), SshTunnelService.ResolveForwardReadyTimeout(raw));
+    }
 }

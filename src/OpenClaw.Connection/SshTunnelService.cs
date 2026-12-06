@@ -741,6 +741,19 @@ public sealed class SshTunnelService : ISshTunnelManager
         }
     }
 
+    /// <summary>
+    /// Bounds the wait for the current ssh process to own its local forward port, both when the
+    /// tunnel starts and before a Dashboard URL is opened. Overridable in milliseconds.
+    /// </summary>
+    internal const string ForwardReadyTimeoutEnvironmentVariable = "OPENCLAW_SSH_FORWARD_READY_TIMEOUT_MS";
+    private const int DefaultForwardReadyTimeoutMs = 20_000;
+
+    internal static TimeSpan ForwardReadyTimeout =>
+        ResolveForwardReadyTimeout(Environment.GetEnvironmentVariable(ForwardReadyTimeoutEnvironmentVariable));
+
+    internal static TimeSpan ResolveForwardReadyTimeout(string? raw) => TimeSpan.FromMilliseconds(
+        int.TryParse(raw, out var ms) && ms > 0 ? ms : DefaultForwardReadyTimeoutMs);
+
     private async Task WaitForOwnedLocalListenerAsync(
         int localPort,
         Process process,
@@ -749,7 +762,7 @@ public sealed class SshTunnelService : ISshTunnelManager
         DateTime processStartTimeUtc,
         CancellationToken cancellationToken)
     {
-        var deadline = Stopwatch.GetTimestamp() + (long)(TimeSpan.FromSeconds(20).TotalSeconds * Stopwatch.Frequency);
+        var deadline = Stopwatch.GetTimestamp() + (long)(ForwardReadyTimeout.TotalSeconds * Stopwatch.Frequency);
         while (Stopwatch.GetTimestamp() < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();

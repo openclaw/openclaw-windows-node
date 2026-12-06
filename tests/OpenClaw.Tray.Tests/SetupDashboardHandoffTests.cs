@@ -235,6 +235,32 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal("http://127.0.0.1:19001/chat#token=shared", Assert.Single(opened));
     }
 
+    // A certificate names the host, so https keeps it; only the verified forward port is opened.
+    [Theory]
+    [InlineData("wss://localhost:19001", "https://localhost:19001/chat#token=shared")]
+    [InlineData("wss://dash.localhost:19001", "https://dash.localhost:19001/chat#token=shared")]
+    public async Task OwnedTlsTunnelForward_KeepsTheCertificateHostAfterVerification(string gatewayUrl, string expected)
+    {
+        var steps = new List<string>();
+        var opened = new List<string>();
+        var launcher = ForwardLauncher(gatewayUrl + "/chat", steps, forwardOwned: true,
+            () => throw new InvalidOperationException("Unexpected failure"), opened);
+        Assert.True(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential", "forward", "browser"], steps);
+        Assert.Equal(expected, Assert.Single(opened));
+    }
+
+    [Fact]
+    public async Task UnownedTlsTunnelForward_NeverReceivesTheTokenUrl()
+    {
+        var steps = new List<string>();
+        var failures = 0;
+        var launcher = ForwardLauncher("wss://localhost:19001", steps, forwardOwned: false, () => failures++);
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal(["tunnel", "credential", "forward"], steps);
+        Assert.Equal(1, failures);
+    }
+
     [Fact]
     public async Task LoopbackUrlOffTheTunnelForwardPort_IsRejected()
     {

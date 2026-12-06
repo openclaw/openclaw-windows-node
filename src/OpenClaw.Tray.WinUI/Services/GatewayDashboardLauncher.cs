@@ -51,8 +51,10 @@ internal sealed class GatewayDashboardLauncher(
     /// <summary>
     /// A local dashboard URL behind an SSH tunnel carries the token to the local forward port.
     /// ssh binds only 127.0.0.1:LocalPort, so allow a local URL only when it names that endpoint
-    /// and the current ssh process owns it, and send the browser to the literal 127.0.0.1 so a
-    /// localhost lookup cannot reach a [::1] listener ssh does not own. Other local addresses
+    /// and the current ssh process owns it. Plain http goes to the literal 127.0.0.1 so a
+    /// localhost lookup cannot reach a [::1] listener ssh does not own. https keeps its original
+    /// host: the certificate names it, and a [::1] listener without a trusted certificate for that
+    /// name cannot run script that reads the token fragment. Other local addresses
     /// (127.0.0.2, ::1, 0.0.0.0) fail closed. Returns the URL to open, or null to refuse.
     /// Residual risk: ownership is checked before the browser connects. If ssh exits and another
     /// process binds 127.0.0.1:LocalPort in that window, it could receive the URL.
@@ -71,6 +73,8 @@ internal sealed class GatewayDashboardLauncher(
             case DashboardHost.TunnelForward when uri.Port == tunnel.LocalPort &&
                 waitForOwnedForward is not null &&
                 await waitForOwnedForward(tunnel):
+                if (uri.Scheme == Uri.UriSchemeHttps)
+                    return dashboardUrl;
                 var hostPrefix = $"{uri.Scheme}://{uri.IdnHost}";
                 return dashboardUrl.StartsWith(hostPrefix, StringComparison.OrdinalIgnoreCase)
                     ? $"{uri.Scheme}://127.0.0.1{dashboardUrl[hostPrefix.Length..]}"
