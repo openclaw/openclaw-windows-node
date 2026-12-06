@@ -602,6 +602,7 @@ public sealed class ChatStreamingParityTests
     [InlineData("msg-2", null, 2)]
     [InlineData(null, 2, 2)]
     [InlineData(null, null, 1)]
+    [InlineData("msg-1", 2, 1)]
     public void OlderPageKeepsRepeatedMessageOnlyWhenItsIdentityDiffers(
         string? olderMessageId, int? olderSequence, int expectedCount)
     {
