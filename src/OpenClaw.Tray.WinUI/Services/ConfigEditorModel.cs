@@ -205,13 +205,11 @@ internal static class ConfigEditorModel
             conflicts.UnionWith(ArrayPathsChangedSince(root, origin, removals));
             // A plain list is sent whole, so a draft that holds one another writer changed would undo
             // their edit, for example by restoring an entry they removed, even if the user left it alone.
-            var lists = new SortedSet<string>(StringComparer.Ordinal);
-            var draftRoot = ApplyChanges(origin, change);
-            if (TryGetPath(draftRoot, path, out var draft))
-                CollectDraftLists(draft, path, lists);
-            // A dotted key cannot be addressed by a dotted path, so an unresolvable list counts as changed.
-            conflicts.UnionWith(lists.Where(list =>
-                !TryGetPath(draftRoot, list.Split("[]", 2)[0], out _) || ListChangedSince(root, origin, list)));
+            var lists = new List<DraftList>();
+            var segments = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
+            if (TryGetPath(ApplyChanges(origin, change), segments, out var draft))
+                CollectDraftLists(draft, path, segments, null, lists);
+            conflicts.UnionWith(lists.Where(list => ListChangedSince(root, origin, list.Compared)).Select(list => list.Path));
         }
         var shifted = new SortedSet<string>(StringComparer.Ordinal);
         CollectShiftedRedactions(root, updated, "", shifted);
@@ -221,33 +219,38 @@ internal static class ConfigEditorModel
         return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed, [.. scan.UnsafeReplaces]);
     }
 
+    // A list the draft sends, named by its display path and located by key segments, so a literal
+    // dotted key such as "vendor.urls" stays distinct from a nested vendor.urls list.
+    // Compared is the list itself, or the outermost id-keyed list that holds it.
+    private sealed record DraftList(string Path, string[] Compared);
+
     // Every list in the draft that is not merged by id, including ones nested in id-keyed entries.
-    private static void CollectDraftLists(JsonElement value, string path, SortedSet<string> lists)
+    private static void CollectDraftLists(
+        JsonElement value, string path, string[] segments, string[]? idKeyedList, List<DraftList> lists)
     {
         if (value.ValueKind == JsonValueKind.Array)
         {
             if (value.GetArrayLength() == 0 || !IsIdKeyed(value))
             {
-                lists.Add(path);
+                lists.Add(new DraftList(path, idKeyedList ?? segments));
                 return;
             }
             foreach (var entry in value.EnumerateArray())
-                CollectDraftLists(entry, path + "[]", lists);
+                CollectDraftLists(entry, path + "[]", segments, idKeyedList ?? segments, lists);
             return;
         }
         if (value.ValueKind != JsonValueKind.Object)
             return;
         foreach (var property in value.EnumerateObject())
-            CollectDraftLists(property.Value, path + "." + property.Name, lists);
+            CollectDraftLists(property.Value, path + "." + property.Name, [.. segments, property.Name], idKeyedList, lists);
     }
 
     // Unlike SameArrayIn, a list absent from both snapshots is new, not changed, and hidden values are
     // restored from the current config by position, so a rotation behind a placeholder is not a change.
-    private static bool ListChangedSince(JsonElement root, JsonElement origin, string path)
+    private static bool ListChangedSince(JsonElement root, JsonElement origin, string[] segments)
     {
-        var arrayPath = path.Split("[]", 2)[0];
-        var inRoot = TryGetPath(root, arrayPath, out var current);
-        var inOrigin = TryGetPath(origin, arrayPath, out var original);
+        var inRoot = TryGetPath(root, segments, out var current);
+        var inOrigin = TryGetPath(origin, segments, out var original);
         return inRoot != inOrigin || (inRoot && !JsonElement.DeepEquals(current, original));
     }
 
@@ -424,10 +427,13 @@ internal static class ConfigEditorModel
         return true;
     }
 
-    private static bool TryGetPath(JsonElement root, string path, out JsonElement value)
+    private static bool TryGetPath(JsonElement root, string path, out JsonElement value) =>
+        TryGetPath(root, path.Split('.', StringSplitOptions.RemoveEmptyEntries), out value);
+
+    private static bool TryGetPath(JsonElement root, string[] segments, out JsonElement value)
     {
         value = root;
-        foreach (var segment in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var segment in segments)
         {
             if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(segment, out value))
                 return false;

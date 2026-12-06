@@ -565,9 +565,28 @@ public class ConfigEditorModelTests
     [InlineData("""{ "agents": { "list": [{ "id": "x", "n": 1, "tools": { "allow": ["a", "b"] } }] } }""",
         """{ "agents": { "list": [{ "id": "x", "n": 1, "tools": { "allow": ["a"] } }] } }""",
         "agents.list", """[{ "id": "x", "n": 2, "tools": { "allow": ["a", "b"] } }]""", "agents.list[].tools.allow")]
-    // A dotted key cannot be compared, so the append counts as a conflict.
-    [InlineData("""{ "a": { "vendor.urls": ["x"] }, "m": 1 }""", """{ "a": { "vendor.urls": ["x"] }, "m": 2 }""",
-        "a", """{ "vendor.urls": ["x", "y"] }""", "a.vendor.urls")]
+    // Another entry of the same id-keyed list changed: the whole list is compared, so this over-blocks.
+    [InlineData("""{ "agents": { "list": [{ "id": "x", "n": 1, "tools": { "allow": ["a"] } }, { "id": "y", "n": 1 }] } }""",
+        """{ "agents": { "list": [{ "id": "x", "n": 1, "tools": { "allow": ["a"] } }, { "id": "y", "n": 5 }] } }""",
+        "agents.list", """[{ "id": "x", "n": 2, "tools": { "allow": ["a"] } }, { "id": "y", "n": 1 }]""",
+        "agents.list[].tools.allow")]
+    // An id-keyed draft with no nested list is merged by id, so a concurrent edit is not a conflict.
+    [InlineData("""{ "agents": { "list": [{ "id": "x", "n": 1 }] } }""", """{ "agents": { "list": [{ "id": "x", "n": 1, "m": 3 }] } }""",
+        "agents.list", """[{ "id": "x", "n": 2 }]""", null)]
+    // A dotted key nobody else changed takes an append after an unrelated push.
+    [InlineData("""{ "a": { "gpt-4.1": ["x"] }, "m": 1 }""", """{ "a": { "gpt-4.1": ["x"] }, "m": 2 }""",
+        "a", """{ "gpt-4.1": ["x", "y"] }""", null)]
+    // A dotted key another writer changed is a conflict.
+    [InlineData("""{ "a": { "vendor.urls": ["x", "y"] } }""", """{ "a": { "vendor.urls": ["x"] } }""",
+        "a", """{ "vendor.urls": ["x", "y", "z"] }""", "a.vendor.urls")]
+    // A literal "vendor.urls" key is compared apart from a nested vendor.urls list with the same display path.
+    [InlineData("""{ "a": { "vendor.urls": ["x", "y"], "vendor": { "urls": ["p"] } } }""",
+        """{ "a": { "vendor.urls": ["x"], "vendor": { "urls": ["p"] } } }""",
+        "a", """{ "vendor.urls": ["x", "y"], "vendor": { "urls": ["p", "q"] } }""", "a.vendor.urls")]
+    // Behind an id-keyed list, a dotted key is covered by comparing the whole outer list.
+    [InlineData("""{ "agents": { "list": [{ "id": "x", "n": 1, "v": { "w.urls": ["a", "b"] } }] } }""",
+        """{ "agents": { "list": [{ "id": "x", "n": 1, "v": { "w.urls": ["a"] } }] } }""",
+        "agents.list", """[{ "id": "x", "n": 2, "v": { "w.urls": ["a", "b"] } }]""", "agents.list[].v.w.urls")]
     // A hidden list nobody else changed still takes an append after an unrelated push.
     [InlineData("""{ "s": { "urls": ["__OPENCLAW_REDACTED__"] }, "m": 1 }""", """{ "s": { "urls": ["__OPENCLAW_REDACTED__"] }, "m": 2 }""",
         "s.urls", """["__OPENCLAW_REDACTED__", "https://new"]""", null)]
