@@ -150,7 +150,7 @@ public class MxcAvailabilityTests
     }
 
     [Fact]
-    public void ProbeFailure_StripsUnsafeCharactersFromTypeNames()
+    public void ProbeFailure_LogsDynamicTypeNamesAsFixedLabel()
     {
         var hostileName = "Evil\r\nFORGED C:\\Users\\ProbeUser\\mxc_dll " + new string('A', 200);
         var module = System.Reflection.Emit.AssemblyBuilder
@@ -163,14 +163,27 @@ public class MxcAvailabilityTests
         MxcAvailability.Probe(logger, () => throw new TypeInitializationException("Probe", inner), () => false, () => true);
 
         var warning = Assert.Single(logger.Warnings);
-        var expectedName = ("EvilFORGEDCUsersProbeUsermxc_dll" + new string('A', 200))[..128] + "…";
         Assert.Equal(
             "[mxc] operation=probe-failed error=TypeInitializationException hresult=0x80131534 " +
-            $"inner[1] error={expectedName} hresult=0x80131500",
+            "inner[1] error=dynamic hresult=0x80131500",
             warning);
-        Assert.DoesNotContain('\r', warning);
-        Assert.DoesNotContain('\n', warning);
-        Assert.DoesNotContain(@"C:\", warning);
+        foreach (var fragment in new[] { "Evil", "FORGED", "ProbeUser", "CUsers", "\r", "\n", @"C:\" })
+            Assert.DoesNotContain(fragment, warning);
+    }
+
+    [Theory]
+    [InlineData("\r\n \\/:", "unknown")]
+    [InlineData("Probe_Type`1+Nested.Name", "Probe_Type`1+Nested.Name")]
+    public void SafeTypeName_KeepsIdentifierCharactersOrUnknown(string name, string expected) =>
+        Assert.Equal(expected, MxcAvailability.SafeTypeName(name));
+
+    [Fact]
+    public void SafeTypeName_CapsAt128KeptCharacters()
+    {
+        var exact = new string('A', 128);
+        Assert.Equal(exact, MxcAvailability.SafeTypeName(exact));
+        Assert.Equal(exact, MxcAvailability.SafeTypeName("A\r\n" + new string('A', 127) + " "));
+        Assert.Equal(exact + "…", MxcAvailability.SafeTypeName(exact + "B"));
     }
 
     // SDK 1.0.0 only sets Operation, NativeCode and Remediation through this internal constructor.

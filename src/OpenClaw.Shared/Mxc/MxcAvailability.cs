@@ -109,7 +109,7 @@ public sealed class MxcAvailability
         for (var depth = 0; current is not null && depth < MaxDiagnosticExceptions; depth++)
         {
             text.Append(depth == 0 ? " " : $" inner[{depth}] ")
-                .Append($"error={SafeTypeName(current.GetType().Name)} hresult=0x{current.HResult:X8}");
+                .Append($"error={SafeTypeName(current.GetType())} hresult=0x{current.HResult:X8}");
             if (current is MxcException mxc)
                 text.Append($" code={mxc.Code} nativeCode={NumericNativeCode(mxc.NativeCode)}");
             current = current.InnerException;
@@ -121,8 +121,11 @@ public sealed class MxcAvailability
 
     private const int MaxTypeNameChars = 128;
 
-    // Runtime type names (for example from Reflection.Emit) can contain any character; keep identifier characters only.
-    private static string SafeTypeName(string name)
+    // Runtime-generated (Reflection.Emit) type names can contain any text, so they get a fixed label. Other type
+    // names are reduced to identifier characters and capped.
+    private static string SafeTypeName(Type type) => type.Assembly.IsDynamic ? "dynamic" : SafeTypeName(type.Name);
+
+    internal static string SafeTypeName(string name)
     {
         var text = new System.Text.StringBuilder(MaxTypeNameChars + 1);
         foreach (var c in name)
