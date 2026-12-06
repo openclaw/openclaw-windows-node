@@ -1313,6 +1313,42 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
         _beforeStatus = null;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CredentialAuthorizationRetriesOnlyAnExternalStartUntilItServesTheConfiguredPort(bool external)
+    {
+        // The package reports a pending start as {"state":"starting"} with no port or listeners.
+        _state = external ? "starting" : "stopped";
+        _startState = "starting";
+        _listeners = [];
+        var first = NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default);
+        _clock.Advance(IsolatedGatewayRuntime.StartupTimeout);
+        var pending = await first.WaitAsync(StepTimeout);
+        Assert.False(pending.Allowed);
+        Assert.Equal(GatewayErrorKind.Network, pending.FailureKind);
+        Assert.Equal(external, pending.Retryable);
+        if (!external)
+        {
+            // Companion's own start failed, so reconnect must not wait on it again.
+            Assert.Single(_calls, "gateway-service start --json");
+            return;
+        }
+
+        var stillPending = await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default)
+            .WaitAsync(StepTimeout);
+        Assert.False(stillPending.Allowed);
+        Assert.True(stillPending.Retryable);
+
+        _state = "running";
+        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+        var ready = await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default)
+            .WaitAsync(StepTimeout);
+        Assert.True(ready.Allowed);
+        Assert.Equal(GatewayEndpointProvenanceKind.ExpectedManagedGateway, _runtime.Inspect(_record).Kind);
+        Assert.DoesNotContain(_calls, call => call.StartsWith("gateway-service start", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task CallerDeadlineWhileAnotherCallObservesIsAnObservationCancellation()
     {

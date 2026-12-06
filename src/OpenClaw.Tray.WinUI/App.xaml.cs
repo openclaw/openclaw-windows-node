@@ -2318,7 +2318,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             : "credentialed gateway";
         Logger.Info($"Connecting to {connectionKind} during {context}: {record.Url} ({credential.Source})");
         ObserveBackgroundFault(
-            _connectionManager.ConnectAsync(record.Id),
+            _connectionManager.ConnectAtStartupAsync(record.Id),
             $"[App] Startup gateway connect failed during {context}");
         if (!IsGatewayNodeEnabled())
             TryStartLocalMcpOnlyNode();
