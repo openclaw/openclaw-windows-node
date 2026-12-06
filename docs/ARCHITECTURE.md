@@ -709,7 +709,7 @@ Endpoint denials carry a typed retry disposition that defaults to terminal.
 `NativeGatewayEndpointSecurity` marks only temporary causes retryable and reports
 them as `Network`, never port-conflict guidance: no
 listener, unavailable or busy inspection, a listener snapshot that changed during
-verification, and a not-running state, a `running` state with no reported port
+verification or was incomplete, and a not-running state, a `running` state with no reported port
 and no listener yet, or a startup timeout for a lifecycle Companion did not
 request. Companion's own start that ends without its listener stays terminal. A
 `running` status with no reported port is classified from one listener snapshot:
@@ -732,31 +732,22 @@ failures, Companion's own failed start, changed records) still stop it. Before
 any client exists, a retryable denial of the initial connect is retried by
 `GatewayConnectionManager` instead, with a bounded 2s to 30s backoff
 (`EndpointAuthorizationRetryDelays`) that re-verifies ownership on every
-attempt; a newer connect, Gateway switch, user disconnect, cancellation or
-disposal abandons it, and terminal denials are never retried. Each retry
-attempt owns a fresh cancellation source, linked to the original caller's
-token and disposed when that attempt ends, that also cancels its ownership
-preflight and backoff; every user-initiated transition (connect, reconnect,
-disconnect, user disconnect, switch, setup code, shared-token connect,
-node-only connect) and disposal cancel it before waiting on the transition
-semaphore, so an in-flight retry cannot hold them for a startup wait, and
-again after acquiring it, so a retry armed by the connect they waited behind
-is superseded too. A connect with a cancellable token cancels only after
-acquiring the semaphore, so abandoning its wait leaves the retry running. Setup
-code and shared-token connects, which can still fail validation under the
-semaphore, pre-cancel only a retry that holds the semaphore and cancel a pending
-retry once the new Gateway is committed. If validation rejects the command
-instead, the retry it pre-cancelled is resumed from the same backoff slot while
-the Gateway and connection intent are unchanged and no newer transition advanced
-the generation; a newer connect that ran in between keeps its own retry. A setup-code connect never arms a retry, because its forced
+attempt; terminal denials are never retried. The retry only covers unattended
+startup, so every user-initiated command (connect, reconnect, disconnect, user
+disconnect, switch, setup code, shared-token connect, node-only connect) and
+disposal supersede it, even when the command is then rejected: each cancels the
+retry before waiting on the transition semaphore, so an in-flight retry cannot
+hold it for a startup wait, and again after acquiring it, so a retry armed by
+the connect it waited behind is superseded too. A cancelled retry is never
+resumed. Each retry attempt owns a fresh cancellation source, linked to the
+original caller's token and disposed when that attempt ends, that also cancels
+its ownership preflight and backoff. A setup-code connect never arms a retry, because its forced
 bootstrap credential applies only to that attempt. Automatic repair, SSH tunnel
 recovery and SSH tunnel restart report their own outcome, so their connects
 never arm a retry; manager-owned post-bootstrap and token-recovery reconnects
 still may. The
 setup-completion conditional disconnect acts only when its snapshot still
-matches, so it does not cancel the retry up front. A command rejected up
-front (an already-cancelled connect, a disconnect of another Gateway, or a connect,
-switch or node-only connect to a missing record) leaves the retry running. The
+matches, so it does not cancel the retry up front. The
 source is released only after every ownership preflight finishes,
 just before the client is created, and the handed-off operation stays linked
 to the original caller's token, as a direct connect is. That handoff is mutually exclusive with

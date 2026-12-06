@@ -197,17 +197,19 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
             // One snapshot decides between a pending listener (retryable) and a listener that appeared
             // after the status read (refresh the status). A second snapshot could see the listener
             // appear between the two and turn the stale status into a terminal denial.
-            bool? listenerPending = null;
+            // An incomplete snapshot cannot rule out a pending listener, so it stays retryable too.
+            var listenerPending = false;
             if (role == EndpointRole.NotServing && status.State == "running" && status.Port is null &&
                 !status.IsRunningOn(endpoint.Port))
             {
-                if (InspectSnapshot(endpoint.Port, null).Kind == GatewayEndpointProvenanceKind.NoListener)
+                var snapshot = InspectSnapshot(endpoint.Port, null);
+                if (snapshot.Kind == GatewayEndpointProvenanceKind.NoListener ||
+                    snapshot.FailureReason == GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged)
                 {
                     listenerPending = true;
                 }
                 else
                 {
-                    listenerPending = false;
                     // Classify the new listener against a fresh status instead of the stale one;
                     // the full ownership check still follows.
                     status = await ReadInitialStatusAsync(package, endpoint.Port, cancellationToken).ConfigureAwait(false);
@@ -224,13 +226,11 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                 // changing a lifecycle this call never requested, including a service that reports
                 // running before any listener exists on Companion's port. Companion's own failed start,
                 // a reported different port and a foreign listener on the port stay terminal.
-                listenerPending ??= status.State == "running" && status.Port is null &&
-                    InspectSnapshot(endpoint.Port, null).Kind == GatewayEndpointProvenanceKind.NoListener;
                 throw new NativeGatewayContractException(
                     "The package-managed Gateway is not running on Companion's selected port " +
                     $"({status.Describe()}). Check clawctl gateway-service status before connecting.",
                     awaitingExternalLifecycle: startedThisCall is null && !ownsPendingStart &&
-                        (status.State != "running" || listenerPending == true));
+                        (status.State != "running" || listenerPending));
             }
 
             var provenance = InspectSnapshot(endpoint.Port, status);
@@ -773,7 +773,8 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
     {
         WindowsTcpListenerSnapshotResult first = _capture();
         if (!first.Ipv4Complete || !first.Ipv6Complete)
-            return Unknown("The Gateway listener snapshot is incomplete.");
+            return Unknown("The Gateway listener snapshot is incomplete.",
+                GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged);
         WindowsTcpListenerInfo[] listeners = first.Listeners.Where(listener => listener.Port == port).ToArray();
         if (listeners.Length == 0)
             return status is null

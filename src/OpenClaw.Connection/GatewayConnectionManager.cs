@@ -117,10 +117,6 @@ public sealed class GatewayConnectionManager :
     // Owned by the pending initial-connect retry chain. Intent changes cancel it before they wait on
     // _transitionSemaphore, so an in-flight retry preflight cannot block or outrun them.
     private CancellationTokenSource? _endpointAuthorizationRetryCts;
-    private string? _endpointAuthorizationRetryGatewayId;
-    // Set while a retry attempt holds _transitionSemaphore, so a command that preempts it and is then
-    // rejected can resume it. Guarded by _endpointAuthorizationRetryGate.
-    private EndpointAuthorizationRetryResume? _endpointAuthorizationRetryInFlight;
     // Makes cancelling a retry and that retry's client handoff mutually exclusive.
     private readonly object _endpointAuthorizationRetryGate = new();
 
@@ -288,10 +284,7 @@ public sealed class GatewayConnectionManager :
     {
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
-        // A connect to a missing record is rejected by ConnectCoreAsync and must not cancel a retry.
-        await WaitForUserTransitionAsync(
-            cancelsRetry: _registry.GetById(gatewayId ?? _registry.ActiveGatewayId ?? string.Empty) is not null,
-            cancellationToken: cancellationToken);
+        await WaitForUserTransitionAsync(cancellationToken: cancellationToken);
         try
         {
             var targetId = gatewayId ?? _registry.ActiveGatewayId;
@@ -310,9 +303,7 @@ public sealed class GatewayConnectionManager :
         ThrowIfDisposed();
         long? preparedGeneration = null;
 
-        // A node-only connect to an existing record supersedes any pending operator retry.
-        await WaitForUserTransitionAsync(
-            cancelsRetry: _registry.GetById(gatewayId ?? _registry.ActiveGatewayId ?? string.Empty) is not null);
+        await WaitForUserTransitionAsync();
         try
         {
             preparedGeneration = await PrepareNodeOnlyConnectCoreAsync(gatewayId);
@@ -1240,7 +1231,7 @@ public sealed class GatewayConnectionManager :
     public async Task DisconnectAsync()
     {
         ThrowIfDisposed();
-        await WaitForUserTransitionAsync(cancelsRetry: true);
+        await WaitForUserTransitionAsync();
         try
         {
             await DisconnectCoreAsync(stopNativeGateway: true);
@@ -1254,7 +1245,7 @@ public sealed class GatewayConnectionManager :
     public async Task DisconnectByUserAsync(string? gatewayId = null)
     {
         ThrowIfDisposed();
-        await WaitForUserTransitionAsync(cancelsRetry: true, targetGatewayId: gatewayId);
+        await WaitForUserTransitionAsync();
         try
         {
             var targetGatewayId = gatewayId ?? _registry.ActiveGatewayId;
@@ -1308,7 +1299,7 @@ public sealed class GatewayConnectionManager :
     public async Task ReconnectAsync()
     {
         ThrowIfDisposed();
-        await WaitForUserTransitionAsync(cancelsRetry: true);
+        await WaitForUserTransitionAsync();
         try
         {
             var gatewayId = _registry.ActiveGatewayId;
@@ -1877,12 +1868,10 @@ public sealed class GatewayConnectionManager :
     public async Task SwitchGatewayAsync(string gatewayId)
     {
         ThrowIfDisposed();
-        // A switch to a missing record is rejected below and must not cancel a valid retry.
-        var switchCancelsRetry = _registry.GetById(gatewayId) is not null;
-        if (switchCancelsRetry)
-            CancelEndpointAuthorizationRetry();
+        // Cancel before the lifecycle lease too, so a retry cannot connect the old Gateway meanwhile.
+        CancelEndpointAuthorizationRetry();
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
-        await WaitForUserTransitionAsync(switchCancelsRetry);
+        await WaitForUserTransitionAsync();
         try
         {
             if (_registry.GetById(gatewayId) == null)
@@ -1944,9 +1933,9 @@ public sealed class GatewayConnectionManager :
         if (!GatewayUrlHelper.IsValidGatewayUrl(gatewayUrl))
             return new SetupCodeResult(SetupCodeOutcome.InvalidUrl, "Invalid gateway URL");
 
+        CancelEndpointAuthorizationRetry();
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
-        var preemptedRetry = await WaitForUserTransitionAsync(cancelsRetry: true, cancelsRetryOnCommit: true);
-        var retrySuperseded = false;
+        await WaitForUserTransitionAsync();
         try
         {
             var existing = _registry.FindByUrl(gatewayUrl);
@@ -1982,9 +1971,6 @@ public sealed class GatewayConnectionManager :
                 _logger.Warn($"[ConnMgr] Failed to persist setup-code gateway update: {ex.Message}");
                 return new SetupCodeResult(SetupCodeOutcome.ConnectionFailed, ex.Message);
             }
-            // The new Gateway is committed, so it now supersedes a pending retry.
-            retrySuperseded = true;
-            CancelEndpointAuthorizationRetry();
             SetGatewayConnectionIntent(recordId, shouldBeConnected: true);
 
             // 3. Disconnect current gateway only after the new active gateway is persisted.
@@ -2021,15 +2007,7 @@ public sealed class GatewayConnectionManager :
         }
         finally
         {
-            try
-            {
-                if (!retrySuperseded)
-                    ResumePreemptedEndpointAuthorizationRetry(preemptedRetry);
-            }
-            finally
-            {
-                _transitionSemaphore.Release();
-            }
+            _transitionSemaphore.Release();
         }
 
         return new SetupCodeResult(SetupCodeOutcome.Success, GatewayUrl: gatewayUrl);
@@ -2062,9 +2040,9 @@ public sealed class GatewayConnectionManager :
 
         try
         {
+            CancelEndpointAuthorizationRetry();
             using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
-            var preemptedRetry = await WaitForUserTransitionAsync(cancelsRetry: true, cancelsRetryOnCommit: true);
-            var retrySuperseded = false;
+            await WaitForUserTransitionAsync();
             try
             {
                 var existing = _registry.FindByUrl(gatewayUrl);
@@ -2202,9 +2180,6 @@ public sealed class GatewayConnectionManager :
                         GatewayCommitted: gatewayCommitted);
                 }
 
-                // The new Gateway is committed, so it now supersedes a pending retry.
-                retrySuperseded = true;
-                CancelEndpointAuthorizationRetry();
                 if (isolatedValidationTunnel is not null)
                 {
                     await StopAndDisposeValidationTunnelAsync(isolatedValidationTunnel).ConfigureAwait(false);
@@ -2234,17 +2209,10 @@ public sealed class GatewayConnectionManager :
             }
             finally
             {
-                try
-                {
-                    if (isolatedValidationTunnel is not null)
-                        await StopAndDisposeValidationTunnelAsync(isolatedValidationTunnel).ConfigureAwait(false);
-                    if (!retrySuperseded)
-                        ResumePreemptedEndpointAuthorizationRetry(preemptedRetry);
-                }
-                finally
-                {
-                    _transitionSemaphore.Release();
-                }
+                if (isolatedValidationTunnel is not null)
+                    await StopAndDisposeValidationTunnelAsync(isolatedValidationTunnel).ConfigureAwait(false);
+
+                _transitionSemaphore.Release();
             }
             return new SetupCodeResult(
                 SetupCodeOutcome.Success,
@@ -3711,10 +3679,7 @@ public sealed class GatewayConnectionManager :
             : new CancellationTokenSource();
         EndpointAuthorizationRetrySourceCreated?.Invoke(retryCts);
         lock (_endpointAuthorizationRetryGate)
-        {
             _endpointAuthorizationRetryCts = retryCts;
-            _endpointAuthorizationRetryGatewayId = gatewayId;
-        }
         var retryToken = retryCts.Token;
         var retry = RetryAsync();
         Volatile.Write(ref _endpointAuthorizationRetry, retry);
@@ -3782,11 +3747,6 @@ public sealed class GatewayConnectionManager :
 
             try
             {
-                lock (_endpointAuthorizationRetryGate)
-                {
-                    _endpointAuthorizationRetryInFlight = new(
-                        retryCts, gatewayId, completedRetries, callerCancellationToken);
-                }
                 if (!IsCurrent())
                 {
                     RecordAbandoned();
@@ -3813,14 +3773,6 @@ public sealed class GatewayConnectionManager :
             }
             finally
             {
-                lock (_endpointAuthorizationRetryGate)
-                {
-                    // Still holding the semaphore: this is the generation the attempt leaves behind.
-                    // A command that preempted it may resume it only while no newer transition ran.
-                    if (_endpointAuthorizationRetryInFlight is { } finished)
-                        finished.OwnerGeneration = Interlocked.Read(ref _generation);
-                    _endpointAuthorizationRetryInFlight = null;
-                }
                 // Dispose may release and dispose the semaphore just after this attempt acquired it.
                 try { _transitionSemaphore.Release(); }
                 catch (ObjectDisposedException) when (_disposed) { }
@@ -3845,104 +3797,23 @@ public sealed class GatewayConnectionManager :
     }
 
     /// <summary>
-    /// Waits on <see cref="_transitionSemaphore"/> for a user command. A command that supersedes the
-    /// initial-connect retry (<paramref name="cancelsRetry"/>) cancels it before waiting, so an
-    /// in-flight preflight cannot block it, and again after acquiring. A command aimed at another
-    /// Gateway (<paramref name="targetGatewayId"/>) leaves the retry running. A command that can
-    /// still fail validation under the semaphore passes <paramref name="cancelsRetryOnCommit"/>: it
-    /// pre-cancels only an in-flight retry and cancels a pending one itself once it commits. It
-    /// receives the preempted retry, which it resumes if it is rejected before committing.
+    /// Waits on <see cref="_transitionSemaphore"/> for a user command. The initial-connect retry only
+    /// covers unattended startup, so every user command supersedes it: it is cancelled before the
+    /// wait, so an in-flight preflight cannot block the command, and again after acquiring, in case a
+    /// connect that held the semaphore meanwhile armed a new one.
     /// </summary>
-    private async Task<EndpointAuthorizationRetryResume?> WaitForUserTransitionAsync(
-        bool cancelsRetry,
-        string? targetGatewayId = null,
-        CancellationToken cancellationToken = default,
-        bool cancelsRetryOnCommit = false)
+    private async Task WaitForUserTransitionAsync(CancellationToken cancellationToken = default)
     {
-        EndpointAuthorizationRetryResume? preempted = null;
-        if (cancelsRetryOnCommit)
-            preempted = PreemptInFlightEndpointAuthorizationRetry();
-        else if (cancelsRetry && !cancellationToken.CanBeCanceled)
-            CancelEndpointAuthorizationRetry(targetGatewayId);
-        // A cancellable caller can leave this wait on its own, so it supersedes the retry only
-        // after acquiring the semaphore. A wait it then abandons leaves a valid retry running.
-        await _transitionSemaphore.WaitAsync(cancellationToken);
-        // A connect that held the semaphore while this command waited may have armed a retry
-        // after the first cancel. This command supersedes that retry too.
-        if (cancelsRetry && !cancelsRetryOnCommit)
-            CancelEndpointAuthorizationRetry(targetGatewayId);
-        return preempted;
-    }
-
-    /// <summary>
-    /// Cancels the retry attempt that currently holds <see cref="_transitionSemaphore"/>, so a user
-    /// command does not wait behind its preflight. Returns what is needed to resume it, or null when
-    /// no attempt is in flight or it already handed off its client.
-    /// </summary>
-    private EndpointAuthorizationRetryResume? PreemptInFlightEndpointAuthorizationRetry()
-    {
-        EndpointAuthorizationRetryResume? inFlight;
-        lock (_endpointAuthorizationRetryGate)
-        {
-            inFlight = _endpointAuthorizationRetryInFlight;
-            if (inFlight is null || !ReferenceEquals(_endpointAuthorizationRetryCts, inFlight.Source))
-                return null;
-            _endpointAuthorizationRetryCts = null;
-        }
-        try { inFlight.Source.Cancel(); }
-        catch (ObjectDisposedException) { }
-        return inFlight;
-    }
-
-    /// <summary>
-    /// Re-arms a retry that a user command preempted and then did not supersede because it was
-    /// rejected before committing a Gateway. Caller holds <see cref="_transitionSemaphore"/>. The
-    /// retry resumes from the preempted attempt's backoff slot and still re-verifies ownership.
-    /// </summary>
-    private void ResumePreemptedEndpointAuthorizationRetry(EndpointAuthorizationRetryResume? preempted)
-    {
-        // A newer connect, disconnect or switch that ran in between owns the transition (and any
-        // retry it armed), so the superseded retry must not be revived under its generation.
-        if (preempted is null || _disposed || preempted.CallerCancellationToken.IsCancellationRequested ||
-            preempted.OwnerGeneration == 0 ||
-            preempted.OwnerGeneration != Interlocked.Read(ref _generation) ||
-            !string.Equals(_registry.ActiveGatewayId, preempted.GatewayId, StringComparison.Ordinal) ||
-            !IsAutomaticReconnectAllowed(preempted.GatewayId))
-        {
-            return;
-        }
-        // A cancelled attempt can still arm a successor bound to its cancelled operation; replace it.
         CancelEndpointAuthorizationRetry();
-        _diagnostics.Record("setup", "Resumed endpoint verification after the command was rejected");
-        // Newer connects and disconnects advance the generation, which the retry checks before it runs.
-        ScheduleEndpointAuthorizationRetry(
-            preempted.GatewayId,
-            Interlocked.Read(ref _generation),
-            CancellationToken.None,
-            preempted.CallerCancellationToken,
-            preempted.CompletedRetries);
+        await _transitionSemaphore.WaitAsync(cancellationToken);
+        CancelEndpointAuthorizationRetry();
     }
 
-    private sealed record EndpointAuthorizationRetryResume(
-        CancellationTokenSource Source,
-        string GatewayId,
-        int CompletedRetries,
-        CancellationToken CallerCancellationToken)
-    {
-        /// <summary>Generation when the attempt released the semaphore; 0 while it still runs.</summary>
-        public long OwnerGeneration { get; set; }
-    }
-
-    private void CancelEndpointAuthorizationRetry(string? targetGatewayId = null)
+    private void CancelEndpointAuthorizationRetry()
     {
         CancellationTokenSource? retryCts;
         lock (_endpointAuthorizationRetryGate)
         {
-            if (targetGatewayId is not null &&
-                !string.Equals(_endpointAuthorizationRetryGatewayId, targetGatewayId, StringComparison.Ordinal))
-            {
-                return;
-            }
             retryCts = _endpointAuthorizationRetryCts;
             _endpointAuthorizationRetryCts = null;
         }

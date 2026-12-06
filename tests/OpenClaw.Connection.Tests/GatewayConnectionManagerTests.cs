@@ -830,13 +830,15 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("shared-token", 3)]
     [InlineData("node-only", 2)]
     [InlineData("node-only", 3)]
+    [InlineData("cancellable-connect", 2)]
+    [InlineData("cancellable-connect", 3)]
     // blockAt: 0 abandons during the backoff; 2 and 3 block the retry's endpoint preflight and its
     // later HTTP-credential preflight, both while the retry holds the transition semaphore.
     public async Task NativeGateway_InitialRetryIsAbandonedWhenIntentChanges(string change, int blockAt)
     {
         var inFlight = blockAt != 0;
         // These changes run their own connect, which must replace the abandoned retry.
-        var connectsAgain = change is "newer-connect" or "reconnect";
+        var connectsAgain = change is "newer-connect" or "cancellable-connect" or "reconnect";
 
         SetupNativeGateway();
         _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
@@ -862,6 +864,7 @@ public class GatewayConnectionManagerTests : IDisposable
             _resolver, _factory, _registry, NullLogger.Instance,
             reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
         using var cts = new CancellationTokenSource();
+        using var newerCaller = new CancellationTokenSource();
         try
         {
             await manager.ConnectAsync(null, cts.Token);
@@ -885,6 +888,7 @@ public class GatewayConnectionManagerTests : IDisposable
                 "user-disconnect" => manager.DisconnectByUserAsync(),
                 "gateway-switch" => manager.SwitchGatewayAsync("remote"),
                 "newer-connect" => manager.ConnectAsync(),
+                "cancellable-connect" => manager.ConnectAsync(null, newerCaller.Token),
                 "reconnect" => manager.ReconnectAsync(),
                 "disconnect" => manager.DisconnectAsync(),
                 "setup-code" => manager.ApplySetupCodeAsync(
@@ -924,16 +928,16 @@ public class GatewayConnectionManagerTests : IDisposable
         }
     }
 
-    // A command that is rejected before it changes anything must not cancel a valid retry.
+    // The retry only covers unattended startup. Any user command takes ownership of the outcome,
+    // so it supersedes the retry even when the command itself is then rejected.
     [Theory]
     [InlineData("disconnect-other-gateway")]
     [InlineData("switch-to-missing-record")]
     [InlineData("node-only-to-missing-record")]
-    [InlineData("already-cancelled-connect")]
     [InlineData("connect-to-missing-record")]
     [InlineData("failed-shared-token-validation")]
     [InlineData("connect-cancelled-while-waiting")]
-    public async Task NativeGateway_RejectedCommandDoesNotCancelPendingInitialRetry(string command)
+    public async Task NativeGateway_RejectedUserCommandStillSupersedesPendingInitialRetry(string command)
     {
         SetupNativeGateway();
         _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
@@ -1001,151 +1005,14 @@ public class GatewayConnectionManagerTests : IDisposable
                 }
                 break;
             }
-            default:
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(
-                    () => manager.ConnectAsync(null, new CancellationToken(canceled: true)));
-                break;
         }
         delay.Release();
         await retry.WaitAsync(StepTimeout);
 
-        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
-        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
-            e => e.Message == "Cancelled the pending endpoint verification retry");
-    }
-
-    // A shared-token command preempts an in-flight retry so it does not wait behind the preflight.
-    // When validation then rejects it before anything is committed, the retry must resume.
-    [Fact]
-    public async Task NativeGateway_RejectedSharedTokenResumesTheInFlightRetryItPreempted()
-    {
-        SetupNativeGateway();
-        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
-        var delay = new GatedRetryDelay();
-        var ensureCount = 0;
-        var retryPreflightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var neverReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runtime = new FakeNativeGatewayRuntime
-        {
-            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
-            DuringEnsure = async ct =>
-            {
-                if (Volatile.Read(ref ensureCount) == 2)
-                {
-                    retryPreflightEntered.TrySetResult();
-                    await neverReady.Task.WaitAsync(ct);
-                }
-            },
-            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
-        };
-        await using var manager = new GatewayConnectionManager(
-            _resolver, _factory, _registry, NullLogger.Instance,
-            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
-
-        await manager.ConnectAsync();
-        await WaitUntilAsync(() => delay.CallCount == 1);
-        runtime.StartException = null;
-        var preemptedRetry = manager.EndpointAuthorizationRetryCompletion;
-        delay.Release();
-        await retryPreflightEntered.Task.WaitAsync(StepTimeout);
-
-        // A paired record is validated before replacement; with no SSH tunnel manager the
-        // validation fails under the transition semaphore and nothing is committed.
-        var identity = new DeviceIdentity(_registry.GetIdentityDirectory("remote"), NullLogger.Instance);
-        identity.Initialize();
-        identity.StoreDeviceTokenForRole("operator", "paired-token");
-        var result = await manager.ConnectWithSharedTokenAsync(
-                "wss://remote.example:443",
-                "replacement-token",
-                new SshTunnelConfig("user", "host.example", 443, 45678))
-            .WaitAsync(StepTimeout);
-        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
-        Assert.False(result.GatewayCommitted);
-        await preemptedRetry.WaitAsync(StepTimeout);
         Assert.Empty(_factory.CreatedGatewayUrls);
-
-        // The retry resumes from the preempted attempt's backoff slot and re-verifies ownership.
-        await WaitUntilAsync(() => delay.CallCount == 2);
-        Assert.Equal([TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)], delay.Delays);
+        Assert.Equal(1, delay.CallCount);
         Assert.Contains(manager.Diagnostics.GetAll(),
-            e => e.Message == "Resumed endpoint verification after the command was rejected");
-        var resumedRetry = manager.EndpointAuthorizationRetryCompletion;
-        Assert.NotSame(preemptedRetry, resumedRetry);
-        delay.Release();
-        await resumedRetry.WaitAsync(StepTimeout);
-
-        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
-        Assert.Equal(4, ensureCount);
-        Assert.Equal("native", _registry.ActiveGatewayId);
-    }
-
-    // A newer connect that runs between a preempted retry and the rejected command owns the
-    // transition. The command must not cancel the retry that connect armed or revive the old one.
-    [Fact]
-    public async Task NativeGateway_RejectedSharedTokenDoesNotReviveARetrySupersededByANewerConnect()
-    {
-        SetupNativeGateway();
-        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
-        var delay = new GatedRetryDelay();
-        var ensureCount = 0;
-        var retryPreflightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var neverReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runtime = new FakeNativeGatewayRuntime
-        {
-            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
-            DuringEnsure = async ct =>
-            {
-                if (Volatile.Read(ref ensureCount) == 2)
-                {
-                    retryPreflightEntered.TrySetResult();
-                    await neverReady.Task.WaitAsync(ct);
-                }
-            },
-            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
-        };
-        await using var manager = new GatewayConnectionManager(
-            _resolver, _factory, _registry, NullLogger.Instance,
-            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
-
-        await manager.ConnectAsync();
-        await WaitUntilAsync(() => delay.CallCount == 1);
-        var preemptedRetry = manager.EndpointAuthorizationRetryCompletion;
-        delay.Release();
-        await retryPreflightEntered.Task.WaitAsync(StepTimeout);
-
-        // A cancellable connect queues behind the in-flight retry without pre-cancelling it.
-        using var newerCaller = new CancellationTokenSource();
-        var newerConnect = manager.ConnectAsync(null, newerCaller.Token);
-        var identity = new DeviceIdentity(_registry.GetIdentityDirectory("remote"), NullLogger.Instance);
-        identity.Initialize();
-        identity.StoreDeviceTokenForRole("operator", "paired-token");
-        // Preempts the in-flight retry and queues behind the newer connect, which is still
-        // denied as retryable and arms its own retry before the command is rejected.
-        var result = await manager.ConnectWithSharedTokenAsync(
-                "wss://remote.example:443",
-                "replacement-token",
-                new SshTunnelConfig("user", "host.example", 443, 45678))
-            .WaitAsync(StepTimeout);
-        await newerConnect.WaitAsync(StepTimeout);
-        await preemptedRetry.WaitAsync(StepTimeout);
-
-        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
-        Assert.Equal(3, Volatile.Read(ref ensureCount));
-        Assert.Equal(2, delay.CallCount);
-        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
-            e => e.Message == "Resumed endpoint verification after the command was rejected");
-
-        // The newer connect's retry is still the live one and completes the connection.
-        var newerRetry = manager.EndpointAuthorizationRetryCompletion;
-        Assert.False(newerRetry.IsCompleted);
-        runtime.StartException = null;
-        delay.Release();
-        await newerRetry.WaitAsync(StepTimeout);
-
-        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
-        Assert.Equal(2, delay.CallCount);
-        // Initial, preempted retry, newer connect, then the live retry's endpoint and HTTP preflights.
-        Assert.Equal(5, Volatile.Read(ref ensureCount));
+            e => e.Message == "Cancelled the pending endpoint verification retry");
     }
 
     // The generation, active-gateway and intent guards must hold without the retry token.

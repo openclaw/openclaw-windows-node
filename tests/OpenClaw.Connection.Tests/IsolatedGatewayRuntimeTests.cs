@@ -1007,6 +1007,34 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task IncompleteListenerSnapshotWhileRunningBeforeItsListenerStaysRetryable()
+    {
+        // The status reads running with no listener and the snapshot that should confirm the
+        // listener is pending is incomplete. That cannot prove a foreign or missing listener.
+        _state = "running";
+        _listeners = [];
+        _omitReportedPort = true;
+        _reportedPort = Port + 1;
+        _snapshotComplete = false;
+
+        EndpointCredentialAuthorization first =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+        Assert.False(first.Allowed);
+        Assert.True(first.Retryable, first.Detail);
+
+        _snapshotComplete = true;
+        _reportedPort = Port;
+        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+        EndpointCredentialAuthorization retry =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+
+        Assert.True(retry.Allowed, retry.Detail);
+        Assert.DoesNotContain(_calls, call =>
+            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
+            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ListenerAppearingAfterRunningStatusReadIsVerifiedAgainstAFreshStatus()
     {
         // The status read sees running with no listener; Companion's listener is up by the snapshot.
