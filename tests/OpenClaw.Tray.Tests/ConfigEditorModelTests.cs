@@ -152,4 +152,429 @@ public class ConfigEditorModelTests
         Assert.Equal("existing", updated.GetProperty("secret").GetString());
         Assert.Equal("manual", updated.GetProperty("mode").GetString());
     }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsOnlyChangedArraysThatLoseEntries()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "tools": { "allow": ["read", "write"], "deny": ["exec"] },
+          "channels": { "slack": { "webhookUrls": ["https://a", "https://b"] } },
+          "agents": { "list": ["main"] }
+        }
+        """);
+        var changes = new Dictionary<string, object?>
+        {
+            ["tools.allow"] = new object?[] { "read", "exec" },
+            ["tools.deny"] = new object?[] { "exec", "rm" },
+            ["channels.slack.webhookUrls"] = new object?[] { "https://b" },
+            // The editor's "keep the stored value" marker leaves the array unchanged.
+            ["agents.list"] = new object(),
+        };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        Assert.Equal(
+            ["channels.slack.webhookUrls", "tools.allow"],
+            ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsDeletedArrays()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "agents": { "list": ["main"] },
+          "tools": { "allow": ["read"], "deny": ["exec"] },
+          "channels": { "slack": { "webhookUrls": ["https://a"] } }
+        }
+        """);
+        using var tools = JsonDocument.Parse("""{ "deny": ["exec"] }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["agents.list"] = null,
+            ["tools"] = tools.RootElement.Clone(),
+            ["channels.slack"] = "off",
+        };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        // tools.allow is omitted from the replacement object, and a merge patch keeps omitted keys.
+        Assert.Equal(
+            ["agents.list", "channels.slack.webhookUrls"],
+            ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsIdKeyedArraysOnlyWhenAnIdIsRemoved()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "agents": { "list": [
+            { "id": "main", "name": "Main", "tools": { "allow": ["read", "write"] } },
+            { "id": "ops", "name": "Ops", "tools": { "allow": ["exec"] } }
+          ] }
+        }
+        """);
+        using var renamed = JsonDocument.Parse("""
+        [
+          { "id": "main", "name": "Renamed", "tools": { "allow": ["read", "write", "web"] } },
+          { "id": "ops", "name": "Ops", "tools": { "allow": ["exec"] } }
+        ]
+        """);
+        using var narrowed = JsonDocument.Parse("""
+        [
+          { "id": "main", "name": "Main", "tools": { "allow": ["read"] } },
+          { "id": "ops", "name": "Ops", "tools": { "allow": ["exec"] } }
+        ]
+        """);
+        using var removed = JsonDocument.Parse("""[ { "id": "main", "name": "Main", "tools": { "allow": ["read", "write"] } } ]""");
+        using var duplicated = JsonDocument.Parse("""[ { "id": "main" }, { "id": "main" } ]""");
+
+        string[] PathsFor(JsonElement list)
+        {
+            var changes = new Dictionary<string, object?> { ["agents.list"] = list.Clone() };
+            var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+            return [.. ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes)];
+        }
+
+        Assert.Empty(PathsFor(renamed.RootElement));
+        Assert.Equal(["agents.list[].tools.allow"], PathsFor(narrowed.RootElement));
+        Assert.Equal(["agents.list"], PathsFor(removed.RootElement));
+        // Duplicate ids are left to the Gateway's duplicate-id rejection rather than replaced.
+        Assert.Empty(PathsFor(duplicated.RootElement));
+    }
+
+    [Fact]
+    public void PrepareSave_BlocksSavesThatMoveHiddenValues()
+    {
+        // Gateway restores every hidden value from the stored value at the same position, replaced or not.
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var document = JsonDocument.Parse($$"""
+            {
+              "slack": { "webhookUrls": ["{{Redacted}}", "{{Redacted}}"], "keys": ["{{Redacted}}", "a", "b"] },
+              "agents": { "list": [{ "id": "a", "token": "{{Redacted}}" }, { "id": "b", "token": "{{Redacted}}" }] }
+            }
+            """);
+
+        ConfigSavePlan Save(string path, object? value) =>
+            ConfigEditorModel.PrepareSave(document.RootElement, new Dictionary<string, object?> { [path] = value }, null);
+        void AssertBlocked(string path, object? value)
+        {
+            Assert.Equal([path], Save(path, value).ShiftedRedactions);
+        }
+        void AssertAllowed(string path, object? value, bool replaces)
+        {
+            var plan = Save(path, value);
+            Assert.Equal(replaces ? [path] : [], plan.ReplacePaths);
+            Assert.Empty(plan.ShiftedRedactions);
+        }
+        Dictionary<string, object?> Agent(string id, string token) => new() { ["id"] = id, ["token"] = token };
+
+        AssertBlocked("slack.webhookUrls", new[] { Redacted, "https://retyped", Redacted });
+        AssertBlocked("slack.keys", new[] { "a", Redacted });
+        // Inserts and reorders keep every entry, so they need no replacePaths, but still move hidden values.
+        AssertBlocked("slack.keys", new[] { "new", Redacted, "a", "b" });
+        Assert.Empty(Save("slack.keys", new[] { "new", Redacted, "a", "b" }).ReplacePaths);
+        AssertBlocked("slack.keys", new[] { "a", "b", Redacted });
+        // Identical hidden values cannot say which one was removed; Gateway would keep the first ones.
+        AssertBlocked("slack.webhookUrls", new[] { Redacted });
+        AssertBlocked("slack.webhookUrls", new[] { Redacted, "https://new" });
+        AssertBlocked("slack.webhookUrls", new[] { "https://retyped", Redacted });
+        // Hidden values that stay at their index are restored correctly.
+        AssertAllowed("slack.webhookUrls", Array.Empty<string>(), replaces: true);
+        AssertAllowed("slack.webhookUrls", new[] { Redacted, Redacted, "https://new" }, replaces: false);
+        AssertAllowed("slack.webhookUrls", new[] { "https://one", "https://two" }, replaces: true);
+        AssertAllowed("slack.keys", new[] { Redacted, "a" }, replaces: true);
+        AssertAllowed("slack.keys", new[] { Redacted, "x", "b" }, replaces: true);
+
+        // Restoring is positional for id-keyed entries too, so a moved or reordered entry is unsafe.
+        AssertBlocked("agents.list", new[] { Agent("b", Redacted) });
+        AssertBlocked("agents.list", new[] { Agent("b", Redacted), Agent("a", Redacted) });
+        AssertAllowed("agents.list", new[] { Agent("a", Redacted) }, replaces: true);
+        AssertAllowed("agents.list", new[] { Agent("b", "retyped") }, replaces: true);
+        AssertAllowed("agents.list", new[] { Agent("a", Redacted), Agent("b", Redacted), Agent("c", "new") }, replaces: false);
+        Assert.True(Save("agents.list", new[] { Agent("a", Redacted) }).RemovesId);
+        Assert.False(Save("slack.keys", new[] { Redacted, "a" }).RemovesId);
+
+        // JSON-edited lists of objects without ids follow the same positional rule.
+        using var hooks = JsonDocument.Parse($$"""
+            { "hooks": [{ "name": "a", "url": "{{Redacted}}" }, { "name": "b", "url": "{{Redacted}}" }] }
+            """);
+        var hookPlan = ConfigEditorModel.PrepareSave(hooks.RootElement, new Dictionary<string, object?>
+        {
+            ["hooks"] = new[] { new Dictionary<string, object?> { ["name"] = "b", ["url"] = Redacted } },
+        }, null);
+        Assert.Equal(["hooks"], hookPlan.ShiftedRedactions);
+
+        // A hidden id is not an identity: Gateway would restore the first entry's id onto the second.
+        using var hiddenIdDocument = JsonDocument.Parse($$"""
+            { "agents": { "list": [{ "id": "{{Redacted}}", "token": "a" }, { "id": "{{Redacted}}", "token": "b" }] } }
+            """);
+        var hiddenIdPlan = ConfigEditorModel.PrepareSave(hiddenIdDocument.RootElement, new Dictionary<string, object?>
+        {
+            ["agents.list"] = new[] { new Dictionary<string, object?> { ["id"] = Redacted, ["token"] = "b" } },
+        }, null);
+        Assert.Equal(["agents.list"], hiddenIdPlan.ShiftedRedactions);
+        // Hidden ids may still be ids to an older Gateway, so the plain retry is disabled.
+        Assert.True(hiddenIdPlan.RemovesId);
+    }
+
+    [Fact]
+    public void PrepareSave_ChecksHiddenValuesInSiblingsOfAReplacedNestedList()
+    {
+        // Removing from one agent's tools sends agents.list[].urls, which Gateway applies to every agent.
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var document = JsonDocument.Parse($$"""
+            { "agents": { "list": [
+              { "id": "a", "urls": ["{{Redacted}}", "https://plain"] },
+              { "id": "b", "urls": ["https://x", "https://y"] }
+            ] } }
+            """);
+        using var edited = JsonDocument.Parse($$"""
+            [
+              { "id": "a", "urls": ["https://plain", "{{Redacted}}"] },
+              { "id": "b", "urls": ["https://x"] }
+            ]
+            """);
+
+        var plan = ConfigEditorModel.PrepareSave(document.RootElement,
+            new Dictionary<string, object?> { ["agents.list"] = edited.RootElement.Clone() }, null);
+
+        Assert.Equal(["agents.list[].urls"], plan.ReplacePaths);
+        Assert.Equal(["agents.list[].urls"], plan.ShiftedRedactions);
+    }
+
+    [Fact]
+    public void PrepareSave_BlocksANestedReplaceThatWouldAlsoReplaceASiblingsMergedList()
+    {
+        // agents.list[].tools in replacePaths replaces tools in every agent, not just the one that lost an id.
+        using var document = JsonDocument.Parse("""
+            { "agents": { "list": [
+              { "id": "a", "tools": [{ "id": "x" }, { "id": "y" }] },
+              { "id": "b", "tools": [{ "id": "z", "mode": "read" }] }
+            ] } }
+            """);
+        ConfigSavePlan Save(string json)
+        {
+            using var value = JsonDocument.Parse(json);
+            return ConfigEditorModel.PrepareSave(document.RootElement,
+                new Dictionary<string, object?> { ["agents.list"] = value.RootElement.Clone() }, null);
+        }
+
+        var mixed = Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }] }, { "id": "b", "tools": [{ "id": "z", "mode": "write" }] }]
+            """);
+        Assert.Equal(["agents.list[].tools"], mixed.MixedListEdits);
+        var duplicateSibling = Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }] }, { "id": "b", "tools": [{ "id": "z" }, { "id": "z" }] }]
+            """);
+        Assert.Equal(["agents.list[].tools"], duplicateSibling.MixedListEdits);
+
+        var removalOnly = Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }] }, { "id": "b", "tools": [{ "id": "z", "mode": "read" }] }]
+            """);
+        Assert.Empty(removalOnly.MixedListEdits);
+        Assert.Equal(["agents.list[].tools"], removalOnly.ReplacePaths);
+        Assert.Empty(Save("""
+            [{ "id": "a", "tools": [{ "id": "x" }, { "id": "y" }] }, { "id": "b", "tools": [{ "id": "z", "mode": "write" }] }]
+            """).MixedListEdits);
+    }
+
+    [Fact]
+    public void PrepareSave_BlocksReplacingAListWhoseRemainingEntriesHaveDuplicateChildIds()
+    {
+        // Removing agent "b" replaces agents.list, and a replace skips the duplicate-id check for tools inside "a".
+        using var document = JsonDocument.Parse("""
+            { "agents": { "list": [
+              { "id": "a", "tools": [{ "id": "x" }] },
+              { "id": "b" }
+            ] } }
+            """);
+        ConfigSavePlan Save(string json)
+        {
+            using var value = JsonDocument.Parse(json);
+            return ConfigEditorModel.PrepareSave(document.RootElement,
+                new Dictionary<string, object?> { ["agents.list"] = value.RootElement.Clone() }, null);
+        }
+
+        var duplicateChild = Save("""[{ "id": "a", "tools": [{ "id": "x" }, { "id": "x" }] }]""");
+        Assert.Equal(["agents.list"], duplicateChild.DuplicateIdReplaces);
+        var unique = Save("""[{ "id": "a", "tools": [{ "id": "x" }, { "id": "y" }] }]""");
+        Assert.Empty(unique.DuplicateIdReplaces);
+        Assert.Equal(["agents.list"], unique.ReplacePaths);
+    }
+
+    [Fact]
+    public void PrepareSave_ClearingAListWithHiddenIdsDisablesThePlainRetry()
+    {
+        // An older Gateway merges this list by its (hidden) ids and would keep every entry.
+        using var document = JsonDocument.Parse("""
+            { "hooks": [{ "id": "__OPENCLAW_REDACTED__", "url": "a" }, { "id": "__OPENCLAW_REDACTED__", "url": "b" }] }
+            """);
+
+        var plan = ConfigEditorModel.PrepareSave(document.RootElement,
+            new Dictionary<string, object?> { ["hooks"] = Array.Empty<object?>() }, null);
+
+        Assert.Equal(["hooks"], plan.ReplacePaths);
+        Assert.True(plan.RemovesId);
+    }
+
+    [Fact]
+    public void PrepareSave_BlocksDroppingSomeIdenticalHiddenEntriesInNestedAndIdKeyedLists()
+    {
+        // Identical hidden entries are restored by position, so keeping only some of them keeps the wrong ones.
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var document = JsonDocument.Parse($$"""
+            {
+              "channels": { "slack": { "accounts": { "main": { "webhookUrls": ["{{Redacted}}", "{{Redacted}}", "https://plain"] } } } },
+              "agents": { "list": [{ "id": "a", "urls": ["{{Redacted}}", "{{Redacted}}"] }, { "id": "b", "urls": [] }] },
+              "hooks": [{ "url": "{{Redacted}}" }, { "url": "{{Redacted}}" }]
+            }
+            """);
+        ConfigSavePlan Save(string path, string json)
+        {
+            using var value = JsonDocument.Parse(json);
+            return ConfigEditorModel.PrepareSave(document.RootElement,
+                new Dictionary<string, object?> { [path] = value.RootElement.Clone() }, null);
+        }
+
+        const string Urls = "channels.slack.accounts.main.webhookUrls";
+        Assert.Equal([Urls], Save(Urls, $$"""["{{Redacted}}", "https://plain"]""").ShiftedRedactions);
+        var dropAll = Save(Urls, """["https://plain"]""");
+        Assert.Empty(dropAll.ShiftedRedactions);
+        Assert.Equal([Urls], dropAll.ReplacePaths);
+        Assert.Empty(Save(Urls, $$"""["{{Redacted}}", "{{Redacted}}"]""").ShiftedRedactions);
+
+        Assert.Equal(["agents.list[].urls"],
+            Save("agents.list", $$"""[{ "id": "a", "urls": ["{{Redacted}}"] }, { "id": "b", "urls": [] }]""").ShiftedRedactions);
+        var emptied = Save("agents.list", """[{ "id": "a", "urls": [] }, { "id": "b", "urls": [] }]""");
+        Assert.Empty(emptied.ShiftedRedactions);
+        Assert.Equal(["agents.list[].urls"], emptied.ReplacePaths);
+        // Distinct id-keyed entries are not duplicates, so removing a whole entry is still allowed.
+        var removedB = Save("agents.list", $$"""[{ "id": "a", "urls": ["{{Redacted}}", "{{Redacted}}"] }]""");
+        Assert.Empty(removedB.ShiftedRedactions);
+        Assert.Equal(["agents.list"], removedB.ReplacePaths);
+
+        Assert.Equal(["hooks"], Save("hooks", $$"""[{ "url": "{{Redacted}}" }]""").ShiftedRedactions);
+        Assert.Empty(Save("hooks", "[]").ShiftedRedactions);
+    }
+
+    [Fact]
+    public void PrepareSave_MarksIdRemovalsEvenWhenTheDraftHasDuplicateIds()
+    {
+        using var document = JsonDocument.Parse("""{ "agents": { "list": [{ "id": "a" }, { "id": "b" }] } }""");
+        using var duplicated = JsonDocument.Parse("""[{ "id": "a" }, { "id": "a" }]""");
+
+        var plan = ConfigEditorModel.PrepareSave(document.RootElement,
+            new Dictionary<string, object?> { ["agents.list"] = duplicated.RootElement.Clone() }, null);
+
+        // The duplicate is left to the Gateway's rejection, but older Gateways must not report success.
+        Assert.Empty(plan.ReplacePaths);
+        Assert.True(plan.RemovesId);
+    }
+    [Fact]
+    public void PrepareSave_TreatsHiddenListsAsChangedWhenTheSaveIsStale()
+    {
+        // Another writer may have rotated a hidden value; both snapshots still show the placeholder.
+        const string Redacted = "__OPENCLAW_REDACTED__";
+        using var snapshot = JsonDocument.Parse($$"""{ "slack": { "webhookUrls": ["{{Redacted}}", "https://plain"] } }""");
+        var changes = new Dictionary<string, object?> { ["slack.webhookUrls"] = new[] { Redacted } };
+
+        var stale = ConfigEditorModel.PrepareSave(snapshot.RootElement, changes, Origins(changes, snapshot.RootElement));
+        Assert.Equal(["slack.webhookUrls"], stale.ReplacePaths);
+        Assert.Equal(["slack.webhookUrls"], stale.Conflicts);
+        Assert.Empty(ConfigEditorModel.PrepareSave(snapshot.RootElement, changes, null).Conflicts);
+    }
+
+    [Fact]
+    public void PrepareSave_ReportsRemovalsFromArraysAnotherWriterChanged()
+    {
+        using var editBase = JsonDocument.Parse(
+            """{ "tools": { "allow": ["read", "write"], "deny": ["exec"] }, "agents": { "list": [{ "id": "a" }, { "id": "b" }] } }""");
+        // Another writer appended to tools.allow and added agent c before this stale save was retried.
+        using var current = JsonDocument.Parse(
+            """{ "tools": { "allow": ["read", "write", "web"], "deny": ["exec"] }, "agents": { "list": [{ "id": "a" }, { "id": "b" }, { "id": "c" }] } }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["tools.allow"] = new object?[] { "read" },
+            ["tools.deny"] = new object?[] { "rm" },
+            ["agents.list"] = new object?[] { new Dictionary<string, object?> { ["id"] = "a" } },
+        };
+
+        var plan = ConfigEditorModel.PrepareSave(current.RootElement, changes, Origins(changes, editBase.RootElement));
+        var (replacePaths, conflicts) = (plan.ReplacePaths, plan.Conflicts);
+
+        Assert.Equal(["agents.list", "tools.allow", "tools.deny"], replacePaths);
+        Assert.Equal(["agents.list", "tools.allow"], conflicts);
+        Assert.Empty(ConfigEditorModel.PrepareSave(current.RootElement, changes, null).Conflicts);
+
+        // Another writer emptied a list the user had narrowed: nothing is removed from the refreshed
+        // config, but saving would resurrect the user's remaining entries.
+        using var emptied = JsonDocument.Parse("""{ "tools": { "allow": [], "deny": ["exec"] } }""");
+        var narrowed = new Dictionary<string, object?> { ["tools.allow"] = new object?[] { "read" } };
+        var emptiedSave = ConfigEditorModel.PrepareSave(emptied.RootElement, narrowed, Origins(narrowed, editBase.RootElement));
+        Assert.Empty(emptiedSave.ReplacePaths);
+        Assert.Equal(["tools.allow"], emptiedSave.Conflicts);
+
+        // Only drafts whose origin differs from the save base are checked.
+        var toolsOnly = new Dictionary<string, JsonElement> { ["tools.allow"] = editBase.RootElement };
+        Assert.Equal(["tools.allow"], ConfigEditorModel.PrepareSave(current.RootElement, changes, toolsOnly).Conflicts);
+    }
+
+    [Fact]
+    public void PrepareSave_TreatsARemovalPathThatCannotBeResolvedAsChanged()
+    {
+        // A dotted key cannot be addressed by a dotted path, so the comparison must not pass by default.
+        using var editBase = JsonDocument.Parse("""{ "a": { "vendor": { "vendor.urls": ["x", "y"] } } }""");
+        using var current = JsonDocument.Parse("""{ "a": { "vendor": { "vendor.urls": ["x", "z"] } } }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["a.vendor"] = new Dictionary<string, object?> { ["vendor.urls"] = new object?[] { "x" } },
+        };
+
+        Assert.Equal(["a.vendor.vendor.urls"], ConfigEditorModel.PrepareSave(
+            current.RootElement, changes, Origins(changes, editBase.RootElement)).Conflicts);
+    }
+
+    private static Dictionary<string, JsonElement> Origins(IReadOnlyDictionary<string, object?> changes, JsonElement origin) =>
+        changes.Keys.ToDictionary(path => path, _ => origin);
+
+    [Fact]
+    public void ConfigPageRefusesConflictingOrShiftedSavesAndRequiresReplacePathsForIdRemovals()
+    {
+        // Tray.Tests cannot drive ConfigPage saves; the mounted UI tests cover the conflict flows.
+        var source = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Pages", "ConfigPage.xaml.cs"));
+        Assert.Contains("if (plan.Conflicts.Count > 0)", source);
+        Assert.Contains("if (plan.ShiftedRedactions.Count > 0)", source);
+        Assert.Contains("requireReplacePaths: plan.RemovesId", source);
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_IsEmptyForAppendsReordersAndNewArrays()
+    {
+        using var document = JsonDocument.Parse("""{ "tools": { "allow": ["read", "write"] } }""");
+        var changes = new Dictionary<string, object?>
+        {
+            ["tools.allow"] = new object?[] { "write", "read", "exec" },
+            ["tools.deny"] = new object?[] { "exec" },
+        };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        Assert.Empty(ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
+
+    [Fact]
+    public void DestructiveArrayPaths_ListsNestedArraysReplacedThroughAnObjectChange()
+    {
+        using var document = JsonDocument.Parse("""{ "tools": { "allow": ["read", "write"], "mode": "on" } }""");
+        using var tools = JsonDocument.Parse("""{ "allow": ["read"], "mode": "off" }""");
+        var changes = new Dictionary<string, object?> { ["tools"] = tools.RootElement.Clone() };
+
+        var updated = ConfigEditorModel.ApplyChanges(document.RootElement, changes);
+
+        Assert.Equal(["tools.allow"], ConfigEditorModel.DestructiveArrayPaths(document.RootElement, updated, changes));
+    }
 }
