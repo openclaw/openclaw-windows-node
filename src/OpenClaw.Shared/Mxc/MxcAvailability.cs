@@ -101,37 +101,28 @@ public sealed class MxcAvailability
     }
 
     private const string ProbeFailurePrefix = "[mxc] operation=probe-failed";
+    private const string ProbePathPlaceholder = "<path>";
     private static readonly TimeSpan ProbePathPatternTimeout = TimeSpan.FromMilliseconds(250);
 
-    // Runs after TokenSanitizer, whose profile redaction needs the full path. Reduces drive, UNC, \\?\,
-    // %USERPROFILE% and multi-separator paths (including JSON-escaped forms) to their final segment, so
-    // directory names are not logged. A path ending at a `Users\<name>` folder becomes %USERPROFILE%.
-    // Rooted directory names may contain spaces, such as `Program Files`; separators, quotes and line
-    // breaks end a path. The final segment is kept, so a path ending at a share or a spaced name can
-    // still log that segment or its later words.
+    // Runs after TokenSanitizer. Replaces each rooted path (drive `X:\` or `X:/`, UNC or `\\?\` including
+    // JSON-escaped forms and sanitizer host tokens, `//host/`, or %USERPROFILE%) through to the next quote
+    // or line break with a fixed placeholder, so no directory, share, server or user name can be logged.
+    // Unrooted text such as `HKLM\SOFTWARE\...` or `\d+` is left alone.
     private static readonly System.Text.RegularExpressions.Regex ProbePathPattern = new(
         """
-        (?<![^\s"'(=\[{,;:])
-        (?<dir>
-          (?:\\{2,}\?\\+(?:UNC\\+|[A-Za-z]:\\+)?|\\{2,}|[A-Za-z]:[\\/]+|%USERPROFILE%(?:\x20+[^\\/\s"'<>|*?:]+)*[\\/]+)
-          (?:[^\\/\s"'<>|*?:]+(?:\x20+[^\\/\s"'<>|*?:]+)*[\\/]+)*
-          |
-          [^\\/\s"'<>|*?:=]*(?:[\\/]+[^\\/\s"'<>|*?:]+){1,}[\\/]+
+        (?:
+          (?<![A-Za-z0-9])[A-Za-z]:[\\/]
+          | \\{2,}(?:\?\\|[^\\/\s"]+[\\/])
+          | (?<![:/])//[^/\s"]+/
+          | %USERPROFILE%
         )
-        (?<leaf>[^\\/\s"'<>|*?:,;)\]}]+)
+        [^"\r\n\u0085\u2028\u2029]*
         """,
         System.Text.RegularExpressions.RegexOptions.IgnorePatternWhitespace |
         System.Text.RegularExpressions.RegexOptions.CultureInvariant,
         ProbePathPatternTimeout);
 
-    private static readonly System.Text.RegularExpressions.Regex UsersDirectoryPattern = new(
-        @"(?:^|[\\/])Users[\\/]+$",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase |
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant,
-        ProbePathPatternTimeout);
-
-    private static string ShortenProbePaths(string value) => ProbePathPattern.Replace(value, match =>
-        UsersDirectoryPattern.IsMatch(match.Groups["dir"].Value) ? "%USERPROFILE%" : match.Groups["leaf"].Value);
+    private static string ShortenProbePaths(string value) => ProbePathPattern.Replace(value, ProbePathPlaceholder);
 
     // Exception members such as Message are virtual; a throwing override must not skip Probe's fallback result.
     private static string SafeFormatProbeFailure(Exception exception)
