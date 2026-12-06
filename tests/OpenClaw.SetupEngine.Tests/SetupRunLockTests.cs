@@ -54,7 +54,7 @@ public class SetupRunLockTests : IDisposable
         {
             Assert.False(SetupRunLock.TryAcquire(otherProfileDataDir, _localDir, out var second, out var message));
             Assert.Null(second);
-            Assert.Contains("Another OpenClaw setup run", message);
+            Assert.Contains("OpenClaw Companion or another setup run", message);
             Assert.Contains(_localDir, message);
 
             // The refused admission must not keep the other profile's run lock.

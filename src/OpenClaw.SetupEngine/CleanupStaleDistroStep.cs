@@ -180,7 +180,7 @@ public sealed class CleanupStaleDistroStep : SetupStep
             $"Existing WSL distro or data '{distroName}' is not proven app-owned: {failure}",
             "preserve existing data");
         var recovery = ctx.Config.Headless
-            ? "Rerun SetupEngine with --confirm-destructive to delete it."
+            ? "Remove it yourself, then retry; or run OpenClaw setup interactively and confirm its permanent replacement."
             : "Return to the start of OpenClaw setup and explicitly confirm its permanent replacement.";
         return StepResult.Terminal(
             $"Existing WSL distro or data for '{distroName}' is not proven to be managed by OpenClaw and was preserved. {recovery}");

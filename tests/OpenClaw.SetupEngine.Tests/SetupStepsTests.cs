@@ -800,7 +800,8 @@ public class SetupStepsTests : IDisposable
             expectedInstallPath);
 
         Assert.NotNull(result);
-        Assert.Contains("--confirm-destructive", result!.Message);
+        Assert.Contains("Remove it yourself", result!.Message);
+        Assert.DoesNotContain("--confirm-destructive", result.Message);
     }
 
     [Fact]
@@ -4635,7 +4636,16 @@ public class SetupStepsTests : IDisposable
         Assert.Equal("someone else's file", await File.ReadAllTextAsync(installPath));
         Assert.DoesNotContain(commands.Calls, c => c.Arguments.Contains("--install"));
         if (headless)
-            Assert.Contains("--confirm-destructive", result.Message);
+        {
+            // The shipped entry point rejects --confirm-destructive, so the guidance must name
+            // an action headless users can actually take.
+            Assert.Contains("Move or remove it, then rerun headless setup.", result.Message);
+            Assert.DoesNotContain("--confirm-destructive", result.Message);
+        }
+        else
+        {
+            Assert.Contains("Remove it manually", result.Message);
+        }
     }
 
     [Fact]

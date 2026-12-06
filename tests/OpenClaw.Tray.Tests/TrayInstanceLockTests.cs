@@ -22,6 +22,17 @@ public sealed class TrayInstanceLockTests
         Assert.Equal(AppIdentity.MutexBaseName, TrayInstanceLock.GetMutexName(""));
     }
 
+    [Fact]
+    public void GetMutexName_NormalizesEquivalentSpellingsOfOneDataDirectory()
+    {
+        var canonical = TrayInstanceLock.GetMutexName(@"C:\Data\Profiles\Automation");
+
+        Assert.Equal(canonical, TrayInstanceLock.GetMutexName(@"c:\data\profiles\automation"));
+        Assert.Equal(canonical, TrayInstanceLock.GetMutexName(@"C:\Data\Profiles\Automation\"));
+        Assert.Equal(canonical, TrayInstanceLock.GetMutexName(@"C:\Data\Other\..\Profiles\Automation"));
+        Assert.NotEqual(canonical, TrayInstanceLock.GetMutexName(@"C:\Data\Profiles\Other"));
+    }
+
     /// <summary>Order 1: a tray owns the mutex first; setup must refuse instead of running.</summary>
     [Fact]
     public void TryAcquire_WhenTrayAlreadyOwnsMutex_ReportsAlreadyInUseWithoutTakingIt()

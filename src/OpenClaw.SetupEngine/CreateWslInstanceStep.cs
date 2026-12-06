@@ -186,7 +186,7 @@ public sealed class CreateWslInstanceStep : SetupStep
             $"File at app-managed WSL install path '{installPath}' is not proven OpenClaw-owned",
             "preserve existing data");
         var recovery = ctx.Config.Headless
-            ? "Rerun SetupEngine with --confirm-destructive to replace it."
+            ? "Move or remove it, then rerun headless setup."
             : "Remove it manually, or return to the start of OpenClaw setup and confirm its permanent replacement.";
         return StepResult.Terminal(
             $"A file that OpenClaw does not own occupies the app-managed WSL install path '{installPath}' and was preserved. {recovery}");

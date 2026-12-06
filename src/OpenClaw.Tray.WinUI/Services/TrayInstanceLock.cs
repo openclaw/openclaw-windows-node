@@ -27,8 +27,27 @@ internal static class TrayInstanceLock
         if (string.IsNullOrEmpty(dataDirOverride))
             return AppIdentity.MutexBaseName;
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(dataDirOverride));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(NormalizeDataDirKey(dataDirOverride)));
         return $"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}";
+    }
+
+    /// <summary>
+    /// One profile must produce one name: the same directory spelled with different casing, a
+    /// trailing separator, or relative segments otherwise yields a second mutex for the same
+    /// state. Unresolvable input still gets a stable name from its raw spelling.
+    /// </summary>
+    private static string NormalizeDataDirKey(string dataDirOverride)
+    {
+        try
+        {
+            var full = Path.GetFullPath(dataDirOverride)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return full.Length == 0 ? dataDirOverride : full.ToUpperInvariant();
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return dataDirOverride;
+        }
     }
 
     /// <summary>

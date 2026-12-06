@@ -20,7 +20,9 @@ namespace OpenClawTray;
 /// identity and are shared across OPENCLAW_TRAY_DATA_DIR profiles. Without --replace-existing
 /// the engine receives --preserve-existing: it re-checks admission while holding SetupRunLock's
 /// shared-target lock, and CleanupStaleDistroStep refuses to remove any distro. The whole run
-/// holds the tray's single-instance mutex, so a normal startup cannot overlap it.
+/// holds the tray's single-instance mutex for this profile, and the engine also opens the shared
+/// setup-target lock exclusively, so a tray holding a <see cref="SetupTargetLease"/> in any
+/// profile cannot have the shared WSL distro replaced underneath it.
 /// </remarks>
 internal static class CliSetupHandler
 {
@@ -37,9 +39,17 @@ internal static class CliSetupHandler
         ParentConsole.Attach();
         try
         {
-            // Off the WinUI dispatcher: ExistingConfigDetector.Detect and other setup helpers
-            // block on async work, which deadlocks under the UI synchronization context.
-            Environment.Exit(await Task.Run(() => RunCoreAsync(args)));
+            var request = TryAdmit(args, out var exitCode);
+            if (request is null)
+            {
+                Environment.Exit(exitCode);
+                return;
+            }
+
+            // The pipeline stays off the WinUI dispatcher: ExistingConfigDetector.Detect and
+            // other setup helpers block on async work, which deadlocks under the UI
+            // synchronization context.
+            Environment.Exit(await Task.Run(() => RunCoreAsync(request)));
         }
         catch (Exception ex)
         {
@@ -50,13 +60,25 @@ internal static class CliSetupHandler
         }
     }
 
-    private static async Task<int> RunCoreAsync(string[] args)
+    /// <summary>
+    /// Parses the command line and takes everything that must outlive the pipeline. A Windows
+    /// mutex belongs to the thread that takes it, so admission runs on the entry thread and keeps
+    /// the handle for the process lifetime instead of a thread-pool thread that may retire.
+    /// </summary>
+    private static CliSetupRequest? TryAdmit(string[] args, out int exitCode)
     {
+        exitCode = 0;
         if (!CliSetupCommandLine.TryParse(args, out var request, out var error))
-            return Fail(2, error!);
+        {
+            exitCode = Fail(2, error!);
+            return null;
+        }
 
         if (PackageHelper.IsPackaged)
-            return Fail(2, "Headless setup is not available in the packaged (MSIX) app. Run setup from the app instead.");
+        {
+            exitCode = Fail(2, "Headless setup is not available in the packaged (MSIX) app. Run setup from the app instead.");
+            return null;
+        }
 
         switch (TrayInstanceLock.TryAcquire(
                     Environment.GetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR"),
@@ -64,16 +86,26 @@ internal static class CliSetupHandler
                     out var instanceLockError))
         {
             case TrayInstanceLockResult.AlreadyInUse:
-                return Fail(2, "OpenClaw is running for this data directory. Quit it before running headless setup.");
+                exitCode = Fail(2, "OpenClaw is running for this data directory. Quit it before running headless setup.");
+                return null;
             case TrayInstanceLockResult.Unavailable:
-                return Fail(2, $"Headless setup could not take the OpenClaw single-instance lock: {instanceLockError}");
+                exitCode = Fail(2, $"Headless setup could not take the OpenClaw single-instance lock: {instanceLockError}");
+                return null;
         }
 
         // A completed Store migration retires this unpackaged install; setup must not recreate its
         // gateway. The guidance that normal startup shows in a dialog goes to stderr here.
         if (InnoMigrationStartupGuard.TryGetStopGuidance(out s_migrationLease, out var migrationGuidanceKey))
-            return Fail(2, LocalizationHelper.GetString(migrationGuidanceKey));
+        {
+            exitCode = Fail(2, LocalizationHelper.GetString(migrationGuidanceKey));
+            return null;
+        }
 
+        return request;
+    }
+
+    private static async Task<int> RunCoreAsync(CliSetupRequest request)
+    {
         var dataDir = AppIdentity.ResolveRoamingDataDirectory();
         var localDataDir = AppIdentity.ResolveSetupLocalDataDirectory();
         if (!request.Force)

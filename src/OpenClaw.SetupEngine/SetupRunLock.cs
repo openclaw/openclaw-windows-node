@@ -5,14 +5,18 @@ namespace OpenClaw.SetupEngine;
 /// (<c>dataDir\setup.lock</c>) and the shared-target lock (<c>localDataDir\setup-target.lock</c>).
 /// Profiles with different OPENCLAW_TRAY_DATA_DIR values share the app identity's WSL distro,
 /// Local AI files, and local setup directory, so the target lock serializes setup, uninstall,
-/// and setup windows across profiles. A different local data directory with the same distro
+/// and setup windows across profiles. It also excludes a running tray, which holds a
+/// <see cref="SetupTargetLease"/> on the same file for its whole lifetime, because the profile
+/// mutex does not identify the target. A different local data directory with the same distro
 /// name is not serialized here; <see cref="CleanupStaleDistroStep"/>'s path-bound ownership
 /// check refuses that distro instead. Callers re-check replacement admission after acquiring it.
 /// </summary>
 public sealed class SetupRunLock : IDisposable
 {
     private const string RunLockFileName = "setup.lock";
-    private const string TargetLockFileName = "setup-target.lock";
+
+    /// <summary>Shared-target file a running tray leases and a setup run opens exclusively.</summary>
+    public const string TargetLockFileName = "setup-target.lock";
 
     private readonly FileStream _runStream;
     private readonly string _runPath;
@@ -48,7 +52,8 @@ public sealed class SetupRunLock : IDisposable
             if (!TryOpen(
                     localDataDir,
                     targetPath,
-                    $"Another OpenClaw setup run is using the shared setup data in {localDataDir}. Wait for it to finish, then retry. Lock file: {targetPath}",
+                    $"OpenClaw Companion or another setup run is using the shared WSL setup data in '{localDataDir}'. " +
+                    $"Quit it, or wait for the other setup run to finish, then retry. Lock file: {targetPath}",
                     out targetStream,
                     out message))
             {
@@ -74,30 +79,55 @@ public sealed class SetupRunLock : IDisposable
         out FileStream? stream,
         out string? message)
     {
-        Directory.CreateDirectory(directory);
+        stream = null;
         try
         {
-            stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            stream.SetLength(0);
-            using var writer = new StreamWriter(stream, leaveOpen: true) { AutoFlush = true };
-            writer.WriteLine($"pid={Environment.ProcessId}");
-            writer.WriteLine($"startedUtc={DateTimeOffset.UtcNow:O}");
-            stream.Flush(flushToDisk: true);
-            message = null;
-            return true;
+            Directory.CreateDirectory(directory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            message = $"Cannot prepare setup lock directory '{directory}': {ex.Message}";
+            return false;
+        }
+
+        FileStream file;
+        try
+        {
+            file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
         catch (IOException)
         {
-            stream = null;
             message = busyMessage;
             return false;
         }
         catch (UnauthorizedAccessException ex)
         {
-            stream = null;
             message = $"Cannot create setup lock at {path}: {ex.Message}";
             return false;
         }
+
+        try
+        {
+            file.SetLength(0);
+            using (var writer = new StreamWriter(file, leaveOpen: true) { AutoFlush = true })
+            {
+                writer.WriteLine($"pid={Environment.ProcessId}");
+                writer.WriteLine($"startedUtc={DateTimeOffset.UtcNow:O}");
+            }
+            file.Flush(flushToDisk: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The lock must not outlive a failed admission: a retained handle would report
+            // "another setup is active" for the rest of this process's life.
+            file.Dispose();
+            message = $"Cannot write setup lock at {path}: {ex.Message}";
+            return false;
+        }
+
+        stream = file;
+        message = null;
+        return true;
     }
 
     public void Dispose()

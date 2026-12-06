@@ -248,6 +248,16 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     // Do not release during managed shutdown: a failed service disposal may leave state
     // writers running. Windows closes this handle only when the process terminates.
     private IDisposable? _innoMigrationLease;
+
+    // Shared, target-wide admission for the app-owned WSL setup target. The profile mutex does
+    // not identify the target, so this lease is what makes a setup run in another profile refuse
+    // to replace the distro this tray is using. Released while an in-process setup window runs.
+    private const int SetupTargetLeaseRetryAttempts = 60;
+    private static readonly TimeSpan SetupTargetLeaseRetryDelay = TimeSpan.FromSeconds(10);
+    private OpenClaw.SetupEngine.SetupTargetLease? _setupTargetLease;
+    private readonly object _setupTargetLeaseGate = new();
+    private bool _setupTargetLeaseSuspended;
+    private bool _setupTargetLeaseRetrying;
     private NativeRestartRecoveryStore? _nativeRestartRecovery;
     private Microsoft.UI.Dispatching.DispatcherQueue? _dispatcherQueue;
     private AppState? _appState;
@@ -876,6 +886,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     AutoStartManager.ApplySetupPreferenceAsync, ct),
                 GetSettingsStore: () => SettingsStore,
                 MainWindowVisibilityChanged: visible => _desktopCompanion?.SetMainWindowVisibility(visible),
+                SuspendSetupTargetLease: SuspendSetupTargetLease,
+                ResumeSetupTargetLease: ResumeSetupTargetLease,
                 OpenSetupDashboard: async (completion, path, ct) =>
                 {
                     var launcher = CreateDashboardLauncher(() =>
@@ -1150,6 +1162,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             Logger.Error($"Onboarding failed during launch (tray remains available): {ex}");
         }
+
+        // Hold the shared WSL setup target so a headless setup run in another profile cannot
+        // replace the distro this tray uses. Deferred until after the first-run setup decision,
+        // because that in-process setup needs the same target exclusively.
+        AcquireSetupTargetLease();
 
         // Packaged builds must reconcile auto-start with Windows after settings load.
         // Nothing else does: SettingsChangeCoordinator.Apply only runs on a settings
@@ -4101,6 +4118,96 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 ?? OpenClaw.Connection.RoleConnectionState.Idle,
             ActiveGatewaySshTunnel = activeGateway?.SshTunnel
         };
+    }
+
+    /// <summary>
+    /// Takes the shared lease on the app identity's WSL setup target. A tray in any profile holds
+    /// it so every setup and uninstall run refuses to replace the distro it is using, because the
+    /// per-profile mutex does not identify the shared WSL target.
+    /// </summary>
+    private void AcquireSetupTargetLease()
+    {
+        var retry = false;
+        lock (_setupTargetLeaseGate)
+        {
+            if (!TryTakeSetupTargetLeaseLocked(out var message))
+            {
+                Logger.Warn($"Shared WSL setup target lease not held: {message}");
+                retry = !_setupTargetLeaseRetrying && !_setupTargetLeaseSuspended;
+                _setupTargetLeaseRetrying |= retry;
+            }
+        }
+
+        if (retry)
+            ObserveBackgroundFault(RetrySetupTargetLeaseAsync(), "[App] Setup target lease retry failed");
+    }
+
+    /// <summary>Caller holds <see cref="_setupTargetLeaseGate"/>.</summary>
+    private bool TryTakeSetupTargetLeaseLocked(out string? message)
+    {
+        _setupTargetLease?.Dispose();
+        _setupTargetLease = null;
+        if (_setupTargetLeaseSuspended)
+        {
+            message = "Setup is running in this process.";
+            return false;
+        }
+
+        return OpenClaw.SetupEngine.SetupTargetLease.TryAcquire(
+            AppIdentity.ResolveSetupLocalDataDirectory(), out _setupTargetLease, out message);
+    }
+
+    /// <summary>Releases the shared lease so this process can run setup against the same target.</summary>
+    private void SuspendSetupTargetLease()
+    {
+        lock (_setupTargetLeaseGate)
+        {
+            _setupTargetLeaseSuspended = true;
+            _setupTargetLease?.Dispose();
+            _setupTargetLease = null;
+        }
+    }
+
+    private void ResumeSetupTargetLease()
+    {
+        lock (_setupTargetLeaseGate)
+        {
+            _setupTargetLeaseSuspended = false;
+        }
+
+        AcquireSetupTargetLease();
+    }
+
+    /// <summary>
+    /// Waits out a setup run that already owns the shared target, so this tray holds the lease
+    /// once that run finishes. Bounded: a tray that never wins it behaves as before.
+    /// </summary>
+    private async Task RetrySetupTargetLeaseAsync()
+    {
+        try
+        {
+            for (var attempt = 0; attempt < SetupTargetLeaseRetryAttempts; attempt++)
+            {
+                await Task.Delay(SetupTargetLeaseRetryDelay);
+                lock (_setupTargetLeaseGate)
+                {
+                    if (_setupTargetLease is { IsHeld: true } || _setupTargetLeaseSuspended)
+                        return;
+                    if (TryTakeSetupTargetLeaseLocked(out _))
+                        return;
+                }
+            }
+
+            Logger.Warn(
+                $"Shared WSL setup target lease was not acquired after {SetupTargetLeaseRetryAttempts} attempts.");
+        }
+        finally
+        {
+            lock (_setupTargetLeaseGate)
+            {
+                _setupTargetLeaseRetrying = false;
+            }
+        }
     }
 
     private async Task ShowOnboardingAsync()
