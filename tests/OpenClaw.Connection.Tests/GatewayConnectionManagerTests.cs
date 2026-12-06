@@ -1124,6 +1124,48 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.DoesNotContain("ws://127.0.0.1:18789", _factory.CreatedGatewayUrls);
     }
 
+    // A connect whose wait is cancelled never acquires the transition lock, so its arrival alone
+    // must stop the startup connect ahead of it from arming a retry.
+    [Fact]
+    public async Task NativeGateway_ConnectCancelledWhileWaitingStopsStartupFromArmingRetry()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var ensureEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEnsure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ensureCount = 0;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            DuringEnsure = async _ =>
+            {
+                ensureEntered.TrySetResult();
+                await releaseEnsure.Task;
+            },
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        var startup = manager.ConnectAsync();
+        await ensureEntered.Task.WaitAsync(StepTimeout);
+        using var userCts = new CancellationTokenSource();
+        var userConnect = manager.ConnectAsync(null, userCts.Token);
+        userCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => userConnect.WaitAsync(StepTimeout));
+        releaseEnsure.SetResult();
+        await startup.WaitAsync(StepTimeout);
+        delay.Release();
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+
+        Assert.Equal(0, delay.CallCount);
+        Assert.Equal(1, Volatile.Read(ref ensureCount));
+        Assert.Empty(_factory.CreatedGatewayUrls);
+        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
+            e => e.Message.StartsWith("Retrying endpoint verification", StringComparison.Ordinal));
+    }
+
     // The setup code's forced bootstrap credential applies only to its own attempt, so a retry
     // armed there would reconnect with the stored device credential instead.
     [Fact]

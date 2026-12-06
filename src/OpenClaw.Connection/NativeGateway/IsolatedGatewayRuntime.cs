@@ -773,6 +773,8 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
     {
         WindowsTcpListenerSnapshotResult first = _capture();
         if (!first.Ipv4Complete || !first.Ipv6Complete)
+            // Shares the changed-snapshot reason, so callers that treat a changed snapshot as temporary
+            // (the reconnect loop and setup restart recovery) also re-observe an incomplete one.
             return Unknown("The Gateway listener snapshot is incomplete.",
                 GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged);
         WindowsTcpListenerInfo[] listeners = first.Listeners.Where(listener => listener.Port == port).ToArray();

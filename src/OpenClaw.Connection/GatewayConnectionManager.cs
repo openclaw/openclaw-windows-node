@@ -119,6 +119,10 @@ public sealed class GatewayConnectionManager :
     private CancellationTokenSource? _endpointAuthorizationRetryCts;
     // Makes cancelling a retry and that retry's client handoff mutually exclusive.
     private readonly object _endpointAuthorizationRetryGate = new();
+    // Advanced under the gate by every retry cancellation, which every user command performs as it
+    // arrives. A connect only arms a retry if no user command arrived since it started, so a command
+    // whose wait was cancelled still supersedes a retry that the connect ahead of it would arm.
+    private long _endpointAuthorizationRetryEpoch;
 
     /// <summary>Latest scheduled initial-connect retry, so tests can await its outcome.</summary>
     internal Task EndpointAuthorizationRetryCompletion =>
@@ -367,6 +371,9 @@ public sealed class GatewayConnectionManager :
         CancellationToken endpointAuthorizationRetryCallerToken = default,
         bool allowEndpointAuthorizationRetry = true)
     {
+            long retryEpoch;
+            lock (_endpointAuthorizationRetryGate)
+                retryEpoch = _endpointAuthorizationRetryEpoch;
             var id = gatewayId ?? _registry.ActiveGatewayId;
             if (id == null)
             {
@@ -514,7 +521,8 @@ public sealed class GatewayConnectionManager :
                         endpointAuthorizationRetrySource is null
                             ? externalCancellationToken
                             : endpointAuthorizationRetryCallerToken,
-                        endpointAuthorizationRetry);
+                        endpointAuthorizationRetry,
+                        retryEpoch);
                 }
                 return;
             }
@@ -3657,7 +3665,8 @@ public sealed class GatewayConnectionManager :
         long generation,
         CancellationToken operationToken,
         CancellationToken callerCancellationToken,
-        int completedRetries)
+        int completedRetries,
+        long retryEpoch)
     {
         if (completedRetries >= EndpointAuthorizationRetryDelays.Count)
         {
@@ -3668,18 +3677,29 @@ public sealed class GatewayConnectionManager :
         }
 
         var delay = EndpointAuthorizationRetryDelays[completedRetries];
-        _diagnostics.Record(
-            "setup",
-            $"Retrying endpoint verification in {delay.TotalSeconds:0}s",
-            "Credentials stay withheld until Gateway ownership is verified.");
         // A fresh source per attempt, linked directly to the original caller's token rather than
         // to the previous attempt, so each source is disposed when its own attempt ends.
         var retryCts = callerCancellationToken.CanBeCanceled
             ? CancellationTokenSource.CreateLinkedTokenSource(callerCancellationToken)
             : new CancellationTokenSource();
-        EndpointAuthorizationRetrySourceCreated?.Invoke(retryCts);
+        bool armed;
         lock (_endpointAuthorizationRetryGate)
-            _endpointAuthorizationRetryCts = retryCts;
+        {
+            armed = _endpointAuthorizationRetryEpoch == retryEpoch;
+            if (armed)
+                _endpointAuthorizationRetryCts = retryCts;
+        }
+        if (!armed)
+        {
+            retryCts.Dispose();
+            _diagnostics.Record("setup", "Cancelled the pending endpoint verification retry");
+            return;
+        }
+        EndpointAuthorizationRetrySourceCreated?.Invoke(retryCts);
+        _diagnostics.Record(
+            "setup",
+            $"Retrying endpoint verification in {delay.TotalSeconds:0}s",
+            "Credentials stay withheld until Gateway ownership is verified.");
         var retryToken = retryCts.Token;
         var retry = RetryAsync();
         Volatile.Write(ref _endpointAuthorizationRetry, retry);
@@ -3816,6 +3836,7 @@ public sealed class GatewayConnectionManager :
         {
             retryCts = _endpointAuthorizationRetryCts;
             _endpointAuthorizationRetryCts = null;
+            _endpointAuthorizationRetryEpoch++;
         }
         try { retryCts?.Cancel(); }
         catch (ObjectDisposedException) { }
