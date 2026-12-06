@@ -1469,10 +1469,11 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("selection")]
     [InlineData("tailscale-toggle")]
     [InlineData("legacy-distro")]
+    [InlineData("legacy-same-distro")]
     public async Task HandshakeAuthorization_DeniesWhenSupersededDuringHttpCredentialCheck(string interruption)
     {
-        // The legacy row stores no distro; its managed distro comes from the "Local (<distro>)" name.
-        bool legacy = interruption == "legacy-distro";
+        // The legacy rows store no distro; their managed distro comes from the "Local (<distro>)" name.
+        bool legacy = interruption is "legacy-distro" or "legacy-same-distro";
         _registry.AddOrUpdate(new GatewayRecord
         {
             Id = "gw-local",
@@ -1537,15 +1538,20 @@ public class GatewayConnectionManagerTests : IDisposable
                 OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
             });
         }
-        else if (legacy)
+        else if (interruption == "legacy-distro")
         {
             _registry.AddOrUpdate(_registry.GetById("gw-local")! with { FriendlyName = "Local (OtherDistro)" });
+        }
+        else if (interruption == "legacy-same-distro")
+        {
+            // A display-name edit that still resolves to the same distro must not deny the handoff.
+            _registry.AddOrUpdate(_registry.GetById("gw-local")! with { FriendlyName = "Local ( OpenClawGateway )" });
         }
         releaseHttp.SetResult();
         var result = await handshake.WaitAsync(StepTimeout);
 
         Assert.Equal(2, probes);
-        if (interruption == "none")
+        if (interruption is "none" or "legacy-same-distro")
         {
             Assert.True(result.Allowed);
             Assert.Equal("shared-http-token", client.AssistantMediaAuthToken);

@@ -519,11 +519,13 @@ authentication mode and resolved managed distro (stored or derived from a legacy
 `Local (<distro>)` name); any change denies the
 handoff and clears the HTTP credential. This recovers retryable states the
 native runtime already reports, such as an externally started Gateway that is
-still starting or an inspection that is temporarily unavailable. Runtime states
-that `IsolatedGatewayRuntime` classifies as terminal, such as Companion's own
-start ending without a Gateway on the selected port, or a `running` state that
-reports no port before its listener appears, remain terminal and still need a
-manual Reconnect.
+still starting or a failure surfaced as `InspectionUnavailable` (in the pre-dial
+check, only a timed-out status read is translated that way). Runtime states that
+`IsolatedGatewayRuntime` classifies as terminal remain terminal and still need a
+manual Reconnect. These include Companion's own start ending without a Gateway
+on the selected port and, on the pre-dial or start path, a `running` state that
+reports no port before its listener appears. The handshake-only inspection
+reports that same no-listener state as `NoListener`, which is retryable.
 
 `OpenClawGatewayClient.HandshakeObserved` exposes a separate, typed local
 observation stream. Each socket attempt has its transport generation, including
