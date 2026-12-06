@@ -93,37 +93,54 @@ public sealed class MxcAvailability
         catch (Exception ex) when (ex is MxcException or DllNotFoundException or EntryPointNotFoundException or
             BadImageFormatException or System.Text.Json.JsonException or TypeInitializationException)
         {
-            (logger ?? NullLogger.Instance).Warn(FormatProbeFailure(ex));
+            (logger ?? NullLogger.Instance).Warn(SafeFormatProbeFailure(ex));
             return new(false, false, false,
                 ["The official MXC SDK native components could not be loaded or probed. Repair the installation and retry."],
                 probeErrored: true);
         }
     }
 
+    private const string ProbeFailurePrefix = "[mxc] operation=probe-failed";
+
+    // Exception members such as Message are virtual; a throwing override must not skip Probe's fallback result.
+    private static string SafeFormatProbeFailure(Exception exception)
+    {
+        try { return FormatProbeFailure(exception); }
+        catch (Exception) { return $"{ProbeFailurePrefix} error={exception.GetType().Name}"; }
+    }
+
     private static string FormatProbeFailure(Exception exception)
     {
-        var text = new System.Text.StringBuilder("[mxc] operation=probe-failed");
+        var fields = new List<string>();
         Exception? current = exception;
         for (var depth = 0; current is not null && depth < MaxDiagnosticExceptions; depth++)
         {
-            text.Append(depth == 0 ? " " : $" inner[{depth}] ");
-            text.Append($"error={current.GetType().Name} hresult=0x{current.HResult:X8}");
-            text.Append($" message={DiagnosticField(current.Message)}");
+            fields.Add($"{(depth == 0 ? "" : $"inner[{depth}] ")}error={current.GetType().Name}");
+            fields.Add($"hresult=0x{current.HResult:X8}");
+            fields.Add($"message={DiagnosticField(current.Message)}");
             if (current is MxcException mxc)
             {
-                text.Append($" code={mxc.Code}");
-                text.Append($" operation={DiagnosticField(mxc.Operation)}");
-                text.Append($" nativeCode={DiagnosticField(mxc.NativeCode)}");
-                text.Append($" remediation={DiagnosticField(mxc.Remediation)}");
+                fields.Add($"code={mxc.Code}");
+                fields.Add($"operation={DiagnosticField(mxc.Operation)}");
+                fields.Add($"nativeCode={DiagnosticField(mxc.NativeCode)}");
+                fields.Add($"remediation={DiagnosticField(mxc.Remediation)}");
             }
             current = current.InnerException;
         }
         if (current is not null)
-            text.Append(" [inner chain truncated]");
-        var log = text.ToString();
+            fields.Add("[inner chain truncated]");
+
+        // Append whole fields only, so the cap never splits an escape sequence or a quoted value.
         const string truncated = " [diagnostics truncated]";
-        return log.Length <= MaxProbeFailureLogChars ? log :
-            log[..(MaxProbeFailureLogChars - truncated.Length)] + truncated;
+        var text = new System.Text.StringBuilder(ProbeFailurePrefix);
+        for (var i = 0; i < fields.Count; i++)
+        {
+            var reserve = i == fields.Count - 1 ? 0 : truncated.Length;
+            if (text.Length + 1 + fields[i].Length + reserve > MaxProbeFailureLogChars)
+                return text.Append(truncated).ToString();
+            text.Append(' ').Append(fields[i]);
+        }
+        return text.ToString();
     }
 
     private static string DiagnosticField(string? value)
@@ -134,8 +151,28 @@ public sealed class MxcAvailability
             return "\"[oversized diagnostic omitted]\"";
         var safe = TokenSanitizer.SanitizeLogMessage(value);
         if (safe.Length > MaxDiagnosticFieldChars)
-            safe = safe[..MaxDiagnosticFieldChars] + " [truncated]";
-        return System.Text.Json.JsonSerializer.Serialize(safe);
+        {
+            var cut = char.IsHighSurrogate(safe[MaxDiagnosticFieldChars - 1]) ?
+                MaxDiagnosticFieldChars - 1 : MaxDiagnosticFieldChars;
+            safe = safe[..cut] + " [truncated]";
+        }
+        return QuoteDiagnostic(safe);
+    }
+
+    // Minimal escaping keeps localized text readable while preventing line and field injection.
+    private static string QuoteDiagnostic(string value)
+    {
+        var text = new System.Text.StringBuilder(value.Length + 2).Append('"');
+        foreach (var c in value)
+        {
+            if (c is '"' or '\\')
+                text.Append('\\').Append(c);
+            else if (char.IsControl(c) || c is '\u2028' or '\u2029')
+                text.Append($"\\u{(int)c:X4}");
+            else
+                text.Append(c);
+        }
+        return text.Append('"').ToString();
     }
 
     internal static bool? DetectWindowsServerSku()

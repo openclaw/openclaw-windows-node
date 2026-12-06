@@ -124,8 +124,57 @@ public class MxcAvailabilityTests
             error = new TypeInitializationException(new string('\u2028', 500), error);
         MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
         warning = Assert.Single(logger.Warnings);
-        Assert.Equal(8192, warning.Length);
-        Assert.EndsWith("[diagnostics truncated]", warning);
+        Assert.True(warning.Length <= 8192);
+        Assert.EndsWith(" [diagnostics truncated]", warning);
+        var body = warning[..^" [diagnostics truncated]".Length];
+        Assert.DoesNotMatch(@"\\u(?![0-9A-F]{4})", body);
+        Assert.Equal(0, body.Replace("\\\\", "").Replace("\\\"", "").Count(c => c == '"') % 2);
+    }
+
+    [Fact]
+    public void ProbeFailure_FallsBackToTypeWhenMessageThrows()
+    {
+        var logger = new ProbeLogger();
+        var result = MxcAvailability.Probe(logger, () => throw new ThrowingMessageException(), () => false, () => true);
+
+        Assert.Equal("[mxc] operation=probe-failed error=ThrowingMessageException", Assert.Single(logger.Warnings));
+        Assert.True(result.ProbeErrored);
+        Assert.False(result.IsSdkReady);
+    }
+
+    [Fact]
+    public void ProbeFailure_KeepsLocalizedTextReadable()
+    {
+        var logger = new ProbeLogger();
+        MxcAvailability.Probe(logger, () => throw new DllNotFoundException(
+            "Échec du chargement: 無効なハンドル \"quoted\"\u0085next"), () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("message=\"Échec du chargement: 無効なハンドル \\\"quoted\\\"\\u0085next\"", warning);
+    }
+
+    [Fact]
+    public void ProbeFailure_LogsSdkOperationNativeCodeAndRemediation()
+    {
+        // SDK 1.0.0 only constructs these fields internally; the pinned constructor shape is part of the fixture.
+        var ctor = typeof(MxcException).GetConstructor(
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+            [typeof(ErrorCode), typeof(string), typeof(string), typeof(string), typeof(string)], null);
+        Assert.NotNull(ctor);
+        var error = (MxcException)ctor.Invoke(
+            [ErrorCode.BackendError, "Native probe failed", "ProbeContainer", "0x80070005", "Update Windows"]);
+        var logger = new ProbeLogger();
+        MxcAvailability.Probe(logger, () => throw error, () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("operation=\"ProbeContainer\"", warning);
+        Assert.Contains("nativeCode=\"0x80070005\"", warning);
+        Assert.Contains("remediation=\"Update Windows\"", warning);
+    }
+
+    private sealed class ThrowingMessageException : DllNotFoundException
+    {
+        public override string Message => throw new InvalidOperationException("message unavailable");
     }
 
     private sealed class ProbeLogger : IOpenClawLogger
