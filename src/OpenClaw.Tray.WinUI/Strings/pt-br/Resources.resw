@@ -5268,6 +5268,9 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Este endereço salvo do gateway não pode abrir o painel. Edite o gateway salvo e use um endereço http, https, ws ou wss.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>O painel não foi aberto porque uma alteração de gateway está em andamento ou um túnel SSH ainda usa este endereço. Tente novamente em instantes.</value>
+  </data>
   <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
     <value>Este gateway salvo usa um túnel SSH que não está ativo, então o painel não foi aberto. Conecte-se primeiro a este gateway.</value>
   </data>

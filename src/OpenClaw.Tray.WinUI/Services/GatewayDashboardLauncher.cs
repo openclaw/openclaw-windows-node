@@ -24,11 +24,30 @@ internal sealed class GatewayDashboardLauncher(
     Func<SshTunnelConfig?>? resolveSshTunnel = null,
     Func<SshTunnelConfig, CancellationToken, Task<long?>>? waitForOwnedForward = null,
     Func<SshTunnelConfig, long, bool>? isForwardStillOwned = null,
-    Func<bool>? isGatewayLifecycleInProgress = null,
+    Func<IDisposable?>? tryAcquireDispatchLease = null,
     Func<GatewayDashboardTarget?>? resolveTarget = null,
     Func<int, bool>? isLocalPortForwardedBySsh = null)
 {
     internal const string FailureNotificationId = "setup-dashboard-launch";
+
+    /// <summary>
+    /// Acquires what a Dashboard dispatch without a verified ssh forward must hold until the browser
+    /// launch returns: the Gateway lifecycle lease, so no switch, setup apply or repair (which can make
+    /// another profile active and stop or start ssh) runs between this check and the launch. Returns
+    /// null (fail closed) when the lease is held elsewhere or when a loopback URL names a port an ssh
+    /// forward this app launched may still hold, since a direct profile's token would go through it.
+    /// Example: <c>using var lease = TryAcquireDirectDispatch(url, app.TryAcquireLease, app.IsPortForwarded);
+    /// if (lease is null) return; await launch(url);</c>
+    /// </summary>
+    internal static IDisposable? TryAcquireDirectDispatch(
+        string dashboardUrl, Func<IDisposable?> tryAcquireLease, Func<int, bool>? isLocalPortForwardedBySsh)
+    {
+        var lease = tryAcquireLease();
+        if (lease is null || !IsLoopbackPortForwardedBySsh(dashboardUrl, isLocalPortForwardedBySsh))
+            return lease;
+        lease.Dispose();
+        return null;
+    }
 
     /// <summary>
     /// The tunnel to start and verify belongs with the credential: the active profile's tunnel when a
@@ -115,13 +134,15 @@ internal sealed class GatewayDashboardLauncher(
             // The forward wait yields, and a background registry change can land at any point, so recheck
             // the same profile, credential and tunnel with no await before dispatch, even without a tunnel.
             // A Gateway switch publishes the new profile before it stops the old tunnel, all under the
-            // lifecycle lease, so no profile is dispatched while a lifecycle operation is in progress.
-            // A direct profile's token must also not go to a loopback port a running ssh forward still
-            // owns (a switch's bounded tunnel stop can time out, and registry adoption takes no lease).
+            // lifecycle lease, so the lease is acquired first and held until the browser launch returns:
+            // no switch can start between this recheck and the launch, and none is running now.
+            // A direct profile's token must also not go to a loopback port an ssh forward may still hold
+            // (a switch's bounded tunnel stop can time out, and registry adoption takes no lease).
             // With a verified forward, also recheck the ssh generation.
-            if (!Equals(ResolveCurrentTarget(expectedProfileId), target) ||
-                isGatewayLifecycleInProgress?.Invoke() == true ||
-                tunnel is null && IsLoopbackPortForwardedBySsh(url) ||
+            using var dispatchLease = tryAcquireDispatchLease?.Invoke();
+            if (tryAcquireDispatchLease is not null && dispatchLease is null ||
+                !Equals(ResolveCurrentTarget(expectedProfileId), target) ||
+                tunnel is null && IsLoopbackPortForwardedBySsh(url, isLocalPortForwardedBySsh) ||
                 forwardGeneration is { } generation && isForwardStillOwned?.Invoke(tunnel!, generation) != true)
                 throw new InvalidOperationException("The Gateway profile or tunnel changed before the Dashboard opened.");
             cancellationToken.ThrowIfCancellationRequested();
@@ -181,7 +202,7 @@ internal sealed class GatewayDashboardLauncher(
 
     private enum DashboardHost { Remote, TunnelForward, UnownedLocal }
 
-    private bool IsLoopbackPortForwardedBySsh(string dashboardUrl) =>
+    private static bool IsLoopbackPortForwardedBySsh(string dashboardUrl, Func<int, bool>? isLocalPortForwardedBySsh) =>
         isLocalPortForwardedBySsh is not null &&
         Uri.TryCreate(dashboardUrl, UriKind.Absolute, out var uri) &&
         ClassifyHost(uri) != DashboardHost.Remote &&

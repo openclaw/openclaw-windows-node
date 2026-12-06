@@ -5299,6 +5299,9 @@ Open Channels in the web dashboard.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>This saved gateway address cannot open the dashboard. Edit the saved gateway and use an http, https, ws, or wss address.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>The dashboard was not opened because a gateway change is in progress or an SSH tunnel still uses this address. Try again in a moment.</value>
+  </data>
   <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
     <value>This saved gateway uses an SSH tunnel that is not active, so the dashboard was not opened. Connect to this gateway first.</value>
   </data>

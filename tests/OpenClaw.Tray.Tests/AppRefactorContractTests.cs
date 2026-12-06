@@ -642,9 +642,12 @@ public sealed class AppRefactorContractTests
         Assert.DoesNotContain("_sshTunnelService.EnsureStarted(", ensure);
         // Credential, tunnel and profile id come from one active-record read.
         Assert.Contains("resolveTarget: () => ResolveDashboardTarget(setupCompletion)", launcher);
-        // Every dispatch sees the lifecycle lease and the running ssh forward's ports.
-        Assert.Contains("isGatewayLifecycleInProgress: () => _connectionManager?.IsManualGatewayLifecycleInProgress == true", launcher);
-        Assert.Contains("isLocalPortForwardedBySsh: port => _sshTunnelService?.ActiveConfig is { } forward", launcher);
+        // Every dispatch holds the lifecycle lease through the launch and sees ssh-held ports, including
+        // an ssh process still exiting after Stop.
+        Assert.Contains("tryAcquireDispatchLease: TryAcquireDashboardDispatchLease,", launcher);
+        Assert.Contains("isLocalPortForwardedBySsh: IsDashboardPortForwardedBySsh);", launcher);
+        Assert.Contains("_connectionManager?.TryAcquireGatewayLifecycleLease()", launcher);
+        Assert.Contains("_sshTunnelService?.IsLocalPortForwarded(port) == true", launcher);
         var target = launcher[launcher.IndexOf("private GatewayDashboardTarget? ResolveDashboardTarget(", StringComparison.Ordinal)..];
         Assert.Contains("GatewayDashboardLauncher.ResolveTarget(_gatewayRegistry?.GetActive(),", target);
         Assert.Contains("ResolveInteractiveCredential(active, setupCompletion)", target);
@@ -684,6 +687,34 @@ public sealed class AppRefactorContractTests
         Assert.DoesNotContain("EnsureStarted", sshBranch);
         Assert.True(method.IndexOf("if (rec.SshTunnel is not null)", StringComparison.Ordinal) <
             method.IndexOf("Launcher.LaunchUriAsync(", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SavedDashboard_DirectRecord_DispatchesOnlyUnderTheSharedLeaseAndPortGuard()
+    {
+        var source = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs"));
+        var method = ExtractMethod(source, "OnSavedRowOpenDashboardAsync");
+
+        // The guard's behavior is covered by SavedRowDirectDispatch_HoldsTheLeaseAndRefusesAnSshHeldPort.
+        AssertInOrder(method,
+            "GatewayDashboardUrlBuilder.TryBuild(",
+            "using var dispatchLease = GatewayDashboardLauncher.TryAcquireDirectDispatch(",
+            "url, CurrentApp.TryAcquireDashboardDispatchLease, CurrentApp.IsDashboardPortForwardedBySsh);",
+            "if (dispatchLease is null)",
+            "LocalizationHelper.GetString(\"ConnectionPage_SavedDashboardDispatchBlocked\")",
+            "return;",
+            "Launcher.LaunchUriAsync(new Uri(url))");
+        Assert.Equal(1, CountOccurrences(method, "LaunchUriAsync("));
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+            count++;
+        return count;
     }
 
     [Fact]

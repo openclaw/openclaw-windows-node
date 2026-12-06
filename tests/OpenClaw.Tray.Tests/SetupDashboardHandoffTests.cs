@@ -174,6 +174,7 @@ public sealed class SetupDashboardHandoffTests
         public SshTunnelConfig Tunnel = DashboardTunnel;
         public long Generation = 7;
         public bool LifecycleInProgress;
+        public bool DispatchLeaseHeld;
     }
 
     private static GatewayDashboardLauncher ForwardLauncher(
@@ -203,7 +204,12 @@ public sealed class SetupDashboardHandoffTests
             },
             isForwardStillOwned: (tunnel, generation) =>
                 tunnel == profile.Tunnel && generation == profile.Generation,
-            isGatewayLifecycleInProgress: () => profile.LifecycleInProgress);
+            tryAcquireDispatchLease: () =>
+            {
+                if (profile.LifecycleInProgress) return null;
+                profile.DispatchLeaseHeld = true;
+                return new LeaseStub(() => profile.DispatchLeaseHeld = false);
+            });
     }
 
     [Theory]
@@ -460,6 +466,73 @@ public sealed class SetupDashboardHandoffTests
     private static InteractiveGatewayCredential? CredentialFor(GatewayRecord? record) =>
         record is null ? null : new(record.Url, record.SharedGatewayToken!, false, CredentialResolver.SourceSharedGatewayToken);
 
+    // End to end with the real SshTunnelService and a fake ssh process that binds the forward: the
+    // launcher waits for ownership, then the tunnel is stopped or replaced (a new ssh process on the same
+    // port) before dispatch. Only the unchanged tunnel may receive the token URL.
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("replaced", false)]
+    [InlineData("stopped", false)]
+    public async Task RealSshTunnelService_ReplacedAfterReadiness_NeverReceivesTheTokenUrl(string change, bool opens)
+    {
+        var localPort = FreeLoopbackPort();
+        var tunnel = new SshTunnelConfig("user", "ssh.example", 18789, localPort);
+        var profile = SshProfile with { Url = $"ws://localhost:{localPort}", SshTunnel = tunnel };
+        using var service = new SshTunnelService(OpenClaw.Shared.NullLogger.Instance) { SshExecutable = FindFakeSsh() };
+        var opened = new List<string>();
+        var failures = 0;
+        var launcher = new GatewayDashboardLauncher(
+            () => { service.EnsureStartedForDashboard(tunnel); return true; },
+            () => throw new InvalidOperationException("The snapshot target replaces separate credential reads"),
+            url => { opened.Add(url); return Task.FromResult(true); },
+            () => failures++,
+            waitForOwnedForward: async (forward, ct) =>
+            {
+                var generation = await service.WaitForCurrentForwardReadyAsync(forward, ct);
+                Assert.NotNull(generation);
+                if (change != "unchanged")
+                    service.Stop();
+                if (change == "replaced")
+                {
+                    service.EnsureStartedForDashboard(tunnel);
+                    Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(forward, ct));
+                }
+                return generation;
+            },
+            isForwardStillOwned: service.IsCurrentForwardOwned,
+            resolveTarget: () => GatewayDashboardLauncher.ResolveTarget(profile, null, CredentialFor),
+            isLocalPortForwardedBySsh: service.IsLocalPortForwarded);
+
+        Assert.Equal(opens, await launcher.OpenAsync());
+        Assert.Equal(opens ? 1 : 0, opened.Count);
+        Assert.Equal(opens ? 0 : 1, failures);
+        if (opens)
+            Assert.Equal($"http://127.0.0.1:{localPort}#token=ssh-token", opened[0]);
+    }
+
+    private static int FreeLoopbackPort()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    // Same lookup as SshTunnelServiceTests: the process test host stands in for ssh.exe.
+    private static string FindFakeSsh()
+    {
+        var root = TestRepositoryPaths.GetRepositoryRoot();
+        var configuration = System.Reflection.Assembly.GetExecutingAssembly()
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyConfigurationAttribute), false)
+            .OfType<System.Reflection.AssemblyConfigurationAttribute>()
+            .Single().Configuration;
+        var hostPath = Path.Combine(root, "tests", "OpenClaw.Shared.TestHost", "bin", configuration, "net10.0",
+            "OpenClaw.Shared.TestHost.exe");
+        Assert.True(File.Exists(hostPath), $"Process test host was not built: {hostPath}");
+        return hostPath;
+    }
+
     // Background registry adoption can replace an SSH profile with a direct one between reading the
     // credential and reading the tunnel. The SSH credential must not be paired with no tunnel and dispatched.
     [Fact]
@@ -612,12 +685,51 @@ public sealed class SetupDashboardHandoffTests
             _ => { launches++; return Task.FromResult(true); },
             () => failures++,
             waitForOwnedForward: (_, _) => throw new InvalidOperationException("A direct profile has no forward"),
-            isGatewayLifecycleInProgress: () => lifecycleInProgress,
+            tryAcquireDispatchLease: () => lifecycleInProgress ? null : new LeaseStub(() => { }),
             resolveTarget: () => GatewayDashboardLauncher.ResolveTarget(direct, null, CredentialFor),
             isLocalPortForwardedBySsh: port => port == forwardedPort || port == forwardedPort + 2);
 
         Assert.Equal(opens, await launcher.OpenAsync());
         Assert.Equal(opens ? (1, 0) : (0, 1), (launches, failures));
+    }
+
+    // Saved Gateways > Open Dashboard (direct record) uses the same dispatch guard as the tray launcher:
+    // it must hold the lifecycle lease through the launch, and never dispatch through an ssh-held port.
+    [Theory]
+    [InlineData("ws://127.0.0.1:19001", false, 19001, false)]
+    [InlineData("ws://localhost:19003", false, 19001, false)]
+    [InlineData("ws://127.0.0.1:19001", true, null, false)]
+    [InlineData("ws://127.0.0.1:19001", false, 19011, true)]
+    [InlineData("wss://direct.example", false, 443, true)]
+    public void SavedRowDirectDispatch_HoldsTheLeaseAndRefusesAnSshHeldPort(
+        string url, bool leaseHeldElsewhere, int? forwardedPort, bool dispatches)
+    {
+        var leaseHeld = false;
+        var lease = GatewayDashboardLauncher.TryAcquireDirectDispatch(url,
+            () =>
+            {
+                if (leaseHeldElsewhere) return null;
+                leaseHeld = true;
+                return new LeaseStub(() => leaseHeld = false);
+            },
+            port => port == forwardedPort || port == forwardedPort + 2);
+
+        Assert.Equal(dispatches, lease is not null);
+        Assert.Equal(dispatches, leaseHeld);
+        lease?.Dispose();
+        Assert.False(leaseHeld);
+    }
+
+    [Fact]
+    public async Task VerifiedForwardDispatch_HoldsTheLifecycleLeaseUntilTheBrowserLaunchReturns()
+    {
+        var steps = new List<string>();
+        var profile = new DashboardProfile();
+        var launcher = ForwardLauncher("ws://localhost:19001", steps, forwardOwned: true, () => { }, profile: profile);
+
+        Assert.True(await launcher.OpenAsync());
+        Assert.Contains("browser", steps);
+        Assert.False(profile.DispatchLeaseHeld);
     }
 
     // Saved Gateways > Open Dashboard is bound to the clicked profile; background adoption that changes the

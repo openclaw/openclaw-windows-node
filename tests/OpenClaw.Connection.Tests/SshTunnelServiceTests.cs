@@ -499,6 +499,43 @@ public sealed class SshTunnelServiceTests
         return port;
     }
 
+    // Stop clears the current config before ssh exits; until the process is gone it can still accept on
+    // the forward ports, so a direct Dashboard profile must still see them as ssh-held.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IsLocalPortForwarded_ReportsTheForwardUntilStoppedSshExits(bool browserProxy)
+    {
+        var config = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort(), IncludeBrowserProxyForward: browserProxy);
+        bool? reportedDuringStop = null;
+        bool? proxyReportedDuringStop = null;
+        SshTunnelService? service = null;
+        service = new SshTunnelService(NullLogger.Instance)
+        {
+            SshExecutable = FindFakeSsh(),
+            BeforeStopKill = () =>
+            {
+                Assert.Null(service!.ActiveConfig);
+                reportedDuringStop = service.IsLocalPortForwarded(config.LocalPort);
+                proxyReportedDuringStop = service.IsLocalPortForwarded(config.LocalPort + 2);
+            },
+        };
+        using (service)
+        {
+            service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort, browserProxy);
+            Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None));
+            Assert.True(service.IsLocalPortForwarded(config.LocalPort));
+            Assert.False(service.IsLocalPortForwarded(config.LocalPort + 1));
+
+            service.Stop();
+
+            Assert.True(reportedDuringStop);
+            Assert.Equal(browserProxy, proxyReportedDuringStop);
+            Assert.False(service.IsLocalPortForwarded(config.LocalPort));
+            Assert.False(service.IsLocalPortForwarded(config.LocalPort + 2));
+        }
+    }
+
     private static string FindFakeSsh()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

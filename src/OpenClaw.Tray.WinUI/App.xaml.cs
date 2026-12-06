@@ -4416,10 +4416,23 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         waitForOwnedForward: (tunnel, ct) => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, ct)
             ?? Task.FromResult<long?>(null),
         isForwardStillOwned: (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true,
-        isGatewayLifecycleInProgress: () => _connectionManager?.IsManualGatewayLifecycleInProgress == true,
+        tryAcquireDispatchLease: TryAcquireDashboardDispatchLease,
         resolveTarget: () => ResolveDashboardTarget(setupCompletion),
-        isLocalPortForwardedBySsh: port => _sshTunnelService?.ActiveConfig is { } forward &&
-            (forward.LocalPort == port || forward.IncludeBrowserProxyForward && forward.LocalPort + 2 == port));
+        isLocalPortForwardedBySsh: IsDashboardPortForwardedBySsh);
+
+    // Held from the final Dashboard recheck until the browser launch returns, so no Gateway switch,
+    // setup apply or repair runs in between. Try-acquire never blocks; null fails the open closed.
+    internal IDisposable? TryAcquireDashboardDispatchLease()
+    {
+        var lease = _connectionManager?.TryAcquireGatewayLifecycleLease();
+        if (lease is null)
+            Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
+        return lease;
+    }
+
+    // Includes an ssh process that is starting or is still exiting after Stop.
+    internal bool IsDashboardPortForwardedBySsh(int port) =>
+        _sshTunnelService?.IsLocalPortForwarded(port) == true;
 
     // With an active profile, start or reuse its record's tunnel, as GatewayConnectionManager does. Legacy
     // settings can be stale after a profile switch, so they apply only when no profile is active.

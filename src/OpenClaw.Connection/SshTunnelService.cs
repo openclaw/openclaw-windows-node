@@ -28,9 +28,33 @@ public sealed class SshTunnelService : ISshTunnelManager
         _logger = logger;
     }
 
-    // Test seams: a fake ssh executable and a listener snapshot hook. Production uses the defaults.
+    // Test seams: a fake ssh executable, a listener snapshot hook and a hook before Stop kills ssh.
+    // Production uses the defaults.
     internal string SshExecutable { get; init; } = "ssh";
     internal Func<WindowsTcpListenerSnapshotResult> CaptureListeners { get; init; } = WindowsTcpListenerSnapshot.Capture;
+    internal Action? BeforeStopKill { get; init; }
+
+    // The forward of an ssh process that Stop has claimed but that has not exited yet. It can still
+    // accept connections, so IsLocalPortForwarded keeps reporting it until the process is gone.
+    private SshTunnelConfig? _stoppingConfig;
+
+    /// <summary>
+    /// True when an ssh process this service launched may hold <paramref name="port"/> as its forward
+    /// or browser-proxy port: from launch (before it is published as running) until it has exited,
+    /// including while Stop is killing it. A process that does not exit within the stop wait keeps
+    /// the port reported (fail closed).
+    /// </summary>
+    public bool IsLocalPortForwarded(int port)
+    {
+        lock (_stateLock)
+        {
+            return HoldsPort(_process is not null ? _currentConfig : null, port) || HoldsPort(_stoppingConfig, port);
+        }
+    }
+
+    private static bool HoldsPort(SshTunnelConfig? forward, int port) =>
+        forward is not null &&
+        (forward.LocalPort == port || forward.IncludeBrowserProxyForward && forward.LocalPort + 2 == port);
 
     public bool IsRunning
     {
@@ -226,12 +250,16 @@ public sealed class SshTunnelService : ISshTunnelManager
     private void StopLocked()
     {
         Process? process;
+        SshTunnelConfig? stopping;
         lock (_stateLock)
         {
             // Claim and clear the current process before stopping it. Exit callbacks can
             // then only observe stale ownership and cannot overwrite a replacement.
             _lifecycleGeneration++;
             process = _process;
+            stopping = process is not null ? _currentConfig : null;
+            if (stopping is not null)
+                _stoppingConfig = stopping;
             _process = null;
             _processStarted = false;
             _currentConfig = null;
@@ -248,13 +276,16 @@ public sealed class SshTunnelService : ISshTunnelManager
             return;
 
         _logger.Info("Stopping SSH tunnel process");
+        var exited = false;
         try
         {
+            BeforeStopKill?.Invoke();
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
                 process.WaitForExit(3000);
             }
+            exited = process.HasExited;
         }
         catch (Exception ex)
         {
@@ -262,6 +293,14 @@ public sealed class SshTunnelService : ISshTunnelManager
         }
         finally
         {
+            if (exited)
+            {
+                lock (_stateLock)
+                {
+                    if (ReferenceEquals(_stoppingConfig, stopping))
+                        _stoppingConfig = null;
+                }
+            }
             try { process.Dispose(); }
             catch (Exception disposeEx) { _logger.Debug($"SshTunnelService.Stop: process dispose failed: {disposeEx.Message}"); }
         }
