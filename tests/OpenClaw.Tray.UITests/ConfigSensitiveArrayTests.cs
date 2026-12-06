@@ -56,6 +56,51 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
     }
 
     [Fact]
+    public async Task ReadOnlySensitiveArraysStayMaskedAndUneditable()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync("webhookUrls",
+                ["https://example.test/first", "https://example.test/second"], ""","readOnly":true""");
+            try
+            {
+                await ui.YieldToRenderAsync();
+                Assert.Empty(Descendants<TextBox>(editor));
+                var password = Assert.Single(Descendants<PasswordBox>(editor));
+                Assert.False(password.IsEnabled);
+                Assert.DoesNotContain("example.test", password.Password);
+                Assert.Empty(editor.GetChanges());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task RemovingEveryRowOfADefaultSensitiveListIsKeptAsAnEdit()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var editor = await CreateEditorAsync("webhookUrls", null,
+                ""","default":["https://example.test/default"]""");
+            try
+            {
+                await ui.YieldToRenderAsync();
+                Assert.Single(Descendants<PasswordBox>(editor));
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).First()));
+
+                Assert.Equal(Array.Empty<object?>(), Assert.IsType<object?[]>(editor.GetChanges()["webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
     public async Task RemovingAndAddingSensitiveEntriesPreservesUntouchedStoredEntries()
     {
         await ui.RunOnUIAsync(async () =>
@@ -745,14 +790,16 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
     private static void SetField(ConfigPage page, string name, object? value) =>
         typeof(ConfigPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
 
-    private async Task<SchemaConfigEditor> CreateEditorAsync(string name, string[] values)
+    private async Task<SchemaConfigEditor> CreateEditorAsync(string name, string[]? values, string extraSchema = "")
     {
         using var schema = JsonDocument.Parse($$$"""
             {"type":"object","properties":{
-              "{{{name}}}":{"type":"array","items":{"type":"string"}}
+              "{{{name}}}":{"type":"array","items":{"type":"string"}{{{extraSchema}}}}
             }}
             """);
-        var config = JsonSerializer.SerializeToElement(new Dictionary<string, string[]> { [name] = values });
+        var config = values is null
+            ? JsonSerializer.SerializeToElement(new Dictionary<string, string[]>())
+            : JsonSerializer.SerializeToElement(new Dictionary<string, string[]> { [name] = values });
         var editor = new SchemaConfigEditor();
         editor.LoadSchema(schema.RootElement.Clone(), config);
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

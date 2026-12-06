@@ -222,7 +222,9 @@ public sealed partial class SchemaConfigEditor : UserControl
 
         if (readOnly)
         {
-            control = RenderReadOnlyField(headerText, effectiveConfig);
+            control = isSensitive
+                ? RenderReadOnlySensitiveField(headerText, effectiveConfig)
+                : RenderReadOnlyField(headerText, effectiveConfig);
         }
         else if (schema.TryGetProperty("enum", out var enumEl)
             && enumEl.ValueKind == JsonValueKind.Array)
@@ -243,7 +245,8 @@ public sealed partial class SchemaConfigEditor : UserControl
         else if (type == "array" && schema.TryGetProperty("items", out var itemsSchema))
         {
             control = RenderArrayField(path, headerText, description, itemsSchema, effectiveConfig, errorBlock,
-                value => StageValue(path, value, schema, required, errorBlock));
+                value => StageValue(path, value, schema, required, errorBlock),
+                schema.TryGetProperty("default", out var arrayDefault) ? arrayDefault : default);
         }
         else if (type == "object")
         {
@@ -396,7 +399,8 @@ public sealed partial class SchemaConfigEditor : UserControl
     }
 
     private UIElement RenderArrayField(string path, string label, string? description,
-        JsonElement itemsSchema, JsonElement config, TextBlock errorBlock, Action<object?> onChanged)
+        JsonElement itemsSchema, JsonElement config, TextBlock errorBlock, Action<object?> onChanged,
+        JsonElement schemaDefault = default)
     {
         var itemType = ExtractSchemaType(itemsSchema) ?? "string";
         if (itemType is not ("string" or "integer" or "number" or "boolean"))
@@ -407,7 +411,9 @@ public sealed partial class SchemaConfigEditor : UserControl
         if (itemType == "string" && IsSensitive(path))
         {
             var savedConfig = BaselineAt(path);
-            // A list missing from the baseline matches only an empty list, so adding and removing a row is a no-op.
+            // A list missing from the baseline shows the schema default, so only matching that default is a no-op.
+            if (savedConfig.ValueKind == JsonValueKind.Undefined)
+                savedConfig = schemaDefault;
             object?[] originalValues = savedConfig.ValueKind == JsonValueKind.Array
                 ? savedConfig.EnumerateArray().Select(item => (object?)FormatScalar(item)).ToArray()
                 : [];
@@ -946,6 +952,26 @@ public sealed partial class SchemaConfigEditor : UserControl
             IsReadOnly = true,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Foreground = SecondaryBrush
+        };
+    }
+
+    // Shows only whether a read-only sensitive value is set, never the value or its entries.
+    private static UIElement RenderReadOnlySensitiveField(string label, JsonElement config)
+    {
+        var hasValue = config.ValueKind switch
+        {
+            JsonValueKind.String => !string.IsNullOrEmpty(config.GetString()),
+            JsonValueKind.Array => config.GetArrayLength() > 0,
+            JsonValueKind.Undefined or JsonValueKind.Null => false,
+            _ => true
+        };
+        return new PasswordBox
+        {
+            Header = label,
+            Password = hasValue ? new string('*', 8) : "",
+            IsEnabled = false,
+            MaxWidth = 350,
+            HorizontalAlignment = HorizontalAlignment.Left
         };
     }
 
