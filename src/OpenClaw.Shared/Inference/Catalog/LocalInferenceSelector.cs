@@ -147,12 +147,13 @@ public static class LocalInferenceSelector
             : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
         if (string.IsNullOrWhiteSpace(requestedModelId))
         {
-            if (sparkPick is not null)
+            var defaultSparkPick = sparkGpu is null ? null : SelectSparkDefaultWithinHostResources(hardware, runtime, sparkGpu, sparkPick);
+            if (defaultSparkPick is not null)
             {
                 // Bind the plan to this adapter: the SKU table answers "what should
                 // THIS Spark run", so the recipe is only valid on the Spark that
                 // produced it, never on some other GPU eligibility might rank higher.
-                (model, profile) = sparkPick.Value;
+                (model, profile) = defaultSparkPick.Value;
                 boundGpuStableId = sparkGpu!.StableId;
             }
             else
@@ -213,6 +214,22 @@ public static class LocalInferenceSelector
 
         return LocalInferenceSelectionResult.Selected(
             new LocalInferencePlan(runtime, model, profile, modelSelectionOrigin, boundGpuStableId));
+    }
+
+    /// <summary>Falls back to the SKU's former pick when the host cannot hold the Spark default.</summary>
+    private static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectSparkDefaultWithinHostResources(
+        HostHardwareInfo hardware,
+        LlamaRuntimeVariant runtime,
+        GpuInfo sparkGpu,
+        (LocalModelInfo Model, LocalInferenceRunProfile Profile)? sparkPick)
+    {
+        if (sparkPick is not { } pick)
+            return null;
+        LlamaRuntimeVariant pickRuntime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, pick.Model.RuntimeFamily) ?? runtime;
+        if (new LocalManagedInferenceProfile(pickRuntime, pick.Model, pick.Profile)
+                .CheckHostResources(hardware, installed: false) == LocalInferenceEligibilityFailureCode.None)
+            return pick;
+        return RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu) ?? pick;
     }
 
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(

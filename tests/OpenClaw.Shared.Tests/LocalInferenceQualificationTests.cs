@@ -378,6 +378,23 @@ public class LocalInferenceQualificationTests
         Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
     }
 
+    // Qwen4 is the Spark default, but a Spark that cannot hold its download (or whose
+    // free disk is unreadable) must keep its former pick rather than lose Local AI.
+    [Theory]
+    [InlineData(60, true)]
+    [InlineData(-1, false)]
+    public void Evaluate_SparkWithoutDiskForQwen4KeepsFormerPick(long freeGiB, bool hasReading)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB: 62, freeGiB: 62)) with
+            { LocalAiDiskSpace = hasReading ? new(freeGiB * GiB, freeGiB * GiB, true) : null });
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal("ctx-131072-q8_0", result.Plan?.Profile.Id);
+        Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
+    }
+
     [Fact]
     public void Evaluate_Rtx5090WithSparkSizedMemoryIgnoresSkuTable()
     {
