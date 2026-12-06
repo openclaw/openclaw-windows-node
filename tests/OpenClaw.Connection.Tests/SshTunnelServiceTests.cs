@@ -480,7 +480,10 @@ public sealed class SshTunnelServiceTests
         var sshPid = WindowsTcpListenerSnapshot.Capture().Listeners
             .First(listener => listener.Port == config.LocalPort).ProcessId;
         using (var ssh = System.Diagnostics.Process.GetProcessById(sshPid))
+        {
+            _ = ssh.SafeHandle;
             ssh.Kill();
+        }
 
         var exit = await exited.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(service.TryMarkRestarting(exit));
@@ -542,8 +545,10 @@ public sealed class SshTunnelServiceTests
     public async Task IsLocalPortForwarded_KeepsEachSurvivingStoppedSshUntilItsOwnExit()
     {
         var first = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
-        // Our own handle to the surviving fake ssh, opened while it is alive, so cleanup never targets a reused pid.
+        // Our own handle to the surviving fake ssh, opened and pinned while it is alive, so cleanup never
+        // targets a reused pid. The hook matches the service's Process by reference, never through this handle.
         System.Diagnostics.Process? survivor = null;
+        System.Diagnostics.Process? retired = null;
         var secondExited = false; // asserted outside the hook, since Stop logs and swallows hook exceptions
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var service = new SshTunnelService(NullLogger.Instance)
@@ -552,14 +557,16 @@ public sealed class SshTunnelServiceTests
             StopExitWaitMs = 200,
             AfterRetiredForwardReleased = process =>
             {
-                if (survivor is not null && process.Id == survivor.Id)
+                if (ReferenceEquals(process, retired))
                     released.TrySetResult();
             },
             KillForStop = process =>
             {
                 if (survivor is null)
                 {
+                    retired = process;
                     survivor = System.Diagnostics.Process.GetProcessById(process.Id);
+                    _ = survivor.SafeHandle;
                     return;
                 }
                 // Make the second stop deterministic: it must not depend on exiting within StopExitWaitMs.

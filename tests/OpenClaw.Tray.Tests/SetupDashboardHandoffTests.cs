@@ -758,7 +758,7 @@ public sealed class SetupDashboardHandoffTests
             "token" => clicked with { SharedGatewayToken = "token-b" },
             "is local" => clicked with { IsLocal = false },
             "distro" => clicked with { SetupManagedDistroName = "OtherDistro" },
-            "package" => clicked with { NativePackageFamilyName = "Other.Package_abc" },
+
             "runtime contract" => clicked with { NativeRuntimeContract = "other-contract" },
             "friendly rename" => clicked with { FriendlyName = "Renamed Gateway" },
             _ => clicked with { },
@@ -778,6 +778,12 @@ public sealed class SetupDashboardHandoffTests
                 },
                 SetupManagedDistroName = change == "legacy migrated to explicit" ? "OpenClawGateway" : null,
             };
+        }
+        // Native to native: only the package identity differs.
+        if (change == "package")
+        {
+            clicked = clicked with { SetupManagedDistroName = null, NativePackageFamilyName = "Native.Package_abc" };
+            current = clicked with { NativePackageFamilyName = "Other.Package_abc" };
         }
         // Native records keep the raw distro field even though it never resolves to a WSL owner.
         if (change == "native distro")
