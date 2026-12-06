@@ -557,6 +557,33 @@ public class ConfigEditorModelTests
         Assert.Empty(ConfigEditorModel.PrepareSave(current.RootElement, changes, null).Conflicts);
     }
 
+    [Theory]
+    // A parent-object draft carries an untouched list another writer narrowed.
+    [InlineData("""{ "a": { "policy": { "n": 1, "allow": ["a", "b"] } } }""", """{ "a": { "policy": { "n": 1, "allow": ["a"] } } }""",
+        "a.policy", """{ "n": 2, "allow": ["a", "b"] }""", "a.policy.allow")]
+    // An id-keyed draft that only edits a scalar still sends each entry's lists.
+    [InlineData("""{ "agents": { "list": [{ "id": "x", "n": 1, "tools": { "allow": ["a", "b"] } }] } }""",
+        """{ "agents": { "list": [{ "id": "x", "n": 1, "tools": { "allow": ["a"] } }] } }""",
+        "agents.list", """[{ "id": "x", "n": 2, "tools": { "allow": ["a", "b"] } }]""", "agents.list[].tools.allow")]
+    // A dotted key cannot be compared, so the append counts as a conflict.
+    [InlineData("""{ "a": { "vendor.urls": ["x"] }, "m": 1 }""", """{ "a": { "vendor.urls": ["x"] }, "m": 2 }""",
+        "a", """{ "vendor.urls": ["x", "y"] }""", "a.vendor.urls")]
+    // A hidden list nobody else changed still takes an append after an unrelated push.
+    [InlineData("""{ "s": { "urls": ["__OPENCLAW_REDACTED__"] }, "m": 1 }""", """{ "s": { "urls": ["__OPENCLAW_REDACTED__"] }, "m": 2 }""",
+        "s.urls", """["__OPENCLAW_REDACTED__", "https://new"]""", null)]
+    public void PrepareSave_ReportsListsInADraftThatAnotherWriterChanged(
+        string origin, string current, string path, string draft, string? conflict)
+    {
+        using var editBase = JsonDocument.Parse(origin);
+        using var now = JsonDocument.Parse(current);
+        using var value = JsonDocument.Parse(draft);
+        var changes = new Dictionary<string, object?> { [path] = value.RootElement.Clone() };
+
+        var plan = ConfigEditorModel.PrepareSave(now.RootElement, changes, Origins(changes, editBase.RootElement));
+
+        Assert.Equal(conflict is null ? [] : [conflict], plan.Conflicts);
+    }
+
     private static Dictionary<string, JsonElement> Origins(IReadOnlyDictionary<string, object?> changes, JsonElement origin) =>
         changes.Keys.ToDictionary(path => path, _ => origin);
 

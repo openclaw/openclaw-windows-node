@@ -52,13 +52,15 @@ public sealed class ConfigPatchResult
           error.Contains("hash", System.StringComparison.OrdinalIgnoreCase)));
 
     // Current Gateways reject a write whose base config moved with one of these exact INVALID_REQUEST
-    // texts (openclaw src/gateway/server-methods/config-write-snapshot.ts and the retryable
-    // ConfigMutationConflictError responses in config.ts).
+    // texts (openclaw src/gateway/server-methods/config-write-snapshot.ts, and the retryable
+    // ConfigMutationConflictError responses from src/config/mutate*.ts that config.ts suffixes).
     private static readonly string[] ConfigChangedSinceLoadMessages =
     [
         "config changed since last load; re-run config.get and retry",
         "included config changed since last load; re-run config.get and retry",
         "included config target changed since last load; re-run config.get and retry",
+        "config changed while preparing include write; re-run config.get and retry",
+        "included config changed while preparing write; re-run config.get and retry",
     ];
 
     internal static bool IsConfigChangedSinceLoadError(string? code, string? error) =>

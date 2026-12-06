@@ -203,12 +203,15 @@ internal static class ConfigEditorModel
             var removals = DestructiveArrayPaths(root, ApplyChanges(root, change), change)
                 .Union(DestructiveArrayPaths(origin, ApplyChanges(origin, change), change));
             conflicts.UnionWith(ArrayPathsChangedSince(root, origin, removals));
-            // A plain list is sent whole, so a draft that edits one another writer also changed
-            // would undo their edit, for example by restoring an entry they removed.
-            var edited = new SortedSet<string>(StringComparer.Ordinal);
-            if (TryGetPath(ApplyChanges(origin, change), path, out var draft))
-                CollectEditedLists(TryGetPath(origin, path, out var original) ? original : default, draft, path, edited);
-            conflicts.UnionWith(edited.Where(list => ListChangedSince(root, origin, list)));
+            // A plain list is sent whole, so a draft that holds one another writer changed would undo
+            // their edit, for example by restoring an entry they removed, even if the user left it alone.
+            var lists = new SortedSet<string>(StringComparer.Ordinal);
+            var draftRoot = ApplyChanges(origin, change);
+            if (TryGetPath(draftRoot, path, out var draft))
+                CollectDraftLists(draft, path, lists);
+            // A dotted key cannot be addressed by a dotted path, so an unresolvable list counts as changed.
+            conflicts.UnionWith(lists.Where(list =>
+                !TryGetPath(draftRoot, list.Split("[]", 2)[0], out _) || ListChangedSince(root, origin, list)));
         }
         var shifted = new SortedSet<string>(StringComparer.Ordinal);
         CollectShiftedRedactions(root, updated, "", shifted);
@@ -218,35 +221,24 @@ internal static class ConfigEditorModel
         return new ConfigSavePlan(updated, replacePaths, [.. conflicts], [.. shifted], scan.RemovesId, mixed, [.. scan.UnsafeReplaces]);
     }
 
-    // Lists that are not merged by id and that the draft changes or creates.
-    private static void CollectEditedLists(JsonElement before, JsonElement after, string path, SortedSet<string> lists)
+    // Every list in the draft that is not merged by id, including ones nested in id-keyed entries.
+    private static void CollectDraftLists(JsonElement value, string path, SortedSet<string> lists)
     {
-        if (after.ValueKind == JsonValueKind.Array)
+        if (value.ValueKind == JsonValueKind.Array)
         {
-            if (before.ValueKind == JsonValueKind.Array && IsIdKeyed(before) && IsIdKeyed(after))
-            {
-                var beforeById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-                foreach (var entry in before.EnumerateArray())
-                    beforeById.TryAdd(EntryId(entry)!, entry);
-                foreach (var entry in after.EnumerateArray())
-                {
-                    if (beforeById.TryGetValue(EntryId(entry)!, out var previous))
-                        CollectEditedLists(previous, entry, path + "[]", lists);
-                }
-            }
-            else if (before.ValueKind != JsonValueKind.Array || !JsonElement.DeepEquals(before, after))
+            if (value.GetArrayLength() == 0 || !IsIdKeyed(value))
             {
                 lists.Add(path);
+                return;
             }
+            foreach (var entry in value.EnumerateArray())
+                CollectDraftLists(entry, path + "[]", lists);
             return;
         }
-        if (after.ValueKind != JsonValueKind.Object)
+        if (value.ValueKind != JsonValueKind.Object)
             return;
-        foreach (var property in after.EnumerateObject())
-        {
-            var previous = before.ValueKind == JsonValueKind.Object && before.TryGetProperty(property.Name, out var value) ? value : default;
-            CollectEditedLists(previous, property.Value, path + "." + property.Name, lists);
-        }
+        foreach (var property in value.EnumerateObject())
+            CollectDraftLists(property.Value, path + "." + property.Name, lists);
     }
 
     // Unlike SameArrayIn, a list absent from both snapshots is new, not changed, and hidden values are

@@ -2538,6 +2538,8 @@ public class OpenClawGatewayClientTests
     [InlineData("INVALID_REQUEST", "config changed since last load; re-run config.get and retry", true)]
     [InlineData("INVALID_REQUEST", "included config changed since last load; re-run config.get and retry", true)]
     [InlineData("INVALID_REQUEST", "included config target changed since last load; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "config changed while preparing include write; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "included config changed while preparing write; re-run config.get and retry", true)]
     [InlineData(null, "config changed since last load; re-run config.get and retry", false)]
     [InlineData("UNAVAILABLE", "config changed since last load; re-run config.get and retry", false)]
     // Near miss with the same code: without the retry advice the Gateway reports a conflict a refresh cannot resolve.
