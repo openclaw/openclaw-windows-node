@@ -27,7 +27,7 @@ public static partial class LlamaRuntimeCatalog
             new PinnedArtifact(
                 "cudart-b11320-cuda13-arm64",
                 ArtifactRole.RuntimeDependency,
-                new GitHubReleaseSource("ggml-org/llama.cpp", ReleaseTag, ReleaseCommitSha),
+                new GitHubReleaseSource("ggml-org/llama.cpp", LegacyB11320ReleaseTag, LegacyB11320CommitSha),
                 "cudart-llama-bin-win-cuda-13.4-arm64.zip",
                 153_262_407,
                 new Sha256Digest("642dcde8805b3e3165ca710a5443b3b4044b27d96bd3ee3132473988c9bcb774"),

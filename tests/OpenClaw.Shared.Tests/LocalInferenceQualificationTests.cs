@@ -903,6 +903,8 @@ public class LocalInferenceQualificationTests
     [InlineData("b10655-cuda13-arm64", "b10655")]
     [InlineData("b11026-cuda13-x64", "b11026")]
     [InlineData("b11026-cuda13-arm64", "b11026")]
+    [InlineData("b11320-cuda13-x64", "b11320")]
+    [InlineData("b11320-cuda13-arm64", "b11320")]
     public void FindInstalled_ResolvesRetiredRuntimeSoExistingInstallsStayLaunchable(
         string runtimeId,
         string expectedReleaseTag)
