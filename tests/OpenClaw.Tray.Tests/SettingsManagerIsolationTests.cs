@@ -683,12 +683,14 @@ public sealed class SettingsManagerIsolationTests
         var app = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "App.xaml.cs"));
         var chat = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Pages", "ChatPage.xaml.cs"));
         var appChat = SliceMethod(app, "bool TryResolveChatCredentials(");
+        var appResolve = SliceMethod(app, "InteractiveGatewayCredential? ResolveInteractiveCredential(");
         var chatUrl = SliceMethod(chat, "async Task ApplyWebViewSurfaceAsync(");
 
-        Assert.Contains("_settings.LegacyToken", appChat, StringComparison.Ordinal);
-        Assert.Contains("_settings.LegacyBootstrapToken", appChat, StringComparison.Ordinal);
-        Assert.Contains("_settings.GetLegacyCredentialGatewayUrlOrNull()", appChat, StringComparison.Ordinal);
-        Assert.Contains("InteractiveGatewayCredentialResolver.TryResolve", appChat, StringComparison.Ordinal);
+        Assert.Contains("ResolveInteractiveCredential(_gatewayRegistry?.GetActive(), setupCompletion)", appChat, StringComparison.Ordinal);
+        Assert.Contains("_settings.LegacyToken", appResolve, StringComparison.Ordinal);
+        Assert.Contains("_settings.LegacyBootstrapToken", appResolve, StringComparison.Ordinal);
+        Assert.Contains("_settings.GetLegacyCredentialGatewayUrlOrNull()", appResolve, StringComparison.Ordinal);
+        Assert.Contains("InteractiveGatewayCredentialResolver.TryResolve", appResolve, StringComparison.Ordinal);
         Assert.Contains("settings.LegacyToken", chatUrl, StringComparison.Ordinal);
         Assert.Contains("settings.LegacyBootstrapToken", chatUrl, StringComparison.Ordinal);
         Assert.Contains("settings.GetLegacyCredentialGatewayUrlOrNull()", chatUrl, StringComparison.Ordinal);

@@ -634,13 +634,19 @@ public sealed class AppRefactorContractTests
             ensure.IndexOf("return EnsureSshTunnelConfigured();", StringComparison.Ordinal));
         Assert.Contains("active.SshTunnel is not { } tunnel", ensure);
         Assert.Contains("tunnel.IncludeBrowserProxyForward", ensure);
-        // A switch or setup apply owns the tunnel lifecycle; fail closed instead of racing it.
+        // A switch or setup apply owns the tunnel lifecycle: hold its lease around the start, or fail closed.
         AssertInOrder(ensure,
-            "_connectionManager?.IsManualGatewayLifecycleInProgress == true",
+            "_connectionManager?.TryAcquireGatewayLifecycleLease()",
+            "lifecycleLease is null",
             "return false;",
             "return EnsureSshTunnelConfigured();",
             "_sshTunnelService.EnsureStarted(");
-        Assert.Contains("GatewayDashboardLauncher.ResolveProfileTunnel(", launcher);
+        Assert.Contains("using var lifecycleLease", ensure);
+        // Credential, tunnel and profile id come from one active-record read.
+        Assert.Contains("resolveTarget: () => ResolveDashboardTarget(setupCompletion)", launcher);
+        var target = launcher[launcher.IndexOf("private GatewayDashboardTarget? ResolveDashboardTarget(", StringComparison.Ordinal)..];
+        Assert.Contains("GatewayDashboardLauncher.ResolveTarget(_gatewayRegistry?.GetActive(),", target);
+        Assert.Contains("ResolveInteractiveCredential(active, setupCompletion)", target);
         Assert.Contains("new DashboardBrowser(", launcher);
         Assert.DoesNotContain("Process.Start", launcher);
         Assert.Contains("ShowDashboardLaunchFailureAsync", method);

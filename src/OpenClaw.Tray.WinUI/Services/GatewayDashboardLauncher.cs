@@ -7,6 +7,13 @@ using System.Runtime.InteropServices;
 
 namespace OpenClawTray.Services;
 
+/// <summary>
+/// The profile a Dashboard open is for: its credential, its SSH tunnel and its record id, all read from
+/// one active-record snapshot so a credential is never paired with another profile's tunnel.
+/// </summary>
+internal sealed record GatewayDashboardTarget(
+    InteractiveGatewayCredential Credential, SshTunnelConfig? Tunnel, string? ProfileId);
+
 /// <summary>Uses the normal Dashboard credential path without setup completion authority.</summary>
 internal sealed class GatewayDashboardLauncher(
     Func<bool> ensureTunnel,
@@ -17,7 +24,8 @@ internal sealed class GatewayDashboardLauncher(
     Func<SshTunnelConfig?>? resolveSshTunnel = null,
     Func<SshTunnelConfig, CancellationToken, Task<long?>>? waitForOwnedForward = null,
     Func<SshTunnelConfig, long, bool>? isForwardStillOwned = null,
-    Func<bool>? isGatewayLifecycleInProgress = null)
+    Func<bool>? isGatewayLifecycleInProgress = null,
+    Func<GatewayDashboardTarget?>? resolveTarget = null)
 {
     internal const string FailureNotificationId = "setup-dashboard-launch";
 
@@ -31,6 +39,24 @@ internal sealed class GatewayDashboardLauncher(
         bool hasActiveProfile, SshTunnelConfig? profileTunnel, SshTunnelConfig? settingsTunnel) =>
         hasActiveProfile ? profileTunnel : settingsTunnel;
 
+    /// <summary>
+    /// Builds the target from one active-record read: <paramref name="resolveCredentialFor"/> resolves the
+    /// credential for exactly <paramref name="active"/>, and the tunnel and id come from that same record.
+    /// </summary>
+    internal static GatewayDashboardTarget? ResolveTarget(
+        GatewayRecord? active, SshTunnelConfig? settingsTunnel,
+        Func<GatewayRecord?, InteractiveGatewayCredential?> resolveCredentialFor) =>
+        resolveCredentialFor(active) is { } credential
+            ? new(credential, ResolveProfileTunnel(active is not null, active?.SshTunnel, settingsTunnel), active?.Id)
+            : null;
+
+    private GatewayDashboardTarget? ResolveCurrentTarget() =>
+        resolveTarget is not null
+            ? resolveTarget()
+            : resolveCredential() is { } credential
+                ? new(credential, resolveSshTunnel?.Invoke(), null)
+                : null;
+
     public async Task<bool> OpenAsync(
         string? path = null, Action? authorizeDispatch = null, CancellationToken cancellationToken = default)
     {
@@ -38,21 +64,21 @@ internal sealed class GatewayDashboardLauncher(
         {
             if (!ensureTunnel())
                 throw new InvalidOperationException("The Gateway tunnel is unavailable.");
-            var credential = resolveCredential()
+            var target = ResolveCurrentTarget()
                 ?? throw new InvalidOperationException("The Gateway credential is unavailable.");
-            var tunnel = resolveSshTunnel?.Invoke();
+            var (credential, tunnel) = (target.Credential, target.Tunnel);
             var url = GatewayDashboardUrlBuilder.Build(credential.GatewayUrl, path, credential.Token,
                 !credential.IsBootstrapToken && credential.Source == CredentialResolver.SourceSharedGatewayToken);
             var (safeUrl, forwardGeneration) = await ResolveForwardSafeUrlAsync(url, tunnel, cancellationToken);
             url = safeUrl ?? throw new InvalidOperationException("The Gateway tunnel forward is not ready.");
             authorizeDispatch?.Invoke();
-            // The forward wait yields, so the profile or tunnel can change before this continuation runs.
-            // Recheck the same credential, tunnel and ssh generation with no await before dispatch.
-            // A switch that has taken the lifecycle lease may not have changed any of them yet.
-            if (forwardGeneration is { } generation &&
+            // The forward wait yields, and a background registry change can land at any point, so recheck
+            // the same profile, credential and tunnel with no await before dispatch, even without a tunnel.
+            // With a verified forward, also recheck the ssh generation and the lifecycle lease: a switch that
+            // has taken the lease may not have changed the profile yet.
+            if (!Equals(ResolveCurrentTarget(), target) ||
+                forwardGeneration is { } generation &&
                 (isGatewayLifecycleInProgress?.Invoke() == true ||
-                 !Equals(resolveCredential(), credential) ||
-                 !Equals(resolveSshTunnel?.Invoke(), tunnel) ||
                  isForwardStillOwned?.Invoke(tunnel!, generation) != true))
                 throw new InvalidOperationException("The Gateway profile or tunnel changed before the Dashboard opened.");
             cancellationToken.ThrowIfCancellationRequested();

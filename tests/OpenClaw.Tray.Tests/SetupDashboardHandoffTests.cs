@@ -338,7 +338,7 @@ public sealed class SetupDashboardHandoffTests
         var launcher = ForwardLauncher("ws://gateway.example:18789", steps, forwardOwned: false,
             () => throw new InvalidOperationException("Unexpected failure"), opened, sharedToken: false);
         Assert.True(await launcher.OpenAsync());
-        Assert.Equal(["tunnel", "credential", "browser"], steps);
+        Assert.Equal(["tunnel", "credential", "credential", "browser"], steps);
         Assert.Equal("http://gateway.example:18789", Assert.Single(opened));
     }
 
@@ -445,6 +445,78 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(tunnelRestarts, await launcher.OpenAsync());
         Assert.Equal(tunnelRestarts ? ["tunnel", "browser"] : ["tunnel"], steps);
         Assert.Equal(tunnelRestarts ? 0 : 1, failures);
+    }
+
+    private static readonly GatewayRecord SshProfile = new()
+    {
+        Id = "ssh-profile", Url = "ws://localhost:19001", SharedGatewayToken = "ssh-token", SshTunnel = ProfileATunnel,
+    };
+
+    private static readonly GatewayRecord DirectProfile = new()
+    {
+        Id = "direct-profile", Url = "wss://direct.example", SharedGatewayToken = "direct-token",
+    };
+
+    private static InteractiveGatewayCredential? CredentialFor(GatewayRecord? record) =>
+        record is null ? null : new(record.Url, record.SharedGatewayToken!, false, CredentialResolver.SourceSharedGatewayToken);
+
+    // Background registry adoption can replace an SSH profile with a direct one between reading the
+    // credential and reading the tunnel. The SSH credential must not be paired with no tunnel and dispatched.
+    [Fact]
+    public async Task SshProfileReplacedByDirectDuringResolution_FailsClosedWithoutBrowserDispatch()
+    {
+        var active = SshProfile;
+        var launches = 0;
+        var failures = 0;
+        var launcher = new GatewayDashboardLauncher(() => true,
+            () =>
+            {
+                var credential = CredentialFor(active);
+                active = DirectProfile;
+                return credential;
+            },
+            _ => { launches++; return Task.FromResult(true); },
+            () => failures++,
+            resolveSshTunnel: () => active.SshTunnel,
+            waitForOwnedForward: (_, _) => Task.FromResult<long?>(7),
+            isForwardStillOwned: (_, _) => true);
+
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal((0, 1), (launches, failures));
+    }
+
+    // App's wiring: one active-record read supplies credential, tunnel and id. Even if adoption replaces
+    // the SSH profile mid-resolution, the target keeps the SSH tunnel (so the forward must be verified),
+    // and the pre-dispatch recheck sees the new profile and fails closed.
+    [Theory]
+    [InlineData("direct profile adopted")]
+    [InlineData("same id, tunnel removed")]
+    public async Task SnapshotTarget_KeepsCredentialWithItsTunnelAndFailsClosedWhenTheProfileChanges(string change)
+    {
+        GatewayRecord? active = SshProfile;
+        var replacement = change == "direct profile adopted"
+            ? DirectProfile
+            : SshProfile with { SshTunnel = null };
+        var verified = new List<SshTunnelConfig>();
+        var launches = 0;
+        var failures = 0;
+        GatewayDashboardTarget? Resolve() => GatewayDashboardLauncher.ResolveTarget(active, null, record =>
+        {
+            var credential = CredentialFor(record);
+            active = replacement;
+            return credential;
+        });
+        var launcher = new GatewayDashboardLauncher(() => true,
+            () => throw new InvalidOperationException("The snapshot target replaces separate credential reads"),
+            _ => { launches++; return Task.FromResult(true); },
+            () => failures++,
+            waitForOwnedForward: (tunnel, _) => { verified.Add(tunnel); return Task.FromResult<long?>(7); },
+            isForwardStillOwned: (_, _) => true,
+            resolveTarget: Resolve);
+
+        Assert.False(await launcher.OpenAsync());
+        Assert.Equal(ProfileATunnel, Assert.Single(verified));
+        Assert.Equal((0, 1), (launches, failures));
     }
 
     [Fact]

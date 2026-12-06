@@ -4279,8 +4279,26 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         if (_settings == null)
             return false;
 
-        if (!InteractiveGatewayCredentialResolver.TryResolve(
+        if (ResolveInteractiveCredential(_gatewayRegistry?.GetActive(), setupCompletion) is not { } credential)
+            return false;
+
+        gatewayUrl = credential.GatewayUrl;
+        token = credential.Token;
+        credentialSource = credential.Source;
+        isBootstrapToken = credential.IsBootstrapToken;
+        return true;
+    }
+
+    // Resolves the interactive credential for exactly this active-record snapshot (null: no active profile).
+    private InteractiveGatewayCredential? ResolveInteractiveCredential(
+        GatewayRecord? active, SetupNativeCompletion? setupCompletion)
+    {
+        if (_settings == null)
+            return null;
+
+        return InteractiveGatewayCredentialResolver.TryResolveForRecord(
             _gatewayRegistry,
+            active,
             SettingsManager.SettingsDirectoryPath,
             DeviceIdentityFileReader.Instance,
             _settings.GetLegacyCredentialGatewayUrlOrNull(),
@@ -4289,17 +4307,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             (record, candidate) =>
                 (setupCompletion is null || IsSetupDashboardCredentialAllowed(setupCompletion, record)) &&
                 InteractiveEndpointAuthorizer?.IsCredentialAllowed(record, candidate) == true,
-            out var credential) ||
-            credential == null)
-        {
-            return false;
-        }
-
-        gatewayUrl = credential.GatewayUrl;
-        token = credential.Token;
-        credentialSource = credential.Source;
-        isBootstrapToken = credential.IsBootstrapToken;
-        return true;
+            out var credential)
+            ? credential
+            : null;
     }
 
     #region Actions
@@ -4395,17 +4405,16 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private GatewayDashboardLauncher CreateDashboardLauncher(
         Action reportFailure, SetupNativeCompletion? setupCompletion = null) => new(
         EnsureDashboardSshTunnelConfigured,
-        () => TryResolveChatCredentials(out var url, out var token, out var source, out var bootstrap, setupCompletion)
-            ? new InteractiveGatewayCredential(url, token, bootstrap, source) : null,
+        () => ResolveDashboardTarget(setupCompletion)?.Credential,
         new DashboardBrowser(
             async url => await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url)), Logger.Info).OpenAsync,
         reportFailure,
         () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId),
-        ResolveDashboardSshTunnel,
-        (tunnel, ct) => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, ct)
+        waitForOwnedForward: (tunnel, ct) => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, ct)
             ?? Task.FromResult<long?>(null),
-        (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true,
-        () => _connectionManager?.IsManualGatewayLifecycleInProgress == true);
+        isForwardStillOwned: (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true,
+        isGatewayLifecycleInProgress: () => _connectionManager?.IsManualGatewayLifecycleInProgress == true,
+        resolveTarget: () => ResolveDashboardTarget(setupCompletion));
 
     // With an active profile, start or reuse its record's tunnel, as GatewayConnectionManager does. Legacy
     // settings can be stale after a profile switch, so they apply only when no profile is active.
@@ -4414,9 +4423,12 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var active = _gatewayRegistry?.GetActive();
         if (active is { SshTunnel: null })
             return true;
-        // A gateway switch or setup apply stops and restarts the tunnel; starting one here would race it.
-        if (_connectionManager?.IsManualGatewayLifecycleInProgress == true &&
-            (active is not null || _settings is { UseSshTunnel: true }))
+        // A gateway switch or setup apply stops and restarts the tunnel under the lifecycle lease. Hold the
+        // lease while starting one here so neither can begin mid-start; if it is held, fail closed.
+        // Try-acquire never blocks, so this cannot deadlock with a lease holder.
+        var needsLease = active is not null || _settings is { UseSshTunnel: true };
+        using var lifecycleLease = needsLease ? _connectionManager?.TryAcquireGatewayLifecycleLease() : null;
+        if (needsLease && _connectionManager is not null && lifecycleLease is null)
         {
             Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
             return false;
@@ -4453,7 +4465,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
     }
 
-    private SshTunnelConfig? ResolveDashboardSshTunnel()
+    // One active-record read supplies the credential, tunnel and profile id, so background registry
+    // adoption cannot pair one profile's credential with another profile's (or no) tunnel.
+    private GatewayDashboardTarget? ResolveDashboardTarget(SetupNativeCompletion? setupCompletion)
     {
         var settingsTunnel = _settings is { UseSshTunnel: true } settings
             ? new SshTunnelConfig(
@@ -4463,8 +4477,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 settings.SshTunnelLocalPort,
                 SshPort: settings.SshTunnelSshPort)
             : null;
-        var active = _gatewayRegistry?.GetActive();
-        return GatewayDashboardLauncher.ResolveProfileTunnel(active is not null, active?.SshTunnel, settingsTunnel);
+        return GatewayDashboardLauncher.ResolveTarget(_gatewayRegistry?.GetActive(), settingsTunnel,
+            active => ResolveInteractiveCredential(active, setupCompletion));
     }
 
     // ── IAppCommands implementation ─────────────────────────────────────
