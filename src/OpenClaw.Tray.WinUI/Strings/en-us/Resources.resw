@@ -5716,6 +5716,9 @@ Open Channels in the web dashboard.</value>
   <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
     <value>Fix duplicate ids before saving: {0}. Removing an entry replaces this whole list, and a replaced list is not checked for entries that share an id. Your edits are preserved. Give each entry a unique id, then save again.</value>
   </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>These unsaved changes were made for a different Gateway than the one now connected, so they were not saved. Your edits are preserved. Reconnect to that Gateway to save them, or discard them.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Save failed</value>
   </data>

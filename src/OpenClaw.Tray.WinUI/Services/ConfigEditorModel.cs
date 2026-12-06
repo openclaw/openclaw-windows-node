@@ -11,6 +11,9 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
 {
     public static ConfigEditorSnapshot Empty { get; } = new(default, null);
 
+    /// <summary>The Gateway that was connected when this config arrived; a Save must target the same one.</summary>
+    public string? GatewayId { get; init; }
+
     public bool HasRoot => Root.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null;
 }
 

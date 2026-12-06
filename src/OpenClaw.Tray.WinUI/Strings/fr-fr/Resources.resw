@@ -5708,6 +5708,9 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
     <value>Corrigez les identifiants en double avant d&apos;enregistrer : {0}. Supprimer une entrée remplace toute cette liste, et une liste remplacée n&apos;est pas vérifiée pour les entrées qui partagent un identifiant. Vos modifications sont conservées. Donnez à chaque entrée un identifiant unique, puis enregistrez de nouveau.</value>
   </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Ces modifications non enregistrées ont été faites pour une autre passerelle que celle actuellement connectée, elles n&apos;ont donc pas été enregistrées. Vos modifications sont conservées. Reconnectez-vous à cette passerelle pour les enregistrer, ou abandonnez-les.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Échec de l'enregistrement</value>
   </data>

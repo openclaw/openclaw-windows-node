@@ -50,6 +50,10 @@ public sealed partial class ConfigPage : Page
     private Func<IOperatorGatewayClient?>? _gatewayClientOverride = null;
     private IOperatorGatewayClient? GatewayClient =>
         _gatewayClientOverride is { } client ? client() : CurrentApp.GatewayClient;
+    // Test seam: mounted UI tests have no connection manager, so they supply the connected Gateway's id.
+    private Func<string?>? _gatewayIdOverride = null;
+    private string? ConnectedGatewayId =>
+        _gatewayIdOverride is { } id ? id() : (Microsoft.UI.Xaml.Application.Current as App)?.ConnectionManager?.CurrentSnapshot.GatewayId;
     // The config the open editor was rendered from, and for each draft path the config its editor showed when the
     // draft started. A removal is checked against what the user saw, not a save base the editor never displayed.
     private ConfigEditorSnapshot _detailRenderedFrom = ConfigEditorSnapshot.Empty;
@@ -168,7 +172,7 @@ public sealed partial class ConfigPage : Page
                 }
 
                 _lastConfig = configSnapshot;
-                _serverSnapshot = ConfigEditorModel.CaptureSnapshot(configSnapshot);
+                _serverSnapshot = ConfigEditorModel.CaptureSnapshot(configSnapshot) with { GatewayId = ConnectedGatewayId };
                 // Invalid JSON drops its pending value but must keep the snapshot it was edited from.
                 if (_pendingChanges.Count == 0 && _validationErrors.Count == 0)
                     _editSnapshot = _serverSnapshot;
@@ -627,6 +631,19 @@ public sealed partial class ConfigPage : Page
                 L("ConfigPage_StatusConfigNotLoadedTitle"),
                 L("ConfigPage_StatusConfigNotLoadedMessage"),
                 InfoBarSeverity.Error);
+            UpdateMetaAndButtons();
+            return;
+        }
+
+        // Drafts are edits of one Gateway's config. Never send them to another one, even when its hash matches.
+        var connectedGatewayId = ConnectedGatewayId;
+        if (!string.Equals(saveBase.GatewayId, connectedGatewayId, StringComparison.Ordinal) ||
+            _draftOrigins.Values.Any(origin => !string.Equals(origin.GatewayId, connectedGatewayId, StringComparison.Ordinal)))
+        {
+            ShowStatus(
+                L("ConfigPage_StatusSaveFailedTitle"),
+                L("ConfigPage_StatusGatewayChangedMessage"),
+                InfoBarSeverity.Warning);
             UpdateMetaAndButtons();
             return;
         }

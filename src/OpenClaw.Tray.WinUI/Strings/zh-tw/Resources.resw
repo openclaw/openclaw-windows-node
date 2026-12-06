@@ -5708,6 +5708,9 @@
   <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
     <value>請先修正重複的 ID 再儲存：{0}。刪除項目會取代整個清單，而取代後的清單不會檢查是否有項目共用同一個 ID。您的編輯已保留。請為每個項目設定唯一的 ID，然後再次儲存。</value>
   </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>這些未儲存的變更是針對另一個閘道所做的，而不是目前連線的閘道，因此未儲存。您的編輯已保留。請重新連線到該閘道後儲存，或捨棄這些變更。</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>儲存失敗</value>
   </data>

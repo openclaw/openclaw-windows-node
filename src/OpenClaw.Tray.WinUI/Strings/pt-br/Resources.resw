@@ -5685,6 +5685,9 @@ Abrir Canais no painel web.</value>
   <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
     <value>Corrija os IDs duplicados antes de salvar: {0}. Remover uma entrada substitui a lista inteira, e uma lista substituída não é verificada quanto a entradas que compartilham um ID. Suas edições foram preservadas. Dê a cada entrada um ID exclusivo e salve novamente.</value>
   </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Estas alterações não salvas foram feitas para um Gateway diferente do que está conectado agora, por isso não foram salvas. Suas edições foram preservadas. Reconecte-se a esse Gateway para salvá-las ou descarte-as.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Falha ao salvar</value>
   </data>

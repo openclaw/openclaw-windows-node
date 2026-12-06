@@ -368,6 +368,53 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARemovalDraftedOnOneGatewayIsNotSavedToAnotherWithTheSameConfig(bool afterStaleHashRefresh)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                var gatewayId = "gateway-a";
+                typeof(ConfigPage).GetField("_gatewayIdOverride", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(page, new Func<string?>(() => gatewayId));
+                page.UpdateConfigSchema(UrlsSchema.RootElement);
+                using var config = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"urls":["x","y"]}}}""");
+                page.UpdateConfig(config.RootElement);
+                await ShowDetail(page, "a", config.RootElement.GetProperty("parsed").GetProperty("a"));
+                using var kept = JsonDocument.Parse("""["x"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+
+                // Gateway B has the same content, so its content hash matches the draft's base.
+                gatewayId = "gateway-b";
+                page.UpdateConfig(config.RootElement);
+                if (afterStaleHashRefresh)
+                {
+                    // A stale-hash result clears the save base so the next Save uses the latest config.
+                    var empty = typeof(ConfigPage).GetField("_editSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    empty.SetValue(page, empty.FieldType.GetProperty("Empty")!.GetValue(null));
+                }
+
+                await Save(page);
+
+                Assert.Empty(gateway.Patches);
+                Assert.Single(Pending(page));
+                var status = Assert.IsType<InfoBar>(page.FindName("StatusInfoBar"));
+                Assert.Contains("different Gateway", status.Message, StringComparison.Ordinal);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
     private static readonly JsonDocument UrlsSchema = JsonDocument.Parse("""
         {"type":"object","properties":{"a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}}}}
         """);
