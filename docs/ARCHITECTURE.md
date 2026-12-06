@@ -744,8 +744,9 @@ retry epoch, and a connect arms a retry only if the epoch has not moved since it
 started, so a command whose wait is cancelled still supersedes it. A retry keeps
 the epoch it was armed under across attempts. At handoff a retry also rechecks that its Gateway is still the active one with automatic
 reconnect allowed, and it hands off only when it publishes its client, atomically
-with that publication, so a cancellation during client construction discards the
-client unconnected. An abandoned attempt closes its telemetry span. A cancelled retry is never
+with that publication. Publication rechecks the retry's ownership, the active
+Gateway and automatic reconnect, so a cancellation or selection change during
+client construction discards the client unconnected. An abandoned attempt closes its telemetry span. A cancelled retry is never
 resumed. Each retry attempt owns a fresh cancellation source, linked to the
 original caller's token and disposed when that attempt ends, that also cancels
 its ownership preflight and backoff. A setup-code connect never arms a retry, because its forced

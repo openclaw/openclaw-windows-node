@@ -1166,6 +1166,43 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.NotEqual(RoleConnectionState.Connecting, manager.CurrentSnapshot.OperatorState);
     }
 
+    // A selection change during the retry's client construction bypasses the retry token, so
+    // publication must recheck it: the client for the deselected Gateway is never published.
+    [Fact]
+    public async Task NativeGateway_ActiveGatewayChangedDuringRetryClientConstructionDiscardsTheClient()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        _factory.OnCreated = () =>
+        {
+            _factory.OnCreated = null;
+            _registry.SetActive("remote");
+        };
+        var publishedAny = false;
+        manager.OperatorClientChanged += (_, e) => publishedAny |= e.NewClient is not null;
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        delay.Release();
+        await retry.WaitAsync(StepTimeout);
+
+        var client = Assert.Single(_factory.CreatedClients);
+        Assert.False(publishedAny);
+        Assert.True(client.IsDisposed);
+        Assert.Equal(0, client.ConnectCalls);
+        Assert.NotEqual(RoleConnectionState.Connecting, manager.CurrentSnapshot.OperatorState);
+    }
+
     // An intent change that lands just as the retry's final ownership preflight succeeds must
     // still win: the retry abandons instead of publishing a client, and a newer connect proceeds.
     [Fact]

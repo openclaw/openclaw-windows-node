@@ -831,8 +831,11 @@ public sealed class GatewayConnectionManager :
             bool published;
             lock (_endpointAuthorizationRetryGate)
             {
+                // The selection can change during client construction without touching the retry.
                 published = endpointAuthorizationRetrySource is null ||
-                    OwnsEndpointAuthorizationRetry(endpointAuthorizationRetrySource, retryEpoch);
+                    (string.Equals(_registry.ActiveGatewayId, record.Id, StringComparison.Ordinal) &&
+                     IsAutomaticReconnectAllowed(record.Id) &&
+                     OwnsEndpointAuthorizationRetry(endpointAuthorizationRetrySource, retryEpoch));
                 if (published)
                 {
                     if (endpointAuthorizationRetrySource is not null)
