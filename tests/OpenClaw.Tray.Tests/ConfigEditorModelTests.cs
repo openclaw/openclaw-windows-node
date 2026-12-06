@@ -5,6 +5,27 @@ namespace OpenClaw.Tray.Tests;
 
 public class ConfigEditorModelTests
 {
+    [Fact]
+    public void TreeTreatsRedactedObjectAsOpaqueWithoutLosingSiblingSections()
+    {
+        using var document = JsonDocument.Parse("""
+        {"plugins":{"entries":{"onepassword":"[REDACTED]","other":{"enabled":true}}}}
+        """);
+
+        var entries = document.RootElement.GetProperty("plugins").GetProperty("entries");
+        Assert.Equal("[REDACTED]", ConfigEditorModel.ResolveChildForTree(entries, "onepassword")?.GetString());
+        Assert.True(ConfigEditorModel.ResolveChildForTree(entries, "other")?.GetProperty("enabled").GetBoolean());
+        Assert.Null(ConfigEditorModel.ResolveChildForTree(
+            entries.GetProperty("onepassword"), "enabled"));
+        Assert.True(ConfigEditorModel.TryResolveOpaqueAncestor(
+            document.RootElement, "plugins.entries.onepassword.config.token",
+            out var ancestorPath, out var ancestor));
+        Assert.Equal("plugins.entries.onepassword", ancestorPath);
+        Assert.Equal("[REDACTED]", ancestor.GetString());
+        Assert.False(ConfigEditorModel.TryResolveOpaqueAncestor(
+            document.RootElement, "plugins.entries.other.missing.value", out _, out _));
+    }
+
     [Theory]
     [InlineData("optional.enabled", "optional")]
     [InlineData("optional", "optional")]
