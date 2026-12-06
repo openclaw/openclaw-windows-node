@@ -273,13 +273,6 @@ public sealed class SshTunnelServiceTests
                     4321,
                     "ssh",
                     @"C:\Windows\System32\OpenSSH\ssh.exe",
-                    startedAt),
-                new WindowsTcpListenerInfo(
-                    IPAddress.IPv6Loopback,
-                    45678,
-                    4321,
-                    "ssh",
-                    @"C:\Windows\System32\OpenSSH\ssh.exe",
                     startedAt)
             ],
             Ipv4Complete: true,
@@ -356,13 +349,6 @@ public sealed class SshTunnelServiceTests
                     4321,
                     "ssh",
                     @"C:\Windows\System32\OpenSSH\ssh.exe",
-                    startedAt),
-                new WindowsTcpListenerInfo(
-                    IPAddress.IPv6Loopback,
-                    45678,
-                    4321,
-                    "ssh",
-                    @"C:\Windows\System32\OpenSSH\ssh.exe",
                     startedAt)
             ],
             Ipv4Complete: true,
@@ -371,8 +357,7 @@ public sealed class SshTunnelServiceTests
         {
             Listeners =
             [
-                owned.Listeners[0] with { ProcessId = 9999 },
-                owned.Listeners[1]
+                owned.Listeners[0] with { ProcessId = 9999 }
             ]
         };
 
@@ -426,26 +411,6 @@ public sealed class SshTunnelServiceTests
 
         Assert.Throws<InvalidOperationException>(
             () => SshTunnelService.ValidateListenerOwnership(snapshot, 45678, 4321, startedAt));
-    }
-
-    // localhost can resolve to [::1], so ssh owning only 127.0.0.1 leaves that side open to another
-    // process and the forward is not ready until ssh holds both addresses.
-    [Fact]
-    public void ValidateListenerOwnership_IsNotReadyUntilTheSshProcessOwnsBothLoopbacks()
-    {
-        var startedAt = DateTime.UtcNow;
-        WindowsTcpListenerInfo Ssh(IPAddress address) =>
-            new(address, 45678, 4321, "ssh", @"C:\Windows\System32\OpenSSH\ssh.exe", startedAt);
-        WindowsTcpListenerSnapshotResult Snapshot(params WindowsTcpListenerInfo[] listeners) =>
-            new(listeners, Ipv4Complete: true, Ipv6Complete: true);
-
-        Assert.False(SshTunnelService.ValidateListenerOwnership(Snapshot(), 45678, 4321, startedAt));
-        Assert.False(SshTunnelService.ValidateListenerOwnership(
-            Snapshot(Ssh(IPAddress.Loopback)), 45678, 4321, startedAt));
-        Assert.False(SshTunnelService.ValidateListenerOwnership(
-            Snapshot(Ssh(IPAddress.IPv6Loopback)), 45678, 4321, startedAt));
-        Assert.True(SshTunnelService.ValidateListenerOwnership(
-            Snapshot(Ssh(IPAddress.Loopback), Ssh(IPAddress.IPv6Loopback)), 45678, 4321, startedAt));
     }
 
     [Theory]

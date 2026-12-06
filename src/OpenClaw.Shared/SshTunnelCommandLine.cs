@@ -88,21 +88,13 @@ public static class SshTunnelCommandLine
         remotePort is >= 1 and <= 65533 &&
         localPort is >= 1 and <= 65533;
 
-    // Clients reach the forward as localhost, which Windows and browsers may resolve to [::1] first.
-    // ssh binds both loopback addresses so no other process can take either side of the port while
-    // the tunnel runs. ExitOnForwardFailure makes a failed bind on either address end the tunnel.
     private static void AppendLocalForward(StringBuilder sb, int localPort, int remotePort)
     {
-        foreach (var bindAddress in new[] { "127.0.0.1", "[::1]" })
-        {
-            sb.Append("-L ");
-            sb.Append(bindAddress);
-            sb.Append(':');
-            sb.Append(localPort);
-            sb.Append(":127.0.0.1:");
-            sb.Append(remotePort);
-            sb.Append(' ');
-        }
+        sb.Append("-L 127.0.0.1:");
+        sb.Append(localPort);
+        sb.Append(":127.0.0.1:");
+        sb.Append(remotePort);
+        sb.Append(' ');
     }
 
     private static void ValidatePort(int port, string parameterName)
