@@ -2,6 +2,8 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using OpenClaw.Shared;
 using OpenClawTray.Controls;
@@ -439,10 +441,13 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
                 Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
                 Apply(page, "b.n", 2, error: null);
 
-                // An unrelated push, then a stale-hash result moves the save base to it.
+                // An unrelated push. The drafts still pin A, so the first Save sends A and the Gateway rejects it as stale.
                 using var second = JsonDocument.Parse("""{"hash":"B","parsed":{"a":{"urls":["__OPENCLAW_REDACTED__","plain"]},"b":{"n":1},"c":1}}""");
                 page.UpdateConfig(second.RootElement);
-                ClearSaveBase(page);
+                gateway.Results.Enqueue(ConfigSaveGatewayProxy.StaleResult());
+                await Save(page);
+                Assert.Equal("A", Assert.Single(gateway.Patches).BaseHash);
+                gateway.Patches.Clear();
 
                 // A list with hidden values cannot be proven unchanged, so Save refuses and points at Reset section.
                 await Save(page);
@@ -452,16 +457,20 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
                 Assert.Contains("a.urls", status.Message, StringComparison.Ordinal);
                 Assert.Contains("Reset section", status.Message, StringComparison.Ordinal);
 
-                typeof(ConfigPage).GetMethod("OnResetSection", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(page, [null, null]);
+                var reset = Assert.IsType<Button>(page.FindName("ResetSectionButton"));
+                Assert.IsAssignableFrom<IInvokeProvider>(
+                    new ButtonAutomationPeer(reset).GetPattern(PatternInterface.Invoke)).Invoke();
                 Assert.Equal(["b.n"], Pending(page).Keys.Cast<string>());
 
+                // The section now shows B. Removing the plain entry again saves on B with the list replaced.
+                Assert.Equal(2, ShownConfig(page).GetProperty("urls").GetArrayLength());
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
                 await Save(page);
                 var patch = Assert.Single(gateway.Patches);
                 Assert.Equal("B", patch.BaseHash);
-                Assert.Empty(patch.ReplacePaths ?? []);
+                Assert.Equal(["a.urls"], patch.ReplacePaths);
+                Assert.Equal(["__OPENCLAW_REDACTED__"], patch.Config.GetProperty("a").GetProperty("urls").EnumerateArray().Select(u => u.GetString()));
                 Assert.Equal(2, patch.Config.GetProperty("b").GetProperty("n").GetInt32());
-                Assert.Equal(2, patch.Config.GetProperty("a").GetProperty("urls").GetArrayLength());
             }
             finally
             {
@@ -582,6 +591,16 @@ public class ConfigSaveGatewayProxy : DispatchProxy
 {
     public List<(JsonElement Config, string? BaseHash, IReadOnlyList<string>? ReplacePaths)> Patches { get; } = [];
 
+    public Queue<ConfigPatchResult> Results { get; } = new();
+
+    /// <summary>What the client returns when the Gateway rejects a write because the config changed since it was loaded.</summary>
+    public static ConfigPatchResult StaleResult()
+    {
+        var result = new ConfigPatchResult();
+        typeof(ConfigPatchResult).GetProperty("HasStaleBaseHashSignal", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(result, true);
+        return result;
+    }
+
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         switch (method!.Name)
@@ -589,7 +608,7 @@ public class ConfigSaveGatewayProxy : DispatchProxy
             case "get_GrantedOperatorScopes": return new[] { "operator.admin" };
             case "PatchConfigDetailedAsync":
                 Patches.Add((((JsonElement)args![0]!).Clone(), (string?)args[1], (IReadOnlyList<string>?)args[3]));
-                return Task.FromResult(new ConfigPatchResult { Error = "recorded by test" });
+                return Task.FromResult(Results.TryDequeue(out var result) ? result : new ConfigPatchResult { Error = "recorded by test" });
             case "RequestConfigAsync": case "RequestConfigSchemaAsync": return Task.CompletedTask;
             default:
                 if (method.Name.StartsWith("add_", StringComparison.Ordinal) ||

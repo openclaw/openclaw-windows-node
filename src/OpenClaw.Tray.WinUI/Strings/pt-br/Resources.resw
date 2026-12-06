@@ -5677,7 +5677,7 @@ Abrir Canais no painel web.</value>
     <value>Esta versão do Gateway não pode remover entradas destas listas. Suas edições foram preservadas. Atualize o Gateway e salve novamente.</value>
   </data>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
-    <value>Estas listas foram alteradas no Gateway depois que você as editou, ou contêm valores ocultos que não podem ser comparados: {0}. Suas edições foram preservadas, mas salvá-las agora pode remover entradas adicionadas em outro lugar. Abra cada seção indicada, selecione Redefinir seção e edite essas listas novamente. Suas outras edições são mantidas.</value>
+    <value>Estas listas foram alteradas no Gateway depois que você as editou, ou contêm valores ocultos que não podem ser comparados: {0}. Suas edições foram preservadas, mas salvá-las agora pode remover entradas adicionadas em outro lugar. Abra cada seção indicada, selecione Redefinir seção e edite essas listas novamente. Suas edições em outras seções são mantidas.</value>
   </data>
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>Salve estas alterações de lista separadamente: {0}. Remover uma entrada de uma destas listas substitui essa lista em todas as entradas, o que desfaria alterações mescladas nas outras. Suas edições foram preservadas. Descarte as outras alterações nessas listas, salve a remoção e depois faça-as novamente.</value>

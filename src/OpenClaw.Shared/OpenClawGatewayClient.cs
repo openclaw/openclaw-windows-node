@@ -2591,9 +2591,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             // Remote text can echo partial or transformed credentials. Retain only
             // classification and let pages use their existing localized failure guidance.
             using var submittedConfig = JsonDocument.Parse(raw);
-            var staleBaseHash = ConfigPatchResult.IsStaleBaseHashError(
-                SanitizeConfigPatchError(ex.Message, submittedConfig.RootElement));
-            var code = GatewayRequestErrors.Code(ex) is { } gatewayCode ? $" code={gatewayCode}" : "";
+            var gatewayCode = GatewayRequestErrors.Code(ex);
+            var sanitizedError = SanitizeConfigPatchError(ex.Message, submittedConfig.RootElement);
+            var staleBaseHash = ConfigPatchResult.IsStaleBaseHashError(sanitizedError) ||
+                ConfigPatchResult.IsConfigChangedSinceLoadError(gatewayCode, sanitizedError);
+            var code = gatewayCode is not null ? $" code={gatewayCode}" : "";
             _logger.Warn($"config.patch failed ({ex.GetType().Name}{code}); staleBaseHash={staleBaseHash}");
             return new ConfigPatchResult
             {

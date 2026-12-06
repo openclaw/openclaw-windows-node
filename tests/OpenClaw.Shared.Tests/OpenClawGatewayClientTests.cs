@@ -2534,6 +2534,21 @@ public class OpenClawGatewayClientTests
         Assert.DoesNotContain("synthetic-cred", logs);
     }
 
+    [Theory]
+    [InlineData("INVALID_REQUEST", true)]
+    [InlineData(null, false)]
+    [InlineData("UNAVAILABLE", false)]
+    public async Task PatchConfigDetailedAsync_GatewayConfigChangedSinceLoad_IsStaleBaseHash(string? code, bool expected)
+    {
+        var config = JsonSerializer.SerializeToElement(new { a = new { urls = new[] { "x" } } });
+
+        var (result, _) = await RejectConfigPatchAsync(
+            config, "config changed since last load; re-run config.get and retry", code: code);
+
+        Assert.False(result.Ok);
+        Assert.Equal(expected, result.LooksLikeStaleBaseHash);
+        Assert.Null(result.Error);
+    }
     [Fact]
     public async Task PatchConfigDetailedAsync_RejectedSave_UsesSubmittedSnapshotAfterCallerDisposesConfig()
     {
@@ -2763,7 +2778,7 @@ public class OpenClawGatewayClientTests
     }
 
     private static async Task<(ConfigPatchResult Result, string Logs)> RejectConfigPatchAsync(
-        JsonElement config, string rejection, bool afterTimeout = false, Action? afterRequest = null)
+        JsonElement config, string rejection, bool afterTimeout = false, Action? afterRequest = null, string? code = null)
     {
         using var server = new LoopbackWebSocketServer();
         using var identity = new TempDirectory("config-patch-");
@@ -2789,7 +2804,7 @@ public class OpenClawGatewayClientTests
             type = "res",
             id = ReadRequestId(request),
             ok = false,
-            error = new { message = rejection }
+            error = code is null ? (object)new { message = rejection } : new { code, message = rejection }
         }));
 
         var result = await responseTask.WaitAsync(StepTimeout);

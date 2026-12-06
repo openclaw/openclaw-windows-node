@@ -5700,7 +5700,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
     <value>Cette version de la passerelle ne peut pas supprimer d&apos;entrées de ces listes. Vos modifications sont conservées. Mettez à jour la passerelle, puis enregistrez à nouveau.</value>
   </data>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
-    <value>Ces listes ont changé sur la passerelle après vos modifications, ou contiennent des valeurs masquées qui ne peuvent pas être comparées : {0}. Vos modifications sont conservées, mais les enregistrer maintenant pourrait supprimer des entrées ajoutées ailleurs. Ouvrez chaque section indiquée, sélectionnez Réinitialiser la section, puis modifiez à nouveau ces listes. Vos autres modifications sont conservées.</value>
+    <value>Ces listes ont changé sur la passerelle après vos modifications, ou contiennent des valeurs masquées qui ne peuvent pas être comparées : {0}. Vos modifications sont conservées, mais les enregistrer maintenant pourrait supprimer des entrées ajoutées ailleurs. Ouvrez chaque section indiquée, sélectionnez Réinitialiser la section, puis modifiez à nouveau ces listes. Vos modifications dans les autres sections sont conservées.</value>
   </data>
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>Enregistrez ces modifications de liste séparément : {0}. Supprimer une entrée de l&apos;une de ces listes remplace cette liste dans chaque entrée, ce qui annulerait les modifications fusionnées dans les autres. Vos modifications sont conservées. Annulez les autres modifications de ces listes, enregistrez la suppression, puis refaites-les.</value>

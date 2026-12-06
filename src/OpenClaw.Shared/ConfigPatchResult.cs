@@ -50,4 +50,11 @@ public sealed class ConfigPatchResult
          error.Contains("stale", System.StringComparison.OrdinalIgnoreCase) ||
          (error.Contains("conflict", System.StringComparison.OrdinalIgnoreCase) &&
           error.Contains("hash", System.StringComparison.OrdinalIgnoreCase)));
+
+    // Current Gateways reject a write whose base config moved with this exact INVALID_REQUEST text
+    // (openclaw src/gateway/server-methods/config-write-snapshot.ts).
+    internal static bool IsConfigChangedSinceLoadError(string? code, string? error) =>
+        string.Equals(code, "INVALID_REQUEST", System.StringComparison.Ordinal) &&
+        error != null &&
+        error.Contains("config changed since last load", System.StringComparison.OrdinalIgnoreCase);
 }

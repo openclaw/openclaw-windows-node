@@ -5701,7 +5701,7 @@ Open Kanalen in het webdashboard.</value>
     <value>Deze gatewayversie kan geen items uit deze lijsten verwijderen. Uw bewerkingen blijven behouden. Werk de gateway bij en sla daarna opnieuw op.</value>
   </data>
   <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
-    <value>Deze lijsten zijn op de gateway gewijzigd nadat u ze bewerkte, of bevatten verborgen waarden die niet kunnen worden vergeleken: {0}. Uw bewerkingen blijven behouden, maar als u ze nu opslaat, kunnen elders toegevoegde items worden verwijderd. Open elke genoemde sectie, selecteer Sectie resetten en bewerk die lijsten daarna opnieuw. Uw andere bewerkingen blijven behouden.</value>
+    <value>Deze lijsten zijn op de gateway gewijzigd nadat u ze bewerkte, of bevatten verborgen waarden die niet kunnen worden vergeleken: {0}. Uw bewerkingen blijven behouden, maar als u ze nu opslaat, kunnen elders toegevoegde items worden verwijderd. Open elke genoemde sectie, selecteer Sectie resetten en bewerk die lijsten daarna opnieuw. Uw bewerkingen in andere secties blijven behouden.</value>
   </data>
   <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
     <value>Sla deze lijstwijzigingen afzonderlijk op: {0}. Als u een item uit een van deze lijsten verwijdert, wordt die lijst in elk item vervangen, waardoor wijzigingen die in de andere zijn samengevoegd ongedaan worden gemaakt. Uw bewerkingen blijven behouden. Verwijder de andere wijzigingen in deze lijsten, sla de verwijdering op en breng ze daarna opnieuw aan.</value>
