@@ -2684,7 +2684,7 @@ public sealed partial class ConnectionPage : Page
             {
                 if (_gatewayRegistry?.GetActive()?.Id == rec.Id)
                 {
-                    await ((IAppCommands)CurrentApp).TryOpenDashboardAsync();
+                    await ((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedProfileId: rec.Id);
                     return;
                 }
                 CurrentApp.ShowTransientConnectionError(

@@ -463,6 +463,33 @@ public sealed class SshTunnelServiceTests
             45678, 4321, startedAt, exactIPv4Loopback: true));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TryRestart_DeclinesADashboardStartedTunnelButRestartsASettingsTunnel(bool dashboard)
+    {
+        var config = new SshTunnelConfig("user", "host", 18789, FreeLoopbackPort());
+        using var service = new SshTunnelService(NullLogger.Instance) { SshExecutable = FindFakeSsh() };
+        var exited = new TaskCompletionSource<SshTunnelExit>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.TunnelExited += (_, exit) => exited.TrySetResult(exit);
+        if (dashboard)
+            service.EnsureStartedForDashboard(config);
+        else
+            service.EnsureStarted(config.User, config.Host, config.RemotePort, config.LocalPort);
+        Assert.NotNull(await service.WaitForCurrentForwardReadyAsync(config, CancellationToken.None));
+        var sshPid = WindowsTcpListenerSnapshot.Capture().Listeners
+            .First(listener => listener.Port == config.LocalPort).ProcessId;
+        using (var ssh = System.Diagnostics.Process.GetProcessById(sshPid))
+            ssh.Kill();
+
+        var exit = await exited.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(service.TryMarkRestarting(exit));
+
+        Assert.Equal(!dashboard, service.TryRestart(exit));
+        Assert.Equal(!dashboard, service.IsRunning);
+        service.Stop();
+    }
+
     private static int FreeLoopbackPort()
     {
         var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);

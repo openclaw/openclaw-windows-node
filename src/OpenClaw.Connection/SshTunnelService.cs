@@ -145,6 +145,9 @@ public sealed class SshTunnelService : ISshTunnelManager
 
     public bool TryRestart(SshTunnelExit tunnelExit)
     {
+        // A Dashboard-started tunnel is not revived: after a profile switch it would be the old profile's.
+        if (tunnelExit.Owner == SshTunnelOwner.Dashboard)
+            return false;
         lock (_operationLock)
         {
             lock (_stateLock)
@@ -168,6 +171,10 @@ public sealed class SshTunnelService : ISshTunnelManager
         => EnsureStartedCore(
             new SshTunnelConfig(user, host, remotePort, localPort, includeBrowserProxyForward, sshPort),
             SshTunnelOwner.Settings);
+
+    /// <summary>Starts (or reuses) a profile tunnel for the Dashboard. It is not auto-restarted on exit.</summary>
+    public void EnsureStartedForDashboard(SshTunnelConfig tunnel) =>
+        EnsureStartedCore(tunnel, SshTunnelOwner.Dashboard);
 
     private void EnsureStartedCore(
         SshTunnelConfig tunnel,
@@ -933,5 +940,7 @@ public enum SshTunnelOwner
 {
     Unspecified = 0,
     Settings,
-    GatewayConnectionManager
+    GatewayConnectionManager,
+    /// <summary>Started on demand by Open Dashboard for the active profile; never auto-restarted.</summary>
+    Dashboard
 }

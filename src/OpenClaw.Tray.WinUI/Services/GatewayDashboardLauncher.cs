@@ -50,21 +50,58 @@ internal sealed class GatewayDashboardLauncher(
             ? new(credential, ResolveProfileTunnel(active is not null, active?.SshTunnel, settingsTunnel), active?.Id)
             : null;
 
-    private GatewayDashboardTarget? ResolveCurrentTarget() =>
-        resolveTarget is not null
+    /// <summary>
+    /// Starts the tunnel the active profile needs. The lifecycle lease is try-acquired before the profile
+    /// is read, so a switch that completed first is observed and one that starts later cannot run until
+    /// the tunnel has started. A direct profile needs no tunnel and no lease. Without an active profile the
+    /// legacy settings tunnel applies. Returns false (fail closed) when the lease is held elsewhere.
+    /// </summary>
+    internal static bool EnsureActiveProfileTunnel(
+        Func<GatewayRecord?> readActive,
+        bool legacyTunnelConfigured,
+        Func<IDisposable?>? tryAcquireLifecycleLease,
+        Func<SshTunnelConfig, bool> startProfileTunnel,
+        Func<bool> startLegacyTunnel)
+    {
+        var first = readActive();
+        if (first is { SshTunnel: null })
+            return true;
+        var needsLease = first is not null || legacyTunnelConfigured;
+        using var lease = needsLease ? tryAcquireLifecycleLease?.Invoke() : null;
+        if (needsLease && tryAcquireLifecycleLease is not null && lease is null)
+            return false;
+        var active = readActive();
+        if (active is null)
+            return startLegacyTunnel();
+        if (active.SshTunnel is not { } tunnel)
+            return true;
+        // An SSH profile appeared after a read that needed no lease: do not start it unleased.
+        return needsLease && startProfileTunnel(tunnel);
+    }
+
+    private GatewayDashboardTarget? ResolveCurrentTarget(string? expectedProfileId)
+    {
+        var target = resolveTarget is not null
             ? resolveTarget()
             : resolveCredential() is { } credential
                 ? new(credential, resolveSshTunnel?.Invoke(), null)
                 : null;
+        return expectedProfileId is null || target?.ProfileId == expectedProfileId ? target : null;
+    }
 
+    /// <param name="expectedProfileId">When set, the Dashboard opens only for this saved profile: if
+    /// another profile is (or becomes) active, the open fails closed.</param>
     public async Task<bool> OpenAsync(
-        string? path = null, Action? authorizeDispatch = null, CancellationToken cancellationToken = default)
+        string? path = null, Action? authorizeDispatch = null, CancellationToken cancellationToken = default,
+        string? expectedProfileId = null)
     {
         try
         {
+            if (expectedProfileId is not null && ResolveCurrentTarget(expectedProfileId) is null)
+                throw new InvalidOperationException("The selected Gateway profile is no longer active.");
             if (!ensureTunnel())
                 throw new InvalidOperationException("The Gateway tunnel is unavailable.");
-            var target = ResolveCurrentTarget()
+            var target = ResolveCurrentTarget(expectedProfileId)
                 ?? throw new InvalidOperationException("The Gateway credential is unavailable.");
             var (credential, tunnel) = (target.Credential, target.Tunnel);
             var url = GatewayDashboardUrlBuilder.Build(credential.GatewayUrl, path, credential.Token,
@@ -76,7 +113,7 @@ internal sealed class GatewayDashboardLauncher(
             // the same profile, credential and tunnel with no await before dispatch, even without a tunnel.
             // With a verified forward, also recheck the ssh generation and the lifecycle lease: a switch that
             // has taken the lease may not have changed the profile yet.
-            if (!Equals(ResolveCurrentTarget(), target) ||
+            if (!Equals(ResolveCurrentTarget(expectedProfileId), target) ||
                 forwardGeneration is { } generation &&
                 (isGatewayLifecycleInProgress?.Invoke() == true ||
                  isForwardStillOwned?.Invoke(tunnel!, generation) != true))

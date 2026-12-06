@@ -4366,18 +4366,21 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             new AppLogger(), nameof(OpenDashboard));
     }
 
-    private async Task<bool> TryOpenDashboardAsync(string? path)
+    private async Task<bool> TryOpenDashboardAsync(string? path, string? expectedProfileId = null)
     {
         if (_dashboardShutdownCts.IsCancellationRequested)
             return false;
         var launcher = CreateDashboardLauncher(
             () => AsyncEventHandlerGuard.Run(
                 () => _windowManager?.ShowDashboardLaunchFailureAsync(
-                    () => OpenDashboard(path))
+                    () => AsyncEventHandlerGuard.Run(
+                        async () => await TryOpenDashboardAsync(path, expectedProfileId),
+                        new AppLogger(), nameof(OpenDashboard)))
                     ?? Task.CompletedTask, new AppLogger(), "Dashboard launch error"));
         try
         {
-            return await launcher.OpenAsync(path, cancellationToken: _dashboardShutdownCts.Token);
+            return await launcher.OpenAsync(path, cancellationToken: _dashboardShutdownCts.Token,
+                expectedProfileId: expectedProfileId);
         }
         catch (OperationCanceledException) when (_dashboardShutdownCts.IsCancellationRequested)
         {
@@ -4418,25 +4421,28 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     // With an active profile, start or reuse its record's tunnel, as GatewayConnectionManager does. Legacy
     // settings can be stale after a profile switch, so they apply only when no profile is active.
-    private bool EnsureDashboardSshTunnelConfigured()
+    private bool EnsureDashboardSshTunnelConfigured() =>
+        GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => _gatewayRegistry?.GetActive(),
+            _settings is { UseSshTunnel: true },
+            _connectionManager is { } connectionManager
+                ? () =>
+                {
+                    // A gateway switch or setup apply stops and restarts the tunnel under this lease.
+                    // Try-acquire never blocks, so this cannot deadlock with a lease holder.
+                    var lease = connectionManager.TryAcquireGatewayLifecycleLease();
+                    if (lease is null)
+                        Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
+                    return lease;
+                }
+                : null,
+            StartDashboardProfileTunnel,
+            EnsureSshTunnelConfigured);
+
+    // Runs under the lifecycle lease. The Dashboard owns this tunnel, so SshTunnelService does not
+    // auto-restart it: a restart after a later profile switch could revive the old profile's tunnel.
+    private bool StartDashboardProfileTunnel(SshTunnelConfig tunnel)
     {
-        var active = _gatewayRegistry?.GetActive();
-        if (active is { SshTunnel: null })
-            return true;
-        // A gateway switch or setup apply stops and restarts the tunnel under the lifecycle lease. Hold the
-        // lease while starting one here so neither can begin mid-start; if it is held, fail closed.
-        // Try-acquire never blocks, so this cannot deadlock with a lease holder.
-        var needsLease = active is not null || _settings is { UseSshTunnel: true };
-        using var lifecycleLease = needsLease ? _connectionManager?.TryAcquireGatewayLifecycleLease() : null;
-        if (needsLease && _connectionManager is not null && lifecycleLease is null)
-        {
-            Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
-            return false;
-        }
-        if (active is null)
-            return EnsureSshTunnelConfigured();
-        if (active.SshTunnel is not { } tunnel)
-            return true;
         if (string.IsNullOrWhiteSpace(tunnel.User) || string.IsNullOrWhiteSpace(tunnel.Host) ||
             tunnel.SshPort is < 1 or > 65535 ||
             tunnel.RemotePort is < 1 or > 65535 || tunnel.LocalPort is < 1 or > 65535)
@@ -4448,13 +4454,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         try
         {
             _sshTunnelService ??= new SshTunnelService(new AppLogger());
-            _sshTunnelService.EnsureStarted(
-                tunnel.User,
-                tunnel.Host,
-                tunnel.RemotePort,
-                tunnel.LocalPort,
-                tunnel.IncludeBrowserProxyForward,
-                tunnel.SshPort);
+            _sshTunnelService.EnsureStartedForDashboard(tunnel);
             return true;
         }
         catch (Exception ex)
@@ -4484,7 +4484,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     // ── IAppCommands implementation ─────────────────────────────────────
 
     void IAppCommands.OpenDashboard(string? path) => OpenDashboard(path);
-    Task<bool> IAppCommands.TryOpenDashboardAsync(string? path) => TryOpenDashboardAsync(path);
+    Task<bool> IAppCommands.TryOpenDashboardAsync(string? path, string? expectedProfileId) =>
+        TryOpenDashboardAsync(path, expectedProfileId);
     void IAppCommands.Navigate(string pageTag) => ShowHub(pageTag);
     Task<bool> IAppCommands.TryNavigateAsync(string pageTag, string? chatSessionKey) =>
         _windowManager?.TryShowHubAsync(pageTag, chatSessionKey) ?? Task.FromResult(false);
@@ -4835,6 +4836,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var tunnelService = _sshTunnelService;
         if (tunnelService?.TryMarkRestarting(tunnelExit) != true)
             return;
+
+        if (tunnelExit.Owner == SshTunnelOwner.Dashboard)
+        {
+            // Dashboard tunnels are not revived: after a profile switch they would serve the old profile.
+            const string dashboardReason = "SSH tunnel started for the Dashboard exited. Open the Dashboard again to restart it.";
+            tunnelService.TryMarkRecoveryFailed(tunnelExit, dashboardReason);
+            Logger.Warn(dashboardReason);
+            return;
+        }
 
         if (!_sshTunnelRecoveryBudget.TryReserve(
                 tunnelExit,

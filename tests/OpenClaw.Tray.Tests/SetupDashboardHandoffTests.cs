@@ -527,6 +527,79 @@ public sealed class SetupDashboardHandoffTests
         Assert.Equal(ProfileATunnel, GatewayDashboardLauncher.ResolveProfileTunnel(false, null, ProfileATunnel));
     }
 
+    // A profile switch that completes just before the Dashboard acquires the lifecycle lease must be seen:
+    // the profile is read under the lease, so the new profile's tunnel starts, never the old one.
+    [Fact]
+    public void ProfileTunnelStart_ReadsTheActiveProfileUnderTheLifecycleLease()
+    {
+        var profileB = SshProfile with { Id = "profile-b", SshTunnel = ProfileBTunnel };
+        GatewayRecord? active = SshProfile;
+        var started = new List<SshTunnelConfig>();
+        var leaseHeld = false;
+
+        Assert.True(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => active,
+            legacyTunnelConfigured: false,
+            () => { active = profileB; leaseHeld = true; return new LeaseStub(() => leaseHeld = false); },
+            tunnel => { Assert.True(leaseHeld); started.Add(tunnel); return true; },
+            () => throw new InvalidOperationException("No legacy tunnel")));
+
+        Assert.Equal(ProfileBTunnel, Assert.Single(started));
+        Assert.False(leaseHeld);
+    }
+
+    [Fact]
+    public void ProfileTunnelStart_FailsClosedWhileTheLeaseIsHeldOrForAProfileThatAppearedUnleased()
+    {
+        var started = 0;
+        Assert.False(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => SshProfile, false, () => null, _ => { started++; return true; }, () => true));
+        // No profile at the first read (so no lease was needed), then an SSH profile appears: not started unleased.
+        GatewayRecord? active = null;
+        Assert.False(GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => { var current = active; active = SshProfile; return current; }, false,
+            () => throw new InvalidOperationException("No lease is needed without a profile or legacy tunnel"),
+            _ => { started++; return true; }, () => true));
+        Assert.Equal(0, started);
+    }
+
+    // Saved Gateways > Open Dashboard is bound to the clicked profile; background adoption that changes the
+    // active profile before or during the open must not redirect the click (and its token) to another one.
+    [Theory]
+    [InlineData("before open")]
+    [InlineData("during forward wait")]
+    public async Task ExpectedProfile_FailsClosedWhenAnotherProfileBecomesActive(string when)
+    {
+        var profileB = SshProfile with { Id = "profile-b", SshTunnel = ProfileBTunnel };
+        GatewayRecord? active = when == "before open" ? profileB : SshProfile;
+        var launches = 0;
+        var failures = 0;
+        var launcher = new GatewayDashboardLauncher(() => true,
+            () => throw new InvalidOperationException("The snapshot target replaces separate credential reads"),
+            _ => { launches++; return Task.FromResult(true); },
+            () => failures++,
+            waitForOwnedForward: (_, _) => { active = profileB; return Task.FromResult<long?>(7); },
+            isForwardStillOwned: (_, _) => true,
+            resolveTarget: () => GatewayDashboardLauncher.ResolveTarget(active, null, CredentialFor));
+
+        Assert.False(await launcher.OpenAsync(expectedProfileId: SshProfile.Id));
+        Assert.Equal((0, 1), (launches, failures));
+
+        active = SshProfile;
+        Assert.True(await new GatewayDashboardLauncher(() => true, () => null,
+            _ => { launches++; return Task.FromResult(true); }, () => failures++,
+            waitForOwnedForward: (_, _) => Task.FromResult<long?>(7),
+            isForwardStillOwned: (_, _) => true,
+            resolveTarget: () => GatewayDashboardLauncher.ResolveTarget(active, null, CredentialFor))
+            .OpenAsync(expectedProfileId: SshProfile.Id));
+        Assert.Equal((1, 1), (launches, failures));
+    }
+
+    private sealed class LeaseStub(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
+    }
+
     [Fact]
     public void EndpointBinding_ExcludesRotatingTokensButIncludesSshRealm()
     {

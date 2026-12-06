@@ -628,20 +628,18 @@ public sealed class AppRefactorContractTests
         var launcher = source[source.IndexOf("private GatewayDashboardLauncher CreateDashboardLauncher", StringComparison.Ordinal)..];
         launcher = launcher[..launcher.IndexOf("// ── IAppCommands", StringComparison.Ordinal)];
         Assert.Contains("EnsureDashboardSshTunnelConfigured,", launcher);
-        var ensure = ExtractMethod(source, "EnsureDashboardSshTunnelConfigured");
-        // With an active profile, start the record's tunnel; legacy settings only without one.
-        Assert.True(ensure.IndexOf("if (active is null)", StringComparison.Ordinal) <
-            ensure.IndexOf("return EnsureSshTunnelConfigured();", StringComparison.Ordinal));
-        Assert.Contains("active.SshTunnel is not { } tunnel", ensure);
-        Assert.Contains("tunnel.IncludeBrowserProxyForward", ensure);
-        // A switch or setup apply owns the tunnel lifecycle: hold its lease around the start, or fail closed.
+        var ensure = source[source.IndexOf("private bool EnsureDashboardSshTunnelConfigured()", StringComparison.Ordinal)..];
+        ensure = ensure[..ensure.IndexOf("private GatewayDashboardTarget? ResolveDashboardTarget(", StringComparison.Ordinal)];
+        // The profile is read under the lifecycle lease by the tested launcher helper; legacy settings
+        // apply only without an active profile, and profile tunnels are Dashboard-owned (never auto-restarted).
         AssertInOrder(ensure,
-            "_connectionManager?.TryAcquireGatewayLifecycleLease()",
-            "lifecycleLease is null",
-            "return false;",
-            "return EnsureSshTunnelConfigured();",
-            "_sshTunnelService.EnsureStarted(");
-        Assert.Contains("using var lifecycleLease", ensure);
+            "GatewayDashboardLauncher.EnsureActiveProfileTunnel(",
+            "() => _gatewayRegistry?.GetActive(),",
+            "connectionManager.TryAcquireGatewayLifecycleLease()",
+            "StartDashboardProfileTunnel,",
+            "EnsureSshTunnelConfigured);",
+            "_sshTunnelService.EnsureStartedForDashboard(tunnel);");
+        Assert.DoesNotContain("_sshTunnelService.EnsureStarted(", ensure);
         // Credential, tunnel and profile id come from one active-record read.
         Assert.Contains("resolveTarget: () => ResolveDashboardTarget(setupCompletion)", launcher);
         var target = launcher[launcher.IndexOf("private GatewayDashboardTarget? ResolveDashboardTarget(", StringComparison.Ordinal)..];
@@ -672,7 +670,7 @@ public sealed class AppRefactorContractTests
         sshBranch = sshBranch[..sshBranch.IndexOf("if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))", StringComparison.Ordinal)];
         AssertInOrder(sshBranch,
             "_gatewayRegistry?.GetActive()?.Id == rec.Id",
-            "((IAppCommands)CurrentApp).TryOpenDashboardAsync()",
+            "((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedProfileId: rec.Id)",
             "return;",
             "CurrentApp.ShowTransientConnectionError(",
             "LocalizationHelper.GetString(\"ConnectionPage_SavedDashboardSshTunnelInactive\")",
