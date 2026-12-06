@@ -8,10 +8,13 @@
 
 namespace OpenClawTray.Presentation;
 
-/// <summary>Identifies a top-level Workspace page.</summary>
+/// <summary>
+/// Identifies a top-level Workspace page. <see cref="AskOpenClaw"/> is the Home page's second tab:
+/// OpenClaw's built-in setup and repair helper, kept separate from the agent chat history.
+/// </summary>
 internal enum WorkspacePageId
 {
-    Home, Notifications, Settings
+    Home, Notifications, Settings, AskOpenClaw
 }
 
 internal enum CompanionPageId
@@ -29,9 +32,12 @@ internal enum CompanionPageId
 internal sealed record WorkspaceDestination(
    WorkspacePageId Page, string? SessionKey = null, string? CompanionTag = null, bool Embedded = false)
 {
-   /// <summary>Creates a Settings destination for the supplied canonical companion tag.</summary>
+   /// <summary>
+   /// Creates a native page destination. Dashboards always uses the standalone pinned-page
+   /// presentation, including session links and command navigation, never the Settings section list.
+   /// </summary>
    public static WorkspaceDestination Settings(string companionTag, bool embedded = false) =>
-       new(WorkspacePageId.Settings, null, companionTag, embedded);
+       new(WorkspacePageId.Settings, null, companionTag, embedded || DashboardsRoute.IsDashboardsTag(companionTag));
 
    /// <summary>The replacement for a pruned section keeps the presentation the user was in.</summary>
    public static WorkspaceDestination PrunedFallback(WorkspaceDestination current, string fallbackTag) =>
@@ -48,6 +54,19 @@ internal sealed record WorkspaceDestination(
 public enum SettingsExitCause { History, SidebarActivation }
 
 /// <summary>
+/// Escape leaves full Settings for the app, matching the macOS Settings sidebar. Anything that already
+/// owns Escape keeps it: a control that handled the key, an open flyout, menu, picker or dialog, and
+/// text or selection editors. Auto-repeat and pinned pages beside the sidebar never leave.
+/// </summary>
+internal static class SettingsEscapePolicy
+{
+    public static bool ExitsSettings(
+        WorkspaceDestination current, bool handled, bool isRepeat, bool overlayOpen, bool focusInEditor) =>
+        current is { Page: WorkspacePageId.Settings, Embedded: false }
+        && !handled && !isRepeat && !overlayOpen && !focusInEditor;
+}
+
+/// <summary>
 /// Window boundary and route identity for the approved Workspace. Agent file
 /// workspaces remain companion routes; they are not the application's landing page.
 /// </summary>
@@ -58,6 +77,7 @@ internal static class WorkspaceNavigation
         {
             ["home"] = WorkspacePageId.Home,
             ["notifications"] = WorkspacePageId.Notifications,
+            ["ask-openclaw"] = WorkspacePageId.AskOpenClaw,
         };
 
     private static readonly HashSet<string> DeprecatedRoutes = new(StringComparer.Ordinal)
@@ -67,6 +87,20 @@ internal static class WorkspaceNavigation
         "sessions", "usage", "activity", "tasks", "meetings", "apps", "portals", "more",
         "agentevents"
     };
+
+    /// <summary>Tool error for <c>workspace:ask-openclaw</c> when the connected Gateway does not offer the helper.</summary>
+    public const string AskOpenClawUnavailableError =
+        "Ask OpenClaw is not available. Connect to a Gateway that offers openclaw.chat with operator.admin access.";
+
+    /// <summary>
+    /// Returns a tool error when <paramref name="tag"/> opens the Ask OpenClaw tab but the connected Gateway
+    /// does not offer the helper, so callers can refuse before opening a window. Otherwise null.
+    /// </summary>
+    public static string? UnavailableRouteError(string? tag, bool askOpenClawAvailable) =>
+        !askOpenClawAvailable && TryResolveWorkspace(tag, out var destination) &&
+        destination.Page == WorkspacePageId.AskOpenClaw
+            ? AskOpenClawUnavailableError
+            : null;
 
     /// <summary>Dispatches a route to the Workspace host or companion navigation host.</summary>
     public static void Dispatch(
@@ -88,13 +122,29 @@ internal static class WorkspaceNavigation
         }
 
         if (tag!.StartsWith("workspace:", StringComparison.Ordinal))
-            throw new ArgumentException("Unknown Workspace route. Use workspace:home or workspace:notifications.", nameof(tag));
+            throw new ArgumentException("Unknown Workspace route. Use workspace:home, workspace:ask-openclaw or workspace:notifications.", nameof(tag));
 
         if (tag != "command-center" &&
             HubPageRegistry.ResolvePage(HubPageRegistry.NormalizeTag(tag, "main")) is null)
             throw new ArgumentException("Unknown companion Settings route.", nameof(tag));
 
         openCompanion(tag);
+    }
+
+    /// <summary>
+    /// Reports destination admission using the same route policy. Native hosts may complete
+    /// synchronously; Dashboard hosts wait for Windows to accept the browser launch.
+    /// </summary>
+    public static Task<bool> DispatchAsync(
+        string? tag,
+        Func<WorkspaceDestination, Task<bool>> openWorkspace,
+        Func<string, Task<bool>> openCompanion,
+        Func<string, Task<bool>> openDashboard)
+    {
+        Task<bool>? admission = null;
+        Dispatch(tag, destination => admission = openWorkspace(destination),
+            section => admission = openCompanion(section), path => admission = openDashboard(path));
+        return admission ?? throw new InvalidOperationException("The navigation route was not dispatched.");
     }
 
     /// <summary>Resolves a tag to a Workspace destination without dispatching it.</summary>
@@ -142,6 +192,15 @@ internal sealed class WorkspaceNavigationHistory
     private readonly Stack<WorkspaceDestination> _forward = new();
     public WorkspaceDestination Current { get; private set; } = new(WorkspacePageId.Home);
     public WorkspaceDestination ChatDestination { get; private set; } = new(WorkspacePageId.Home);
+    private WorkspaceDestination _appDestination = new(WorkspacePageId.Home);
+
+    /// <summary>
+    /// Where Settings' Back to app returns: the most recently shown app destination (chat, Notifications
+    /// or a pinned page beside the sidebar), with chat resolved to the retained conversation.
+    /// </summary>
+    public WorkspaceDestination AppDestination =>
+        _appDestination.Page == WorkspacePageId.Home ? ChatDestination : _appDestination;
+
     public bool CanGoBack => _back.Count > 0;
     public bool CanGoForward => _forward.Count > 0;
 
@@ -181,6 +240,60 @@ internal sealed class WorkspaceNavigationHistory
         return wasCurrent;
     }
 
+    /// <summary>Replaces a local draft identity with its materialized Gateway session in history.</summary>
+    public bool PromoteSession(string draftKey, string sessionKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(draftKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        if (draftKey == sessionKey)
+            return false;
+
+        var replacement = new WorkspaceDestination(WorkspacePageId.Home, sessionKey);
+        var changed = false;
+        if (Current.SessionKey == draftKey)
+        {
+            Current = replacement;
+            changed = true;
+        }
+        if (ChatDestination.SessionKey == draftKey)
+        {
+            ChatDestination = replacement;
+            changed = true;
+        }
+        if (_appDestination.SessionKey == draftKey)
+        {
+            _appDestination = replacement;
+            changed = true;
+        }
+        changed |= ReplaceIn(_back, draftKey, replacement);
+        changed |= ReplaceIn(_forward, draftKey, replacement);
+        if (changed)
+            CollapseAdjacentDuplicates();
+        return changed;
+    }
+
+    private static bool ReplaceIn(
+        Stack<WorkspaceDestination> history,
+        string key,
+        WorkspaceDestination replacement)
+    {
+        var retained = history.Reverse().ToArray();
+        var changed = false;
+        for (var index = 0; index < retained.Length; index++)
+        {
+            if (retained[index].SessionKey != key)
+                continue;
+            retained[index] = replacement;
+            changed = true;
+        }
+        if (!changed)
+            return false;
+        history.Clear();
+        foreach (var destination in retained)
+            history.Push(destination);
+        return true;
+    }
+
     private static void RemoveFrom(Stack<WorkspaceDestination> history, string key) =>
         RemoveFrom(history, destination => destination.SessionKey == key);
 
@@ -203,6 +316,8 @@ internal sealed class WorkspaceNavigationHistory
             destination is { Page: WorkspacePageId.Settings, CompanionTag: { } tag } && shouldRemove(tag);
         RemoveFrom(_back, Match);
         RemoveFrom(_forward, Match);
+        if (Match(_appDestination))
+            _appDestination = new(WorkspacePageId.Home);
     }
 
     /// <summary>
@@ -216,6 +331,25 @@ internal sealed class WorkspaceNavigationHistory
         RemoveSettingsEntries(shouldRemove);
         var currentChanged = Current is { Page: WorkspacePageId.Settings, CompanionTag: { } tag } &&
             shouldRemove(tag);
+        if (currentChanged)
+            SetCurrent(fallback);
+        CollapseAdjacentDuplicates();
+        return currentChanged;
+    }
+
+    /// <summary>
+    /// Removes the Ask OpenClaw tab from Back/Forward and from <see cref="Current"/> when the helper is
+    /// unavailable on the connected Gateway or the Gateway changed. A pruned Current becomes
+    /// <paramref name="fallback"/> without a history entry. Returns true when Current changed.
+    /// </summary>
+    public bool PruneAskOpenClaw(WorkspaceDestination fallback)
+    {
+        static bool Match(WorkspaceDestination destination) => destination.Page == WorkspacePageId.AskOpenClaw;
+        RemoveFrom(_back, Match);
+        RemoveFrom(_forward, Match);
+        if (Match(_appDestination))
+            _appDestination = new(WorkspacePageId.Home);
+        var currentChanged = Match(Current);
         if (currentChanged)
             SetCurrent(fallback);
         CollapseAdjacentDuplicates();
@@ -288,5 +422,7 @@ internal sealed class WorkspaceNavigationHistory
         Current = destination;
         if (destination.Page == WorkspacePageId.Home)
             ChatDestination = destination;
+        if (destination is not { Page: WorkspacePageId.Settings, Embedded: false })
+            _appDestination = destination;
     }
 }

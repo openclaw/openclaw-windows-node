@@ -135,12 +135,32 @@ internal sealed class WindowsManagedLocalGatewayPortPlatform : IManagedLocalGate
         // WSL relay can project one distro socket onto both Windows loopback
         // families. Verify the service-owned port inside the expected distro
         // without assuming family parity across that relay boundary.
-        var script =
-            "pid=$(systemctl --user show openclaw-gateway -p MainPID --value 2>/dev/null); " +
-            "test \"${pid:-0}\" -gt 0 && " +
-            $"ss -ltnp 2>/dev/null | grep -E ':{port}([^0-9]|$)' | " +
-            "grep -F \"pid=$pid,\" >/dev/null";
-        return (startInfo, script);
+        // A managed release can leave its launcher as MainPID while the Gateway
+        // child binds the port. Attribute every reported listener to that unit.
+        var script = $$"""
+            unit_state() {
+                systemctl --user show openclaw-gateway -p MainPID -p ControlGroup 2>/dev/null
+            }
+            before=$(unit_state) || exit 1
+            main_pid=$(sed -n 's/^MainPID=//p' <<< "$before")
+            service_group=$(sed -n 's/^ControlGroup=//p' <<< "$before")
+            [[ "$main_pid" =~ ^[1-9][0-9]*$ ]] || exit 1
+            listeners=$(ss -ltnpH 'sport = :{{port}}' 2>/dev/null) || exit 1
+            [[ -n "$listeners" ]] || exit 1
+            while IFS= read -r listener; do
+                owners=$(grep -oE 'pid=[1-9][0-9]*,' <<< "$listener") || exit 1
+                for owner in $owners; do
+                    pid=${owner#pid=}
+                    pid=${pid%,}
+                    if [[ "$pid" != "$main_pid" ]]; then
+                        [[ "$service_group" == */openclaw-gateway.service ]] || exit 1
+                        grep -Fxq -- "0::$service_group" "/proc/$pid/cgroup" || exit 1
+                    fi
+                done
+            done <<< "$listeners"
+            [[ "$before" == "$(unit_state)" ]]
+            """;
+        return (startInfo, script.Replace("\r\n", "\n", StringComparison.Ordinal));
     }
 
     public string? ReadScheduledTaskXml(string taskName) =>
@@ -410,18 +430,25 @@ public sealed class ManagedLocalGatewayPortProvenanceService
             return classified[0];
         }
 
+        var unverified = classified
+            .Where(item => item.Kind != GatewayEndpointProvenanceKind.ExpectedManagedGateway)
+            .ToArray();
         var ownerSummary = string.Join(
             "; ",
-            classified
-                .Where(item => item.Kind != GatewayEndpointProvenanceKind.ExpectedManagedGateway)
+            unverified
                 .Select(item =>
                     $"{item.ProcessName ?? "unknown"} (PID {item.ProcessId?.ToString() ?? "?"}): " +
                     (item.Detail ?? "listener verification failed"))
                 .Distinct(StringComparer.Ordinal));
+        var failureReason = unverified.All(item =>
+            item.FailureReason == GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening)
+            ? GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening
+            : GatewayEndpointProvenanceFailureReason.None;
         return new GatewayEndpointProvenance(
             GatewayEndpointProvenanceKind.UnknownListener,
             uri.Port,
-            Detail: $"Loopback port {uri.Port} listener verification failed: {ownerSummary}.");
+            Detail: $"Loopback port {uri.Port} listener verification failed: {ownerSummary}.",
+            FailureReason: failureReason);
     }
 
     public async Task<ManagedLocalPortConflictRepairResult> RepairConflictAsync(
@@ -569,12 +596,13 @@ public sealed class ManagedLocalGatewayPortProvenanceService
                 $"Proven obsolete native OpenClaw gateway '{taskName}' owns loopback port {port}.");
         }
 
+        var trustedRelayWithoutGuestOwner = isWslRelay && trustedRelay;
         var detail = isWslRelay
             ? relayPath is null
                 ? "WSL relay executable path could not be read."
                 : !trustedRelay
                     ? relayTrust.Detail ?? "WSL relay executable is not trusted."
-                    : $"Expected distro '{managedDistroName}' does not report its systemd gateway MainPID owning port {port}."
+                    : $"Expected distro '{managedDistroName}' does not report its systemd gateway service owning port {port}."
             : "Process is not a verified managed WSL relay or proven obsolete OpenClaw gateway.";
         return new GatewayEndpointProvenance(
             GatewayEndpointProvenanceKind.UnknownListener,
@@ -583,7 +611,10 @@ public sealed class ManagedLocalGatewayPortProvenanceService
             listener.ProcessName,
             listener.ProcessStartTimeUtc,
             listener.ProcessPath,
-            Detail: detail);
+            Detail: detail,
+            FailureReason: trustedRelayWithoutGuestOwner
+                ? GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening
+                : GatewayEndpointProvenanceFailureReason.None);
     }
 
     private bool IsProvenObsoleteNativeGateway(

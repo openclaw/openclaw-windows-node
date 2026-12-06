@@ -9,6 +9,7 @@
 // </summary>
 
 using System.Text.Json;
+using OpenClaw.Shared.Usage;
 
 namespace OpenClaw.Shared;
 
@@ -42,14 +43,30 @@ public interface IOperatorGatewayClient
     event EventHandler<PresenceEntry[]>? PresenceUpdated;
     /// <summary>The authenticated profile changed; consumers should reload users.self.</summary>
     event EventHandler? SelfProfileChanged { add { } remove { } }
+    /// <summary>The Gateway pushed <c>sessions.changed</c>; any Sessions page inventory may be stale.</summary>
+    event EventHandler<SessionListChange>? SessionListChanged { add { } remove { } }
+    /// <summary>Raw <c>cron</c> Gateway event payload (job ran, changed, or was removed).</summary>
+    event EventHandler<JsonElement>? CronEventReceived { add { } remove { } }
+    /// <summary>Machine inventory may have changed (presence, pairing, runner inventory or config).</summary>
+    event EventHandler<string>? SystemsInventoryChanged { add { } remove { } }
+    /// <summary>Gateway themes may have changed (<c>plugins.changed</c> or <c>users.prefs.changed</c>). Argument is the event name.</summary>
+    event EventHandler<string>? ThemeCatalogInvalidated { add { } remove { } }
+    /// <summary>A node published new host statistics.</summary>
+    event EventHandler<Systems.NodeHostStatsEvent>? NodeHostStatsReceived { add { } remove { } }
     event EventHandler<JsonElement>? AgentsListUpdated;
     event EventHandler<bool>? AgentsListUnsupportedChanged { add { } remove { } }
     event EventHandler<JsonElement>? AgentFilesListUpdated;
     event EventHandler<JsonElement>? AgentFileContentUpdated;
     event EventHandler<AgentEventInfo>? ChatEventReceived;
+    /// <summary>A Gateway approval (exec, plugin or system agent) now waits for a decision.</summary>
+    event EventHandler<GatewayPendingApproval>? PendingApprovalRequested { add { } remove { } }
+    /// <summary>A pending Gateway approval was decided; the argument is its id.</summary>
+    event EventHandler<string>? PendingApprovalResolved { add { } remove { } }
 
     /// <summary>Advertised authenticated RPCs, not local node/MCP capabilities.</summary>
     IReadOnlyList<string> AdvertisedServerMethods => Array.Empty<string>();
+    /// <summary>Optional behaviors the Gateway advertised in hello-ok <c>features.capabilities</c>.</summary>
+    IReadOnlyList<string> AdvertisedServerCapabilities => Array.Empty<string>();
     /// <summary>Requests synthesized speech on the captured authenticated connection.</summary>
     Task<GatewaySpeechAudio> SynthesizeSpeechAsync(string text, long connectionEpoch, CancellationToken cancellationToken = default)
         => Task.FromException<GatewaySpeechAudio>(new GatewaySpeechException(GatewaySpeechFailure.Unsupported));
@@ -179,6 +196,13 @@ public interface IOperatorGatewayClient
     /// <summary>Sends only on the captured authenticated connection; refuses before transmission when the epoch changed.</summary>
     Task<JsonElement> SendWizardRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, int timeoutMs = 30000)
         => Task.FromException<JsonElement>(new NotSupportedException("Connection-bound requests are not supported by this gateway client."));
+    /// <summary>
+    /// Sends on the captured connection under one budget for queueing and the reply. Throws
+    /// <see cref="GatewayRequestNotSentException"/> when the frame was never written and
+    /// <see cref="GatewayRequestOutcomeUnknownException"/> when it may have been; never resends.
+    /// </summary>
+    Task<JsonElement> SendBoundedRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, TimeSpan budget, CancellationToken cancellationToken = default)
+        => Task.FromException<JsonElement>(new NotSupportedException("Bounded connection-bound requests are not supported by this gateway client."));
 
     // ─── Gateway protocol APIs ───
     // These ship with default implementations so adding them does not source-break
@@ -223,12 +247,83 @@ public interface IOperatorGatewayClient
             IsSupported = false,
             Error = "sessions.create is not supported by this gateway client."
         });
-    /// <summary>List only the archived sessions (<c>sessions.list</c> with <c>archived:true</c>). Rows are detached snapshots.</summary>
-    Task<SessionListResult> ListArchivedSessionsAsync(int timeoutMs = 15000)
-        => Task.FromResult(new SessionListResult { IsSupported = false });
+
+    Task<OpenClaw.Shared.Sessions.SessionListPage> ListSessionsPageAsync(
+        OpenClaw.Shared.Sessions.SessionListQuery query, int timeoutMs = 15000)
+        => Task.FromResult(new OpenClaw.Shared.Sessions.SessionListPage { IsSupported = false });
+    Task<OpenClaw.Shared.Sessions.SessionSearchResult> SearchSessionTranscriptsAsync(
+        string query, OpenClaw.Shared.Sessions.SessionListQuery scope, int limit = 25, int timeoutMs = 20000)
+        => Task.FromResult(new OpenClaw.Shared.Sessions.SessionSearchResult { IsSupported = false });
+    Task<OpenClaw.Shared.Sessions.SessionDeleteOutcome> DeleteSessionDetailedAsync(
+        OpenClaw.Shared.Sessions.SessionDeleteRequest request, int timeoutMs = 30000)
+        => Task.FromException<OpenClaw.Shared.Sessions.SessionDeleteOutcome>(
+            new NotSupportedException("Response-aware sessions.delete is not supported."));
+    Task<IReadOnlyList<OpenClaw.Shared.Sessions.WorktreeRecord>?> ListWorktreesAsync(int timeoutMs = 15000)
+        => Task.FromResult<IReadOnlyList<OpenClaw.Shared.Sessions.WorktreeRecord>?>(null);
+    Task<OpenClaw.Shared.Sessions.WorktreeBranchList> ListWorktreeBranchesAsync(
+        string repoRoot, int timeoutMs = 15000)
+        => Task.FromException<OpenClaw.Shared.Sessions.WorktreeBranchList>(
+            new NotSupportedException("worktrees.branches is not supported."));
+    Task<OpenClaw.Shared.Sessions.WorktreeRecord?> CreateWorktreeAsync(
+        string repoRoot, string? name, string? baseRef, int timeoutMs = 120000)
+        => Task.FromException<OpenClaw.Shared.Sessions.WorktreeRecord?>(
+            new NotSupportedException("worktrees.create is not supported."));
+    Task<OpenClaw.Shared.Sessions.WorktreeRemoveResult> RemoveWorktreeAsync(
+        string id, bool force, int timeoutMs = 120000)
+        => Task.FromException<OpenClaw.Shared.Sessions.WorktreeRemoveResult>(
+            new NotSupportedException("worktrees.remove is not supported."));
+    Task<OpenClaw.Shared.Sessions.WorktreeRecord?> RestoreWorktreeAsync(string id, int timeoutMs = 120000)
+        => Task.FromException<OpenClaw.Shared.Sessions.WorktreeRecord?>(
+            new NotSupportedException("worktrees.restore is not supported."));
+    Task<OpenClaw.Shared.Sessions.WorktreeGcResult> RunWorktreeGcAsync(
+        string? jobId = null, int timeoutMs = 60000)
+        => Task.FromException<OpenClaw.Shared.Sessions.WorktreeGcResult>(
+            new NotSupportedException("worktrees.gc is not supported."));
+
+    // ─── Automations (cron) ───
+    // Response-aware cron APIs shared by every implementer through SendWizardRequestAsync.
+    // Gateway rejections throw InvalidOperationException carrying GatewayRequestErrors codes.
+    /// <summary>Job page (<c>cron.list</c>); an omitted agent lists every agent.</summary>
+    Task<Cron.CronListPage> ListCronJobsAsync(Cron.CronListQuery query, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
+        => Cron.CronGatewayRequests.ListAsync(this, query, timeoutMs);
+    /// <summary>Scheduler status (<c>cron.status</c>).</summary>
+    Task<Cron.CronSchedulerStatus> GetCronStatusAsync(int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
+        => Cron.CronGatewayRequests.StatusAsync(this, timeoutMs);
+    /// <summary>Exact job definition (<c>cron.get</c>).</summary>
+    Task<Cron.CronJob> GetCronJobAsync(string id, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
+        => Cron.CronGatewayRequests.GetAsync(this, id, timeoutMs);
+    /// <summary>Create a job (<c>cron.add</c>) and return the stored definition.</summary>
+    Task<Cron.CronJob> AddCronJobDetailedAsync(System.Text.Json.Nodes.JsonObject definition, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
+        => Cron.CronGatewayRequests.AddAsync(this, definition, timeoutMs);
+    /// <summary>Patch a job (<c>cron.update</c>) guarded by its <c>configRevision</c>.</summary>
+    Task<Cron.CronJob> UpdateCronJobDetailedAsync(string id, string? expectedConfigRevision, System.Text.Json.Nodes.JsonObject patch, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
+        => Cron.CronGatewayRequests.UpdateAsync(this, id, expectedConfigRevision, patch, timeoutMs);
+    /// <summary>Remove a job (<c>cron.remove</c>); a loaded revision is confirmed with <c>cron.get</c> first.</summary>
+    Task RemoveCronJobDetailedAsync(string id, string? expectedConfigRevision = null, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
+        => Cron.CronGatewayRequests.RemoveAsync(this, id, expectedConfigRevision, timeoutMs);
+    /// <summary>Run history page (<c>cron.runs</c>).</summary>
+    Task<Cron.CronRunsPage> ListCronRunsAsync(Cron.CronRunsQuery query, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
+        => Cron.CronGatewayRequests.RunsAsync(this, query, timeoutMs);
+
+    // ─── Usage analytics (Usage page) ───
+    // Response-aware reads; defaults report Unsupported so test doubles keep compiling.
+    /// <summary>Per-session usage report (<c>sessions.usage</c>).</summary>
+    Task<UsageReadResult<SessionsUsageReport>> GetSessionsUsageAsync(
+        SessionsUsageQuery query, int timeoutMs = 30000, CancellationToken cancellationToken = default)
+        => Task.FromResult(UsageReadResult<SessionsUsageReport>.Unsupported());
+    /// <summary>Provider plans, quotas and billing (<c>usage.status</c>) as a typed response.</summary>
+    Task<UsageReadResult<ProviderUsageSummary>> GetProviderUsageAsync(
+        int timeoutMs = 30000, CancellationToken cancellationToken = default)
+        => Task.FromResult(UsageReadResult<ProviderUsageSummary>.Unsupported());
     /// <summary>Fetches the authenticated user's avatar from the Gateway route. Older clients report Unsupported.</summary>
     Task<UserAvatarResult> ResolveUserAvatarAsync(string profileId, string? revision, CancellationToken cancellationToken = default)
         => Task.FromResult(UserAvatarResult.Of(UserAvatarStatus.Unsupported));
+    /// <summary>
+    /// Reads one text file from the connected Gateway's static Control UI (see <see cref="Themes.ControlUiTextReader"/>),
+    /// same-origin and under the Control UI root only. Null when unavailable; clients without HTTP access return null.
+    /// </summary>
+    Task<string?> ReadControlUiTextAsync(string path, string mediaType, int maxBytes, CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
 }
 
 public sealed record CronRunRequestResult(

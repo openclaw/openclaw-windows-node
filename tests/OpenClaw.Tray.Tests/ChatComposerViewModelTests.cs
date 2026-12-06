@@ -20,6 +20,13 @@ namespace OpenClaw.Tray.Tests;
 /// </summary>
 public sealed class ChatComposerViewModelTests
 {
+    private const string ReentrancyTimeoutVariable = "OPENCLAW_TRAY_TEST_REENTRANCY_TIMEOUT_SECONDS";
+    // Hang guard for one event-driven step. A deadlocked drain never completes, so a
+    // generous bound does not weaken these checks; it only absorbs scheduling latency.
+    private static readonly TimeSpan ReentrancyTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(ReentrancyTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(10);
+
     [Fact]
     public void SandboxSettings_IgnoreOlderSnapshotsAndUnrelatedChanges()
     {
@@ -142,15 +149,280 @@ public sealed class ChatComposerViewModelTests
     }
 
     [Fact]
-    public void ClearDraft_ResetsDraftAndStillBumpsRevision()
+    public void ApplyInputs_KeepsTextAndAttachmentsWithTheirConversation()
     {
-        var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), initialSpeakerMuted: false);
-        vm.SetDraft("hello");
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        var firstAttachment = new ChatAttachment { FileName = "first.txt" };
+        vm.SetDraft("First conversation draft");
+        vm.AddAttachments([firstAttachment]);
 
-        vm.ClearDraft();
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+        Assert.Empty(vm.Draft);
+        Assert.Empty(vm.PendingAttachments);
+        var secondAttachment = new ChatAttachment { FileName = "second.txt" };
+        vm.SetDraft("Second conversation draft");
+        vm.AddAttachments([secondAttachment]);
 
-        Assert.Equal(string.Empty, vm.Draft);
-        Assert.Equal(2, vm.DraftRevision);
+        vm.ApplyInputs(MakeInputs(revision: 3));
+        Assert.Equal("First conversation draft", vm.Draft);
+        Assert.Same(firstAttachment, Assert.Single(vm.PendingAttachments));
+
+        vm.ApplyInputs(MakeInputs(revision: 4, thread: MakeThread("session-2")));
+        Assert.Equal("Second conversation draft", vm.Draft);
+        Assert.Same(secondAttachment, Assert.Single(vm.PendingAttachments));
+    }
+
+    [Fact]
+    public void BindMaterializedDraft_PreservesAnExistingGatewayConversationDraft()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("local-draft")));
+        vm.SetDraft("Local draft");
+        var localAttachment = new ChatAttachment { FileName = "local.txt" };
+        vm.AddAttachments([localAttachment]);
+
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("gateway-session")));
+        vm.SetDraft("Gateway draft");
+        var gatewayAttachment = new ChatAttachment { FileName = "gateway.txt" };
+        vm.AddAttachments([gatewayAttachment]);
+
+        vm.BindMaterializedDraft("local-draft", "gateway-session");
+
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("local-draft")));
+        Assert.Equal("Local draft", vm.Draft);
+        Assert.Same(localAttachment, Assert.Single(vm.PendingAttachments));
+        vm.ApplyInputs(MakeInputs(revision: 4, thread: MakeThread("gateway-session")));
+        Assert.Equal("Gateway draft", vm.Draft);
+        Assert.Same(gatewayAttachment, Assert.Single(vm.PendingAttachments));
+    }
+
+    [Fact]
+    public void DiscardingMaterializedSession_InvalidatesItsOldPickerAndKeepsLocalDraft()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("gateway-session")));
+        var appendToGatewayDraft = vm.CreateAttachmentAppender();
+        var staleAttachment = new ChatAttachment { FileName = "stale-picker.txt" };
+
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("local-draft")));
+        vm.SetDraft("Local draft");
+        vm.BindMaterializedDraft("local-draft", "gateway-session");
+        vm.DiscardMaterializedSessionDraft("local-draft", "gateway-session");
+
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("gateway-session")));
+        appendToGatewayDraft([staleAttachment]);
+        Assert.Empty(vm.PendingAttachments);
+
+        vm.ApplyInputs(MakeInputs(revision: 4, thread: MakeThread("local-draft")));
+        Assert.Equal("Local draft", vm.Draft);
+    }
+
+    [Fact]
+    public void DiscardingMaterializedSession_StoresFreshActiveDraftForThatConversation()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("local-draft")));
+        vm.SetDraft("Original draft");
+        vm.BindMaterializedDraft("local-draft", "gateway-session");
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("gateway-session")));
+
+        vm.DiscardMaterializedSessionDraft("local-draft", "gateway-session");
+        vm.SetDraft("Fresh draft");
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("other-session")));
+        vm.ApplyInputs(MakeInputs(revision: 4, thread: MakeThread("gateway-session")));
+
+        Assert.Equal("Fresh draft", vm.Draft);
+    }
+
+    [Fact]
+    public void DiscardingLocalDraft_InvalidatesPickerCapturedFromItsMaterializedSession()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("gateway-session")));
+        var appendToGatewayDraft = vm.CreateAttachmentAppender();
+        var staleAttachment = new ChatAttachment { FileName = "stale-picker.txt" };
+
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("local-draft")));
+        vm.SetDraft("Local draft");
+        vm.BindMaterializedDraft("local-draft", "gateway-session");
+        vm.DiscardConversationDraft("local-draft");
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("gateway-session")));
+        appendToGatewayDraft([staleAttachment]);
+
+        Assert.Empty(vm.PendingAttachments);
+    }
+
+    [Fact]
+    public void PromoteMaterializedDraft_MergesOnlyRemainingLocalContentIntoGatewayDraft()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("gateway-session")));
+        vm.SetDraft("Gateway draft");
+        var gatewayAttachment = new ChatAttachment { FileName = "gateway.txt" };
+        vm.AddAttachments([gatewayAttachment]);
+
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("local-draft")));
+        vm.SetDraft("First message");
+        var submittedAttachment = new ChatAttachment { FileName = "submitted.txt" };
+        vm.AddAttachments([submittedAttachment]);
+        vm.BindMaterializedDraft("local-draft", "gateway-session");
+
+        var submission = vm.PrepareSubmission(vm.DraftRevision, [submittedAttachment]);
+        submission.Take();
+        vm.SetDraft("Local follow-up");
+        var followUpAttachment = new ChatAttachment { FileName = "follow-up.txt" };
+        vm.AddAttachments([followUpAttachment]);
+
+        vm.PromoteMaterializedDraft("local-draft", "gateway-session");
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("gateway-session")));
+
+        Assert.Equal("Gateway draft\nLocal follow-up", vm.Draft);
+        Assert.Equal(
+            new[] { "gateway.txt", "follow-up.txt" },
+            vm.PendingAttachments.Select(attachment => attachment.FileName));
+        vm.ApplyInputs(MakeInputs(revision: 4, thread: MakeThread("local-draft")));
+        Assert.Equal("Gateway draft\nLocal follow-up", vm.Draft);
+    }
+
+    [Fact]
+    public void AttachmentAppenderCompletedAfterPromotionTargetsTheGatewayDraft()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("gateway-session")));
+        vm.SetDraft("Gateway draft");
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("local-draft")));
+        var appendAttachment = vm.CreateAttachmentAppender();
+        vm.BindMaterializedDraft("local-draft", "gateway-session");
+        vm.PromoteMaterializedDraft("local-draft", "gateway-session");
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("gateway-session")));
+
+        var attachment = new ChatAttachment { FileName = "late.txt" };
+        appendAttachment([attachment]);
+
+        Assert.Same(attachment, Assert.Single(vm.PendingAttachments));
+    }
+
+    [Fact]
+    public void VoiceAppenderCompletedAfterPromotionTargetsTheGatewayDraft()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("gateway-session")));
+        vm.SetDraft("Gateway draft");
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("local-draft")));
+        var appendTranscript = vm.CreateVoiceTranscriptAppender();
+        vm.BindMaterializedDraft("local-draft", "gateway-session");
+        vm.PromoteMaterializedDraft("local-draft", "gateway-session");
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("gateway-session")));
+
+        appendTranscript("late transcript");
+
+        Assert.Equal("Gateway draft late transcript", vm.Draft);
+    }
+
+    [Fact]
+    public void AttachmentAppenderTargetsTheConversationWherePickerWasOpened()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        vm.SetDraft("First conversation draft");
+        var appendToDraft = vm.CreateAttachmentAppender();
+
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+        vm.SetDraft("Second conversation draft");
+        var attachment = new ChatAttachment { FileName = "selected.txt" };
+        appendToDraft([attachment]);
+
+        Assert.Equal("Second conversation draft", vm.Draft);
+        Assert.Empty(vm.PendingAttachments);
+        vm.ApplyInputs(MakeInputs(revision: 3));
+        Assert.Equal("First conversation draft", vm.Draft);
+        Assert.Same(attachment, Assert.Single(vm.PendingAttachments));
+    }
+
+    [Fact]
+    public void DiscardConversationDraft_IgnoresLateAppendAndSendRestore()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        vm.SetDraft("Submitted text");
+        var attachment = new ChatAttachment { FileName = "removed.txt" };
+        vm.AddAttachments([attachment]);
+        var submission = vm.PrepareSubmission(vm.DraftRevision, [attachment]);
+        var appendAttachment = vm.CreateAttachmentAppender();
+        var appendTranscript = vm.CreateVoiceTranscriptAppender();
+        submission.Take();
+
+        vm.DiscardConversationDraft("session-1");
+        submission.Restore();
+        appendAttachment([new ChatAttachment { FileName = "late.txt" }]);
+        appendTranscript("late transcript");
+
+        Assert.False(vm.HasUnsentConversationContent);
+        Assert.Empty(vm.Draft);
+        Assert.Empty(vm.PendingAttachments);
+    }
+
+    [Fact]
+    public void DiscardConversationDraft_StoresFreshActiveDraftForReselection()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        vm.SetDraft("discarded text");
+
+        vm.DiscardConversationDraft("session-1");
+        vm.SetDraft("new text");
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("session-1")));
+
+        Assert.Equal("new text", vm.Draft);
+    }
+
+    [Fact]
+    public void PrepareSubmission_TakePreservesReplacementTextTypedBeforeDispatch()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        vm.SetDraft("Submitted message");
+        var submission = vm.PrepareSubmission(vm.DraftRevision, Array.Empty<ChatAttachment>());
+
+        vm.SetDraft("Replacement message");
+        submission.Take();
+
+        Assert.Equal("Replacement message", vm.Draft);
+    }
+
+    [Fact]
+    public void PrepareSubmission_RestoreDoesNotReAddAttachmentRemovedBeforeDispatch()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        var attachment = new ChatAttachment { FileName = "removed.txt" };
+        vm.AddAttachments([attachment]);
+        var submission = vm.PrepareSubmission(vm.DraftRevision, [attachment]);
+
+        vm.RemoveAttachment(attachment);
+        submission.Take();
+        submission.Restore();
+
+        Assert.Empty(vm.PendingAttachments);
+    }
+
+    [Fact]
+    public void VoiceTranscriptAppenderTargetsTheConversationWhereCaptureStarted()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        vm.SetDraft("First draft");
+        var appendTranscript = vm.CreateVoiceTranscriptAppender();
+
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+        vm.SetDraft("Second draft");
+        appendTranscript("dictated text");
+
+        Assert.Equal("Second draft", vm.Draft);
+        vm.ApplyInputs(MakeInputs(revision: 3));
+        Assert.Equal("First draft dictated text", vm.Draft);
     }
 
     [Fact]
@@ -294,6 +566,7 @@ public sealed class ChatComposerViewModelTests
             baseline with { CommandsSupported = true, Revision = 2 },
             baseline with { SessionModelCatalogEligible = true, Revision = 2 },
             baseline with { ModelCatalogRevision = 1, Revision = 2 },
+            baseline with { ContextUsage = new ChatContextUsage(1_000, 5_000, 20), Revision = 2 },
         };
 
         Assert.True(baseline.HasSameProjection(baseline with { Revision = 2 }));
@@ -335,9 +608,28 @@ public sealed class ChatComposerViewModelTests
         var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), initialSpeakerMuted: false);
         vm.ApplyInputs(MakeInputs());
         vm.SetDraft("hello");
-        vm.SetSending(true);
+        vm.SetSending("session-1", 1, true);
 
         Assert.False(vm.CanSend);
+    }
+
+    [Fact]
+    public void IsSending_IsScopedToTheSelectedConversationAndOperation()
+    {
+        var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), initialSpeakerMuted: false);
+        vm.ApplyInputs(MakeInputs());
+        vm.SetSending("session-1", 1, true);
+        Assert.True(vm.IsSending);
+
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+        Assert.False(vm.IsSending);
+        vm.SetSending("session-2", 2, true);
+        Assert.True(vm.IsSending);
+
+        vm.SetSending("session-1", 1, false);
+        Assert.True(vm.IsSending);
+        vm.SetSending("session-2", 2, false);
+        Assert.False(vm.IsSending);
     }
 
     [Fact]
@@ -422,10 +714,12 @@ public sealed class ChatComposerViewModelTests
     {
         // Serialization contract: a mutation that arrives while on the UI thread
         // must not jump ahead of an already-queued, not-yet-drained background
-        // mutation. Both are enqueued onto one internal FIFO and applied by the
-        // same drain pass, in enqueue order.
+        // mutation. It applies the queued work first and then itself, immediately,
+        // so the UI thread never renders a draft older than its own edit.
         var dispatcher = new RecordingUiDispatcher { HasThreadAccess = false, RunEnqueuedImmediately = false };
         var vm = new ChatComposerViewModel(dispatcher, initialSpeakerMuted: false);
+        var applied = new List<string>();
+        vm.PropertyChanged += (_, _) => applied.Add(vm.Draft);
 
         // Background completion enqueues first; the drain is scheduled but held
         // back (RunEnqueuedImmediately is false) until FlushPending() runs it.
@@ -436,16 +730,43 @@ public sealed class ChatComposerViewModelTests
         dispatcher.HasThreadAccess = true;
         vm.SetDraft("from-ui-thread-while-pending");
 
-        // It must have deferred to the already-scheduled drain rather than racing
-        // ahead: nothing has applied yet, and no second drain was scheduled.
-        Assert.Equal(string.Empty, vm.Draft);
+        Assert.Equal(["from-background", "from-ui-thread-while-pending"], applied);
         Assert.Equal(1, dispatcher.EnqueuedCount);
 
+        // The already-scheduled drain finds nothing left to apply.
         dispatcher.FlushPending();
 
-        // The single drain applies both mutations in enqueue order; the later one
-        // is the final value, exactly as if applied back-to-back in arrival order.
         Assert.Equal("from-ui-thread-while-pending", vm.Draft);
+        Assert.Equal(2, applied.Count);
+    }
+
+    [Fact]
+    public void ScheduledDrainDispatchedDuringNotification_DoesNotNestOrReorder()
+    {
+        // A UI-thread mutation drains inline while an earlier background drain is still
+        // posted. If that stale drain is dispatched from inside a notification (for
+        // example, a subscriber that pumps messages), it must leave the work to the
+        // running drain instead of applying the next mutation in a nested call.
+        var dispatcher = new RecordingUiDispatcher { HasThreadAccess = false, RunEnqueuedImmediately = false };
+        var vm = new ChatComposerViewModel(dispatcher, initialSpeakerMuted: false);
+        var applied = new List<string>();
+        var depth = 0;
+        var maxDepth = 0;
+        vm.PropertyChanged += (_, _) =>
+        {
+            maxDepth = Math.Max(maxDepth, ++depth);
+            applied.Add(vm.Draft);
+            if (vm.Draft == "from-background")
+                dispatcher.FlushPending();
+            depth--;
+        };
+
+        vm.SetDraft("from-background");
+        dispatcher.HasThreadAccess = true;
+        vm.SetDraft("from-ui-thread");
+
+        Assert.Equal(["from-background", "from-ui-thread"], applied);
+        Assert.Equal(1, maxDepth);
     }
 
     [Fact]
@@ -571,7 +892,7 @@ public sealed class ChatComposerViewModelTests
                 return;
 
             applyStarted.Set();
-            Assert.True(releaseApply.Wait(TimeSpan.FromSeconds(5)), "Test did not release the blocked apply in time.");
+            Assert.True(releaseApply.Wait(ReentrancyTimeout), "Test did not release the blocked apply in time.");
         };
 
         // HasThreadAccess defaults to true, so Mutate() would drain synchronously
@@ -579,7 +900,7 @@ public sealed class ChatComposerViewModelTests
         // thread stays free to drive Dispose() concurrently.
         var applyThread = new Thread(() => vm.SetDraft("in-flight"));
         applyThread.Start();
-        Assert.True(applyStarted.Wait(TimeSpan.FromSeconds(5)), "Apply did not start in time.");
+        Assert.True(applyStarted.Wait(ReentrancyTimeout), "Apply did not start in time.");
 
         var disposeThreadStarted = new ManualResetEventSlim(false);
         var disposeReturned = new ManualResetEventSlim(false);
@@ -595,7 +916,7 @@ public sealed class ChatComposerViewModelTests
         // scheduled) before asserting it hasn't returned yet — otherwise a
         // starved/not-yet-scheduled thread could make the negative assertion below
         // pass for the wrong reason even against the old, unsynchronized Dispose().
-        Assert.True(disposeThreadStarted.Wait(TimeSpan.FromSeconds(5)), "Dispose thread did not start in time.");
+        Assert.True(disposeThreadStarted.Wait(ReentrancyTimeout), "Dispose thread did not start in time.");
 
         // Dispose must NOT be able to return while the apply is still blocked mid-
         // notification: give it a short window to (incorrectly) race ahead, then
@@ -606,9 +927,9 @@ public sealed class ChatComposerViewModelTests
 
         releaseApply.Set();
 
-        Assert.True(disposeReturned.Wait(TimeSpan.FromSeconds(5)), "Dispose() did not complete after the apply finished.");
-        Assert.True(applyThread.Join(TimeSpan.FromSeconds(5)));
-        Assert.True(disposeThread.Join(TimeSpan.FromSeconds(5)));
+        Assert.True(disposeReturned.Wait(ReentrancyTimeout), "Dispose() did not complete after the apply finished.");
+        Assert.True(applyThread.Join(ReentrancyTimeout));
+        Assert.True(disposeThread.Join(ReentrancyTimeout));
 
         // The in-flight mutation's state change was applied — it had already
         // started before Dispose() was called, so it completed rather than being
@@ -702,13 +1023,13 @@ public sealed class ChatComposerViewModelTests
             // hook were ever invoked again for a later item.
             vm.TestOnlyAfterDequeueBeforeApplyLock = null;
             dequeueReached.Set();
-            Assert.True(disposeCompleted.Wait(TimeSpan.FromSeconds(5)), "Dispose did not complete in time.");
+            Assert.True(disposeCompleted.Wait(ReentrancyTimeout), "Dispose did not complete in time.");
         };
 
         var drainThread = new Thread(() => vm.SetDraft("second"));
         drainThread.Start();
 
-        Assert.True(dequeueReached.Wait(TimeSpan.FromSeconds(5)), "Drain did not reach the dequeue point in time.");
+        Assert.True(dequeueReached.Wait(ReentrancyTimeout), "Drain did not reach the dequeue point in time.");
 
         // The mutation is now dequeued but paused before the apply lock. Dispose
         // concurrently from a second thread — it must be free to acquire the
@@ -717,7 +1038,7 @@ public sealed class ChatComposerViewModelTests
         vm.Dispose();
         disposeCompleted.Set();
 
-        Assert.True(drainThread.Join(TimeSpan.FromSeconds(5)));
+        Assert.True(drainThread.Join(ReentrancyTimeout));
 
         Assert.Equal(initialDraft, vm.Draft);
         Assert.Equal(initialRevision, vm.RenderRevision);
@@ -746,8 +1067,14 @@ public sealed class ChatComposerViewModelTests
             }
         };
 
-        var driverTask = Task.Run(() => vm.SetDraft("first"));
-        var completed = await Task.WhenAny(driverTask, Task.Delay(TimeSpan.FromSeconds(5))) == driverTask;
+        // A dedicated driver starts without waiting for a shared thread-pool worker, so
+        // the bound measures the reentrant drain rather than pool scheduling latency.
+        var driverTask = Task.Factory.StartNew(
+            () => vm.SetDraft("first"),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+        var completed = await Task.WhenAny(driverTask, Task.Delay(ReentrancyTimeout)) == driverTask;
 
         Assert.True(completed, "Reentrant PropertyChanged subscriber caused a deadlock.");
         Assert.True(reentered);
@@ -810,49 +1137,13 @@ public sealed class ChatComposerViewModelTests
             Volatile.Write(ref disposeReturned, 1);
 
             Assert.True(
-                mutatorThread.Join(TimeSpan.FromSeconds(5)),
+                mutatorThread.Join(ReentrancyTimeout),
                 $"Mutator thread did not finish (iteration {iteration}).");
             Assert.False(
                 violationObserved,
                 $"A mutation applied/notified after Dispose() had already returned on another thread (iteration {iteration}).");
             Assert.True(vm.IsDisposed);
         }
-    }
-
-    [Fact]
-    public void ClearDraftIfUnchanged_KeepsAKeystrokeQueuedAheadOfIt()
-    {
-        var dispatcher = new RecordingUiDispatcher
-        {
-            HasThreadAccess = true,
-            RunEnqueuedImmediately = true,
-        };
-        var vm = new ChatComposerViewModel(dispatcher, initialSpeakerMuted: false);
-        vm.SetDraft("hello");
-        var submittedRevision = vm.DraftRevision;
-        var submittedRenderRevision = vm.RenderRevision;
-
-        dispatcher.HasThreadAccess = false;
-        dispatcher.RunEnqueuedImmediately = false;
-        vm.SetDraft("hello!");
-        vm.ClearDraftIfUnchanged(submittedRevision);
-        dispatcher.FlushPending();
-
-        Assert.Equal("hello!", vm.Draft);
-        Assert.NotEqual(submittedRevision, vm.DraftRevision);
-        Assert.Equal(submittedRenderRevision + 1, vm.RenderRevision);
-    }
-
-    [Fact]
-    public void ClearDraftIfUnchanged_ClearsWhenNothingWasTyped()
-    {
-        var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), initialSpeakerMuted: false);
-        vm.SetDraft("hello");
-        var submittedRevision = vm.DraftRevision;
-
-        vm.ClearDraftIfUnchanged(submittedRevision);
-
-        Assert.Equal(string.Empty, vm.Draft);
     }
 
     [Fact]

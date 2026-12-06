@@ -73,7 +73,8 @@ internal sealed class GatewayService
         _state.AgentsListUnsupported = newClient?.IsAgentsListUnsupported ?? false;
 
         // Clear service-level caches on actual client swap
-        if (!ReferenceEquals(oldClient, newClient))
+        var swapped = !ReferenceEquals(oldClient, newClient);
+        if (swapped)
         {
             _agentIdentityRevision++;
             _state.AgentsList = null;
@@ -84,8 +85,36 @@ internal sealed class GatewayService
             _lastSessionSwitch = DateTime.MinValue;
         }
 
-        if (newClient != null)
-            SubscribeAll(newClient);
+        if (newClient == null)
+            return;
+
+        SubscribeAll(newClient);
+
+        // The connection manager announces a new client before connecting it, but the swap
+        // reaches this UI-thread method through the dispatcher. If the client finished its
+        // handshake first, its post-handshake snapshot and Connected status were published with
+        // no subscriber, and nothing republishes them until the next change. Fetch them again.
+        if (swapped && newClient.IsConnectedToGateway)
+        {
+            _state.AuthFailureMessage = null;
+            _ = RequestConnectedSnapshotAsync(newClient);
+        }
+    }
+
+    private static async Task RequestConnectedSnapshotAsync(IOperatorGatewayClient client)
+    {
+        try
+        {
+            await client.RequestNodesAsync();
+            await client.CheckHealthAsync();
+            await client.RequestSessionsAsync();
+            await client.RequestUsageAsync();
+            await client.RequestAgentsListAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[GatewayService] Snapshot refresh after a late client attach failed: {ex.Message}");
+        }
     }
 
     // ── Dispatcher helper ───────────────────────────────────────────────
@@ -127,9 +156,6 @@ internal sealed class GatewayService
         client.SessionPreviewUpdated += OnSessionPreviewUpdated;
         client.SessionCommandCompleted += OnSessionCommandCompleted;
         client.GatewaySelfUpdated += OnGatewaySelfUpdated;
-        client.CronListUpdated += OnCronListUpdated;
-        client.CronStatusUpdated += OnCronStatusUpdated;
-        client.CronRunsUpdated += OnCronRunsUpdated;
         client.ConfigUpdated += OnConfigUpdated;
         client.ConfigSchemaUpdated += OnConfigSchemaUpdated;
         client.NodePairListUpdated += OnNodePairListUpdated;
@@ -158,9 +184,6 @@ internal sealed class GatewayService
         client.SessionPreviewUpdated -= OnSessionPreviewUpdated;
         client.SessionCommandCompleted -= OnSessionCommandCompleted;
         client.GatewaySelfUpdated -= OnGatewaySelfUpdated;
-        client.CronListUpdated -= OnCronListUpdated;
-        client.CronStatusUpdated -= OnCronStatusUpdated;
-        client.CronRunsUpdated -= OnCronRunsUpdated;
         client.ConfigUpdated -= OnConfigUpdated;
         client.ConfigSchemaUpdated -= OnConfigSchemaUpdated;
         client.NodePairListUpdated -= OnNodePairListUpdated;
@@ -185,6 +208,8 @@ internal sealed class GatewayService
     private void OnConnectionStatusChanged(object? sender, ConnectionStatus status)
     {
         if (sender != _currentClient) return;
+        var statusClient = _currentClient;
+        var statusEpoch = statusClient?.SessionMutationConnectionEpoch;
 
         DiagnosticsJsonlService.Write("connection.status", new
         {
@@ -199,6 +224,9 @@ internal sealed class GatewayService
 
         EnqueueModelUpdate(() =>
         {
+            if (!ReferenceEquals(statusClient, _currentClient) ||
+                statusClient?.SessionMutationConnectionEpoch != statusEpoch)
+                return;
             if (status == ConnectionStatus.Connected)
             {
                 _state.AuthFailureMessage = null;
@@ -221,6 +249,8 @@ internal sealed class GatewayService
     private void OnAuthenticationFailed(object? sender, string message)
     {
         if (sender != _currentClient) return;
+        var authClient = _currentClient;
+        var authEpoch = authClient?.SessionMutationConnectionEpoch;
 
         Logger.Error($"Authentication failed: {message}");
         DiagnosticsJsonlService.Write("connection.auth_failed", new { message });
@@ -230,6 +260,9 @@ internal sealed class GatewayService
 
         EnqueueModelUpdate(() =>
         {
+            if (!ReferenceEquals(authClient, _currentClient) ||
+                authClient?.SessionMutationConnectionEpoch != authEpoch)
+                return;
             _state.AuthFailureMessage = message;
             AuthenticationFailed?.Invoke(this, message);
         });
@@ -329,14 +362,15 @@ internal sealed class GatewayService
 
     private void OnSessionsUpdated(object? sender, SessionInfo[] sessions)
     {
-        if (sender != _currentClient) return;
+        if (sender != _currentClient || sender is not IOperatorGatewayClient client) return;
+        var generation = _clientGeneration;
+        var epoch = client.SessionMutationConnectionEpoch;
+        if (!client.IsConnectedToGateway) return;
 
         var activeKeys = new HashSet<string>(sessions.Select(s => s.Key), StringComparer.Ordinal);
 
         // Throttled preview request (capture client ref for safety)
-        var client = _currentClient;
-        if (client != null &&
-            sessions.Length > 0 &&
+        if (sessions.Length > 0 &&
             DateTime.UtcNow - _lastPreviewRequestUtc > TimeSpan.FromSeconds(5))
         {
             _lastPreviewRequestUtc = DateTime.UtcNow;
@@ -346,6 +380,10 @@ internal sealed class GatewayService
 
         EnqueueModelUpdate(() =>
         {
+            if (!ReferenceEquals(client, _currentClient) ||
+                generation != _clientGeneration || !client.IsConnectedToGateway ||
+                epoch != client.SessionMutationConnectionEpoch)
+                return;
             _state.Sessions = sessions;
             _state.PruneSessionPreviews(activeKeys);
         });
@@ -431,27 +469,6 @@ internal sealed class GatewayService
     {
         if (sender != _currentClient) return;
         EnqueueModelUpdate(() => _state.UsageStatus = usageStatus);
-    }
-
-    private void OnCronListUpdated(object? sender, JsonElement data)
-    {
-        if (sender != _currentClient) return;
-        var cloned = data.Clone();
-        EnqueueModelUpdate(() => _state.CronList = cloned);
-    }
-
-    private void OnCronStatusUpdated(object? sender, JsonElement data)
-    {
-        if (sender != _currentClient) return;
-        var cloned = data.Clone();
-        EnqueueModelUpdate(() => _state.CronStatus = cloned);
-    }
-
-    private void OnCronRunsUpdated(object? sender, JsonElement data)
-    {
-        if (sender != _currentClient) return;
-        var cloned = data.Clone();
-        EnqueueModelUpdate(() => _state.CronRuns = cloned);
     }
 
     private void OnConfigUpdated(object? sender, JsonElement data)

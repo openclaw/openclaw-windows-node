@@ -23,9 +23,17 @@ namespace OpenClawTray.Pages;
 public sealed partial class ConfigPage : Page
 {
     private static readonly JsonElement s_emptyObject = JsonDocument.Parse("{}").RootElement.Clone();
-    private const double JsonPreviewAutoCollapseWidth = 1040;
+    private const double JsonPreviewAutoCollapseWidth = 1060;
     private const double JsonPreviewAutoExpandWidth = 1120;
     private const double JsonPreviewMinWidth = 340;
+    private const double CompactEditorWidth = 728;
+    private const double CompactActionsWidth = 720;
+    private const double CompactTreeMaxHeight = 160;
+    private const double DetailPaneMinWidth = 400;
+    private const double SplitterWidth = 8;
+    private const double TreePaneMinWidth = 300;
+    private bool _compactEditor;
+    private GridLength _treeExpandedWidth = new(320);
 
     private static App CurrentApp => (App)Microsoft.UI.Xaml.Application.Current!;
     private static string L(string key) => LocalizationHelper.GetString(key);
@@ -36,6 +44,8 @@ public sealed partial class ConfigPage : Page
     private ConfigEditorSnapshot _serverSnapshot = ConfigEditorSnapshot.Empty;
     private ConfigEditorSnapshot _editSnapshot = ConfigEditorSnapshot.Empty;
     private IOperatorGatewayClient? _permissionClient;
+    // Test seam: mounted UI tests have no App or Gateway, so they set this to exercise unlocked editing.
+    private Func<ConfigPermissionState>? _permissionStateOverride = null;
 
     private string _selectedPath = "";
     private string? _searchPath;
@@ -61,11 +71,17 @@ public sealed partial class ConfigPage : Page
 
     private readonly Dictionary<TreeViewNode, (string Path, JsonElement Element)> _nodeMap = new();
     private readonly Dictionary<string, object?> _pendingChanges = new(StringComparer.Ordinal);
+    // The value each drafted path showed when its draft started (null when absent), kept until the draft clears.
+    private readonly Dictionary<string, object?> _draftBaselines = new(StringComparer.Ordinal);
+    private (string Path, JsonElement Baseline) _detailBaseline;
+    // The open editor shows an older list than the Gateway's; the next detail render refreshes it.
+    private bool _detailRefreshPending;
     private readonly Dictionary<string, string> _validationErrors = new(StringComparer.Ordinal);
 
     public ConfigPage()
     {
         InitializeComponent();
+        SizeChanged += OnLayoutSizeChanged;
         NavigationCacheMode = NavigationCacheMode.Required;
         Unloaded += (_, _) =>
         {
@@ -412,6 +428,14 @@ public sealed partial class ConfigPage : Page
         if (!_lastSchema.HasValue)
             return;
 
+        // Every render shows the current Gateway config, so a deferred refresh is complete.
+        if (_detailRefreshPending)
+        {
+            _detailRefreshPending = false;
+            if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
+                _editSnapshot = _serverSnapshot;
+        }
+
         if (_searchField is { } target && target.Section != path) _searchField = null;
         DetailPanel.Children.Clear();
         DetailPlaceholder.Visibility = Visibility.Collapsed;
@@ -421,6 +445,11 @@ public sealed partial class ConfigPage : Page
 
         var nodeSchema = ConfigEditorModel.ResolveSchemaAtPath(GetSchemaRoot(_lastSchema.Value), path);
         var displayElement = ConfigEditorModel.ApplyRelativeChanges(element, path, _pendingChanges);
+        // Sensitive arrays compare edits with what was shown before the user touched them: the Gateway
+        // value for lists without a draft, and the value captured when the draft started for drafted lists.
+        PruneDraftBaselines();
+        var baseline = ConfigEditorModel.ApplyRelativeBaselines(element, path, _draftBaselines);
+        _detailBaseline = (path, baseline);
         var sectionDirty = CountPathsUnder(path, _pendingChanges.Keys) > 0;
         ResetSectionButton.Visibility = sectionDirty ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectedJsonPreview(path, element, displayElement);
@@ -433,7 +462,7 @@ public sealed partial class ConfigPage : Page
             if (TryBuildRootLeafSchema(nodeSchema, out var leafSchema))
             {
                 var editor = new SchemaConfigEditor();
-                editor.LoadSchema(leafSchema, displayElement);
+                editor.LoadSchema(leafSchema, displayElement, baseline);
                 editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
                 editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
                 DetailPanel.Children.Add(editor);
@@ -466,7 +495,7 @@ public sealed partial class ConfigPage : Page
         if (nodeSchema.HasValue && displayElement.ValueKind == JsonValueKind.Object)
         {
             var editor = new SchemaConfigEditor();
-            editor.LoadSchema(nodeSchema.Value, displayElement);
+            editor.LoadSchema(nodeSchema.Value, displayElement, baseline);
             editor.IsEnabled = !IsConfigEditingLocked(GetConfigPermissionState());
             editor.ConfigChanged += (_, args) => ApplyEditorChanges(path, args);
             DetailPanel.Children.Add(editor);
@@ -504,19 +533,30 @@ public sealed partial class ConfigPage : Page
         if (IsConfigEditingLocked(GetConfigPermissionState()))
             return;
 
-        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot)
+        // A stale editor, or one with invalid JSON, keeps the save base it was rendered from until it is refreshed.
+        if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && !_detailRefreshPending && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
+        PruneDraftBaselines();
         foreach (var (path, value) in args.Changes)
         {
             var fullPath = string.IsNullOrEmpty(sectionPath) ? path : $"{sectionPath}.{path}";
             if (ReferenceEquals(value, SchemaConfigEditor.RemovePendingValue))
             {
                 _pendingChanges.Remove(fullPath);
+                // A canceled draft shows the value it started from, which may predate a Gateway push.
+                if (_draftBaselines.Remove(fullPath, out var started) && !MatchesServerValue(fullPath, started))
+                    _detailRefreshPending = true;
                 _validationErrors.Remove(fullPath);
             }
             else
             {
+                if (!_pendingChanges.ContainsKey(fullPath) && _detailBaseline.Path == sectionPath)
+                {
+                    _draftBaselines[fullPath] = TryGetElementAtPath(_detailBaseline.Baseline, path, out var shown)
+                        ? shown.Clone()
+                        : null;
+                }
                 _pendingChanges[fullPath] = value;
             }
         }
@@ -526,6 +566,19 @@ public sealed partial class ConfigPage : Page
         {
             var fullPath = string.IsNullOrEmpty(sectionPath) ? path : $"{sectionPath}.{path}";
             _validationErrors[fullPath] = error;
+        }
+
+        // With no edits left, Save should diff against the newer Gateway config, but the open editor still
+        // compares against the old one. Re-render it after this event finishes; the re-render moves the save
+        // base and keeps pending changes. Invalid JSON is not a pending value, so wait until it is fixed.
+        if (_pendingChanges.Count == 0 && _serverSnapshot.HasRoot && !ReferenceEquals(_editSnapshot, _serverSnapshot))
+            _detailRefreshPending = true;
+        if (_detailRefreshPending && _validationErrors.Count == 0)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_detailRefreshPending && _validationErrors.Count == 0) RestoreSelectedDetail();
+            });
         }
 
         RenderTree();
@@ -778,6 +831,36 @@ public sealed partial class ConfigPage : Page
 
     private void OnSchemaTreeGridSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        var compact = e.NewSize.Width < CompactEditorWidth;
+        if (compact != _compactEditor)
+        {
+            // Keep the tree and editor mounted, including draft controls and keyboard focus.
+            if (compact)
+                _treeExpandedWidth = ConfigTreeColumn.Width;
+            _compactEditor = compact;
+            ConfigTreeColumn.MinWidth = compact ? 0 : TreePaneMinWidth;
+            ConfigTreeColumn.Width = compact ? new GridLength(1, GridUnitType.Star) : _treeExpandedWidth;
+            ConfigDetailColumn.MinWidth = compact ? 0 : DetailPaneMinWidth;
+            ConfigDetailColumn.Width = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            TreeSplitterColumn.Width = new GridLength(compact ? 0 : SplitterWidth);
+            TreeSplitter.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            Grid.SetColumnSpan(TreePane, compact ? 5 : 1);
+            Grid.SetColumn(DetailPane, compact ? 0 : 2);
+            Grid.SetColumnSpan(DetailPane, compact ? 5 : 1);
+            Grid.SetRow(DetailPane, compact ? 1 : 0);
+            Grid.SetColumnSpan(DetailHeading, compact ? 3 : 1);
+            Grid.SetRow(ToggleJsonPreviewButton, compact ? 1 : 0);
+            Grid.SetColumn(ToggleJsonPreviewButton, compact ? 0 : 1);
+            Grid.SetColumnSpan(ToggleJsonPreviewButton, compact ? 3 : 1);
+            Grid.SetRow(ResetSectionButton, compact ? 2 : 0);
+            Grid.SetColumn(ResetSectionButton, compact ? 0 : 2);
+            Grid.SetColumnSpan(ResetSectionButton, compact ? 3 : 1);
+        }
+        TreeRow.Height = compact
+            ? new GridLength(Math.Min(CompactTreeMaxHeight, e.NewSize.Height / 3))
+            : new GridLength(1, GridUnitType.Star);
+        DetailRow.Height = compact ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        ToggleJsonPreviewButton.IsEnabled = e.NewSize.Width >= JsonPreviewAutoCollapseWidth;
         if (_jsonPreviewVisible && e.NewSize.Width < JsonPreviewAutoCollapseWidth)
         {
             _jsonPreviewVisible = false;
@@ -788,6 +871,20 @@ public sealed partial class ConfigPage : Page
             _jsonPreviewVisible = true;
             ApplyJsonPreviewVisibility();
         }
+        ConstrainExpandedPaneWidths();
+    }
+
+    private void OnLayoutSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var compact = e.NewSize.Width < CompactActionsWidth;
+        Grid.SetRow(SearchControls, compact ? 1 : 0);
+        Grid.SetColumn(SearchControls, compact ? 0 : 1);
+        Grid.SetColumnSpan(SearchControls, compact ? 2 : 1);
+        SearchControls.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        Grid.SetRow(SaveActions, compact ? 1 : 0);
+        Grid.SetColumn(SaveActions, compact ? 0 : 1);
+        Grid.SetColumnSpan(SaveActions, compact ? 2 : 1);
+        SaveActions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
     }
 
     private void ApplyPaneVisibility()
@@ -911,10 +1008,27 @@ public sealed partial class ConfigPage : Page
         }
 
         SelectedJsonPreviewPane.Visibility = _jsonPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
+        JsonSplitterColumn.Width = new GridLength(_jsonPreviewVisible ? SplitterWidth : 0);
         JsonPreviewSplitter.Visibility = _jsonPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
         ToggleJsonPreviewButton.Content = LocalizationHelper.GetString(_jsonPreviewVisible
             ? "ToggleJsonPreviewButton.Content"
             : "ToggleJsonPreviewButton_Show.Content");
+        ConstrainExpandedPaneWidths();
+    }
+
+    private void ConstrainExpandedPaneWidths()
+    {
+        if (_compactEditor || SchemaTreeGrid.ActualWidth < CompactEditorWidth)
+            return;
+
+        var availableWidth = SchemaTreeGrid.ActualWidth - DetailPaneMinWidth - SplitterWidth;
+        if (_jsonPreviewVisible)
+        {
+            var previewWidth = Math.Min(JsonPreviewColumn.Width.Value, availableWidth - TreePaneMinWidth - SplitterWidth);
+            JsonPreviewColumn.Width = new GridLength(Math.Max(JsonPreviewMinWidth, previewWidth));
+            availableWidth -= JsonPreviewColumn.Width.Value + SplitterWidth;
+        }
+        ConfigTreeColumn.Width = new GridLength(Math.Max(TreePaneMinWidth, Math.Min(ConfigTreeColumn.Width.Value, availableWidth)));
     }
 
     private void UpdateSearchMetaText()
@@ -1215,7 +1329,10 @@ public sealed partial class ConfigPage : Page
 
     private ConfigPermissionState GetConfigPermissionState()
     {
-        var client = CurrentApp.GatewayClient;
+        if (_permissionStateOverride is { } overrideState)
+            return overrideState();
+
+        var client = (Microsoft.UI.Xaml.Application.Current as App)?.GatewayClient;
         if (client == null || !client.IsConnectedToGateway)
             return ConfigPermissionState.Disconnected;
 
@@ -1265,7 +1382,7 @@ public sealed partial class ConfigPage : Page
 
     private void ClearConfigViewForNoRead()
     {
-        _detailRenderVersion++;
+        CancelDetailRender();
         _loading = false;
         _lastConfig = null;
         _lastSchema = null;
@@ -1273,6 +1390,9 @@ public sealed partial class ConfigPage : Page
         _editSnapshot = ConfigEditorSnapshot.Empty;
         _pendingChanges.Clear();
         _validationErrors.Clear();
+        _draftBaselines.Clear();
+        _detailBaseline = default;
+        _detailRefreshPending = false;
         _selectedPath = "";
         _showSchemaFallback = true;
         ConfigTree.RootNodes.Clear();
@@ -1369,6 +1489,19 @@ public sealed partial class ConfigPage : Page
         return null;
     }
 
+    private bool MatchesServerValue(string path, object? value)
+    {
+        if (!_serverSnapshot.HasRoot) return true;
+        var present = TryGetElementAtPath(_serverSnapshot.Root, path, out var current);
+        return value is JsonElement element ? present && JsonElement.DeepEquals(element, current) : !present;
+    }
+
+    private void PruneDraftBaselines()
+    {
+        foreach (var draftPath in _draftBaselines.Keys.Where(key => !_pendingChanges.ContainsKey(key)).ToList())
+            _draftBaselines.Remove(draftPath);
+    }
+
     private static bool TryGetElementAtPath(JsonElement root, string path, out JsonElement element)
     {
         element = root;
@@ -1404,6 +1537,7 @@ public sealed partial class ConfigPage : Page
     private async Task ShowDetailWithProgress(string path, JsonElement element)
     {
         var renderVersion = ++_detailRenderVersion;
+        var snapshot = _serverSnapshot;
         DetailPath.Text = string.IsNullOrEmpty(path) ? "Full config" : path;
         DetailType.Text = "Loading section...";
         ResetSectionButton.Visibility = Visibility.Collapsed;
@@ -1415,6 +1549,10 @@ public sealed partial class ConfigPage : Page
 
         if (renderVersion != _detailRenderVersion)
             return;
+
+        // A Gateway push during the delay replaced the config Save diffs against; render the section from it.
+        if (!ReferenceEquals(snapshot, _serverSnapshot) && _serverSnapshot.HasRoot)
+            element = TryGetElementAtPath(_serverSnapshot.Root, path, out var current) ? current : s_emptyObject;
 
         try
         {

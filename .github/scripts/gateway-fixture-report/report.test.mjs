@@ -84,10 +84,21 @@ test("publishes only failed-test images, leaving passed captures in the diagnost
   assert.ok(report.body.includes(`[connected.png](${runUrl}/artifacts/102)`));
   assert.ok(!report.body.includes("Fixture.Success"));
   assert.deepEqual(await readFile(path.join(root, passedRun, "failure.png")), png);
-  assert.ok(report.body.includes("test-results-ui"));
+  assert.ok(report.body.includes("test-results-gateway-fixture"));
   assert.ok(!report.body.includes("must-not-be-published"));
   assert.equal(report.written, true);
   await assert.rejects(readdir(uploads[0].directory), { code: "ENOENT" });
+});
+
+test("names the shard's own diagnostic archive", async (t) => {
+  const root = await fixture(t);
+  await capture(root, failedRun, ["failure.png"], "failed");
+  await trx(root);
+  const report = summary();
+  await publishScreenshots({ root, runUrl, summary: report, archive: "test-results-gateway-fixture-shard",
+    artifactClient: { async uploadArtifact() { return { id: 7 }; } } });
+  assert.ok(report.body.includes("**test-results-gateway-fixture-shard**"));
+  assert.ok(!report.body.includes("**test-results-gateway-fixture**"));
 });
 
 test("successful runs produce no preview summary or uploads, even above the preview budget", async (t) => {
@@ -95,7 +106,7 @@ test("successful runs produce no preview summary or uploads, even above the prev
   await capture(root, passedRun, Array.from({ length: 451 }, (_, index) => `${index}.png`));
   const report = summary();
   await publishScreenshots({ root, runUrl, summary: report, artifactClient: {
-    async uploadArtifact() { assert.fail("Successful screenshots belong only in test-results-ui"); },
+    async uploadArtifact() { assert.fail("Successful screenshots belong only in test-results-gateway-fixture"); },
   } });
   assert.equal(report.body, "");
   assert.equal(report.written, false);
@@ -153,6 +164,14 @@ test("malformed evidence is not silently treated as a successful empty report", 
   const root = await fixture(t);
   await writeFile(path.join(root, "bad.trx"), "<TestRun><Results></TestRun>");
   await assert.rejects(collectScreenshots(root), /closing tag|Invalid/i);
+});
+
+test("pins cross-spawn past the Windows batch argument breakout", async () => {
+  const lock = JSON.parse(await readFile(new URL("./package-lock.json", import.meta.url), "utf8"));
+  const pinned = lock.packages["node_modules/cross-spawn"];
+  assert.ok(pinned, "package-lock.json must pin cross-spawn");
+  const [major, minor] = pinned.version.split(".").map(Number);
+  assert.ok(major > 7 || (major === 7 && minor >= 1), pinned.version);
 });
 
 test("fails explicitly before uploading when the per-job image budget is exceeded", async (t) => {

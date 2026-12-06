@@ -71,6 +71,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private ILocalAiModelSwitcher? _localAiModelSwitcher;
     private DefaultModelGatewayService? _defaultModelGateway;
     private ModelProviderGatewayService? _modelProviderGateway;
+    private GatewayFileAccessPolicySync? _gatewayFileAccessSync;
 
     /// <summary>
     /// Root DI composition root, built once during startup and disposed during
@@ -113,6 +114,16 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     public IOperatorGatewayClient? GatewayClient => _connectionManager?.OperatorClient;
     public GatewayRegistry? Registry => _gatewayRegistry;
     public GatewayConnectionManager? ConnectionManager => _connectionManager;
+    private readonly Theming.AppThemeApplicator _themeApplicator = new();
+    private Theming.GatewayThemeCatalog? _themeCatalog;
+    private Theming.GatewayThemeFollower? _themeFollower;
+    private Theming.GatewayBuiltinThemeResolver? _builtinThemes;
+    private OpenClaw.Shared.Themes.ServedBuiltinThemeCache? _builtinThemeCache;
+    // Built-in palettes until the resolver exists: the last Gateway's cached ones over the table.
+    private OpenClaw.Shared.Themes.IBuiltinThemeSource? _startupBuiltinThemes;
+    private SettingsWriteOrigin? _themeFollowerOrigin;
+    private global::Windows.UI.ViewManagement.UISettings? _themeColorSettings;
+    private bool _themeResourcesChanged;
     private ProfileAutoFillCoordinator? _profileAutoFill;
     internal ProfileAutoFillCoordinator ProfileAutoFill => _profileAutoFill ??= new(
         () => ProfileCompletionContext.Capture(_connectionManager, _gatewayRegistry),
@@ -129,12 +140,21 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     /// <summary>The active hub window, exposed so pages can obtain an HWND for file pickers.</summary>
     internal Microsoft.UI.Xaml.Window? ActiveHubWindow => _windowManager?.ActiveHubWindow;
+
+    internal void NotifySessionDeleted(string sessionKey)
+    {
+        if (_windowManager?.ActiveHubWindow is WorkspaceWindow workspace)
+            workspace.OnSessionDeleted(sessionKey);
+    }
+
     /// <summary>The current voice service instance (node or standalone).</summary>
     internal VoiceService? VoiceService => _nodeService?.VoiceService ?? _standaloneVoiceService;
     /// <summary>The full device ID of the local node service (if running).</summary>
     internal string? NodeFullDeviceId => _nodeService?.FullDeviceId;
+    internal IReadOnlyCollection<string> OwnNodeIds => BuildOwnNodeIds();
     /// <summary>Live node service instance used by settings surfaces for MCP status.</summary>
     internal NodeService? ActiveNodeService => _nodeService;
+    /// <summary>Gateway file-transfer policy sync for this node's Sandbox folders.</summary>
     internal ExecApprovalsStore ExecApprovalsStore =>
         _execApprovalsStore ??= new ExecApprovalsStore(
             AppIdentity.ResolveRoamingDataDirectory(),
@@ -146,6 +166,12 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     /// while Workspace may not yet exist. Consumed (cleared) by ChatPage.
     /// </summary>
     public string? PendingChatSessionKey { get; set; }
+
+    /// <summary>
+    /// Session whose dashboard should open beside chat when ChatPage consumes the
+    /// matching <see cref="PendingChatSessionKey"/>. Set by the Dashboards page.
+    /// </summary>
+    internal string? PendingChatDashboardSessionKey { get; set; }
 
     /// <summary>Exposes the active chat data and speech coordinators to the hosted chat surface.</summary>
     public OpenClawTray.Chat.OpenClawChatDataProvider? ChatProvider => _chatCoordinator?.Provider;
@@ -228,7 +254,18 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     internal AppState? AppState => _appState;
     private UpdateCoordinator? _updateCoordinator;
     private GatewayService? _gatewayService;
+    private OpenClaw.Shared.Cron.AutomationsOverviewSource? _automationsOverview;
+    internal OpenClaw.Shared.Cron.AutomationsOverviewSource AutomationsOverview =>
+        _automationsOverview ?? throw new InvalidOperationException("Automations overview is not initialized.");
+    private OpenClawTray.Presentation.Usage.UsageProviderReadSource? _usageProviderReads;
+    internal OpenClawTray.Presentation.Usage.IUsageProviderReadSource UsageProviderReads =>
+        _usageProviderReads ?? throw new InvalidOperationException("Usage provider reads are not initialized.");
+    private IOperatorGatewayClient? _usageProviderBindingClient;
+    private long? _usageProviderBindingEpoch;
+    private long _usageProviderBindingRevision;
     private PairingApprovalCoordinator? _pairingApprovalCoordinator;
+    /// <summary>Inbound pairing approvals; the Systems page shows their count and routes decisions to Connection.</summary>
+    internal PairingApprovalCoordinator? PairingApprovals => _pairingApprovalCoordinator;
     private OpenClawTray.Dialogs.PairingApprovalDialog? _pairingApprovalDialog;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pairingApprovalPollTimer;
     
@@ -266,7 +303,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private ToastService? _toastService;
     private AppNotificationService? _appNotificationService;
     private SettingsPersistenceNotification? _settingsPersistenceNotification;
+    private DesktopCompanionController? _desktopCompanion;
     internal AppNotificationService? AppNotifications => _appNotificationService;
+    private InboxGatewaySource? _inboxGatewaySource;
+    /// <summary>Inbox rows, tab counts and badge: app notifications plus live Gateway facts.</summary>
+    internal InboxFeed? InboxFeed { get; private set; }
     private string? _lastConnectionIssueNotificationKey;
     private readonly Dictionary<string, string> _reportedChannelIssueSignatures = new(StringComparer.OrdinalIgnoreCase);
     private string? _lastSandboxRiskNotificationKey;
@@ -335,6 +376,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         GatewayHostAccessLocalization.GetString = LocalizationHelper.GetString;
         SessionTitleFormatter.ConfigureLocalization(LocalizationHelper.GetString);
         GatewayHostAccessLocalization.Format = (key, args) => LocalizationHelper.Format(key, args);
+        OpenClaw.Connection.NativeGateway.NativeGatewayLocalization.GetString = LocalizationHelper.GetString;
 
         InitializeComponent();
         
@@ -346,6 +388,10 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        // Dev builds write the measure/arrange chain of an imminent layout cycle to the native debugger
+        // (Sysinternals DebugView captures it). It records only when a cycle is detected.
+        if (AppIdentity.IsDev)
+            DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
     }
 
     private static bool HasArg(string[] args, string name) =>
@@ -393,7 +439,34 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
         _crashLogger.Log("UnhandledException", e.Exception);
+        // E_LAYOUTCYCLE: CsWinRT maps it to LayoutCycleException; match the HRESULT too in case it arrives unmapped.
+        if (e.Exception is LayoutCycleException || e.Exception?.HResult == unchecked((int)0x802B0014))
+            LogLayoutCycleContext();
         e.Handled = true; // Try to prevent crash
+    }
+
+    // A layout cycle carries no managed stack; record what was on screen so a report can be traced.
+    private void LogLayoutCycleContext()
+    {
+        try
+        {
+            var theme = _themeApplicator.Current?.Id ?? "Windows default";
+            var focused = _windowManager?.DialogXamlRoot is { } root
+                ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) : null;
+            var popups = _windowManager?.DialogXamlRoot is { } popupRoot
+                ? string.Join(", ", Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(popupRoot)
+                    .Select(popup => popup.Child?.GetType().Name ?? "empty"))
+                : "";
+            Logger.Error($"[Layout] Layout cycle context: theme {theme}, focused {DescribeElement(focused)}, open popups [{popups}]");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[Layout] Layout cycle context unavailable: {ex.GetType().Name}");
+        }
+
+        static string DescribeElement(object? element) => element is FrameworkElement framework
+            ? $"{framework.GetType().Name}#{Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(framework)}"
+            : element?.GetType().Name ?? "none";
     }
 
     /// <summary>
@@ -495,6 +568,20 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
 
         var dispatcher = new WinUIDispatcher(_dispatcherQueue);
+        _themeCatalog = new Theming.GatewayThemeCatalog(dispatcher);
+        // Built-in palettes come from the connected Gateway's own stylesheets, then the bundled table.
+        _builtinThemes = new Theming.GatewayBuiltinThemeResolver(
+            dispatcher,
+            _themeCatalog,
+            new Theming.WebViewBuiltinThemeProbe(dispatcher),
+            _builtinThemeCache ?? CreateBuiltinThemeCache());
+        _themeFollower = new Theming.GatewayThemeFollower(
+            _themeCatalog,
+            () => _settings?.Appearance,
+            PersistFollowedAppearance,
+            ApplyThemePreferenceToOpenWindows,
+            _builtinThemes);
+        _builtinThemes.Changed += (_, _) => ApplyThemePreferenceToOpenWindows();
         var context = new AppServiceContext(
             dispatcher,
             this,
@@ -508,6 +595,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         var services = new ServiceCollection();
         services.AddOpenClawTrayCore(context);
+        services.AddSingleton<Theming.IGatewayThemeCatalog>(_themeCatalog);
+        services.AddSingleton<Theming.IGatewayBuiltinThemes>(_builtinThemes);
 
         // WinUI-bound registrations are added here (not in the pure core) so the core
         // stays testable in a pure net10 project.
@@ -540,6 +629,36 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             _services = null;
             Logger.Error($"Service provider initialization failed: {ex}");
         }
+    }
+
+    private void InitializeDesktopCompanion()
+    {
+        if (SettingsStore is not { } store || _appNotificationService is null || _dispatcherQueue is null)
+        {
+            Logger.Warn("Desktop lobster cannot start because its presentation services are unavailable.");
+            return;
+        }
+        _desktopCompanion = new DesktopCompanionController(
+            store, _appNotificationService, new WinUIDispatcher(_dispatcherQueue),
+            () => new DesktopCompanionWindow(
+                () => _windowManager?.ShowHub("notifications"),
+                () => ShowHub("chat"),
+                () => ShowHub("settings")),
+            exception =>
+            {
+                Logger.Error($"Desktop lobster failed: {exception.GetType().Name}: {exception.Message}");
+                _appNotificationService.Show(new AppNotification
+                {
+                    Title = LocalizationHelper.GetString("DesktopCompanion_Name"),
+                    Message = LocalizationHelper.GetString("DesktopCompanion_Failed"),
+                    Source = "desktop-companion",
+                    Severity = AppNotificationSeverity.Error,
+                    DedupeKey = "desktop-companion-failed",
+                });
+            },
+            EffectiveThemePreference);
+        _desktopCompanion.SetMainWindowVisibility(_windowManager?.HasVisibleMainWindow == true);
+        _desktopCompanion.Start();
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args) =>
@@ -676,7 +795,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 if (!await OpenClaw.SetupEngine.GatewayPackageCleanup.InitializeAsync(
                     new OpenClaw.SetupEngine.CommandRunner(cleanupLogger),
                     AppIdentity.ResolveRoamingDataDirectory(), AppIdentity.ResolveSetupLocalDataDirectory(),
-                    preserve: error => NativeRestartAdmission.PromptPreserveGateways(error, AppIdentity.DisplayName)))
+                    preserve: error => NativeRestartAdmission.PromptPreserveGateways(error, AppIdentity.DisplayName),
+                    warning: message => Logger.Warn(message)))
                 {
                     Exit();
                     return;
@@ -701,6 +821,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // Seed chat tool-call visibility from persisted settings so the timeline
         // honors the Settings > Chat "Show tool calls and usage" toggle on launch.
         OpenClawTray.Chat.OpenClawReactorChatRoot.SetToolCallsVisible(_settings.ShowChatToolCalls);
+        OpenClawTray.Chat.OpenClawReactorChatRoot.SetThinkingVisible(_settings.ShowChatThinking);
         _settingsChangeCoordinator = CreateSettingsChangeCoordinator(_settings.ToSettingsData());
         _openTelemetryConnection = new OpenTelemetryEndpointConnection();
         await _openTelemetryConnection.ApplyAsync(
@@ -753,6 +874,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     () => _settings?.AutoStart ?? throw new InvalidOperationException("Settings are unavailable."),
                     AutoStartManager.ApplySetupPreferenceAsync, ct),
                 GetSettingsStore: () => SettingsStore,
+                MainWindowVisibilityChanged: visible => _desktopCompanion?.SetMainWindowVisibility(visible),
                 OpenSetupDashboard: async (completion, path, ct) =>
                 {
                     var launcher = CreateDashboardLauncher(() =>
@@ -773,6 +895,18 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             exit: Exit);
         _appState.UpdateInfo = UpdateCoordinator.BuildInitialInfo();
         _gatewayService = new GatewayService(_appState, _dispatcherQueue!);
+        _automationsOverview = new OpenClaw.Shared.Cron.AutomationsOverviewSource(
+            () => GatewayClient,
+            action =>
+            {
+                if (!_dispatcherQueue!.TryEnqueue(() => action()))
+                    Logger.Warn("Failed to dispatch Automations overview update during shutdown.");
+            });
+        _usageProviderReads = new OpenClawTray.Presentation.Usage.UsageProviderReadSource(action =>
+        {
+            if (!_dispatcherQueue!.TryEnqueue(() => action()))
+                Logger.Warn("Failed to dispatch Usage provider read update during shutdown.");
+        });
         _gatewayService.ConnectionStatusChanged += OnGatewayConnectionStatusChanged;
         _gatewayService.AuthenticationFailed += OnGatewayAuthenticationFailed;
         _gatewayService.SessionCommandCompleted += OnGatewaySessionCommandCompleted;
@@ -782,6 +916,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         _diagnosticsClipboard = new DiagnosticsClipboardService(BuildCommandCenterState);
         _toastService = new ToastService(() => _settings);
         _appNotificationService = new AppNotificationService();
+        _inboxGatewaySource = new InboxGatewaySource(new OpenClawTray.Presentation.Adapters.WinUIDispatcher(_dispatcherQueue!));
+        InboxFeed = new InboxFeed(_appNotificationService, _inboxGatewaySource);
         _settingsPersistenceNotification = new SettingsPersistenceNotification(
             _settings, new OpenClawTray.Presentation.Adapters.WinUIDispatcher(_dispatcherQueue!),
             _appNotificationService, LocalizationHelper.GetString);
@@ -842,6 +978,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // in the onboarding wizard. OnLaunched delegates through a guarded
         // async boundary so onboarding failures are logged instead of escaping
         // before the tray ever initializes.
+        // Apply the saved Gateway theme before any window is themed, then follow system color and
+        // contrast changes so an opaque (Mica-off) canvas switches to High Contrast colors too.
+        // The last Gateway's cached palettes resolve it, so its session-long control geometry matches them.
+        _builtinThemeCache = CreateBuiltinThemeCache();
+        _startupBuiltinThemes = Theming.GatewayBuiltinThemeResolver.LastCached(_builtinThemeCache);
+        ApplyGatewayTheme();
+        _themeColorSettings = new global::Windows.UI.ViewManagement.UISettings();
+        _themeColorSettings.ColorValuesChanged += (_, _) => OnUiThread(ApplyThemePreferenceToOpenWindows);
+
         InitializeTrayIcon();
         ShowSurfaceImprovementsTipIfNeeded();
 
@@ -858,10 +1003,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             // Model recovery also covers the local runtime's health check.
             new WslExeCommandRunner(localAiLogger, TimeSpan.FromSeconds(420)),
             new LocalAiGatewayDistroResolver(_gatewayRegistry),
-            localAiLogger);
+            localAiLogger,
+            LocalizationHelper.GetString);
         _localAiGatewayLifecycle = new LocalAiGatewayLifecycle(localAiPaths,
             SettingsManager.SettingsDirectoryPath, () => _gatewayRegistry, () => _connectionManager,
-            localAiEndpointLifecycle, localAiLogger);
+            localAiEndpointLifecycle, localAiLogger, LocalizationHelper.GetString);
         _localAiRuntime = new LlamaServerRuntimeService(
             new LlamaServerRuntimeOptions
             {
@@ -886,6 +1032,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // can never delay or preempt tray initialization. It only needs the
         // dispatcher + settings (created above) and failures are non-fatal.
         InitializeServiceProvider();
+        InitializeDesktopCompanion();
         if (_localAiGatewayLifecycle.CanStartWslAutomatically)
             StartLocalAiRouterInBackground();
 
@@ -971,6 +1118,12 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             nativeGatewayRuntime: nativeGatewayRuntime);
         _connectionManager.OperatorClientChanged += OnOperatorClientChanged;
         _connectionManager.StateChanged += OnManagerStateChanged;
+        var fileAccessConnection = _connectionManager;
+        _gatewayFileAccessSync = new GatewayFileAccessPolicySync(
+            () => GatewayClient,
+            () => fileAccessConnection.CurrentSnapshot,
+            () => _nodeService?.FileCommandsEnforceSandbox(),
+            appLogger);
         _localAiGatewayLifecycle.Attach(_connectionManager, _localAiRuntime);
         _gatewayDirectConnectService = new GatewayDirectConnectService(
             _connectionManager,
@@ -1057,7 +1210,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
             isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
                 _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false,
+            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
             repairPortConflictAsync: (record, ct) =>
                 OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
                     _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
@@ -1069,7 +1222,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                             OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
                                 record,
                                 _gatewayRegistry?.GetActive()) &&
-                            (_connectionManager?.IsAutomaticReconnectAllowed(record.Id) ?? false))
+                            (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
                     : Task.FromResult(new ManagedLocalPortConflictRepairResult(
                         ManagedLocalPortConflictRepairOutcome.NotNeeded)),
             isPortConflictCandidate: () =>
@@ -1083,10 +1236,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                   && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
             diagnostics,
             appLogger,
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false);
+            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
         _managedLocalAutoRepairMonitor.Start();
 
         InitializeGatewayClient();
+
+        // Accept forwarded launches while the startup update dialog is open.
+        await _activationRouter.StartForwardedActivationListenerAsync(this, CancellationToken.None);
+        if (_settings is not null)
+            ApplyGlobalHotkey(_settings.ToSettingsData());
 
         // Resolve the existing connection-manager-owned client before checking
         // whether its authenticated Gateway channel suppresses an ordinary update.
@@ -1101,18 +1259,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 Exit();
                 return;
             }
-        }
-
-        // Start forwarded-activation listener (current-user IPC)
-        await _activationRouter.StartForwardedActivationListenerAsync(this, CancellationToken.None);
-
-        // Register global hotkey if enabled
-        if (_settings?.GlobalHotkeyEnabled == true)
-        {
-            _globalHotkey = new GlobalHotkeyService();
-            _globalHotkey.VoiceHotkeyPressed += OnVoiceHotkeyPressed;
-            _globalHotkey.SettingsHotkeyPressed += OnSettingsHotkeyPressed;
-            _globalHotkey.Register();
         }
 
         // Process startup deep link (command-line, MSIX protocol activation, or post-setup chat)
@@ -1177,8 +1323,101 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     internal void ApplyThemePreferenceToOpenWindows()
     {
-        _windowManager?.ApplyThemeToOpenWindows();
-        _trayController?.ApplyTheme();
+        var themeChanged = ApplyGatewayTheme();
+        _themeResourcesChanged = themeChanged;
+        try
+        {
+            _windowManager?.ApplyThemeToOpenWindows();
+            _trayController?.ApplyTheme();
+        }
+        finally
+        {
+            _themeResourcesChanged = false;
+        }
+        // Chat restyles mounted Markdown so prose and code pick up the theme's fonts.
+        if (themeChanged)
+        {
+            Chat.ChatThemeChanges.Refresh();
+            _desktopCompanion?.RefreshTheme();
+        }
+    }
+
+    /// <summary>The window theme preference: a one-palette Gateway theme pins its mode over the App theme setting.</summary>
+    private string EffectiveThemePreference() => _themeApplicator.Current?.PinnedMode switch
+    {
+        OpenClaw.Shared.Themes.ThemeColorMode.Light => SettingsManager.AppThemeLight,
+        OpenClaw.Shared.Themes.ThemeColorMode.Dark => SettingsManager.AppThemeDark,
+        _ => _settings?.AppTheme ?? SettingsManager.AppThemeSystem,
+    };
+
+    private static OpenClaw.Shared.Themes.ServedBuiltinThemeCache CreateBuiltinThemeCache() =>
+        new(Path.Combine(AppIdentity.ResolveLocalDataDirectory(), "Themes", "gateway-builtin-themes.json"));
+
+    private bool ApplyGatewayTheme()
+    {
+        if (_settings is null)
+            return false;
+        var changed = true;
+        try
+        {
+            // Turning on "Follow Gateway theme" records the Gateway's current theme before it is resolved.
+            SyncFollowedGatewayTheme();
+            var theme = OpenClaw.Shared.Themes.AppearanceResolver.ResolveTheme(_settings.Appearance,
+                (OpenClaw.Shared.Themes.IBuiltinThemeSource?)_builtinThemes ?? _startupBuiltinThemes);
+            var mode = EffectiveColorMode();
+            // The first call runs at startup, before any window: controls keep that theme's corner radii all session.
+            _themeApplicator.DecideControlGeometry(theme, mode);
+            changed = _themeApplicator.Apply(theme, mode);
+        }
+        catch (Exception ex)
+        {
+            changed = false;
+            Logger.Error($"[Themes] Applying the theme failed: {ex}");
+        }
+        // Mica windows and dialogs follow the Mica setting (Windows default only), the theme and High Contrast.
+        Theming.BackdropPolicy.Configure(_settings.Appearance.UseMica, _themeApplicator.Current);
+        // Standalone dialogs resolve some brushes in code from the app's own (Windows) mode, so they stay in that mode
+        // unless a one-palette theme pins one: both modes then hold its only palette. They refresh after a theme change.
+        Theming.BackdropPolicy.ConfigureWindowTheme(
+            _themeApplicator.Current?.PinnedMode is null ? SettingsManager.AppThemeSystem : EffectiveThemePreference(), changed);
+        Chat.ChatBackgroundArtwork.Set(_themeApplicator.Current,
+            OpenClaw.Shared.Themes.AppearanceResolver.ActiveBackground(_settings.Appearance));
+        return changed;
+    }
+
+    /// <summary>The light/dark mode windows render in: the App theme setting, or Windows' app mode for System.</summary>
+    private OpenClaw.Shared.Themes.ThemeColorMode EffectiveColorMode() =>
+        SettingsManager.NormalizeAppTheme(_settings?.AppTheme) switch
+        {
+            SettingsManager.AppThemeLight => OpenClaw.Shared.Themes.ThemeColorMode.Light,
+            SettingsManager.AppThemeDark => OpenClaw.Shared.Themes.ThemeColorMode.Dark,
+            _ => ThemeHelper.IsDarkMode() ? OpenClaw.Shared.Themes.ThemeColorMode.Dark : OpenClaw.Shared.Themes.ThemeColorMode.Light,
+        };
+
+    // A failed save of the followed theme must not stop the theme from applying.
+    private void SyncFollowedGatewayTheme()
+    {
+        try
+        {
+            _themeFollower?.Sync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[Themes] Recording the followed Gateway theme failed: {ex.GetType().Name} {ex.Message}");
+        }
+    }
+
+    private void PersistFollowedAppearance(OpenClaw.Shared.Themes.AppearanceSettings appearance)
+    {
+        if (SettingsStore is { } store)
+        {
+            store.Update(GetOrCreateSettingsWriteOrigin(ref _themeFollowerOrigin, store), edit => edit.Appearance = appearance);
+            return;
+        }
+        if (_settings is null)
+            return;
+        _settings.Appearance = appearance;
+        _settings.Save();
     }
 
     private void ApplyThemePreference(Window? window)
@@ -1186,7 +1425,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         if (_settings is null)
             return;
 
-        ThemeHelper.ApplyTheme(window, _settings.AppTheme);
+        try
+        {
+            ThemeHelper.ApplyTheme(window, EffectiveThemePreference(), _themeResourcesChanged);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[Themes] Window theme update failed: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}");
+        }
+        Theming.BackdropPolicy.Apply(window, themedByApp: true);
     }
 
     private void ShowCanvasWindow()
@@ -1418,6 +1665,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     {
         var client = _connectionManager?.OperatorClient;
         if (client == null || string.IsNullOrWhiteSpace(sessionKey)) return;
+        var deleteOperation = action == "delete"
+            ? new WorkspaceSessionOperation(client, () => _connectionManager?.OperatorClient)
+            : null;
 
         try
         {
@@ -1476,11 +1726,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 }
             }
 
+            if (deleteOperation is not null)
+            {
+                await deleteOperation.DeleteAsync(sessionKey);
+                NotifySessionDeleted(sessionKey);
+                return;
+            }
+
             var sent = action switch
             {
                 "reset" => await client.ResetSessionAsync(sessionKey),
                 "compact" => await client.CompactSessionAsync(sessionKey, 400),
-                "delete" => await client.DeleteSessionAsync(sessionKey, deleteTranscript: true),
                 "thinking" => await client.PatchSessionAsync(sessionKey, thinkingLevel: value),
                 "verbose" => await client.PatchSessionAsync(sessionKey, verboseLevel: value),
                 _ => false
@@ -2354,6 +2610,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         // Delegate all 27 event subscriptions to GatewayService
         _gatewayService?.AttachClient(e.NewClient, e.OldClient);
+        _automationsOverview?.SetConnection(GatewayClient);
+        SynchronizeUsageProviderConnection();
+        _themeCatalog?.SetConnection(GatewayClient, _connectionManager?.CurrentSnapshot.GatewayId);
+        _builtinThemes?.SetConnection(GatewayClient, _connectionManager?.CurrentSnapshot.GatewayId);
+        _inboxGatewaySource?.AttachClient(e.NewClient);
 
         // Configure new client
         if (e.NewClient is { } client)
@@ -2364,7 +2625,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             var concreteClient = client as OpenClawGatewayClient;
             if (concreteClient == null)
                 Logger.Warn("[ConnMgr] NewClient is not OpenClawGatewayClient — chat coordinator disabled");
-            _chatCoordinator?.SetOperatorClient(concreteClient);
+            _chatCoordinator?.SetOperatorClient(concreteClient, e.GatewayRecordId);
         }
         else
         {
@@ -2384,6 +2645,22 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         ChatProviderChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    private void SynchronizeUsageProviderConnection()
+    {
+        if (_usageProviderReads is null) return;
+        // Read the live manager client, not a queued connection event's obsolete client or snapshot.
+        var client = GatewayClient;
+        var epoch = client is { IsConnectedToGateway: true } ? client.SessionMutationConnectionEpoch : null;
+        if (epoch is null) client = null;
+        if (!ReferenceEquals(client, _usageProviderBindingClient) || epoch != _usageProviderBindingEpoch)
+        {
+            _usageProviderBindingClient = client;
+            _usageProviderBindingEpoch = epoch;
+            _usageProviderBindingRevision++;
+        }
+        _usageProviderReads.SetConnection(client, _usageProviderBindingRevision);
+    }
+
     /// <summary>
     /// Handles the connection manager's StateChanged event.
     /// Maps the snapshot to the existing tray icon / UI status system.
@@ -2392,12 +2669,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private void OnManagerStateChanged(object? sender, GatewayConnectionSnapshot snap)
     {
         _openTelemetryConnection?.SendConnectionState(snap);
+        _gatewayFileAccessSync?.RequestSync();
         var mapped = ConnectionStatusPresenter.ToLegacyStatus(snap);
         var connectedSideEffectsKey = snap.OperatorState == RoleConnectionState.Connected
             ? $"{snap.GatewayId ?? snap.GatewayUrl ?? "unknown"}|{snap.OperatorDeviceId ?? "unknown"}"
             : null;
         OnUiThread(() =>
         {
+            _automationsOverview?.SetConnection(GatewayClient);
+            SynchronizeUsageProviderConnection();
+            _themeCatalog?.SetConnection(GatewayClient, snap.GatewayId);
+            _builtinThemes?.SetConnection(GatewayClient, snap.GatewayId);
             if (_appState != null) _appState.Status = mapped;
             _windowManager?.UpdateHubTitleBarStatus(snap, mapped);
             _trayController?.ApplyConnectionState(mapped, snap.OverallState);
@@ -4084,15 +4366,18 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     private void OpenDashboard(string? path = null)
     {
-        AsyncEventHandlerGuard.Run(async () =>
-        {
-            var launcher = CreateDashboardLauncher(
-                () => AsyncEventHandlerGuard.Run(
-                    () => _windowManager?.ShowDashboardLaunchFailureAsync(
-                        () => OpenDashboard(path))
-                        ?? Task.CompletedTask, new AppLogger(), "Dashboard launch error"));
-            await launcher.OpenAsync(path);
-        }, new AppLogger(), nameof(OpenDashboard));
+        AsyncEventHandlerGuard.Run(async () => await TryOpenDashboardAsync(path),
+            new AppLogger(), nameof(OpenDashboard));
+    }
+
+    private Task<bool> TryOpenDashboardAsync(string? path)
+    {
+        var launcher = CreateDashboardLauncher(
+            () => AsyncEventHandlerGuard.Run(
+                () => _windowManager?.ShowDashboardLaunchFailureAsync(
+                    () => OpenDashboard(path))
+                    ?? Task.CompletedTask, new AppLogger(), "Dashboard launch error"));
+        return launcher.OpenAsync(path);
     }
 
     private bool IsSetupDashboardCredentialAllowed(SetupNativeCompletion completion, GatewayRecord record)
@@ -4125,7 +4410,10 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     // ── IAppCommands implementation ─────────────────────────────────────
 
     void IAppCommands.OpenDashboard(string? path) => OpenDashboard(path);
+    Task<bool> IAppCommands.TryOpenDashboardAsync(string? path) => TryOpenDashboardAsync(path);
     void IAppCommands.Navigate(string pageTag) => ShowHub(pageTag);
+    Task<bool> IAppCommands.TryNavigateAsync(string pageTag, string? chatSessionKey) =>
+        _windowManager?.TryShowHubAsync(pageTag, chatSessionKey) ?? Task.FromResult(false);
     void IAppCommands.Reconnect() => ReconnectWithSyncedBrowserProxyForward();
     void IAppCommands.Disconnect()
     {

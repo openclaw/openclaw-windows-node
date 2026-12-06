@@ -87,7 +87,7 @@ public sealed class SetupGatewaySession : IAsyncDisposable
             registry.GetIdentityDirectory(record.Id),
             record.Url);
         var deviceToken = DeviceIdentity.TryReadStoredDeviceToken(identityPath);
-        var token = deviceToken ?? record.SharedGatewayToken ?? record.BootstrapToken
+        var token = deviceToken ?? record.OperatorSharedGatewayToken ?? record.BootstrapToken
             ?? throw new InvalidOperationException("No gateway credential found.");
         var gatewayUrl = binding.Endpoint;
         var provenanceService = new ManagedLocalGatewayPortProvenanceService(NullLogger.Instance);

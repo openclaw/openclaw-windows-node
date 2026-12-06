@@ -105,6 +105,26 @@ public sealed partial class GatewayFixtureProtocolTests
         Assert.Empty(server.UnexpectedRequests);
     }
 
+    [Fact]
+    public async Task Dashboards_UseSupportedCompactRowsAndRejectTheObsoleteDashboardRowMode()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateDashboards(), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+
+        var page = await connected.Client.ListDashboardSessionsAsync("main").WaitAsync(Deadline);
+        Assert.NotNull(page);
+        Assert.Equal(6, page.Rows.Length);
+        Assert.Contains(page.Rows, row => row.Key == FixtureBoards.OpsSessionKey);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            connected.Client.SendWizardRequestAsync("sessions.list", new
+            {
+                source = "dashboard", rowMode = "dashboard", hasBoard = true, agentId = "main",
+            }));
+        Assert.Contains("/rowMode", error.Message);
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -210,54 +230,38 @@ public sealed partial class GatewayFixtureProtocolTests
     }
 
     [Fact]
-    public async Task CronEditing_StoresExactSchedulesAndKeepsOtherMutationsDisabled()
+    public async Task CoordinatedUpdate_CorrelatesShutdownWithReceiptAcrossReconnect()
     {
+        const string runId = "ece1b899-efd9-4c31-9d4d-e8ac9d0a9052";
         var token = CreateToken();
-        var scenario = GatewayScenario.CreateCronEditing();
-        await using var server = await FixtureGatewayServer.StartAsync(scenario, token);
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateUpdateRestart(runId), token);
         await using var connected = await ConnectedClient.OpenAsync(server, token);
         var client = connected.Client;
-        var listed = await client.SendWizardRequestAsync("cron.list", new { includeDisabled = true });
-        Assert.Equal(4, listed.GetProperty("jobs").GetArrayLength());
+        var originalEpoch = client.SessionMutationConnectionEpoch!.Value;
+        var notice = new TaskCompletionSource<GatewayUpdateRunObservation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.UpdateRunChanged += (_, update) => notice.TrySetResult(update);
 
-        foreach (var schedule in new object[]
+        await server.PublishUpdateRestartAsync(runId);
+        var observed = await notice.Task.WaitAsync(Deadline);
+        Assert.Equal(runId, observed.RunId);
+        Assert.True(observed.IsRunning);
+
+        var reconnected = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HandshakeSucceeded += (_, _) =>
         {
-            new { kind = "cron", expr = "0 4 * * *", tz = "Pacific/Auckland" },
-            new { kind = "cron", expr = "0 4 * * *", tz = "UTC" },
-            new { kind = "cron", expr = "0 4 * * *" },
-            new { kind = "every", everyMs = 60_000 }
-        })
-        {
-            var response = await client.SendWizardRequestAsync("cron.update", new
-            {
-                id = "unlisted", patch = new { name = "Fixture cron unlisted", schedule }
-            });
-            var refreshed = await client.SendWizardRequestAsync("cron.list", new { includeDisabled = true });
-            var stored = refreshed.GetProperty("jobs").EnumerateArray().Single(job => job.GetProperty("id").GetString() == "unlisted");
-            Assert.Equal(JsonSerializer.Serialize(schedule), response.GetProperty("schedule").GetRawText());
-            Assert.Equal(response.GetProperty("schedule").GetRawText(), stored.GetProperty("schedule").GetRawText());
-        }
-        var added = await client.SendWizardRequestAsync("cron.add", new
-        {
-            name = "New fixture job", schedule = new { kind = "cron", expr = "0 5 * * *" }
-        });
-        Assert.Equal("created-4", added.GetProperty("id").GetString());
-        Assert.False(added.GetProperty("schedule").TryGetProperty("tz", out _));
-        Assert.Equal(5, scenario.GetCronJobs().Length);
-        var toggled = await client.SendWizardRequestAsync("cron.update", new
-        {
-            id = "listed", patch = new { enabled = false }
-        });
-        Assert.False(toggled.GetProperty("enabled").GetBoolean());
-        Assert.Equal("America/Chicago", toggled.GetProperty("schedule").GetProperty("tz").GetString());
-        var beforeInvalid = JsonSerializer.Serialize(scenario.GetCronJobs());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SendWizardRequestAsync("cron.update",
-            new { id = "listed", patch = new { schedule = new { kind = "every", everyMs = "invalid" } } }));
-        Assert.Equal(beforeInvalid, JsonSerializer.Serialize(scenario.GetCronJobs()));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SendWizardRequestAsync("cron.update",
-            new { id = "unknown", patch = new { name = "Unknown" } }));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => client.SendWizardRequestAsync("cron.run", new { id = "listed" }));
-        Assert.Empty(server.UnexpectedRequests);
+            if (client.SessionMutationConnectionEpoch is { } epoch && epoch != originalEpoch)
+                reconnected.TrySetResult(epoch);
+        };
+        await server.CloseConnectionsAsync();
+        var currentEpoch = await reconnected.Task.WaitAsync(Deadline);
+        var response = await client.SendWizardRequestOnConnectionAsync(
+            "update.runs.get", new { runId = observed.RunId }, currentEpoch).WaitAsync(Deadline);
+
+        Assert.Single(server.Requests, r => r.Method == "update.runs.get" && r.Outcome == "ok");
+        var terminal = GatewayUpdateRunObservation.Parse(response.GetProperty("run"));
+        Assert.NotNull(terminal);
+        Assert.Equal(runId, terminal.RunId);
+        Assert.False(terminal.IsRunning);
     }
 
     [Fact]
@@ -430,9 +434,12 @@ public sealed partial class GatewayFixtureProtocolTests
         await using var connected = await ConnectedClient.OpenAsync(server, token);
         var client = connected.Client;
         var epoch = client.SessionMutationConnectionEpoch!.Value;
+        var sessionId = (await client.SendWizardRequestAsync("sessions.list")).GetProperty("sessions").EnumerateArray()
+            .Single(row => row.GetProperty("key").GetString() == GatewayScenario.OtherSessionKey)
+            .GetProperty("sessionId").GetString();
         server.HoldSessionMutations();
         var patch = client.PatchSessionConfirmedAsync(GatewayScenario.OtherSessionKey,
-            new SessionPatch { Archived = true }, epoch);
+            new SessionPatch { Archived = true, ExpectedSessionId = sessionId }, epoch);
         await server.WaitForRequestAsync("sessions.patch", GatewayScenario.OtherSessionKey);
         // Drain an independent authenticated request while the mutation response is held.
         await client.SendWizardRequestAsync("health");
@@ -447,10 +454,11 @@ public sealed partial class GatewayFixtureProtocolTests
         var active = await client.SendWizardRequestAsync("sessions.list");
         Assert.DoesNotContain(active.GetProperty("sessions").EnumerateArray(),
             row => row.GetProperty("key").GetString() == GatewayScenario.OtherSessionKey);
-        var archived = await client.ListArchivedSessionsAsync();
+        var archivedQuery = new OpenClaw.Shared.Sessions.SessionListQuery { Archive = OpenClaw.Shared.Sessions.SessionArchiveFilter.Archived };
+        var archived = await client.ListSessionsPageAsync(archivedQuery);
         Assert.Equal(GatewayScenario.OtherSessionKey, Assert.Single(archived.Sessions).Key);
         await client.DeleteSessionConfirmedAsync(GatewayScenario.OtherSessionKey, epoch);
-        Assert.Empty((await client.ListArchivedSessionsAsync()).Sessions);
+        Assert.Empty((await client.ListSessionsPageAsync(archivedQuery)).Sessions);
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.DeleteSessionConfirmedAsync(GatewayScenario.MainSessionKey, epoch));
         Assert.Empty(server.UnexpectedRequests);
     }
@@ -675,6 +683,7 @@ public sealed partial class GatewayFixtureProtocolTests
             .LoadAsync("main", CancellationToken.None).WaitAsync(Deadline);
         Assert.Equal("Fixture Main", placement.AgentName);
         Assert.Empty(placement.Workspaces);
+        Assert.Equal("default", placement.DefaultWorkspace.Id);
         var environment = Assert.Single(placement.Environments);
         Assert.Equal("gateway:fixture", environment.Id);
         Assert.Equal("Fixture Gateway", environment.Label);
@@ -989,6 +998,8 @@ public sealed partial class GatewayFixtureProtocolTests
                 "exec.approval.resolve",
                 new { id = "fixture-approval-invalid", decision = "approve" }));
         await connected.Client.ResolveExecApprovalAsync("fixture-approval-invalid", "allow-once");
+        // The reply can arrive before the fixture finishes publishing its request log.
+        await server.WaitForCompletedRequestAsync("exec.approval.resolve", occurrence: 2);
 
         Assert.Contains("Unsupported approval decision", error.Message);
         var requests = server.Requests
@@ -1195,10 +1206,29 @@ public sealed partial class GatewayFixtureProtocolTests
         Assert.Empty(server.Requests);
     }
 
+    [Fact]
+    public async Task ControlUiReads_AreRefusedLikeADisabledControlUi_WithoutCountingAsUnexpected()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(), token);
+        await using (var connected = await ConnectedClient.OpenAsync(server, token))
+        {
+            Assert.Null(await connected.Client.ReadControlUiTextAsync("", "text/html", 1024 * 1024));
+            Assert.Null(await connected.Client.ReadControlUiTextAsync("themes/tide.css", "text/css", 1024 * 1024));
+        }
+        await server.DisposeAsync().AsTask().WaitAsync(Deadline);
+
+        Assert.Equal(["not-served", "not-served"], server.Requests
+            .Where(request => request.Method == FixtureGatewayServer.ControlUiRequestMethod)
+            .Select(request => request.Outcome));
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
     [Theory]
     [InlineData("\r\n\r\n")]
     [InlineData("POST / HTTP/1.1\r\nSec-WebSocket-Key: PRIVATE-UPGRADE-DATA\r\n\r\n")]
     [InlineData("GET / HTTP/1.1\r\n\r\n")]
+    [InlineData("GET /themes/tide.css HTTP/1.1\r\nAccept: text/html\r\n\r\n")]
     public Task Upgrade_MalformedHeadersAreRecordedWithoutPoisoningServerOrShutdown(string headers) =>
         AssertRejectedUpgradeAsync(headers, "error:INVALID_UPGRADE");
 

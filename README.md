@@ -22,11 +22,16 @@ For official OpenClaw support with installation, setup, or usage, visit [communi
 
 Requires Windows 10 20H2 or later, or Windows 11. No source build is required.
 
-On first launch, the setup wizard can install a dedicated local gateway in WSL or connect OpenClaw Companion to an existing gateway. If you do not have a gateway yet, choose **Install a local gateway (WSL)**.
+On first launch, the setup wizard can install a local gateway or connect OpenClaw Companion to an existing gateway. If you do not have a gateway yet, choose the local option marked **Recommended**:
+
+- **Install a local native gateway** is recommended when Windows supports it. It installs the OpenClaw Gateway from Microsoft Store and runs it directly on Windows in an isolated session, with no WSL.
+- **Install a local Gateway (WSL)** is recommended otherwise. It installs a dedicated gateway in an app-owned WSL distro.
+
+See [choosing a gateway on first launch](https://docs.openclaw.ai/platforms/windows#first-launch) for when to pick each option.
 
 ## Uninstall
 
-Go to **Settings → Apps → Installed apps**, find **OpenClaw Companion**, and click **Uninstall** (or use **Add or Remove Programs** in Control Panel). You'll be asked whether to also remove the local WSL gateway; choose **Yes** to unregister its WSL distro and generated state, or **No** to leave the gateway and that state in place.
+Go to **Settings → Apps → Installed apps**, find **OpenClaw Companion**, and click **Uninstall** (or use **Add or Remove Programs** in Control Panel). You'll be asked whether to also remove the local WSL gateway; choose **Yes** to unregister its WSL distro and generated state, or **No** to leave the gateway and that state in place. A silent uninstall, including the default `winget uninstall`, leaves them in place. To remove them unattended, run `unins000.exe /VERYSILENT /NORESTART /RemoveLocalGateway=yes` from the install folder. Uninstallers from earlier releases, including v2026.11.3 (which the current WinGet package runs) and pre-releases up to v2026.11.12-alpha.1, still remove the gateway on a silent uninstall; to keep it with those versions, uninstall interactively and choose **No**.
 
 Your settings file at `%APPDATA%\OpenClawTray\settings.json` is not removed automatically, and device identity files for gateways unrelated to the one you removed are preserved. Choosing **Yes** also removes the removed gateway's own identity directory under `%APPDATA%\OpenClawTray\gateways\`. Root operator and node tokens are preserved only while an external gateway record remains; otherwise they are cleared, even if another local or loopback gateway record remains. Delete `%APPDATA%\OpenClawTray\` manually for a fully clean uninstall. See [docs/SETUP.md](docs/SETUP.md#uninstalling) for details, including the headless `--uninstall --confirm-destructive` CLI path used for testing.
 
@@ -214,10 +219,17 @@ the same runtime resolver as the app build and rejects a missing or outdated com
 Direct WinUI builds require a runtime identifier:
 
 ```powershell
+.\scripts\Initialize-ReactorPackages.ps1
 dotnet build .\src\OpenClaw.Tray.WinUI\OpenClaw.Tray.WinUI.csproj -r win-x64
 dotnet build .\src\OpenClaw.Tray.WinUI\OpenClaw.Tray.WinUI.csproj -r win-arm64
 dotnet build .\src\OpenClaw.Tray.WinUI\OpenClaw.Tray.WinUI.csproj -r win-x64 -p:PackageMsix=true
 ```
+
+The initializer verifies the published Reactor packages in the repository-local
+feed selected by `NuGet.Config`. Run it before direct restore/build/run commands
+or the first Visual Studio restore. `build.ps1` and `run-app-local.ps1` perform
+this step automatically when building; `-NoBuild` uses existing output without
+acquiring packages. No global NuGet configuration or cache is changed.
 
 ### Run
 

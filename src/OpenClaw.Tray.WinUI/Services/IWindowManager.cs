@@ -23,6 +23,7 @@ internal interface IWindowManager
     Window? ActiveHubWindow { get; }
     bool IsHubOpen { get; }
     bool IsChatVisible { get; }
+    bool HasVisibleMainWindow { get; }
     XamlRoot? DialogXamlRoot { get; }
     XamlRoot? RuntimeAnchorXamlRoot { get; }
     XamlRoot? SetupXamlRoot { get; }
@@ -34,6 +35,8 @@ internal interface IWindowManager
     void ShowCanvas(CanvasWindowRequest request);
     /// <summary>Shows the workspace window and optionally navigates it before activation.</summary>
     void ShowHub(string? navigateTo = null, bool activate = true);
+    /// <summary>Reports native or Dashboard admission without reading ambient pending chat intent.</summary>
+    Task<bool> TryShowHubAsync(string navigateTo, string? chatSessionKey = null);
     void ShowConnectionStatus();
     /// <summary>Shows the onboarding flow.</summary>
     Task ShowOnboardingAsync();

@@ -1,11 +1,12 @@
 using System.ComponentModel;
 using System.Collections.Immutable;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 using OpenClaw.Connection;
 using OpenClaw.SetupEngine;
 using OpenClaw.Shared;
@@ -22,21 +23,40 @@ namespace OpenClawTray.Windows;
 public sealed partial class WorkspaceWindow : WindowEx
 {
     private static App CurrentApp => (App)Application.Current;
+    // VK_OEM_COMMA; VirtualKey has no named member for it.
+    private const global::Windows.System.VirtualKey SettingsShortcutKey = (global::Windows.System.VirtualKey)188;
+    private const string SettingsShortcutText = "Ctrl+,";
+    private const double SidebarMinContentWidth = 480;
+    private const double SidebarMaxWidth = 480;
+    private const int TitleBarActionsFadeMilliseconds = 150;
+    // Matches ReopenPaneSlot's Height in WorkspaceWindow.xaml.
+    private const double ReopenPaneSlotHeight = 56;
+    private readonly WorkspacePaneAnimator _paneAnimator;
+    // The open state an animated pane toggle is heading to; null when the pane is at rest.
+    private bool? _paneTarget;
     private readonly AppState _state;
     private readonly Action _openTimeline;
     private readonly AppNotificationService _notifications;
+    private readonly InboxFeed _inbox;
     private readonly WorkspaceIdentitySource _identity;
     private readonly WorkspaceSessionMenuController _sessionMenu;
+    private OpenClawTray.Chat.ChatQuestionCoordinator? _questionCoordinator;
+    private int _questionRefreshQueued;
     private readonly WorkspaceNavigationHistory _navigation = new();
     private readonly WorkspaceSessionOrder _sessionOrder = new();
     private readonly ChatPage _chat = new();
+    // Side-panel state of the mounted chat, mirrored by the title-bar toggle and Expand buttons.
+    private OpenClawTray.Chat.ChatConversationPanelState? _sidePanel;
+    private readonly WorkspaceTitleRow _titleRow;
+    private bool _titleRowLayoutQueued;
     private readonly GatewayStatusContent _gatewayStatusContent = new();
     private readonly Flyout _gatewayStatusFlyout = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft };
     private readonly FlyoutShowRequest _workspaceSearchShow;
-    // One account menu per footer that shows the account button; their status rows update together.
-    private readonly List<(MenuFlyoutItem Item, FontIcon Icon)> _connectionStatusItems = new();
     // Sidebar rows keyed by session key; SyncSessionItems keeps MenuItems in step with these.
-    private readonly Dictionary<string, NavigationViewItem> _sessionItems = new(StringComparer.Ordinal);
+    private readonly KeyedMenuRows _sessionItems = new(poolRetiredRows: true);
+    private readonly Dictionary<NavigationViewItem, Action> _sessionActionVisibility = [];
+    // Counts non-modifier key presses and pointer presses so a slow Archive does not take focus the user already moved.
+    private int _userInputCount;
     private bool _updating;
     private bool _creatingSession;
     // Session switches commit sidebar/navigation state synchronously; the chat surface is
@@ -54,6 +74,7 @@ public sealed partial class WorkspaceWindow : WindowEx
     private SettingsShellView? _settings;
     private SettingsShellView? _preparedSettings;
     private Microsoft.UI.Xaml.Controls.Control? _chatFocus;
+    private string? _chatFocusSessionKey;
 
     /// <summary>Raised when a Settings page saved a user setting.</summary>
     internal event EventHandler? SettingsSaved;
@@ -68,17 +89,21 @@ public sealed partial class WorkspaceWindow : WindowEx
     internal string? SelectedAgentId => _agentSelection.AgentId;
     internal WorkspaceDestination Destination => _navigation.Current;
     internal ChatPage ChatPage => _chat;
-    internal bool CanGoBack => _navigation.CanGoBack;
+    internal bool CanGoBack => (IsSettingsVisible && _settings?.HasOpenDashboard == true) || _navigation.CanGoBack;
 
     internal WorkspaceWindow(
         AppState state, AppNotificationService notifications, Action openTimeline)
     {
         InitializeComponent();
         _state = state;
+        _paneAnimator = new WorkspacePaneAnimator(ApplyAnimatedPaneWidth);
         WorkspaceSearchFlyout.FlyoutPresenterStyle = SearchHost.CreatePresenterStyle();
         _search = new(CaptureSearch, new Presentation.Adapters.WinUIDispatcher(DispatcherQueue),
             category => Logger.Warn($"[Search] {category}"));
         _notifications = notifications;
+        // App creates the feed with the notification service; a window-owned fallback would never unsubscribe.
+        _inbox = CurrentApp.InboxFeed
+            ?? throw new InvalidOperationException("The Inbox feed is created with the app notification service.");
         _openTimeline = openTimeline;
         _identity = new WorkspaceIdentitySource(UpdateOwnerIdentity,
             category => Logger.Warn(WorkspaceIdentitySource.DescribeUnavailable(category)));
@@ -92,7 +117,10 @@ public sealed partial class WorkspaceWindow : WindowEx
             ForkSessionAsync,
             LeaveSession,
             ShowInfo,
-            ReportError);
+            ReportError,
+            showArchiveUndo: ShowArchiveUndo,
+            clearArchiveUndo: ClearArchiveUndo,
+            archiveNotifications: _notifications);
         _gatewayStatusFlyout.Content = _gatewayStatusContent;
         _workspaceSearchShow = new FlyoutShowRequest(WorkspaceSearchFlyout, OpenCommandCenter);
         var searchLabel = LocalizationHelper.GetString("TitleSearchBox.PlaceholderText");
@@ -103,15 +131,22 @@ public sealed partial class WorkspaceWindow : WindowEx
             () => OpenCompanion(CompanionPageId.Connection),
             () => ((IAppCommands)CurrentApp).Reconnect());
         Title = Text("Title");
+        // The window keeps its localized name while the content shows the active session title.
+        AutomationProperties.SetName(WorkspaceTitleBar, Title);
         this.SetWindowSize(1280, 860);
         ExtendsContentIntoTitleBar = true;
-        WorkspaceTitleBar.IconSource = new BitmapIconSource
-        {
-            UriSource = new Uri(BrandAssets.RedBotMarkUri),
-            ShowAsMonochrome = false
-        };
         this.SetIcon("Assets\\openclaw.ico");
         SetTitleBar(WorkspaceTitleBar);
+        // The default Transparent brush is hit-testable and would take clicks meant for the side panel's
+        // tabs under the bar; null paints nothing over Mica and lets those clicks through.
+        WorkspaceTitleBar.Background = null;
+        // Tall caption buttons share one row with the side panel's tabs and toggle, as in the web Control UI.
+        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
+        WorkspaceTitleBar.SizeChanged += (_, _) => QueueTitleRowLayout();
+        _titleRow = new WorkspaceTitleRow(AppWindow, WorkspaceTitleBar, TitleBarRightActions,
+            SessionTitleHost, TitleBarPassthroughCanvas, SidePanelTabsPassthrough, QueueTitleRowLayout);
+        // A joined side panel would cover the operation banner above chat, so the row is withdrawn while it shows.
+        OperationInfo.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => QueueTitleRowLayout());
         NewAgentLabel.Text = LocalizationHelper.GetString("AgentCreation_Title");
         AutomationProperties.SetName(NewAgentOption, NewAgentLabel.Text);
         // ComboBox temporarily removes its selected presentation while the popup is open.
@@ -125,20 +160,37 @@ public sealed partial class WorkspaceWindow : WindowEx
         ConfigureFooter(ChatFooter);
         ConfigureFooter(TitleBarFooter);
         _state.PropertyChanged += OnStateChanged;
-        _notifications.Changed += OnNotificationsChanged;
+        CurrentApp.ChatProviderChanged += OnChatProviderChanged;
+        BindQuestionCoordinator();
+        _inbox.Changed += OnNotificationsChanged;
         _chat.Loaded += (_, _) =>
         {
             if (Destination.Page == WorkspacePageId.Home) _chat.Initialize(this);
         };
         _chat.SessionSelected += OnChatSessionSelected;
+        _chat.SessionPromoted += OnChatSessionPromoted;
+        _chat.ConversationPanelsChanged += OnChatPanelsChanged;
         Closed += OnClosed;
         Root.Loaded += OnLoaded;
+        // Additional mouse-button presses arrive as moves while another button is held.
+        // Observe both routes even when a child control handles the event.
+        var navigationPointerHandler = new Microsoft.UI.Xaml.Input.PointerEventHandler(OnNavigationPointerChanged);
+        Root.AddHandler(UIElement.PointerPressedEvent, navigationPointerHandler, handledEventsToo: true);
+        Root.AddHandler(UIElement.PointerMovedEvent, navigationPointerHandler, handledEventsToo: true);
+        // Preview runs before a Button turns Enter into Click, so Click captures a count that includes its own key.
+        // A modifier alone moves nothing, so pressing Ctrl or Shift keeps a pending Undo handoff.
+        Root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (!IsModifierKey(e.Key)) _userInputCount++;
+        }), handledEventsToo: true);
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _userInputCount++), handledEventsToo: true);
         // The no-gateway accessibility fixture publishes its explicit roster before this window exists.
         RefreshSidebar(rosterUpdated:
             _state.AgentsListUnsupported ||
             (Environment.GetEnvironmentVariable("OPENCLAW_ACCESSIBILITY_TEST_SESSIONS") == "1"
             && Environment.GetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR") is { Length: > 0 }));
         WirePins();
+        WireHomeTabs();
     }
 
     internal static string Text(string key) => LocalizationHelper.GetString($"WorkspaceShell_{key}");
@@ -149,12 +201,18 @@ public sealed partial class WorkspaceWindow : WindowEx
         _ = RefreshAsync();
     }
 
-    internal void Navigate(WorkspaceDestination destination, bool preserveConversation = true)
+    internal void Navigate(WorkspaceDestination destination, bool preserveConversation = true) =>
+        TryNavigate(destination, preserveConversation);
+
+    internal bool TryNavigate(WorkspaceDestination destination, bool preserveConversation = true)
     {
+        if (IsClosed) return false;
+        // Older or disconnected Gateways do not offer the helper; deep links and MCP report the refusal.
+        if (destination.Page == WorkspacePageId.AskOpenClaw && !HelperAvailable()) return false;
         if (preserveConversation && destination is { Page: WorkspacePageId.Home, SessionKey: null })
             destination = _navigation.ChatDestination;
         if (_deferred.ShouldDefer(destination != Destination) && DeferWhileModalOpen(() => Navigate(destination, preserveConversation)))
-            return;
+            return false;
         _chat.RetainNativeSetupForDestination(destination);
         if (!_navigation.Navigate(destination))
         {
@@ -165,11 +223,22 @@ public sealed partial class WorkspaceWindow : WindowEx
             }
             else if (ContentHost.Children.FirstOrDefault() is FrameworkElement current)
                 SignalContentReady(current);
-            return;
+            return IsDestinationShown(destination);
         }
         if (Root.XamlRoot is not null)
             RenderDestination();
+        return IsDestinationShown(destination);
     }
+
+    private bool IsDestinationShown(WorkspaceDestination destination) =>
+        !IsClosed && Root.XamlRoot is not null && Destination == destination &&
+        (destination.Page == WorkspacePageId.Settings
+            ? _settings?.IsSectionShown(destination.CompanionTag ?? "settings") == true
+            : destination.Page == WorkspacePageId.Home
+                ? ContentHost.Children.Contains(_chat)
+                : destination.Page == WorkspacePageId.AskOpenClaw
+                    ? IsAskOpenClawShown()
+                    : ContentHost.Children.FirstOrDefault() is NotificationsPage);
 
     internal void OpenCompanion(CompanionPageId page, string? agentId = null) =>
         OpenSettings(WorkspaceNavigation.CompanionTag(page, agentId ?? SelectedAgentId ?? "main"));
@@ -180,15 +249,17 @@ public sealed partial class WorkspaceWindow : WindowEx
     /// </summary>
     internal void OpenSettings(string tag) => OpenSettings(tag, embedded: false);
 
-    internal void OpenSettings(string tag, bool embedded)
+    internal void OpenSettings(string tag, bool embedded) => TryOpenSettings(tag, embedded);
+
+    internal bool TryOpenSettings(string tag, bool embedded = false)
     {
-        if (IsClosed) return;
+        if (IsClosed) return false;
         if (tag == "command-center")
         {
             OpenCommandCenter();
-            return;
+            return false;
         }
-        Navigate(WorkspaceDestination.Settings(
+        return TryNavigate(WorkspaceDestination.Settings(
             WorkspaceNavigation.NormalizeSettingsTag(tag, _settings?.CurrentAgentId ?? SelectedAgentId ?? "main"), embedded));
     }
 
@@ -271,7 +342,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         var agent = IsSettingsVisible ? _settings!.CurrentAgentId : SelectedAgentId ?? "";
         var client = CurrentApp.GatewayClient;
         var items = HubCommandCatalog.BuildSearch(_state, agent, client?.GrantedOperatorScopes.Contains("operator.admin") == true);
-        return new(client, agent, _state.GatewaySelf?.ServerVersion, items,
+        return new(client, agent, items,
             _state.Sessions.Select(session => session.Clone()).ToArray(), _state.SelfProfileRevision,
             _state.Status == ConnectionStatus.Connected);
     }
@@ -297,13 +368,15 @@ public sealed partial class WorkspaceWindow : WindowEx
         Navigate(new(WorkspacePageId.Home, sessionKey));
 
     private void NavigateHome() =>
-        Navigate(new(WorkspacePageId.Home,
-            WorkspaceProjection.HomeSessionKey(_state.Sessions, SelectedAgentId, CurrentApp.GatewayClient?.MainSessionKey)),
-            preserveConversation: false);
+        Navigate(ResolveHomeDestination(), preserveConversation: false);
 
     private void OnChatSessionSelected(string sessionKey, string? previousSessionKey)
     {
-        if (IsClosed || !_navigation.SelectChatSession(sessionKey, previousSessionKey))
+        if (IsClosed)
+            return;
+
+        var navigated = _navigation.SelectChatSession(sessionKey, previousSessionKey);
+        if (!navigated)
             return;
 
         var session = _state.Sessions.FirstOrDefault(session => session.Key == sessionKey)
@@ -312,6 +385,41 @@ public sealed partial class WorkspaceWindow : WindowEx
         RefreshSidebar();
         UpdateNavigationSelection();
         UpdateHistoryButtons();
+    }
+
+    private void OnChatSessionPromoted(string draftKey, string sessionKey)
+    {
+        if (IsClosed)
+            return;
+
+        if (_navigation.Current.SessionKey == draftKey)
+        {
+            if (_navigation.PromoteSession(draftKey, sessionKey))
+                RenderDestination();
+        }
+        else if (_navigation.PromoteSession(draftKey, sessionKey))
+        {
+            UpdateNavigationSelection();
+            UpdateHistoryButtons();
+        }
+
+        _ = RefreshSessionsAfterDraftPromotionAsync();
+    }
+
+    private async Task RefreshSessionsAfterDraftPromotionAsync()
+    {
+        if (CurrentApp.GatewayClient is not { IsConnectedToGateway: true } client)
+            return;
+
+        try
+        {
+            await client.RequestSessionsAsync();
+        }
+        catch (Exception ex)
+        {
+            if (!IsClosed && ReferenceEquals(client, CurrentApp.GatewayClient))
+                ReportError("refresh-sessions", ex);
+        }
     }
 
     internal void NavigateNativeSetup(SetupNativeNavigationRequest request)
@@ -380,6 +488,7 @@ public sealed partial class WorkspaceWindow : WindowEx
             QueueChatApply();
             UpdateNavigationSelection();
             UpdateHistoryButtons();
+            UpdateTitleBarActions();
             return;
         }
         ContentHost.Children.Clear();
@@ -388,22 +497,27 @@ public sealed partial class WorkspaceWindow : WindowEx
         {
             ContentHost.Children.Add(_chat);
         }
+        else if (destination.Page == WorkspacePageId.AskOpenClaw)
+        {
+            ContentHost.Children.Add(EnsureAskHost());
+        }
         else
         {
             var notifications = new NotificationsPage();
-            notifications.Initialize(_notifications);
+            notifications.Initialize(_inbox, InboxCommands(openPage: null));
             ContentHost.Children.Add(notifications);
         }
 
         UpdateNavigationSelection();
         UpdateHistoryButtons();
+        UpdateTitleBarActions();
         if (ContentHost.Children.FirstOrDefault() is FrameworkElement content)
             SignalContentReady(content);
     }
 
     private void UpdateHistoryButtons()
     {
-        var back = _navigation.CanGoBack;
+        var back = CanGoBack;
         var forward = _navigation.CanGoForward;
         BackButton.IsEnabled = back;
         ForwardButton.IsEnabled = forward;
@@ -419,7 +533,10 @@ public sealed partial class WorkspaceWindow : WindowEx
         _preparedSettings = null;
         view.AppModel = _state;
         view.NavigateRequested = tag => OpenSettings(tag);
+        view.PageNavigationChanged = UpdateHistoryButtons;
+        view.PageContentChanged = () => UpdateEmbeddedPageTopAllocation(view);
         view.WorkspaceRouteRequested = OnSettingsWorkspaceRoute;
+        view.ExitRequested = ExitSettings;
         view.PruneRequested = PruneSettingsHistory;
         view.SearchController = _search;
         view.SearchNavigation = ExecuteSearch;
@@ -446,6 +563,7 @@ public sealed partial class WorkspaceWindow : WindowEx
             _chatFocus = Root.XamlRoot is { } root
                 ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as Microsoft.UI.Xaml.Controls.Control
                 : null;
+            _chatFocusSessionKey = SessionKeyOf(_chatFocus);
             _chat.SuspendSurface();
             NavigationSection.Visibility = Visibility.Collapsed;
             SettingsSection.Visibility = Visibility.Visible;
@@ -457,8 +575,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         UpdateNavigationSelection();
         UpdateHistoryButtons();
         var tag = Destination.CompanionTag ?? "settings";
+        // SettingsShellView publishes the accessibility readiness signal once the page has settled.
         view.ShowSection(tag);
-        AccessibilityNavigationSignal.WritePageReady(view.CurrentPage?.GetType().Name ?? nameof(SettingsShellView));
     }
 
     /// <summary>
@@ -477,8 +595,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         _chatFocus = null;
         _settings?.Deactivate();
         _settings?.ContentOnly = false;
+        _settings?.SetHostContentTopInset(0);
         SettingsSection.Margin = new Thickness(0);
-        EmbeddedPageBackground.Visibility = Visibility.Collapsed;
         ContentHost.Visibility = Visibility.Visible;
         SettingsSection.Visibility = Visibility.Collapsed;
         SettingsHistoryBar.Visibility = Visibility.Collapsed;
@@ -487,11 +605,27 @@ public sealed partial class WorkspaceWindow : WindowEx
         HideFooterFlyouts();
         UpdateTitleBarActions();
         if (focus is not null)
+        {
+            // A pooled session row can be rebound to another session while Settings is open (see
+            // SyncSessionItems). Restore focus to a session row only if it still shows the same session.
+            var focusSession = _chatFocusSessionKey;
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                if (!IsClosed && Destination.Page != WorkspacePageId.Settings && focus.IsLoaded)
+                if (!IsClosed && Destination.Page != WorkspacePageId.Settings && focus.IsLoaded &&
+                    (SessionKeyOf(focus) is not { } current || current == focusSession))
                     focus.Focus(FocusState.Programmatic);
             });
+        }
+        _chatFocusSessionKey = null;
+    }
+
+    // Focus may sit on a descendant of the row (for example its presenter), so walk up the visual tree.
+    private static string? SessionKeyOf(object? control)
+    {
+        for (var node = control as DependencyObject; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            if (node is NavigationViewItem { Tag: WorkspaceSession session })
+                return session.Key;
+        return null;
     }
 
     private void OnSettingsWorkspaceRoute(string tag)
@@ -504,6 +638,72 @@ public sealed partial class WorkspaceWindow : WindowEx
             else
                 Navigate(destination);
         }, OpenSettings, OpenDashboard);
+    }
+
+    /// <summary>
+    /// Back to app: leaves full Settings for the app destination it was opened from, as one ordinary
+    /// history entry. The retained chat host and draft are reused, a modal dialog defers the change,
+    /// and focus returns to the control that opened Settings.
+    /// </summary>
+    private void ExitSettings()
+    {
+        if (!IsSettingsVisible || Destination.Embedded) return;
+        // Resolve the target and its focus only when the exit actually runs, after any dialog closes.
+        if (DeferWhileModalOpen(ExitSettings)) return;
+        _sidebarInvoked = false;
+        // Like Back/Forward, never return to a pinned Gateway page that is no longer available.
+        if (!HelperAvailable())
+            _navigation.PruneAskOpenClaw(ResolveHomeDestination());
+        PruneUnavailableGatewayHistory();
+        var destination = _navigation.AppDestination;
+        Navigate(destination);
+        // LeaveSettings restores chat focus. A rebuilt Notifications page or a pinned page beside the
+        // sidebar has no saved control, so focus moves to the destination instead of a hidden button.
+        if (destination.Page != WorkspacePageId.Home)
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => FocusAppDestination(destination));
+    }
+
+    private void FocusAppDestination(WorkspaceDestination destination)
+    {
+        if (IsClosed || Destination != destination) return;
+        // The pin row is unfocusable while the main sidebar is hidden; the page itself is the fallback.
+        if (destination.Embedded && TryFocus(NavView.SelectedItem as DependencyObject)) return;
+        var page = destination.Embedded ? (DependencyObject)SettingsSection : ContentHost;
+        TryFocus(Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(page));
+    }
+
+    private static bool TryFocus(DependencyObject? target) => target switch
+    {
+        Control control => control.Focus(FocusState.Programmatic),
+        Microsoft.UI.Xaml.Documents.Hyperlink link => link.Focus(FocusState.Programmatic),
+        _ => false,
+    };
+
+    // Bubbling KeyDown, so the focused control handles Escape first (PreviewKeyDown would steal it).
+    private void OnRootKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key != global::Windows.System.VirtualKey.Escape) return;
+        if (!SettingsEscapePolicy.ExitsSettings(Destination, e.Handled, e.KeyStatus.WasKeyDown,
+                overlayOpen: HasOpenOverlay(), focusInEditor: IsInEscapeOwningEditor(e.OriginalSource as DependencyObject)))
+            return;
+        e.Handled = true;
+        ExitSettings();
+    }
+
+    private bool HasOpenOverlay() =>
+        Root.XamlRoot is { } xamlRoot && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot)
+            .Any(popup => popup.Child is not ToolTip);
+
+    private bool IsInEscapeOwningEditor(DependencyObject? source)
+    {
+        for (var element = source; element is not null; element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element))
+        {
+            if (element is TextBox or PasswordBox or RichEditBox or AutoSuggestBox or ComboBox or NumberBox)
+                return true;
+            if (ReferenceEquals(element, Root))
+                return false;
+        }
+        return false;
     }
 
     /// <summary>
@@ -561,6 +761,8 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     private void UpdateNavigationSelection()
     {
+        QueueTitleRowLayout();
+        UpdateWorkspaceContentTopAllocation();
         var wasUpdating = _updating;
         _updating = true;
         try
@@ -569,6 +771,8 @@ public sealed partial class WorkspaceWindow : WindowEx
             var selected = Destination.Page == WorkspacePageId.Home
                 ? items.FirstOrDefault(item => item.Tag is WorkspaceSession session && session.Key == Destination.SessionKey)
                     ?? HomeItem
+                : Destination.Page == WorkspacePageId.AskOpenClaw
+                    ? HomeItem
                 : Destination is { Page: WorkspacePageId.Settings, Embedded: true }
                     ? items.FirstOrDefault(item => item.Tag is PinnedPageTag pin && IsPinDestination(pin))
                     : null;
@@ -590,8 +794,10 @@ public sealed partial class WorkspaceWindow : WindowEx
     }
 
     private bool IsPinDestination(PinnedPageTag pin) =>
-        WorkspaceNavigation.NormalizeSettingsTag(PinnedPages.ResolveRoute(pin.Tag, SelectedAgentId),
-            _settings?.CurrentAgentId ?? SelectedAgentId ?? "main") == Destination.CompanionTag;
+        pin.Tag == DashboardsRoute.Tag
+            ? DashboardsRoute.IsDashboardsTag(Destination.CompanionTag)
+            : WorkspaceNavigation.NormalizeSettingsTag(PinnedPages.ResolveRoute(pin.Tag, SelectedAgentId),
+                _settings?.CurrentAgentId ?? SelectedAgentId ?? "main") == Destination.CompanionTag;
 
     private void SignalContentReady(FrameworkElement content)
     {
@@ -622,6 +828,7 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     private void RefreshSidebar(bool rosterUpdated = false)
     {
+        if (IsClosed) return;
         _updating = true;
         var rosterAgents = WorkspaceProjection.Agents(_state.AgentsList, _state.Sessions, _state.AgentIdentities);
         _agentSelection.Refresh(CurrentApp.ConnectionManager?.CurrentSnapshot.GatewayId,
@@ -651,11 +858,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         AssistantSelector.IsEnabled = _agentSelection.CanOpenAssistantMenu(_state.Status);
         RestoreAssistantSelection();
         AssistantSelector.PlaceholderText = Text(agents.Count == 0 ? "NoAgents" : "SelectAssistant");
-        IReadOnlyList<WorkspaceSession> sessions = _agentSelection.HasSessionAccess
-            ? WorkspaceProjection.Sessions(_state.Sessions, SelectedAgentId, _sessionOrder, CurrentApp.GatewayClient?.MainSessionKey) : [];
-        SyncSessionItems(_sessionItems, sessions, "WorkspaceSession", NavView.MenuItems.IndexOf(SessionsEmpty) + 1);
-        SessionsEmpty.Content = Text("NoSessions");
-        SessionsEmpty.Visibility = sessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSessionRows();
         NewAgentOption.IsEnabled = !_showingAgentCreation;
         var selectionRequired = !_agentSelection.IsReady;
         NewSessionButton.IsEnabled =
@@ -666,6 +869,16 @@ public sealed partial class WorkspaceWindow : WindowEx
         // Before layout, NavigationView is still minimal and selecting an item closes its pane.
         if (Root.IsLoaded)
             UpdateNavigationSelection();
+    }
+
+    private void RefreshSessionRows()
+    {
+        IReadOnlyList<WorkspaceSession> sessions = _agentSelection.HasSessionAccess
+            ? WorkspaceProjection.Sessions(_state.Sessions, SelectedAgentId, _sessionOrder,
+                CurrentApp.GatewayClient?.MainSessionKey, ConnectedQuestions()) : [];
+        SyncSessionItems(_sessionItems, sessions, "WorkspaceSession", NavView.MenuItems.IndexOf(SessionsEmpty) + 1);
+        SessionsEmpty.Content = Text("NoSessions");
+        SessionsEmpty.Visibility = sessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal static void UpdateAssistantItem(ComboBox selector, ComboBoxItem item, WorkspaceAgent agent)
@@ -687,113 +900,250 @@ public sealed partial class WorkspaceWindow : WindowEx
     /// <summary>
     /// Reconciles one sidebar section in place. Rows are cached by session key so a reused
     /// row keeps its container; destroying the selected row inside SelectionChanged forced
-    /// NavigationView to reselect and re-layout on every session switch.
+    /// NavigationView to reselect and re-layout on every session switch. Rows that leave the list
+    /// stay alive in a pool (see <see cref="KeyedMenuRows"/>) so WinUI cannot call into a collected
+    /// row on the next pane change; new sessions take pooled rows first.
     /// </summary>
     private void SyncSessionItems(
-        Dictionary<string, NavigationViewItem> cache, IReadOnlyList<WorkspaceSession> sessions,
-        string automationPrefix, int start)
+        KeyedMenuRows rows, IReadOnlyList<WorkspaceSession> sessions, string automationPrefix, int start)
     {
-        var desired = new List<object>(sessions.Count);
-        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var byKey = new Dictionary<string, WorkspaceSession>(StringComparer.Ordinal);
         foreach (var session in sessions)
-        {
-            keys.Add(session.Key);
-            if (cache.TryGetValue(session.Key, out var item))
+            byKey.TryAdd(session.Key, session);
+        var keys = sessions.Select(session => session.Key).ToList();
+        var shown = ReconcileRowsKeepingFocus(Root.XamlRoot, focusedRow => rows.Sync(NavView.MenuItems, start, keys,
+            key => CreateSessionItem(byKey[key], automationPrefix),
+            (key, row) =>
             {
-                if (!Equals(item.Tag, session))
-                    ApplySessionItem(item, session);
-            }
-            else
-            {
-                item = CreateSessionItem(session, automationPrefix);
-                cache[session.Key] = item;
-            }
-            desired.Add(item);
-        }
-        foreach (var (key, item) in cache.Where(entry => !keys.Contains(entry.Key)).ToArray())
+                // A pooled row may have been the selected row of an earlier session.
+                var item = (NavigationViewItem)row;
+                item.IsSelected = false;
+                AutomationProperties.SetAutomationId(item, $"{automationPrefix}:{key}");
+                ApplySessionItem(item, byKey[key]);
+            }, keepMounted: focusedRow));
+        foreach (var (key, row) in keys.Distinct(StringComparer.Ordinal).Zip(shown))
         {
-            NavView.MenuItems.Remove(item);
-            cache.Remove(key);
+            if (row is not NavigationViewItem item) continue;
+            if (!Equals(item.Tag, byKey[key])) ApplySessionItem(item, byKey[key]);
+            _sessionActionVisibility[item]();
         }
-        WorkspaceItemsSync.Arrange(NavView.MenuItems, start, desired);
+    }
+
+    /// <summary>
+    /// Runs a sidebar row reconciliation without letting it take focus held outside the rows.
+    /// NavigationView's ItemsRepeater learns of focus changes from asynchronous focus events, so removing
+    /// a row it still records as focused moves focus to a neighboring row, even when focus left that row
+    /// earlier in the same dispatcher turn (for example for Archive's Undo). The reconciliation receives
+    /// the row that contains focus, if any, so it can keep that row mounted.
+    /// </summary>
+    internal static T ReconcileRowsKeepingFocus<T>(XamlRoot? root, Func<NavigationViewItem?, T> reconcile)
+    {
+        if (root is null) return reconcile(null);
+        var focused = FocusManager.GetFocusedElement(root) as Control;
+        DependencyObject? row = focused;
+        while (row is not null and not NavigationViewItem)
+            row = VisualTreeHelper.GetParent(row);
+        var state = focused?.FocusState ?? FocusState.Unfocused;
+        var result = reconcile(row as NavigationViewItem);
+        // Focus inside a removed row must move on, so only focus held outside the rows is restored.
+        if (row is null && focused is not null && state != FocusState.Unfocused
+            && !ReferenceEquals(FocusManager.GetFocusedElement(root), focused))
+            focused.Focus(state);
+        return result;
     }
 
     private NavigationViewItem CreateSessionItem(WorkspaceSession session, string automationPrefix)
     {
         var item = new NavigationViewItem();
         AutomationProperties.SetAutomationId(item, $"{automationPrefix}:{session.Key}");
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var grid = BuildSessionContent(session);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
+        item.Content = grid;
         ApplySessionItem(item, session);
+        WireSessionActionVisibility(item, actions);
         return item;
     }
 
     internal static Grid BuildSessionContent(WorkspaceSession session)
     {
-        var grid = new Grid { ColumnSpacing = 6 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
-        if (session.IsPinned)
-        {
-            var pin = FluentIconCatalog.Build(FluentIconCatalog.Pin, 12);
-            pin.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-            pin.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetAccessibilityView(pin, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            Grid.SetColumn(pin, 0);
-            grid.Children.Add(pin);
-        }
-        var title = new TextBlock
-        {
-            Text = session.Title,
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        UpdateSessionIndicator(grid, session);
+        var title = TitleFade.Create(session.Title);
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
-        if (session.IsWorking)
-        {
-            var busy = new ProgressRing
-            {
-                IsActive = true,
-                Width = 14,
-                Height = 14,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            AutomationProperties.SetAccessibilityView(busy, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            Grid.SetColumn(busy, 2);
-            grid.Children.Add(busy);
-        }
-        else if (session.IsUnread)
-        {
-            var dot = new Ellipse
-            {
-                Width = 8,
-                Height = 8,
-                Fill = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            AutomationProperties.SetAccessibilityView(dot, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            Grid.SetColumn(dot, 2);
-            grid.Children.Add(dot);
-        }
         return grid;
+    }
+
+    private static void UpdateSessionIndicator(Grid grid, WorkspaceSession session)
+    {
+        if (grid.Children.OfType<WorkspaceSessionIndicator>().FirstOrDefault() is { } previous)
+            grid.Children.Remove(previous);
+        if (session.IsAwaitingAnswer || session.IsWorking || session.IsUnread || session.HasRunError || session.Icon is not null)
+        {
+            var indicator = new WorkspaceSessionIndicator(session);
+            ToolTipService.SetToolTip(indicator, SessionStatusLabel(session));
+            grid.Children.Add(indicator);
+        }
+    }
+
+    private static string? SessionStatusLabel(WorkspaceSession session)
+    {
+        if (session.IsAwaitingAnswer) return LocalizationHelper.GetString("Chat_Run_Answer");
+        if (session.HasRunError)
+        {
+            var error = LocalizationHelper.GetString("SessionsHub_StoppedWithError");
+            return session.IsWorking ? $"{error}, {Text("SessionWorking")}" : error;
+        }
+        return session.IsQueued ? LocalizationHelper.GetString("SessionsHub_StatusQueued") :
+            session.IsWorking ? Text("SessionWorking") : session.IsUnread ? Text("SessionUnread") : null;
     }
 
     private void ApplySessionItem(NavigationViewItem item, WorkspaceSession session)
     {
+        if (item.Tag is WorkspaceSession && item.Content is Grid grid)
+        {
+            TitleFade.SetText(grid.Children.OfType<TextBlock>().Single(), session.Title);
+            UpdateSessionIndicator(grid, session);
+        }
         item.Tag = session;
-        item.Content = BuildSessionContent(session);
         item.ContextFlyout = _sessionMenu.CreateFlyout(session);
-        AutomationProperties.SetName(item, session.Title);
         ToolTipService.SetToolTip(item, session.Title);
+        ApplySessionAccessibility(item, session);
+    }
+
+    internal static void ApplySessionAccessibility(NavigationViewItem item, WorkspaceSession session)
+    {
+        AutomationProperties.SetName(item, session.Title);
         var statusParts = new[]
         {
             session.IsPinned ? Text("SessionPinned") : null,
-            session.IsWorking ? Text("SessionWorking") : null,
-            session.IsUnread ? Text("SessionUnread") : null,
+            SessionStatusLabel(session),
+            session.IsUnread && (session.IsWorking || session.HasRunError || session.IsAwaitingAnswer) ? Text("SessionUnread") : null,
         }.Where(part => part is not null).ToArray();
         // Always set: a reused row must clear a stale "Unread" or "Working" status.
         AutomationProperties.SetItemStatus(item, string.Join(", ", statusParts));
+    }
+
+    private void UpdateSessionActions(NavigationViewItem item, StackPanel actions, WorkspaceSession session)
+    {
+        var entries = _sessionMenu.BuildRowActions(session);
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var entry = entries[index];
+            var label = Text(entry.LabelKey);
+            var id = $"WorkspaceSessionAction{entry.Action}:{session.Key}";
+            if (index < actions.Children.Count && actions.Children[index] is Button existing &&
+                AutomationProperties.GetAutomationId(existing) == id)
+            {
+                if (AutomationProperties.GetName(existing) != label)
+                {
+                    AutomationProperties.SetName(existing, label);
+                    ToolTipService.SetToolTip(existing, label);
+                    ((SessionStrokeIcon)existing.Content).IsFilled = entry.Icon == WorkspaceSessionMenuIcon.Unpin;
+                }
+                continue;
+            }
+            var button = new Button
+            {
+                Content = new SessionStrokeIcon
+                {
+                    Kind = entry.Action == WorkspaceSessionMenuAction.TogglePin ? SessionStrokeIconKind.Pin : SessionStrokeIconKind.Archive,
+                    IconSize = 14, StrokeWidth = 1.6, IsFilled = entry.Icon == WorkspaceSessionMenuIcon.Unpin,
+                },
+                Style = (Style)Root.Resources["WorkspaceSessionActionButtonStyle"],
+            };
+            AutomationProperties.SetName(button, label);
+            AutomationProperties.SetAutomationId(button, id);
+            ToolTipService.SetToolTip(button, label);
+            button.Click += (_, _) =>
+            {
+                if (item.Tag is not WorkspaceSession current || current.Key != session.Key)
+                    return;
+                // Archive removes the focused row, so a keyboard user continues at its Undo,
+                // unless they press a non-modifier key or the pointer before Undo appears.
+                var focusUndo = entry.Action == WorkspaceSessionMenuAction.ToggleArchive && !current.IsArchived
+                    && button.FocusState == FocusState.Keyboard;
+                var input = _userInputCount;
+                AsyncEventHandlerGuard.Run(async () =>
+                {
+                    await _sessionMenu.ExecuteRowActionAsync(entry.Action, current);
+                    if (focusUndo && !IsClosed && _sessionMenu.OffersArchiveUndo(current.Key)
+                        && (EmbeddedOperationInfo.IsOpen ? EmbeddedOperationInfo : OperationInfo) is { ActionButton: Button undo } info)
+                        FocusWhenLoaded(undo, () => !IsClosed && input == _userInputCount
+                            && info.IsOpen && ReferenceEquals(info.ActionButton, undo));
+                }, new AppLogger(), $"WorkspaceSessionAction{entry.Action}");
+            };
+            actions.Children.Insert(index, button);
+        }
+        while (actions.Children.Count > entries.Count) actions.Children.RemoveAt(actions.Children.Count - 1);
+    }
+
+    private void WireSessionActionVisibility(NavigationViewItem item, StackPanel actions)
+    {
+        var pointerOver = false;
+        var key = ((WorkspaceSession)item.Tag).Key;
+        void Update()
+        {
+            var session = (WorkspaceSession)item.Tag;
+            if (key != session.Key)
+            {
+                key = session.Key;
+                pointerOver = false;
+            }
+            var focused = item.XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
+            var visible = pointerOver || IsFocusVisible(focused) && IsVisualDescendantOrSelf(focused, item);
+            if (visible) UpdateSessionActions(item, actions, session);
+            actions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        _sessionActionVisibility[item] = Update;
+        item.Loaded += (_, _) => Update();
+        void SetPointerOver(bool value)
+        {
+            if (pointerOver == value) return;
+            pointerOver = value;
+            Update();
+        }
+        // The native presenter and its child controls can handle the pointer before the row.
+        // A move inside a newly mounted or rebound row must also restore its hover state.
+        PointerEventHandler enteredOrMoved = (_, _) => SetPointerOver(true);
+        item.AddHandler(UIElement.PointerEnteredEvent, enteredOrMoved, true);
+        item.AddHandler(UIElement.PointerMovedEvent, enteredOrMoved, true);
+        item.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, _) => SetPointerOver(false)), true);
+        item.Unloaded += (_, _) =>
+        {
+            if (item.IsLoaded) return;
+            pointerOver = false;
+            actions.Visibility = Visibility.Collapsed;
+        };
+        item.GotFocus += (_, _) => Update();
+        item.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(Update);
+        Update();
+    }
+
+    // Like the web's hover-or-focus-visible: a mouse click focuses the row, but the actions follow
+    // the pointer; keyboard and programmatic focus keep them visible.
+    private static bool IsFocusVisible(DependencyObject? element) =>
+        element switch
+        {
+            Control control => control.FocusState is FocusState.Keyboard or FocusState.Programmatic,
+            _ => false,
+        };
+
+    private static bool IsVisualDescendantOrSelf(DependencyObject? element, DependencyObject ancestor)
+    {
+        while (element is not null)
+        {
+            if (ReferenceEquals(element, ancestor))
+                return true;
+            element = VisualTreeHelper.GetParent(element);
+        }
+        return false;
     }
 
     internal async Task RefreshAsync()
@@ -820,15 +1170,15 @@ public sealed partial class WorkspaceWindow : WindowEx
         }
     }
 
-    private async Task NewSessionAsync()
+    private Task NewSessionAsync()
     {
         if (_creatingSession)
-            return;
+            return Task.CompletedTask;
         if (CurrentApp.GatewayClient is not { IsConnectedToGateway: true } client)
         {
             ShowError(Text("ConnectionRequired"));
             OpenCompanion(CompanionPageId.Connection);
-            return;
+            return Task.CompletedTask;
         }
 
         RefreshSidebar();
@@ -836,12 +1186,19 @@ public sealed partial class WorkspaceWindow : WindowEx
         {
             ShowError(Text("SelectAssistant"));
             AssistantSelector.Focus(FocusState.Programmatic);
-            return;
+            return Task.CompletedTask;
         }
 
-        await CreateAndSelectSessionAsync(
-            client, new SessionCreateRequest { AgentId = SelectedAgentId },
-            "create-session", "SessionFailed", "SessionUnsupported");
+        if (CurrentApp.ChatProvider is not { PlacementGateway: not null } provider)
+        {
+            ShowError(Text("SessionUnsupported"));
+            return Task.CompletedTask;
+        }
+        SelectSession(_chat.QueueNewChatDraft(
+            provider,
+            SelectedAgentId,
+            useGatewayDefaultAgent: SelectedAgentId is null));
+        return Task.CompletedTask;
     }
 
     private Task ForkSessionAsync(SessionCreateRequest request)
@@ -874,6 +1231,8 @@ public sealed partial class WorkspaceWindow : WindowEx
                 return;
             }
             SelectSession(result.Key);
+            if (string.Equals(operation, "fork-session", StringComparison.Ordinal))
+                _chat.RememberCreatedSession(result.Key);
             await client.RequestSessionsAsync();
         }
         catch (Exception ex)
@@ -890,6 +1249,7 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     internal void ShowInfo(string message, InfoBarSeverity severity)
     {
+        _sessionMenu.ClearPendingArchiveUndo();
         Logger.Info($"[Workspace] {message}");
         if (IsClosed) return;
         ShowOperation(message, severity);
@@ -897,26 +1257,84 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     internal void ShowError(string message)
     {
+        _sessionMenu.ClearPendingArchiveUndo();
         Logger.Warn($"[Workspace] {message}");
         if (IsClosed) return;
         ShowOperation(message, InfoBarSeverity.Error);
     }
 
     // An embedded Settings section covers the chat's InfoBar, so the same message also shows above it.
-    private void ShowOperation(string message, InfoBarSeverity severity)
+    private void ShowOperation(string message, InfoBarSeverity severity, Func<Task>? action = null)
     {
         OperationInfo.Severity = severity;
         OperationInfo.Message = message;
+        OperationInfo.ActionButton = action is null ? null : CreateArchiveUndoButton(action);
         OperationInfo.IsOpen = true;
         EmbeddedOperationInfo.Severity = severity;
         EmbeddedOperationInfo.Message = message;
+        EmbeddedOperationInfo.ActionButton = action is null ? null : CreateArchiveUndoButton(action);
         EmbeddedOperationInfo.IsOpen = OperationInfo.IsOpen && IsSettingsVisible && Destination.Embedded;
     }
 
-    // Only the user's close button dismisses the shared message; hiding the mirror must not.
-    private void OnEmbeddedOperationClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    private void ShowArchiveUndo(string message, Func<Task> undo)
     {
-        if (args.Reason == InfoBarCloseReason.CloseButton) OperationInfo.IsOpen = false;
+        Logger.Info($"[Workspace] {message}");
+        if (!IsClosed)
+            ShowOperation(message, InfoBarSeverity.Success, undo);
+    }
+
+    private static Button CreateArchiveUndoButton(Func<Task> undo)
+    {
+        var label = LocalizationHelper.GetString("SessionsHub_Undo");
+        var button = new Button { Content = label };
+        AutomationProperties.SetName(button, label);
+        AutomationProperties.SetAutomationId(button, "WorkspaceArchiveUndo");
+        button.Click += (_, args) =>
+        {
+            AsyncEventHandlerGuard.Run(undo, new AppLogger(), nameof(ShowArchiveUndo));
+        };
+        return button;
+    }
+
+    // A fast archive can finish before its new Undo enters the tree, where Focus fails and
+    // removing the row has already moved focus elsewhere. Focus once Undo loads, if still current.
+    internal static void FocusWhenLoaded(Control target, Func<bool> isCurrent)
+    {
+        if (target.IsLoaded)
+        {
+            if (isCurrent()) target.Focus(FocusState.Keyboard);
+            return;
+        }
+        void OnLoaded(object sender, RoutedEventArgs args)
+        {
+            target.Loaded -= OnLoaded;
+            if (isCurrent()) target.Focus(FocusState.Keyboard);
+        }
+        target.Loaded += OnLoaded;
+    }
+
+    private static bool IsModifierKey(global::Windows.System.VirtualKey key) => key is
+        global::Windows.System.VirtualKey.Shift or global::Windows.System.VirtualKey.Control or global::Windows.System.VirtualKey.Menu
+        or global::Windows.System.VirtualKey.LeftShift or global::Windows.System.VirtualKey.RightShift
+        or global::Windows.System.VirtualKey.LeftControl or global::Windows.System.VirtualKey.RightControl
+        or global::Windows.System.VirtualKey.LeftMenu or global::Windows.System.VirtualKey.RightMenu
+        or global::Windows.System.VirtualKey.LeftWindows or global::Windows.System.VirtualKey.RightWindows;
+
+    private void ClearArchiveUndo()
+    {
+        OperationInfo.ActionButton = null;
+        EmbeddedOperationInfo.ActionButton = null;
+    }
+
+    // Closing either visible copy dismisses the notice; layout may hide the mirror without dismissing it.
+    private void OnOperationClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (args.Reason == InfoBarCloseReason.CloseButton)
+        {
+            _sessionMenu.ClearPendingArchiveUndo();
+            OperationInfo.IsOpen = false;
+            EmbeddedOperationInfo.IsOpen = false;
+        }
     }
 
     // Set by a sidebar row invocation and consumed by the next Settings exit or render, so a row that is
@@ -937,11 +1355,15 @@ public sealed partial class WorkspaceWindow : WindowEx
         var wasCurrent = _navigation.RemoveSession(key, next?.Key);
         if (wasChatDestination)
             _chat.ClearRemovedSession(key);
+        else
+            _chat.DiscardSessionDraft(key);
         if (wasCurrent)
             RenderDestination();
         UpdateNavigationSelection();
         UpdateHistoryButtons();
     }
+
+    internal void OnSessionDeleted(string key) => LeaveSession(key);
 
     private void OnStateChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -955,12 +1377,67 @@ public sealed partial class WorkspaceWindow : WindowEx
             RefreshSidebar(rosterUpdated: e.PropertyName == nameof(AppState.AgentsList) ||
                 e.PropertyName == nameof(AppState.AgentsListUnsupported) && _state.AgentsListUnsupported);
         if (e.PropertyName == nameof(AppState.Status))
+        {
+            _sessionMenu.ClearPendingArchiveUndo();
             RebuildPins();
+        }
+
         if (e.PropertyName == nameof(AppState.Status) && _state.Status == ConnectionStatus.Connected)
             _ = RefreshAsync();
         if (e.PropertyName == nameof(AppState.Status))
+        {
             UpdateConnectionStatus(CurrentApp.ConnectionManager?.CurrentSnapshot, _state.Status);
+            OnHomeTabsConnectionChanged();
+        }
+        if (e.PropertyName == nameof(AppState.UpdateInfo))
+            UpdateAvailableBadge();
     }
+
+    private void OnChatProviderChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsClosed) return;
+            BindQuestionCoordinator();
+            RefreshSidebar();
+        });
+    }
+
+    private void BindQuestionCoordinator()
+    {
+        var next = CurrentApp.ChatProvider?.Questions;
+        if (ReferenceEquals(next, _questionCoordinator))
+            return;
+
+        if (_questionCoordinator is { } previous)
+            previous.Changed -= OnQuestionCoordinatorChanged;
+        _questionCoordinator = next;
+        if (next is not null)
+        {
+            next.Changed += OnQuestionCoordinatorChanged;
+            next.Start();
+        }
+    }
+
+    private void OnQuestionCoordinatorChanged(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _questionRefreshQueued, 1) != 0) return;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            Interlocked.Exchange(ref _questionRefreshQueued, 0);
+            if (IsClosed) return;
+            var prompts = ConnectedQuestions();
+            foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
+            {
+                if (item.Tag is not WorkspaceSession row) continue;
+                var waiting = WorkspaceProjection.AwaitsAnswer(row.Key, row.AgentId, prompts);
+                if (row.IsAwaitingAnswer != waiting) ApplySessionItem(item, row with { IsAwaitingAnswer = waiting });
+            }
+        })) Interlocked.Exchange(ref _questionRefreshQueued, 0);
+    }
+
+    private IReadOnlyList<OpenClawTray.Chat.ChatQuestionPrompt>? ConnectedQuestions() =>
+        _questionCoordinator?.Snapshot() is { Connected: true } snapshot ? snapshot.Prompts : null;
 
     internal void UpdateConnectionStatus(GatewayConnectionSnapshot? snapshot, ConnectionStatus status)
     {
@@ -970,14 +1447,6 @@ public sealed partial class WorkspaceWindow : WindowEx
         var label = LocalizationHelper.GetString(labelKey);
         foreach (var footer in Footers)
             footer.ApplyConnection(label, accent);
-        var badge = ChatFooter.BadgeStyle(accent);
-        var name = $"{LocalizationHelper.GetString("ConnectionStatusWindow.Title")}: {label}";
-        foreach (var (item, icon) in _connectionStatusItems)
-        {
-            item.Text = label;
-            icon.Style = badge;
-            AutomationProperties.SetName(item, name);
-        }
     }
 
     private void RefreshOwnerIdentity(bool invalidate = false)
@@ -989,12 +1458,13 @@ public sealed partial class WorkspaceWindow : WindowEx
     private UserAvatarImage? _shownAvatar;
     private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? _ownerImage;
 
+    private string OwnerLabel() =>
+        _identity.FooterLabel(Text("Owner.Text"));
+
     private void UpdateOwnerIdentity()
     {
         var name = _identity.DisplayName;
-        // Web UI parity: the shared-credential owner keeps its marker beside any saved name; no known profile shows Owner.
-        var label = _identity.FooterLabel(Text("Owner.Text"), Text("SharedOwner.Text"),
-            ownerName => LocalizationHelper.Format("WorkspaceShell_SharedOwnerNamedFormat", ownerName));
+        var label = OwnerLabel();
         if (!IsClosed && name is not null)
             AsyncEventHandlerGuard.Run(_profileAutoFill.ObserveAsync, new AppLogger(), nameof(UpdateOwnerIdentity));
         var avatar = _identity.Avatar;
@@ -1009,6 +1479,7 @@ public sealed partial class WorkspaceWindow : WindowEx
             footer.ApplyIdentity(label, name ?? "");
             footer.ApplyAvatar(_ownerImage);
         }
+        _chat.ApplyUserIdentity(name ?? "", _ownerImage);
         if (!avatarChanged || avatar is null) return;
         AsyncEventHandlerGuard.Run(() => ShowOwnerAvatarAsync(avatar), new AppLogger(), nameof(UpdateOwnerIdentity));
     }
@@ -1034,6 +1505,7 @@ public sealed partial class WorkspaceWindow : WindowEx
             _ownerImage = image;
             foreach (var footer in Footers)
                 footer.ApplyAvatar(image);
+            _chat.ApplyUserIdentity(_identity.DisplayName ?? "", image);
         }
     }
 
@@ -1052,13 +1524,21 @@ public sealed partial class WorkspaceWindow : WindowEx
     /// <summary>Wires one footer to the window-owned state and commands, then applies current state.</summary>
     private void ConfigureFooter(WorkspacePaneFooter footer)
     {
-        footer.BindNotifications(_notifications, () => Navigate(new(WorkspacePageId.Notifications)));
+        footer.BindNotifications(_inbox, InboxCommands(openPage: () => Navigate(new(WorkspacePageId.Notifications))));
         footer.DashboardRequested += (_, _) => OpenDashboard();
         if (footer.Layout != WorkspacePaneFooterLayout.TitleBar)
             footer.SetOwnerMenu(BuildOwnerMenu(footer));
         UpdateOwnerIdentity();
         UpdateConnectionStatus(CurrentApp.ConnectionManager?.CurrentSnapshot, _state.Status);
         UpdateNotificationsBadge();
+        UpdateAvailableBadge();
+    }
+
+    private void UpdateAvailableBadge()
+    {
+        var text = _state.UpdateInfo?.IsUpdateAvailable == true ? Text("AccountUpdateAvailable") : null;
+        foreach (var footer in Footers)
+            footer.ApplyUpdateAvailable(text);
     }
 
     private string? ResolveDashboardPath()
@@ -1067,15 +1547,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         var sessionKey = destination.Page == WorkspacePageId.Home
             ? destination.SessionKey ?? _chat.CurrentSessionKey
             : null;
-        bool? isMain = sessionKey is null
-            ? null
-            : _state.Sessions.FirstOrDefault(session => session.Key == sessionKey)?.IsMain;
-        if (sessionKey is not null && isMain is null &&
-            CurrentApp.GatewayClient?.MainSessionKey is { } mainSessionKey)
-            isMain = string.Equals(sessionKey, mainSessionKey, StringComparison.Ordinal);
-
         return HubSearchCatalog.ContextualDashboardPath(
-            destination, sessionKey, isMain, _state.GatewaySelf?.ServerVersion);
+            destination, sessionKey);
     }
 
     private void OpenDashboard(string? path = null) =>
@@ -1149,7 +1622,7 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     private void OnNewConversation(object sender, RoutedEventArgs e) =>
         AsyncEventHandlerGuard.Run(NewSessionAsync, new AppLogger(), nameof(OnNewConversation));
-    private void OnNotificationsChanged(object? sender, AppNotificationChangedEventArgs e) =>
+    private void OnNotificationsChanged(object? sender, EventArgs e) =>
         DispatcherQueue.TryEnqueue(() =>
         {
             if (!IsClosed) UpdateNotificationsBadge();
@@ -1157,31 +1630,204 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     private void UpdateNotificationsBadge()
     {
-        var count = _notifications.Snapshot.ActiveNotifications.Count;
-        var helpText = LocalizationHelper.Format("NotificationsFlyout_ActiveCountFormat", count);
+        var badge = _inbox.Snapshot.Badge;
+        var helpText = badge.IsVisible
+            ? LocalizationHelper.Format("Inbox_CountFormat", badge.Count)
+            : LocalizationHelper.GetString("Inbox_NothingWaiting");
         foreach (var footer in Footers)
-            footer.ApplyNotificationCount(count, helpText);
+            footer.ApplyInboxBadge(badge, helpText);
+    }
+
+    /// <summary>Gateway facts navigate without dismissal; app reminders use the separate admission callback.</summary>
+    private InboxViewCommands InboxCommands(Action? openPage) => new(
+        OpenGatewayInboxRoute,
+        ((IAppCommands)CurrentApp).TryNavigateAsync,
+        () => OnSettingsWorkspaceRoute(InboxRoutes.NotificationSettings),
+        () => ((IAppCommands)CurrentApp).OpenDashboard(),
+        openPage,
+        AskOpenClaw);
+
+    /// <summary>Sends an Inbox failure's explain prompt to the main conversation and shows it.</summary>
+    private void AskOpenClaw(string question)
+    {
+        if (InboxChatPrompt.TrySend(CurrentApp.ChatProvider, CurrentApp.GatewayClient, question, out var sessionKey))
+            SelectSession(sessionKey);
+        else
+            OpenCompanion(CompanionPageId.Connection);
+    }
+
+    private void OpenGatewayInboxRoute(string route)
+    {
+        if (AppNotificationActionRoutes.TryGetChatSessionKey(route, out var sessionKey) && sessionKey is not null)
+        {
+            SelectSession(sessionKey);
+            return;
+        }
+        if (string.Equals(route, "chat", StringComparison.OrdinalIgnoreCase))
+        {
+            // "Open chat" means the agent's main chat, even when Home remembers the Ask OpenClaw tab.
+            Navigate(new WorkspaceDestination(WorkspacePageId.Home, HomeKey()), preserveConversation: false);
+            return;
+        }
+        try
+        {
+            OnSettingsWorkspaceRoute(route);
+        }
+        catch (ArgumentException ex)
+        {
+            new AppLogger().Warn($"[Inbox] Ignored unknown notification route: {ex.Message}");
+        }
     }
     private void OnBack(object sender, RoutedEventArgs e) => NavigateBack();
     private void OnForward(object sender, RoutedEventArgs e) => NavigateForward();
+    private void OnNavigationPointerChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        var update = e.GetCurrentPoint(Root).Properties.PointerUpdateKind;
+        if (update == Microsoft.UI.Input.PointerUpdateKind.XButton1Pressed)
+        {
+            e.Handled = true;
+            NavigateBack();
+        }
+        else if (update == Microsoft.UI.Input.PointerUpdateKind.XButton2Pressed)
+        {
+            e.Handled = true;
+            NavigateForward();
+        }
+    }
+
     private void OnTogglePane(object sender, RoutedEventArgs e)
     {
         var open = !NavView.IsPaneOpen;
+        if (_paneTarget is { } heading)
+            open = !heading;
+        if (TryAnimatePane(open))
+            return;
         if (open)
         {
+            NavView.OpenPaneLength = SidebarColumn.ActualWidth;
             NavView.IsPaneVisible = true;
         }
         NavView.IsPaneOpen = open;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!IsClosed)
-                (NavView.IsPaneOpen ? CollapsePaneButton : ReopenPaneButton).Focus(FocusState.Programmatic);
-        });
+        FocusPaneToggle();
     }
+
+    private void FocusPaneToggle() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (!IsClosed)
+            (NavView.IsPaneOpen ? CollapsePaneButton : ReopenPaneButton).Focus(FocusState.Programmatic);
+    });
+
+    // With Windows animations on, the pane width eases frame by frame and the content beside it
+    // follows, while the reopen row grows or shrinks in step. The pane stays logically open until
+    // a close lands at zero width. Returns false when animations are off, so the pane changes at once.
+    private bool TryAnimatePane(bool open)
+    {
+        if (!OpenClawTray.Chat.ChatMotion.AnimationsEnabled)
+        {
+            if (_paneTarget is not null)
+                SettlePane();
+            return false;
+        }
+        var length = SidebarColumn.ActualWidth;
+        if (length <= 0)
+            return false;
+        var from = _paneAnimator.IsRunning ? _paneAnimator.Current : open ? 0 : length;
+        _paneTarget = open;
+        PinPaneContent(length);
+        SidebarSplitter.Visibility = Visibility.Collapsed;
+        ReopenPaneSlot.Visibility = Visibility.Visible;
+        if (open && !NavView.IsPaneOpen)
+        {
+            NavView.OpenPaneLength = from;
+            NavView.IsPaneVisible = true;
+            NavView.IsPaneOpen = true;
+            FocusPaneToggle();
+        }
+        _paneAnimator.Run(from, open ? length : 0, () =>
+        {
+            if (IsClosed)
+                return;
+            var closing = _paneTarget == false;
+            SettlePane();
+            if (closing)
+                FinishAnimatedPaneClose();
+        });
+        return true;
+    }
+
+    private void ApplyAnimatedPaneWidth(double width)
+    {
+        NavView.OpenPaneLength = Math.Max(0, width);
+        // The reopen row grows as the pane leaves (and shrinks as it returns), so the content
+        // below it moves down with the slide instead of dropping 56 DIP when the close lands.
+        var length = SidebarColumn.ActualWidth;
+        ReopenPaneSlot.Height = length > 0
+            ? ReopenPaneSlotHeight * Math.Clamp(1 - width / length, 0, 1)
+            : ReopenPaneSlotHeight;
+        if (_settings is { } settings && IsSettingsVisible)
+            UpdateEmbeddedPageTopAllocation(settings);
+    }
+
+    // Ends an animated toggle at its target width and returns the reopen row and pane content
+    // to their layout values.
+    private void SettlePane()
+    {
+        _paneAnimator.Cancel();
+        var open = _paneTarget != false;
+        _paneTarget = null;
+        PinPaneContent(null);
+        ReopenPaneSlot.Height = ReopenPaneSlotHeight;
+        NavView.OpenPaneLength = open ? SidebarColumn.ActualWidth : 0;
+        UpdatePanePresentation();
+    }
+
+    // While the width animates, the pane's content keeps its full width and slides with the
+    // pane's trailing edge instead of re-wrapping at every intermediate width.
+    private void PinPaneContent(double? width)
+    {
+        if (FindTemplatePart(NavView, "PaneContentGrid") is not FrameworkElement content)
+            return;
+        if (width is { } pinned)
+        {
+            content.Width = pinned;
+            content.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+        else
+        {
+            content.ClearValue(FrameworkElement.WidthProperty);
+            content.ClearValue(FrameworkElement.HorizontalAlignmentProperty);
+        }
+    }
+
+    private static DependencyObject? FindTemplatePart(DependencyObject root, string name)
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is FrameworkElement { Name: var childName } && childName == name)
+                return child;
+            if (FindTemplatePart(child, name) is { } match)
+                return match;
+        }
+        return null;
+    }
+
+    private void UpdateWorkspaceContentTopAllocation()
+    {
+        var top = Destination.Page == WorkspacePageId.Notifications
+            ? (NavView.IsPaneOpen ? WorkspaceSettingsLayout.NavigationChromeHeight : 0)
+            : 32;
+        WorkspaceContentLayout.Margin = new Thickness(0, top, 0, 0);
+    }
+
     private void UpdatePanePresentation()
     {
+        // An animated toggle keeps the splitter hidden and the reopen row present until it lands.
+        var atRest = _paneTarget is null;
+        SidebarSplitter.Visibility = NavView.IsPaneOpen && atRest ? Visibility.Visible : Visibility.Collapsed;
+        UpdateWorkspaceContentTopAllocation();
         ReopenPaneButton.Visibility = NavView.IsPaneOpen ? Visibility.Collapsed : Visibility.Visible;
-        ReopenPaneSlot.Visibility = ReopenPaneButton.Visibility;
+        ReopenPaneSlot.Visibility = NavView.IsPaneOpen && atRest ? Visibility.Collapsed : Visibility.Visible;
         CollapsePaneButton.Visibility = NavView.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         if (_settings is { } settings && IsSettingsVisible)
             ApplySettingsPresentation(settings);
@@ -1191,6 +1837,42 @@ public sealed partial class WorkspaceWindow : WindowEx
             _gatewayStatusFlyout.Hide();
         }
         UpdateTitleBarActions();
+    }
+
+    private void OnNavigationSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        SidebarColumn.MaxWidth = Math.Max(SidebarColumn.MinWidth,
+            Math.Min(SidebarMaxWidth, e.NewSize.Width - SidebarMinContentWidth));
+    }
+
+    private void OnSidebarPreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(global::Windows.System.VirtualKey.Menu)
+            .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+        var delta = e.Key switch
+        {
+            global::Windows.System.VirtualKey.Left => -SidebarSplitter.KeyboardIncrement,
+            global::Windows.System.VirtualKey.Right => SidebarSplitter.KeyboardIncrement,
+            _ => 0,
+        };
+        if (delta == 0) return;
+        if (SidebarSplitter.FlowDirection == FlowDirection.RightToLeft) delta = -delta;
+        var next = SidebarColumn.ActualWidth + delta;
+        var boundary = delta < 0 ? SidebarColumn.MinWidth : SidebarColumn.MaxWidth;
+        var scale = NavigationSection.XamlRoot.RasterizationScale;
+        // Toolkit rejects 191.99998 at a 192-DIP minimum. Match the rendered pixel at either limit.
+        if (Math.Round(next * scale) != Math.Round(boundary * scale)) return;
+        SidebarColumn.Width = new GridLength(boundary);
+        e.Handled = true;
+    }
+
+    private void OnSidebarSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        NavView.OpenPaneLength = e.NewSize.Width;
+        // The full-bleed title bar starts where the pane ends, so it follows the resized sidebar.
+        ShellLeadColumn.Width = new GridLength(e.NewSize.Width);
+        if (_settings is { } settings && IsSettingsVisible)
+            UpdateEmbeddedPageTopAllocation(settings);
     }
 
     // An embedded section sits to the right of the sidebar, which stays visible and usable. The
@@ -1205,15 +1887,25 @@ public sealed partial class WorkspaceWindow : WindowEx
         NavigationSection.Visibility = embedded ? Visibility.Visible : Visibility.Collapsed;
         ContentHost.Visibility = embedded ? Visibility.Collapsed : Visibility.Visible;
         var paneOpen = NavView.IsPaneOpen;
-        SettingsSection.Margin = embedded
-            ? (paneOpen ? new Thickness(NavView.OpenPaneLength, 0, 0, 0) : new Thickness(0, 56, 0, 0))
-            : new Thickness(0);
-        EmbeddedPageBackground.Visibility = embedded ? Visibility.Visible : Visibility.Collapsed;
+        UpdateEmbeddedPageTopAllocation(view);
         SettingsHistoryBar.Visibility = embedded && paneOpen ? Visibility.Collapsed : Visibility.Visible;
         EmbeddedOperationInfo.Severity = OperationInfo.Severity;
         EmbeddedOperationInfo.Message = OperationInfo.Message;
         EmbeddedOperationInfo.IsOpen = embedded && OperationInfo.IsOpen;
         UpdateTitleBarActions();
+    }
+
+    private void UpdateEmbeddedPageTopAllocation(SettingsShellView view)
+    {
+        var embedded = IsSettingsVisible && Destination.Embedded;
+        var paneOpen = NavView.IsPaneOpen;
+        var allocation = WorkspaceSettingsLayout.EmbeddedPageTopAllocation(
+            embedded, paneOpen, view.CurrentPage is ISettingsPageContentInset);
+        view.SetHostContentTopInset(allocation.PageTopInset);
+        SettingsSection.Margin = embedded
+            ? new Thickness(paneOpen ? NavView.OpenPaneLength : 0, allocation.HostMarginTop, 0, 0)
+            : new Thickness(0);
+        EmbeddedOperationInfo.Margin = new Thickness(0, allocation.PageTopInset, 0, 0);
     }
 
     private void UpdateTitleBarActions()
@@ -1223,26 +1915,140 @@ public sealed partial class WorkspaceWindow : WindowEx
         var visibility = WorkspaceFooterPlacement.ShowTitleBarActions(
             settingsFooterVisible: settingsFooterVisible,
             chatPaneOpen: NavView.IsPaneOpen) ? Visibility.Visible : Visibility.Collapsed;
-        if (TitleBarFooter.Visibility == visibility) return;
-        if (visibility == Visibility.Collapsed) TitleBarFooter.HideFlyouts();
-        TitleBarFooter.Visibility = visibility;
-        // TitleBar refreshes its pointer pass-through regions only on its own size or template
-        // changes, not when RightHeader content shows or hides. Recompute after the new layout so
-        // real clicks reach Dashboard and the bell instead of dragging the window.
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        UpdateSidePanelButtons();
+        if (TitleBarFooter.Visibility != visibility)
         {
-            if (!IsClosed) WorkspaceTitleBar.RecomputeDragRegions();
+            if (visibility == Visibility.Collapsed) TitleBarFooter.HideFlyouts();
+            TitleBarFooter.Visibility = visibility;
+            if (visibility == Visibility.Visible)
+                FadeInTitleBarFooter();
+        }
+        QueueTitleRowLayout();
+    }
+
+    // Dashboard and the bell move to the title bar as the pane closes; they fade in there instead
+    // of popping. Windows animations off shows them at once.
+    private void FadeInTitleBarFooter()
+    {
+        if (!OpenClawTray.Chat.ChatMotion.AnimationsEnabled)
+            return;
+        TitleBarFooter.OpacityTransition = null;
+        TitleBarFooter.Opacity = 0;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsClosed) return;
+            TitleBarFooter.OpacityTransition = new ScalarTransition
+            {
+                Duration = TimeSpan.FromMilliseconds(TitleBarActionsFadeMilliseconds),
+            };
+            TitleBarFooter.Opacity = 1;
         });
     }
+
+    private void OnTitleBarRightActionsSizeChanged(object sender, SizeChangedEventArgs e) => QueueTitleRowLayout();
+
+    private void OnSessionTitleSizeChanged(object sender, SizeChangedEventArgs e) => QueueTitleRowLayout();
+
+    // Coalesces geometry updates after the triggering layout pass.
+    private void QueueTitleRowLayout()
+    {
+        if (_titleRowLayoutQueued || IsClosed) return;
+        _titleRowLayoutQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _titleRowLayoutQueued = false;
+            if (!IsClosed) UpdateTitleRowLayout();
+        });
+    }
+
+    private void UpdateTitleRowLayout()
+    {
+        var key = Destination.Page == WorkspacePageId.Home
+            ? Destination.SessionKey ?? _chat.CurrentSessionKey : null;
+        var session = _agentSelection.HasSessionAccess
+            ? _state.Sessions.FirstOrDefault(session => session.Key == key) : null;
+        var title = session is null ? "" : SessionTitleFormatter.Format(session, _state.Sessions);
+        SessionTitleText.Text = title;
+        ToolTipService.SetToolTip(SessionTitleText, title);
+        if (!ApplyHomeTabsTitle())
+            SessionTitleHost.Visibility = string.IsNullOrWhiteSpace(title) ? Visibility.Collapsed : Visibility.Visible;
+        _titleRow.Update(_sidePanel, IsChatSurfaceShown() && !OperationInfo.IsOpen && !_chat.HasBannerAboveChat,
+            // Expanded tabs also leave the session title and reopen-sidebar button clear.
+            NavView.IsPaneOpen ? 0 : PaneToggleChrome.ActualWidth);
+    }
+
+    private void OnChatPanelsChanged()
+    {
+        if (IsClosed) return;
+        var next = _chat.ConversationPanels;
+        if (!ReferenceEquals(next, _sidePanel))
+        {
+            if (_sidePanel is not null) _sidePanel.Changed -= OnSidePanelChanged;
+            _sidePanel = next;
+            if (next is not null) next.Changed += OnSidePanelChanged;
+        }
+        UpdateTitleBarActions();
+    }
+
+    private void OnSidePanelChanged()
+    {
+        if (IsClosed) return;
+        UpdateTitleBarActions();
+        QueueTitleRowLayout();
+    }
+
+    private bool IsChatSurfaceShown() =>
+        _sidePanel is not null && Destination.Page == WorkspacePageId.Home
+        && SettingsSection.Visibility != Visibility.Visible
+        && ContentHost.Visibility == Visibility.Visible && ContentHost.Children.Contains(_chat);
+
+    /// <summary>Mirrors the chat side panel in the title bar.</summary>
+    private void UpdateSidePanelButtons()
+    {
+        var panel = _sidePanel;
+        var chatVisible = IsChatSurfaceShown();
+        var toggle = chatVisible ? Visibility.Visible : Visibility.Collapsed;
+        var expand = chatVisible && panel!.CanExpand ? Visibility.Visible : Visibility.Collapsed;
+        if (panel is not null)
+        {
+            var split = panel.Presented && !panel.IsExpanded;
+            SetTitleBarLabel(ToggleSidePanelButton, Text(split ? "SidePanelMinimize" : "SidePanelShow"));
+            SetTitleBarLabel(ExpandSidePanelButton, Text(panel.IsExpanded ? "SidePanelRestore" : "SidePanelExpand"));
+            ExpandSidePanelIcon.Glyph = panel.IsExpanded ? FluentIconCatalog.BackToWindow : FluentIconCatalog.FullScreen;
+        }
+        ToggleSidePanelButton.Visibility = toggle;
+        ExpandSidePanelButton.Visibility = expand;
+    }
+
+    private static void SetTitleBarLabel(Button button, string label)
+    {
+        AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, label);
+    }
+
+    private void OnToggleSidePanel(object sender, RoutedEventArgs e) => _sidePanel?.ToggleOpen();
+
+    private void OnExpandSidePanel(object sender, RoutedEventArgs e) => _sidePanel?.ToggleExpanded();
     private void OnPaneClosed(NavigationView sender, object args)
     {
         if (NavView.IsPaneOpen || IsClosed) return;
         NavView.IsPaneVisible = false;
+        // An animated close lands at zero width; the hidden pane gets its length back for the next open.
+        NavView.OpenPaneLength = SidebarColumn.ActualWidth;
+    }
+
+    // An animated close has already slid the pane to zero width, so the native close that follows
+    // has nothing left to slide; PaneClosed then hides the pane as it does for any close.
+    private void FinishAnimatedPaneClose()
+    {
+        NavView.IsPaneOpen = false;
+        FocusPaneToggle();
     }
     internal void NavigateBack()
     {
         if (DeferWhileModalOpen(NavigateBack)) return;
         _sidebarInvoked = false;
+        if (IsSettingsVisible && _settings?.TryReturnToDashboardGallery() == true)
+            return;
         PruneUnavailableGatewayHistory();
         if (_navigation.GoBack()) RenderDestination();
         else UpdateHistoryButtons();
@@ -1307,12 +2113,19 @@ public sealed partial class WorkspaceWindow : WindowEx
         }
         // Ctrl+E is the search shortcut shown in the placeholder; Ctrl+K remains its alias.
         // Settings keeps its existing F alias; Chat leaves F to its own content.
-        else if (ctrl && (e.Key == global::Windows.System.VirtualKey.K ||
+        // AltGr arrives as Ctrl+Alt, so Alt must be up or AltGr+E cannot type characters such as Polish "ę".
+        else if (ctrl && !alt && (e.Key == global::Windows.System.VirtualKey.K ||
                      e.Key == global::Windows.System.VirtualKey.E ||
                      (IsSettingsVisible && e.Key == global::Windows.System.VirtualKey.F)))
         {
             e.Handled = true;
             OpenCommandCenter();
+        }
+        else if (ctrl && !shift && !alt && e.Key == SettingsShortcutKey)
+        {
+            // Ctrl+, opens Settings, as shown beside the account menu's Settings row.
+            e.Handled = true;
+            if (!e.KeyStatus.WasKeyDown) OpenCompanion(CompanionPageId.Settings);
         }
         else if (alt && e.Key == global::Windows.System.VirtualKey.Left)
         {
@@ -1329,22 +2142,15 @@ public sealed partial class WorkspaceWindow : WindowEx
     private MenuFlyout BuildOwnerMenu(WorkspacePaneFooter footer)
     {
         var menu = new MenuFlyout();
-        void Add(string label, Action action, string glyph)
-        {
-            var item = new MenuFlyoutItem { Text = Text(label), Icon = FluentIconCatalog.Build(glyph) };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
-        }
-        Add("Settings", () => OpenCompanion(CompanionPageId.Settings), FluentIconCatalog.Settings);
-        Add("Usage", () => OpenCompanion(CompanionPageId.Usage), FluentIconCatalog.Money);
-        Add("PairDevice", () => ((IAppCommands)Application.Current).OpenDashboard("channels"), FluentIconCatalog.Devices);
         var showConnectionStatus = false;
-        var connectionStatusIcon = new FontIcon();
-        var connectionStatusItem = new MenuFlyoutItem { Icon = connectionStatusIcon };
-        AutomationProperties.SetAutomationId(connectionStatusItem, "WorkspaceOwnerConnectionStatus");
-        connectionStatusItem.Click += (_, _) => showConnectionStatus = true;
-        _connectionStatusItems.Add((connectionStatusItem, connectionStatusIcon));
-        menu.Opening += (_, _) => UpdateConnectionStatus(CurrentApp.ConnectionManager?.CurrentSnapshot, _state.Status);
+        void RequestConnectionStatus() => showConnectionStatus = true;
+        // Rebuilt on every open so the profile, saved Gateways, status and update badge are current.
+        menu.Opening += (_, _) =>
+        {
+            if (IsClosed) return;
+            UpdateConnectionStatus(CurrentApp.ConnectionManager?.CurrentSnapshot, _state.Status);
+            PopulateOwnerMenu(menu, RequestConnectionStatus);
+        };
         menu.Closed += (_, _) =>
         {
             if (!showConnectionStatus || IsClosed) return;
@@ -1354,32 +2160,217 @@ public sealed partial class WorkspaceWindow : WindowEx
                 : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft;
             _gatewayStatusFlyout.ShowAt(footer.OwnerAnchor);
         };
-        menu.Items.Add(connectionStatusItem);
-        Add("GetApps", () => _ = OpenLinkAsync("https://docs.openclaw.ai/platforms"), FluentIconCatalog.OpenInBrowser);
-        Add("ConnectionTimeline", OpenTimeline, FluentIconCatalog.AgentEvents);
+        PopulateOwnerMenu(menu, RequestConnectionStatus);
+        return menu;
+    }
+
+    /// <summary>
+    /// Account menu: profile, Gateway submenu (plus Retry now while offline), Settings with the update
+    /// badge, Pair a device, and Help &amp; about. <see cref="WorkspaceAccountMenu"/> owns the projection.
+    /// </summary>
+    private void PopulateOwnerMenu(MenuFlyout menu, Action requestConnectionStatus)
+    {
+        var snapshot = CurrentApp.ConnectionManager?.CurrentSnapshot;
+        var registry = CurrentApp.Registry;
+        var model = WorkspaceAccountMenu.Project(new(
+            registry?.GetAll() ?? [], registry?.GetActive()?.Id, snapshot?.OverallState, _state.Status,
+            _state.GatewaySelf?.ServerVersion, _state.UpdateInfo,
+            WorkspaceAccountMenuInput.IsOperatorConnected(snapshot, _state.Status)));
+        var statusLabel = LocalizationHelper.GetString(model.StatusLabelKey);
+        var connected = model.OperatorConnected;
+        var commands = (IAppCommands)CurrentApp;
+
+        menu.Items.Clear();
+        var ownerLabel = OwnerLabel();
+        var ownerDetail = WorkspaceAccountMenu.ProfileDetail(ownerLabel, _identity.Email);
+        var profile = new AccountMenuItem
+        {
+            Style = AccountMenuItem.ProfileStyle,
+            Text = ownerLabel,
+            Description = ownerDetail,
+            Picture = _ownerImage,
+            PictureName = _identity.DisplayName ?? "",
+            IsEnabled = connected,
+        };
+        AutomationProperties.SetAutomationId(profile, "WorkspaceOwnerProfile");
+        AutomationProperties.SetName(profile, ownerLabel);
+        if (ownerDetail is not null) AutomationProperties.SetHelpText(profile, ownerDetail);
+        profile.Click += (_, _) => OpenDashboard(WorkspaceAccountMenu.ProfileDashboardPath);
+        menu.Items.Add(profile);
         menu.Items.Add(new MenuFlyoutSeparator());
-        var help = new MenuFlyoutSubItem { Text = Text("Help") };
+
+        var gatewayDetail = model.ServerVersion is { } version
+            ? LocalizationHelper.Format("WorkspaceShell_AccountGatewayVersionFormat", statusLabel, version)
+            : statusLabel;
+        var gateway = new MenuFlyoutSubItem
+        {
+            Style = (Style)Application.Current.Resources["AccountMenuSubItemStyle"],
+            Text = model.ActiveGatewayName ?? Text("AccountNoGateway"),
+            Tag = gatewayDetail,
+            Icon = new FontIcon { Style = ChatFooter.BadgeStyle(model.StatusAccent) },
+        };
+        AutomationProperties.SetAutomationId(gateway, "WorkspaceOwnerGateway");
+        AutomationProperties.SetHelpText(gateway, gatewayDetail);
+        PopulateGatewayMenu(gateway, model, statusLabel, requestConnectionStatus);
+        menu.Items.Add(gateway);
+        if (model.ShowRetry)
+            menu.Items.Add(MenuItem("AccountRetry", "WorkspaceOwnerRetry", FluentIconCatalog.Refresh, () =>
+            {
+                if (WorkspaceAccountMenu.NeedsRetry(CurrentApp.ConnectionManager?.CurrentSnapshot?.OverallState, _state.Status))
+                    commands.Reconnect();
+            }));
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var settingsLabel = Text("Settings");
+        var settings = new AccountMenuItem
+        {
+            Style = AccountMenuItem.ItemStyle,
+            Text = settingsLabel,
+            Icon = FluentIconCatalog.Build(FluentIconCatalog.Settings),
+            // While an update routes this row to About, Ctrl+, (always Settings) is not its shortcut.
+            KeyboardAcceleratorTextOverride = model.SettingsTarget == CompanionPageId.Settings ? SettingsShortcutText : "",
+            Badge = model.UpdateAvailable ? Text("AccountUpdateBadge") : null,
+        };
+        AutomationProperties.SetAutomationId(settings, "WorkspaceOwnerSettings");
+        if (model.UpdateAvailable)
+            AutomationProperties.SetName(settings,
+                LocalizationHelper.Format("WorkspaceShell_AccountSettingsUpdateFormat", settingsLabel));
+        settings.Click += (_, _) => OpenCompanion(model.SettingsTarget);
+        menu.Items.Add(settings);
+        menu.Items.Add(MenuItem("PairDevice", "WorkspaceOwnerPairDevice", FluentIconCatalog.Devices,
+            () => OpenDashboard(WorkspaceAccountMenu.PairDeviceDashboardPath)));
+
+        var help = new MenuFlyoutSubItem
+        {
+            Text = Text("Help"),
+            Icon = FluentIconCatalog.Build(FluentIconCatalog.Help),
+        };
+        AutomationProperties.SetAutomationId(help, "WorkspaceOwnerHelp");
         foreach (var (label, url) in new[]
         {
             ("Documentation", "https://docs.openclaw.ai"),
             ("Support", SupportLinks.OfficialSupportUrl),
             ("Community", "https://openclaw.ai/discord?from=openclaw-windows-node-community"),
-            ("ReleaseNotes", "https://docs.openclaw.ai/releases")
+            ("ReleaseNotes", "https://docs.openclaw.ai/releases"),
         })
-        {
-            var item = new MenuFlyoutItem { Text = Text(label) };
-            item.Click += async (_, _) => await OpenLinkAsync(url);
-            help.Items.Add(item);
-        }
-        var github = new MenuFlyoutItem
-        {
-            Text = LocalizationHelper.GetString("SettingsPage_AppInfoGitHub.Content")
-        };
-        github.Click += async (_, _) => await OpenLinkAsync("https://github.com/openclaw/openclaw-windows-node");
+            help.Items.Add(MenuItem(label, null, null, () => _ = OpenLinkAsync(url)));
+        var github = new MenuFlyoutItem { Text = LocalizationHelper.GetString("SettingsPage_AppInfoGitHub.Content") };
+        github.Click += (_, _) => _ = OpenLinkAsync("https://github.com/openclaw/openclaw-windows-node");
         help.Items.Add(github);
+        help.Items.Add(new MenuFlyoutSeparator());
+        help.Items.Add(MenuItem("GetApps", null, null, () => _ = OpenLinkAsync("https://docs.openclaw.ai/platforms")));
+        help.Items.Add(MenuItem("ConnectionTimeline", null, null, OpenTimeline));
+        help.Items.Add(new MenuFlyoutSeparator());
+        var about = MenuItem("About", "WorkspaceOwnerAbout", null, () => OpenCompanion(CompanionPageId.About),
+            metadata: AppVersionInfo.Version);
+        AutomationProperties.SetHelpText(about, AppVersionInfo.Version);
+        help.Items.Add(about);
         menu.Items.Add(help);
-        Add("About", () => OpenCompanion(CompanionPageId.About), FluentIconCatalog.About);
-        return menu;
+    }
+
+    private void PopulateGatewayMenu(
+        MenuFlyoutSubItem menu, WorkspaceAccountMenuModel model, string statusLabel, Action requestConnectionStatus)
+    {
+        var commands = (IAppCommands)CurrentApp;
+        for (var index = 0; index < model.Gateways.Count; index++)
+        {
+            var saved = model.Gateways[index];
+            // Plain items keep one icon column like the parent menu; a radio check column would add a
+            // second empty column before every row. The current Gateway carries its live status dot.
+            var item = new AccountMenuItem
+            {
+                Style = AccountMenuItem.ItemStyle,
+                Text = saved.Name,
+                Metadata = saved.IsActive ? statusLabel : saved.Host,
+            };
+            if (saved.IsActive)
+            {
+                item.Icon = new FontIcon { Style = ChatFooter.BadgeStyle(model.StatusAccent) };
+                AutomationProperties.SetItemStatus(item, Text("AccountCurrentGateway"));
+            }
+            AutomationProperties.SetAutomationId(item, $"WorkspaceOwnerGateway_{index}");
+            AutomationProperties.SetHelpText(item, saved.IsActive
+                ? LocalizationHelper.Format("WorkspaceShell_AccountCurrentGatewayStatusFormat", statusLabel)
+                : saved.Host);
+            if (!saved.IsActive)
+                item.Click += (_, _) => AsyncEventHandlerGuard.Run(
+                    () => SwitchGatewayAsync(saved.Id), new AppLogger(), nameof(PopulateGatewayMenu));
+            menu.Items.Add(item);
+        }
+        if (model.Gateways.Count > 0)
+            menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(MenuItem("AccountAddGateway", "WorkspaceOwnerAddGateway", FluentIconCatalog.Add, OpenAddGateway));
+        var reconnect = MenuItem("AccountReconnect", "WorkspaceOwnerReconnect", FluentIconCatalog.Refresh, commands.Reconnect);
+        reconnect.IsEnabled = model.ActiveGatewayName is not null;
+        menu.Items.Add(reconnect);
+        var title = LocalizationHelper.GetString("ConnectionStatusWindow.Title");
+        var status = new AccountMenuItem
+        {
+            Style = AccountMenuItem.ItemStyle,
+            Text = title,
+            Icon = FluentIconCatalog.Build(FluentIconCatalog.About),
+            Metadata = statusLabel,
+        };
+        AutomationProperties.SetAutomationId(status, "WorkspaceOwnerConnectionStatus");
+        AutomationProperties.SetName(status, $"{title}: {statusLabel}");
+        status.Click += (_, _) => requestConnectionStatus();
+        menu.Items.Add(status);
+        menu.Items.Add(MenuItem("AccountConnectionSettings", "WorkspaceOwnerConnectionSettings", FluentIconCatalog.Settings,
+            () => OpenCompanion(CompanionPageId.Connection)));
+        var dashboard = MenuItem("AccountGatewayDashboard", "WorkspaceOwnerGatewayDashboard", FluentIconCatalog.OpenInBrowser,
+            () => OpenDashboard(WorkspaceAccountMenu.GatewaySettingsDashboardPath));
+        dashboard.IsEnabled = model.ActiveGatewayName is not null;
+        menu.Items.Add(dashboard);
+    }
+
+    private static MenuFlyoutItem MenuItem(string key, string? automationId, string? glyph, Action action, string? metadata = null)
+    {
+        MenuFlyoutItem item = metadata is null
+            ? new MenuFlyoutItem()
+            : new AccountMenuItem { Style = AccountMenuItem.ItemStyle, Metadata = metadata };
+        item.Text = Text(key);
+        if (glyph is not null) item.Icon = FluentIconCatalog.Build(glyph);
+        if (automationId is not null) AutomationProperties.SetAutomationId(item, automationId);
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    /// <summary>Switches through the same manager path as the Connection page's saved-gateway Connect action.</summary>
+    private static async Task SwitchGatewayAsync(string gatewayId)
+    {
+        if (CurrentApp.ConnectionManager is not { } manager) return;
+        try
+        {
+            await manager.SwitchGatewayAsync(gatewayId);
+        }
+        catch (Exception ex)
+        {
+            CurrentApp.ShowTransientConnectionError(ex.Message);
+        }
+    }
+
+    /// <summary>Opens Connection settings with its Add gateway form, once the page is shown.</summary>
+    private void OpenAddGateway()
+    {
+        // Already on Connection: keep the live page (and any form in progress) instead of re-rendering it.
+        if (IsSettingsVisible && _settings?.CurrentPage is ConnectionPage current && current.IsLoaded)
+        {
+            current.BeginAddGateway();
+            return;
+        }
+        OpenCompanion(CompanionPageId.Connection);
+        AsyncEventHandlerGuard.Run(async () =>
+        {
+            if (_settings is not { } settings) return;
+            await settings.WaitForCurrentContentReadyAsync();
+            if (IsClosed || settings.CurrentPage is not ConnectionPage page) return;
+            if (page.IsLoaded) page.BeginAddGateway();
+            else
+            {
+                void Loaded(object sender, RoutedEventArgs e) { page.Loaded -= Loaded; page.BeginAddGateway(); }
+                page.Loaded += Loaded;
+            }
+        }, new AppLogger(), nameof(OpenAddGateway));
     }
 
     internal async Task OpenLinkAsync(string url)
@@ -1395,18 +2386,26 @@ public sealed partial class WorkspaceWindow : WindowEx
     private void OnClosed(object sender, WindowEventArgs args)
     {
         IsClosed = true;
+        _sessionActionVisibility.Clear();
+        CurrentApp.ChatProviderChanged -= OnChatProviderChanged;
+        if (_questionCoordinator is { } questionCoordinator)
+            questionCoordinator.Changed -= OnQuestionCoordinatorChanged;
+        _questionCoordinator = null;
+        _sessionMenu.ClearPendingArchiveUndo();
+        _paneAnimator.Cancel();
         WorkspaceSearchFlyout.Hide();
         _search.Dispose();
         _profileAutoFill.ProfileChanged -= OnProfileAutoFilled;
         _identity.SetConnection(null, ConnectionStatus.Disconnected);
         _state.PropertyChanged -= OnStateChanged;
         UnwirePins();
-        _notifications.Changed -= OnNotificationsChanged;
+        _inbox.Changed -= OnNotificationsChanged;
         _workspaceSearchShow.Cancel();
         foreach (var footer in Footers)
             footer.Close();
         _gatewayStatusFlyout.Hide();
         ContentHost.Children.Clear();
+        UnwireHomeTabs();
         _preparedSettings?.Dispose();
         _preparedSettings = null;
         if (_settings is { } settings)
@@ -1422,5 +2421,10 @@ public sealed partial class WorkspaceWindow : WindowEx
         _chatFocus = null;
         _chat.CloseSurface();
         _chat.SessionSelected -= OnChatSessionSelected;
+        _chat.SessionPromoted -= OnChatSessionPromoted;
+        _chat.ConversationPanelsChanged -= OnChatPanelsChanged;
+        if (_sidePanel is not null) _sidePanel.Changed -= OnSidePanelChanged;
+        _sidePanel = null;
+        _titleRow.Dispose();
     }
 }

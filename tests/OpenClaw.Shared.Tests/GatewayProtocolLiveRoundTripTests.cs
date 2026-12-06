@@ -33,6 +33,13 @@ namespace OpenClaw.Shared.Tests;
 /// </summary>
 public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
 {
+    private const string TransitionTimeoutVariable = "OPENCLAW_TEST_GATEWAY_TRANSITION_TIMEOUT_SECONDS";
+    // Ceiling for observing a connection transition the test triggered; loaded runners
+    // can delay delivery well past the client's ~1 s reconnect backoff.
+    private static readonly TimeSpan TransitionTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(TransitionTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(15);
+
     private readonly ITestOutputHelper _output;
     private readonly string _identityDir;
 
@@ -46,6 +53,221 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_identityDir, recursive: true); } catch { /* best effort */ }
+    }
+
+    [Theory]
+    [InlineData("repo", @"C:\valid-repository")]
+    [InlineData(".", @"\\server\share\repository")]
+    [InlineData("~/x", "/valid-repository")]
+    public async Task TaskSuggestions_RelativeCorrectionsNeverDispatchAndValidRemoteSyntaxIsPreserved(string invalid, string valid)
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.admin" } },
+            features = new { methods = new[] { "taskSuggestions.accept" }, capabilities = new[] { "taskSuggestions.acceptModes" } } });
+        server.OnMethod("taskSuggestions.accept", _ => new { taskId = "task_1", key = "new-session" });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+        await Assert.ThrowsAsync<ArgumentException>(() => client.AcceptTaskSuggestionAsync(new("task_1", "worktree", Cwd: invalid), epoch));
+        Assert.False(server.HasFrame("taskSuggestions.accept"));
+        Assert.Equal("new-session", await client.AcceptTaskSuggestionAsync(new("task_1", "worktree", Cwd: valid), epoch));
+        using var frame = JsonDocument.Parse(server.FrameFor("taskSuggestions.accept"));
+        Assert.Equal(valid, frame.RootElement.GetProperty("params").GetProperty("cwd").GetString());
+    }
+
+    [Fact]
+    public async Task TaskSuggestions_NoGrantedReadScopeDoesNotProbeOrClaimReadSupport()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = Array.Empty<string>() },
+            features = new { methods = new[] { "taskSuggestions.list" } } });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        Assert.False(client.SupportsTaskSuggestions);
+        Assert.False((await client.ListTaskSuggestionsAsync(client.SessionMutationConnectionEpoch!.Value)).IsSupported);
+        Assert.False(server.HasFrame("taskSuggestions.list"));
+    }
+
+    [Theory]
+    [InlineData("operator.read", false)]
+    [InlineData("operator.write", true)]
+    [InlineData("operator.admin", true)]
+    public async Task TaskSuggestions_RequireGrantedAdminBeforeAnyAcceptPreflight(string scope, bool canDismiss)
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new
+        {
+            type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { scope } },
+            features = new { methods = new[] { "taskSuggestions.list", "taskSuggestions.accept", "taskSuggestions.dismiss", "environments.list" },
+                capabilities = new[] { "taskSuggestions.acceptModes" } }
+        });
+        server.OnMethod("taskSuggestions.accept", _ => new { taskId = "task_1", key = "new-session" });
+        server.OnMethod("taskSuggestions.dismiss", _ => new { taskId = "task_1", dismissed = true });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+        Assert.Equal(scope == "operator.admin", client.CanAcceptTaskSuggestions);
+        Assert.Equal(canDismiss, client.CanDismissTaskSuggestions);
+        if (scope != "operator.admin")
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => client.AcceptTaskSuggestionAsync(new("task_1", "cloud", "profile"), epoch));
+            Assert.False(server.HasFrame("taskSuggestions.accept"));
+            Assert.False(server.HasFrame("environments.list"));
+        }
+        if (canDismiss) Assert.True(await client.DismissTaskSuggestionAsync("task_1", epoch));
+        else
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => client.DismissTaskSuggestionAsync("task_1", epoch));
+            Assert.False(server.HasFrame("taskSuggestions.dismiss"));
+        }
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("worktree")]
+    [InlineData("session")]
+    [InlineData("cloud")]
+    public async Task TaskSuggestions_UseSharedAcceptProtocolAndPreserveOptions(string mode)
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new
+        {
+            type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.admin" } },
+            features = new { methods = new[] { "taskSuggestions.list", "taskSuggestions.accept", "taskSuggestions.dismiss", "environments.list" },
+                capabilities = new[] { "taskSuggestions.acceptModes" } }
+        });
+        server.OnMethod("taskSuggestions.list", _ => new { suggestions = new[] { new
+        {
+            id = "task_1", title = "Repair tests", prompt = "Run regression tests.", tldr = "Restore coverage.",
+            cwd = "/repo", sessionKey = "agent:main:main", agentId = "main", createdAt = 17
+        } } });
+        server.OnMethod("environments.list", _ => new { profiles = new[] { new { id = "worker-profile" } } });
+        server.OnMethod("taskSuggestions.accept", _ => new { taskId = "task_1", key = "agent:main:dashboard:new" });
+        server.OnMethod("taskSuggestions.dismiss", _ => new { taskId = "task_1", dismissed = false });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+        Assert.Equal("task_1", Assert.Single((await client.ListTaskSuggestionsAsync(epoch)).Suggestions).Id);
+        var key = await client.AcceptTaskSuggestionAsync(new("task_1", mode,
+            mode == "cloud" ? "worker-profile" : null, mode == "worktree" ? "/corrected-repo" : null), epoch);
+        Assert.Equal("agent:main:dashboard:new", key);
+        using var frame = JsonDocument.Parse(server.FrameFor("taskSuggestions.accept"));
+        var parameters = frame.RootElement.GetProperty("params");
+        Assert.Equal("task_1", parameters.GetProperty("taskId").GetString());
+        Assert.Equal(mode, parameters.GetProperty("mode").GetString());
+        Assert.Equal(mode == "cloud", parameters.TryGetProperty("cloudProfileId", out _));
+        Assert.Equal(mode == "worktree", parameters.TryGetProperty("cwd", out _));
+        if (mode == "cloud") Assert.Equal("worker-profile", parameters.GetProperty("cloudProfileId").GetString());
+        if (mode == "worktree") Assert.Equal("/corrected-repo", parameters.GetProperty("cwd").GetString());
+        Assert.False(await client.DismissTaskSuggestionAsync("task_1", epoch));
+        Assert.False(server.HasFrame("chat.send"));
+        Assert.False(server.HasFrame("sessions.create"));
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => client.AcceptTaskSuggestionAsync(new("task_1", "local"), epoch + 1));
+        Assert.False(server.HasFrame("taskSuggestions.accept") && server.AllFrames.Count(frame => frame.Contains("taskSuggestions.accept", StringComparison.Ordinal)) > 1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskSuggestions_UnsupportedGatewayOrCloudProfileNeverDispatchesAcceptance(bool advertise)
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new
+        {
+            type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.admin" } },
+            features = new { methods = advertise ? new[] { "taskSuggestions.list", "taskSuggestions.accept", "environments.list" } : Array.Empty<string>(),
+                capabilities = advertise ? new[] { "taskSuggestions.acceptModes" } : Array.Empty<string>() }
+        });
+        server.OnMethod("environments.list", _ => new { profiles = new[] { new { id = "valid-profile" } } });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        Assert.Equal(advertise, client.SupportsTaskSuggestionCloud);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+        if (advertise)
+            await Assert.ThrowsAsync<GatewayTaskCloudProfileException>(() => client.AcceptTaskSuggestionAsync(new("task_1", "cloud", "typo"), epoch));
+        else
+        {
+            Assert.False((await client.ListTaskSuggestionsAsync(epoch)).IsSupported);
+            await Assert.ThrowsAsync<NotSupportedException>(() => client.AcceptTaskSuggestionAsync(new("task_1", "local"), epoch));
+            Assert.False(server.HasFrame("taskSuggestions.list"));
+        }
+        Assert.False(server.HasFrame("taskSuggestions.accept"));
+        Assert.False(server.HasFrame("chat.send"));
+        Assert.False(server.HasFrame("sessions.create"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskSuggestions_CloudPreflightReadFailureAllowsCorrectionWithoutDispatch(bool malformedProfile)
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new
+        {
+            type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.admin" } },
+            features = new { methods = new[] { "taskSuggestions.accept", "environments.list" },
+                capabilities = new[] { "taskSuggestions.acceptModes" } }
+        });
+        var failRead = true;
+        server.OnMethod("environments.list", _ =>
+        {
+            if (!failRead) return new { profiles = new[] { new { id = "valid-profile" } } };
+            if (malformedProfile) return new { profiles = new[] { new { id = 42 } } };
+            return LoopbackResponse.Reject("UNAVAILABLE", "Synthetic profile catalog failure.");
+        });
+        server.OnMethod("taskSuggestions.accept", _ => new { taskId = "task_1", key = "new-session" });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+
+        var error = await Record.ExceptionAsync(
+            () => client.AcceptTaskSuggestionAsync(new("task_1", "cloud", "typo"), epoch));
+        Assert.False(server.HasFrame("taskSuggestions.accept"));
+        Assert.NotNull(Assert.IsType<GatewayTaskCloudProfileException>(error).InnerException);
+
+        failRead = false;
+        Assert.Equal("new-session", await client.AcceptTaskSuggestionAsync(new("task_1", "cloud", "valid-profile"), epoch));
+        Assert.Equal(2, server.FrameCount("environments.list"));
+        Assert.Equal(1, server.FrameCount("taskSuggestions.accept"));
+        using var frame = JsonDocument.Parse(server.FrameFor("taskSuggestions.accept"));
+        Assert.Equal("valid-profile", frame.RootElement.GetProperty("params").GetProperty("cloudProfileId").GetString());
+    }
+
+    [Fact]
+    public async Task TaskSuggestions_CloudAcceptanceFailureIsNotAPreflightRejection()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new
+        {
+            type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.admin" } },
+            features = new { methods = new[] { "taskSuggestions.accept", "environments.list" },
+                capabilities = new[] { "taskSuggestions.acceptModes" } }
+        });
+        server.OnMethod("environments.list", _ => new { profiles = new[] { new { id = "valid-profile" } } });
+        server.OnMethod("taskSuggestions.accept", _ => LoopbackResponse.Reject("UNAVAILABLE", "Synthetic accept failure."));
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+
+        var error = await Record.ExceptionAsync(() => client.AcceptTaskSuggestionAsync(
+            new("task_1", "cloud", "valid-profile"), client.SessionMutationConnectionEpoch!.Value));
+        Assert.NotNull(error);
+        Assert.IsNotType<GatewayTaskCloudProfileException>(error);
+        Assert.Equal("UNAVAILABLE", GatewayRequestErrors.Code(error));
+        Assert.Equal(1, server.FrameCount("taskSuggestions.accept"));
     }
 
     [Theory]
@@ -83,7 +305,7 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         SessionInfo session;
         if (archived)
         {
-            session = Assert.Single((await client.ListArchivedSessionsAsync()).Sessions);
+            session = Assert.Single((await client.ListSessionsPageAsync(new OpenClaw.Shared.Sessions.SessionListQuery { Archive = OpenClaw.Shared.Sessions.SessionArchiveFilter.Archived })).Sessions);
         }
         else
         {
@@ -104,6 +326,41 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         Assert.Equal(key, session.Key);
         Assert.Equal(archived, session.Archived);
         Assert.Equal(title, SessionDisplayResolver.Resolve(session).Title);
+        await client.DisconnectAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OlderHistory_UsesOpaqueCursorOrCanonicalBoundaryOnWire(bool boundary)
+    {
+        using var server = new LoopbackGatewayServer();
+        var request = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.OnMethod("chat.history", parameters =>
+        {
+            request.TrySetResult(parameters.Clone());
+            return new { sessionId = "instance", messages = Array.Empty<object>() };
+        });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server);
+        var page = boundary ? new ChatHistoryPageRequest(null, "instance", "first-message")
+            : new ChatHistoryPageRequest("opaque:older", "instance");
+        await client.RequestChatHistoryAsync("agent:main:main", page: page);
+        var sent = await request.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("agent:main:main", sent.GetProperty("sessionKey").GetString());
+        Assert.Equal(3 * 1024 * 1024, sent.GetProperty("maxBytes").GetInt32());
+        Assert.Equal(boundary ? 1 : 1000, sent.GetProperty("limit").GetInt32());
+        Assert.Equal(!boundary, sent.TryGetProperty("cursor", out var cursor));
+        if (boundary)
+        {
+            Assert.Equal("first-message", sent.GetProperty("messageId").GetString());
+            Assert.Equal("instance", sent.GetProperty("sessionId").GetString());
+        }
+        else
+        {
+            Assert.Equal("opaque:older", cursor.GetString());
+            Assert.False(sent.TryGetProperty("messageId", out _));
+        }
         await client.DisconnectAsync();
     }
 
@@ -130,7 +387,7 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
             Assert.Null(status);
             Assert.False(server.HasFrame("update.status"));
 
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            var exception = await Assert.ThrowsAsync<GatewayRequestNotSentException>(
                 () => client.SendWizardRequestAsync("update.status", new { }, timeoutMs: 1_000));
             Assert.Contains("Gateway handshake has not completed", exception.Message);
             Assert.False(server.HasFrame("update.status"));
@@ -197,7 +454,7 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         _output.WriteLine($"[trace] {method}: hello-ok accepted on same socket; IsSupported=true; exactly one request/response completed");
 
         await client.DisconnectAsync();
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => read());
+        var exception = await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => read());
         Assert.Equal("Gateway connection is not open", exception.Message);
         _output.WriteLine($"[trace] {method}: disconnected read still throws; only handshake-pending reads return unavailable");
     }
@@ -360,6 +617,93 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
             Assert.True(payloads[1].TryGetProperty("force", out var force));
             Assert.True(force.GetBoolean());
             Assert.False(payloads[1].TryGetProperty("jobId", out _));
+        }
+        finally
+        {
+            await client.DisconnectAsync();
+        }
+    }
+
+    private const string LegacySessionGuardRejection =
+        "invalid sessions.patch params: at root: unexpected property 'expectedSessionId'";
+
+    [Fact]
+    public async Task PatchSessionConfirmed_RetriesOnceWithoutTheGuard_WhenGatewayRejectsItAsAnUnknownProperty()
+    {
+        const string key = "agent:main:direct:legacy";
+        using var server = new LoopbackGatewayServer(sendHandshakeChallenge: false);
+        server.OnMethod("sessions.patch", parameters =>
+        {
+            if (parameters.TryGetProperty("expectedSessionId", out _))
+                return LoopbackResponse.Reject("INVALID_REQUEST", LegacySessionGuardRejection);
+
+            return new { ok = true, key };
+        });
+
+        var client = new OpenClawGatewayClient(
+            server.WebSocketUrl, "test-token", new TestLogger(),
+            tokenIsBootstrapToken: false, bootstrapPairAsNode: false,
+            identityPath: _identityDir);
+
+        try
+        {
+            await ConnectAndWaitAsync(client, server);
+            var epoch = client.SessionMutationConnectionEpoch!.Value;
+
+            await client.PatchSessionConfirmedAsync(
+                key, new SessionPatch { Archived = true, ExpectedSessionId = "sess-1" }, epoch);
+            await client.PatchSessionConfirmedAsync(
+                key, new SessionPatch { Archived = false, ExpectedSessionId = "sess-1" }, epoch);
+
+            // Every patch offers the guard first, so nothing needs resetting when the Gateway is upgraded.
+            Assert.Equal(4, server.FrameCount("sessions.patch"));
+            Assert.Contains("\"expectedSessionId\":\"sess-1\"", server.FrameFor("sessions.patch", 0));
+            var archived = server.FrameFor("sessions.patch", 1);
+            Assert.DoesNotContain("expectedSessionId", archived);
+            Assert.Contains("\"archived\":true", archived);
+            Assert.Contains("\"expectedSessionId\":\"sess-1\"", server.FrameFor("sessions.patch", 2));
+            var unarchived = server.FrameFor("sessions.patch", 3);
+            Assert.DoesNotContain("expectedSessionId", unarchived);
+            Assert.Contains("\"archived\":false", unarchived);
+        }
+        finally
+        {
+            await client.DisconnectAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("Session agent:main:direct:x changed before patch. Retry.", true)]
+    [InlineData("expectedSessionId required for session lifecycle patch: agent:main:direct:x", true)]
+    [InlineData("invalid sessions.patch params: at root: unexpected property 'foo'", true)]
+    [InlineData("invalid sessions.patch params: at root: must have required property 'expectedSessionId'", true)]
+    // A session key is echoed into the stale error, so a crafted key must not read as a schema rejection.
+    [InlineData("Session invalid sessions.patch params: unexpected property 'expectedSessionId' changed before patch. Retry.", true)]
+    // Without a guard in the request there is nothing to drop, so an identical retry would be pointless.
+    [InlineData(LegacySessionGuardRejection, false)]
+    public async Task PatchSessionConfirmed_DoesNotRetry_UnlessTheGuardWasRejectedAsAnUnknownProperty(
+        string rejection, bool sendGuard)
+    {
+        const string key = "agent:main:direct:x";
+        using var server = new LoopbackGatewayServer(sendHandshakeChallenge: false);
+        server.OnMethod("sessions.patch", _ => LoopbackResponse.Reject("INVALID_REQUEST", rejection));
+
+        var client = new OpenClawGatewayClient(
+            server.WebSocketUrl, "test-token", new TestLogger(),
+            tokenIsBootstrapToken: false, bootstrapPairAsNode: false,
+            identityPath: _identityDir);
+
+        try
+        {
+            await ConnectAndWaitAsync(client, server);
+            var epoch = client.SessionMutationConnectionEpoch!.Value;
+            var patch = new SessionPatch { Archived = true, ExpectedSessionId = sendGuard ? "sess-1" : null };
+
+            var rejected = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => client.PatchSessionConfirmedAsync(key, patch, epoch));
+
+            Assert.Equal(rejection, rejected.Message);
+            Assert.Equal(1, server.FrameCount("sessions.patch"));
         }
         finally
         {
@@ -590,26 +934,42 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
 
             // Real server-initiated drop, mirroring a gateway restart: a
             // one-way Close frame. The gate must hold from drop observation
-            // onward.
-            await server.CloseOutputOnCurrentSocketAsync("gateway restart");
-            _output.WriteLine("[trace] server sent one-way Close frame on socket #1; client drop observation begins");
-            for (var i = 0; i < 120 && client.IsConnectedToGateway; i++)
-                await Task.Delay(50);
-            Assert.False(client.IsConnectedToGateway);
-            _output.WriteLine("[trace] client observed drop: handshake snapshot cleared, readiness false");
+            // onward. The reconnect socket is accepted without a challenge so
+            // the disconnected window stays open until the test delivers it.
+            var socket2Accepted = server.WaitForNextSocketAsync();
+            server.WithholdGreetingOnAccept();
+            var disconnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnDropStatus(object? _, ConnectionStatus status)
+            {
+                if (status == ConnectionStatus.Disconnected) disconnected.TrySetResult(true);
+            }
+            client.StatusChanged += OnDropStatus;
+            try
+            {
+                await server.CloseOutputOnCurrentSocketAsync("gateway restart");
+                _output.WriteLine("[trace] server sent one-way Close frame on socket #1; client drop observation begins");
+                await disconnected.Task.WaitAsync(TransitionTimeout);
+                Assert.False(client.IsConnectedToGateway);
+                _output.WriteLine("[trace] client observed drop: handshake snapshot cleared, readiness false");
 
-            // The same mutation submitted during the disconnected window must
-            // also report not-sent, with nothing reaching the wire.
-            Assert.False(await client.ResetSessionAsync("agent:main:main"));
-            Assert.Throws<InvalidOperationException>(() => server.FrameFor("sessions.reset", occurrence: 1));
-            _output.WriteLine("[trace] sessions.reset during disconnected window: withheld (submission=false)");
+                // The same mutation submitted during the disconnected window must
+                // also report not-sent, with nothing reaching the wire.
+                Assert.False(await client.ResetSessionAsync("agent:main:main"));
+                Assert.Throws<InvalidOperationException>(() => server.FrameFor("sessions.reset", occurrence: 1));
+                _output.WriteLine("[trace] sessions.reset during disconnected window: withheld (submission=false)");
+            }
+            finally
+            {
+                client.StatusChanged -= OnDropStatus;
+            }
 
             // The client's real auto-reconnect path (receive-loop exit ->
             // ReconnectWithBackoffAsync, 1s+ backoff) must re-run the dance on
-            // a fresh socket: challenge is auto-sent on accept, and the gate
-            // reopens only after the fresh hello-ok.
+            // a fresh socket, and the gate reopens only after the fresh hello-ok.
+            await socket2Accepted.WaitAsync(TransitionTimeout);
+            await server.SendTextToCurrentSocketAsync(LoopbackGatewayServer.ChallengeFrame);
             var connect2 = await server.WaitFrameAsync("connect", occurrence: 1, timeoutMs: 15_000);
-            _output.WriteLine("[trace] socket #2 accepted; challenge auto-resent; connect captured: " + connect2);
+            _output.WriteLine("[trace] socket #2 accepted; challenge delivered; connect captured: " + connect2);
             for (var i = 0; i < 200 && !client.IsConnectedToGateway; i++)
                 await Task.Delay(50);
             Assert.True(client.IsConnectedToGateway);
@@ -876,6 +1236,7 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         private readonly ConcurrentQueue<(string Method, string Frame)> _frames = new();
         private volatile string? _greeting;
         private WebSocket? _currentSocket;
+        private TaskCompletionSource<WebSocket>? _socketAcceptedAwaiter;
         private readonly HashSet<string> _silentMethods = new(StringComparer.Ordinal);
 
         public int Port { get; }
@@ -934,6 +1295,19 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         /// accepted, before reading anything from the client. Used for the
         /// connect.challenge event that gates the client's connect request.</summary>
         public void SendGreetingOnAccept(string frame) => _greeting = frame;
+
+        /// <summary>Accept later sockets without the challenge, holding the
+        /// handshake until the test sends it.</summary>
+        public void WithholdGreetingOnAccept() => _greeting = null;
+
+        /// <summary>Resolves when the next client WebSocket is accepted.
+        /// Register before triggering the reconnect.</summary>
+        public Task WaitForNextSocketAsync()
+        {
+            var awaiter = new TaskCompletionSource<WebSocket>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _socketAcceptedAwaiter, awaiter);
+            return awaiter.Task;
+        }
 
         /// <summary>Challenge frame sent on accept in the handshake; also sent
         /// manually mid-connection by the withheld-handshake trace tests.</summary>
@@ -1038,6 +1412,16 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
 
         public bool HasFrame(string method) => TryGetFrame(method, occurrence: 0, out _);
 
+        public int FrameCount(string method)
+        {
+            var count = 0;
+            foreach (var f in _frames)
+            {
+                if (f.Method == method) count++;
+            }
+            return count;
+        }
+
         private bool TryGetFrame(string method, int occurrence, out string frame)
         {
             var seen = 0;
@@ -1078,6 +1462,7 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
 
             var socket = wsCtx.WebSocket;
             Volatile.Write(ref _currentSocket, socket);
+            Interlocked.Exchange(ref _socketAcceptedAwaiter, null)?.TrySetResult(socket);
             var greeting = _greeting;
             if (!string.IsNullOrEmpty(greeting))
             {
@@ -1192,8 +1577,11 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         }
     }
 
-    private sealed record LoopbackResponse(bool Ok, object? Payload = null, string? Error = null)
+    private sealed record LoopbackResponse(bool Ok, object? Payload = null, object? Error = null)
     {
         public static LoopbackResponse Fail(string error) => new(false, Error: error);
+
+        /// <summary>A structured rejection, the shape a real Gateway sends: <c>error: { code, message }</c>.</summary>
+        public static LoopbackResponse Reject(string code, string message) => new(false, Error: new { code, message });
     }
 }
