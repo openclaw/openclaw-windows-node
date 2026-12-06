@@ -629,8 +629,11 @@ public sealed class AppRefactorContractTests
         launcher = launcher[..launcher.IndexOf("// ── IAppCommands", StringComparison.Ordinal)];
         Assert.Contains("EnsureDashboardSshTunnelConfigured,", launcher);
         var ensure = ExtractMethod(source, "EnsureDashboardSshTunnelConfigured");
-        Assert.True(ensure.IndexOf("ResolveDashboardSshTunnel()", StringComparison.Ordinal) <
-            ensure.IndexOf("EnsureSshTunnelConfigured()", StringComparison.Ordinal));
+        // With an active profile, start the record's tunnel; legacy settings only without one.
+        Assert.True(ensure.IndexOf("if (active is null)", StringComparison.Ordinal) <
+            ensure.IndexOf("return EnsureSshTunnelConfigured();", StringComparison.Ordinal));
+        Assert.Contains("active.SshTunnel is not { } tunnel", ensure);
+        Assert.Contains("tunnel.IncludeBrowserProxyForward", ensure);
         Assert.Contains("GatewayDashboardLauncher.ResolveProfileTunnel(", launcher);
         Assert.Contains("new DashboardBrowser(", launcher);
         Assert.DoesNotContain("Process.Start", launcher);

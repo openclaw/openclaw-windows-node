@@ -4406,16 +4406,45 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             ?? Task.FromResult<long?>(null),
         (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true);
 
-    // Throws before (re)starting the settings tunnel when it does not belong to the active profile.
+    // With an active profile, start or reuse its record's tunnel, as GatewayConnectionManager does. Legacy
+    // settings can be stale after a profile switch, so they apply only when no profile is active.
     private bool EnsureDashboardSshTunnelConfigured()
     {
-        ResolveDashboardSshTunnel();
-        return EnsureSshTunnelConfigured();
+        var active = _gatewayRegistry?.GetActive();
+        if (active is null)
+            return EnsureSshTunnelConfigured();
+        if (active.SshTunnel is not { } tunnel)
+            return true;
+        if (string.IsNullOrWhiteSpace(tunnel.User) || string.IsNullOrWhiteSpace(tunnel.Host) ||
+            tunnel.SshPort is < 1 or > 65535 ||
+            tunnel.RemotePort is < 1 or > 65535 || tunnel.LocalPort is < 1 or > 65535)
+        {
+            Logger.Warn("SSH tunnel for the active Gateway profile is incomplete");
+            return false;
+        }
+
+        try
+        {
+            _sshTunnelService ??= new SshTunnelService(new AppLogger());
+            _sshTunnelService.EnsureStarted(
+                tunnel.User,
+                tunnel.Host,
+                tunnel.RemotePort,
+                tunnel.LocalPort,
+                tunnel.IncludeBrowserProxyForward,
+                tunnel.SshPort);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Failed to start SSH tunnel for the active Gateway profile: {ex.Message}");
+            UpdateTrayIcon();
+            return false;
+        }
     }
 
     private SshTunnelConfig? ResolveDashboardSshTunnel()
     {
-        // EnsureSshTunnelConfigured runs the settings tunnel; the credential comes from the active record.
         var settingsTunnel = _settings is { UseSshTunnel: true } settings
             ? new SshTunnelConfig(
                 settings.SshTunnelUser,

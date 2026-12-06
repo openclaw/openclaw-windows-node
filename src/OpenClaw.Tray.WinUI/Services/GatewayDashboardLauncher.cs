@@ -21,25 +21,14 @@ internal sealed class GatewayDashboardLauncher(
     internal const string FailureNotificationId = "setup-dashboard-launch";
 
     /// <summary>
-    /// The running tunnel comes from settings, while the credential comes from the active profile.
-    /// Returns the tunnel only when both describe the same forward; otherwise the Dashboard could verify
-    /// one profile's tunnel and send another profile's token through it, so this throws to fail closed.
+    /// The tunnel to start and verify belongs with the credential: the active profile's tunnel when a
+    /// profile is active, since legacy settings can be stale after a profile switch. Verifying that tunnel
+    /// means another profile's running forward on the same port fails the ownership check.
     /// Without an active profile, the legacy settings credential and tunnel belong together.
     /// </summary>
     internal static SshTunnelConfig? ResolveProfileTunnel(
-        bool hasActiveProfile, SshTunnelConfig? profileTunnel, SshTunnelConfig? settingsTunnel)
-    {
-        if (!hasActiveProfile)
-            return settingsTunnel;
-        if (profileTunnel is null && settingsTunnel is null)
-            return null;
-        // The browser-proxy flag adds a second forward but does not change the Gateway forward.
-        if (profileTunnel is null || settingsTunnel is null ||
-            profileTunnel with { IncludeBrowserProxyForward = false } !=
-                settingsTunnel with { IncludeBrowserProxyForward = false })
-            throw new InvalidOperationException("The active Gateway profile does not match the running SSH tunnel.");
-        return settingsTunnel;
-    }
+        bool hasActiveProfile, SshTunnelConfig? profileTunnel, SshTunnelConfig? settingsTunnel) =>
+        hasActiveProfile ? profileTunnel : settingsTunnel;
 
     public async Task<bool> OpenAsync(
         string? path = null, Action? authorizeDispatch = null, CancellationToken cancellationToken = default)

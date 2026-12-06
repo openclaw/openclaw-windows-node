@@ -406,48 +406,47 @@ public sealed class SetupDashboardHandoffTests
 
     private static readonly SshTunnelConfig ProfileATunnel = new("userA", "hostA", 18789, 19001);
 
-    // Switching saved profiles changes the active record (and its token) but not the settings tunnel
-    // that ssh runs. With the same forward port, profile A's tunnel would pass the ownership check and
-    // carry profile B's token, so the Dashboard fails closed unless both describe the same tunnel.
+    private static readonly SshTunnelConfig ProfileBTunnel = new("userB", "hostB", 18789, 19001);
+
+    // Switching saved profiles changes the active record (and its token) but can leave legacy SSH settings
+    // describing profile A. The Dashboard starts and verifies the active record's tunnel, the same way the
+    // ownership check compares the running ssh config. If profile A's tunnel is still the one running on the
+    // shared port (the restart did not happen), it must not carry profile B's token.
     [Theory]
-    [InlineData("other profile tunnel")]
-    [InlineData("profile without tunnel")]
-    [InlineData("settings without tunnel")]
-    public async Task ActiveProfileTunnelDifferentFromRunningTunnel_FailsClosedWithoutBrowserDispatch(string mismatch)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProfileSwitchWithStaleSettings_OpensOnlyThroughActiveProfileTunnel(bool tunnelRestarts)
     {
-        var (record, settings) = mismatch switch
-        {
-            "other profile tunnel" => (new SshTunnelConfig("userB", "hostB", 18789, 19001), ProfileATunnel),
-            "profile without tunnel" => ((SshTunnelConfig?)null, ProfileATunnel),
-            _ => (ProfileATunnel, (SshTunnelConfig?)null),
-        };
+        SshTunnelConfig? running = ProfileATunnel;
+        SshTunnelConfig? Resolve() => GatewayDashboardLauncher.ResolveProfileTunnel(
+            hasActiveProfile: true, profileTunnel: ProfileBTunnel, settingsTunnel: ProfileATunnel);
         var steps = new List<string>();
         var failures = 0;
         var launcher = new GatewayDashboardLauncher(
             () =>
             {
                 steps.Add("tunnel");
-                GatewayDashboardLauncher.ResolveProfileTunnel(true, record, settings);
+                if (tunnelRestarts)
+                    running = Resolve();
                 return true;
             },
             () => new("ws://localhost:19001", "profile-b-token", false, CredentialResolver.SourceSharedGatewayToken),
             _ => { steps.Add("browser"); return Task.FromResult(true); },
             () => failures++,
-            resolveSshTunnel: () => GatewayDashboardLauncher.ResolveProfileTunnel(true, record, settings),
-            waitForOwnedForward: (_, _) => Task.FromResult<long?>(7),
-            isForwardStillOwned: (_, _) => true);
+            resolveSshTunnel: Resolve,
+            waitForOwnedForward: (tunnel, _) => Task.FromResult<long?>(tunnel == running ? 7 : null),
+            isForwardStillOwned: (tunnel, generation) => tunnel == running && generation == 7);
 
-        Assert.False(await launcher.OpenAsync());
-        Assert.Equal(["tunnel"], steps);
-        Assert.Equal(1, failures);
+        Assert.Equal(tunnelRestarts, await launcher.OpenAsync());
+        Assert.Equal(tunnelRestarts ? ["tunnel", "browser"] : ["tunnel"], steps);
+        Assert.Equal(tunnelRestarts ? 0 : 1, failures);
     }
 
     [Fact]
-    public void ActiveProfileTunnel_MatchesRunningTunnelIgnoringBrowserProxyForward()
+    public void ProfileTunnel_IsTheOnlySourceWhenAProfileIsActive()
     {
-        Assert.Equal(ProfileATunnel, GatewayDashboardLauncher.ResolveProfileTunnel(
-            true, ProfileATunnel with { IncludeBrowserProxyForward = true }, ProfileATunnel));
-        Assert.Null(GatewayDashboardLauncher.ResolveProfileTunnel(true, null, null));
+        Assert.Equal(ProfileBTunnel, GatewayDashboardLauncher.ResolveProfileTunnel(true, ProfileBTunnel, ProfileATunnel));
+        Assert.Null(GatewayDashboardLauncher.ResolveProfileTunnel(true, null, ProfileATunnel));
         Assert.Equal(ProfileATunnel, GatewayDashboardLauncher.ResolveProfileTunnel(false, null, ProfileATunnel));
     }
 
