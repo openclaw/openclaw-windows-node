@@ -252,19 +252,6 @@ public class TokenSanitizerTests
     }
 
     [Theory]
-    [InlineData(@"\\fileserver\Users\otheruser\AppData\Local\openclaw.dll")]
-    [InlineData(@"\\fileserver\C$\Users\otheruser\AppData\Local\openclaw.dll")]
-    [InlineData(@"""\\\\fileserver\\Users\\otheruser\\AppData\\openclaw.dll""")]
-    public void SanitizeLogMessage_RedactsUncUserFolderPaths(string path)
-    {
-        var sanitized = TokenSanitizer.SanitizeLogMessage($"path={path}");
-
-        Assert.DoesNotContain("otheruser", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("fileserver", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("%UNC_USERPROFILE%", sanitized);
-    }
-
-    [Theory]
     [InlineData("/home/openclaw/.openclaw/sessions/abc123/session.jsonl")]
     [InlineData("/home/alice/.config/openclaw/gateway-health.json")]
     public void SanitizeLogMessage_RedactsLinuxHomePathVariants(string path)

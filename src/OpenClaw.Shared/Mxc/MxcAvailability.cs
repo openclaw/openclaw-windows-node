@@ -101,6 +101,25 @@ public sealed class MxcAvailability
     }
 
     private const string ProbeFailurePrefix = "[mxc] operation=probe-failed";
+    private static readonly TimeSpan ProbePathPatternTimeout = TimeSpan.FromMilliseconds(250);
+
+    // Reduces drive, UNC, \\?\ and multi-separator paths (including JSON-escaped forms) to their final
+    // segment, so probe diagnostics never carry user, share or server names. Rooted directory names may
+    // contain single spaces, such as `Program Files`; separators, quotes and line breaks end a path.
+    private static readonly System.Text.RegularExpressions.Regex ProbePathPattern = new(
+        """
+        (?<![^\s"'(=\[{,;])
+        (?:
+          (?:\\{2,}\?\\+(?:UNC\\+|[A-Za-z]:\\+)?|\\{2,}|[A-Za-z]:[\\/]+)
+          (?:[^\\/\s"'<>|*?:]+(?:\x20[^\\/\s"'<>|*?:]+)*[\\/]+)*
+          |
+          [^\\/\s"'<>|*?:=]*(?:[\\/]+[^\\/\s"'<>|*?:]+){1,}[\\/]+
+        )
+        (?<leaf>[^\\/\s"'<>|*?:,;)\]}]+)
+        """,
+        System.Text.RegularExpressions.RegexOptions.IgnorePatternWhitespace |
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        ProbePathPatternTimeout);
 
     // Exception members such as Message are virtual; a throwing override must not skip Probe's fallback result.
     private static string SafeFormatProbeFailure(Exception exception)
@@ -149,7 +168,7 @@ public sealed class MxcAvailability
         // Omit arbitrary Data and stack traces; only the SDK's documented fields are included.
         if (value?.Length > MaxDiagnosticInputChars)
             return "\"[oversized diagnostic omitted]\"";
-        var safe = TokenSanitizer.SanitizeLogMessage(value);
+        var safe = TokenSanitizer.SanitizeLogMessage(value is null ? null : ProbePathPattern.Replace(value, "${leaf}"));
         if (safe.Length > MaxDiagnosticFieldChars)
         {
             var cut = char.IsHighSurrogate(safe[MaxDiagnosticFieldChars - 1]) ?

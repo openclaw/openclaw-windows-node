@@ -93,13 +93,6 @@ public static class TokenSanitizer
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         RegexTimeout);
 
-    // UNC profiles such as `\\server\Users\alice` or `\\server\C$\Users\alice`, with the same escape
-    // variants. Another account's name is not caught by the current-user identity pass.
-    private static readonly Regex PathUncUserPattern = new(
-        @"\\{2,8}[^\\\s]+\\{1,4}(?:[^\\\s]+\\{1,4})?Users\\{1,4}[^\\\s]+",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
-        RegexTimeout);
-
     private static readonly Regex PathWindowsUserForwardSlashPattern = new(
         @"\b[A-Za-z]:/{1,4}Users/{1,4}[^/\s]+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
@@ -572,7 +565,6 @@ public static class TokenSanitizer
             }
         }
 
-        redacted = PathUncUserPattern.Replace(redacted, "%UNC_USERPROFILE%");
         redacted = PathWindowsUserPattern.Replace(redacted, "%USERPROFILE%");
         redacted = PathWindowsUserForwardSlashPattern.Replace(redacted, "%USERPROFILE%");
         redacted = PathWslMountedWindowsUserPattern.Replace(redacted, "%USERPROFILE%");

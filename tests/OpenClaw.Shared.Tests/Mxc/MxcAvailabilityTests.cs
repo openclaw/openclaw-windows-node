@@ -172,6 +172,25 @@ public class MxcAvailabilityTests
         Assert.Contains("remediation=\"Update Windows\"", warning);
     }
 
+    [Theory]
+    [InlineData(@"Load failed: \\fileserver\Users\Other User\AppData\mxc.dll", "message=\"Load failed: mxc.dll\"")]
+    [InlineData(@"Load failed: \\?\UNC\fileserver\share\otheruser\mxc.dll", "message=\"Load failed: mxc.dll\"")]
+    [InlineData(@"Load failed: C:\Program Files\OpenClaw\mxc.dll (126)", "message=\"Load failed: mxc.dll (126)\"")]
+    [InlineData("""{"path":"\\\\fileserver\\Users\\otheruser\\mxc.dll","code":126} retry later""",
+        "message=\"{\\\"path\\\":\\\"mxc.dll\\\",\\\"code\\\":126} retry later\"")]
+    [InlineData("Plain probe failure: access/denial, code 5.", "message=\"Plain probe failure: access/denial, code 5.\"")]
+    [InlineData("first line\nsecond line", "message=\"first line\\u000Asecond line\"")]
+    public void ProbeFailure_ReducesPathsToFinalSegment(string message, string expected)
+    {
+        var logger = new ProbeLogger();
+        MxcAvailability.Probe(logger, () => throw new DllNotFoundException(message), () => false, () => true);
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains(expected, warning);
+        Assert.DoesNotContain("fileserver", warning);
+        Assert.DoesNotContain("otheruser", warning);
+    }
+
     private sealed class ThrowingMessageException : DllNotFoundException
     {
         public override string Message => throw new InvalidOperationException("message unavailable");
