@@ -1,7 +1,9 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using OpenClaw.Shared;
 using OpenClawTray.Controls;
 using OpenClawTray.Pages;
 
@@ -91,23 +93,21 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
             try
             {
                 UnlockEditing(page);
-                using var schema = JsonDocument.Parse("""
-                    {"type":"object","properties":{"a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}}}}
-                    """);
-                page.UpdateConfigSchema(schema.RootElement);
+                var gateway = UseGateway(page);
+                page.UpdateConfigSchema(UrlsSchema.RootElement);
                 using var first = JsonDocument.Parse("""{"hash":"first","parsed":{"a":{"urls":["one"]}}}""");
                 page.UpdateConfig(first.RootElement);
                 await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
-                var detail = Assert.IsAssignableFrom<Panel>(page.FindName("DetailPanel"));
-                Assert.Single(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.Equal("""{"urls":["one"]}""", ShownConfig(page).GetRawText());
 
                 using var unusable = JsonDocument.Parse("""{"hash":"bad","parsed":null}""");
                 page.UpdateConfig(unusable.RootElement);
-                Assert.Empty(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.Empty(Detail(page).Children.OfType<SchemaConfigEditor>());
+                Assert.Equal(Visibility.Visible, Placeholder(page).Visibility);
 
                 // Opening a section while the config is unusable must not mount an editor either.
                 await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
-                Assert.Empty(detail.Children.OfType<SchemaConfigEditor>());
+                Assert.Empty(Detail(page).Children.OfType<SchemaConfigEditor>());
 
                 // A late event from the old editor has no valid base, so it must not be staged.
                 using var removal = JsonDocument.Parse("[]");
@@ -117,10 +117,13 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
                 page.UpdateConfig(recovered.RootElement);
                 await ui.YieldToRenderAsync();
 
-                var pending = (System.Collections.IDictionary)typeof(ConfigPage)
-                    .GetField("_pendingChanges", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
-                Assert.Empty(pending);
+                Assert.Equal("""{"urls":["one","two"]}""", ShownConfig(page).GetRawText());
+                Assert.Equal(Visibility.Collapsed, Placeholder(page).Visibility);
+                Assert.Empty(Pending(page));
                 Assert.Equal("recovered", BaseHash(page));
+
+                await Save(page);
+                Assert.Empty(gateway.Patches);
             }
             finally
             {
@@ -129,6 +132,159 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Fact]
+    public async Task ADraftStagedBeforeAnUnusableConfigKeepsItsOriginalBase()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                page.UpdateConfigSchema(UrlsSchema.RootElement);
+                using var first = JsonDocument.Parse("""{"hash":"first","parsed":{"a":{"urls":["one","two"]}}}""");
+                page.UpdateConfig(first.RootElement);
+                await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
+                using var kept = JsonDocument.Parse("""["one"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+
+                using var unusable = JsonDocument.Parse("""{"hash":"bad","parsed":null}""");
+                page.UpdateConfig(unusable.RootElement);
+                Assert.Equal("first", BaseHash(page));
+
+                using var recovered = JsonDocument.Parse("""{"hash":"recovered","parsed":{"a":{"urls":["one","two","three"]}}}""");
+                page.UpdateConfig(recovered.RootElement);
+                await ui.YieldToRenderAsync();
+                Assert.Equal("first", BaseHash(page));
+                Assert.Single(Pending(page));
+
+                // The draft is sent with the hash it was made against, so Gateway rejects it rather than
+                // deleting "three", which the user never saw.
+                await Save(page);
+                var patch = Assert.Single(gateway.Patches);
+                Assert.Equal("first", patch.BaseHash);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task OpeningASectionBeforeTheFirstConfigDoesNotMountAnEditor()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                UseGateway(page);
+                page.UpdateConfigSchema(UrlsSchema.RootElement);
+                using var empty = JsonDocument.Parse("{}");
+
+                await ShowDetail(page, "a", empty.RootElement);
+
+                Assert.Empty(Detail(page).Children.OfType<SchemaConfigEditor>());
+                Assert.Equal(Visibility.Visible, Placeholder(page).Visibility);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task ARemovalFromAListTheSaveBaseDoesNotHaveIsRefused()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{
+                      "a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}},
+                      "b":{"type":"object","properties":{"n":{"type":"integer"}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                const string configA = """{"a":{"urls":["x","y"]},"b":{"n":1}}""";
+                using var first = JsonDocument.Parse($$"""{"hash":"A","parsed":{{configA}}}""");
+                page.UpdateConfig(first.RootElement);
+                await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
+
+                // A draft elsewhere pins the save base to A.
+                Apply(page, "b.n", 2, error: null);
+
+                // The Gateway moves to B, and the open editor shows B's list.
+                using var second = JsonDocument.Parse("""{"hash":"B","parsed":{"a":{"urls":["x","z"]},"b":{"n":1}}}""");
+                page.UpdateConfig(second.RootElement);
+                Assert.Equal("""{"urls":["x","z"]}""", ShownConfig(page).GetRawText());
+                Assert.Equal("A", BaseHash(page));
+
+                // The user removes "z" from the list they can see.
+                using var kept = JsonDocument.Parse("""["x"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+
+                // The Gateway returns to A, so A's hash would be accepted, and "y" was never shown.
+                using var back = JsonDocument.Parse($$"""{"hash":"A","parsed":{{configA}}}""");
+                page.UpdateConfig(back.RootElement);
+                await ui.YieldToRenderAsync();
+
+                await Save(page);
+
+                Assert.Empty(gateway.Patches);
+                Assert.Equal(2, Pending(page).Count);
+                var status = Assert.IsType<InfoBar>(page.FindName("StatusInfoBar"));
+                Assert.Contains("a.urls", status.Message);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private static readonly JsonDocument UrlsSchema = JsonDocument.Parse("""
+        {"type":"object","properties":{"a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}}}}
+        """);
+
+    private static ConfigSaveGatewayProxy UseGateway(ConfigPage page)
+    {
+        var client = DispatchProxy.Create<IOperatorGatewayClient, ConfigSaveGatewayProxy>();
+        typeof(ConfigPage).GetField("_gatewayClientOverride", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(page, new Func<IOperatorGatewayClient?>(() => client));
+        return (ConfigSaveGatewayProxy)(object)client;
+    }
+
+    private static Task Save(ConfigPage page) =>
+        (Task)typeof(ConfigPage).GetMethod("OnSaveAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, [])!;
+
+    private static Panel Detail(ConfigPage page) => Assert.IsAssignableFrom<Panel>(page.FindName("DetailPanel"));
+
+    private static FrameworkElement Placeholder(ConfigPage page) =>
+        Assert.IsAssignableFrom<FrameworkElement>(typeof(ConfigPage)
+            .GetField("DetailPlaceholder", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
+
+    private static JsonElement ShownConfig(ConfigPage page)
+    {
+        var editor = Assert.Single(Detail(page).Children.OfType<SchemaConfigEditor>());
+        return (JsonElement)typeof(SchemaConfigEditor)
+            .GetField("_config", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
+    }
+
+    private static System.Collections.IDictionary Pending(ConfigPage page) =>
+        (System.Collections.IDictionary)typeof(ConfigPage)
+            .GetField("_pendingChanges", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
     private static Task ShowDetail(ConfigPage page, string path, JsonElement element) =>
         (Task)typeof(ConfigPage).GetMethod("ShowDetailWithProgress", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(page, [path, element])!;
@@ -162,5 +318,28 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         var stateType = field.FieldType.GetGenericArguments()[0];
         var readWrite = Expression.Constant(Enum.Parse(stateType, "ReadWrite"), stateType);
         field.SetValue(page, Expression.Lambda(field.FieldType, readWrite).Compile());
+    }
+}
+
+/// <summary>Records config writes so tests can check what a Save would send to the Gateway.</summary>
+public class ConfigSaveGatewayProxy : DispatchProxy
+{
+    public List<(JsonElement Config, string? BaseHash, IReadOnlyList<string>? ReplacePaths)> Patches { get; } = [];
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        switch (method!.Name)
+        {
+            case "get_GrantedOperatorScopes": return new[] { "operator.admin" };
+            case "PatchConfigDetailedAsync":
+                Patches.Add((((JsonElement)args![0]!).Clone(), (string?)args[1], (IReadOnlyList<string>?)args[3]));
+                return Task.FromResult(new ConfigPatchResult { Error = "recorded by test" });
+            case "RequestConfigAsync": case "RequestConfigSchemaAsync": return Task.CompletedTask;
+            default:
+                if (method.Name.StartsWith("add_", StringComparison.Ordinal) ||
+                    method.Name.StartsWith("remove_", StringComparison.Ordinal))
+                    return null;
+                throw new NotSupportedException(method.Name);
+        }
     }
 }

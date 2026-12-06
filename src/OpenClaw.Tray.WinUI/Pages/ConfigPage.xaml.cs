@@ -48,6 +48,14 @@ public sealed partial class ConfigPage : Page
     private IOperatorGatewayClient? _permissionClient;
     // Test seam: mounted UI tests have no App or Gateway, so they set this to exercise unlocked editing.
     private Func<ConfigPermissionState>? _permissionStateOverride = null;
+    // Test seam: mounted UI tests have no App, so they supply the Gateway client config updates and Save use.
+    private Func<IOperatorGatewayClient?>? _gatewayClientOverride = null;
+    private IOperatorGatewayClient? GatewayClient =>
+        _gatewayClientOverride is { } client ? client() : CurrentApp.GatewayClient;
+    // The config the open editor was rendered from, and for each draft path the config its editor showed when the
+    // draft started. A removal is checked against what the user saw, not a save base the editor never displayed.
+    private ConfigEditorSnapshot _detailRenderedFrom = ConfigEditorSnapshot.Empty;
+    private readonly Dictionary<string, JsonElement> _draftOrigins = new(StringComparer.Ordinal);
 
     private string _selectedPath = "";
     private string? _searchPath;
@@ -174,7 +182,7 @@ public sealed partial class ConfigPage : Page
                     ConfigSubtitle.Text = Lf("ConfigPage_EditingPathFormat", pathEl.GetString());
 
                 _loading = false;
-                SetInfoBarOpen(ConnectionInfoBar, CurrentApp.GatewayClient == null);
+                SetInfoBarOpen(ConnectionInfoBar, GatewayClient == null);
                 UpdatePermissionBanner();
                 RenderTree();
                 RestoreSelectedDetail();
@@ -432,6 +440,7 @@ public sealed partial class ConfigPage : Page
         DetailPanel.Children.Clear();
         DetailPlaceholder.Visibility = Visibility.Collapsed;
         _selectedPath = path;
+        _detailRenderedFrom = _serverSnapshot;
         DetailBreadcrumb.Text = BuildBreadcrumb(path);
         DetailPath.Text = string.IsNullOrEmpty(path) ? "Full config" : FriendlyLabel(path.Split('.').Last());
 
@@ -528,17 +537,21 @@ public sealed partial class ConfigPage : Page
         if (_pendingChanges.Count == 0 && _validationErrors.Count == 0 && _serverSnapshot.HasRoot)
             _editSnapshot = _serverSnapshot;
 
+        var shown = _detailRenderedFrom.HasRoot ? _detailRenderedFrom : _serverSnapshot;
         foreach (var (path, value) in args.Changes)
         {
             var fullPath = string.IsNullOrEmpty(sectionPath) ? path : $"{sectionPath}.{path}";
             if (ReferenceEquals(value, SchemaConfigEditor.RemovePendingValue))
             {
                 _pendingChanges.Remove(fullPath);
+                _draftOrigins.Remove(fullPath);
                 _validationErrors.Remove(fullPath);
             }
             else
             {
                 _pendingChanges[fullPath] = value;
+                if (shown.HasRoot)
+                    _draftOrigins.TryAdd(fullPath, shown.Root);
             }
         }
 
@@ -584,7 +597,7 @@ public sealed partial class ConfigPage : Page
             return;
         }
 
-        var client = CurrentApp.GatewayClient;
+        var client = GatewayClient;
         if (client == null)
         {
             ShowStatus(
@@ -626,8 +639,7 @@ public sealed partial class ConfigPage : Page
 
         try
         {
-            var plan = ConfigEditorModel.PrepareSave(
-                saveBase.Root, _pendingChanges, _staleEditBase.HasRoot ? _staleEditBase.Root : null);
+            var plan = ConfigEditorModel.PrepareSave(saveBase.Root, _pendingChanges, DraftEditBase(saveBase));
             if (plan.Conflicts.Count > 0)
             {
                 ShowStatus(
@@ -681,6 +693,7 @@ public sealed partial class ConfigPage : Page
             }
 
             _pendingChanges.Clear();
+            _draftOrigins.Clear();
             _validationErrors.Clear();
             _editSnapshot = ConfigEditorSnapshot.Empty;
             _staleEditBase = ConfigEditorSnapshot.Empty;
@@ -770,6 +783,7 @@ public sealed partial class ConfigPage : Page
     private void OnDiscardChanges(object sender, RoutedEventArgs e)
     {
         _pendingChanges.Clear();
+        _draftOrigins.Clear();
         _validationErrors.Clear();
         _editSnapshot = ConfigEditorSnapshot.Empty;
         _staleEditBase = ConfigEditorSnapshot.Empty;
@@ -786,6 +800,7 @@ public sealed partial class ConfigPage : Page
     private void OnResetSection(object sender, RoutedEventArgs e)
     {
         RemoveSectionEntries(_selectedPath, _pendingChanges);
+        RemoveSectionEntries(_selectedPath, _draftOrigins);
         RemoveSectionEntries(_selectedPath, _validationErrors);
         if (_staleEditBase.HasRoot && _serverSnapshot.HasRoot)
             _staleEditBase = _staleEditBase with
@@ -1392,6 +1407,7 @@ public sealed partial class ConfigPage : Page
         _editSnapshot = ConfigEditorSnapshot.Empty;
         _staleEditBase = ConfigEditorSnapshot.Empty;
         _pendingChanges.Clear();
+        _draftOrigins.Clear();
         _validationErrors.Clear();
         _selectedPath = "";
         _showSchemaFallback = true;
@@ -1537,7 +1553,8 @@ public sealed partial class ConfigPage : Page
         if (renderVersion != _detailRenderVersion)
             return;
 
-        if (_lastConfig.HasValue && !_serverSnapshot.HasRoot)
+        // Before the first config, or after an unusable one, an editor would have nothing to diff its edits against.
+        if (!_serverSnapshot.HasRoot)
         {
             ClearDetailWithoutConfig();
             return;
@@ -1557,6 +1574,19 @@ public sealed partial class ConfigPage : Page
             if (renderVersion == _detailRenderVersion)
                 DetailLoadingOverlay.Visibility = Visibility.Collapsed;
         }
+    }
+
+    // Each draft path is compared with what its editor showed, so a removal from a list that differs from the save
+    // base (after a push, or a stale rejection) is reported as a conflict instead of deleting unseen entries.
+    private JsonElement? DraftEditBase(ConfigEditorSnapshot saveBase)
+    {
+        JsonElement? editBase = _staleEditBase.HasRoot ? _staleEditBase.Root : null;
+        foreach (var (path, shown) in _draftOrigins.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            if (_pendingChanges.ContainsKey(path))
+                editBase = ConfigEditorModel.RebaseSection(editBase ?? saveBase.Root, shown, path);
+        }
+        return editBase;
     }
 
     // An editor rendered from an earlier config must not stay editable once the Gateway sends one without a usable root.
