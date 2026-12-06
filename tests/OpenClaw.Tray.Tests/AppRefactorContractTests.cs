@@ -660,16 +660,19 @@ public sealed class AppRefactorContractTests
         var method = ExtractMethod(source, "OnSavedRowOpenDashboardAsync");
 
         // Every SSH-tunnel record returns before the direct LaunchUriAsync: the active one through the
-        // tray launcher (which verifies ssh owns the forward), an inactive one with a token is blocked.
+        // tray launcher (which verifies ssh owns the forward), every inactive one is blocked.
         var sshBranch = method[method.IndexOf("if (rec.SshTunnel is not null)", StringComparison.Ordinal)..];
         sshBranch = sshBranch[..sshBranch.IndexOf("GatewayDashboardUrlBuilder.TryBuild(", StringComparison.Ordinal)];
+        sshBranch = sshBranch[..sshBranch.IndexOf("if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))", StringComparison.Ordinal)];
         AssertInOrder(sshBranch,
             "_gatewayRegistry?.GetActive()?.Id == rec.Id",
             "((IAppCommands)CurrentApp).TryOpenDashboardAsync()",
             "return;",
-            "!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken)",
             "CurrentApp.ShowTransientConnectionError(",
+            "LocalizationHelper.GetString(\"ConnectionPage_SavedDashboardSshTunnelInactive\")",
             "return;");
+        // The inactive block must not depend on whether the record carries a token.
+        Assert.DoesNotContain("OperatorSharedGatewayToken", sshBranch);
         Assert.DoesNotContain("LaunchUriAsync", sshBranch);
         Assert.DoesNotContain("EnsureStarted", sshBranch);
         Assert.True(method.IndexOf("if (rec.SshTunnel is not null)", StringComparison.Ordinal) <

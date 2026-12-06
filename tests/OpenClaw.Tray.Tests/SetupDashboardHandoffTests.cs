@@ -173,6 +173,7 @@ public sealed class SetupDashboardHandoffTests
         public string Token = "shared";
         public SshTunnelConfig Tunnel = DashboardTunnel;
         public long Generation = 7;
+        public bool LifecycleInProgress;
     }
 
     private static GatewayDashboardLauncher ForwardLauncher(
@@ -201,7 +202,8 @@ public sealed class SetupDashboardHandoffTests
                 return forwardOwned ? generation : null;
             },
             isForwardStillOwned: (tunnel, generation) =>
-                tunnel == profile.Tunnel && generation == profile.Generation);
+                tunnel == profile.Tunnel && generation == profile.Generation,
+            isGatewayLifecycleInProgress: () => profile.LifecycleInProgress);
     }
 
     [Theory]
@@ -363,6 +365,7 @@ public sealed class SetupDashboardHandoffTests
     [InlineData("tunnel replaced")]
     [InlineData("tunnel config changed")]
     [InlineData("profile switched")]
+    [InlineData("lifecycle lease acquired")]
     public async Task ChangeDuringForwardWait_FailsClosedWithoutBrowserDispatch(string change)
     {
         var steps = new List<string>();
@@ -375,6 +378,8 @@ public sealed class SetupDashboardHandoffTests
                 {
                     case "tunnel replaced": profile.Generation++; break;
                     case "tunnel config changed": profile.Tunnel = DashboardTunnel with { RemotePort = 18790 }; break;
+                    // A switch has taken the lease but not yet changed the credential, tunnel or generation.
+                    case "lifecycle lease acquired": profile.LifecycleInProgress = true; break;
                     default: profile.Token = "other-profile"; break;
                 }
                 return Task.CompletedTask;

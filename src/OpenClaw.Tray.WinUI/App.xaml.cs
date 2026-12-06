@@ -4404,7 +4404,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         ResolveDashboardSshTunnel,
         (tunnel, ct) => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, ct)
             ?? Task.FromResult<long?>(null),
-        (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true);
+        (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true,
+        () => _connectionManager?.IsManualGatewayLifecycleInProgress == true);
 
     // With an active profile, start or reuse its record's tunnel, as GatewayConnectionManager does. Legacy
     // settings can be stale after a profile switch, so they apply only when no profile is active.

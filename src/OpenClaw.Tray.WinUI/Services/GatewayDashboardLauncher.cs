@@ -16,7 +16,8 @@ internal sealed class GatewayDashboardLauncher(
     Action? reportOpened = null,
     Func<SshTunnelConfig?>? resolveSshTunnel = null,
     Func<SshTunnelConfig, CancellationToken, Task<long?>>? waitForOwnedForward = null,
-    Func<SshTunnelConfig, long, bool>? isForwardStillOwned = null)
+    Func<SshTunnelConfig, long, bool>? isForwardStillOwned = null,
+    Func<bool>? isGatewayLifecycleInProgress = null)
 {
     internal const string FailureNotificationId = "setup-dashboard-launch";
 
@@ -47,8 +48,10 @@ internal sealed class GatewayDashboardLauncher(
             authorizeDispatch?.Invoke();
             // The forward wait yields, so the profile or tunnel can change before this continuation runs.
             // Recheck the same credential, tunnel and ssh generation with no await before dispatch.
+            // A switch that has taken the lifecycle lease may not have changed any of them yet.
             if (forwardGeneration is { } generation &&
-                (!Equals(resolveCredential(), credential) ||
+                (isGatewayLifecycleInProgress?.Invoke() == true ||
+                 !Equals(resolveCredential(), credential) ||
                  !Equals(resolveSshTunnel?.Invoke(), tunnel) ||
                  isForwardStillOwned?.Invoke(tunnel!, generation) != true))
                 throw new InvalidOperationException("The Gateway profile or tunnel changed before the Dashboard opened.");

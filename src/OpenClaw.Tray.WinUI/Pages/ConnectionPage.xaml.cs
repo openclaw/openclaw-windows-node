@@ -2687,12 +2687,9 @@ public sealed partial class ConnectionPage : Page
                     await ((IAppCommands)CurrentApp).TryOpenDashboardAsync();
                     return;
                 }
-                if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
-                {
-                    CurrentApp.ShowTransientConnectionError(
-                        "Dashboard blocked because this saved gateway uses an SSH tunnel that is not active. Connect to it first.");
-                    return;
-                }
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardSshTunnelInactive"));
+                return;
             }
 
             if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
