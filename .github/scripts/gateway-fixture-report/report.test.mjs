@@ -90,6 +90,17 @@ test("publishes only failed-test images, leaving passed captures in the diagnost
   await assert.rejects(readdir(uploads[0].directory), { code: "ENOENT" });
 });
 
+test("names the shard's own diagnostic archive", async (t) => {
+  const root = await fixture(t);
+  await capture(root, failedRun, ["failure.png"], "failed");
+  await trx(root);
+  const report = summary();
+  await publishScreenshots({ root, runUrl, summary: report, archive: "test-results-gateway-fixture-shard",
+    artifactClient: { async uploadArtifact() { return { id: 7 }; } } });
+  assert.ok(report.body.includes("**test-results-gateway-fixture-shard**"));
+  assert.ok(!report.body.includes("**test-results-gateway-fixture**"));
+});
+
 test("successful runs produce no preview summary or uploads, even above the preview budget", async (t) => {
   const root = await fixture(t);
   await capture(root, passedRun, Array.from({ length: 451 }, (_, index) => `${index}.png`));
@@ -153,6 +164,14 @@ test("malformed evidence is not silently treated as a successful empty report", 
   const root = await fixture(t);
   await writeFile(path.join(root, "bad.trx"), "<TestRun><Results></TestRun>");
   await assert.rejects(collectScreenshots(root), /closing tag|Invalid/i);
+});
+
+test("pins cross-spawn past the Windows batch argument breakout", async () => {
+  const lock = JSON.parse(await readFile(new URL("./package-lock.json", import.meta.url), "utf8"));
+  const pinned = lock.packages["node_modules/cross-spawn"];
+  assert.ok(pinned, "package-lock.json must pin cross-spawn");
+  const [major, minor] = pinned.version.split(".").map(Number);
+  assert.ok(major > 7 || (major === 7 && minor >= 1), pinned.version);
 });
 
 test("fails explicitly before uploading when the per-job image budget is exceeded", async (t) => {

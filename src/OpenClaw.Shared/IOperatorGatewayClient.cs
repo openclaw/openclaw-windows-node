@@ -49,6 +49,8 @@ public interface IOperatorGatewayClient
     event EventHandler<JsonElement>? CronEventReceived { add { } remove { } }
     /// <summary>Machine inventory may have changed (presence, pairing, runner inventory or config).</summary>
     event EventHandler<string>? SystemsInventoryChanged { add { } remove { } }
+    /// <summary>Gateway themes may have changed (<c>plugins.changed</c> or <c>users.prefs.changed</c>). Argument is the event name.</summary>
+    event EventHandler<string>? ThemeCatalogInvalidated { add { } remove { } }
     /// <summary>A node published new host statistics.</summary>
     event EventHandler<Systems.NodeHostStatsEvent>? NodeHostStatsReceived { add { } remove { } }
     event EventHandler<JsonElement>? AgentsListUpdated;
@@ -63,6 +65,8 @@ public interface IOperatorGatewayClient
 
     /// <summary>Advertised authenticated RPCs, not local node/MCP capabilities.</summary>
     IReadOnlyList<string> AdvertisedServerMethods => Array.Empty<string>();
+    /// <summary>Optional behaviors the Gateway advertised in hello-ok <c>features.capabilities</c>.</summary>
+    IReadOnlyList<string> AdvertisedServerCapabilities => Array.Empty<string>();
     /// <summary>Requests synthesized speech on the captured authenticated connection.</summary>
     Task<GatewaySpeechAudio> SynthesizeSpeechAsync(string text, long connectionEpoch, CancellationToken cancellationToken = default)
         => Task.FromException<GatewaySpeechAudio>(new GatewaySpeechException(GatewaySpeechFailure.Unsupported));
@@ -192,6 +196,13 @@ public interface IOperatorGatewayClient
     /// <summary>Sends only on the captured authenticated connection; refuses before transmission when the epoch changed.</summary>
     Task<JsonElement> SendWizardRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, int timeoutMs = 30000)
         => Task.FromException<JsonElement>(new NotSupportedException("Connection-bound requests are not supported by this gateway client."));
+    /// <summary>
+    /// Sends on the captured connection under one budget for queueing and the reply. Throws
+    /// <see cref="GatewayRequestNotSentException"/> when the frame was never written and
+    /// <see cref="GatewayRequestOutcomeUnknownException"/> when it may have been; never resends.
+    /// </summary>
+    Task<JsonElement> SendBoundedRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, TimeSpan budget, CancellationToken cancellationToken = default)
+        => Task.FromException<JsonElement>(new NotSupportedException("Bounded connection-bound requests are not supported by this gateway client."));
 
     // ─── Gateway protocol APIs ───
     // These ship with default implementations so adding them does not source-break
@@ -307,6 +318,12 @@ public interface IOperatorGatewayClient
     /// <summary>Fetches the authenticated user's avatar from the Gateway route. Older clients report Unsupported.</summary>
     Task<UserAvatarResult> ResolveUserAvatarAsync(string profileId, string? revision, CancellationToken cancellationToken = default)
         => Task.FromResult(UserAvatarResult.Of(UserAvatarStatus.Unsupported));
+    /// <summary>
+    /// Reads one text file from the connected Gateway's static Control UI (see <see cref="Themes.ControlUiTextReader"/>),
+    /// same-origin and under the Control UI root only. Null when unavailable; clients without HTTP access return null.
+    /// </summary>
+    Task<string?> ReadControlUiTextAsync(string path, string mediaType, int maxBytes, CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
 }
 
 public sealed record CronRunRequestResult(

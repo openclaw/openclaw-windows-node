@@ -12,8 +12,41 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using static Microsoft.UI.Reactor.Factories;
+using Windows.Foundation;
 
 namespace OpenClawTray.Chat;
+
+internal sealed class ChatDisclosureCloseTimerSet
+{
+    private readonly Dictionary<string, IDisposable> _timers = new(StringComparer.Ordinal);
+
+    internal void Schedule(string key, TimeSpan delay, Action action)
+    {
+        Cancel(key);
+        IDisposable? timer = null;
+        timer = DispatcherQueue.GetForCurrentThread().Schedule(delay, () =>
+        {
+            if (timer is null || !_timers.TryGetValue(key, out var current) || !ReferenceEquals(current, timer))
+                return;
+            _timers.Remove(key);
+            action();
+        });
+        _timers[key] = timer;
+    }
+
+    internal void Cancel(string key)
+    {
+        if (_timers.Remove(key, out var timer))
+            timer.Dispose();
+    }
+
+    internal void CancelAll()
+    {
+        foreach (var timer in _timers.Values)
+            timer.Dispose();
+        _timers.Clear();
+    }
+}
 
 /// <summary>
 /// Mounts the native Reactor chat tree into the existing XAML chat target.
@@ -27,6 +60,43 @@ public static class ReactorChatHostExtensions
                 System.Diagnostics.Debug.WriteLine("Dropped chat UI update because DispatcherQueue rejected the work item.");
         };
 
+    /// <summary>Runs <paramref name="action"/> once after <paramref name="delay"/>; dispose to cancel.</summary>
+    internal static IDisposable Schedule(this DispatcherQueue dispatcher, TimeSpan delay, Action action)
+    {
+        var timer = dispatcher.CreateTimer();
+        timer.Interval = delay;
+        timer.IsRepeating = false;
+        return new TimerLease(timer, action);
+    }
+
+    private sealed class TimerLease : IDisposable
+    {
+        private readonly DispatcherQueueTimer _timer;
+        private readonly TypedEventHandler<DispatcherQueueTimer, object> _tick;
+        private bool _disposed;
+
+        internal TimerLease(DispatcherQueueTimer timer, Action action)
+        {
+            _timer = timer;
+            _tick = (_, _) =>
+            {
+                Dispose();
+                action();
+            };
+            timer.Tick += _tick;
+            timer.Start();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _timer.Stop();
+            _timer.Tick -= _tick;
+        }
+    }
+
     /// <summary>Builds the reset-confirmation dialog closure and creates one
     /// <see cref="ChatComposerSession"/> from the
     /// resolved <paramref name="composerFactory"/>. Callers pass the returned session
@@ -39,13 +109,17 @@ public static class ReactorChatHostExtensions
         IChatComposerFactory composerFactory,
         IChatDataProvider provider,
         Func<CancellationToken, Action?, Task<string?>>? onVoiceRequest,
-        Action? onAttachClick,
+        Action<Action<IReadOnlyList<ChatAttachment>>>? onAttachClick,
         Action<bool>? onSpeakerMuteChanged,
         bool initialMuted,
         Action onSandboxSettingsClick,
         Action? onSessionNavigationStarting = null,
         Action<string, string?>? onSessionSelected = null,
-        Action<string>? onSpeechTargetChanged = null)
+        Action<string>? onSpeechTargetChanged = null,
+        Func<IDisposable>? beginModal = null,
+        Action<string>? onSessionCreated = null,
+        Action<string, string>? onSessionPromoted = null,
+        Action? onComposerChanged = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(composerFactory);
@@ -75,6 +149,7 @@ public static class ReactorChatHostExtensions
                 XamlRoot = target.XamlRoot,
             };
             dialog.PrimaryButtonStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+            using var modal = beginModal?.Invoke();
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
 
@@ -86,12 +161,15 @@ public static class ReactorChatHostExtensions
             onSessionNavigationStarting,
             onSessionSelected,
             SandboxSettingsNavigation: onSandboxSettingsClick,
-            SpeechTargetChanged: onSpeechTargetChanged);
+            SpeechTargetChanged: onSpeechTargetChanged,
+            SessionCreated: onSessionCreated,
+            SessionPromoted: onSessionPromoted,
+            ComposerChanged: onComposerChanged);
         return composerFactory.Create(provider, hostActions, initialMuted);
     }
 
     /// <summary>Transfers ownership of the session, including disposal if mounting fails.</summary>
-    public static MountedReactorChat MountReactorChat(
+    internal static MountedReactorChat MountReactorChat(
         this Window window,
         Border target,
         IChatDataProvider provider,
@@ -99,11 +177,14 @@ public static class ReactorChatHostExtensions
         string? initialThreadId = null,
         Func<string, Task>? onReadAloud = null,
         Action? onStopSpeaking = null,
-        Action<string>? onOpenCheckpoints = null,
         bool initialThreadIsExplicitSelection = true,
         IChatAgentRosterSource? agentRosterSource = null,
         string userDisplayName = "",
-        ImageSource? userProfilePicture = null)
+        ImageSource? userProfilePicture = null,
+        ChatDashboardBinding? dashboards = null,
+        bool compact = false,
+        bool askOpenClawAvailable = false,
+        Func<OpenClawReactorChatRootProps, OpenClawReactorChatRootProps>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(composerSession);
         MountedReactorChat? mounted = null;
@@ -129,11 +210,17 @@ public static class ReactorChatHostExtensions
                 initialThreadId,
                 onReadAloud,
                 onStopSpeaking,
-                onOpenCheckpoints,
                 InitialThreadIsExplicitSelection: initialThreadIsExplicitSelection,
                 AgentRosterSource: agentRosterSource,
                 UserDisplayName: userDisplayName,
-                UserProfilePicture: userProfilePicture);
+                UserProfilePicture: userProfilePicture,
+                Compact: compact)
+            {
+                Dashboards = dashboards,
+                AskOpenClawAvailable = askOpenClawAvailable,
+            };
+            if (configure is not null)
+                props = configure(props);
             var host = new ReactorHostControl();
             mounted = new MountedReactorChat(target, host, callbacks, props);
             host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
@@ -178,15 +265,55 @@ public sealed class MountedReactorChat(
         host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
     }
 
+    internal void ApplyAskOpenClawAvailable(bool available)
+    {
+        if (_disposed != 0 || props.AskOpenClawAvailable == available)
+            return;
+
+        props = props with { AskOpenClawAvailable = available };
+        host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
+    }
+
     internal string? CurrentThreadId => session.ViewModel.Inputs?.CurrentThread.Id;
+    internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
+
+    internal ChatConversationPanelState ConversationPanels => props.Panels;
 
     internal bool TrySelectSession(string sessionKey) => session.Controller.TrySelectSession(sessionKey);
+
+    internal void DiscardConversationDraft(string sessionKey) =>
+        session.Controller.DiscardConversationDraft(sessionKey);
+
+    internal void RegisterDraft(ChatDraft draft) => session.Controller.RegisterDraft(draft);
+
+    internal void MarkCreatedSession(string sessionKey) => session.Placement?.MarkCreatedSession(sessionKey);
 
     internal void InvalidatePendingSessionNavigation() => session.Controller.InvalidatePendingSessionNavigation();
 
     internal void CancelVoiceRecording() => session.Controller.CancelVoiceRecording();
 
     internal void SetHostVisible(bool visible) => session.SetHostVisible(visible);
+
+    internal void FocusInput() => session.RequestInputFocus();
+
+    /// <summary>
+    /// Best-effort composer prefill: never replaces text or attachments the user already has, never sends,
+    /// and never moves focus. Returns false when nothing was written.
+    /// </summary>
+    internal bool TryPrefillDraft(string text)
+    {
+        if (_disposed != 0 || string.IsNullOrWhiteSpace(text) ||
+            session.ViewModel.Draft.Length != 0 || session.ViewModel.PendingAttachments.Count != 0)
+            return false;
+        session.ViewModel.SetDraft(text);
+        return true;
+    }
+
+    internal void ClearComposerDraft()
+    {
+        if (_disposed == 0)
+            session.ViewModel.SetDraft(string.Empty);
+    }
 
     public void AttachFiles(IReadOnlyList<ChatAttachment> attachments) =>
         callbacks.AttachFiles?.Invoke(attachments);

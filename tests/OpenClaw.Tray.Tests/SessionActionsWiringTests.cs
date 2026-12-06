@@ -82,12 +82,8 @@ public sealed class SessionActionsWiringTests
     }
 
     [Fact]
-    public void ChatCompactionAction_OpensTheCurrentSessionsCheckpoints()
+    public void SessionCheckpoints_RemainAvailableOutsideTheTranscript()
     {
-        var root = ReadSource("src", "OpenClaw.Tray.WinUI", "Chat", "OpenClawReactorChatRoot.cs");
-        var host = ReadSource("src", "OpenClaw.Tray.WinUI", "Chat", "ReactorChatHostExtensions.cs");
-        var timeline = ReadSource("src", "OpenClaw.Tray.WinUI", "Chat", "ReactorChatTimeline.cs");
-        var chatPage = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ChatPage.xaml.cs");
         var sessions = ReadSource("src", "OpenClaw.Tray.WinUI", "Sessions", "SessionsHubController.cs");
         var checkpoints = ReadSource(
             "src",
@@ -95,14 +91,8 @@ public sealed class SessionActionsWiringTests
             "Dialogs",
             "SessionCheckpointDialogCoordinator.cs");
 
-        Assert.Contains("Action<string>? OnOpenCheckpoints", root);
-        Assert.Contains("Action<string>? onOpenCheckpoints", host);
-        Assert.Contains("row.Props.OnOpenCheckpoints!(sessionKey!)", timeline);
-        Assert.Contains("onOpenCheckpoints: OpenSessionCheckpoints", chatPage);
-        Assert.Contains("SessionCheckpointDialogCoordinator.ShowAsync", chatPage);
         Assert.Contains("SessionCheckpointDialogCoordinator.ShowAsync", sessions);
         Assert.Contains("XamlRoot = _xamlRoot", checkpoints);
-        Assert.DoesNotContain("ShowHub(\"sessions\")", chatPage);
     }
 
     [Fact]
@@ -158,6 +148,39 @@ public sealed class SessionActionsWiringTests
         Assert.Contains("controller.MainState(row)", menus);
         Assert.Contains("WorkspaceSessionMenuAction.Delete => permissions.CanDelete(row)", menus);
         Assert.Contains("WorkspaceSessionMenuAction.Reset or WorkspaceSessionMenuAction.Compact => permissions.IsAdmin", menus);
+    }
+
+    [Fact]
+    public void ConfirmedSessionDeletes_ReleaseRetainedWorkspaceDrafts()
+    {
+        var sessions = ReadSource("src", "OpenClaw.Tray.WinUI", "Sessions", "SessionsHubController.cs");
+        var page = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "SessionsPage.xaml.cs");
+        var app = ReadSource("src", "OpenClaw.Tray.WinUI", "App.xaml.cs");
+        var workspace = ReadSource("src", "OpenClaw.Tray.WinUI", "Windows", "WorkspaceWindow.xaml.cs");
+
+        sessions = sessions.Replace("\r\n", "\n");
+        page = page.Replace("\r\n", "\n");
+        Assert.Contains(
+            "if (outcome.Deleted)\n        {\n            CloseDetails(row.Key);\n            _host.SessionDeleted(row.Key);\n        }",
+            sessions);
+        Assert.Contains(
+            "void ISessionsHubHost.SessionDeleted(string sessionKey) =>\n        CurrentApp.NotifySessionDeleted(sessionKey);",
+            page);
+        Assert.Contains("internal void NotifySessionDeleted(string sessionKey)", app);
+        Assert.Contains("workspace.OnSessionDeleted(sessionKey);", app);
+        Assert.Contains("internal void OnSessionDeleted(string key) => LeaveSession(key);", workspace);
+
+        var responseAwareOperation = app.IndexOf(
+            "new WorkspaceSessionOperation(client, () => _connectionManager?.OperatorClient)",
+            StringComparison.Ordinal);
+        Assert.True(responseAwareOperation >= 0);
+        var confirmationPrompt = app.IndexOf("await ConfirmSessionActionAsync(", responseAwareOperation, StringComparison.Ordinal);
+        Assert.True(confirmationPrompt > responseAwareOperation);
+        var confirmedDelete = app.IndexOf("await deleteOperation.DeleteAsync(sessionKey);", confirmationPrompt, StringComparison.Ordinal);
+        Assert.True(confirmedDelete > confirmationPrompt);
+        var deleteNotification = app.IndexOf("NotifySessionDeleted(sessionKey);", confirmedDelete, StringComparison.Ordinal);
+        Assert.True(deleteNotification > confirmedDelete);
+        Assert.DoesNotContain("client.DeleteSessionAsync(sessionKey, deleteTranscript: true)", app);
     }
 
     [Fact]

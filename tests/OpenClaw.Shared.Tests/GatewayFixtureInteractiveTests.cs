@@ -126,6 +126,24 @@ public sealed partial class GatewayFixtureProtocolTests
         Assert.Equal(expectedHistory, history.GetProperty("messages").GetArrayLength());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Interactive_ChatOnlyAssistantTextCapOmitsAgentAssistantText(bool chatOnly)
+    {
+        var token = CreateToken();
+        await using var server = await StartInteractiveAsync(token);
+        server.Interactive!.Playback.Select("streaming");
+        await using var peer = await FixturePeer.ConnectAsync(server, token,
+            caps: chatOnly ? ["chat-only-assistant-text"] : null);
+        await peer.RequestAsync("chat.send", SendParams("one"));
+        var frames = await peer.ThroughAsync(e => IsChat(e, "final"));
+        Assert.Contains(frames, e => IsChat(e, "delta"));
+        var agentText = frames.Any(e => e.GetProperty("event").GetString() == "agent" &&
+            e.GetProperty("payload").GetProperty("stream").GetString() == "assistant");
+        Assert.Equal(!chatOnly, agentText);
+    }
+
     [Fact]
     public async Task Interactive_SendRejectionDoesNotPersistInputOrConsumeIdempotency()
     {
@@ -422,7 +440,10 @@ public sealed partial class GatewayFixtureProtocolTests
         var id = frames[^1].GetProperty("payload").GetProperty("id").GetString();
         await peer.RequestAsync("question.resolve", new { id, cancel = true });
         await peer.ThroughAsync(e => IsChat(e, "final"));
-        Assert.Equal(2, (await peer.RequestAsync("question.list", new { })).GetProperty("questions").GetArrayLength());
+        var pending = Assert.Single((await peer.RequestAsync("question.list", new { })).GetProperty("questions").EnumerateArray());
+        Assert.Equal("fixture-question-2", pending.GetProperty("id").GetString());
+        var generated = await peer.RequestAsync("question.get", new { id });
+        Assert.Equal("cancelled", generated.GetProperty("question").GetProperty("status").GetString());
         server.Interactive.ThrowIfFaulted();
     }
 
@@ -460,6 +481,47 @@ public sealed partial class GatewayFixtureProtocolTests
 
     private static Task<FixtureGatewayServer> StartInteractiveAsync(string token) =>
         FixtureGatewayServer.StartAsync(GatewayScenario.CreateInteractive(), token, eventDelay: TimeSpan.FromMilliseconds(10));
+
+    [Fact]
+    public async Task Interactive_DisposeCancelsUnusedInterception()
+    {
+        await using var server = await StartInteractiveAsync(CreateToken());
+        var intercepted = server.InterceptNextRequest("question.resolve");
+        await server.DisposeAsync().AsTask().WaitAsync(Deadline);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => intercepted.WaitAsync(Deadline));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Interactive_InterceptionCannotBypassHeldResponse(bool heldAbort)
+    {
+        var token = CreateToken();
+        var server = await StartInteractiveAsync(token);
+        Task<JsonElement> intercepted;
+        try
+        {
+            if (heldAbort) server.HoldChatAborts();
+            else server.HoldResponses("chat.abort");
+            intercepted = server.InterceptNextRequest("chat.abort");
+            await using var peer = await FixturePeer.ConnectAsync(server, token);
+            peer.ExpectServerShutdown();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => peer.RequestAsync(
+                "chat.abort", new { sessionKey = GatewayScenario.EmptySessionKey, runId = "held" }));
+        }
+        catch
+        {
+            // The passing path asserts the disposal fault below. An early failure must still release the server.
+            try { await server.DisposeAsync().AsTask().WaitAsync(Deadline); } catch { }
+            throw;
+        }
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => server.DisposeAsync().AsTask().WaitAsync(Deadline));
+        Assert.Equal("Intercepting chat.abort would bypass its response gate.", error.Message);
+        var conflict = Assert.Single(server.UnexpectedRequests);
+        Assert.Equal(("chat.abort", "error:GATE_CONFLICT"), (conflict.Method, conflict.Outcome));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => intercepted.WaitAsync(Deadline));
+    }
 
     [Fact]
     public async Task Interactive_ActiveSessionReadAcknowledgementsRespectCasAndResetInvalidatesRetry()
@@ -574,7 +636,8 @@ public sealed partial class GatewayFixtureProtocolTests
         public void ExpectServerShutdown() => _expectServerShutdown = true;
 
         public static async Task<FixturePeer> ConnectAsync(FixtureGatewayServer server, string token,
-            Func<ClientWebSocket, Memory<byte>, CancellationToken, ValueTask<ValueWebSocketReceiveResult>>? receive = null)
+            Func<ClientWebSocket, Memory<byte>, CancellationToken, ValueTask<ValueWebSocketReceiveResult>>? receive = null,
+            string[]? caps = null)
         {
             var peer = new FixturePeer { _receive = receive };
             await peer._socket.ConnectAsync(server.Endpoint, peer._lifetime.Token);
@@ -584,6 +647,7 @@ public sealed partial class GatewayFixtureProtocolTests
             {
                 minProtocol = 4, maxProtocol = 4, role = "operator", auth = new { token },
                 client = new { id = "fixture-protocol-test" },
+                caps = caps ?? [],
                 device = new { id = "fixture-device", publicKey = "synthetic", signature = "synthetic", nonce = challenge.GetProperty("payload").GetProperty("nonce").GetString() }
             });
             return peer;

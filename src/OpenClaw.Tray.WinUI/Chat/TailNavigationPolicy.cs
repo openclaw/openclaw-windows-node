@@ -24,6 +24,12 @@ internal readonly record struct InitialTailNavigationRequest(int Version)
 
 internal static class TailNavigationPolicy
 {
+    private const double TailVisibilityTolerance = 1;
+
+    // Unlike follow intent, landing must reject overshoot after the extent shrinks.
+    public static bool IsAtBottom(double verticalOffset, double scrollableHeight) =>
+        Math.Abs(scrollableHeight - verticalOffset) <= TailVisibilityTolerance;
+
     public static bool TryCapture(
         int tailIndex,
         string? displayedTailKey,
@@ -317,11 +323,189 @@ internal sealed class InitialTailConfirmation
     }
 }
 
+internal enum InitialTailVerdict
+{
+    Wait,
+    Reissue,
+    Exhausted,
+    Done,
+}
+
+// A confirmed landing can precede a later projection of the same request (for example
+// a restored session that renders two rows, then four). The follow and reflow paths
+// that handle that growth do not verify their outcome, and a reflow can cancel the
+// staged follow bring, so the view could stay at the old offset while following.
+// For one bounded window after the landing, a settled view that is following but not
+// at the tail after the tail grew re-issues the staged tail bring. Without growth, a
+// following view near the tail is the reader's position and is left alone. The budget
+// is fixed for the window, never replenished, and the window never resumes once it ends.
+internal sealed class InitialTailVerification
+{
+    public const int MaxReissues = 2;
+    public const int MaxObservedFrames = InitialTailConfirmation.MaxObservedFrames;
+
+    private int _generation;
+    private bool _active;
+    private bool _reissuePending;
+    private bool _tailGrew;
+    private int _observedFrames;
+    private int _settledFrames;
+    private int _reissues;
+
+    public int Start()
+    {
+        _active = true;
+        _reissuePending = false;
+        _tailGrew = false;
+        _observedFrames = 0;
+        _settledFrames = 0;
+        _reissues = 0;
+        return ++_generation;
+    }
+
+    public void Stop()
+    {
+        _active = false;
+        _reissuePending = false;
+        _generation++;
+    }
+
+    public bool IsCurrent(int generation) => _active && generation == _generation;
+
+    public void GeometryChanged() => _settledFrames = 0;
+
+    // A later projection changed the tail row or grew the extent after the landing.
+    public void TailGrew()
+    {
+        if (_active)
+            _tailGrew = true;
+    }
+
+    // Any arrival at the tail settles the growth; only new growth can owe another re-issue,
+    // so a reader who then moves slightly away is not pulled back.
+    public void ReachedTail() => _tailGrew = false;
+
+    // A queued or realizing re-issue still has growth to recover; arrival at the tail revokes it.
+    public bool OwesReissue => _active && _tailGrew;
+
+    // The dispatched re-issue ran (started or not); its own work is now visible as pending.
+    public void ReissueDispatched()
+    {
+        _reissuePending = false;
+        _settledFrames = 0;
+    }
+
+    public InitialTailVerdict Observe(bool idle, bool operationPending, bool following, bool atBottom)
+    {
+        if (!_active)
+            return InitialTailVerdict.Done;
+
+        // Only reader intent clears following; the window never resumes after it.
+        if (!following)
+        {
+            Stop();
+            return InitialTailVerdict.Done;
+        }
+
+        if (atBottom)
+            ReachedTail();
+
+        if (++_observedFrames > MaxObservedFrames)
+        {
+            Stop();
+            return atBottom || !_tailGrew ? InitialTailVerdict.Done : InitialTailVerdict.Exhausted;
+        }
+
+        if (!idle || operationPending || _reissuePending)
+        {
+            _settledFrames = 0;
+            return InitialTailVerdict.Wait;
+        }
+
+        if (++_settledFrames < InitialTailConfirmation.SettledFramesBeforeDecision)
+            return InitialTailVerdict.Wait;
+
+        _settledFrames = 0;
+        // At the tail, or away from it without new growth, keep watching: a later
+        // projection can still grow the tail within the window.
+        if (atBottom || !_tailGrew)
+            return InitialTailVerdict.Wait;
+
+        if (_reissues >= MaxReissues)
+        {
+            Stop();
+            return InitialTailVerdict.Exhausted;
+        }
+
+        _reissues++;
+        _reissuePending = true;
+        return InitialTailVerdict.Reissue;
+    }
+}
+
 internal sealed class TailReflowCorrection
 {
+    /// <summary>
+    /// Bounds the extent-growth corrections one content revision or one viewport resize may
+    /// start. Virtualized rows can keep remeasuring taller after a correction (for example after
+    /// a UI Automation scroll to the end at a new width), so one credit does not always reach the
+    /// true end. Native remeasurement itself never grants more.
+    /// </summary>
+    public const int MaxGrowthCorrections = 8;
+    private const int MaxLandingRetries = 2;
     private bool _available;
+    private object? _contentRevision;
+    private int _growthCredits;
+    private int _landingRetries;
 
     public void Arm() => _available = true;
+
+    // A resize reflows rows at the new width with no new content revision, and rows realized
+    // afterwards keep remeasuring, so it grants one correction plus the bounded growth and
+    // landing budgets. A UI Automation scroll to the end after a resize can need every one.
+    public void ViewportResized()
+    {
+        Arm();
+        _growthCredits = MaxGrowthCorrections;
+        _landingRetries = 0;
+    }
+
+    public void ContentChanged(object revision)
+    {
+        if (ReferenceEquals(_contentRevision, revision))
+            return;
+
+        _contentRevision = revision;
+        _growthCredits = MaxGrowthCorrections;
+        _landingRetries = 0;
+    }
+
+    // A correction targets an absolute offset that is applied after later layout. When
+    // streaming growth or virtual-row estimates move the tail meanwhile, it lands short.
+    // Retry from the new geometry, bounded per content revision so estimate churn cannot loop.
+    public bool ArmAfterLanding(bool following, bool atBottom)
+    {
+        if (!following || atBottom || _landingRetries >= MaxLandingRetries)
+            return false;
+
+        _landingRetries++;
+        Arm();
+        return true;
+    }
+
+    public void ArmForExtentGrowth(
+        bool following, bool atBottom, bool initialPending, bool readerOwnsAnchor, bool correctionPending = false)
+    {
+        // A correction still waiting for layout reads the newest extent when it dispatches, so
+        // growth seen meanwhile needs no credit: the budget counts corrections, not extent events.
+        if (_growthCredits <= 0 || !following || atBottom || initialPending || readerOwnsAnchor || correctionPending)
+            return;
+
+        // A correction can itself remeasure virtual rows. Only another content revision or
+        // viewport resize, not another native extent event, refills the bounded budget.
+        _growthCredits--;
+        Arm();
+    }
 
     // A pending initial request already targets the tail. Starting a correction
     // then would merge with it and impose the correction's follow gate on it.
@@ -334,5 +518,10 @@ internal sealed class TailReflowCorrection
         return true;
     }
 
-    public void Clear() => _available = false;
+    public void Clear()
+    {
+        _available = false;
+        _growthCredits = 0;
+        _landingRetries = 0;
+    }
 }

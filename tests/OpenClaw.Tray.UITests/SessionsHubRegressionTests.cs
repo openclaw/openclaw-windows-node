@@ -674,7 +674,8 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
             Assert.Equal("Sessions", title.Text);
             Assert.Equal(AutomationHeadingLevel.Level1, AutomationProperties.GetHeadingLevel(title));
             Assert.Contains(title, TestSupport.FindDescendants<TextBlock>(hero));
-            Assert.NotNull(harness.Find<FrameworkElement>("SessionsHubMast:Glyph"));
+            Assert.DoesNotContain(TestSupport.FindDescendants<FrameworkElement>(harness.Root!),
+                element => AutomationProperties.GetAutomationId(element) == "SessionsHubMast:Glyph");
             var mastHeadline = harness.Find<TextBlock>("SessionsHubMastHeadline");
             Assert.Contains(mastHeadline, TestSupport.FindDescendants<TextBlock>(hero));
             var openInWeb = harness.Find<Button>("SessionsHubOpenGatewayWeb");
@@ -1157,6 +1158,10 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
             Assert.Null(notice.Action);
             Assert.Equal(detailsRemainOpen, harness.Controller.State.ExpandedKeys.Contains(Harness.Key));
             if (result == "preserved")
+                Assert.Equal(Harness.Key, Assert.Single(harness.DeletedSessionKeys));
+            else
+                Assert.Empty(harness.DeletedSessionKeys);
+            if (result == "preserved")
                 Assert.Contains("feature", notice.Message);
             else
                 Assert.DoesNotContain("Deleted 1 session", notice.Message);
@@ -1337,8 +1342,10 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
                 .GetPattern(PatternInterface.ExpandCollapse)).Expand());
         await harness.RenderAsync();
         double scrollOffset = 0;
-        await ui.RunOnUIAsync(() =>
+        await ui.RunOnUIAsync(async () =>
         {
+            // RenderAsync is not a layout barrier, so the roster may not have realized row two yet.
+            await WaitForElementAsync(harness, "SessionsHubRow:" + otherKey);
             harness.Controller.SetLabelDraft(Harness.Key, "First row draft");
             scrollOffset = harness.Find<ScrollView>("SessionsHubPageScroll").VerticalOffset;
             ((IExpandCollapseProvider)new ExpanderAutomationPeer(harness.Find<Expander>("SessionsHubRow:" + otherKey))
@@ -1997,6 +2004,7 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
         public string? GatewayName { get; set; } = "Fixture Gateway";
         public JsonElement? AgentsList => null;
         public ElementTheme ActualTheme => _theme?.ElementTheme ?? ElementTheme.Default;
+        public List<string> DeletedSessionKeys { get; } = [];
         public bool ShowCompletedSessions
         {
             get => _showCompleted;
@@ -2010,6 +2018,7 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
         public List<string> OpenedDashboards { get; } = [];
         public void OpenConnection() { }
         public void OpenDashboard() { }
+        public void SessionDeleted(string sessionKey) => DeletedSessionKeys.Add(sessionKey);
 
         public static async Task<Harness> CreateAsync(
             UIThreadFixture thread, bool mount = false, double width = 1200,

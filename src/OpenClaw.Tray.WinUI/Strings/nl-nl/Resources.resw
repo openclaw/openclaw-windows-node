@@ -17,6 +17,18 @@
       </xs:complexType>
     </xs:element>
   </xs:schema>
+  <data name="DesktopCompanion_Expander.Header" xml:space="preserve"><value>Bureaubladkreeft</value></data>
+  <data name="DesktopCompanion_Expander.Description" xml:space="preserve"><value>Houd een geanimeerde kreeft op je bureaublad. Meldingen verschijnen in tekstballonnen, ook als OpenClaw op de achtergrond draait. Sleep om te verplaatsen; klik met de rechtermuisknop voor opties.</value></data>
+  <data name="DesktopCompanion_Name" xml:space="preserve"><value>OpenClaw-bureaubladkreeft</value></data>
+  <data name="DesktopCompanion_Dismiss" xml:space="preserve"><value>Tekstballon sluiten</value></data>
+  <data name="DesktopCompanion_Notifications" xml:space="preserve"><value>Meldingen openen</value></data>
+  <data name="DesktopCompanion_Open" xml:space="preserve"><value>OpenClaw openen</value></data>
+  <data name="DesktopCompanion_Scale.Text" xml:space="preserve"><value>Grootte van de kreeft</value></data>
+  <data name="DesktopCompanion_OnlyWhenMinimized.Header" xml:space="preserve"><value>Alleen tonen als andere OpenClaw-vensters zijn geminimaliseerd</value></data>
+  <data name="DesktopCompanion_OnlyWhenMinimized.Description" xml:space="preserve"><value>Verbergen als de installatie of het chat-/dashboardvenster zichtbaar is.</value></data>
+  <data name="DesktopCompanion_ScaleDescription.Text" xml:space="preserve"><value>Pas de grootte van de kreeft aan zonder de chat- of meldingstekst te wijzigen.</value></data>
+  <data name="DesktopCompanion_Settings" xml:space="preserve"><value>Instellingen voor bureaubladkreeft</value></data>
+  <data name="DesktopCompanion_Failed" xml:space="preserve"><value>De bureaubladkreeft kon niet worden weergegeven. Schakel Bureaubladkreeft uit en weer in via Instellingen om het opnieuw te proberen. Je meldingen blijven beschikbaar in OpenClaw.</value></data>
   <data name="SettingsConnectionHeader.Text" xml:space="preserve">
     <value>VERBINDING</value>
   </data>
@@ -2288,8 +2300,11 @@ Gebruik een van deze opties:
   <data name="VoiceSettingsPage_ModelHeader.Text" xml:space="preserve">
     <value>Spraakmodel</value>
   </data>
-  <data name="VoiceSettingsPage_SttCapabilityDisabledNotice.Text" xml:space="preserve">
-    <value>Spraak-naar-tekst is uitgeschakeld. Configureer de modellen hier en schakel de mogelijkheid in Machtigingen in wanneer je klaar bent.</value>
+  <data name="VoiceSettingsPage_SttCapabilityDisabledNotice.Title" xml:space="preserve">
+    <value>Spraak-naar-tekst is uitgeschakeld</value>
+  </data>
+  <data name="VoiceSettingsPage_SttCapabilityDisabledNotice.Message" xml:space="preserve">
+    <value>Schakel het in bij Machtigingen om deze instellingen te wijzigen.</value>
   </data>
   <data name="VoiceSettingsPage_OpenPermissionsLink.Content" xml:space="preserve">
     <value>Machtigingen openen</value>
@@ -2360,8 +2375,11 @@ Gebruik een van deze opties:
   <data name="VoiceSettingsPage_VoiceDescription.Text" xml:space="preserve">
     <value>Kies de stem die wordt gebruikt bij het hardop voorlezen van antwoorden.</value>
   </data>
-  <data name="VoiceSettingsPage_TtsCapabilityDisabledNotice.Text" xml:space="preserve">
-    <value>Tekst-naar-spraak is uitgeschakeld. Configureer de providers en stemmen hier en schakel de mogelijkheid in Machtigingen in wanneer je klaar bent.</value>
+  <data name="VoiceSettingsPage_TtsCapabilityDisabledNotice.Title" xml:space="preserve">
+    <value>Tekst-naar-spraak is uitgeschakeld</value>
+  </data>
+  <data name="VoiceSettingsPage_TtsCapabilityDisabledNotice.Message" xml:space="preserve">
+    <value>Schakel het in bij Machtigingen om de lokale steminstellingen te wijzigen.</value>
   </data>
   <data name="VoiceSettingsPage_TtsProviderCombo.Header" xml:space="preserve">
     <value>Aanbieder</value>
@@ -2486,13 +2504,13 @@ Gebruik een van deze opties:
   <data name="VoiceSettingsPage_MiniMaxVoiceIdBox.Header" xml:space="preserve">
     <value>Stem-ID</value>
   </data>
-  <data name="VoiceSettingsPage_MiniMaxVoiceIdBox.PlaceholderText" xml:space="preserve">
+  <data name="VoiceSettingsPage_MiniMaxVoiceIdField.PlaceholderText" xml:space="preserve">
     <value>bijv. male-qn-qingse</value>
   </data>
   <data name="VoiceSettingsPage_MiniMaxModelBox.Header" xml:space="preserve">
     <value>Spraakmodel</value>
   </data>
-  <data name="VoiceSettingsPage_MiniMaxModelBox.PlaceholderText" xml:space="preserve">
+  <data name="VoiceSettingsPage_MiniMaxModelField.PlaceholderText" xml:space="preserve">
     <value>speech-2.8-hd</value>
   </data>
   <data name="VoiceSettingsPage_MiniMaxRegionCombo.Header" xml:space="preserve">
@@ -2815,16 +2833,85 @@ Gebruik een van deze opties:
     <value>Voltooid</value>
   </data>
   <data name="Chat_Compaction_Title" xml:space="preserve">
-    <value>GECOMPRIMEERDE GESCHIEDENIS</value>
+    <value>Context gecomprimeerd</value>
   </data>
   <data name="Chat_Compaction_MetricsFormat" xml:space="preserve">
-    <value>{0} → {1} tokens · {2} bespaard</value>
+    <value>{0} tokens bespaard ({1}%)</value>
   </data>
-  <data name="Chat_Compaction_FallbackDetail" xml:space="preserve">
-    <value>Het gecomprimeerde transcript wordt bewaard als controlepunt. Open de sessiecontrolepunten om vanaf die gecomprimeerde weergave een vertakking te maken of deze te herstellen.</value>
+  <data name="Chat_Notice_System" xml:space="preserve">
+    <value>Systeem</value>
   </data>
-  <data name="Chat_Compaction_OpenCheckpoints" xml:space="preserve">
-    <value>Controlepunten openen</value>
+  <data name="Chat_Notice_Automation" xml:space="preserve">
+    <value>Automatisering</value>
+  </data>
+  <data name="Chat_Notice_AutomationRecovery" xml:space="preserve">
+    <value>Systeem · herstel van automatisering</value>
+  </data>
+  <data name="Chat_Notice_AutomationFailed" xml:space="preserve">
+    <value>Automatisering mislukt.</value>
+  </data>
+  <data name="Chat_Notice_GatewayRestarted" xml:space="preserve">
+    <value>Systeem · Gateway opnieuw gestart</value>
+  </data>
+  <data name="Chat_Notice_InjectedContext" xml:space="preserve">
+    <value>Systeem · geïnjecteerde context</value>
+  </data>
+  <data name="Chat_Notice_BackgroundTask" xml:space="preserve">
+    <value>Systeem · achtergrondtaak</value>
+  </data>
+  <data name="Chat_ModelFallback_Event" xml:space="preserve">
+    <value>Terugvalmodel: {0} → {1}</value>
+  </data>
+  <data name="Chat_ModelFallback_Restored" xml:space="preserve">
+    <value>Terug naar geselecteerd model: {0} → {1}</value>
+  </data>
+  <data name="Chat_ModelFallback_Reason" xml:space="preserve">
+    <value>Reden: {0}</value>
+  </data>
+  <data name="Chat_RunFailure_Title" xml:space="preserve">
+    <value>Dit antwoord kon niet worden voltooid</value>
+  </data>
+  <data name="Chat_RunFailure_CredentialsRejected" xml:space="preserve">
+    <value>{0} heeft de opgeslagen referenties niet geaccepteerd</value>
+  </data>
+  <data name="Chat_RunFailure_BillingProblem" xml:space="preserve">
+    <value>{0} meldt een factureringsprobleem</value>
+  </data>
+  <data name="Chat_RunFailure_RepeatCount" xml:space="preserve">
+    <value>{0} keer</value>
+  </data>
+  <data name="Chat_RunFailure_CopyError" xml:space="preserve">
+    <value>Fout kopiëren</value>
+  </data>
+  <data name="Chat_RunFailure_ErrorDetails" xml:space="preserve">
+    <value>Foutdetails</value>
+  </data>
+  <data name="Chat_SkillLearned_Created" xml:space="preserve">
+    <value>Gemaakt</value>
+  </data>
+  <data name="Chat_SkillLearned_Updated" xml:space="preserve">
+    <value>Bijgewerkt</value>
+  </data>
+  <data name="Chat_SkillLearned_Archived" xml:space="preserve">
+    <value>Gearchiveerd</value>
+  </data>
+  <data name="Chat_SkillLearned_Restored" xml:space="preserve">
+    <value>Hersteld</value>
+  </data>
+  <data name="Chat_SkillLearned_Label" xml:space="preserve">
+    <value>Geleerd</value>
+  </data>
+  <data name="Chat_SkillLearned_Undo" xml:space="preserve">
+    <value>Ongedaan maken</value>
+  </data>
+  <data name="Chat_SkillLearned_Undoing" xml:space="preserve">
+    <value>Bezig met ongedaan maken…</value>
+  </data>
+  <data name="Chat_SkillLearned_Undone" xml:space="preserve">
+    <value>Ongedaan gemaakt</value>
+  </data>
+  <data name="Chat_SkillLearned_UndoError" xml:space="preserve">
+    <value>De skillwijziging kon niet ongedaan worden gemaakt. Probeer het opnieuw.</value>
   </data>
   <data name="Chat_PendingNewSessionTitle" xml:space="preserve">
     <value>Nieuwe sessie</value>
@@ -2912,14 +2999,41 @@ Gebruik een van deze opties:
   <data name="Chat_Composer_Accessibility_Reasoning" xml:space="preserve">
     <value>Redenering</value>
   </data>
+  <data name="Chat_ContextUsage_Open" xml:space="preserve">
+    <value>Details van contextgebruik openen</value>
+  </data>
+  <data name="Chat_ContextUsage_SummaryFormat" xml:space="preserve">
+    <value>Contextgebruik van de sessie: {0} van {1} ({2}%)</value>
+  </data>
+  <data name="Chat_ContextUsage_ContextWindow" xml:space="preserve">
+    <value>Contextvenster</value>
+  </data>
+  <data name="Chat_ContextUsage_LatestRunTokens" xml:space="preserve">
+    <value>Tokens van laatste uitvoering</value>
+  </data>
+  <data name="Chat_ContextUsage_Input" xml:space="preserve">
+    <value>Invoer</value>
+  </data>
+  <data name="Chat_ContextUsage_Output" xml:space="preserve">
+    <value>Uitvoer</value>
+  </data>
+  <data name="Chat_ContextUsage_Title" xml:space="preserve">
+    <value>Details van contextgebruik</value>
+  </data>
+  <data name="Chat_ContextUsage_Throughput" xml:space="preserve">
+    <value>Tokens per seconde</value>
+  </data>
   <data name="Chat_Throughput_Tooltip" xml:space="preserve">
     <value>Tokens per seconde: laatste modelantwoord, gemiddelde (μ) en 95e percentiel (p95) van recente modelaanroepen in deze sessie. ~ geeft een live schatting tijdens het streamen aan.</value>
   </data>
-  <data name="Chat_ContextUsage_Tooltip" xml:space="preserve">
-    <value>Gebruik van het contextvenster</value>
+  <data name="Chat_Throughput_ValueFormat" xml:space="preserve">
+    <value>{0} tokens/s · μ {1} · p95 {2}</value>
   </data>
-  <data name="Chat_Composer_Placeholder_Connected" xml:space="preserve">
-    <value>Bericht aan assistent (Enter om te verzenden)</value>
+  <data name="Chat_Composer_InputHelp" xml:space="preserve">
+    <value>Enter om te verzenden, Shift+Enter voor een nieuwe regel.</value>
+  </data>
+  <data name="Chat_Composer_Placeholder_ConnectedFormat" xml:space="preserve">
+    <value>Bericht aan {0}</value>
   </data>
   <data name="Chat_Composer_Placeholder_Connecting" xml:space="preserve">
     <value>Verbinden…</value>
@@ -3211,6 +3325,12 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="Chat_Error_ConnectionDroppedBeforeGatewayAcceptedMessage" xml:space="preserve">
     <value>De verbinding werd verbroken voordat de gateway dit bericht accepteerde.</value>
   </data>
+  <data name="Chat_Error_SendOutcomeUnknown" xml:space="preserve">
+    <value>Kan niet bevestigen of het bericht is verzonden. Controleer het gesprek voordat u het opnieuw probeert.</value>
+  </data>
+  <data name="Chat_Error_SendDeferred" xml:space="preserve">
+    <value>Dit gesprek is bezig. Uw concept staat hier nog; probeer het opnieuw zodra het weer beschikbaar is.</value>
+  </data>
   <data name="Chat_Notification_AbortFailed" xml:space="preserve">
     <value>Afbreken mislukt</value>
   </data>
@@ -3221,7 +3341,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
     <value>Assistent heeft geantwoord</value>
   </data>
   <data name="Chat_Notification_ConnectionInterrupted" xml:space="preserve">
-    <value>Verbinding verbroken: antwoord onderbroken.</value>
+    <value>Verbinding verbroken tijdens het wachten op het antwoord. Controleer het gesprek voordat u het bericht opnieuw verstuurt.</value>
   </data>
   <data name="Chat_Notification_KeylessEventDropped" xml:space="preserve">
     <value>Gateway-tijdlijngebeurtenis genegeerd</value>
@@ -3610,7 +3730,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="SettingsRow_LegacyChat_Header.Text" xml:space="preserve">
     <value>Webchatinterface van gateway gebruiken</value>
   </data>
-  <data name="SettingsRow_Notifications_Header.Text" xml:space="preserve">
+  <data name="SettingsRow_Notifications_Header.Header" xml:space="preserve">
     <value>Meldingen weergeven</value>
   </data>
   <data name="SettingsRow_NotifSound_Header.Text" xml:space="preserve">
@@ -3695,7 +3815,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
     <value>Inspect local diagnostics</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Header" xml:space="preserve">
-    <value>Connection event timeline</value>
+    <value>Tijdlijn van verbindingsgebeurtenissen</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Description" xml:space="preserve">
     <value>Live state-machine events, websocket frames, credential resolution, and pairing handshakes.</value>
@@ -3830,33 +3950,33 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
     <value>Back to Diagnostics</value>
   </data>
   <data name="SettingsRow_AutoStart_Description.Text" xml:space="preserve">
-    <value>Launch OpenClaw automatically when you sign in.</value>
+    <value>OpenClaw automatisch starten wanneer je je aanmeldt.</value>
   </data>
   <data name="SettingsRow_GlobalHotkey_Description.Text" xml:space="preserve">
-    <value>Enable global hotkeys (Ctrl+Alt+Shift+V for voice, Ctrl+Alt+; for settings).</value>
+    <value>Globale sneltoetsen inschakelen (Ctrl+Alt+Shift+V voor spraak, Ctrl+Alt+; voor instellingen).</value>
   </data>
   <data name="SettingsRow_LegacyChat_Description.Text" xml:space="preserve">
-    <value>When on, Chat hosts the gateway's web chat instead of the native Windows experience.</value>
+    <value>Als dit aan staat, toont Chat de webchat van de gateway in plaats van de native Windows-ervaring.</value>
   </data>
   <data name="SettingsRow_Notifications_Description.Text" xml:space="preserve">
-    <value>Show toast notifications for events you've subscribed to below.</value>
+    <value>Meldingen tonen voor de gebeurtenissen waarop je je hieronder hebt geabonneerd.</value>
   </data>
   <data name="SettingsRow_NotifSound_Description.Text" xml:space="preserve">
-    <value>Notification sound played alongside the toast.</value>
+    <value>Geluid dat samen met de melding wordt afgespeeld.</value>
   </data>
   <data name="SettingsRow_ScreenRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the screen via screen.* commands.</value>
+    <value>Hiermee kunnen agents het scherm vastleggen via screen.*-opdrachten.</value>
   </data>
   <data name="SettingsRow_CamRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the camera via camera.* commands.</value>
+    <value>Hiermee kunnen agents de camera vastleggen via camera.*-opdrachten.</value>
   </data>
   <data name="SettingsRow_Location_Description.Text" xml:space="preserve">
     <value>Hiermee kunnen agents de apparaatlocatie lezen via location.*-opdrachten.</value>
   </data>
-  <data name="VoiceSettingsPage_ElevenLabsVoiceIdBox.PlaceholderText" xml:space="preserve">
+  <data name="VoiceSettingsPage_ElevenLabsVoiceIdField.PlaceholderText" xml:space="preserve">
     <value>e.g. 21m00Tcm4TlvDq8ikWAM</value>
   </data>
-  <data name="VoiceSettingsPage_ElevenLabsModelBox.PlaceholderText" xml:space="preserve">
+  <data name="VoiceSettingsPage_ElevenLabsModelField.PlaceholderText" xml:space="preserve">
     <value>e.g. eleven_turbo_v2</value>
   </data>
   <data name="ConnectionStatusWindow.Title" xml:space="preserve">
@@ -3880,11 +4000,11 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="ConnectionPage_Inactive.Text" xml:space="preserve">
     <value>Inactief</value>
   </data>
-  <data name="ConnectionPage_SeeSessions.Content" xml:space="preserve">
-    <value>Sessies bekijken ›</value>
+  <data name="ConnectionPage_SeeSessions.Header" xml:space="preserve">
+    <value>Sessies bekijken</value>
   </data>
-  <data name="ConnectionPage_SeeInstances.Content" xml:space="preserve">
-    <value>Instanties bekijken ›</value>
+  <data name="ConnectionPage_SeeInstances.Header" xml:space="preserve">
+    <value>Instanties bekijken</value>
   </data>
   <data name="ConnectionPage_NodeMode.Text" xml:space="preserve">
     <value>Nodemodus</value>
@@ -3901,8 +4021,11 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="ConnectionPage_Connect2.Content" xml:space="preserve">
     <value>Verbinden</value>
   </data>
-  <data name="ConnectionPage_ManagePermissions.Content" xml:space="preserve">
-    <value>Machtigingen beheren ›</value>
+  <data name="ConnectionPage_Title.Text" xml:space="preserve">
+    <value>Verbinding</value>
+  </data>
+  <data name="ConnectionPage_ManagePermissions.Header" xml:space="preserve">
+    <value>Machtigingen beheren</value>
   </data>
   <data name="ConnectionPage_HelpUsFixThis.Text" xml:space="preserve">
     <value>Help ons deze verbinding te herstellen:</value>
@@ -4150,7 +4273,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="SandboxPage_ProgramsTheAgentRuns.Text" xml:space="preserve">
     <value>Programma's die de agent op deze pc uitvoert zijn ingesloten.</value>
   </data>
-  <data name="SandboxPage_WhatGetsContained.Text" xml:space="preserve">
+  <data name="SandboxPage_WhatGetsContained.Header" xml:space="preserve">
     <value>Wat er wordt ingesloten</value>
   </data>
   <data name="SandboxPage_SeeWhichCommandsThis.Text" xml:space="preserve">
@@ -4241,7 +4364,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
     <value>Lezen &amp; schrijven</value>
   </data>
   <data name="SandboxPage_ToolDirectoriesOnYour.Text" xml:space="preserve">
-    <value>Windows-runtimemappen en privéwerkruimte blijven beschikbaar. Vermelding in PATH verleent geen toegang. Pas een voorinstelling opnieuw toe om mapkeuzes te herstellen.</value>
+    <value>Beschermde mappen blijven geblokkeerd. Windows-runtimemappen blijven beschikbaar; vermelding in PATH verleent geen toegang.</value>
   </data>
   <data name="SandboxPage_CustomFolders.Text" xml:space="preserve">
     <value>Extra mappen</value>
@@ -4264,11 +4387,17 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="SandboxPage_AddFolder.Content" xml:space="preserve">
     <value>Map toevoegen</value>
   </data>
+  <data name="SandboxPage_AddFolderTitle.Text" xml:space="preserve">
+    <value>Een nieuwe map toevoegen</value>
+  </data>
   <data name="SandboxPage_Clipboard.Text" xml:space="preserve">
-    <value>📋 Klembord</value>
+    <value>Klembord</value>
+  </data>
+  <data name="SandboxPage_ClipboardAccess.Text" xml:space="preserve">
+    <value>Klembordtoegang</value>
   </data>
   <data name="SandboxPage_ClipboardOftenContainsPasswords.Text" xml:space="preserve">
-    <value>Het klembord bevat vaak wachtwoorden, tokens en privétekst. Leestoegang kan deze lekken naar de agent (en via internet, indien ingeschakeld).</value>
+    <value>Het klembord bevat vaak wachtwoorden en privétekst. Leestoegang maakt deze zichtbaar voor de agent.</value>
   </data>
   <data name="SandboxPage_NoneDefault.Content" xml:space="preserve">
     <value>Geen (standaard)</value>
@@ -4283,7 +4412,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
     <value>Lezen &amp; schrijven</value>
   </data>
   <data name="SandboxPage_Network.Text" xml:space="preserve">
-    <value>📡 Netwerk</value>
+    <value>Netwerk</value>
   </data>
   <data name="SandboxPage_AllowInternet.Header" xml:space="preserve">
     <value>Internet toestaan</value>
@@ -4295,7 +4424,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
     <value>Lokale netwerkapparaten en gedeelde mappen zijn nog niet inbegrepen.</value>
   </data>
   <data name="SandboxPage_Limits.Text" xml:space="preserve">
-    <value>⏱ Limieten</value>
+    <value>Limieten</value>
   </data>
   <data name="SandboxPage_CommandTimeout30Sec.Text" xml:space="preserve">
     <value>Time-out van opdracht: 30 sec</value>
@@ -4409,6 +4538,48 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="SettingsRow_AppTheme_Description.Text" xml:space="preserve">
     <value>Kies licht, donker of gebruik uw Windows-instelling.</value>
   </data>
+  <data name="SettingsRow_GatewayTheme_Header.Text" xml:space="preserve">
+    <value>Gateway-thema</value>
+  </data>
+  <data name="SettingsRow_GatewayTheme_Description.Text" xml:space="preserve">
+    <value>Gebruik de kleuren en lettertypen van een OpenClaw-dashboardthema. Hoog contrast van Windows heeft altijd voorrang.</value>
+  </data>
+  <data name="SettingsPage_GatewayTheme_Default" xml:space="preserve">
+    <value>Windows-standaard</value>
+  </data>
+  <data name="SettingsRow_UseMica_Header.Text" xml:space="preserve">
+    <value>Mica-achtergrond</value>
+  </data>
+  <data name="SettingsRow_UseMica_Description.Text" xml:space="preserve">
+    <value>Laat bij het Windows-standaardthema het bureaublad door vensterachtergronden heen schijnen. Gateway-thema's gebruiken altijd effen kleuren.</value>
+  </data>
+  <data name="SettingsRow_BackgroundArtwork_Header.Text" xml:space="preserve">
+    <value>Achtergrondillustratie</value>
+  </data>
+  <data name="SettingsRow_BackgroundArtwork_Description.Text" xml:space="preserve">
+    <value>Thema-illustratie achter nieuwe chats en gesprekken. Wanneer je het Gateway-thema volgt, wordt je keuze uit het dashboard gebruikt.</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle.PlaceholderText" xml:space="preserve">
+    <value>Dashboardstandaard</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_None.Content" xml:space="preserve">
+    <value>Geen</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_Faded.Content" xml:space="preserve">
+    <value>Vervaagd</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_FullBleed.Content" xml:space="preserve">
+    <value>Volledig</value>
+  </data>
+  <data name="SettingsPage_BackgroundVisibility.Header" xml:space="preserve">
+    <value>Sterkte van de illustratie</value>
+  </data>
+  <data name="SettingsRow_FollowGatewayTheme_Header.Text" xml:space="preserve">
+    <value>Gateway-thema volgen</value>
+  </data>
+  <data name="SettingsRow_FollowGatewayTheme_Description.Text" xml:space="preserve">
+    <value>Gebruik het thema dat in het OpenClaw-dashboard is gekozen en werk het bij wanneer het daar verandert.</value>
+  </data>
   <data name="SettingsPage_AppTheme_System.Content" xml:space="preserve">
     <value>Systeem</value>
   </data>
@@ -4511,17 +4682,32 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="SettingsPage_OpenOnboardWizard.Content" xml:space="preserve">
     <value>Onboarding openen</value>
   </data>
+  <data name="Onboarding_GatewayCleanupWarning.Title" xml:space="preserve">
+    <value>Automatische opschoning niet beschikbaar</value>
+  </data>
+  <data name="Onboarding_GatewayCleanupWarning.Message" xml:space="preserve">
+    <value>Verwijder vóór het verwijderen van OpenClaw de WSL-gateway via Instellingen &gt; Lokale gateway. Verwijder een Store-gateway via Windows-instellingen &gt; Apps alleen als geen andere Companion-variant deze gebruikt.</value>
+  </data>
+  <data name="Onboarding_Native_GatewayCleanupWarning.Title" xml:space="preserve">
+    <value>Opschonen van Store-gateway niet beschikbaar</value>
+  </data>
+  <data name="Onboarding_Native_GatewayCleanupWarning.Message" xml:space="preserve">
+    <value>Verwijder vóór het verwijderen van OpenClaw de Store-gateway via Windows-instellingen &gt; Apps, maar alleen als geen andere Companion-variant deze gebruikt.</value>
+  </data>
   <data name="SettingsPage_MSIXInstallationDetected.Title" xml:space="preserve">
     <value>Gateway opruimen</value>
   </data>
   <data name="SettingsPage_MSIXInstallationDetected.Message" xml:space="preserve">
-    <value>Als u OpenClaw via Windows-instellingen verwijdert, worden beheerde gateways automatisch verwijderd. Gebruik hieronder Lokale gateway verwijderen om een gateway te verwijderen en de app te behouden.</value>
+    <value>Als het beleid dit toestaat, worden beheerde gateways automatisch verwijderd wanneer u OpenClaw via Windows-instellingen verwijdert. Als het PowerShell-beleid opschoning blokkeert, verwijdert u de WSL-gateway hier of de Store-gateway via Windows-instellingen &gt; Apps alleen als geen andere geïnstalleerde Companion-variant deze gebruikt, voordat u OpenClaw verwijdert; anders kan een gateway achterblijven.</value>
   </data>
   <data name="SettingsPage_RemovesTheWSLDistro.Text" xml:space="preserve">
     <value>Verwijdert de WSL-distributie (OpenClawGateway), de schijfafbeelding, het item voor automatisch starten en wist de gateway-referenties. Uw MCP-token blijft behouden. Onboarding wordt gereset.</value>
   </data>
-  <data name="SettingsPage_RemoveLocalGateway.Content" xml:space="preserve">
+  <data name="SettingsPage_RemoveLocalGateway.Text" xml:space="preserve">
     <value>Lokale gateway verwijderen</value>
+  </data>
+  <data name="SettingsPage_RemoveLocalGatewayAction.Content" xml:space="preserve">
+    <value>Verwijderen</value>
   </data>
   <data name="SettingsPage_Saved.Title" xml:space="preserve">
     <value>Opgeslagen</value>
@@ -4819,7 +5005,25 @@ Controleer of de gateway actief is.</value>
     <value>Gedeeld token</value>
   </data>
   <data name="ConnectionPage_TapToCopySharedToken" xml:space="preserve">
-    <value>Tik om gedeeld token te kopiëren</value>
+    <value>Gedeeld Gateway-toegangstoken. Klik om het te kopiëren. Houd het geheim.</value>
+  </data>
+  <data name="ConnectionPage_TopologyTooltip" xml:space="preserve">
+    <value>Hoe deze pc de Gateway bereikt. {0} betekent deze pc; {1} betekent het lokale netwerk; Tailscale en SSH gebruiken die verbindingen; {2} betekent een andere host.</value>
+  </data>
+  <data name="ConnectionPage_HostnameTooltip" xml:space="preserve">
+    <value>{0} is de Windows-pc waarop Companion en de Windows-nodefuncties draaien, niet noodzakelijk de Gateway-host.</value>
+  </data>
+  <data name="ConnectionPage_ClientsTooltip" xml:space="preserve">
+    <value>Verbonden clients die door de Gateway worden gemeld. Open Systemen in het webdashboard.</value>
+  </data>
+  <data name="ConnectionPage_ChannelsTooltip" xml:space="preserve">
+    <value>Kanalen gereed: {0}/{1}.
+{2}
+
+Open Kanalen in het webdashboard.</value>
+  </data>
+  <data name="ConnectionPage_UsageTooltip" xml:space="preserve">
+    <value>Geschatte Gateway-gebruikskosten voor vandaag (UTC), in Amerikaanse dollars. Open Gebruik in het webdashboard.</value>
   </data>
   <data name="ConnectionPage_TopologyViaSshTunnel" xml:space="preserve">
     <value>via SSH-tunnel</value>
@@ -5180,6 +5384,15 @@ Controleer of de gateway actief is.</value>
   </data>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>apparaattoken</value>
+  </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>Tailscale-account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Aanmelden met mijn Tailscale-account</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>Chat en het dashboard werken als je Tailscale-gebruiker, niet als de gedeelde eigenaar. Companion stuurt het gedeelde token van deze Gateway daarvoor niet meer mee.</value>
   </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>onbekend</value>
@@ -5631,6 +5844,18 @@ Controleer of de gateway actief is.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} gekopieerd naar klembord.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Controleer de identiteitsstatus. Als er een fout is, los die dan op en open de sectie voor apparaatidentiteit opnieuw. Probeer daarna {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Het klembord is niet beschikbaar. Sluit apps die het klembord blokkeren en probeer {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Geen apparaatsleutelbestand</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>De apparaatidentiteit kon niet worden gelezen. Open het diagnoselogboek voor meer informatie.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Node-sandbox niet beschikbaar: host-fallback</value>
   </data>
@@ -5724,7 +5949,7 @@ Controleer of de gateway actief is.</value>
     <value>Verwijderen mislukt</value>
   </data>
   <data name="SettingsPage_RemoveLocalGatewayButton" xml:space="preserve">
-    <value>Lokale gateway verwijderen</value>
+    <value>Verwijderen</value>
   </data>
   <data name="SettingsPage_RemovingDistro" xml:space="preserve">
     <value>Distro verwijderen…</value>
@@ -5746,6 +5971,12 @@ Controleer of de gateway actief is.</value>
   </data>
   <data name="GatewayHostAccess_NoWslOrSshDisabled" xml:space="preserve">
     <value>This gateway was not created with WSL and does not have an SSH tunnel.</value>
+  </data>
+  <data name="NativeGateway_UnattestedListeners" xml:space="preserve">
+    <value>De gateway draait op meer dan één poort, maar heeft niet bevestigd welke listeners bij de geïsoleerde sessie horen. Companion heeft daarom geen referenties verzonden. Gatewayfuncties zoals MCP-apps of de lokale proxy van een plug-in openen extra poorten. Werk de gateway-MSIX bij en probeer het opnieuw. Bevestiging van listeners vereist ook Windows 11 26100.4770 of hoger.</value>
+  </data>
+  <data name="NativeGateway_EndpointProbeUnanswered_Format" xml:space="preserve">
+    <value>De gateway draait, maar de listener op poort {0} reageerde niet op tijd op de gatewayprotocolcontrole van Companion. Companion heeft daarom geen referenties verzonden. Probeer het zo meteen opnieuw.</value>
   </data>
   <data name="GatewayHostAccess_OpenSshTerminalLabel" xml:space="preserve">
     <value>Open SSH terminal</value>
@@ -5967,7 +6198,7 @@ Controleer of de gateway actief is.</value>
     <value>Info</value>
   </data>
   <data name="SettingsPage_GatewayInfoExpander.Header" xml:space="preserve">
-    <value>Gateway info</value>
+    <value>Gatewaygegevens</value>
   </data>
   <data name="SettingsPage_GatewayInfoLabel_Version.Text" xml:space="preserve">
     <value>Version</value>
@@ -6069,6 +6300,7 @@ Controleer of de gateway actief is.</value>
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>Kan de download niet starten</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>Lokale AI</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>Lokale AI</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>Vereisten en installatie</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>Voer de geverifieerde native llama-server privé uit op deze computer. Modellen worden alleen op aanvraag geladen.</value></data>
   <data name="LocalAiPage_UnavailableInfoBar.Title" xml:space="preserve"><value>Lokale AI is niet beschikbaar</value></data>
   <data name="LocalAiPage_UnavailableDetailsButton.Content" xml:space="preserve"><value>Bekijk waarom</value></data>
@@ -6097,6 +6329,8 @@ Controleer of de gateway actief is.</value>
   <data name="LocalAiPage_Engine_Managed" xml:space="preserve"><value>Beheerd door OpenClaw</value></data>
   <data name="LocalAiPage_Engine_NotInstalled" xml:space="preserve"><value>Niet geïnstalleerd</value></data>
   <data name="LocalAiPage_Model_NotInstalled" xml:space="preserve"><value>Niet geïnstalleerd</value></data>
+  <data name="LocalAiPage_UnmanagedGateway_Title" xml:space="preserve"><value>Lokale AI heeft een Gateway van deze app nodig</value></data>
+  <data name="LocalAiPage_UnmanagedGateway_Message" xml:space="preserve"><value>Lokale AI werkt alleen met een Gateway die deze app op deze pc installeert. De actieve Gateway is niet door deze app geïnstalleerd, dus de installatie van lokale AI kan deze niet gebruiken. Installeer via Verbinding een lokale Gateway om lokale AI te gebruiken.</value></data>
   <data name="LocalAiPage_Model_Unknown" xml:space="preserve"><value>Onbekend</value></data>
   <data name="LocalAiPage_Model_Verified" xml:space="preserve"><value>Gedownload en geverifieerd</value></data>
   <data name="LocalAiPage_Model_Loaded" xml:space="preserve"><value>Op GPU geladen</value></data>
@@ -6116,7 +6350,7 @@ Controleer of de gateway actief is.</value>
   <data name="Command_GoToDefaultModel_Subtitle" xml:space="preserve"><value>Kies het model dat de gateway gebruikt</value></data>
   <data name="LocalAiPage_ModelSelector.Header" xml:space="preserve"><value>Model</value></data>
   <data name="LocalAiPage_CustomModelBox.Header" xml:space="preserve"><value>Aangepast Hugging Face-model (optioneel)</value></data>
-  <data name="LocalAiPage_CustomModelBox.PlaceholderText" xml:space="preserve"><value>eigenaar/repo, eigenaar/repo:Q4_K_M of een huggingface.co-link</value></data>
+  <data name="LocalAiPage_CustomModelBoxField.PlaceholderText" xml:space="preserve"><value>eigenaar/repo, eigenaar/repo:Q4_K_M of een huggingface.co-link</value></data>
   <data name="LocalAiPage_CustomModelHint.Text" xml:space="preserve"><value>Alleen openbare GGUF-modellen in één bestand. Als dit is ingevuld, wordt het gebruikt in plaats van de selectie hierboven.</value></data>
   <data name="LocalAiPage_FitWarning.Title" xml:space="preserve"><value>Dit model past mogelijk niet</value></data>
   <data name="LocalAiPage_FitWarningFormat" xml:space="preserve"><value>Het heeft ongeveer {0:F1} GB GPU-geheugen nodig en {1} heeft {2:F1} GB. Het start mogelijk niet of werkt traag.</value></data>
@@ -6145,7 +6379,7 @@ Controleer of de gateway actief is.</value>
   <data name="DefaultModelPage_ModelSelector.Header" xml:space="preserve"><value>Standaardmodel</value></data>
   <data name="DefaultModelPage_ApplyButton.Content" xml:space="preserve"><value>Dit model gebruiken</value></data>
   <data name="DefaultModelPage_RefreshButton.Content" xml:space="preserve"><value>Vernieuwen</value></data>
-  <data name="DefaultModelPage_ManageLocalAiButton.Content" xml:space="preserve"><value>Lokale AI beheren</value></data>
+  <data name="DefaultModelPage_ManageLocalAiButton.Header" xml:space="preserve"><value>Lokale AI beheren</value></data>
   <data name="DefaultModelPage_LocalAiOptionFormat" xml:space="preserve"><value>Lokale AI: {0}</value></data>
   <data name="DefaultModelPage_RequiresAuthFormat" xml:space="preserve"><value>{0} (meld u eerst aan bij de provider)</value></data>
   <data name="DefaultModelPage_Applied" xml:space="preserve"><value>Het standaardmodel is bijgewerkt.</value></data>
@@ -6159,7 +6393,7 @@ Controleer of de gateway actief is.</value>
   <data name="DefaultModelPage_ProviderSignInMethod.Header" xml:space="preserve"><value>Aanmeldmethode</value></data>
   <data name="DefaultModelPage_SignInButton.Content" xml:space="preserve"><value>Aanmelden</value></data>
   <data name="DefaultModelPage_CustomProviderId.Header" xml:space="preserve"><value>Provider-ID</value></data>
-  <data name="DefaultModelPage_CustomProviderId.PlaceholderText" xml:space="preserve"><value>my-endpoint</value></data>
+  <data name="DefaultModelPage_CustomProviderIdField.PlaceholderText" xml:space="preserve"><value>my-endpoint</value></data>
   <data name="DefaultModelPage_CustomProviderBaseUrl.Header" xml:space="preserve"><value>Basis-URL</value></data>
   <data name="DefaultModelPage_CustomProviderApi.Header" xml:space="preserve"><value>API-type</value></data>
   <data name="DefaultModelPage_CustomApiOpenAiCompletions.Content" xml:space="preserve"><value>OpenAI-compatibel (Chat Completions)</value></data>
@@ -6167,7 +6401,7 @@ Controleer of de gateway actief is.</value>
   <data name="DefaultModelPage_CustomApiAnthropic.Content" xml:space="preserve"><value>Anthropic Messages</value></data>
   <data name="DefaultModelPage_CustomProviderApiKey.Header" xml:space="preserve"><value>API-sleutel (optioneel voor OpenAI-compatibel)</value></data>
   <data name="DefaultModelPage_CustomProviderModels.Header" xml:space="preserve"><value>Model-ID's</value></data>
-  <data name="DefaultModelPage_CustomProviderModels.PlaceholderText" xml:space="preserve"><value>model-a, model-b</value></data>
+  <data name="DefaultModelPage_CustomProviderModelsField.PlaceholderText" xml:space="preserve"><value>model-a, model-b</value></data>
   <data name="DefaultModelPage_AddCustomProviderButton.Content" xml:space="preserve"><value>Provider toevoegen</value></data>
   <data name="DefaultModelPage_ProviderConnectedFormat" xml:space="preserve"><value>{0} (verbonden)</value></data>
   <data name="DefaultModelPage_ProviderCatalogLoading" xml:space="preserve"><value>Providers laden...</value></data>
@@ -6207,7 +6441,7 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>Waarom lokale AI niet beschikbaar is</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>Sluiten</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>Deze release van lokale AI bevat geen native llama-server-runtime voor de gedetecteerde Windows-architectuur.</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Er is geen NVIDIA-GPU gerapporteerd door het NVIDIA-stuurprogramma. Installeer of herstel het NVIDIA-stuurprogramma en probeer de installatie opnieuw.</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Deze beheerde installatie vereist een compatibele NVIDIA-GPU en bijbehorend stuurprogramma. Intel Arc en andere niet-NVIDIA-GPU's worden niet ondersteund door deze installatie. Als deze computer ook een NVIDIA-GPU heeft, controleer dan het stuurprogramma en probeer de installatie opnieuw.</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>Het geselecteerde model is niet beschikbaar in deze release van lokale AI.</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw kon geen stabiele NVIDIA-GPU-id, geheugen, stuurprogramma of CUDA-mogelijkheid lezen.</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} vereist {1} GPU-geheugen voor modelgewichten, KV-cache en runtime-werkruimte. OpenClaw detecteerde {2}.</value></data>
@@ -6233,6 +6467,7 @@ Controleer of de gateway actief is.</value>
   <data name="Chat_Model_Search" xml:space="preserve"><value>Modellen zoeken</value></data>
   <data name="Chat_Model_AddProvider" xml:space="preserve"><value>Modelprovider toevoegen...</value></data>
   <data name="Chat_Attachment_Remove" xml:space="preserve"><value>Bijlage verwijderen</value></data>
+  <data name="Chat_Attachment_RemoveNamedFormat" xml:space="preserve"><value>Bijlage {0} verwijderen</value></data>
   <data name="Chat_Timeline_Loading" xml:space="preserve"><value>Berichten laden...</value></data>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 bericht in wachtrij</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Gekopieerd</value></data>
@@ -6251,7 +6486,7 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_Flow_AutoStartToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>OpenClaw starten bij aanmelden</value></data>
   <data name="ChatDashboardButton.Content" xml:space="preserve"><value>Dashboard</value></data>
   <data name="ChatDashboardHint.Text" xml:space="preserve"><value>Kanalen, integraties en gateway-instellingen</value></data>
-  <data name="Onboarding_Flow_WelcomeDescription.Text" xml:space="preserve"><value>OpenClaw is uw AI-assistent om dingen gedaan te krijgen op uw pc.</value></data>
+  <data name="Onboarding_Flow_WelcomeDescription.Text" xml:space="preserve"><value>OpenClaw verbindt een AI-assistent met de tools op je pc. Jij kiest wat de assistent mag doen, en je kunt dat altijd aanpassen.</value></data>
   <data name="Onboarding_AiSetup_Title.Text" xml:space="preserve"><value>Stel je AI in</value></data>
   <data name="Onboarding_AiSetup_CatalogOptIn" xml:space="preserve"><value>Bestaande providergesprekken ontdekken (optioneel)</value></data>
   <data name="Onboarding_AiSetup_Starting" xml:space="preserve"><value>Provider instellen…</value></data>
@@ -6351,7 +6586,7 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_V2_HostUnavailable.Title" xml:space="preserve"><value>Verbindingseditor is niet beschikbaar in deze instelhost</value></data>
   <data name="Onboarding_V2_HostUnavailable.Message" xml:space="preserve"><value>Open de installatie vanuit de Companion-app om de ingebouwde verbindingseditor te gebruiken.</value></data>
   <data name="Onboarding_V2_Back.Content" xml:space="preserve"><value>Terug</value></data>
-  <data name="Onboarding_V2_CapabilitiesTitle.Text" xml:space="preserve"><value>Pc-mogelijkheden</value></data>
+  <data name="Onboarding_V2_CapabilitiesTitle.Text" xml:space="preserve"><value>Wat mag je assistent gebruiken?</value></data>
   <data name="Onboarding_V2_CapabilitiesIntro.Text" xml:space="preserve"><value>Kies wat agents op deze pc mogen gebruiken. Deze keuzes verlenen geen Windows-privacytoegang of toestemming voor uitvoering.</value></data>
   <data name="Onboarding_V2_NodeMode.Header" xml:space="preserve"><value>Node mode</value></data>
   <data name="Onboarding_V2_NodeMode.Description" xml:space="preserve"><value>Bied de mogelijkheden van deze pc aan via een verbonden Gateway.</value></data>
@@ -6376,8 +6611,8 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_V2_ReplacementWarning.Title" xml:space="preserve"><value>Deze vervanging kan WSL-gegevens permanent verwijderen</value></data>
   <data name="Onboarding_V2_ReplacementWarning.Message" xml:space="preserve"><value>Alleen de genoemde WSL-installatie wordt vervangen. Andere opgeslagen Gateway-verbindingen blijven beschikbaar.</value></data>
   <data name="Onboarding_V2_ReturnToReview.Content" xml:space="preserve"><value>Terug naar overzicht</value></data>
-  <data name="Onboarding_V2_ReviewTitle.Text" xml:space="preserve"><value>WSL Gateway instellen</value></data>
-  <data name="Onboarding_V2_ReviewIntro.Text" xml:space="preserve"><value>Controleer wat er verandert voordat de installatie begint.</value></data>
+  <data name="Onboarding_V2_ReviewTitle.Text" xml:space="preserve"><value>Klaar om te installeren</value></data>
+  <data name="Onboarding_V2_ReviewIntro.Text" xml:space="preserve"><value>Dit gaat er op deze pc gebeuren.</value></data>
   <data name="Onboarding_V2_CliCard.Header" xml:space="preserve"><value>OpenClaw CLI</value></data>
   <data name="Onboarding_V2_GatewayCard.Header" xml:space="preserve"><value>Lokale Gateway-service</value></data>
   <data name="Onboarding_V2_LocalAiReview.Header" xml:space="preserve"><value>Local AI</value></data>
@@ -6388,15 +6623,13 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_V2_ReviewRequired.Title" xml:space="preserve"><value>Controleer de vereiste keuzes</value></data>
   <data name="Onboarding_V2_ReviewRequired.Message" xml:space="preserve"><value>Controleer de vereisten voor geselecteerde Local AI en Tailscale en bevestig WSL-vervanging vóór installatie.</value></data>
   <data name="Onboarding_V2_Install.Content" xml:space="preserve"><value>Installeren</value></data>
-  <data name="Onboarding_V2_WelcomeTitle.Text" xml:space="preserve"><value>Welkom bij OpenClaw</value></data>
+  <data name="Onboarding_V2_WelcomeTitle.Text" xml:space="preserve"><value>Maak kennis met je nieuwe hulpje.</value></data>
   <data name="Onboarding_V2_WelcomeChat.Header" xml:space="preserve"><value>Chat met uw AI</value></data>
   <data name="Onboarding_V2_WelcomeChat.Description" xml:space="preserve"><value>Gebruik de ingebouwde Chat met een AI-provider naar keuze.</value></data>
   <data name="Onboarding_V2_WelcomePc.Header" xml:space="preserve"><value>Laat agents helpen op deze pc</value></data>
   <data name="Onboarding_V2_WelcomePc.Description" xml:space="preserve"><value>Kies welke pc-mogelijkheden u inschakelt. Windows-machtigingen en uitvoeringsgoedkeuringen blijven apart.</value></data>
   <data name="Onboarding_V2_WelcomeGateway.Header" xml:space="preserve"><value>Houd controle over uw Gateway</value></data>
-  <data name="Onboarding_V2_WelcomeGateway.Description" xml:space="preserve"><value>Draai hier een privé-WSL Gateway of verbind met een bestaande.</value></data>
-  <data name="Onboarding_V2_WelcomeTrust.Title" xml:space="preserve"><value>Voordat u begint</value></data>
-  <data name="Onboarding_V2_WelcomeTrust.Message" xml:space="preserve"><value>AI-agents zijn krachtig en toegang tot uw pc geven brengt risico’s met zich mee. Ze kunnen fouten maken, bestanden wijzigen of verwijderen, of privégegevens blootstellen.&#x0a;&#x0a;U kunt de toegang van OpenClaw tot uw pc beheren en beperken.</value></data>
+  <data name="Onboarding_V2_WelcomeGateway.Description" xml:space="preserve"><value>Draai een privé-Gateway op deze pc of verbind met een bestaande.</value></data>
   <data name="Onboarding_V2_Continue.Content" xml:space="preserve"><value>Doorgaan</value></data>
   <data name="Onboarding_V2_Retry.Content" xml:space="preserve"><value>Opnieuw proberen</value></data>
   <data name="Onboarding_V2_AlternativeRoutes.Content" xml:space="preserve"><value>Extern, lokale MCP of later instellen</value></data>
@@ -6482,8 +6715,8 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_AiSetup_ArtworkAction_Prepare" xml:space="preserve"><value>Verbinden / Instellen</value></data>
   <data name="Onboarding_AiSetup_ArtworkUnavailable" xml:space="preserve"><value>Providerlogo niet beschikbaar ({0}). Het instellen van de provider blijft beschikbaar.</value></data>
   <data name="Onboarding_V3_ProfileHeading.Text" xml:space="preserve"><value>Wat je agent kan doen</value></data>
-  <data name="Onboarding_V3_ProfileHelp.Text" xml:space="preserve"><value>Kies een profiel. Open Fijn afstellen om afzonderlijke capaciteiten te bekijken of wijzigen.</value></data>
-  <data name="Onboarding_V3_FineTune.Text" xml:space="preserve"><value>Fijn afstellen</value></data>
+  <data name="Onboarding_V3_ProfileHelp.Text" xml:space="preserve"><value>Begin met een set die bij je past. Je kunt dit altijd wijzigen.</value></data>
+  <data name="Onboarding_V3_FineTune.Text" xml:space="preserve"><value>Tools afzonderlijk kiezen</value></data>
   <data name="Onboarding_V3_TransportRequired.Title" xml:space="preserve"><value>Capaciteiten zijn niet beschikbaar</value></data>
   <data name="Onboarding_V3_TransportRequired.Message" xml:space="preserve"><value>Schakel Node mode of Local MCP Server in om deze capaciteiten te gebruiken. Je keuzes blijven bewaard.</value></data>
   <data name="Onboarding_V3_ProfileCustom.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Aangepast: kies afzonderlijke capaciteiten</value></data>
@@ -6547,10 +6780,7 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_V4_StepCount" xml:space="preserve"><value>{0} van {1} stappen voltooid</value></data>
   <data name="Onboarding_V4_StatusCancelled" xml:space="preserve"><value>Geannuleerd</value></data>
   <data name="Onboarding_V5_DownloadMeasurement" xml:space="preserve"><value>{0} van {1}</value></data>
-  <data name="Onboarding_Ready_Heading.Text" xml:space="preserve"><value>Uw AI is klaar</value></data>
-  <data name="Onboarding_Ready_Chat.Header" xml:space="preserve"><value>Met mijn agent praten</value></data>
-  <data name="Onboarding_Ready_Chat.Description" xml:space="preserve"><value>Open Chat met je agent.</value></data>
-  <data name="Onboarding_Ready_Chat.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Met mijn agent praten</value></data>
+  <data name="Onboarding_Ready_Heading.Text" xml:space="preserve"><value>Helemaal klaar!</value></data>
   <data name="Onboarding_Ready_Return.Content" xml:space="preserve"><value>Gereedheid opnieuw controleren</value></data>
   <data name="Onboarding_AiSetup_Preparing" xml:space="preserve"><value>Je AI-keuzes voorbereiden</value></data>
   <data name="Onboarding_Loading_Gateway" xml:space="preserve"><value>Gateway voorbereiden</value></data>
@@ -6579,7 +6809,6 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_Finishing_Heading.Text" xml:space="preserve"><value>Configuratie voltooien</value></data>
   <data name="Onboarding_Finishing_Detail.Text" xml:space="preserve"><value>Je keuzes toepassen, OpenClaw opnieuw starten en je AI controleren. Dit kan enkele minuten duren.</value></data>
   <data name="Onboarding_Finishing_Interrupted" xml:space="preserve"><value>De configuratie heeft aandacht nodig. Geen AI-actie wordt automatisch herhaald. Sluit dit venster, controleer de opgeslagen gateway in Verbinding en open de AI-configuratie expliciet opnieuw om deze te verifiëren.</value></data>
-  <data name="Onboarding_Ready_Model" xml:space="preserve"><value>Geverifieerd model: {0}</value></data>
   <data name="Onboarding_Ready_Verifying" xml:space="preserve"><value>Dezelfde Gateway, agent en hetzelfde model opnieuw controleren...</value></data>
   <data name="Onboarding_Ready_Finalizing" xml:space="preserve"><value>Uw Windows-instellingen afronden...</value></data>
   <data name="Onboarding_Ready_Opening" xml:space="preserve"><value>Uw gekozen app-pagina openen...</value></data>
@@ -6600,7 +6829,7 @@ Controleer of de gateway actief is.</value>
   <data name="Onboarding_Ready_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
   <data name="Onboarding_Ready_Close" xml:space="preserve"><value>Sluiten</value></data>
   <data name="Onboarding_Copy_SafetyLink.Content" xml:space="preserve"><value>Meer informatie over risico’s en veiligheid</value></data>
-  <data name="Onboarding_Copy_GatewayTitle.Text" xml:space="preserve"><value>OpenClaw instellen</value></data>
+  <data name="Onboarding_Copy_GatewayTitle.Text" xml:space="preserve"><value>Waar moet OpenClaw draaien?</value></data>
   <data name="Onboarding_Copy_GatewayIntro.Text" xml:space="preserve"><value>De Gateway verbindt uw AI-assistent met uw apps en tools. Kies waar deze draait. U kunt dit later wijzigen.</value></data>
   <data name="Onboarding_Copy_GatewaySelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Gateway-installatiemethode</value></data>
   <data name="Onboarding_Copy_GatewaySelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText" xml:space="preserve"><value>Kies één Gateway-installatiemethode.</value></data>
@@ -6937,7 +7166,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="WorkspaceShell_ProjectMetrics" xml:space="preserve"><value>Project metrics</value></data>
   <data name="WorkspaceShell_Priorities" xml:space="preserve"><value>Priorities</value></data>
   <data name="WorkspaceShell_Title" xml:space="preserve"><value>Workspace</value></data>
-  <data name="WorkspaceShell_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_Home" xml:space="preserve"><value>Start</value></data>
   <data name="WorkspaceShell_Agents" xml:space="preserve"><value>Agents</value></data>
   <data name="WorkspaceShell_AgentDetail" xml:space="preserve"><value>Agent</value></data>
   <data name="WorkspaceShell_WriterDetail" xml:space="preserve"><value>Agent</value></data>
@@ -6949,7 +7178,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="WorkspaceShell_Automations" xml:space="preserve"><value>Automations</value></data>
   <data name="WorkspaceShell_AutomationDetail" xml:space="preserve"><value>Automation details</value></data>
   <data name="WorkspaceShell_Plugins" xml:space="preserve"><value>Plugins</value></data>
-  <data name="WorkspaceShell_Sessions" xml:space="preserve"><value>Sessions</value></data>
+  <data name="WorkspaceShell_Sessions" xml:space="preserve"><value>Sessies</value></data>
   <data name="WorkspaceShell_Activity" xml:space="preserve"><value>Activity</value></data>
   <data name="WorkspaceShell_Tasks" xml:space="preserve"><value>Tasks</value></data>
   <data name="WorkspaceShell_Meetings" xml:space="preserve"><value>Meetings</value></data>
@@ -6966,8 +7195,8 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="WorkspaceShell_Permissions" xml:space="preserve"><value>Permissions</value></data>
   <data name="WorkspaceShell_Sandbox" xml:space="preserve"><value>Sandbox</value></data>
   <data name="WorkspaceShell_Debug" xml:space="preserve"><value>Diagnostics</value></data>
-  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>Settings</value></data>
-  <data name="WorkspaceShell_About" xml:space="preserve"><value>About OpenClaw</value></data>
+  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>Instellingen</value></data>
+  <data name="WorkspaceShell_About" xml:space="preserve"><value>Over OpenClaw</value></data>
   <data name="WorkspaceShell_AgentsDescription" xml:space="preserve"><value>Your gateway agents and their recent conversations.</value></data>
   <data name="WorkspaceShell_AgentDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
   <data name="WorkspaceShell_WriterDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
@@ -6985,7 +7214,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="WorkspaceShell_MeetingsDescription" xml:space="preserve"><value>Meeting workflows provided by your gateway.</value></data>
   <data name="WorkspaceShell_NoAgents" xml:space="preserve"><value>No agents loaded</value></data>
   <data name="WorkspaceShell_SelectAssistant" xml:space="preserve"><value>Select assistant</value></data>
-  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>No conversations to show.</value></data>
+  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>Geen gesprekken om weer te geven.</value></data>
   <data name="WorkspaceShell_ConnectionRequired" xml:space="preserve"><value>Connect a gateway to load agents and conversations.</value></data>
   <data name="WorkspaceShell_ConnectionInfo.Message" xml:space="preserve"><value>Connect a gateway to load live workspace data.</value></data>
   <data name="WorkspaceShell_SessionFailed" xml:space="preserve"><value>The gateway could not create a new session. Refresh the list before retrying.</value></data>
@@ -7054,16 +7283,16 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="WorkspaceShell_AgentSettings" xml:space="preserve"><value>Agent settings</value></data>
   <data name="WorkspaceShell_AgentFiles" xml:space="preserve"><value>Workspace files</value></data>
   <data name="WorkspaceShell_ManageConnection" xml:space="preserve"><value>Manage connection</value></data>
-  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>Connection event timeline</value></data>
+  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>Tijdlijn van verbindingsgebeurtenissen</value></data>
   <data name="WorkspaceShell_PairedDevices" xml:space="preserve"><value>Paired devices</value></data>
-  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>Pair a device</value></data>
+  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>Een apparaat koppelen</value></data>
   <data name="WorkspaceShell_OpenDashboard" xml:space="preserve"><value>Open gateway dashboard</value></data>
-  <data name="WorkspaceShell_Help" xml:space="preserve"><value>Help &amp; about</value></data>
+  <data name="WorkspaceShell_Help" xml:space="preserve"><value>Help en info</value></data>
   <data name="WorkspaceShell_Documentation" xml:space="preserve"><value>Documentation</value></data>
   <data name="WorkspaceShell_Support" xml:space="preserve"><value>Ondersteuning krijgen</value></data>
   <data name="WorkspaceShell_Community" xml:space="preserve"><value>Community</value></data>
   <data name="WorkspaceShell_ReleaseNotes" xml:space="preserve"><value>Release notes</value></data>
-  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>Get apps</value></data>
+  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>Apps downloaden</value></data>
   <data name="WorkspaceShell_AccountNoGateway" xml:space="preserve"><value>Geen gateway</value></data>
   <data name="WorkspaceShell_AccountGatewayVersionFormat" xml:space="preserve"><value>{0} · v{1}</value></data>
   <data name="WorkspaceShell_AccountCurrentGateway" xml:space="preserve"><value>Huidige gateway</value></data>
@@ -7083,7 +7312,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="WorkspaceShell_Owner.Text" xml:space="preserve"><value>Eigenaar</value></data>
   <data name="WorkspaceShell_PersonalWorkspace.Text" xml:space="preserve"><value>Personal workspace</value></data>
   <data name="WorkspaceShell_Pages.Text" xml:space="preserve"><value>Pages</value></data>
-  <data name="WorkspaceShell_SessionsLabel.Text" xml:space="preserve"><value>Sessions</value></data>
+  <data name="WorkspaceShell_SessionsLabel.Text" xml:space="preserve"><value>Sessies</value></data>
   <data name="WorkspaceShell_PagesCustomize.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Pagina's aanpassen</value></data>
   <data name="WorkspaceShell_MoreButton.Content" xml:space="preserve"><value>More</value></data>
   <data name="WorkspaceShell_Refresh.Content" xml:space="preserve"><value>Refresh</value></data>
@@ -7145,7 +7374,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="SandboxPage_FolderAccessFormat" xml:space="preserve"><value>Toegang voor {0}</value></data>
   <data name="SandboxPage_RemoveFolderFormat" xml:space="preserve"><value>Machtiging voor {0} verwijderen</value></data>
   <data name="SandboxPage_FolderList.Text" xml:space="preserve"><value>Mappen</value></data>
-  <data name="SandboxPage_FolderListHelp.Text" xml:space="preserve"><value>Kies wat de agent in elke map mag doen. Geen toegang blokkeert die map, maar expliciet vermelde submappen behouden hun eigen toegang. Beschermde mappen blijven geblokkeerd.</value></data>
+  <data name="SandboxPage_FolderListHelp.Text" xml:space="preserve"><value>Kies wat de agent in elke map mag doen; expliciet vermelde submappen behouden hun eigen toegang.</value></data>
   <data name="SandboxPage_NoAccess.Content" xml:space="preserve"><value>Geen toegang</value></data>
   <data name="SandboxPage_Profile.Text" xml:space="preserve"><value>Gebruikersprofiel</value></data>
   <data name="SandboxPage_OneDrive.Text" xml:space="preserve"><value>OneDrive</value></data>
@@ -7209,31 +7438,46 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Placement_Error_NoLongerEmpty" xml:space="preserve">
     <value>Deze sessie is niet meer leeg, dus de wachtende locatiekeuze is geannuleerd. Controleer de sessie en verzend opnieuw om op de huidige locatie door te gaan.</value>
   </data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Vragen vernieuwen</value></data>
+  <data name="Chat_Placement_Error_DraftOptionsFailed" xml:space="preserve">
+    <value>De Gateway heeft het gekozen model of de redeneeropties niet bevestigd. Controleer ze en probeer het opnieuw.</value>
+  </data>
+  <data name="Chat_Placement_Error_DraftCreationFailed" xml:space="preserve">
+    <value>De Gateway kon de nieuwe chat niet maken. Controleer de verbinding en probeer het opnieuw.</value>
+  </data>
+  <data name="Chat_Placement_Error_DraftCreationUncertain" xml:space="preserve">
+    <value>De Gateway heeft deze chat mogelijk gemaakt, maar de reactie is niet bevestigd. Dit concept kan daarom niet worden verzonden. Open de chat vanuit de sessielijst als deze daar verschijnt, of start een nieuwe chat.</value>
+  </data>
+  <data name="Chat_Placement_Error_GatewayDefaultOnly" xml:space="preserve">
+    <value>Locatiekeuze is niet beschikbaar. Deze chat gebruikt de standaardlocatie van de Gateway.</value>
+  </data>
+  <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Stuur een bericht om deze chat te maken voordat u levenscyclusopdrachten gebruikt.</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Vraag beantwoord</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Vraag geannuleerd</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Vraag verlopen</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Verlopen</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Overgeslagen</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Niet beschikbaar</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Status van de vraag wordt gecontroleerd.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>Wachten op uw antwoord</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Open de webchat om deze vraag te beantwoorden. Hiervoor zijn resourceselectie of besturingselementen voor geheimenopslag nodig.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Uw antwoord</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Vraaglink openen</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>De vraaglink kon niet worden geopend.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Het antwoord kon niet worden verzonden. Vernieuw en probeer opnieuw.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Maak opnieuw verbinding en vernieuw de vragen voordat u antwoordt.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Uw antwoord kon niet worden verzonden. Probeer het opnieuw.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Maak opnieuw verbinding om het opnieuw te proberen.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Verzenden...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Antwoord verzenden</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Vraag annuleren</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Vragen konden niet worden vernieuwd. Probeer opnieuw of open de webchat.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Deze vraag is verlopen of de verbinding is verbroken. Vernieuw voordat u antwoordt.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Het antwoord is niet bevestigd. Vernieuw om de status te controleren voordat u opnieuw probeert.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Een vraag van de agent kon niet worden gelezen. Vernieuw of open de webchat om te antwoorden.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Deze vraag is verlopen of de verbinding is verbroken.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Het antwoord is niet bevestigd. De status wordt gecontroleerd.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Een vraag van de agent kon niet worden gelezen. Open de webchat om te antwoorden.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Voltooid</value></data>
-  <data name="Chat_Run_Approval" xml:space="preserve"><value>Wachten op goedkeuring</value></data>
+  <data name="Chat_Run_Approval" xml:space="preserve"><value>Wachten op goedkeuring…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Wachten op uw antwoord</value></data>
   <data name="Chat_Run_Compacting" xml:space="preserve"><value>Context comprimeren</value></data>
   <data name="Chat_Run_CompactionRetry" xml:space="preserve"><value>Opnieuw proberen na contextcompressie</value></data>
-  <data name="Chat_Run_Retry" xml:space="preserve"><value>Modelaanvraag opnieuw proberen</value></data>
-  <data name="Chat_Run_RetryIn" xml:space="preserve"><value>Opnieuw proberen over {0} s</value></data>
+  <data name="Chat_Run_Retry" xml:space="preserve"><value>Opnieuw proberen…</value></data>
+  <data name="Chat_Run_RetryIn" xml:space="preserve"><value>Opnieuw proberen over {0}s</value></data>
   <data name="Chat_History_UnavailableTitle" xml:space="preserve"><value>Kan dit gesprek niet laden</value></data>
   <data name="Chat_History_UnavailableBody" xml:space="preserve"><value>Probeer opnieuw om de berichten te laden.</value></data>
   <data name="Chat_History_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
@@ -7242,7 +7486,8 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Run_Working" xml:space="preserve"><value>Bezig</value></data>
   <data name="Chat_Run_Tool" xml:space="preserve"><value>{0} uitvoeren</value></data>
   <data name="Chat_Questions_NoLongerAvailable" xml:space="preserve"><value>Vraag niet meer beschikbaar</value></data>
-  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0:N0} uitvoertokens</value></data>
+  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0} uitvoertokens</value></data>
+  <data name="Chat_Run_OutputTokenOne" xml:space="preserve"><value>1 uitvoertoken</value></data>
   <data name="Chat_Questions_OtherPlaceholder" xml:space="preserve"><value>Typ hier je eigen antwoord</value></data>
   <data name="Chat_Questions_KeyboardHint" xml:space="preserve"><value>Enter voegt een regel toe / Ctrl+Enter om door te gaan</value></data>
   <data name="Chat_Questions_Expand" xml:space="preserve"><value>Vraag uitvouwen</value></data>
@@ -7565,7 +7810,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
     <value>Instellingen voor sandboxomgeving</value>
   </data>
   <data name="Chat_Composer_Sandbox_Available" xml:space="preserve">
-    <value>Beschikbaar</value>
+    <value>Ingeschakeld</value>
   </data>
   <data name="Chat_Composer_Sandbox_Compatibility" xml:space="preserve">
     <value>Compatibiliteit</value>
@@ -7601,7 +7846,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0} u {1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2} s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Deze vraag wordt afgehandeld. Vernieuw om de status te controleren.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Deze vraag wordt afgehandeld. De status wordt gecontroleerd.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Kies een geldig antwoord voor elke vraag.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Zoeken in OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Zoeken in OpenClaw</value></data>
@@ -7644,7 +7889,6 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Search_Dashboard_Portals" xml:space="preserve"><value>Portalen</value></data>
   <data name="Search_Dashboard_Worktrees" xml:space="preserve"><value>Werkbomen</value></data>
   <data name="Search_TargetUnavailable" xml:space="preserve"><value>Het gevraagde item is hier niet meer beschikbaar.</value></data>
-  <data name="Search_Compatibility" xml:space="preserve"><value>Sommige dashboardbestemmingen zijn niet beschikbaar voor deze gatewayversie.</value></data>
   <data name="Search_Status_SelectAgent" xml:space="preserve"><value>{0}: kies eerst een assistent.</value></data>
   <data name="SandboxPage_UploadCleanupWarning.Title" xml:space="preserve"><value>Uploads opruimen is geblokkeerd</value></data>
   <data name="SandboxPage_UploadCleanupWarning.Message" xml:space="preserve"><value>Controleer de maptoegang en machtigingen voor privégegevens. Oude uploads kunnen blijven staan totdat opruimen weer mogelijk is. Probeer voltooide uploads niet automatisch opnieuw.</value></data>
@@ -7694,15 +7938,43 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_ToolRecovery_Error" xml:space="preserve"><value>De volledige uitvoer kon niet worden geladen.</value></data>
   <data name="Chat_ToolRecovery_Missing" xml:space="preserve"><value>Volledige uitvoer vereist de opgeslagen resultaatidentiteit en een geverifieerd huidig account.</value></data>
   <data name="Chat_ToolRecovery_Load" xml:space="preserve"><value>Volledige uitvoer tonen</value></data>
+  <data name="Chat_Tool_MoreOutput" xml:space="preserve"><value>Meer uitvoer beschikbaar</value></data>
+  <data name="Chat_Tool_MoreLinesFormat" xml:space="preserve"><value>+{0} extra regels</value></data>
+  <data name="Chat_Tool_MoreLineFormat" xml:space="preserve"><value>+{0} extra regel</value></data>
   <data name="Chat_ToolRecovery_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
   <data name="Chat_ToolRecovery_Cancel" xml:space="preserve"><value>Annuleren</value></data>
   <data name="Chat_NewMessages" xml:space="preserve"><value>Nieuwe berichten. Naar nieuwste gaan</value></data>
   <data name="Chat_JumpLatest" xml:space="preserve"><value>Naar nieuwste gaan</value></data>
+  <data name="Chat_HistoryNavigation" xml:space="preserve"><value>Navigatie door chatberichten</value></data>
+  <data name="Chat_HistoryNavigation_Help" xml:space="preserve"><value>Gebruik Omhoog en Omlaag om tussen berichten te springen, of Home en End voor het eerste en nieuwste bericht.</value></data>
   <data name="Chat_Children_Summary" xml:space="preserve"><value>{0} subagenten, {1} bezig, {2} vereisen aandacht</value></data>
-  <data name="Chat_Children_Idle" xml:space="preserve"><value>Inactief</value></data>
   <data name="Chat_Run_Subagents" xml:space="preserve"><value>Wachten op subagenten</value></data>
   <data name="Chat_Tool_Preparing" xml:space="preserve"><value>Invoer voorbereiden</value></data>
   <data name="Chat_Tool_FailedInline" xml:space="preserve"><value>mislukt</value></data>
+  <data name="Chat_Activity_SubagentOne" xml:space="preserve"><value>{0} subagent</value></data>
+  <data name="Chat_Activity_SubagentMany" xml:space="preserve"><value>{0} subagents</value></data>
+  <data name="Chat_Activity_FailedCount" xml:space="preserve"><value>{0} mislukt</value></data>
+  <data name="Chat_Tool_SubagentRunning" xml:space="preserve"><value>actief</value></data>
+  <data name="Chat_Tool_SubagentStopped" xml:space="preserve"><value>gestopt</value></data>
+  <data name="Chat_Tool_FilesCount" xml:space="preserve"><value>{0} bestanden</value></data>
+  <data name="Chat_ToolVerb_Read" xml:space="preserve"><value>Gelezen</value></data>
+  <data name="Chat_ToolVerb_Edit" xml:space="preserve"><value>Bewerken</value></data>
+  <data name="Chat_ToolVerb_Editing" xml:space="preserve"><value>Bezig met bewerken</value></data>
+  <data name="Chat_ToolVerb_Edited" xml:space="preserve"><value>Bewerkt</value></data>
+  <data name="Chat_ToolVerb_Create" xml:space="preserve"><value>Maken</value></data>
+  <data name="Chat_ToolVerb_Creating" xml:space="preserve"><value>Bezig met maken</value></data>
+  <data name="Chat_ToolVerb_Created" xml:space="preserve"><value>Gemaakt</value></data>
+  <data name="Chat_ToolVerb_Delete" xml:space="preserve"><value>Verwijderen</value></data>
+  <data name="Chat_ToolVerb_Deleting" xml:space="preserve"><value>Bezig met verwijderen</value></data>
+  <data name="Chat_ToolVerb_Deleted" xml:space="preserve"><value>Verwijderd</value></data>
+  <data name="Chat_ToolVerb_Change" xml:space="preserve"><value>Wijzigen</value></data>
+  <data name="Chat_ToolVerb_Changing" xml:space="preserve"><value>Bezig met wijzigen</value></data>
+  <data name="Chat_ToolVerb_Changed" xml:space="preserve"><value>Gewijzigd</value></data>
+  <data name="Chat_ToolVerb_Write" xml:space="preserve"><value>Schrijven</value></data>
+  <data name="Chat_ToolVerb_Writing" xml:space="preserve"><value>Bezig met schrijven</value></data>
+  <data name="Chat_ToolVerb_Wrote" xml:space="preserve"><value>Geschreven</value></data>
+  <data name="Chat_ToolVerb_Searched" xml:space="preserve"><value>Gezocht</value></data>
+  <data name="Chat_ToolVerb_Fetched" xml:space="preserve"><value>Opgehaald</value></data>
   <data name="Chat_Tool_Completed" xml:space="preserve"><value>Voltooid</value></data>
   <data name="Chat_Review_Required" xml:space="preserve"><value>Beoordeling door provider vereist</value></data>
   <data name="Chat_Review_Warning" xml:space="preserve"><value>Waarschuwing van providerbeoordeling</value></data>
@@ -7711,6 +7983,17 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Review_Denied" xml:space="preserve"><value>De provider heeft het verzoek niet goedgekeurd</value></data>
   <data name="Chat_History_CursorStalled" xml:space="preserve"><value>Oudere geschiedenis is niet geladen. Probeer het opnieuw nadat het gesprek is herladen.</value></data>
   <data name="Chat_Review_Web" xml:space="preserve"><value>Beoordeel dit verzoek in de webchat voordat u doorgaat.</value></data>
+  <data name="Chat_Review_PausedTitle" xml:space="preserve"><value>Sessie uit voorzorg gepauzeerd</value></data>
+  <data name="Chat_Review_StoppedTitle" xml:space="preserve"><value>Sessie uit voorzorg gestopt</value></data>
+  <data name="Chat_Review_PausedBody" xml:space="preserve"><value>De provider kon niet bevestigen dat de agent uw instructies begreep. Bekijk de bevindingen voordat u doorgaat.</value></data>
+  <data name="Chat_Review_PausedNoFindingsBody" xml:space="preserve"><value>De provider heeft deze sessie gepauzeerd. Beoordeel dit verzoek in de webchat voordat u doorgaat.</value></data>
+  <data name="Chat_Review_StoppedBody" xml:space="preserve"><value>De provider heeft deze sessie gestopt zonder te beoordelen bevindingen. De sessie kan niet doorgaan.</value></data>
+  <data name="Chat_Review_StoppedWithFindingsBody" xml:space="preserve"><value>De provider heeft deze sessie gestopt. Bekijk de bevindingen voordat u meer werk start.</value></data>
+  <data name="Chat_Review_Review" xml:space="preserve"><value>Bevindingen bekijken</value></data>
+  <data name="Chat_Review_Findings" xml:space="preserve"><value>Bevindingen van de provider</value></data>
+  <data name="Chat_Review_ContinuationTitle" xml:space="preserve"><value>Vervolgbericht</value></data>
+  <data name="Chat_Review_NoContinuation" xml:space="preserve"><value>Deze sessie kan niet doorgaan. Ze blijft gestopt.</value></data>
+  <data name="Chat_Review_Close" xml:space="preserve"><value>Sluiten</value></data>
   <data name="Chat_Review_TimedOut" xml:space="preserve"><value>Time-out bij controle door provider</value></data>
   <data name="Chat_Review_Aborted" xml:space="preserve"><value>Controle door provider geannuleerd</value></data>
   <data name="Systems_AddSystem" xml:space="preserve"><value>Systeem toevoegen</value></data>
@@ -7738,7 +8021,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Systems_ConnectionRequired" xml:space="preserve"><value>Maak verbinding met de Gateway om deze actie te gebruiken.</value></data>
   <data name="Systems_ConnectedApps" xml:space="preserve"><value>Verbonden apps</value></data>
   <data name="Systems_DevicesAndGateway" xml:space="preserve"><value>Apparaten en Gateway</value></data>
-  <data name="Systems_DevicesAndGatewayCount" xml:space="preserve"><value>Apparaten en Gateway {0}</value></data>
+  <data name="Systems_DevicesAndGatewayCount" xml:space="preserve"><value>Apparaten en Gateway ({0})</value></data>
   <data name="Systems_Issues" xml:space="preserve"><value>Problemen</value></data>
   <data name="Systems_LastKnownOffline" xml:space="preserve"><value>Laatst bekend offline</value></data>
   <data name="Systems_LastKnownOnline" xml:space="preserve"><value>Laatst bekend online</value></data>
@@ -7851,6 +8134,28 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="SettingsShell_Title" xml:space="preserve">
     <value>Instellingen</value>
   </data>
+  <data name="DesktopCompanion_QuickChat" xml:space="preserve"><value>Snelle chat</value></data>
+  <data name="DesktopCompanion_QuickReply" xml:space="preserve"><value>Snel antwoorden</value></data>
+  <data name="DesktopCompanion_ChatFailed" xml:space="preserve"><value>De chat kan niet worden geopend. Probeer het opnieuw.</value></data>
+  <data name="Chat_Subagents_Title" xml:space="preserve"><value>Subagenten</value></data>
+  <data name="Chat_Subagents_Empty" xml:space="preserve"><value>Geen subagenten in de huidige sessielijst.</value></data>
+  <data name="Chat_Subagents_PillName" xml:space="preserve"><value>Subagenten: {0} actief, {1} klaar</value></data>
+  <data name="Chat_Subagents_Running" xml:space="preserve"><value>Actief</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>Gepauzeerd</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>Op de achtergrond</value></data>
+  <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>Actief op de achtergrond</value></data>
+  <data name="Chat_Subagents_Queued" xml:space="preserve"><value>In wachtrij</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>Wachten op goedkeuring</value></data>
+  <data name="Chat_Subagents_Done" xml:space="preserve"><value>Klaar</value></data>
+  <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>Gestopt</value></data>
+  <data name="Chat_Subagents_Failed" xml:space="preserve"><value>Mislukt</value></data>
+  <data name="Chat_Files_Title" xml:space="preserve"><value>Bestanden</value></data>
+  <data name="Chat_Files_PillName" xml:space="preserve"><value>Sessiebestanden: {0}</value></data>
+  <data name="Chat_Files_Empty" xml:space="preserve"><value>Nog geen bestanden in deze sessie.</value></data>
+  <data name="Chat_Files_Loading" xml:space="preserve"><value>Bestanden laden...</value></data>
+  <data name="Chat_Files_Unsupported" xml:space="preserve"><value>Deze Gateway levert geen sessiebestanden.</value></data>
+  <data name="Chat_Files_Failed" xml:space="preserve"><value>Bestanden konden niet worden geladen. Vernieuw om het opnieuw te proberen.</value></data>
+  <data name="Chat_Files_Refresh" xml:space="preserve"><value>Bestanden vernieuwen</value></data>
   <data name="Automations_AgentScope" xml:space="preserve">
     <value>Agent: {0}</value>
   </data>
@@ -8869,6 +9174,54 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   </data>
   <data name="Dashboards_Widget_UnsupportedFormat" xml:space="preserve">
     <value>{0}-widgets zijn nog niet beschikbaar in Windows.</value>
+  </data>
+  <data name="Dashboards_Progress_AccessibleName" xml:space="preserve">
+    <value>Sessievoortgang</value>
+  </data>
+  <data name="Dashboards_Progress_DeniedDetail" xml:space="preserve">
+    <value>Geen toegang meer tot de voortgang van deze sessie.</value>
+  </data>
+  <data name="Dashboards_Progress_Empty" xml:space="preserve">
+    <value>Nog geen voortgang</value>
+  </data>
+  <data name="Dashboards_Progress_EmptyDetail" xml:space="preserve">
+    <value>Voortgangsdetails verschijnen hier zodra de sessie deze meldt.</value>
+  </data>
+  <data name="Dashboards_Progress_Error" xml:space="preserve">
+    <value>De voortgang kon niet worden vernieuwd.</value>
+  </data>
+  <data name="Dashboards_Progress_Loading" xml:space="preserve">
+    <value>Voortgang laden</value>
+  </data>
+  <data name="Dashboards_Progress_Stale" xml:space="preserve">
+    <value>De laatst ontvangen voortgang wordt weergegeven. De laatste vernieuwing is mislukt.</value>
+  </data>
+  <data name="Dashboards_Progress_StatusCompleted" xml:space="preserve">
+    <value>Voltooid</value>
+  </data>
+  <data name="Dashboards_Progress_StatusInProgress" xml:space="preserve">
+    <value>Bezig</value>
+  </data>
+  <data name="Dashboards_Progress_StatusPending" xml:space="preserve">
+    <value>In afwachting</value>
+  </data>
+  <data name="Dashboards_Progress_StepAccessibleFormat" xml:space="preserve">
+    <value>Stap {0}: {1}</value>
+  </data>
+  <data name="Dashboards_Progress_StepCountFormat" xml:space="preserve">
+    <value>{0} van {1} stappen voltooid</value>
+  </data>
+  <data name="Dashboards_Progress_Unavailable" xml:space="preserve">
+    <value>Voortgang niet beschikbaar</value>
+  </data>
+  <data name="Dashboards_Progress_UnavailableDetail" xml:space="preserve">
+    <value>Deze verbinding kan geen voortgangsgegevens van de Gateway lezen.</value>
+  </data>
+  <data name="Dashboards_Progress_UpdatedFormat" xml:space="preserve">
+    <value>Bijgewerkt op {0}</value>
+  </data>
+  <data name="Dashboards_Progress_UpdatedUnknown" xml:space="preserve">
+    <value>Tijdstip van bijwerken niet beschikbaar</value>
   </data>
   <data name="Dashboards_Widget_ReportInvalid" xml:space="preserve">
     <value>Dit rapport bevat ongeldige gegevens.</value>
@@ -9907,4 +10260,240 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="SessionsHub_UnroutedShown" xml:space="preserve"><value>niet-gerouteerde sessies weergegeven</value></data>
   <data name="SessionsHub_ArchivedNamedChannel" xml:space="preserve"><value>"{0}" gearchiveerd ({1}).</value></data>
   <data name="SessionsHub_DismissNotice" xml:space="preserve"><value>Melding sluiten</value></data>
+  <data name="Onboarding_Bubble_Ai" xml:space="preserve"><value>Kies een brein voor me.</value></data>
+  <data name="Onboarding_Bubble_Capabilities" xml:space="preserve"><value>Jij bepaalt wat ik mag doen.</value></data>
+  <data name="Onboarding_Bubble_Checking" xml:space="preserve"><value>Even overleggen met je AI.</value></data>
+  <data name="Onboarding_Bubble_Confirm" xml:space="preserve"><value>Eerst nog één ding bevestigen.</value></data>
+  <data name="Onboarding_Bubble_Connect" xml:space="preserve"><value>Wijs me de weg naar je Gateway.</value></data>
+  <data name="Onboarding_Bubble_Done" xml:space="preserve"><value>Het is ons gelukt.</value></data>
+  <data name="Onboarding_Bubble_Failed" xml:space="preserve"><value>Dat werkte niet.</value></data>
+  <data name="Onboarding_Bubble_Gateway" xml:space="preserve"><value>Kies een thuis voor me.</value></data>
+  <data name="Onboarding_Bubble_Installed" xml:space="preserve"><value>Mijn nieuwe thuis is klaar.</value></data>
+  <data name="Onboarding_Bubble_MoreOptions" xml:space="preserve"><value>Nog een paar opties.</value></data>
+  <data name="Onboarding_Bubble_Plan" xml:space="preserve"><value>Dit is het plan.</value></data>
+  <data name="Onboarding_Bubble_Ready" xml:space="preserve"><value>Zeg het maar.</value></data>
+  <data name="Onboarding_Bubble_Restart" xml:space="preserve"><value>Bijna klaar.</value></data>
+  <data name="Onboarding_Bubble_Tools" xml:space="preserve"><value>Zet aan wat je wilt.</value></data>
+  <data name="Onboarding_Bubble_Welcome" xml:space="preserve"><value>Hoi. Laten we je op weg helpen.</value></data>
+  <data name="Onboarding_Bubble_Working" xml:space="preserve"><value>Ik ben ermee bezig…</value></data>
+  <data name="Onboarding_Progress_HideDetails" xml:space="preserve"><value>Details verbergen</value></data>
+  <data name="Onboarding_Progress_OpenLog.Content" xml:space="preserve"><value>Logbestand openen</value></data>
+  <data name="Onboarding_Progress_ShowDetails" xml:space="preserve"><value>Details weergeven</value></data>
+  <data name="Onboarding_Ready_Prompt" xml:space="preserve"><value>OpenClaw staat klaar</value></data>
+  <data name="Onboarding_Ready_OpenChat" xml:space="preserve"><value>Chat openen</value></data>
+  <data name="Onboarding_Ready_ModelTitle" xml:space="preserve"><value>AI klaar</value></data>
+  <data name="Onboarding_Ready_CapabilitiesDescription" xml:space="preserve"><value>Altijd te wijzigen in de instellingen van Companion</value></data>
+  <data name="Onboarding_Ready_CapabilitiesTitle" xml:space="preserve"><value>Mogelijkhedenprofiel toegepast</value></data>
+  <data name="Onboarding_Ready_PairedDescription" xml:space="preserve"><value>Deze pc is verbonden en klaar voor gebruik</value></data>
+  <data name="Onboarding_Ready_PairedTitle" xml:space="preserve"><value>Apparaat gekoppeld</value></data>
+  <data name="Onboarding_Ready_GatewayDescription" xml:space="preserve"><value>Draait op deze pc</value></data>
+  <data name="Onboarding_Review_HideCommands" xml:space="preserve"><value>Exacte opdrachten en bestandslocaties verbergen</value></data>
+  <data name="Onboarding_Review_ShowCommands" xml:space="preserve"><value>Exacte opdrachten en bestandslocaties weergeven</value></data>
+  <data name="Onboarding_Steps_ChooseTools" xml:space="preserve"><value>Kies je pc-tools</value></data>
+  <data name="Onboarding_Steps_ChooseToolsDetail" xml:space="preserve"><value>Begin met de toegang die bij je past.</value></data>
+  <data name="Onboarding_Steps_ConnectAi" xml:space="preserve"><value>Verbind je AI</value></data>
+  <data name="Onboarding_Steps_ConnectAiDetail" xml:space="preserve"><value>Gebruik een provider of een model naar keuze.</value></data>
+  <data name="Onboarding_Steps_ItemName" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="Onboarding_Steps_SetUp" xml:space="preserve"><value>Installeren</value></data>
+  <data name="Onboarding_Steps_SetUpDetail" xml:space="preserve"><value>OpenClaw wordt geïnstalleerd. Je kunt je pc gewoon blijven gebruiken.</value></data>
+  <data name="Onboarding_Steps_StartChatting" xml:space="preserve"><value>Begin met chatten</value></data>
+  <data name="Onboarding_Steps_StartChattingDetail" xml:space="preserve"><value>Open Chat en zeg hallo.</value></data>
+  <data name="Onboarding_Steps_StateCurrent" xml:space="preserve"><value>huidige stap</value></data>
+  <data name="Onboarding_Steps_StateDone" xml:space="preserve"><value>voltooid</value></data>
+  <data name="Onboarding_Steps_StateSkipped" xml:space="preserve"><value>overgeslagen</value></data>
+  <data name="Onboarding_Steps_StateUpcoming" xml:space="preserve"><value>niet gestart</value></data>
+  <data name="Onboarding_Tools_OnNow" xml:space="preserve"><value>Nu aan: {0}</value></data>
+  <data name="Onboarding_Welcome_Safety.Text" xml:space="preserve"><value>AI-agents zijn krachtig en toegang tot je pc geven brengt risico’s met zich mee. Ze kunnen fouten maken, bestanden wijzigen of verwijderen, of privégegevens blootstellen. Je kunt de toegang van OpenClaw tot je pc beheren en beperken.</value></data>
+  <data name="Onboarding_Complete_RestartTitle" xml:space="preserve"><value>Start Windows opnieuw om door te gaan</value></data>
+  <data name="Onboarding_Complete_RestartPrompt" xml:space="preserve"><value>OpenClaw moet Windows opnieuw opstarten om de installatie te voltooien. Sla eerst je werk op.</value></data>
+  <data name="Onboarding_V2_WelcomeTrust.Title" xml:space="preserve"><value>Voordat u begint</value></data>
+  <data name="Onboarding_Ready_GatewayNativeTitle" xml:space="preserve"><value>Native Gateway actief</value></data>
+  <data name="Onboarding_Ready_GatewayWslTitle" xml:space="preserve"><value>WSL Gateway actief</value></data>
+  <data name="Onboarding_Ready_GatewayWslDescription" xml:space="preserve"><value>Gehost op deze pc in WSL</value></data>
+  <data name="Onboarding_Ready_GatewayConnectedTitle" xml:space="preserve"><value>Gateway verbonden</value></data>
+  <data name="Onboarding_Ready_GatewayLocalDescription" xml:space="preserve"><value>Draait op deze pc</value></data>
+  <data name="Onboarding_Ready_GatewayRemoteTitle" xml:space="preserve"><value>Externe Gateway verbonden</value></data>
+  <data name="Onboarding_Ready_GatewayVerifiedDescription" xml:space="preserve"><value>Geverifieerd voor deze installatie</value></data>
+  <data name="Chat_Panel_OpenDetails" xml:space="preserve"><value>Details naast het gesprek openen</value></data>
+  <data name="Chat_Tool_OpenFile" xml:space="preserve"><value>Bestand {0} openen</value></data>
+  <data name="Chat_Tool_OpenSubagent" xml:space="preserve"><value>Subagent {0} openen</value></data>
+  <data name="Chat_Tool_DiffStat" xml:space="preserve"><value>{0} regels toegevoegd, {1} regels verwijderd</value></data>
+  <data name="Chat_Panel_File" xml:space="preserve"><value>Bestand</value></data>
+  <data name="Chat_File_Loading" xml:space="preserve"><value>Bestand laden…</value></data>
+  <data name="Chat_File_Empty" xml:space="preserve"><value>Dit bestand is leeg.</value></data>
+  <data name="Chat_File_Missing" xml:space="preserve"><value>Dit bestand bestaat niet meer.</value></data>
+  <data name="Chat_File_NotPreviewable" xml:space="preserve"><value>Dit bestand kan niet als tekst worden weergegeven. Het is mogelijk een afbeelding, een binair bestand of te groot.</value></data>
+  <data name="Chat_File_Unavailable" xml:space="preserve"><value>Kan dit bestand niet laden. Het staat mogelijk buiten de werkruimte van de sessie of is te groot.</value></data>
+  <data name="Chat_File_Unsupported" xml:space="preserve"><value>Deze Gateway kan geen werkruimtebestanden openen.</value></data>
+  <data name="Chat_File_Stale" xml:space="preserve"><value>De verbinding is gewijzigd voordat het bestand was geladen.</value></data>
+  <data name="Chat_File_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="Chat_Panel_Details" xml:space="preserve"><value>Tooldetails</value></data>
+  <data name="Chat_Panel_Unavailable" xml:space="preserve"><value>Deze details zijn niet meer beschikbaar. Maak indien nodig opnieuw verbinding en open de tool opnieuw vanuit het huidige gesprek.</value></data>
+  <data name="Chat_Panel_Resize" xml:space="preserve"><value>Formaat van gesprekspaneel wijzigen</value></data>
+  <data name="Chat_Panel_ResizeHelp" xml:space="preserve"><value>Gebruik de pijltoetsen links en rechts om het formaat te wijzigen. Home kiest de minimale breedte; End kiest de maximale breedte.</value></data>
+  <data name="Chat_Panel_Back" xml:space="preserve"><value>Terug naar gesprek</value></data>
+  <data name="Chat_Panel_Show" xml:space="preserve"><value>Paneel weergeven</value></data>
+  <data name="Chat_Panel_Tabs" xml:space="preserve"><value>Gesprekspanelen</value></data>
+  <data name="Onboarding_Finishing_CollectLogs.Content" xml:space="preserve"><value>Logboeken verzamelen</value></data>
+  <data name="Onboarding_Finishing_CollectLogsFailed" xml:space="preserve"><value>De logboeken konden niet worden verzameld ({0}). Probeer het opnieuw.</value></data>
+  <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Vernieuwen</value></data>
+  <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Vernieuwen</value></data>
+  <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>Dashboard</value></data>
+  <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>Zijpaneel weergeven</value></data>
+  <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>Zijpaneel minimaliseren</value></data>
+  <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>Zijpaneel uitvouwen</value></data>
+  <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>Gesplitste weergave herstellen</value></data>
+  <data name="Chat_Panel_Launcher" xml:space="preserve"><value>Panelen verkennen</value></data>
+  <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>Bestanden die deze sessie heeft bewerkt of gelezen.</value></data>
+  <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Volg gedelegeerd werk vanuit dit gesprek.</value></data>
+  <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets en tabbladen die deze sessie heeft gepubliceerd.</value></data>
+  <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Er zijn nog geen panelen beschikbaar voor dit gesprek.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>De opgeslagen route voor Lokale AI kon niet worden geverifieerd. Behoud het eindpunt en herstel de oorspronkelijke Gateway.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>De Gateway heeft de providerconfiguratie voor Lokale AI geweigerd; er is niets weggeschreven. Werk de OpenClaw Gateway bij en probeer het opnieuw.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>De Gateway kon niet bevestigen welke configuratie voor Lokale AI hij accepteert; er is niets weggeschreven. Maak opnieuw verbinding met de Gateway en probeer het opnieuw.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Vraag het OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Word wakker, mijn vriend!</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw kon deze actie niet voltooien. Controleer de huidige vraag voordat u doorgaat.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Kan uw AI niet verbinden</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Annuleren</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Bericht aan OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Vraag naar installatie, kanalen, modellen of een probleem</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Doorgaan</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Code kopiëren</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Maak verbinding met een Gateway om OpenClaw om hulp te vragen.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw kon de bewerking niet voltooien. Controleer het gesprek voordat u doorgaat.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Of typ hieronder uw eigen antwoord.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>De nieuwste gespreksgeschiedenis kan niet worden geladen. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen voordat u verdergaat.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>De link kan niet worden geopend.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Gesprek laden…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>Nee</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>Geen</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Uw bericht is niet verzonden. Controleer de verbinding en probeer het opnieuw.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Link openen</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Er zijn geen opties beschikbaar voor deze stap. Open de Control UI om verder te gaan.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Control UI openen</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Bezorgstatus onbekend</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Niet verzonden</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Controleer het gesprek voordat u opnieuw verzendt; uw bericht wordt niet automatisch opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het gesprek te vernieuwen; uw bericht wordt niet opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Het gesprek kon na deze actie niet worden hersteld. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het opnieuw te laden; de actie wordt niet opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Ask OpenClaw kon niet worden gestart. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om een nieuw gesprek te starten.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Voer de waarde in. Deze wordt niet weergegeven.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Verborgen waarde verzonden</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw is een nieuw gesprek begonnen. Stuur uw bericht opnieuw om door te gaan.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>AI instellen</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Verzenden</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Bevestigen</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>Deze Gateway ondersteunt Vraag het OpenClaw niet.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Deze stap wordt nog niet ondersteund in de Windows-app. Ga verder in de webbeheerinterface of annuleer de stap.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Ja</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (aanbevolen)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>De code verloopt over {0} minuten.</value></data>
+  <data name="Chat_Tasks_Title" xml:space="preserve">
+    <value>Voorgestelde taken</value>
+  </data>
+  <data name="Chat_Tasks_RefreshFailed" xml:space="preserve">
+    <value>Voorgestelde taken konden niet worden vernieuwd.</value>
+  </data>
+  <data name="Chat_Tasks_Refresh" xml:space="preserve">
+    <value>Taken vernieuwen</value>
+  </data>
+  <data name="Chat_Tasks_Instructions" xml:space="preserve">
+    <value>Instructies tonen</value>
+  </data>
+  <data name="Chat_Tasks_Copied" xml:space="preserve">
+    <value>Instructies gekopieerd</value>
+  </data>
+  <data name="Chat_Tasks_Copy" xml:space="preserve">
+    <value>Instructies kopiëren</value>
+  </data>
+  <data name="Chat_Tasks_CopyFailed" xml:space="preserve">
+    <value>Instructies konden niet worden gekopieerd.</value>
+  </data>
+  <data name="Chat_Tasks_Started" xml:space="preserve">
+    <value>Taak gestart. U vindt deze in Sessies.</value>
+  </data>
+  <data name="Chat_Tasks_Starting" xml:space="preserve">
+    <value>Taak starten...</value>
+  </data>
+  <data name="Chat_Tasks_Unconfirmed" xml:space="preserve">
+    <value>Het starten van de taak is niet bevestigd. Opnieuw proberen controleert dezelfde taak, niet een nieuwe. Controleer na opnieuw verbinden Sessies of de webchat.</value>
+  </data>
+  <data name="Chat_Tasks_Retry" xml:space="preserve">
+    <value>Dezelfde taak opnieuw proberen</value>
+  </data>
+  <data name="Chat_Tasks_Local" xml:space="preserve">
+    <value>Starten in een nieuwe sessie</value>
+  </data>
+  <data name="Chat_Tasks_Options" xml:space="preserve">
+    <value>Kiezen waar de taak wordt gestart</value>
+  </data>
+  <data name="Chat_Tasks_Session" xml:space="preserve">
+    <value>Starten in deze sessie</value>
+  </data>
+  <data name="Chat_Tasks_Repository" xml:space="preserve">
+    <value>Pad naar opslagplaats op Gateway</value>
+  </data>
+  <data name="Chat_Tasks_Worktree" xml:space="preserve">
+    <value>Starten in een nieuwe werkboom</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfile" xml:space="preserve">
+    <value>ID van ingesteld cloudprofiel</value>
+  </data>
+  <data name="Chat_Tasks_Cloud" xml:space="preserve">
+    <value>Starten in de cloud</value>
+  </data>
+  <data name="Chat_Tasks_Dismiss" xml:space="preserve">
+    <value>Taak negeren</value>
+  </data>
+  <data name="Chat_Tasks_Compatibility" xml:space="preserve">
+    <value>Werk de Gateway bij of gebruik de webchat om deze taak te starten.</value>
+  </data>
+  <data name="Chat_Tasks_RepositoryRequired" xml:space="preserve">
+    <value>Voer een absoluut pad in naar een repository met een commit op de Gateway. De taak is niet gestart.</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfileRequired" xml:space="preserve">
+    <value>Kies een ingesteld cloudprofiel. De taak is niet gestart.</value>
+  </data>
+  <data name="Chat_Tasks_HideInstructions" xml:space="preserve"><value>Instructies verbergen</value></data>
+  <data name="Chat_Tasks_Hide" xml:space="preserve"><value>Lokaal verbergen</value></data>
+  <data name="Chat_Tasks_HideHelp" xml:space="preserve"><value>Verberg deze melding lokaal. De uitkomst van de taak blijft onbekend.</value></data>
+  <data name="Chat_Tasks_AdministratorRequired" xml:space="preserve"><value>Beheerderstoegang tot de Gateway is vereist om voorgestelde taken te starten.</value></data>
+  <data name="Chat_Tasks_DismissFailed" xml:space="preserve"><value>De taak kon niet worden afgewezen. Probeer het opnieuw.</value></data>
+  <data name="Chat_Tasks_IdentityUnavailable" xml:space="preserve"><value>Voorgestelde taken vereisen een geverifieerde Gateway-operatoridentiteit. Controleer uw Gateway-toegang en probeer het opnieuw.</value></data>
+  <data name="Chat_Tasks_Eyebrow" xml:space="preserve"><value>Voorgestelde taak · in {0}</value></data>
+  <data name="Chat_Tasks_DismissTitle" xml:space="preserve"><value>{0} verbergen</value></data>
+  <data name="Chat_Tasks_Previous" xml:space="preserve"><value>Vorige voorgestelde taak</value></data>
+  <data name="Chat_Tasks_Next" xml:space="preserve"><value>Volgende voorgestelde taak</value></data>
+  <data name="Chat_Tasks_ChooseRepository" xml:space="preserve"><value>Repository kiezen</value></data>
+  <data name="Chat_Tasks_Cancel" xml:space="preserve"><value>Annuleren</value></data>
+  <data name="Chat_Tasks_Summary" xml:space="preserve"><value>Samenvatting van voorgestelde taak</value></data>
+  <data name="Chat_Activity_RawDetails" xml:space="preserve"><value>Onbewerkte details</value></data>
+  <data name="Chat_Activity_BlockedCount" xml:space="preserve"><value>{0} geblokkeerd</value></data>
+  <data name="Chat_Activity_SkippedCount" xml:space="preserve"><value>{0} overgeslagen</value></data>
+  <data name="Chat_Activity_UnknownCount" xml:space="preserve"><value>{0} onbekend</value></data>
+  <data name="Chat_Activity_Blocked" xml:space="preserve"><value>Geblokkeerd</value></data>
+  <data name="Chat_Activity_Skipped" xml:space="preserve"><value>Overgeslagen</value></data>
+  <data name="Chat_Activity_Unknown" xml:space="preserve"><value>Uitkomst onbekend</value></data>
+  <data name="Chat_Run_Phrase_shelling" xml:space="preserve"><value>Pellen</value></data>
+  <data name="Chat_Run_Phrase_scuttling" xml:space="preserve"><value>Scharrelen</value></data>
+  <data name="Chat_Run_Phrase_clawing" xml:space="preserve"><value>Klauwen</value></data>
+  <data name="Chat_Run_Phrase_pinching" xml:space="preserve"><value>Knijpen</value></data>
+  <data name="Chat_Run_Phrase_molting" xml:space="preserve"><value>Vervellen</value></data>
+  <data name="Chat_Run_Phrase_bubbling" xml:space="preserve"><value>Borrelen</value></data>
+  <data name="Chat_Run_Phrase_tiding" xml:space="preserve"><value>Meedeinen</value></data>
+  <data name="Chat_Run_Phrase_reefing" xml:space="preserve"><value>Reven</value></data>
+  <data name="Chat_Run_Phrase_cracking" xml:space="preserve"><value>Kraken</value></data>
+  <data name="Chat_Run_Phrase_sifting" xml:space="preserve"><value>Zeven</value></data>
+  <data name="Chat_Run_Phrase_brining" xml:space="preserve"><value>Pekelen</value></data>
+  <data name="Chat_Run_Phrase_nautiling" xml:space="preserve"><value>Nautilus spelen</value></data>
+  <data name="Chat_Run_Phrase_krilling" xml:space="preserve"><value>Krillen</value></data>
+  <data name="Chat_Run_Phrase_barnacling" xml:space="preserve"><value>Zeepokken verzamelen</value></data>
+  <data name="Chat_Run_Phrase_lobstering" xml:space="preserve"><value>Kreeften vangen</value></data>
+  <data name="Chat_Run_Phrase_tidepooling" xml:space="preserve"><value>Getijdenpoelen verkennen</value></data>
+  <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Parels duiken</value></data>
+  <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Knippen</value></data>
+  <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Bovenkomen</value></data>
 </root>

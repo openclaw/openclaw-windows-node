@@ -25,6 +25,13 @@ namespace OpenClaw.Tray.UITests;
 [Collection(UICollection.Name)]
 public sealed class ChatComposerControllerPasteFencingProofTests
 {
+    private static readonly TimeSpan PasteProofTimeout =
+        int.TryParse(
+            Environment.GetEnvironmentVariable("OPENCLAW_TRAY_UI_PASTE_PROOF_TIMEOUT_SECONDS"),
+            out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds)
+            : TimeSpan.FromSeconds(30);
+
     private readonly UIThreadFixture _ui;
 
     public ChatComposerControllerPasteFencingProofTests(UIThreadFixture ui) => _ui = ui;
@@ -88,6 +95,29 @@ public sealed class ChatComposerControllerPasteFencingProofTests
             _session.ViewModel.PendingAttachments.Count == 0
                 ? null
                 : _session.ViewModel.PendingAttachments[^1].FileName;
+        public string Draft => _session.ViewModel.Draft;
+        public void SetDraft(string text) => _session.ViewModel.SetDraft(text);
+        public void SelectThread(string id, long revision) =>
+            _session.ViewModel.ApplyInputs(new ChatComposerInputs(
+                "connected",
+                false,
+                new ChatThread
+                {
+                    Id = id,
+                    Title = id,
+                    Status = ChatThreadStatus.Running,
+                    Activity = ChatActivity.Idle,
+                },
+                [],
+                null,
+                false,
+                [],
+                null,
+                false,
+                false)
+            {
+                Revision = revision,
+            });
         public void Dispose()
         {
             _session.Dispose();
@@ -200,6 +230,42 @@ public sealed class ChatComposerControllerPasteFencingProofTests
             Assert.Null(exception);
             Assert.Equal(1, getBitmapCalls);
             Assert.Equal(0, vmHandle.PendingAttachmentCount);
+        });
+    }
+
+    [Fact]
+    public async Task PasteImageAsync_NavigationDuringDecodeKeepsAttachmentWithStartingConversation()
+    {
+        await _ui.RunOnUIAsync(async () =>
+        {
+            var (vmHandle, controller) = MakeController(_ui);
+            vmHandle.SelectThread("session-1", 1);
+            var clip = await CreateClipboardBitmapAsync(255, 0, 0);
+            var decoded = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDecoded = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            controller.TestOnlyAfterDecodeAsync = async () =>
+            {
+                decoded.TrySetResult();
+                await releaseDecoded.Task;
+            };
+
+            var pasteTask = controller.PasteImageAsync(clip);
+            await decoded.Task.WaitAsync(PasteProofTimeout);
+            vmHandle.SelectThread("session-2", 2);
+            vmHandle.SetDraft("Second conversation draft");
+            releaseDecoded.SetResult();
+            await pasteTask;
+
+            Assert.Equal("Second conversation draft", vmHandle.Draft);
+            Assert.Equal(0, vmHandle.PendingAttachmentCount);
+            vmHandle.SelectThread("session-1", 3);
+            Assert.Equal(1, vmHandle.PendingAttachmentCount);
+            Assert.StartsWith("pasted-image-", vmHandle.LastAttachmentFileName);
+            vmHandle.SelectThread("session-2", 4);
+            Assert.Equal(0, vmHandle.PendingAttachmentCount);
+            vmHandle.Dispose();
         });
     }
 

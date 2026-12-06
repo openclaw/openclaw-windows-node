@@ -230,6 +230,41 @@ public sealed partial class GatewayFixtureProtocolTests
     }
 
     [Fact]
+    public async Task CoordinatedUpdate_CorrelatesShutdownWithReceiptAcrossReconnect()
+    {
+        const string runId = "ece1b899-efd9-4c31-9d4d-e8ac9d0a9052";
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateUpdateRestart(runId), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        var client = connected.Client;
+        var originalEpoch = client.SessionMutationConnectionEpoch!.Value;
+        var notice = new TaskCompletionSource<GatewayUpdateRunObservation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.UpdateRunChanged += (_, update) => notice.TrySetResult(update);
+
+        await server.PublishUpdateRestartAsync(runId);
+        var observed = await notice.Task.WaitAsync(Deadline);
+        Assert.Equal(runId, observed.RunId);
+        Assert.True(observed.IsRunning);
+
+        var reconnected = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HandshakeSucceeded += (_, _) =>
+        {
+            if (client.SessionMutationConnectionEpoch is { } epoch && epoch != originalEpoch)
+                reconnected.TrySetResult(epoch);
+        };
+        await server.CloseConnectionsAsync();
+        var currentEpoch = await reconnected.Task.WaitAsync(Deadline);
+        var response = await client.SendWizardRequestOnConnectionAsync(
+            "update.runs.get", new { runId = observed.RunId }, currentEpoch).WaitAsync(Deadline);
+
+        Assert.Single(server.Requests, r => r.Method == "update.runs.get" && r.Outcome == "ok");
+        var terminal = GatewayUpdateRunObservation.Parse(response.GetProperty("run"));
+        Assert.NotNull(terminal);
+        Assert.Equal(runId, terminal.RunId);
+        Assert.False(terminal.IsRunning);
+    }
+
+    [Fact]
     public async Task RestartClose_DrainsConcurrentClosesBeforeConnectionResourcesAreDisposed()
     {
         var token = CreateToken();
@@ -1171,10 +1206,29 @@ public sealed partial class GatewayFixtureProtocolTests
         Assert.Empty(server.Requests);
     }
 
+    [Fact]
+    public async Task ControlUiReads_AreRefusedLikeADisabledControlUi_WithoutCountingAsUnexpected()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(), token);
+        await using (var connected = await ConnectedClient.OpenAsync(server, token))
+        {
+            Assert.Null(await connected.Client.ReadControlUiTextAsync("", "text/html", 1024 * 1024));
+            Assert.Null(await connected.Client.ReadControlUiTextAsync("themes/tide.css", "text/css", 1024 * 1024));
+        }
+        await server.DisposeAsync().AsTask().WaitAsync(Deadline);
+
+        Assert.Equal(["not-served", "not-served"], server.Requests
+            .Where(request => request.Method == FixtureGatewayServer.ControlUiRequestMethod)
+            .Select(request => request.Outcome));
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
     [Theory]
     [InlineData("\r\n\r\n")]
     [InlineData("POST / HTTP/1.1\r\nSec-WebSocket-Key: PRIVATE-UPGRADE-DATA\r\n\r\n")]
     [InlineData("GET / HTTP/1.1\r\n\r\n")]
+    [InlineData("GET /themes/tide.css HTTP/1.1\r\nAccept: text/html\r\n\r\n")]
     public Task Upgrade_MalformedHeadersAreRecordedWithoutPoisoningServerOrShutdown(string headers) =>
         AssertRejectedUpgradeAsync(headers, "error:INVALID_UPGRADE");
 

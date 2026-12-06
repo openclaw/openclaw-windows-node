@@ -253,10 +253,48 @@ public sealed partial class LocalAiPortLifecycleTests
             $"n-predict = {gatewayMaximum}",
             launch.PresetContent.Split(Environment.NewLine));
         Assert.Contains("ctx-size = 262144", launch.PresetContent.Split(Environment.NewLine));
+        Assert.DoesNotContain("reasoning =", launch.PresetContent);
+        Assert.DoesNotContain("reasoning = on", launch.PresetContent.Split(Environment.NewLine));
+        JsonElement model = provider.RootElement.GetProperty("models")[0];
+        JsonElement compat = model.GetProperty("compat");
+        Assert.Equal(new[] { "none", "medium" }, compat.GetProperty("supportedReasoningEfforts")
+            .EnumerateArray().Select(item => item.GetString()).ToArray());
+        Assert.Equal("none", compat.GetProperty("reasoningEffortMap").GetProperty("off").GetString());
+        Assert.Equal(JsonValueKind.Null, model.GetProperty("thinkingLevelMap").GetProperty("minimal").ValueKind);
+        Assert.Equal(JsonValueKind.Null, model.GetProperty("thinkingLevelMap").GetProperty("high").ValueKind);
         Assert.Contains("cache-type-k = q8_0", launch.PresetContent.Split(Environment.NewLine));
         Assert.Contains("cache-type-v = q8_0", launch.PresetContent.Split(Environment.NewLine));
         Assert.Contains("cache-type-k-draft = q8_0", launch.PresetContent.Split(Environment.NewLine));
         Assert.Contains("cache-type-v-draft = q8_0", launch.PresetContent.Split(Environment.NewLine));
+    }
+
+    [Fact]
+    public void Qwen38Provider_HidesUnsupportedMinimalButKeepsFourSupportedEfforts()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen38_27BModelId)!;
+        var manifest = ValidManifest() with
+        {
+            ModelCatalogId = model.Id,
+            ModelAlias = model.Id,
+            ModelAsset = new LocalAiAssetReceipt
+            {
+                FileName = Path.GetFileName(model.Weights.RelativePath),
+                SourceUrl = model.Weights.DownloadUri.AbsoluteUri,
+                SizeBytes = model.Weights.SizeBytes,
+                Sha256 = model.Weights.Sha256.Value,
+            },
+        };
+        var install = new LocalAiResolvedInstall(manifest, "llama-server", "model.gguf",
+            new Uri("http://127.0.0.1:28765/v1"));
+
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(install));
+        JsonElement configured = provider.RootElement.GetProperty("models")[0];
+        Assert.Equal(new[] { "none", "low", "medium", "high" },
+            configured.GetProperty("compat").GetProperty("supportedReasoningEfforts")
+                .EnumerateArray().Select(value => value.GetString()).ToArray());
+        Assert.Equal(JsonValueKind.Null,
+            configured.GetProperty("thinkingLevelMap").GetProperty("minimal").ValueKind);
+        Assert.False(configured.GetProperty("thinkingLevelMap").TryGetProperty("high", out _));
     }
 
     [Fact]
@@ -2135,6 +2173,83 @@ public sealed partial class LocalAiPortLifecycleTests
             events);
     }
 
+    [Theory]
+    [InlineData("start")]
+    [InlineData("refresh")]
+    [InlineData("restart")]
+    public async Task PublicationReconciliationRetainsVerifiedListenerUntilExplicitStop(string operation)
+    {
+        using var temp = new TempDirectory("local-ai-port-");
+        LocalAiPaths paths = await PrepareInstallAsync(temp);
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_778);
+        var lifecycle = new FakeLifecycle(events);
+        var client = new FakeClient(events, (path, count) => operation == "refresh" && count == 2
+            ? new(false, LocalAiModelAvailabilityState.Unknown, null, "The managed model is not ready.")
+            : ReadyProbe(path));
+        await using var runtime = CreateRuntime(paths, host, platform, client, lifecycle);
+        if (operation != "start")
+        {
+            Assert.Equal(LocalAiRuntimeState.Healthy, (await runtime.EnsureStartedAsync()).State);
+            if (operation == "refresh")
+                Assert.Equal(LocalAiRuntimeState.Starting, (await runtime.RefreshAsync()).State);
+        }
+        lifecycle.PublishHandler = (_, _) => Task.FromResult(
+            LocalAiEndpointLifecycleResult.Failed("Gateway publication requires reconciliation.")
+                with { PreserveEndpoint = true });
+        events.Clear();
+
+        var failed = await (operation switch
+        {
+            "refresh" => runtime.RefreshAsync(),
+            "restart" => runtime.RestartAsync(),
+            _ => runtime.EnsureStartedAsync(),
+        });
+
+        Assert.Equal(LocalAiRuntimeState.Failed, failed.State);
+        Assert.Equal(LocalAiOwnership.CompanionManaged, failed.Ownership);
+        Assert.Equal("Gateway publication requires reconciliation.", failed.Detail);
+        Assert.True(failed.GatewayRouteRequiresResolution);
+        Assert.False(host.Process!.HasExited);
+        Assert.DoesNotContain("quiesce:Teardown", events);
+        Assert.Equal(operation == "restart" ? 1 : 0, events.Count(item => item == "stop"));
+
+        events.Clear();
+        Assert.Equal(LocalAiRuntimeState.Stopped, (await runtime.StopAsync()).State);
+        Assert.True(host.Process.HasExited);
+        Assert.Equal(["quiesce:Teardown", "stop"], events);
+    }
+
+    [Fact]
+    public async Task RestartAfterPreservedPublicationStillCleansUpAnOrdinaryFailure()
+    {
+        using var temp = new TempDirectory("local-ai-port-");
+        LocalAiPaths paths = await PrepareInstallAsync(temp);
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_778);
+        var lifecycle = new FakeLifecycle(events)
+        {
+            PublishHandler = (_, _) => Task.FromResult(
+                LocalAiEndpointLifecycleResult.Failed("Reconcile the verified route.")
+                    with { PreserveEndpoint = true }),
+        };
+        await using var runtime = CreateRuntime(paths, host, platform, new FakeClient(events), lifecycle);
+        Assert.Equal(LocalAiRuntimeState.Failed, (await runtime.EnsureStartedAsync()).State);
+        Assert.False(host.Process!.HasExited);
+        lifecycle.PublishHandler = (_, _) => Task.FromResult(
+            LocalAiEndpointLifecycleResult.Failed("The replacement route is not safe."));
+        events.Clear();
+
+        var failed = await runtime.RestartAsync();
+
+        Assert.Equal(LocalAiRuntimeState.Failed, failed.State);
+        Assert.Equal(LocalAiOwnership.None, failed.Ownership);
+        Assert.True(host.Process!.HasExited);
+        Assert.Contains("quiesce:Teardown", events);
+    }
+
     [Fact]
     public async Task AutomaticPort_NeverProbesListenerWithoutMatchingProcessStartTime()
     {
@@ -3590,6 +3705,17 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.DoesNotContain("spec-type", launch.PresetContent);
         using var provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(install));
         Assert.Equal(2048, provider.RootElement.GetProperty("models")[0].GetProperty("maxTokens").GetInt32());
+        // A model without a reasoning profile gets no effort vocabulary, so the Gateway never asks it for "none".
+        // llama-server's auto mode then keeps a thinking template reasoning, as the old forced preset did, and
+        // the provider entry is unchanged from the pre-upgrade shape.
+        JsonElement bonsaiModel = provider.RootElement.GetProperty("models")[0];
+        Assert.DoesNotContain("reasoning =", launch.PresetContent);
+        Assert.Contains("reasoning-format = deepseek", launch.PresetContent.Split(Environment.NewLine));
+        Assert.False(bonsaiModel.GetProperty("compat").TryGetProperty("supportedReasoningEfforts", out _));
+        Assert.False(bonsaiModel.GetProperty("compat").TryGetProperty("reasoningEffortMap", out _));
+        Assert.False(bonsaiModel.TryGetProperty("thinkingLevelMap", out _));
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(
+            provider.RootElement.GetRawText(), install));
 
         // Even a structurally valid stock-runtime receipt cannot launch ternary weights.
         var stock = LlamaRuntimeCatalog.Find(System.Runtime.InteropServices.Architecture.X64)!;

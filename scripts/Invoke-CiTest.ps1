@@ -17,9 +17,18 @@ param(
     [switch]$AllowUserAnimationPreferenceChange,
     [switch]$RequireAllTestsPassed,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
-    [ValidateRange(1, 2147483647)][int]$ExpectedTestCount
+    [ValidateRange(1, 2147483647)][int]$ExpectedTestCount,
+    # The calling workflow step's timeout-minutes. Defaults to OPENCLAW_CI_STEP_TIMEOUT_MINUTES; 0 skips the report.
+    [ValidateRange(0, 360)][int]$StepTimeoutMinutes = 0
 )
 
+$stepBudget = [Diagnostics.Stopwatch]::StartNew()
+if (-not $PSBoundParameters.ContainsKey('StepTimeoutMinutes')) {
+    # CI passes the budget in the step environment so an older candidate's runner, run by alpha
+    # promotion, never receives a parameter it does not declare.
+    . (Join-Path $PSScriptRoot 'CiStepBudget.ps1')
+    $StepTimeoutMinutes = Get-CiStepTimeoutMinutes
+}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 if ($AnimationPreference -ne 'Unchanged' -and
@@ -72,6 +81,12 @@ if ($HangTimeoutSeconds -gt 0) {
 
 $script:testExitCode = $null
 $runTests = {
+    if ($isNativeUiProject) {
+        # Move the job's first cold WinUI load out of the measured run's 90 s fixture budget. It runs
+        # here, inside the native desktop ownership the caller holds, never before it.
+        . (Join-Path $PSScriptRoot 'CiUiWarmup.ps1')
+        Invoke-CiUiWarmup -Project $Project -Configuration $Configuration -Runtime $Runtime -StepTimeoutMinutes $StepTimeoutMinutes
+    }
     $collectCoverage = $env:OPENCLAW_CI_COLLECT_COVERAGE -eq "true"
     if ($CaptureHostExit) {
         . (Join-Path $PSScriptRoot "CiTestHostExit.ps1")
@@ -133,16 +148,23 @@ $runTests = {
 $projectPath = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Project))
 $projectName = [IO.Path]::GetFileName($projectPath.TrimEnd([char[]]'\/'))
 $isNativeUiProject = $projectName -in @('OpenClaw.Tray.UITests', 'OpenClaw.Tray.UITests.csproj')
-if ($AnimationPreference -ne 'Unchanged' -or $isNativeUiProject) {
-    . (Join-Path $PSScriptRoot 'NativeAnimationPreference.ps1')
-    # The parent survives a failed/crashed testhost and restores the preference before result admission.
-    if ($AnimationPreference -eq 'Unchanged') {
-        Invoke-WithNativeAnimationPreference -PreservePreference -Action $runTests
+try {
+    if ($AnimationPreference -ne 'Unchanged' -or $isNativeUiProject) {
+        . (Join-Path $PSScriptRoot 'NativeAnimationPreference.ps1')
+        # The parent survives a failed/crashed testhost and restores the preference before result admission.
+        if ($AnimationPreference -eq 'Unchanged') {
+            Invoke-WithNativeAnimationPreference -PreservePreference -Action $runTests
+        } else {
+            Invoke-WithNativeAnimationPreference -Enabled ($AnimationPreference -eq 'Enabled') -Action $runTests
+        }
     } else {
-        Invoke-WithNativeAnimationPreference -Enabled ($AnimationPreference -eq 'Enabled') -Action $runTests
+        & $runTests
     }
-} else {
-    & $runTests
+} finally {
+    if ($StepTimeoutMinutes -gt 0) {
+        . (Join-Path $PSScriptRoot 'CiStepBudget.ps1')
+        Write-CiStepBudget -Elapsed $stepBudget.Elapsed -StepTimeoutMinutes $StepTimeoutMinutes -Label $TrxFileName
+    }
 }
 
 if ($null -eq $script:testExitCode) { throw 'The test command did not return an exit code.' }
