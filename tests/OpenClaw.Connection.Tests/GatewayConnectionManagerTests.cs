@@ -781,6 +781,28 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
     }
 
+    [Fact]
+    public async Task NativeGateway_ReconnectIfCurrentReportsRetryableDenialWithoutBackgroundRetry()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime();
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        await manager.ConnectAsync();
+        Assert.Single(_factory.CreatedClients);
+
+        runtime.StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true);
+        var launched = await manager.ReconnectIfCurrentAsync("native");
+
+        // The caller reports this outcome itself, so no hidden retry may connect later.
+        Assert.False(launched);
+        Assert.Equal(0, delay.CallCount);
+        Assert.Single(_factory.CreatedClients);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+    }
+
     [Theory]
     [InlineData("user-disconnect", 0)]
     [InlineData("gateway-switch", 0)]
@@ -992,6 +1014,71 @@ public class GatewayConnectionManagerTests : IDisposable
             e => e.Message == "Cancelled the pending endpoint verification retry");
     }
 
+    // A shared-token command preempts an in-flight retry so it does not wait behind the preflight.
+    // When validation then rejects it before anything is committed, the retry must resume.
+    [Fact]
+    public async Task NativeGateway_RejectedSharedTokenResumesTheInFlightRetryItPreempted()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var ensureCount = 0;
+        var retryPreflightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            DuringEnsure = async ct =>
+            {
+                if (Volatile.Read(ref ensureCount) == 2)
+                {
+                    retryPreflightEntered.TrySetResult();
+                    await neverReady.Task.WaitAsync(ct);
+                }
+            },
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        var preemptedRetry = manager.EndpointAuthorizationRetryCompletion;
+        delay.Release();
+        await retryPreflightEntered.Task.WaitAsync(StepTimeout);
+
+        // A paired record is validated before replacement; with no SSH tunnel manager the
+        // validation fails under the transition semaphore and nothing is committed.
+        var identity = new DeviceIdentity(_registry.GetIdentityDirectory("remote"), NullLogger.Instance);
+        identity.Initialize();
+        identity.StoreDeviceTokenForRole("operator", "paired-token");
+        var result = await manager.ConnectWithSharedTokenAsync(
+                "wss://remote.example:443",
+                "replacement-token",
+                new SshTunnelConfig("user", "host.example", 443, 45678))
+            .WaitAsync(StepTimeout);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        await preemptedRetry.WaitAsync(StepTimeout);
+        Assert.Empty(_factory.CreatedGatewayUrls);
+
+        // The retry resumes from the preempted attempt's backoff slot and re-verifies ownership.
+        await WaitUntilAsync(() => delay.CallCount == 2);
+        Assert.Equal([TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)], delay.Delays);
+        Assert.Contains(manager.Diagnostics.GetAll(),
+            e => e.Message == "Resumed endpoint verification after the command was rejected");
+        var resumedRetry = manager.EndpointAuthorizationRetryCompletion;
+        Assert.NotSame(preemptedRetry, resumedRetry);
+        delay.Release();
+        await resumedRetry.WaitAsync(StepTimeout);
+
+        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
+        Assert.Equal(4, ensureCount);
+        Assert.Equal("native", _registry.ActiveGatewayId);
+    }
+
     // The generation, active-gateway and intent guards must hold without the retry token.
     [Fact]
     public async Task NativeGateway_PendingInitialRetryIsAbandonedWhenActiveGatewayChangesElsewhere()
@@ -1179,10 +1266,10 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Empty(_factory.CreatedCredentials);
     }
 
-    // Once a retry hands off its client, the original caller's cancellation can no longer reach it,
-    // so the published client is always dispatched rather than left behind in Connecting.
+    // Caller cancellation after the retry publishes its client but before dispatch must withdraw
+    // that client instead of leaving it in Connecting, where a newer connect would be refused.
     [Fact]
-    public async Task NativeGateway_CallerCancellationAfterRetryHandoffStillDispatchesTheClient()
+    public async Task NativeGateway_CallerCancellationAfterRetryHandoffUnwindsThePublishedClient()
     {
         SetupNativeGateway();
         var delay = new GatedRetryDelay();
@@ -1204,10 +1291,17 @@ public class GatewayConnectionManagerTests : IDisposable
 
         var client = Assert.Single(_factory.CreatedClients);
         Assert.True(caller.IsCancellationRequested);
-        await WaitUntilAsync(() => client.ConnectCalls == 1);
-        Assert.False(client.IsDisposed);
-        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
-            e => e.Message == "Cancelled the pending endpoint verification retry");
+        await WaitUntilAsync(() => client.IsDisposed);
+        await WaitUntilAsync(() => manager.CurrentSnapshot.OperatorState != RoleConnectionState.Connecting);
+        Assert.Equal(0, client.ConnectCalls);
+        Assert.Contains(manager.Diagnostics.GetAll(),
+            e => e.Message == "Cancelled connect withdrew its operator client");
+
+        // The unwound state accepts a fresh connect.
+        _factory.OnCreated = null;
+        await manager.ConnectAsync();
+        Assert.Equal(2, _factory.CreatedClients.Count);
+        await WaitUntilAsync(() => _factory.CreatedClients[1].ConnectCalls == 1);
     }
 
     private sealed class GatedRetryDelay

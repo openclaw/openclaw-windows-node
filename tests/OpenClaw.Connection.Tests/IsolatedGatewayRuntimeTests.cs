@@ -1031,6 +1031,43 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ListenerAppearingAfterThePendingListenerSnapshotStaysRetryable()
+    {
+        // The status reads running with no listener; the listener comes up right after the snapshot
+        // that judged it pending. A later snapshot must not turn the stale status into a terminal denial.
+        _state = "running";
+        _listeners = [];
+        _omitReportedPort = true;
+        _reportedPort = Port + 1;
+        bool captured = false;
+        _onCapture = () =>
+        {
+            if (captured)
+            {
+                _reportedPort = Port;
+                _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+            }
+            captured = true;
+        };
+
+        EndpointCredentialAuthorization first =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+        Assert.False(first.Allowed);
+        Assert.True(first.Retryable, first.Detail);
+
+        _onCapture = null;
+        _reportedPort = Port;
+        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+        EndpointCredentialAuthorization retry =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+
+        Assert.True(retry.Allowed, retry.Detail);
+        Assert.DoesNotContain(_calls, call =>
+            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
+            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ForeignListenerBesideARunningStatusStaysTerminalAfterRefresh()
     {
         _state = "running";

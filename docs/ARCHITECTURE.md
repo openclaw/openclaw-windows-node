@@ -711,10 +711,11 @@ them as `Network`, never port-conflict guidance: no
 listener, unavailable or busy inspection, a listener snapshot that changed during
 verification, and a not-running state, a `running` state with no reported port
 and no listener yet, or a startup timeout for a lifecycle Companion did not
-request. Companion's own start that ends without its listener stays terminal. If a
-listener appears between a `running` status read and the listener snapshot, the
-status is read again before classifying, so a stale status cannot make the
-legitimate listener a terminal denial. A pre-existing `unhealthy` or `unknown` service is not
+request. Companion's own start that ends without its listener stays terminal. A
+`running` status with no reported port is classified from one listener snapshot:
+no listener is retryable, and a listener seen in that snapshot makes it read the
+status again before classifying, so a stale status cannot make a listener that
+appears between the two reads a terminal denial. A pre-existing `unhealthy` or `unknown` service is not
 waited on within one attempt, but it is such a state, so reconnect keeps
 observing it until it recovers or the user disconnects. Each role then reads
 `clawctl` status once per reconnect attempt; the delay grows from one second to
@@ -744,20 +745,24 @@ is superseded too. A connect with a cancellable token cancels only after
 acquiring the semaphore, so abandoning its wait leaves the retry running. Setup
 code and shared-token connects, which can still fail validation under the
 semaphore, pre-cancel only a retry that holds the semaphore and cancel a pending
-retry once the new Gateway is committed. A setup-code connect never arms a retry, because its forced
-bootstrap credential applies only to that attempt. Automatic repair and SSH
-tunnel recovery are background work, SSH tunnel restart is bounded by its own
-timeout and never applies to the native Gateways that retry, and the
+retry once the new Gateway is committed. If validation rejects the command
+instead, the retry it pre-cancelled is resumed from the same backoff slot while
+the Gateway and connection intent are unchanged. A setup-code connect never arms a retry, because its forced
+bootstrap credential applies only to that attempt. Automatic repair, SSH tunnel
+recovery and SSH tunnel restart report their own outcome, so their connects
+never arm a retry; manager-owned post-bootstrap and token-recovery reconnects
+still may. The
 setup-completion conditional disconnect acts only when its snapshot still
-matches, so none of them cancel it up front. A command rejected up
-front (an already-cancelled connect, a disconnect of another Gateway, a connect,
-switch or node-only connect to a missing record, or a failed shared-token
-validation) leaves the retry running. The source is released only after every ownership preflight finishes,
+matches, so it does not cancel the retry up front. A command rejected up
+front (an already-cancelled connect, a disconnect of another Gateway, or a connect,
+switch or node-only connect to a missing record) leaves the retry running. The
+source is released only after every ownership preflight finishes,
 just before the client is created, and that handoff is mutually exclusive with
 cancellation: a retry that was already cancelled abandons instead of publishing
-a client, and the handoff disposes the source, unlinking it from the original
-caller's token, so a published client is always dispatched rather than left in
-Connecting. A retry whose semaphore Dispose released and disposed tolerates
+a client. A connect cancelled after it published its client but before the
+dispatched connect starts withdraws that client and leaves Connecting, unless a
+newer transition already replaced it; a cancelled manual SSH restart still
+stops its own tunnel after that withdrawal. A retry whose semaphore Dispose released and disposed tolerates
 that on release. An
 attempt abandoned after entering Connecting returns to Idle so a newer connect
 is not refused. A

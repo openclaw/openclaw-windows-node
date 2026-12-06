@@ -194,15 +194,26 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                     package, endpoint.Port, external: !ownsPendingStart, cancellationToken).ConfigureAwait(false);
             }
             EndpointRole role = await ClassifyEndpointAsync(status, endpoint, cancellationToken).ConfigureAwait(false);
+            // One snapshot decides between a pending listener (retryable) and a listener that appeared
+            // after the status read (refresh the status). A second snapshot could see the listener
+            // appear between the two and turn the stale status into a terminal denial.
+            bool? listenerPending = null;
             if (role == EndpointRole.NotServing && status.State == "running" && status.Port is null &&
-                !status.IsRunningOn(endpoint.Port) &&
-                InspectSnapshot(endpoint.Port, null).Kind != GatewayEndpointProvenanceKind.NoListener)
+                !status.IsRunningOn(endpoint.Port))
             {
-                // A listener appeared after the status read. Classify it against a fresh status
-                // instead of judging it by the stale one; the full ownership check still follows.
-                status = await ReadInitialStatusAsync(package, endpoint.Port, cancellationToken).ConfigureAwait(false);
-                _logger.Info($"Gateway service status after its listener appeared: {status.Describe()}.");
-                role = await ClassifyEndpointAsync(status, endpoint, cancellationToken).ConfigureAwait(false);
+                if (InspectSnapshot(endpoint.Port, null).Kind == GatewayEndpointProvenanceKind.NoListener)
+                {
+                    listenerPending = true;
+                }
+                else
+                {
+                    listenerPending = false;
+                    // Classify the new listener against a fresh status instead of the stale one;
+                    // the full ownership check still follows.
+                    status = await ReadInitialStatusAsync(package, endpoint.Port, cancellationToken).ConfigureAwait(false);
+                    _logger.Info($"Gateway service status after its listener appeared: {status.Describe()}.");
+                    role = await ClassifyEndpointAsync(status, endpoint, cancellationToken).ConfigureAwait(false);
+                }
             }
             if (role == EndpointRole.Unconfirmed)
                 throw new NativeGatewayEndpointUnverifiedException(UnconfirmedEndpointMessage(endpoint.Port), transient: true);
@@ -213,13 +224,13 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                 // changing a lifecycle this call never requested, including a service that reports
                 // running before any listener exists on Companion's port. Companion's own failed start,
                 // a reported different port and a foreign listener on the port stay terminal.
-                bool listenerPending = status.State == "running" && status.Port is null &&
+                listenerPending ??= status.State == "running" && status.Port is null &&
                     InspectSnapshot(endpoint.Port, null).Kind == GatewayEndpointProvenanceKind.NoListener;
                 throw new NativeGatewayContractException(
                     "The package-managed Gateway is not running on Companion's selected port " +
                     $"({status.Describe()}). Check clawctl gateway-service status before connecting.",
                     awaitingExternalLifecycle: startedThisCall is null && !ownsPendingStart &&
-                        (status.State != "running" || listenerPending));
+                        (status.State != "running" || listenerPending == true));
             }
 
             var provenance = InspectSnapshot(endpoint.Port, status);
