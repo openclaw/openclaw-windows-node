@@ -309,6 +309,9 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
 
                 Assert.Empty(gateway.Patches);
                 Assert.True(Pending(page).Contains("a.urls"));
+                var status = Assert.IsType<InfoBar>(page.FindName("StatusInfoBar"));
+                Assert.True(status.IsOpen);
+                Assert.Contains("cannot be saved from this page: a.urls.", status.Message, StringComparison.Ordinal);
             }
             finally
             {

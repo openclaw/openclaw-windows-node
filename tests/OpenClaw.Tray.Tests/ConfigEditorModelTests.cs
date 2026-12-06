@@ -573,6 +573,11 @@ public class ConfigEditorModelTests
     [InlineData("""{ "a": { "vendor..urls": ["x", "y"], "vendor": { "urls": ["p"] } } }""", "a", """{ "vendor..urls": ["x"], "vendor": { "urls": ["p"] } }""", "a.vendor..urls", false)]
     // Inside id-keyed entries the list[] path is checked the same way.
     [InlineData("""{ "l": [{ "id": "x", "v.u": ["a", "b"], "v": { "u": ["c"] } }] }""", "l", """[{ "id": "x", "v.u": ["a"], "v": { "u": ["c"] } }]""", "l[].v.u", true)]
+    // Gateway normalizes a replace path before matching ("[n]." becomes "[].", a trailing "[]" is stripped,
+    // whitespace is trimmed), so a key that normalization could change is refused.
+    [InlineData("""{ "a": { "v[0]": ["x", "y"] } }""", "a", """{ "v[0]": ["x"] }""", "a.v[0]", true)]
+    [InlineData("""{ "a": { "v[]": ["x", "y"] } }""", "a", """{ "v[]": ["x"] }""", "a.v[]", true)]
+    [InlineData("""{ "a": { "v ": ["x", "y"] } }""", "a", """{ "v ": ["x"] }""", "a.v ", true)]
     public void PrepareSave_RefusesAReplacePathThatNamesTwoArrays(
         string config, string path, string draft, string replacePath, bool ambiguous)
     {

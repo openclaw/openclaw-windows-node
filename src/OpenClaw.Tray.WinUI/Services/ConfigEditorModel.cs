@@ -221,6 +221,8 @@ internal static class ConfigEditorModel
         // replace a sibling's list that this save merges, skipping its merge and duplicate-id checks.
         IReadOnlyList<string> mixed = [.. scan.Paths.Where(path => path.Contains("[]", StringComparison.Ordinal) && scan.MergedPaths.Contains(path))];
         // Gateway joins keys with '.' and matches a replace path exactly, so a path that names two arrays is ambiguous.
+        // Gateway also normalizes a replace path before matching (trim, strip a trailing "[]", "[n]." to "[]."),
+        // so a path through a key that normalization could change is refused as well.
         var arrays = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         CollectArrayLocations(root, "", "", arrays);
         CollectArrayLocations(updated, "", "", arrays);
@@ -229,7 +231,8 @@ internal static class ConfigEditorModel
     }
 
     // Maps each array's dotted path, formatted as Gateway formats it (entries of a list as "list[]"),
-    // to the distinct key sequences that produce it.
+    // to the distinct key sequences that produce it. An array under a key that Gateway's replace path
+    // normalization could change gets an extra marker, so its path counts as ambiguous.
     private static void CollectArrayLocations(
         JsonElement value, string path, string keys, Dictionary<string, HashSet<string>> arrays)
     {
@@ -239,11 +242,15 @@ internal static class ConfigEditorModel
             {
                 var childPath = path.Length == 0 ? property.Name : path + "." + property.Name;
                 var childKeys = keys + "\u0000" + property.Name;
+                if (ChangedByNormalization(property.Name))
+                    childKeys += "\u0001";
                 if (property.Value.ValueKind == JsonValueKind.Array)
                 {
                     if (!arrays.TryGetValue(childPath, out var set))
                         arrays[childPath] = set = new HashSet<string>(StringComparer.Ordinal);
                     set.Add(childKeys);
+                    if (childKeys.Contains('\u0001'))
+                        set.Add("\u0001");
                     foreach (var entry in property.Value.EnumerateArray())
                         CollectArrayLocations(entry, childPath + "[]", childKeys + "\u0000[]", arrays);
                 }
@@ -254,6 +261,9 @@ internal static class ConfigEditorModel
             }
         }
     }
+
+    private static bool ChangedByNormalization(string key) =>
+        key.Length != key.Trim().Length || key.Contains('[') || key.Contains(']');
 
     // A list the draft sends, named by its display path and located by key segments, so a literal
     // dotted key such as "vendor.urls" stays distinct from a nested vendor.urls list.
