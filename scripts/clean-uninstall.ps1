@@ -5,7 +5,8 @@
     Standalone, current-user OpenClaw cleanup for demo/test devices. Dry-run by default.
 .DESCRIPTION
     Preview first, then repeat with -ConfirmDestructive. Removes release Companion
-    and native Gateway packages, supported Inno installs, and ordinary app profiles.
+    and native Gateway packages, supported Inno installs, ordinary app profiles, and
+    Companion's per-user Gateway cleanup tasks and their files.
     Runs native MXC teardown BEFORE removing the Gateway package. No build, Copilot,
     Python, or repository dependencies. Use Windows PowerShell as the affected user.
 
@@ -475,14 +476,25 @@ function Get-CleanProcesses([string[]]$OwnedRoots) {
     }
 }
 
+function Open-CleanProcessHandle([int]$Id) {
+    try { $process = [Diagnostics.Process]::GetProcessById($Id) } catch [ArgumentException] { return $null }
+    try { $null = $process.Handle } catch { $process.Dispose(); if ($_.Exception -is [InvalidOperationException]) { return $null }; throw }
+    $process
+}
+
 function Stop-CleanProcess($Expected) {
-    $current = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($Expected.ProcessId)" -ErrorAction Stop)
-    if ($current.Count -eq 0) { return }
-    if ($current.Count -ne 1 -or $current[0].ExecutablePath -ne $Expected.ExecutablePath -or
-        $current[0].CreationDate -ne $Expected.CreationDate) {
-        throw "PID $($Expected.ProcessId) changed identity. Cleanup stopped."
-    }
-    Stop-Process -Id $Expected.ProcessId -Force -ErrorAction Stop
+    # An open handle pins the PID, so the identity checked below is the process that is killed.
+    $process = Open-CleanProcessHandle $Expected.ProcessId
+    if (-not $process) { return }
+    try {
+        $current = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($Expected.ProcessId)" -ErrorAction Stop)
+        if ($current.Count -eq 0) { return }
+        if ($current.Count -ne 1 -or $current[0].ExecutablePath -ne $Expected.ExecutablePath -or
+            $current[0].CreationDate -ne $Expected.CreationDate) {
+            throw "PID $($Expected.ProcessId) changed identity. Cleanup stopped."
+        }
+        try { $process.Kill() } catch [InvalidOperationException] { if (-not $process.HasExited) { throw } }
+    } finally { $process.Dispose() }
 }
 
 function Invoke-CleanNativeCommand([string]$FilePath, [string]$Arguments, [int]$TimeoutMilliseconds = 240000) {
@@ -570,6 +582,15 @@ function Assert-CleanStartupExecutable([string]$Executable, [string[]]$OwnedRoot
     throw "Startup executable is outside selected ownership roots: $path"
 }
 
+function Get-CleanTaskPrincipalSid($Task) {
+    $principal = $Task.Principal.UserId
+    if ([string]::IsNullOrWhiteSpace($principal)) { throw 'Startup task has no identifiable principal.' }
+    if ($principal -notmatch '^S-1-') {
+        $principal = ([Security.Principal.NTAccount]$principal).Translate([Security.Principal.SecurityIdentifier]).Value
+    }
+    return $principal
+}
+
 function Get-CleanStartup([bool]$Dev, [string[]]$OwnedRoots) {
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $names = @('OpenClawTray')
@@ -591,17 +612,151 @@ function Get-CleanStartup([bool]$Dev, [string[]]$OwnedRoots) {
     }
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     foreach ($task in Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -in $taskNames }) {
-        $principal = $task.Principal.UserId
-        if ([string]::IsNullOrWhiteSpace($principal)) { throw 'Startup task has no identifiable principal.' }
-        if ($principal -notmatch '^S-1-') {
-            $principal = ([Security.Principal.NTAccount]$principal).Translate([Security.Principal.SecurityIdentifier]).Value
-        }
+        $principal = Get-CleanTaskPrincipalSid $task
         $actions = @($task.Actions)
         if ($principal -ne $sid -or $actions.Count -ne 1 -or $task.TaskPath -ne '\') {
             throw "Startup task has unexpected ownership. Inspect it manually: $($task.TaskPath)$($task.TaskName)"
         }
         Assert-CleanStartupExecutable $actions[0].Execute $OwnedRoots
         [pscustomobject]@{ Kind = 'Task'; Name = $task.TaskName; Key = $task.TaskPath; Value = (Export-ScheduledTask -InputObject $task) }
+    }
+}
+
+function Get-CleanGatewayCleanupRoot {
+    return Join-Path $env:USERPROFILE '.openclaw-companion\cleanup'
+}
+
+function Test-CleanCompanionFamily([string]$Family, [bool]$Dev) {
+    if ($Family -cmatch '^OpenClawFoundation\.OpenClaw\.Dev_[a-z0-9]{13}$') { return $Dev }
+    return $Family -cmatch '^OpenClawFoundation\.OpenClaw_[a-z0-9]{13}$'
+}
+
+function Get-CleanGatewayCleanupProfiles([bool]$Dev) {
+    $root = Get-CleanGatewayCleanupRoot
+    if (-not (Test-Path -LiteralPath $root)) { return }
+    Get-ChildItem -LiteralPath $root -Directory -Force |
+        Where-Object { Test-CleanCompanionFamily $_.Name $Dev } |
+        ForEach-Object { $_.FullName }
+}
+
+# Selection never depends on the task's files. A task whose folder is gone can only be removed here.
+function Get-CleanGatewayCleanupTasks([bool]$Dev) {
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $prefix = "OpenClaw Gateway cleanup - $sid - "
+    $root = Get-CleanGatewayCleanupRoot
+    $powershell = Get-CleanFullPath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    foreach ($task in Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName.StartsWith($prefix, [StringComparison]::Ordinal) }) {
+        $family = $task.TaskName.Substring($prefix.Length)
+        if (-not (Test-CleanCompanionFamily $family $Dev)) { continue }
+        $directory = Get-CleanFullPath (Join-Path $root $family)
+        $actions = @($task.Actions)
+        $hosted = $false
+        $legacy = $false
+        if ($actions.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace($actions[0].Execute)) {
+            $execute = Get-CleanFullPath ([string]$actions[0].Execute).Trim('"')
+            $arguments = [string]$actions[0].Arguments
+            $hosted = (Split-Path -Parent $execute) -ieq $directory -and
+                (Split-Path -Leaf $execute) -match '^cleanup-host-[0-9A-Fa-f]{64}\.exe$' -and $arguments -ceq $family
+            # Companion releases before the windowless host registered PowerShell directly, with exactly these arguments.
+            $legacy = $execute -ieq $powershell -and
+                $arguments -cmatch '^-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "([^"]+)" -Family (\S+)$' -and
+                $Matches[1] -ieq "$directory\cleanup.ps1" -and $Matches[2] -ceq $family
+        }
+        if ((Get-CleanTaskPrincipalSid $task) -ne $sid -or $task.TaskPath -ne '\' -or -not ($hosted -or $legacy)) {
+            throw "Gateway cleanup task has unexpected ownership. Inspect it manually: $($task.TaskPath)$($task.TaskName)"
+        }
+        [pscustomobject]@{
+            Kind = 'Task'; Name = $task.TaskName; Key = $task.TaskPath; Value = (Export-ScheduledTask -InputObject $task)
+            Directory = $directory
+        }
+    }
+}
+
+function Remove-CleanTask($Entry) {
+    $task = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $Entry.Name -and $_.TaskPath -eq $Entry.Key })
+    if ($task.Count -gt 0) {
+        if ((Export-ScheduledTask -InputObject $task[0]) -cne $Entry.Value) { throw "Startup task changed: $($Entry.Name)" }
+        Unregister-ScheduledTask -InputObject $task[0] -Confirm:$false -ErrorAction Stop
+    }
+}
+
+function Get-CleanGatewayCleanupLockTimeoutSeconds {
+    $value = 0
+    if ([int]::TryParse([string]$env:OPENCLAW_CLEAN_CLEANUP_LOCK_TIMEOUT_SECONDS, [ref]$value) -and $value -gt 0) { return $value }
+    # Longer than the worker's own 150-second lock wait plus its 120-second WSL removal.
+    return 300
+}
+
+# The Gateway cleanup worker holds cleanup.lock for its whole run, including any WSL unregister.
+# Holding it here means no worker is mid-run, so the plan's preserved distros cannot be removed under us.
+function Enter-CleanGatewayCleanupLock([string]$Directory) {
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $null }
+    $lockPath = Join-Path $Directory 'cleanup.lock'
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds((Get-CleanGatewayCleanupLockTimeoutSeconds))
+    while ($true) {
+        try { return [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] {
+            if ([DateTimeOffset]::UtcNow -ge $deadline) {
+                throw "A Gateway cleanup worker is still running. Nothing was removed; retry later: $Directory"
+            }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+}
+
+# Call only while holding the entry's cleanup.lock: any remaining worker is still waiting for it and has not acted.
+function Remove-CleanGatewayCleanupTask($Entry) {
+    $task = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $Entry.Name -and $_.TaskPath -eq $Entry.Key })
+    if ($task.Count -gt 0) {
+        if ((Export-ScheduledTask -InputObject $task[0]) -cne $Entry.Value) { throw "Gateway cleanup task changed: $($Entry.Name)" }
+        Stop-ScheduledTask -InputObject $task[0] -ErrorAction Stop
+        Unregister-ScheduledTask -InputObject $task[0] -Confirm:$false -ErrorAction Stop
+    }
+    Stop-CleanGatewayCleanupWorkers $Entry.Directory
+}
+
+# Call only while holding the folder's cleanup.lock. Ends workers still waiting for it: the hosted exe
+# started for this family, or system PowerShell running this folder's cleanup.ps1 for this family,
+# whether launched by a task, the host, or Companion directly (which appends -CleanupHostPath and other switches).
+function Stop-CleanGatewayCleanupWorkers([string]$Directory) {
+    $family = Split-Path -Leaf $Directory
+    $powershell = Get-CleanFullPath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    # Anchored at the executable token so text inside another argument (e.g. -Command) never matches.
+    $hostFamily = '^(?:"[^"]*"|\S+)\s+' + [regex]::Escape($family) + '\s*$'
+    $scriptPath = [regex]::Escape("$Directory\cleanup.ps1")
+    # An unquoted path containing whitespace would split into several arguments, so it is not this script.
+    $scriptArgument = if ("$Directory\cleanup.ps1" -match '\s') { '"' + $scriptPath + '"' } else { '(?:"' + $scriptPath + '"|' + $scriptPath + ')' }
+    $script = '(?i)^(?:"[^"]*"|\S+)(?:\s+-(?:NoProfile|NonInteractive|NoLogo|WindowStyle\s+Hidden|ExecutionPolicy\s+Bypass))*' +
+        '\s+-File\s+' + $scriptArgument + '\s+-Family\s+(\S+)(?:\s|$)'
+    foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
+        $path = [string]$process.ExecutablePath
+        if (-not $path -or $process.ProcessId -eq $PID) { continue }
+        $commandLine = [string]$process.CommandLine
+        $hosted = (Split-Path -Parent $path) -ieq $Directory -and
+            (Split-Path -Leaf $path) -match '^cleanup-host-[0-9A-Fa-f]{64}\.exe$' -and $commandLine -cmatch $hostFamily
+        $worker = $path -ieq $powershell -and $commandLine -match $script -and $Matches[1] -ceq $family
+        if (-not ($hosted -or $worker)) { continue }
+        # Stop-CleanProcess revalidates the PID's path and creation time, so a reused PID is never killed.
+        try { Stop-CleanProcess $process }
+        catch {
+            $live = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)" -ErrorAction Stop)
+            if ($live.Count -gt 0 -and $live[0].CreationDate -eq $process.CreationDate) { throw }
+        }
+    }
+}
+
+function Close-CleanLocks($Locks) {
+    foreach ($lock in @($Locks)) { $lock.Dispose() }
+    $Locks.Clear()
+}
+
+function Remove-CleanEmptyGatewayCleanupRoots {
+    $root = Get-CleanGatewayCleanupRoot
+    foreach ($path in @($root, (Split-Path -Parent $root))) {
+        $full = Assert-CleanPath $path
+        if ((Test-Path -LiteralPath $full) -and -not @(Get-ChildItem -LiteralPath $full -Force).Count) {
+            Remove-Item -LiteralPath $full -Force -ErrorAction Stop
+        }
     }
 }
 
@@ -890,6 +1045,7 @@ function Invoke-OpenClawClean {
         $profiles += Join-Path $root 'OpenClawTray'
         if ($Dev) { $profiles += Join-Path $root 'OpenClawTray-Dev' }
     }
+    $profiles += @(Get-CleanGatewayCleanupProfiles $Dev)
     $profiles += $Extra
     foreach ($extraPath in $Extra) {
         $extraFull = Assert-CleanPath $extraPath
@@ -934,6 +1090,7 @@ function Invoke-OpenClawClean {
     if ($Models) { $modelsToRemove = @(Get-CleanModels $files | Sort-Object Path -Unique) }
     $processes = @(Get-CleanProcesses $ownedRoots)
     $startup = @(Get-CleanStartup $Dev $ownedRoots)
+    $cleanupTasks = @(Get-CleanGatewayCleanupTasks $Dev)
     $gateways = @($packages | Where-Object { $_.Name -in @('OpenClawFoundation.OpenClawGateway','OpenClaw.Gateway') })
     foreach ($gateway in $gateways) {
         $alias = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\$($gateway.PackageFamilyName)\clawctl.exe"
@@ -953,7 +1110,11 @@ function Invoke-OpenClawClean {
     }
     foreach ($model in $modelsToRemove) { Write-Host "REMOVE shared model: $($model.Path) ($($model.Size) bytes; digest checked before removal)" }
     foreach ($process in $processes) { Write-Host "STOP PID $($process.ProcessId): $($process.ExecutablePath) [$($process.CreationDate)]" }
-    foreach ($entry in $startup) { Write-Host "REMOVE $($entry.Kind): $($entry.Key)\$($entry.Name)" }
+    foreach ($entry in @($startup) + @($cleanupTasks)) { Write-Host "REMOVE $($entry.Kind): $($entry.Key)\$($entry.Name)" }
+    $cleanupRoot = Get-CleanGatewayCleanupRoot
+    foreach ($path in @($cleanupRoot, (Split-Path -Parent $cleanupRoot)) | Where-Object { Test-Path -LiteralPath $_ }) {
+        Write-Host "REMOVE if empty after cleanup: $path"
+    }
     foreach ($distro in $distros) {
         $action = if ($distro -in $selectedDistros) { 'DESTROY WSL filesystem' } else { 'PRESERVE WSL' }
         Write-Host "${action}: $distro"
@@ -976,6 +1137,7 @@ function Invoke-OpenClawClean {
     if (Test-Path -LiteralPath $Reports) { throw "Use a new report directory: $Reports" }
     New-Item -ItemType Directory -Path $Reports -Force | Out-Null
     $transcribing = $false
+    $cleanupLocks = [Collections.Generic.List[IO.FileStream]]::new()
     try {
         Start-Transcript -LiteralPath (Join-Path $Reports 'cleanup.log') | Out-Null
         $transcribing = $true
@@ -988,6 +1150,7 @@ function Invoke-OpenClawClean {
             models = $modelsToRemove
             processes = @($processes | Select-Object ProcessId, CreationDate, ExecutablePath)
             startup = @($startup | Select-Object Kind, Key, Name)
+            gatewayCleanupTasks = @($cleanupTasks | Select-Object Key, Name)
             removeDistros = $selectedDistros
             preserveDistros = @($distros | Where-Object { $_ -notin $selectedDistros })
         } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Reports 'plan.json') -Encoding UTF8
@@ -1010,10 +1173,36 @@ function Invoke-OpenClawClean {
         }
         Assert-CleanDistroStorage @(Get-CleanDistroRecords) $deletionTargets $selectedDistros
         foreach ($profile in $isolatedToRemove) { $null = Get-CleanIsolatedProfileForRemoval $profile }
+        # Wait out any running cleanup worker before mutating; a failed run releases the locks and keeps tasks armed.
+        # Lock every selected cleanup folder, even one without a task, so no worker can start mid-run.
+        $lockDirectories = @(@($cleanupTasks | ForEach-Object { $_.Directory }) + @(Get-CleanGatewayCleanupProfiles $Dev) |
+            ForEach-Object { Assert-CleanPath $_ } | Sort-Object -Unique)
+        foreach ($directory in $lockDirectories) {
+            # A folder found now but absent from the preview was never shown to the user.
+            if ((Test-Path -LiteralPath $directory) -and $directory -notin $profiles) {
+                throw "Gateway cleanup folders changed. Preview again before cleanup: $directory"
+            }
+        }
+        foreach ($directory in $lockDirectories) {
+            $lock = Enter-CleanGatewayCleanupLock $directory
+            if ($lock) { $cleanupLocks.Add($lock) }
+        }
         foreach ($process in $processes) { Stop-CleanProcess $process }
         foreach ($gateway in $gateways) {
             Write-Host "TEARDOWN: $($gateway.PackageFullName)"
             Invoke-CleanTeardown $gateway $Reports
+        }
+        # An armed task reacts to package removal: it could race this run or unregister a preserved distro.
+        foreach ($entry in $cleanupTasks) { Remove-CleanGatewayCleanupTask $entry }
+        # Companion can start a worker directly, so a folder without a task can still have one waiting for its lock.
+        foreach ($directory in $lockDirectories) { Stop-CleanGatewayCleanupWorkers $directory }
+        # A task registered after the plan was taken would still react to package removal.
+        if (@(Get-CleanGatewayCleanupTasks $Dev).Count -gt 0) { throw 'A Gateway cleanup task remains. Packages were not removed.' }
+        # Retire owned.json while still locked and before any removal: whether this run succeeds or fails,
+        # a worker that started after the scan then finds no record to act on once the locks are released.
+        foreach ($directory in $lockDirectories) {
+            $record = Join-Path $directory 'owned.json'
+            if (Test-Path -LiteralPath $record) { Remove-Item -LiteralPath $record -Force -ErrorAction Stop }
         }
         foreach ($package in @($gateways) + @($packages | Where-Object { $_ -notin $gateways })) {
             Write-Host "UNINSTALL: $($package.PackageFullName)"
@@ -1030,11 +1219,7 @@ function Invoke-OpenClawClean {
                     }
                 }
             } else {
-                $task = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $entry.Name -and $_.TaskPath -eq $entry.Key })
-                if ($task.Count -gt 0) {
-                    if ((Export-ScheduledTask -InputObject $task[0]) -ne $entry.Value) { throw "Startup task changed: $($entry.Name)" }
-                    Unregister-ScheduledTask -InputObject $task[0] -Confirm:$false -ErrorAction Stop
-                }
+                Remove-CleanTask $entry
             }
         }
         foreach ($distro in $selectedDistros) {
@@ -1056,6 +1241,8 @@ function Invoke-OpenClawClean {
             }
         }
         foreach ($profile in $isolatedToRemove) { Remove-CleanIsolatedProfile $profile }
+        # Tasks and their waiting workers are gone, so the lock files can be released and deleted with their folders.
+        Close-CleanLocks $cleanupLocks
         foreach ($profile in $profiles) {
             $null = @(Get-CleanTree $profile)
             if (Test-Path -LiteralPath $profile) {
@@ -1063,6 +1250,7 @@ function Invoke-OpenClawClean {
                 Write-Host "REMOVED profile: $profile"
             }
         }
+        Remove-CleanEmptyGatewayCleanupRoots
         foreach ($model in $modelsToRemove) {
             $null = Assert-CleanPath $model.Path
             if (Test-Path -LiteralPath $model.Path) {
@@ -1078,6 +1266,7 @@ function Invoke-OpenClawClean {
             if (Test-Path -LiteralPath $path) { throw "Target remains: $path" }
         }
         if (@(Get-CleanStartup $Dev $ownedRoots).Count -gt 0) { throw 'A startup entry remains.' }
+        if (@(Get-CleanGatewayCleanupTasks $Dev).Count -gt 0) { throw 'A Gateway cleanup task remains.' }
         $afterRecords = @(Get-CleanDistroRecords)
         $afterDistros = @($afterRecords | ForEach-Object { $_.Name })
         foreach ($distro in $selectedDistros) {
@@ -1097,6 +1286,7 @@ function Invoke-OpenClawClean {
         Write-Warning "PARTIAL OR BLOCKED CLEANUP. Do not assume a clean device. Reports: $Reports"
         throw
     } finally {
+        Close-CleanLocks $cleanupLocks
         if ($transcribing) { Stop-Transcript | Out-Null }
     }
 }
