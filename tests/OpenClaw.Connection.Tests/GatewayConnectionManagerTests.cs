@@ -1097,6 +1097,75 @@ public class GatewayConnectionManagerTests : IDisposable
             activity.GetTagItem(OpenClawTelemetryTagKey.Outcome.ToTelemetryName())?.ToString() == "canceled");
     }
 
+    // A cancellation claims the retry before it signals the retry token. A retry that starts in that
+    // window must keep its original epoch, so a fast retryable denial cannot arm a successor that
+    // the cancellation never sees.
+    [Fact]
+    public async Task NativeGateway_RetryStartingAsItIsCancelledDoesNotArmASuccessor()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        manager.EndpointAuthorizationRetryCancelling = () =>
+        {
+            manager.EndpointAuthorizationRetryCancelling = null;
+            // The retry runs its whole attempt, and is denied again, before its token is signalled.
+            delay.Release();
+            Assert.True(retry.Wait(StepTimeout));
+        };
+        Assert.Equal(SetupCodeOutcome.InvalidCode,
+            (await manager.ApplySetupCodeAsync("not-a-setup-code")).Outcome);
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+
+        Assert.Equal(1, delay.CallCount);
+        Assert.Empty(_factory.CreatedCredentials);
+    }
+
+    // A rejected command that arrives while the retry is constructing its client must still stop
+    // it: the retry hands off only when it publishes, so the client is discarded unconnected.
+    [Fact]
+    public async Task NativeGateway_RejectedCommandDuringRetryClientConstructionDiscardsTheClient()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        SetupCodeOutcome? rejected = null;
+        _factory.OnCreated = () =>
+        {
+            _factory.OnCreated = null;
+            rejected = manager.ApplySetupCodeAsync("not-a-setup-code").GetAwaiter().GetResult().Outcome;
+        };
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        var retry = manager.EndpointAuthorizationRetryCompletion;
+        delay.Release();
+        await retry.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.InvalidCode, rejected);
+        var client = Assert.Single(_factory.CreatedClients);
+        Assert.True(client.IsDisposed);
+        Assert.Equal(0, client.ConnectCalls);
+        Assert.NotEqual(RoleConnectionState.Connecting, manager.CurrentSnapshot.OperatorState);
+    }
+
     // An intent change that lands just as the retry's final ownership preflight succeeds must
     // still win: the retry abandons instead of publishing a client, and a newer connect proceeds.
     [Fact]
@@ -1364,7 +1433,12 @@ public class GatewayConnectionManagerTests : IDisposable
             _resolver, _factory, _registry, NullLogger.Instance,
             reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
         using var caller = new CancellationTokenSource();
-        _factory.OnCreated = caller.Cancel;
+        EventHandler<OperatorClientChangedEventArgs> cancelOnPublish = (_, e) =>
+        {
+            if (e.NewClient is not null)
+                caller.Cancel();
+        };
+        manager.OperatorClientChanged += cancelOnPublish;
 
         await manager.ConnectAsync(null, caller.Token);
         await WaitUntilAsync(() => delay.CallCount == 1);
@@ -1381,7 +1455,7 @@ public class GatewayConnectionManagerTests : IDisposable
             e => e.Message == "Cancelled connect withdrew its operator client");
 
         // The unwound state accepts a fresh connect.
-        _factory.OnCreated = null;
+        manager.OperatorClientChanged -= cancelOnPublish;
         await manager.ConnectAsync();
         Assert.Equal(2, _factory.CreatedClients.Count);
         await WaitUntilAsync(() => _factory.CreatedClients[1].ConnectCalls == 1);

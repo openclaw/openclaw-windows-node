@@ -129,6 +129,9 @@ public sealed class GatewayConnectionManager :
         Volatile.Read(ref _endpointAuthorizationRetry) ?? Task.CompletedTask;
     /// <summary>Test seam observing each per-attempt retry cancellation source.</summary>
     internal Action<CancellationTokenSource>? EndpointAuthorizationRetrySourceCreated { get; set; }
+
+    // Test seam: runs after a cancellation has claimed the pending retry but before its token is signalled.
+    internal Action? EndpointAuthorizationRetryCancelling { get; set; }
     private CancellationTokenSource? _operationCts;
     private IGatewayClientLifecycle? _activeLifecycle;
     private string? _activeIdentityPath; // identity directory for the active connection
@@ -369,11 +372,17 @@ public sealed class GatewayConnectionManager :
         int endpointAuthorizationRetry = 0,
         CancellationTokenSource? endpointAuthorizationRetrySource = null,
         CancellationToken endpointAuthorizationRetryCallerToken = default,
-        bool allowEndpointAuthorizationRetry = true)
+        bool allowEndpointAuthorizationRetry = true,
+        long endpointAuthorizationRetryEpoch = 0)
     {
-            long retryEpoch;
-            lock (_endpointAuthorizationRetryGate)
-                retryEpoch = _endpointAuthorizationRetryEpoch;
+            // A retry keeps the epoch it was armed under, so a cancellation racing its start can
+            // never be adopted as a newer intent that arms a successor.
+            long retryEpoch = endpointAuthorizationRetryEpoch;
+            if (endpointAuthorizationRetrySource is null)
+            {
+                lock (_endpointAuthorizationRetryGate)
+                    retryEpoch = _endpointAuthorizationRetryEpoch;
+            }
             var id = gatewayId ?? _registry.ActiveGatewayId;
             if (id == null)
             {
@@ -675,13 +684,13 @@ public sealed class GatewayConnectionManager :
                 {
                     InteractiveHttpToken = interactiveHttpToken,
                 };
-                // Every ownership preflight has finished. A retry hands off only if nothing has
-                // cancelled it, and afterwards can no longer cancel the connection it produced. A
-                // selection change that bypassed the retry token during its preflight also stops it.
+                // Every ownership preflight has finished. A retry continues only if nothing has
+                // cancelled it; it hands off when its client is published. A selection change that
+                // bypassed the retry token during its preflight also stops it.
                 if (endpointAuthorizationRetrySource is not null &&
                     (!string.Equals(_registry.ActiveGatewayId, record.Id, StringComparison.Ordinal) ||
-                     !IsAutomaticReconnectAllowed(record.Id)) ||
-                    !TryCompleteEndpointAuthorizationRetry(endpointAuthorizationRetrySource))
+                     !IsAutomaticReconnectAllowed(record.Id) ||
+                     !OwnsEndpointAuthorizationRetry(endpointAuthorizationRetrySource, retryEpoch)))
                 {
                     if (startedTunnel is not null)
                     {
@@ -817,7 +826,31 @@ public sealed class GatewayConnectionManager :
                 cancellationToken => AuthorizeLiveCredentialHandoffAsync(cancellationToken, allowRuntimeStart: false);
             lifecycle.DataClient.ReconnectAuthorizationAsync =
                 cancellationToken => AuthorizeLiveCredentialHandoffAsync(cancellationToken, allowRuntimeStart: true);
-            _activeLifecycle = lifecycle;
+            // A retry hands off atomically with publication, so a cancellation either stops it here
+            // or arrives after the client it produced is already published.
+            bool published;
+            lock (_endpointAuthorizationRetryGate)
+            {
+                published = endpointAuthorizationRetrySource is null ||
+                    OwnsEndpointAuthorizationRetry(endpointAuthorizationRetrySource, retryEpoch);
+                if (published)
+                {
+                    if (endpointAuthorizationRetrySource is not null)
+                        _endpointAuthorizationRetryCts = null;
+                    _activeLifecycle = lifecycle;
+                }
+            }
+            if (!published)
+            {
+                lifecycle.Dispose();
+                if (startedTunnel is not null)
+                {
+                    await StopOwnedTunnelAfterFailedConnectionAsync(
+                        startedTunnel,
+                        "endpoint verification retry cancellation");
+                }
+                throw new OperationCanceledException(externalCancellationToken);
+            }
             OperatorClientChanged?.Invoke(this, new OperatorClientChangedEventArgs
             {
                 OldClient = null,
@@ -3800,7 +3833,8 @@ public sealed class GatewayConnectionManager :
                         retryToken,
                         completedRetries + 1,
                         retryCts,
-                        callerCancellationToken)
+                        callerCancellationToken,
+                        endpointAuthorizationRetryEpoch: retryEpoch)
                     .ConfigureAwait(false);
                 if (retryToken.IsCancellationRequested)
                     AbandonInFlight();
@@ -3860,27 +3894,23 @@ public sealed class GatewayConnectionManager :
             _endpointAuthorizationRetryCts = null;
             _endpointAuthorizationRetryEpoch++;
         }
+        if (retryCts is not null)
+            EndpointAuthorizationRetryCancelling?.Invoke();
         try { retryCts?.Cancel(); }
         catch (ObjectDisposedException) { }
     }
 
     /// <summary>
-    /// Completes a retry's handoff to its client. Returns false when an intent change already
-    /// claimed the retry, so the attempt must abandon instead of publishing a client.
+    /// Whether a retry is still the pending one under the epoch it was armed with. False once an
+    /// intent change claimed it, so the attempt must abandon instead of publishing a client.
     /// </summary>
-    private bool TryCompleteEndpointAuthorizationRetry(CancellationTokenSource? retrySource)
+    private bool OwnsEndpointAuthorizationRetry(CancellationTokenSource retrySource, long retryEpoch)
     {
-        if (retrySource is null)
-            return true;
         lock (_endpointAuthorizationRetryGate)
         {
-            if (!ReferenceEquals(_endpointAuthorizationRetryCts, retrySource) ||
-                retrySource.IsCancellationRequested)
-            {
-                return false;
-            }
-            _endpointAuthorizationRetryCts = null;
-            return true;
+            return ReferenceEquals(_endpointAuthorizationRetryCts, retrySource) &&
+                _endpointAuthorizationRetryEpoch == retryEpoch &&
+                !retrySource.IsCancellationRequested;
         }
     }
 

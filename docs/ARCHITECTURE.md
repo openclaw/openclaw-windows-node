@@ -741,8 +741,11 @@ retry before waiting on the transition semaphore, so an in-flight retry cannot
 hold it for a startup wait, and again after acquiring it, so a retry armed by
 the connect it waited behind is superseded too. Each cancellation advances a
 retry epoch, and a connect arms a retry only if the epoch has not moved since it
-started, so a command whose wait is cancelled still supersedes it. At handoff a retry also rechecks that its Gateway is still the active one with automatic
-reconnect allowed, and an abandoned attempt closes its telemetry span. A cancelled retry is never
+started, so a command whose wait is cancelled still supersedes it. A retry keeps
+the epoch it was armed under across attempts. At handoff a retry also rechecks that its Gateway is still the active one with automatic
+reconnect allowed, and it hands off only when it publishes its client, atomically
+with that publication, so a cancellation during client construction discards the
+client unconnected. An abandoned attempt closes its telemetry span. A cancelled retry is never
 resumed. Each retry attempt owns a fresh cancellation source, linked to the
 original caller's token and disposed when that attempt ends, that also cancels
 its ownership preflight and backoff. A setup-code connect never arms a retry, because its forced
