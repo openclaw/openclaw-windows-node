@@ -2883,6 +2883,7 @@ public sealed class GatewayConnectionManager :
             expected.BootstrapToken,
             StringComparison.Ordinal) &&
         current.IsLocal == expected.IsLocal &&
+        current.OperatorAuthentication == expected.OperatorAuthentication &&
         string.Equals(
             current.NativePackageFamilyName,
             expected.NativePackageFamilyName,

@@ -415,6 +415,37 @@ public class WebSocketClientBaseTests(ITestOutputHelper output)
         Assert.Equal(0, server.AcceptedCount);
     }
 
+    // An allow returned by a delegate that was replaced while it ran must not dial.
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_AllowFromReplacedAuthorizationDoesNotDial()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger)
+        {
+            TestReconnectDelayMs = 0,
+        };
+        var replacementCalls = 0;
+        Func<CancellationToken, Task<ReconnectAuthorizationResult>> replacement = _ =>
+        {
+            Interlocked.Increment(ref replacementCalls);
+            return Task.FromResult(
+                new ReconnectAuthorizationResult(false, GatewayErrorKind.Unknown, "replacement denies"));
+        };
+        client.ReconnectAuthorizationAsync = _ =>
+        {
+            client.ReconnectAuthorizationAsync = replacement;
+            return Task.FromResult(ReconnectAuthorizationResult.AllowedResult);
+        };
+
+        await client.ConnectWhenReconnectAuthorizedAsync().WaitAsync(StepTimeout);
+
+        Assert.Equal(0, replacementCalls);
+        Assert.Equal(1, client.DeniedReconnectCount);
+        Assert.Equal(0, client.OnConnectedCallCount);
+        Assert.Equal(0, server.AcceptedCount);
+    }
+
     [Fact]
     public async Task SplitUtf8Character_SurvivesTwoFramesAndTheNextMessage()
     {

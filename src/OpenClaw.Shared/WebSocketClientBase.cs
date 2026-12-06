@@ -283,7 +283,7 @@ public abstract class WebSocketClientBase : IDisposable
     }
 
     private static readonly ReconnectAuthorizationResult RemovedReconnectAuthorization =
-        new(false, GatewayErrorKind.Unknown, "reconnect authorization was removed.");
+        new(false, GatewayErrorKind.Unknown, "reconnect authorization was removed or replaced.");
 
     internal static void ConfigureConnectProxy(ClientWebSocket socket, Uri gatewayUri)
     {
@@ -815,8 +815,9 @@ public abstract class WebSocketClientBase : IDisposable
                     var authorization =
                         await authorize(_cts.Token).ConfigureAwait(false);
                     authorizing = false;
-                    // An allow from a delegate that was removed while it ran no longer authorizes a dial.
-                    if (authorization.Allowed && authorizationRequired && ReconnectAuthorizationAsync is null)
+                    // An allow from a delegate that was removed or replaced while it ran no longer authorizes a dial.
+                    if (authorization.Allowed && authorizationRequired
+                        && !ReferenceEquals(ReconnectAuthorizationAsync, authorize))
                         authorization = RemovedReconnectAuthorization;
                     if (_cts.Token.IsCancellationRequested
                         || _disposed

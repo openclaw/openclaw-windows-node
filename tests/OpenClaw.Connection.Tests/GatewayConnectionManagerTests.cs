@@ -1467,6 +1467,7 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("cancel")]
     [InlineData("registry-edit")]
     [InlineData("selection")]
+    [InlineData("tailscale-toggle")]
     public async Task HandshakeAuthorization_DeniesWhenSupersededDuringHttpCredentialCheck(string interruption)
     {
         _registry.AddOrUpdate(new GatewayRecord
@@ -1524,6 +1525,13 @@ public class GatewayConnectionManagerTests : IDisposable
         {
             _registry.AddOrUpdate(new GatewayRecord { Id = "gw-other", Url = "wss://other" });
             _registry.SetActive("gw-other");
+        }
+        else if (interruption == "tailscale-toggle")
+        {
+            _registry.AddOrUpdate(_registry.GetById("gw-local")! with
+            {
+                OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
+            });
         }
         releaseHttp.SetResult();
         var result = await handshake.WaitAsync(StepTimeout);
