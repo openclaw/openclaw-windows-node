@@ -448,7 +448,7 @@ public sealed partial class ConfigPage : Page
         // Sensitive arrays compare edits with what was shown before the user touched them: the Gateway
         // value for lists without a draft, and the value captured when the draft started for drafted lists.
         PruneDraftBaselines();
-        var baseline = ConfigEditorModel.ApplyRelativeChanges(element, path, _draftBaselines);
+        var baseline = ConfigEditorModel.ApplyRelativeBaselines(element, path, _draftBaselines);
         _detailBaseline = (path, baseline);
         var sectionDirty = CountPathsUnder(path, _pendingChanges.Keys) > 0;
         ResetSectionButton.Visibility = sectionDirty ? Visibility.Visible : Visibility.Collapsed;

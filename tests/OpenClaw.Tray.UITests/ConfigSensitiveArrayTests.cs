@@ -620,6 +620,40 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
         });
     }
     [Fact]
+    public async Task ReopeningAClearedDefaultListKeepsTheEmptyListAfterATemporaryRow()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                using var config = JsonDocument.Parse("""{"slack":{"botName":"old"}}""");
+                var pending = MountSection(page, config, config, new(), out var editor,
+                    ""","default":["https://example.test/default"]""");
+                await ui.YieldToRenderAsync();
+                editor.UpdateLayout();
+                await ChangeAsync(editor, () => Invoke(Descendants<Button>(editor).First()));
+                Assert.Equal(Array.Empty<object?>(), Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+
+                // The draft started from an absent list showing the default, not from an explicit null.
+                var reopened = Reopen(page, config);
+                await ui.YieldToRenderAsync();
+                reopened.UpdateLayout();
+                await ChangeAsync(reopened, () => Invoke(Descendants<Button>(reopened).Last()));
+                reopened.UpdateLayout();
+                await ChangeAsync(reopened, () => Invoke(Descendants<Button>(reopened).First()));
+
+                Assert.Equal(Array.Empty<object?>(), Assert.IsType<object?[]>(pending["slack.webhookUrls"]));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
     public async Task ReopeningASectionKeepsARemovalFromAPushedList()
     {
         await ui.RunOnUIAsync(async () =>
@@ -728,12 +762,12 @@ public sealed class ConfigSensitiveArrayTests(UIThreadFixture ui)
 
     private Dictionary<string, object?> MountSection(
         ConfigPage page, JsonDocument editBase, JsonDocument server, Dictionary<string, object?> draft,
-        out SchemaConfigEditor editor)
+        out SchemaConfigEditor editor, string webhookSchemaExtra = "")
     {
-        using var schema = JsonDocument.Parse("""
+        using var schema = JsonDocument.Parse($$$$$$$"""
             {"type":"object","properties":{"slack":{"type":"object","properties":{
               "botName":{"type":"string"},
-              "webhookUrls":{"type":"array","items":{"type":"string"}}}}}}
+              "webhookUrls":{"type":"array","items":{"type":"string"}{{{{{{{webhookSchemaExtra}}}}}}}}}}}}
             """);
         SetField(page, "_lastSchema", (JsonElement?)schema.RootElement.Clone());
         SetField(page, "_editSnapshot", Snapshot(editBase.RootElement.Clone()));
