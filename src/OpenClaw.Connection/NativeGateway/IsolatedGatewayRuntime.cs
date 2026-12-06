@@ -194,6 +194,16 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                     package, endpoint.Port, external: !ownsPendingStart, cancellationToken).ConfigureAwait(false);
             }
             EndpointRole role = await ClassifyEndpointAsync(status, endpoint, cancellationToken).ConfigureAwait(false);
+            if (role == EndpointRole.NotServing && status.State == "running" && status.Port is null &&
+                !status.IsRunningOn(endpoint.Port) &&
+                InspectSnapshot(endpoint.Port, null).Kind != GatewayEndpointProvenanceKind.NoListener)
+            {
+                // A listener appeared after the status read. Classify it against a fresh status
+                // instead of judging it by the stale one; the full ownership check still follows.
+                status = await ReadInitialStatusAsync(package, endpoint.Port, cancellationToken).ConfigureAwait(false);
+                _logger.Info($"Gateway service status after its listener appeared: {status.Describe()}.");
+                role = await ClassifyEndpointAsync(status, endpoint, cancellationToken).ConfigureAwait(false);
+            }
             if (role == EndpointRole.Unconfirmed)
                 throw new NativeGatewayEndpointUnverifiedException(UnconfirmedEndpointMessage(endpoint.Port), transient: true);
             if (role == EndpointRole.NotServing)

@@ -908,6 +908,9 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("switch-to-missing-record")]
     [InlineData("node-only-to-missing-record")]
     [InlineData("already-cancelled-connect")]
+    [InlineData("connect-to-missing-record")]
+    [InlineData("failed-shared-token-validation")]
+    [InlineData("connect-cancelled-while-waiting")]
     public async Task NativeGateway_RejectedCommandDoesNotCancelPendingInitialRetry(string command)
     {
         SetupNativeGateway();
@@ -936,6 +939,46 @@ public class GatewayConnectionManagerTests : IDisposable
             case "node-only-to-missing-record":
                 await manager.ConnectNodeOnlyAsync("missing");
                 break;
+            case "connect-to-missing-record":
+                await manager.ConnectAsync("missing");
+                break;
+            case "failed-shared-token-validation":
+            {
+                // A paired record is validated before replacement; with no SSH tunnel manager the
+                // validation fails under the transition semaphore and nothing is committed.
+                var identity = new DeviceIdentity(_registry.GetIdentityDirectory("remote"), NullLogger.Instance);
+                identity.Initialize();
+                identity.StoreDeviceTokenForRole("operator", "paired-token");
+                var result = await manager.ConnectWithSharedTokenAsync(
+                    "wss://remote.example:443",
+                    "replacement-token",
+                    new SshTunnelConfig("user", "host.example", 443, 45678));
+                Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+                Assert.False(result.GatewayCommitted);
+                break;
+            }
+            case "connect-cancelled-while-waiting":
+            {
+                var semaphore = Assert.IsType<SemaphoreSlim>(
+                    typeof(GatewayConnectionManager).GetField(
+                        "_transitionSemaphore",
+                        System.Reflection.BindingFlags.Instance |
+                        System.Reflection.BindingFlags.NonPublic)!.GetValue(manager));
+                await semaphore.WaitAsync();
+                try
+                {
+                    using var caller = new CancellationTokenSource();
+                    var waiting = manager.ConnectAsync(null, caller.Token);
+                    Assert.False(waiting.IsCompleted);
+                    caller.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(StepTimeout));
+                }
+                finally
+                {
+                    semaphore.Release();
+                }
+                break;
+            }
             default:
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(
                     () => manager.ConnectAsync(null, new CancellationToken(canceled: true)));
@@ -1134,6 +1177,37 @@ public class GatewayConnectionManagerTests : IDisposable
 
         await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
         Assert.Empty(_factory.CreatedCredentials);
+    }
+
+    // Once a retry hands off its client, the original caller's cancellation can no longer reach it,
+    // so the published client is always dispatched rather than left behind in Connecting.
+    [Fact]
+    public async Task NativeGateway_CallerCancellationAfterRetryHandoffStillDispatchesTheClient()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        using var caller = new CancellationTokenSource();
+        _factory.OnCreated = caller.Cancel;
+
+        await manager.ConnectAsync(null, caller.Token);
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        delay.Release();
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+
+        var client = Assert.Single(_factory.CreatedClients);
+        Assert.True(caller.IsCancellationRequested);
+        await WaitUntilAsync(() => client.ConnectCalls == 1);
+        Assert.False(client.IsDisposed);
+        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
+            e => e.Message == "Cancelled the pending endpoint verification retry");
     }
 
     private sealed class GatedRetryDelay
@@ -6951,6 +7025,7 @@ public class GatewayConnectionManagerTests : IDisposable
     private sealed class MockClientFactory : IGatewayClientFactory
     {
         public Exception? CreateException { get; set; }
+        public Action? OnCreated { get; set; }
         public List<MockLifecycle> CreatedClients { get; } = [];
         public List<GatewayCredential> CreatedCredentials { get; } = [];
         public List<string> CreatedIdentityPaths { get; } = [];
@@ -6969,6 +7044,7 @@ public class GatewayConnectionManagerTests : IDisposable
             CreatedCredentials.Add(credential);
             CreatedIdentityPaths.Add(identityPath);
             CreatedGatewayUrls.Add(gatewayUrl);
+            OnCreated?.Invoke();
             return mock;
         }
     }
@@ -7030,7 +7106,14 @@ public class GatewayConnectionManagerTests : IDisposable
         public event EventHandler<ConnectionStatus>? StatusChanged;
         public event EventHandler<string>? AuthenticationFailed;
 
-        public Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
+        private int _connectCalls;
+        public int ConnectCalls => Volatile.Read(ref _connectCalls);
+
+        public Task ConnectAsync(CancellationToken ct)
+        {
+            Interlocked.Increment(ref _connectCalls);
+            return Task.CompletedTask;
+        }
 
         public void SimulateStatusChanged(ConnectionStatus status)
         {

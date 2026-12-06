@@ -1007,6 +1007,45 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ListenerAppearingAfterRunningStatusReadIsVerifiedAgainstAFreshStatus()
+    {
+        // The status read sees running with no listener; Companion's listener is up by the snapshot.
+        _state = "running";
+        _listeners = [];
+        _omitReportedPort = true;
+        _reportedPort = Port + 1;
+        _onCapture = () =>
+        {
+            _onCapture = null;
+            _reportedPort = Port;
+            _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+        };
+
+        EndpointCredentialAuthorization authorization =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+
+        Assert.True(authorization.Allowed, authorization.Detail);
+        Assert.DoesNotContain(_calls, call =>
+            call.StartsWith("gateway-service start", StringComparison.Ordinal) ||
+            call.StartsWith("gateway-service stop", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ForeignListenerBesideARunningStatusStaysTerminalAfterRefresh()
+    {
+        _state = "running";
+        _omitReportedPort = true;
+        _reportedPort = Port + 1;
+        _listeners = [new(IPAddress.Loopback, Port, 4567, "other", null)];
+
+        EndpointCredentialAuthorization authorization =
+            await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, CancellationToken.None);
+
+        Assert.False(authorization.Allowed);
+        Assert.False(authorization.Retryable);
+    }
+
+    [Fact]
     public async Task OwnedStartRunningWithoutCompanionsListenerStaysTerminal()
     {
         // Retrying Companion's own failed start would start the Gateway again on every attempt.
