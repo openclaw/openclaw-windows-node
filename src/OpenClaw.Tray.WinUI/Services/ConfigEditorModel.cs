@@ -14,6 +14,12 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
     /// <summary>The Gateway that was connected when this config arrived; a Save must target the same one.</summary>
     public string? GatewayId { get; init; }
 
+    /// <summary>
+    /// True when the Gateway sent the hash. A hash computed locally from the redacted raw text cannot tell
+    /// hidden values apart, so only Gateway hashes prove two snapshots hold the same content.
+    /// </summary>
+    public bool IsGatewayHash { get; init; }
+
     public bool HasRoot => Root.ValueKind is not JsonValueKind.Undefined and not JsonValueKind.Null;
 }
 
@@ -73,7 +79,10 @@ internal static class ConfigEditorModel
     {
         var root = ExtractConfigRoot(configResponse);
         var baseHash = ExtractBaseHash(configResponse);
-        return new ConfigEditorSnapshot(root.Clone(), baseHash);
+        var isGatewayHash =
+            (configResponse.TryGetProperty("baseHash", out var gatewayBaseHash) && gatewayBaseHash.ValueKind == JsonValueKind.String) ||
+            (configResponse.TryGetProperty("hash", out var gatewayHash) && gatewayHash.ValueKind == JsonValueKind.String);
+        return new ConfigEditorSnapshot(root.Clone(), baseHash) { IsGatewayHash = isGatewayHash };
     }
 
     public static JsonElement ExtractConfigRoot(JsonElement configResponse)

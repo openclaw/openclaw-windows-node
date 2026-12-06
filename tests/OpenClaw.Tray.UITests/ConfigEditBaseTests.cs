@@ -415,6 +415,100 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Fact]
+    public async Task ResetSectionClearsAHiddenListRemovalBlockedAfterAPushAndKeepsOtherDrafts()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{
+                      "a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}},
+                      "b":{"type":"object","properties":{"n":{"type":"integer"}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                using var first = JsonDocument.Parse("""{"hash":"A","parsed":{"a":{"urls":["__OPENCLAW_REDACTED__","plain"]},"b":{"n":1}}}""");
+                page.UpdateConfig(first.RootElement);
+                await ShowDetail(page, "a", first.RootElement.GetProperty("parsed").GetProperty("a"));
+                using var kept = JsonDocument.Parse("""["__OPENCLAW_REDACTED__"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+                Apply(page, "b.n", 2, error: null);
+
+                // An unrelated push, then a stale-hash result moves the save base to it.
+                using var second = JsonDocument.Parse("""{"hash":"B","parsed":{"a":{"urls":["__OPENCLAW_REDACTED__","plain"]},"b":{"n":1},"c":1}}""");
+                page.UpdateConfig(second.RootElement);
+                ClearSaveBase(page);
+
+                // A list with hidden values cannot be proven unchanged, so Save refuses and points at Reset section.
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Equal(2, Pending(page).Count);
+                var status = Assert.IsType<InfoBar>(page.FindName("StatusInfoBar"));
+                Assert.Contains("a.urls", status.Message, StringComparison.Ordinal);
+                Assert.Contains("Reset section", status.Message, StringComparison.Ordinal);
+
+                typeof(ConfigPage).GetMethod("OnResetSection", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, [null, null]);
+                Assert.Equal(["b.n"], Pending(page).Keys.Cast<string>());
+
+                await Save(page);
+                var patch = Assert.Single(gateway.Patches);
+                Assert.Equal("B", patch.BaseHash);
+                Assert.Empty(patch.ReplacePaths ?? []);
+                Assert.Equal(2, patch.Config.GetProperty("b").GetProperty("n").GetInt32());
+                Assert.Equal(2, patch.Config.GetProperty("a").GetProperty("urls").GetArrayLength());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AHashComputedFromRedactedRawTextDoesNotProveAHiddenListUnchanged()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                page.UpdateConfigSchema(UrlsSchema.RootElement);
+                // No Gateway hash: the page hashes the redacted raw text, which is the same even if a hidden value rotated.
+                using var config = JsonDocument.Parse("""{"raw":"redacted","parsed":{"a":{"urls":["__OPENCLAW_REDACTED__","plain"]}}}""");
+                page.UpdateConfig(config.RootElement);
+                await ShowDetail(page, "a", config.RootElement.GetProperty("parsed").GetProperty("a"));
+                using var kept = JsonDocument.Parse("""["__OPENCLAW_REDACTED__"]""");
+                Apply(page, "a.urls", kept.RootElement.Clone(), error: null);
+
+                page.UpdateConfig(config.RootElement);
+                ClearSaveBase(page);
+                await Save(page);
+
+                Assert.Empty(gateway.Patches);
+                Assert.Single(Pending(page));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private static void ClearSaveBase(ConfigPage page)
+    {
+        var field = typeof(ConfigPage).GetField("_editSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        field.SetValue(page, field.FieldType.GetProperty("Empty")!.GetValue(null));
+    }
+
     private static readonly JsonDocument UrlsSchema = JsonDocument.Parse("""
         {"type":"object","properties":{"a":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"}}}}}}
         """);

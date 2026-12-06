@@ -1635,6 +1635,8 @@ public sealed partial class ConfigPage : Page
     {
         var renderVersion = ++_detailRenderVersion;
         var snapshot = _serverSnapshot;
+        // Record the clicked section now, so a push that cancels this render still reopens it.
+        _selectedPath = path;
         DetailPath.Text = string.IsNullOrEmpty(path) ? "Full config" : path;
         DetailType.Text = "Loading section...";
         ResetSectionButton.Visibility = Visibility.Collapsed;
@@ -1650,8 +1652,6 @@ public sealed partial class ConfigPage : Page
         // Before the first config, or after an unusable one, an editor would have nothing to diff its edits against.
         if (!_serverSnapshot.HasRoot)
         {
-            // Keep the clicked section so it opens once a usable config arrives.
-            _selectedPath = path;
             ClearDetailWithoutConfig();
             return;
         }
@@ -1683,7 +1683,8 @@ public sealed partial class ConfigPage : Page
 
     private static bool SameConfig(ConfigEditorSnapshot first, ConfigEditorSnapshot second) =>
         ReferenceEquals(first, second) ||
-        (!string.IsNullOrEmpty(first.BaseHash) && string.Equals(first.BaseHash, second.BaseHash, StringComparison.Ordinal));
+        (first.IsGatewayHash && second.IsGatewayHash &&
+         !string.IsNullOrEmpty(first.BaseHash) && string.Equals(first.BaseHash, second.BaseHash, StringComparison.Ordinal));
 
     // An editor rendered from an earlier config must not stay editable once the Gateway sends one without a usable root.
     private void ClearDetailWithoutConfig()
