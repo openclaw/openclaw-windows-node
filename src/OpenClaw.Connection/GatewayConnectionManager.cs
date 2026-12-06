@@ -707,12 +707,27 @@ public sealed class GatewayConnectionManager :
                         .ConfigureAwait(false);
                 }
 
-                if (authorization.Allowed &&
-                    IsCurrentGatewayAttempt(gen, record.Id) &&
-                    IsAutomaticReconnectAllowed(record.Id))
+                // The operator decision covers only this record while it stays selected. A registry
+                // edit or selection change, even without a new generation, supersedes the handoff.
+                bool IsHandoffStillCurrent()
+                {
+                    if (!IsCurrentGatewayAttempt(gen, record.Id) ||
+                        !IsAutomaticReconnectAllowed(record.Id) ||
+                        cancellationToken.IsCancellationRequested ||
+                        operatorOperationCancellation.IsCancellationRequested ||
+                        !string.Equals(_registry.ActiveGatewayId, record.Id, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                    var latest = _registry.GetById(record.Id);
+                    return latest is not null && IsSameCredentialHandoffRecord(latest, record);
+                }
+
+                string? httpTokenToPublish = null;
+                if (authorization.Allowed && IsHandoffStillCurrent())
                 {
                     var currentRecord = _registry.GetById(record.Id);
-                    if (currentRecord is not null)
+                    if (currentRecord is not null && IsSameCredentialHandoffRecord(currentRecord, record))
                     {
                         GatewayCredential? currentHttpFallback = null;
                         if (string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
@@ -752,33 +767,25 @@ public sealed class GatewayConnectionManager :
                                 // The supersession check below denies this handoff.
                                 httpAuthorization = new(false, GatewayErrorKind.Unknown, string.Empty);
                             }
-                            if (IsCurrentGatewayAttempt(gen, record.Id) &&
-                                IsAutomaticReconnectAllowed(record.Id))
+                            if (httpAuthorization.Allowed)
                             {
-                                if (httpAuthorization.Allowed)
-                                {
-                                    lifecycle.DataClient.SetAssistantMediaAuthToken(
-                                        reconnectHttpCredential.Token);
-                                }
-                                else
-                                {
-                                    _diagnostics.Record(
-                                        "credentials",
-                                        "Interactive HTTP credential was withheld during reconnect",
-                                        httpAuthorization.Detail);
-                                }
+                                httpTokenToPublish = reconnectHttpCredential.Token;
+                            }
+                            else if (IsHandoffStillCurrent())
+                            {
+                                _diagnostics.Record(
+                                    "credentials",
+                                    "Interactive HTTP credential was withheld during reconnect",
+                                    httpAuthorization.Detail);
                             }
                         }
                     }
                 }
 
-                // The HTTP check awaits, so a disconnect, switch or cancellation may have
-                // superseded this attempt after the operator credential was allowed.
-                if (authorization.Allowed &&
-                    (!IsCurrentGatewayAttempt(gen, record.Id) ||
-                        !IsAutomaticReconnectAllowed(record.Id) ||
-                        cancellationToken.IsCancellationRequested ||
-                        operatorOperationCancellation.IsCancellationRequested))
+                // The HTTP check awaits, so a disconnect, switch, registry edit or cancellation may
+                // have superseded this attempt after the operator credential was allowed. Recheck
+                // before either credential leaves this method.
+                if (authorization.Allowed && !IsHandoffStillCurrent())
                 {
                     lifecycle.DataClient.SetAssistantMediaAuthToken(null);
                     return new ReconnectAuthorizationResult(
@@ -787,6 +794,8 @@ public sealed class GatewayConnectionManager :
                         "operator connection attempt was superseded.");
                 }
 
+                if (httpTokenToPublish is not null)
+                    lifecycle.DataClient.SetAssistantMediaAuthToken(httpTokenToPublish);
                 return authorization;
             }
 

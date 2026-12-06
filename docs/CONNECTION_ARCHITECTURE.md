@@ -503,6 +503,24 @@ cancellation lifetime. If that deadline expires while a typed startup rejection
 is current, it throws `GatewayStartupUnavailableException`, not an auth or
 pairing failure, without extending the deadline or changing credentials.
 
+Only unattended startup (`GatewayConnectionManager.ConnectAtStartupAsync`) may
+defer a retryable initial endpoint denial. It hands the published client to
+`WebSocketClientBase.ConnectWhenReconnectAuthorizedAsync`, whose existing
+reconnect loop requires an allowed reconnect authorization before the first dial
+and every later one. If the authorization delegate is missing, or was removed
+while an allow was in flight, the loop fails closed without dialing. Public
+`ConnectAsync` (direct, setup and rollback), setup-code, shared-token, reconnect
+and switch commands still fail fast on any denial. Each live handoff reuses the
+native operator inspection for the assistant-media HTTP credential. Before the
+HTTP credential is published or an allow returned, the manager rechecks the
+connection generation, user disconnect intent, cancellation, the registry's
+active Gateway and the record's credential-bearing fields; any change denies the
+handoff and clears the HTTP credential. This recovers retryable states the
+native runtime already reports, such as an externally started Gateway that is
+still starting. Runtime states that `IsolatedGatewayRuntime` classifies as
+terminal, including a logon race the runtime does not report as retryable,
+remain terminal and still need a manual Reconnect.
+
 `OpenClawGatewayClient.HandshakeObserved` exposes a separate, typed local
 observation stream. Each socket attempt has its transport generation, including
 attempts rejected before authentication. Observations report transport opening,

@@ -1465,6 +1465,8 @@ public class GatewayConnectionManagerTests : IDisposable
     [InlineData("none")]
     [InlineData("disconnect")]
     [InlineData("cancel")]
+    [InlineData("registry-edit")]
+    [InlineData("selection")]
     public async Task HandshakeAuthorization_DeniesWhenSupersededDuringHttpCredentialCheck(string interruption)
     {
         _registry.AddOrUpdate(new GatewayRecord
@@ -1516,6 +1518,13 @@ public class GatewayConnectionManagerTests : IDisposable
             await manager.DisconnectAsync();
         else if (interruption == "cancel")
             handshakeCts.Cancel();
+        else if (interruption == "registry-edit")
+            _registry.AddOrUpdate(_registry.GetById("gw-local")! with { SharedGatewayToken = "rotated-token" });
+        else if (interruption == "selection")
+        {
+            _registry.AddOrUpdate(new GatewayRecord { Id = "gw-other", Url = "wss://other" });
+            _registry.SetActive("gw-other");
+        }
         releaseHttp.SetResult();
         var result = await handshake.WaitAsync(StepTimeout);
 

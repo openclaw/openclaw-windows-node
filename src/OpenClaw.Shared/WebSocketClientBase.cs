@@ -282,6 +282,9 @@ public abstract class WebSocketClientBase : IDisposable
         return ReconnectWithBackoffAsync(socket, generation, authorizationRequired: true);
     }
 
+    private static readonly ReconnectAuthorizationResult RemovedReconnectAuthorization =
+        new(false, GatewayErrorKind.Unknown, "reconnect authorization was removed.");
+
     internal static void ConfigureConnectProxy(ClientWebSocket socket, Uri gatewayUri)
     {
         ArgumentNullException.ThrowIfNull(socket);
@@ -796,8 +799,7 @@ public abstract class WebSocketClientBase : IDisposable
                 var authorize = ReconnectAuthorizationAsync;
                 if (authorize is null && authorizationRequired)
                 {
-                    var removed = new ReconnectAuthorizationResult(
-                        false, GatewayErrorKind.Unknown, "reconnect authorization was removed.");
+                    var removed = RemovedReconnectAuthorization;
                     OnTransportObservation(ownerGeneration, GatewayHandshakePhase.ReconnectAuthorizationDenied,
                         failureKind: removed.FailureKind);
                     _logger.Warn($"{ClientRole} reconnect blocked: {removed.Detail}");
@@ -813,6 +815,9 @@ public abstract class WebSocketClientBase : IDisposable
                     var authorization =
                         await authorize(_cts.Token).ConfigureAwait(false);
                     authorizing = false;
+                    // An allow from a delegate that was removed while it ran no longer authorizes a dial.
+                    if (authorization.Allowed && authorizationRequired && ReconnectAuthorizationAsync is null)
+                        authorization = RemovedReconnectAuthorization;
                     if (_cts.Token.IsCancellationRequested
                         || _disposed
                         || !ShouldAutoReconnect()

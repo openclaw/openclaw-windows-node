@@ -361,7 +361,7 @@ public class WebSocketClientBaseTests(ITestOutputHelper output)
         Assert.Equal(0, server.AcceptedCount);
     }
 
-    // Removing the delegate during the backoff must not reopen an unauthorized first dial.
+    // Removing the delegate between authorization attempts prevents the next dial.
     [Fact]
     public async Task ConnectWhenReconnectAuthorized_RemovedAuthorizationFailsClosedWithoutDialing()
     {
@@ -388,6 +388,33 @@ public class WebSocketClientBaseTests(ITestOutputHelper output)
         Assert.Equal(0, client.OnConnectedCallCount);
         Assert.Equal(0, server.AcceptedCount);
     }
+
+    // An allow returned by a delegate that was removed while it ran must not dial.
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_AllowFromRemovedAuthorizationDoesNotDial()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger)
+        {
+            TestReconnectDelayMs = 0,
+        };
+        var calls = 0;
+        client.ReconnectAuthorizationAsync = _ =>
+        {
+            Interlocked.Increment(ref calls);
+            client.ReconnectAuthorizationAsync = null;
+            return Task.FromResult(ReconnectAuthorizationResult.AllowedResult);
+        };
+
+        await client.ConnectWhenReconnectAuthorizedAsync().WaitAsync(StepTimeout);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(1, client.DeniedReconnectCount);
+        Assert.Equal(0, client.OnConnectedCallCount);
+        Assert.Equal(0, server.AcceptedCount);
+    }
+
     [Fact]
     public async Task SplitUtf8Character_SurvivesTwoFramesAndTheNextMessage()
     {
