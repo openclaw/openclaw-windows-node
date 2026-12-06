@@ -757,6 +757,27 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
+    public void CleanupStaleDistro_ConfigFileCannotGrantDestructiveConsent()
+    {
+        var path = Path.Combine(_tempDir, "setup-config.json");
+        File.WriteAllText(path, """{"DistroName": "OpenClawGateway", "confirmDestructive": true}""");
+
+        Assert.True(SetupConfig.TryLoadFromFile(path, out var config, out var error), error);
+        Assert.False(config.ConfirmDestructive);
+
+        var ctx = CreateContext(config);
+        var expectedInstallPath = Path.Combine(_localTempDir, "wsl", "OpenClawGateway");
+        var registered = new CleanupStaleDistroStep(
+            new FakeWslRegistrationInspector(
+                new WslRegistrationInspection(WslRegistrationInspectionStatus.Unavailable)))
+            .EnsureRegisteredDistroCleanupAllowed(ctx, "OpenClawGateway", expectedInstallPath);
+        var orphan = CleanupStaleDistroStep.EnsureOrphanDirectoryCleanupAllowed(ctx, "OpenClawGateway");
+
+        Assert.Equal(StepOutcome.FailedTerminal, registered!.Outcome);
+        Assert.Equal(StepOutcome.FailedTerminal, orphan!.Outcome);
+    }
+
+    [Fact]
     public void CleanupStaleDistro_HeadlessFailureExplainsCliOverride()
     {
         var ctx = CreateContext(new SetupConfig
@@ -779,7 +800,8 @@ public class SetupStepsTests : IDisposable
             expectedInstallPath);
 
         Assert.NotNull(result);
-        Assert.Contains("--confirm-destructive", result!.Message);
+        Assert.Contains("Remove it yourself", result!.Message);
+        Assert.DoesNotContain("--confirm-destructive", result.Message);
     }
 
     [Fact]
@@ -1176,6 +1198,77 @@ public class SetupStepsTests : IDisposable
 
         Assert.False(deleted);
         Assert.True(File.Exists(markerPath));
+    }
+
+    [Fact]
+    public async Task CleanupStaleDistro_PreserveExistingRefusesAppOwnedRegisteredDistro()
+    {
+        var installPath = Path.Combine(
+            _localTempDir,
+            "wsl",
+            "OpenClawGateway");
+        Directory.CreateDirectory(installPath);
+        var sentinel = Path.Combine(installPath, "keep.txt");
+        File.WriteAllText(sentinel, "keep");
+        await ManagedDistroOwnership.WriteMarkerAsync(
+            _localTempDir,
+            "OpenClawGateway",
+            installPath,
+            CancellationToken.None);
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("OpenClawGateway\n")
+                : Fail($"unexpected destructive call: {string.Join(' ', args)}"));
+        var step = new CleanupStaleDistroStep(
+            FakeWslRegistrationInspector.Found(@"\\?\" + installPath));
+        var ctx = CreateContext(
+            new SetupConfig { CleanBeforeRun = true, PreserveExisting = true },
+            commands);
+
+        var result = await step.ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("appeared after setup was admitted", result.Message);
+        Assert.True(File.Exists(sentinel));
+        Assert.Collection(
+            commands.Calls,
+            call => Assert.Equal(["--list", "--quiet"], call.Arguments));
+    }
+
+    [Fact]
+    public async Task CleanupStaleDistro_PreserveExistingRefusesOwnedOrphanDirectory()
+    {
+        var installPath = Path.Combine(
+            _localTempDir,
+            "wsl",
+            "OpenClawGateway");
+        Directory.CreateDirectory(installPath);
+        var vhdx = Path.Combine(installPath, "ext4.vhdx");
+        File.WriteAllText(vhdx, "stale");
+        await ManagedDistroOwnership.WriteMarkerAsync(
+            _localTempDir,
+            "OpenClawGateway",
+            installPath,
+            CancellationToken.None);
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("")
+                : Fail($"unexpected args: {string.Join(' ', args)}"));
+        var ctx = CreateContext(
+            new SetupConfig { CleanBeforeRun = true, PreserveExisting = true },
+            commands);
+
+        var result = await new CleanupStaleDistroStep().ExecuteAsync(
+            ctx,
+            CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("appeared after setup was admitted", result.Message);
+        Assert.True(File.Exists(vhdx));
+        Assert.True(ManagedDistroOwnership.HasEvidence(
+            _tempDir,
+            _localTempDir,
+            "OpenClawGateway"));
     }
 
     [Fact]
@@ -4491,7 +4584,7 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateWslInstance_RemovesStaleFileAtInstallPathBeforeInstalling()
+    public async Task CreateWslInstance_RemovesStaleFileAtInstallPathWhenConsentGiven()
     {
         var installed = false;
         var commands = new FakeCommandRunner(args =>
@@ -4510,7 +4603,7 @@ public class SetupStepsTests : IDisposable
 
             return Fail($"unexpected args: {string.Join(' ', args)}");
         });
-        var ctx = CreateContext(commands: commands);
+        var ctx = CreateContext(new SetupConfig { ConfirmDestructive = true }, commands);
         var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
         Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
         File.WriteAllText(installPath, "stale");
@@ -4520,6 +4613,61 @@ public class SetupStepsTests : IDisposable
         Assert.True(result.IsSuccess, result.Message);
         Assert.False(File.Exists(installPath));
         Assert.Contains(commands.Calls, c => c.Arguments.Contains("--install"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateWslInstance_PreservesUnownedFileAtInstallPathWithoutConsent(bool headless)
+    {
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("")
+                : Fail($"unexpected args: {string.Join(' ', args)}"));
+        var ctx = CreateContext(new SetupConfig { Headless = headless }, commands);
+        var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
+        Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
+        File.WriteAllText(installPath, "someone else's file");
+
+        var result = await new CreateWslInstanceStep().ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("does not own", result.Message);
+        Assert.Equal("someone else's file", await File.ReadAllTextAsync(installPath));
+        Assert.DoesNotContain(commands.Calls, c => c.Arguments.Contains("--install"));
+        if (headless)
+        {
+            // The shipped entry point rejects --confirm-destructive, so the guidance must name
+            // an action headless users can actually take.
+            Assert.Contains("Move or remove it, then rerun headless setup.", result.Message);
+            Assert.DoesNotContain("--confirm-destructive", result.Message);
+        }
+        else
+        {
+            Assert.Contains("Remove it manually", result.Message);
+        }
+    }
+
+    [Fact]
+    public async Task CreateWslInstance_PreserveExistingWinsOverDestructiveConsent()
+    {
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("")
+                : Fail($"unexpected args: {string.Join(' ', args)}"));
+        var ctx = CreateContext(
+            new SetupConfig { PreserveExisting = true, ConfirmDestructive = true },
+            commands);
+        var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
+        Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
+        File.WriteAllText(installPath, "someone else's file");
+
+        var result = await new CreateWslInstanceStep().ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("does not own", result.Message);
+        Assert.Equal("someone else's file", await File.ReadAllTextAsync(installPath));
+        Assert.DoesNotContain(commands.Calls, c => c.Arguments.Contains("--install"));
     }
 
     [Fact]

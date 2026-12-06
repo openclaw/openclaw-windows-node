@@ -248,6 +248,18 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     // Do not release during managed shutdown: a failed service disposal may leave state
     // writers running. Windows closes this handle only when the process terminates.
     private IDisposable? _innoMigrationLease;
+
+    // Shared, target-wide admission for the app-owned WSL setup target. The profile mutex does
+    // not identify the target, so this lease is what makes a setup run in another profile refuse
+    // to replace the distro this tray is using. Released while an in-process setup window or a
+    // child uninstall process owns the target exclusively.
+    private const int SetupTargetLeaseRetryAttempts = 60;
+    private static readonly TimeSpan SetupTargetLeaseRetryDelay = TimeSpan.FromSeconds(10);
+    private OpenClawTray.Services.SetupTargetLeaseLifetime? _setupTargetLeaseLifetime;
+    private IDisposable? _setupTargetLeaseSetupWindowSuspension;
+    private readonly object _setupTargetConsumersGate = new();
+    private bool _setupTargetConsumersStarted;
+    private Action? _startGatewayConsumers;
     private NativeRestartRecoveryStore? _nativeRestartRecovery;
     private Microsoft.UI.Dispatching.DispatcherQueue? _dispatcherQueue;
     private AppState? _appState;
@@ -688,6 +700,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             return; // Environment.Exit called inside; defensive return
         }
 
+        // CLI headless setup: explicit dev/automation command; never shows tray or windows.
+        // Runs before the Store migration admission guard, which presents a window: CliSetupHandler
+        // refuses in packaged builds, where that guard applies, and checks Inno migration completion
+        // without UI. CliSetupHandler holds the single-instance mutex for the whole run, so a tray
+        // cannot start while setup changes app-owned state.
+        if (_startupArgs.Contains(CliSetupCommandLine.HeadlessSetupFlag, StringComparer.OrdinalIgnoreCase))
+        {
+            await CliSetupHandler.RunAsync(_startupArgs);
+            return; // Environment.Exit called inside; defensive return
+        }
+
         if (await StoreMigrationStartupGuard.ShouldStopLaunchAsync(DeepLinkPipeName))
         {
             Exit();
@@ -697,25 +720,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var activation = GetLaunchActivation();
         string? protocolUri = activation.ProtocolUri;
 
-        // Single instance check - keep mutex alive for app lifetime.
-        // When running with an isolated data dir (tests), suffix the mutex name so
-        // the test instance does not collide with the user's regular tray app.
-        // String.GetHashCode() is randomized per process since .NET Core 2.1, so
-        // two test runs against the same data dir would otherwise pick different
-        // mutex names — and `Math.Abs(int.MinValue)` overflows. Use a stable
-        // SHA-256 prefix instead.
+        // Single instance check - keep mutex alive for app lifetime. TrayInstanceLock
+        // owns the name and the isolation suffix; headless setup acquires the same
+        // mutex for its whole run.
         // NOTE: The build variant's bare mutex name is also referenced by
         // installer.iss `AppMutex=` for install/uninstall race coordination.
         // The suffixed test-isolation variant is
         // intentionally not covered by AppMutex — production installs only
         // ever use the unsuffixed name.
-        var mutexName = AppIdentity.MutexBaseName;
-        if (DataDirOverride is not null)
-        {
-            var hash = System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(DataDirOverride));
-            mutexName = $"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}";
-        }
+        var mutexName = TrayInstanceLock.GetMutexName(DataDirOverride);
         _mutex = new Mutex(true, mutexName, out bool createdNew);
         var ownsMutex = createdNew;
         _nativeRestartRecovery = new NativeRestartRecoveryStore(AppIdentity.ResolveRoamingDataDirectory());
@@ -875,6 +888,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     AutoStartManager.ApplySetupPreferenceAsync, ct),
                 GetSettingsStore: () => SettingsStore,
                 MainWindowVisibilityChanged: visible => _desktopCompanion?.SetMainWindowVisibility(visible),
+                SuspendSetupTargetLease: SuspendSetupTargetLease,
+                ResumeSetupTargetLease: ResumeSetupTargetLease,
                 OpenSetupDashboard: async (completion, path, ct) =>
                 {
                     var launcher = CreateDashboardLauncher(() =>
@@ -1099,8 +1114,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             }
         };
         // SshTunnelService implements ISshTunnelManager directly — no shim needed
-        var managedLocalPortProvenance = _managedLocalPortProvenance =
-            new ManagedLocalGatewayPortProvenanceService(appLogger);
+        var managedLocalPortProvenance = new ManagedLocalGatewayPortProvenanceService(appLogger);
+        _managedLocalPortProvenance = managedLocalPortProvenance;
         var nativeGatewayResolver = new OpenClaw.SetupEngine.UI.NativeGatewayPackageResolver();
         var nativeGatewayRuntime = OpenClaw.Connection.NativeGateway.NativeGatewayRuntimeRouter.Create(
             _gatewayRegistry, nativeGatewayResolver, appLogger);
@@ -1150,6 +1165,23 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             Logger.Error($"Onboarding failed during launch (tray remains available): {ex}");
         }
 
+        // A setup or uninstall run owns the shared WSL setup target exclusively while it replaces
+        // the distro or the gateway record. Gateway consumers must not initialize against a target
+        // another run may unregister, so admission comes first and the retry starts them later.
+        // Deferred until after the first-run setup decision, because that in-process setup needs
+        // the same target exclusively.
+        EnsureSetupTargetLeaseLifetime();
+        _startGatewayConsumers = StartGatewayConsumers;
+        if (TryAdmitSetupTarget(out var setupTargetMessage))
+        {
+            StartGatewayConsumers();
+        }
+        else
+        {
+            Logger.Warn($"Gateway consumers deferred: the shared WSL setup target is in use ({setupTargetMessage})");
+            ObserveBackgroundFault(RetrySetupTargetAdmissionAsync(), "[App] Setup target admission retry failed");
+        }
+
         // Packaged builds must reconcile auto-start with Windows after settings load.
         // Nothing else does: SettingsChangeCoordinator.Apply only runs on a settings
         // *change*, so a preserved AutoStart=true would be shown as enabled while the
@@ -1180,66 +1212,80 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             _kokoroPrefetcher.Start();
         }
 
-        // Initialize connections — always create operator client for UI data,
-        // additionally create node service for gateway node mode or local MCP.
-        // Re-arm the WSL keepalive so the local gateway VM stays up across tray
-        // restarts and across the 20s WSL vmIdleTimeout window observed on some
-        // hosts. Fire-and-forget on a background task so a slow LxssManager at
-        // cold logon never delays InitializeGatewayClient. The keepalive itself
-        // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
-        var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry);
-        _ = Task.Run(wslKeepAlive.TryEnsureAsync);
+        void StartGatewayConsumers()
+        {
+            var gatewayRegistry = _gatewayRegistry
+                ?? throw new InvalidOperationException("The gateway registry is unavailable.");
 
-        // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
-        // gateway process goes down, probe it and (only if actually unreachable) restart the WSL
-        // distro, re-arm the keepalive, and reconnect — without user action. Strictly gated to
-        // setup-managed local WSL gateways; the reconnect is gateway-pinned + cancellable so a
-        // gateway switch or shutdown mid-repair cannot disrupt another gateway. Kill switch:
-        // Settings.EnableManagedLocalGatewayAutoRepair.
-        var managedLocalRestarter = new OpenClawTray.Services.WslManagedLocalGatewayRestarter(
-            new WslGatewayController(new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(30)), appLogger));
-        var managedLocalRepairCoordinator = new OpenClawTray.Services.ManagedLocalGatewayRepairCoordinator(
-            _gatewayRegistry,
-            managedLocalRestarter,
-            (url, ct) => OpenClawTray.Services.GatewayReachabilityProbe.IsReachableAsync(url, ct),
-            (gatewayId, ct) => _connectionManager?.ReconnectIfCurrentAsync(gatewayId, ct) ?? Task.FromResult(false),
-            () => _connectionManager?.CurrentSnapshot.OperatorState == RoleConnectionState.Connected,
-            _ => wslKeepAlive.TryEnsureAsync(),
-            diagnostics,
-            appLogger,
-            tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
-            isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
-                _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
-            repairPortConflictAsync: (record, ct) =>
-                OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
-                    _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
-                _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict
-                    ? managedLocalPortProvenance.RepairConflictAsync(
-                        record,
-                        ct,
-                        canContinue: () =>
-                            OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
-                                record,
-                                _gatewayRegistry?.GetActive()) &&
-                            (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
-                    : Task.FromResult(new ManagedLocalPortConflictRepairResult(
-                        ManagedLocalPortConflictRepairOutcome.NotNeeded)),
-            isPortConflictCandidate: () =>
-                _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict);
-        _managedLocalAutoRepairMonitor = new OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor(
-            () => _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle,
-            _gatewayRegistry,
-            ct => managedLocalRepairCoordinator.TryRepairActiveGatewayAsync(ct),
-            id => managedLocalRepairCoordinator.ResetAttemptBudget(id),
-            () => (_settings?.EnableManagedLocalGatewayAutoRepair ?? true)
-                  && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
-            diagnostics,
-            appLogger,
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
-        _managedLocalAutoRepairMonitor.Start();
+            lock (_setupTargetConsumersGate)
+            {
+                if (_setupTargetConsumersStarted)
+                    return;
 
-        InitializeGatewayClient();
+                _setupTargetConsumersStarted = true;
+            }
+
+            // Initialize connections — always create operator client for UI data,
+            // additionally create node service for gateway node mode or local MCP.
+            // Re-arm the WSL keepalive so the local gateway VM stays up across tray
+            // restarts and across the 20s WSL vmIdleTimeout window observed on some
+            // hosts. Fire-and-forget on a background task so a slow LxssManager at
+            // cold logon never delays InitializeGatewayClient. The keepalive itself
+            // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
+            var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry);
+            _ = Task.Run(wslKeepAlive.TryEnsureAsync);
+
+            // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
+            // gateway process goes down, probe it and (only if actually unreachable) restart the WSL
+            // distro, re-arm the keepalive, and reconnect — without user action. Strictly gated to
+            // setup-managed local WSL gateways; the reconnect is gateway-pinned + cancellable so a
+            // gateway switch or shutdown mid-repair cannot disrupt another gateway. Kill switch:
+            // Settings.EnableManagedLocalGatewayAutoRepair.
+            var managedLocalRestarter = new OpenClawTray.Services.WslManagedLocalGatewayRestarter(
+                new WslGatewayController(new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(30)), appLogger));
+            var managedLocalRepairCoordinator = new OpenClawTray.Services.ManagedLocalGatewayRepairCoordinator(
+                gatewayRegistry,
+                managedLocalRestarter,
+                (url, ct) => OpenClawTray.Services.GatewayReachabilityProbe.IsReachableAsync(url, ct),
+                (gatewayId, ct) => _connectionManager?.ReconnectIfCurrentAsync(gatewayId, ct) ?? Task.FromResult(false),
+                () => _connectionManager?.CurrentSnapshot.OperatorState == RoleConnectionState.Connected,
+                _ => wslKeepAlive.TryEnsureAsync(),
+                diagnostics,
+                appLogger,
+                tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
+                isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
+                    _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
+                isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
+                repairPortConflictAsync: (record, ct) =>
+                    OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
+                        _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
+                    _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict
+                        ? _managedLocalPortProvenance!.RepairConflictAsync(
+                            record,
+                            ct,
+                            canContinue: () =>
+                                OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
+                                    record,
+                                    _gatewayRegistry?.GetActive()) &&
+                                (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
+                        : Task.FromResult(new ManagedLocalPortConflictRepairResult(
+                            ManagedLocalPortConflictRepairOutcome.NotNeeded)),
+                isPortConflictCandidate: () =>
+                    _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict);
+            _managedLocalAutoRepairMonitor = new OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor(
+                () => _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle,
+                gatewayRegistry,
+                ct => managedLocalRepairCoordinator.TryRepairActiveGatewayAsync(ct),
+                id => managedLocalRepairCoordinator.ResetAttemptBudget(id),
+                () => (_settings?.EnableManagedLocalGatewayAutoRepair ?? true)
+                      && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
+                diagnostics,
+                appLogger,
+                isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
+            _managedLocalAutoRepairMonitor.Start();
+
+            InitializeGatewayClient();
+        }
 
         // Accept forwarded launches while the startup update dialog is open.
         await _activationRouter.StartForwardedActivationListenerAsync(this, CancellationToken.None);
@@ -4100,6 +4146,65 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 ?? OpenClaw.Connection.RoleConnectionState.Idle,
             ActiveGatewaySshTunnel = activeGateway?.SshTunnel
         };
+    }
+
+    /// <summary>
+    /// Creates the process-wide owner of the shared lease on the app identity's WSL setup target.
+    /// A tray in any profile holds it so every setup and uninstall run refuses to replace the
+    /// distro it is using, because the per-profile mutex does not identify the shared WSL target.
+    /// </summary>
+    private OpenClawTray.Services.SetupTargetLeaseLifetime EnsureSetupTargetLeaseLifetime() =>
+        _setupTargetLeaseLifetime ??= new OpenClawTray.Services.SetupTargetLeaseLifetime(
+            AppIdentity.ResolveSetupLocalDataDirectory());
+
+    /// <summary>Takes the shared lease so the gateway consumers may run against the target.</summary>
+    private bool TryAdmitSetupTarget(out string? message) =>
+        EnsureSetupTargetLeaseLifetime().TryEnsureHeld(out message);
+
+    /// <summary>
+    /// Releases the shared lease for the duration of an operation that opens the target
+    /// exclusively, such as the child process that removes the local gateway. Dispose the handle
+    /// to retake the lease.
+    /// </summary>
+    internal IDisposable SuspendSetupTargetLeaseForExclusiveOperation() =>
+        EnsureSetupTargetLeaseLifetime().Suspend();
+
+    /// <summary>Releases the shared lease so this process can run setup against the same target.</summary>
+    private void SuspendSetupTargetLease() =>
+        // WindowManager pairs this with a Resume when the setup window closes.
+        _setupTargetLeaseSetupWindowSuspension ??= EnsureSetupTargetLeaseLifetime().Suspend();
+
+    private void ResumeSetupTargetLease() =>
+        Interlocked.Exchange(ref _setupTargetLeaseSetupWindowSuspension, null)?.Dispose();
+
+    /// <summary>
+    /// Waits out a setup or uninstall run that owns the shared target, then starts the gateway
+    /// consumers deferred at startup. Bounded: a tray that never wins the target does not connect.
+    /// </summary>
+    private async Task RetrySetupTargetAdmissionAsync()
+    {
+        for (var attempt = 0; attempt < SetupTargetLeaseRetryAttempts; attempt++)
+        {
+            await Task.Delay(SetupTargetLeaseRetryDelay);
+            if (!TryAdmitSetupTarget(out _))
+                continue;
+
+            var start = _startGatewayConsumers;
+            var dispatcher = _dispatcherQueue;
+            if (start is null || dispatcher is null || !dispatcher.TryEnqueue(() => start()))
+            {
+                Logger.Warn("Gateway consumers were admitted but could not be scheduled to start.");
+            }
+            else
+            {
+                Logger.Info("Shared WSL setup target admitted; starting deferred gateway consumers.");
+            }
+
+            return;
+        }
+
+        Logger.Warn(
+            $"Gateway consumers were not started: the shared WSL setup target stayed busy for {SetupTargetLeaseRetryAttempts} attempts.");
     }
 
     private async Task ShowOnboardingAsync()
