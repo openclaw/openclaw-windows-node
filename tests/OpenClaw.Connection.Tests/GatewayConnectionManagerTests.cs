@@ -1079,6 +1079,75 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal("native", _registry.ActiveGatewayId);
     }
 
+    // A newer connect that runs between a preempted retry and the rejected command owns the
+    // transition. The command must not cancel the retry that connect armed or revive the old one.
+    [Fact]
+    public async Task NativeGateway_RejectedSharedTokenDoesNotReviveARetrySupersededByANewerConnect()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(new GatewayRecord { Id = "remote", Url = "wss://remote.example:443" });
+        var delay = new GatedRetryDelay();
+        var ensureCount = 0;
+        var retryPreflightEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeEnsure = () => Interlocked.Increment(ref ensureCount),
+            DuringEnsure = async ct =>
+            {
+                if (Volatile.Read(ref ensureCount) == 2)
+                {
+                    retryPreflightEntered.TrySetResult();
+                    await neverReady.Task.WaitAsync(ct);
+                }
+            },
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+
+        await manager.ConnectAsync();
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        var preemptedRetry = manager.EndpointAuthorizationRetryCompletion;
+        delay.Release();
+        await retryPreflightEntered.Task.WaitAsync(StepTimeout);
+
+        // A cancellable connect queues behind the in-flight retry without pre-cancelling it.
+        using var newerCaller = new CancellationTokenSource();
+        var newerConnect = manager.ConnectAsync(null, newerCaller.Token);
+        var identity = new DeviceIdentity(_registry.GetIdentityDirectory("remote"), NullLogger.Instance);
+        identity.Initialize();
+        identity.StoreDeviceTokenForRole("operator", "paired-token");
+        // Preempts the in-flight retry and queues behind the newer connect, which is still
+        // denied as retryable and arms its own retry before the command is rejected.
+        var result = await manager.ConnectWithSharedTokenAsync(
+                "wss://remote.example:443",
+                "replacement-token",
+                new SshTunnelConfig("user", "host.example", 443, 45678))
+            .WaitAsync(StepTimeout);
+        await newerConnect.WaitAsync(StepTimeout);
+        await preemptedRetry.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(3, Volatile.Read(ref ensureCount));
+        Assert.Equal(2, delay.CallCount);
+        Assert.DoesNotContain(manager.Diagnostics.GetAll(),
+            e => e.Message == "Resumed endpoint verification after the command was rejected");
+
+        // The newer connect's retry is still the live one and completes the connection.
+        var newerRetry = manager.EndpointAuthorizationRetryCompletion;
+        Assert.False(newerRetry.IsCompleted);
+        runtime.StartException = null;
+        delay.Release();
+        await newerRetry.WaitAsync(StepTimeout);
+
+        Assert.Equal(["ws://127.0.0.1:18789"], _factory.CreatedGatewayUrls);
+        Assert.Equal(2, delay.CallCount);
+        // Initial, preempted retry, newer connect, then the live retry's endpoint and HTTP preflights.
+        Assert.Equal(5, Volatile.Read(ref ensureCount));
+    }
+
     // The generation, active-gateway and intent guards must hold without the retry token.
     [Fact]
     public async Task NativeGateway_PendingInitialRetryIsAbandonedWhenActiveGatewayChangesElsewhere()
@@ -1302,6 +1371,36 @@ public class GatewayConnectionManagerTests : IDisposable
         await manager.ConnectAsync();
         Assert.Equal(2, _factory.CreatedClients.Count);
         await WaitUntilAsync(() => _factory.CreatedClients[1].ConnectCalls == 1);
+    }
+
+    // The retry's own source is disposed when its attempt ends; the connection it handed off must
+    // stay linked to the original caller, as a direct connect is.
+    [Fact]
+    public async Task NativeGateway_CallerCancellationReachesTheConnectionARetryHandedOff()
+    {
+        SetupNativeGateway();
+        var delay = new GatedRetryDelay();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            StartException = new NativeGatewayContractException("starting", awaitingExternalLifecycle: true),
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            reconnectDelay: delay.DelayAsync, nativeGatewayRuntime: runtime);
+        using var caller = new CancellationTokenSource();
+
+        await manager.ConnectAsync(null, caller.Token);
+        await WaitUntilAsync(() => delay.CallCount == 1);
+        runtime.StartException = null;
+        delay.Release();
+        await manager.EndpointAuthorizationRetryCompletion.WaitAsync(StepTimeout);
+        var client = Assert.Single(_factory.CreatedClients);
+        await WaitUntilAsync(() => client.ConnectCalls == 1);
+        Assert.False(client.LastConnectToken.IsCancellationRequested);
+
+        caller.Cancel();
+
+        Assert.True(client.LastConnectToken.IsCancellationRequested);
     }
 
     private sealed class GatedRetryDelay
@@ -7202,9 +7301,11 @@ public class GatewayConnectionManagerTests : IDisposable
 
         private int _connectCalls;
         public int ConnectCalls => Volatile.Read(ref _connectCalls);
+        public CancellationToken LastConnectToken { get; private set; }
 
         public Task ConnectAsync(CancellationToken ct)
         {
+            LastConnectToken = ct;
             Interlocked.Increment(ref _connectCalls);
             return Task.CompletedTask;
         }

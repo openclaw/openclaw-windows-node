@@ -747,7 +747,8 @@ code and shared-token connects, which can still fail validation under the
 semaphore, pre-cancel only a retry that holds the semaphore and cancel a pending
 retry once the new Gateway is committed. If validation rejects the command
 instead, the retry it pre-cancelled is resumed from the same backoff slot while
-the Gateway and connection intent are unchanged. A setup-code connect never arms a retry, because its forced
+the Gateway and connection intent are unchanged and no newer transition advanced
+the generation; a newer connect that ran in between keeps its own retry. A setup-code connect never arms a retry, because its forced
 bootstrap credential applies only to that attempt. Automatic repair, SSH tunnel
 recovery and SSH tunnel restart report their own outcome, so their connects
 never arm a retry; manager-owned post-bootstrap and token-recovery reconnects
@@ -757,7 +758,8 @@ matches, so it does not cancel the retry up front. A command rejected up
 front (an already-cancelled connect, a disconnect of another Gateway, or a connect,
 switch or node-only connect to a missing record) leaves the retry running. The
 source is released only after every ownership preflight finishes,
-just before the client is created, and that handoff is mutually exclusive with
+just before the client is created, and the handed-off operation stays linked
+to the original caller's token, as a direct connect is. That handoff is mutually exclusive with
 cancellation: a retry that was already cancelled abandons instead of publishing
 a client. A connect cancelled after it published its client but before the
 dispatched connect starts withdraws that client and leaves Connecting, unless a

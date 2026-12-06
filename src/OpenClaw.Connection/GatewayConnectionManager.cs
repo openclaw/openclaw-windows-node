@@ -398,9 +398,14 @@ public sealed class GatewayConnectionManager :
 
             // Cancel any in-flight operation
             var gen = Interlocked.Increment(ref _generation);
-            var newOperationCts = externalCancellationToken.CanBeCanceled
-                ? CancellationTokenSource.CreateLinkedTokenSource(externalCancellationToken)
-                : new CancellationTokenSource();
+            // A retry's own source is disposed once its attempt ends, so the handed-off operation
+            // links to the original caller directly, as a direct connect does.
+            var newOperationCts = endpointAuthorizationRetryCallerToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(
+                    externalCancellationToken, endpointAuthorizationRetryCallerToken)
+                : externalCancellationToken.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(externalCancellationToken)
+                    : new CancellationTokenSource();
             var oldCts = Interlocked.Exchange(ref _operationCts, newOperationCts);
             oldCts?.Cancel();
             oldCts?.Dispose();
@@ -1659,9 +1664,11 @@ public sealed class GatewayConnectionManager :
         }
         try
         {
-            // Every newer owner advances _generation, so a missing lifecycle at the captured
-            // generation means the cancelled dispatch withdrew this restart's own client.
-            if (restartGeneration != Interlocked.Read(ref _manualSshRestartGeneration) ||
+            // Connect, node-only connect and disconnect advance _generation before they dispose the
+            // active client, so a missing lifecycle at the captured generation means the cancelled
+            // dispatch withdrew this restart's own client. Dispose owns its own tunnel shutdown.
+            if (_disposed ||
+                restartGeneration != Interlocked.Read(ref _manualSshRestartGeneration) ||
                 connectionGeneration != Interlocked.Read(ref _generation) ||
                 (_activeLifecycle is not null && !ReferenceEquals(lifecycle, _activeLifecycle)))
             {
@@ -3799,14 +3806,21 @@ public sealed class GatewayConnectionManager :
                     AbandonInFlight();
             }
             catch (OperationCanceledException ex) when (
-                ex.CancellationToken == retryToken || retryToken.IsCancellationRequested || _disposed)
+                ex.CancellationToken == retryToken || retryToken.IsCancellationRequested ||
+                callerCancellationToken.IsCancellationRequested || _disposed)
             {
                 AbandonInFlight();
             }
             finally
             {
                 lock (_endpointAuthorizationRetryGate)
+                {
+                    // Still holding the semaphore: this is the generation the attempt leaves behind.
+                    // A command that preempted it may resume it only while no newer transition ran.
+                    if (_endpointAuthorizationRetryInFlight is { } finished)
+                        finished.OwnerGeneration = Interlocked.Read(ref _generation);
                     _endpointAuthorizationRetryInFlight = null;
+                }
                 // Dispose may release and dispose the semaphore just after this attempt acquired it.
                 try { _transitionSemaphore.Release(); }
                 catch (ObjectDisposedException) when (_disposed) { }
@@ -3887,7 +3901,11 @@ public sealed class GatewayConnectionManager :
     /// </summary>
     private void ResumePreemptedEndpointAuthorizationRetry(EndpointAuthorizationRetryResume? preempted)
     {
+        // A newer connect, disconnect or switch that ran in between owns the transition (and any
+        // retry it armed), so the superseded retry must not be revived under its generation.
         if (preempted is null || _disposed || preempted.CallerCancellationToken.IsCancellationRequested ||
+            preempted.OwnerGeneration == 0 ||
+            preempted.OwnerGeneration != Interlocked.Read(ref _generation) ||
             !string.Equals(_registry.ActiveGatewayId, preempted.GatewayId, StringComparison.Ordinal) ||
             !IsAutomaticReconnectAllowed(preempted.GatewayId))
         {
@@ -3909,7 +3927,11 @@ public sealed class GatewayConnectionManager :
         CancellationTokenSource Source,
         string GatewayId,
         int CompletedRetries,
-        CancellationToken CallerCancellationToken);
+        CancellationToken CallerCancellationToken)
+    {
+        /// <summary>Generation when the attempt released the semaphore; 0 while it still runs.</summary>
+        public long OwnerGeneration { get; set; }
+    }
 
     private void CancelEndpointAuthorizationRetry(string? targetGatewayId = null)
     {
