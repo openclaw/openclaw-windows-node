@@ -70,6 +70,7 @@ public sealed record OpenClawReactorChatRootProps(
 /// </summary>
 public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootProps>
 {
+    private static App? CurrentApp => Application.Current as App;
     private static bool s_showToolCalls = true;
     private const int WelcomeComposerSlideMilliseconds = 260;
     private static bool s_showChatThinking = true;
@@ -112,6 +113,9 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         var placementController = props.ComposerSession.Placement;
         var (snapshot, setSnapshot) = UseState<ChatDataSnapshot?>(null, threadSafe: true);
         var latestSnapshot = UseRef<ChatDataSnapshot?>(null);
+        var markdownLinkActionCallbacksRef = UseRef<ChatMarkdownLinkActionCallbacks?>(null);
+        var markdownLinkActionCallbacks = markdownLinkActionCallbacksRef.Current ??=
+            new ChatMarkdownLinkActionCallbacks();
         var (_, setDraftRevision) = UseState(0L, threadSafe: true);
         UseEffect((Func<Action>)(() =>
         {
@@ -380,6 +384,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         Func<string, ChatMediaContentInfo, CancellationToken, Task<AssistantFileDownloadStatus>>?
             fileDownloader = dataProvider is null ? null : dataProvider.DownloadAssistantFileAsync;
         var panelSession = effectiveThread?.Id;
+        var panelAgentId = effectiveThread?.AgentId;
         var panelConnection = nativeProvider?.ToolDetailsGeneration ?? 0;
         var panelProfile = nativeProvider?.ToolDetailsProfileState ?? default;
         bool PanelSourceCurrent() => selectedIdRef.Current == panelSession &&
@@ -395,8 +400,29 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             (nativeProvider is null || nativeProvider.ToolDetailsGeneration == panelConnection) &&
             latestSnapshot.Current is { } current &&
             string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal);
+        var browserProfileId = ChatBrowserProfileIdentity.Create(
+            nativeProvider?.GatewayBridge.GatewayRecordId,
+            nativeProvider?.GatewayBridge.LinkBrowserProfileId);
         _panels.Bind(props.Provider, panelSession, panelConnection, timelineGeneration, historyRevision,
-            entries, PanelSourceCurrent, panelProfile.Revision, SubagentsSourceCurrent);
+            entries, PanelSourceCurrent, panelProfile.Revision, SubagentsSourceCurrent,
+            browserProfileId, panelProfile.IsRefreshing, panelProfile.IsRetired);
+        var linkReaderBridge = nativeProvider?.GatewayBridge;
+        var readerCatalogConnectionEpochBeforeRead = linkReaderBridge?.LinkReaderConnectionEpoch;
+        var readerCatalogWasReady = linkReaderBridge is
+            { IsConnected: true, HasHandshakeSnapshot: true };
+        var advertisedLinkReaders = linkReaderBridge?.AdvertisedControlUiLinkReaders
+            ?? Array.Empty<ControlUiLinkReaderDescriptor>();
+        var readerCatalogIsAuthoritative = ChatLinkReaderPolicy.IsReaderCatalogSnapshotAuthoritative(
+            readerCatalogWasReady,
+            readerCatalogConnectionEpochBeforeRead,
+            linkReaderBridge is { IsConnected: true, HasHandshakeSnapshot: true },
+            linkReaderBridge?.LinkReaderConnectionEpoch);
+        var readerCatalogKey = ChatLinkReaderPolicy.CreateReaderCatalogKey(advertisedLinkReaders);
+        UseEffect((Func<Action>)(() =>
+        {
+            _panels.ReconcileLinkReaders(advertisedLinkReaders, readerCatalogIsAuthoritative);
+            return static () => { };
+        }), advertisedLinkReaders, readerCatalogIsAuthoritative);
         var panelRevision = _panels.Revision;
         var dashboardTarget = isGatewayConnected && selectedMaterializedThread is { } boardThread
             ? new OpenClaw.Shared.Dashboards.BoardSessionTarget(boardThread.Id, boardThread.AgentId)
@@ -618,7 +644,287 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         var admitInitialEntrances = mode == ReactorChatTimelineMode.Timeline && effectiveThread is not null
             && string.Equals(emptyConversationId.Current, effectiveThread.Id, StringComparison.Ordinal);
         emptyConversationId.Current = mode == ReactorChatTimelineMode.Empty ? effectiveThread?.Id : null;
-        var timelineElement = Component<ReactorChatTimeline, ReactorChatTimelineProps>(new(
+        var linkReaderDispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        bool LinkPreviewSourceCurrent()
+        {
+            if (panelSession is null || selectedIdRef.Current != panelSession ||
+                latestSnapshot.Current is not { } current ||
+                !string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) ||
+                current.CurrentHistoryThreads?.Contains(panelSession) != true ||
+                (current.TimelineGenerations?.GetValueOrDefault(panelSession) ?? 0) != timelineGeneration ||
+                nativeProvider is null || !panelProfile.IsAvailable ||
+                nativeProvider.ToolDetailsProfileState != panelProfile ||
+                nativeProvider.ToolDetailsGeneration != panelConnection)
+                return false;
+
+            var currentThread = current.Threads.FirstOrDefault(thread => thread.Id == panelSession);
+            return currentThread is null ||
+                string.Equals(currentThread.AgentId, panelAgentId, StringComparison.Ordinal);
+        }
+
+        bool LinkReaderSourceCurrent(IChatGatewayBridge bridge, long connectionEpoch)
+        {
+            var currentBridge = nativeProvider?.GatewayBridge;
+            var currentProfile = nativeProvider?.ToolDetailsProfileState ?? default;
+            if (panelSession is null || browserProfileId is null ||
+                selectedIdRef.Current != panelSession ||
+                latestSnapshot.Current is not { } current ||
+                !string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) ||
+                !bridge.IsConnected || bridge.LinkReaderConnectionEpoch != connectionEpoch ||
+                nativeProvider is null || !currentProfile.IsAvailable || currentProfile.IsRetired ||
+                currentBridge is null ||
+                !string.Equals(
+                    ChatBrowserProfileIdentity.Create(
+                        currentBridge.GatewayRecordId, currentBridge.LinkBrowserProfileId),
+                    browserProfileId,
+                    StringComparison.Ordinal))
+                return false;
+
+            var currentThread = current.Threads.FirstOrDefault(thread => thread.Id == panelSession);
+            return currentThread is null ||
+                string.Equals(currentThread.AgentId, panelAgentId, StringComparison.Ordinal);
+        }
+
+        bool CanLoadLinkPreview(Uri uri)
+        {
+            var bridge = nativeProvider?.GatewayBridge;
+            return CurrentApp?.Settings?.ToSettingsData().ShowChatLinkPreviews == true &&
+                LinkPreviewSourceCurrent() &&
+                bridge is { IsConnected: true, LinkReaderConnectionEpoch: not null } &&
+                ChatLinkReaderPolicy.IsPreviewMethodAvailable(
+                    uri, bridge.AdvertisedControlUiLinkReaders, bridge.IsLinkReaderMethodAdvertised);
+        }
+
+        bool OpenReaderTab(
+            IChatGatewayBridge bridge,
+            ControlUiLinkReaderDescriptor reader,
+            Uri uri,
+            long connectionEpoch,
+            bool refresh = false)
+        {
+            var opened = _panels.OpenLinkReader(reader, uri, panelRevision);
+            if (opened is null)
+                return _panels.OpenBrowser(uri, newTab: true, panelRevision);
+            if (opened.ShouldLoad)
+            {
+                var cancellation = _panels.BeginLinkReaderRequest(opened.Tab.Id);
+                if (cancellation is not null)
+                    RunFireAndForget(_ => LoadLinkReaderAsync(
+                        bridge, reader, uri, opened.Tab.Id, connectionEpoch, refresh, cancellation));
+            }
+            return true;
+        }
+
+        async Task LoadLinkReaderAsync(
+            IChatGatewayBridge bridge,
+            ControlUiLinkReaderDescriptor reader,
+            Uri uri,
+            string tabId,
+            long connectionEpoch,
+            bool refresh,
+            CancellationTokenSource cancellation)
+        {
+            ChatLinkReaderDocument? document = null;
+            string? error = null;
+            var clearCachedDocument = false;
+            try
+            {
+                var parameters = ChatLinkReaderPolicy.CreateDetailRequestParameters(
+                    uri, reader, effectiveThread?.AgentId, panelSession, refresh);
+
+                var response = await bridge.RequestLinkReaderAsync(
+                    reader.DetailMethod, parameters, connectionEpoch, cancellation.Token).ConfigureAwait(false);
+                if (bridge.IsConnected && bridge.LinkReaderConnectionEpoch == connectionEpoch &&
+                    ChatLinkReaderPolicy.FindCurrentReaderDescriptor(
+                        reader, bridge.AdvertisedControlUiLinkReaders) is not null &&
+                    !ChatLinkReaderResponseParser.TryParseDocument(response, uri, out document))
+                    error = ChatMarkdownPresentation.Localized(
+                        "Chat_LinkReader_Unavailable", "This preview is unavailable");
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"[Chat] Link-reader request failed ({ex.GetType().Name}).");
+                clearCachedDocument = ChatLinkReaderPolicy.IsAuthorizationFailure(ex);
+                error = ChatMarkdownPresentation.Localized(
+                    "Chat_LinkReader_Unavailable", "This preview is unavailable");
+            }
+            finally
+            {
+                var dispatched = linkReaderDispatcher.TryEnqueue(() =>
+                    {
+                        try
+                        {
+                            if (!cancellation.IsCancellationRequested)
+                            {
+                                if (bridge.IsConnected &&
+                                    bridge.LinkReaderConnectionEpoch == connectionEpoch &&
+                                    ChatLinkReaderPolicy.FindCurrentReaderDescriptor(
+                                        reader, bridge.AdvertisedControlUiLinkReaders) is not null &&
+                                    LinkReaderSourceCurrent(bridge, connectionEpoch))
+                                    _panels.UpdateLinkReaderTab(
+                                        tabId, cancellation, document, error, clearCachedDocument);
+                                else
+                                    _panels.RetireLinkReaderRequest(tabId, cancellation);
+                            }
+                        }
+                        finally
+                        {
+                            _panels.CompleteLinkReaderRequest(tabId, cancellation);
+                        }
+                    });
+                if (!dispatched)
+                    _panels.CompleteLinkReaderRequest(tabId, cancellation);
+            }
+        }
+
+        bool OpenInlineChatLink(Uri uri)
+        {
+            if (!_panels.IsReady)
+            {
+                var currentProfile = nativeProvider?.ToolDetailsProfileState ?? default;
+                if (nativeProvider is null || panelSession is null || !currentProfile.IsRefreshing ||
+                    currentProfile.IsRetired ||
+                    selectedIdRef.Current != panelSession ||
+                    nativeProvider.ToolDetailsProfileState != currentProfile ||
+                    nativeProvider.ToolDetailsGeneration != panelConnection ||
+                    latestSnapshot.Current is not { } current ||
+                    !string.Equals(ToConnectionState(current.ConnectionStatus), "connected", StringComparison.Ordinal) ||
+                    current.CurrentHistoryThreads?.Contains(panelSession) != true)
+                    return false;
+
+                return _panels.DeferBrowserOpen(
+                    uri, _panels.Revision, currentProfile.Revision, panelConnection);
+            }
+            var bridge = nativeProvider?.GatewayBridge;
+            if (bridge is { IsConnected: true, LinkReaderConnectionEpoch: long epoch } &&
+                ChatLinkReaderPolicy.TryResolveReader(uri, bridge.AdvertisedControlUiLinkReaders, out var reader) &&
+                reader is not null)
+                return OpenReaderTab(bridge, reader, uri, epoch);
+            return _panels.OpenBrowser(uri, newTab: true, panelRevision);
+        }
+
+        UseEffect((Func<Action>)(() =>
+        {
+            if (_panels.TakeDeferredBrowserOpen() is { } uri)
+                ChatMarkdownLinkActionCallbacks.OpenInlineOrFallback(
+                    uri,
+                    OpenInlineChatLink,
+                    externalUri => RunFireAndForget(
+                        _ => ChatMarkdownLinkActions.OpenDeferredExternallyAsync(externalUri)));
+            while (_panels.TakeDiscardedBrowserOpen() is { } discardedUri)
+                RunFireAndForget(_ => ChatMarkdownLinkActions.OpenDeferredExternallyAsync(discardedUri));
+            return static () => { };
+        }), (object?)panelSession ?? this, panelConnection, panelRevision, panelProfile);
+
+        async Task<ChatMarkdownPreviewResult?> LoadLinkPreviewAsync(
+            Uri uri, CancellationToken cancellationToken)
+        {
+            if (!CanLoadLinkPreview(uri) ||
+                nativeProvider?.GatewayBridge is not { IsConnected: true, LinkReaderConnectionEpoch: long epoch } bridge)
+                return null;
+
+            var readers = bridge.AdvertisedControlUiLinkReaders;
+            var isPagePreview = !ChatLinkReaderPolicy.TryResolveReaderClaim(uri, readers, out var reader);
+            string method;
+            object parameters;
+            if (!isPagePreview)
+            {
+                if (reader?.PreviewMethod is not { } previewMethod ||
+                    !bridge.IsLinkReaderMethodAdvertised(previewMethod))
+                    return null;
+                method = previewMethod;
+                var readerParameters = new Dictionary<string, object?> { ["url"] = uri.AbsoluteUri };
+                if (!string.IsNullOrWhiteSpace(effectiveThread?.AgentId))
+                    readerParameters["agentId"] = effectiveThread.AgentId;
+                if (reader.SessionScoped && !string.IsNullOrWhiteSpace(panelSession))
+                    readerParameters["sessionKey"] = panelSession;
+                parameters = readerParameters;
+            }
+            else
+            {
+                method = "controlUi.linkPreview";
+                parameters = new { url = uri.AbsoluteUri };
+            }
+
+            bool IsCurrent() =>
+                bridge.IsConnected &&
+                bridge.LinkReaderConnectionEpoch == epoch &&
+                LinkPreviewSourceCurrent() &&
+                ChatLinkReaderPolicy.IsPreviewRouteCurrent(
+                    uri,
+                    isPagePreview ? null : reader,
+                    bridge.AdvertisedControlUiLinkReaders,
+                    bridge.IsLinkReaderMethodAdvertised) &&
+                CanLoadLinkPreview(uri);
+
+            try
+            {
+                var response = isPagePreview
+                    ? await bridge.RequestPageLinkPreviewAsync(uri, epoch, cancellationToken).ConfigureAwait(false)
+                    : await bridge.RequestLinkReaderAsync(method, parameters, epoch, cancellationToken)
+                        .ConfigureAwait(false);
+                if (cancellationToken.IsCancellationRequested)
+                    return null;
+                var valid = isPagePreview
+                    ? ChatLinkReaderResponseParser.TryParsePagePreview(response, out var pagePreview)
+                    : ChatLinkReaderResponseParser.TryParsePreview(response, uri, out pagePreview);
+                var current = IsCurrent();
+                return new ChatMarkdownPreviewResult(
+                    current && valid ? pagePreview?.Title : null,
+                    current && valid ? pagePreview?.Description : null,
+                    IsCurrent);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"[Chat] Link-preview request failed ({ex.GetType().Name}).");
+                return new ChatMarkdownPreviewResult(null, null, IsCurrent);
+            }
+        }
+
+        var linkPreviewSource = (
+            SelectedSession: selectedIdRef.Current,
+            Session: panelSession,
+            AgentId: panelAgentId,
+            ConnectionEpoch: panelConnection,
+            TimelineGeneration: timelineGeneration,
+            HistoryRevision: historyRevision,
+            Profile: panelProfile,
+            IsConnected: isGatewayConnected,
+            ReaderCatalog: readerCatalogKey,
+            HasCurrentHistory: panelSession is not null &&
+                latestSnapshot.Current?.CurrentHistoryThreads?.Contains(panelSession) == true,
+            IsEnabled: CurrentApp?.Settings?.ToSettingsData().ShowChatLinkPreviews == true);
+        markdownLinkActionCallbacks.Update(
+            OpenInlineChatLink,
+            () => CurrentApp?.Settings?.ToSettingsData().OpenChatLinksExternally == true,
+            LoadLinkPreviewAsync,
+            CanLoadLinkPreview,
+            RetryLinkReader,
+            linkPreviewSource);
+
+        void RetryLinkReader(string tabId)
+        {
+            var tab = _panels.BrowserTabs.FirstOrDefault(candidate => candidate.Id == tabId);
+            var bridge = nativeProvider?.GatewayBridge;
+            if (tab?.Reader is not { } currentReader ||
+                bridge is not { IsConnected: true, LinkReaderConnectionEpoch: long epoch } ||
+                !ChatLinkReaderPolicy.TryResolveReader(
+                    tab.Uri, bridge.AdvertisedControlUiLinkReaders, out var eligibleReader) ||
+                eligibleReader is null ||
+                eligibleReader.PluginId != currentReader.PluginId ||
+                eligibleReader.Id != currentReader.Id)
+                return;
+            OpenReaderTab(bridge, eligibleReader, tab.Uri, epoch, refresh: true);
+        }
+
+        var timelineElement = Component<ReactorChatTimeline, ReactorChatTimelineProps>(new ReactorChatTimelineProps(
             mode,
             timelineProps,
             HistoryRevision: historyRevision,
@@ -635,7 +941,14 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             ViewportWidth: viewportWidth,
             AdmitInitialEntrances: admitInitialEntrances,
             HistoryNavigationScope: effectiveThread is not null && nativeProvider is not null
-                ? nativeProvider.GetHistoryNavigationScope(effectiveThread.Id) : default));
+                ? nativeProvider.GetHistoryNavigationScope(effectiveThread.Id) : default,
+            OnOpenInlineLink: markdownLinkActionCallbacks.OpenInlineLink,
+            OpenChatLinksExternally: markdownLinkActionCallbacks.OpenExternally,
+            LoadLinkPreview: markdownLinkActionCallbacks.LoadPreview,
+            CanLoadLinkPreview: markdownLinkActionCallbacks.CanLoadPreview)
+        {
+            LinkActionCallbacks = markdownLinkActionCallbacks,
+        });
 
         var pendingQuestion = effectiveThread is null ? null : questionSnapshot?.Prompts.FirstOrDefault(prompt =>
             prompt.Request.Status == "pending"
@@ -816,7 +1129,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         return Component<ReactorConversationPanelHost, ReactorConversationPanelHostProps>(
             new(conversation, _panels, props.ComposerSession.SetConversationVisible, timelineProps, subagents,
                 dashboardView, files,
-                nativeProvider is null ? null : nativeProvider.LoadWorkspaceFileAsync, launcher));
+                nativeProvider is null ? null : nativeProvider.LoadWorkspaceFileAsync, launcher,
+                LinkActions: markdownLinkActionCallbacks));
     }
 
     private sealed record ConversationViewportHandlers(SizeChangedEventHandler Size, RoutedEventHandler Loaded, EventHandler<object> Layout, Action Deactivate);

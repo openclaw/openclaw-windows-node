@@ -694,6 +694,33 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         lock (_sync) _readResponses["users.self"] = response;
     }
 
+    public void OverridePluginUiDescriptors(Func<JsonElement, object> response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        if (!_scenario.ReadMethods.Contains("plugins.uiDescriptors", StringComparer.Ordinal))
+            throw new InvalidOperationException("The fixture scenario does not advertise plugins.uiDescriptors.");
+        lock (_sync) _readResponses["plugins.uiDescriptors"] = response;
+    }
+
+    public Task NotifyPluginsChangedAsync(long generation, CancellationToken cancellationToken = default) =>
+        PublishEventAsync(new
+        {
+            type = "event",
+            @event = "plugins.changed",
+            payload = new { generation },
+        }, cancellationToken);
+
+    public Task NotifyPluginControlUiChangedAsync(string revision, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(revision);
+        return PublishEventAsync(new
+        {
+            type = "event",
+            @event = "plugins.controlUi.changed",
+            payload = new { revision },
+        }, cancellationToken);
+    }
+
     public Task PublishSelfProfileChangedAsync() =>
         BroadcastAsync("sessions.changed", new { reason = "profile-identity" });
 

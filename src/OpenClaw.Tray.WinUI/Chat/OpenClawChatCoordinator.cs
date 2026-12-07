@@ -162,7 +162,8 @@ public sealed class OpenClawChatCoordinator : IDisposable
         }
 
         _taskCustody.SelectGateway(gatewayRecordId);
-        var newProvider = new OpenClawChatDataProvider(new GatewayClientChatBridge(client), _post,
+        var newProvider = new OpenClawChatDataProvider(
+            new GatewayClientChatBridge(client, gatewayRecordId: gatewayRecordId), _post,
             ChatMetadataStore.DefaultToolMetaCacheFilePath, taskCustody: gatewayRecordId is null ? null : _taskCustody,
             taskGatewayId: gatewayRecordId);
         lock (_gate)

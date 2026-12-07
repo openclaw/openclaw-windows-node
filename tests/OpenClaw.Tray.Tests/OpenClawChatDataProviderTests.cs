@@ -3174,6 +3174,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public event EventHandler<AgentEventInfo>? AgentEventReceived;
         public event EventHandler<ModelsListInfo>? ModelsListUpdated;
         public event EventHandler? ModelCatalogInvalidated;
+        public event EventHandler? PluginCapabilitiesUpdated;
         public bool IsDisposed { get; private set; }
         public int DisposeCount { get; private set; }
 
@@ -3194,6 +3195,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public void RaiseAgent(AgentEventInfo a) => AgentEventReceived?.Invoke(this, a);
         public void RaiseModels(ModelsListInfo m) { CurrentModels = m; ModelsListUpdated?.Invoke(this, m); }
         public void RaiseModelCatalogInvalidated() => ModelCatalogInvalidated?.Invoke(this, EventArgs.Empty);
+        public void RaisePluginCapabilitiesUpdated() => PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
         public void Dispose()
         {
             IsDisposed = true;
@@ -16948,6 +16950,19 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal(["agent:research:worker"], bridge.RequestedSessionModelKeys);
         Assert.Equal("worker-local", Assert.Single(models!.Models).Id);
         Assert.Equal(["gateway-only"], snapshots[^1].AvailableModels);
+    }
+
+    [Fact]
+    public async Task PluginCapabilityUpdate_RefreshesProviderSnapshotForLiveReaderDescriptors()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        snapshots.Clear();
+
+        bridge.RaisePluginCapabilitiesUpdated();
+
+        Assert.Single(snapshots);
     }
 
     [Fact]

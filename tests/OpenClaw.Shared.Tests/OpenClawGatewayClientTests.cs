@@ -586,6 +586,44 @@ public class OpenClawGatewayClientTests
         }
     }
 
+    private sealed class BlockedLinkReaderSendClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        public TaskCompletionSource SendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
+        {
+            if (message.Contains("\"controlUi.linkPreview\"", StringComparison.Ordinal))
+            {
+                SendStarted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
+    private sealed class BlockedPluginUiDescriptorsSendClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        public TaskCompletionSource SendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
+        {
+            if (message.Contains("\"plugins.uiDescriptors\"", StringComparison.Ordinal))
+            {
+                SendStarted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
     [Fact]
     public async Task SessionFileRead_DeadlineCoversABlockedSend()
     {
@@ -600,6 +638,70 @@ public class OpenClawGatewayClientTests
         var read = client.ReadSessionFileAsync("main", "a.txt", client.SessionMutationConnectionEpoch!.Value);
         await client.SendStarted.Task.WaitAsync(StepTimeout);
         await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task LinkReaderDeadlineCoversABlockedSend()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("link-reader-");
+        await server.StartAsync();
+        using var client = new BlockedLinkReaderSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendLinkReaderRequestOnConnectionAsync(
+            "controlUi.linkPreview", new { url = "https://example.com" },
+            client.SessionMutationConnectionEpoch!.Value, 200, CancellationToken.None);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task PluginUiDescriptorsDeadlineCoversABlockedSend()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("plugin-ui-descriptors-");
+        await server.StartAsync();
+        using var client = new BlockedPluginUiDescriptorsSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendPluginUiDescriptorsRequestOnConnectionAsync(
+            client.SessionMutationConnectionEpoch!.Value, 200);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task LinkReaderCancellationStopsABlockedSendWithoutBecomingATimeout()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("link-reader-");
+        using var cancellation = new CancellationTokenSource();
+        await server.StartAsync();
+        using var client = new BlockedLinkReaderSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendLinkReaderRequestOnConnectionAsync(
+            "controlUi.linkPreview", new { url = "https://example.com" },
+            client.SessionMutationConnectionEpoch!.Value, 10000, cancellation.Token);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(StepTimeout));
+
         Assert.Equal(0, helper.GetPendingRequestCount());
         await AssertChatMessageReadConnectionUsable(client, server);
     }

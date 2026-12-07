@@ -6471,6 +6471,31 @@
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 則佇列訊息</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>已複製</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>複製失敗</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>在預設瀏覽器中開啟</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>在側邊面板中開啟</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>複製連結</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>瀏覽器</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>正在載入連結預覽</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>此預覽無法使用</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>重試</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>正在顯示已儲存的資訊</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>上一頁</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>下一頁</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>重新載入</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>在預設瀏覽器中開啟</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>複製連結</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>前往</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>無法啟動應用程式內瀏覽器。</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>應用程式內瀏覽器已停止回應。請在預設瀏覽器中開啟此頁面。</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>應用程式內瀏覽器不支援下載。請在預設瀏覽器中開啟此頁面以下載。</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>應用程式內瀏覽器最多支援 10 個索引標籤。請在預設瀏覽器中開啟此頁面。</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>請輸入 HTTP 或 HTTPS 位址。</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows 無法開啟此連結。</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>無法複製此連結。</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>在預設瀏覽器中開啟連結</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>在 Companion 外開啟聊天連結，而非在側邊面板中開啟。</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>指向時顯示連結預覽</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>指向聊天連結後擷取並顯示簡短預覽。</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>推理強度</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>更快</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>更深入</value></data>
