@@ -35,6 +35,61 @@ public sealed class ChatComposerSessionTests
             false);
 
     [Fact]
+    public void DontShowAgain_AnOlderQueuedSettingsNotificationCannotTurnVisitsBackOn()
+    {
+        var dispatcher = new RecordingUiDispatcher();
+        using var temp = new TempDirectory();
+        var settings = new SettingsManager(temp.Path);
+        using var store = new SettingsStore(settings, dispatcher);
+        using var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+            new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null),
+            initialSpeakerMuted: false);
+
+        // A background save of an unrelated setting queues its notification, which still has visits on...
+        dispatcher.HasThreadAccess = false;
+        dispatcher.RunEnqueuedImmediately = false;
+        settings.NotifyBuild = false;
+        settings.Save();
+
+        // ...then "Dismiss and don't show again" turns visits off on the UI thread, so the newer snapshot lands first.
+        dispatcher.HasThreadAccess = true;
+        session.DisableLobsterVisits();
+        Assert.False(session.ViewModel.LobsterVisitsEnabled);
+
+        dispatcher.FlushPending();
+
+        Assert.False(store.Current.ShowLobsterVisits);
+        Assert.False(session.ViewModel.LobsterVisitsEnabled);
+    }
+
+    [Fact]
+    public void RetainedHostSuspension_HidesTheLobsterVisitorSurfaceUntilTheComposerShows()
+    {
+        var dispatcher = new RecordingUiDispatcher();
+        using var temp = new TempDirectory();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        using var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+            new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null),
+            initialSpeakerMuted: false);
+        session.ApplyInputs(MakeInputs("new-session"));
+        Assert.True(session.ViewModel.LobsterVisitorSurfaceVisible);
+
+        // Full Settings suspends the retained chat surface without unmounting the composer.
+        session.SetHostVisible(false);
+        Assert.False(session.ViewModel.LobsterVisitorSurfaceVisible);
+        session.ApplyInputs(MakeInputs("new-session"));
+        Assert.False(session.ViewModel.LobsterVisitorSurfaceVisible);
+
+        session.SetHostVisible(true);
+        Assert.True(session.ViewModel.LobsterVisitorSurfaceVisible);
+
+        session.ApplyInputs(MakeInputs("new-session") with { IsVisible = false });
+        Assert.False(session.ViewModel.LobsterVisitorSurfaceVisible);
+    }
+
+    [Fact]
     public void Dispose_DisposesViewModelAndControllerExactlyOnce()
     {
         var dispatcher = new RecordingUiDispatcher();

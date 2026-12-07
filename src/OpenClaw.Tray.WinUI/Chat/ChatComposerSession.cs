@@ -45,7 +45,7 @@ public sealed class ChatComposerSession : IDisposable
         _sandboxStatus = sandboxStatus ?? throw new ArgumentNullException(nameof(sandboxStatus));
         _settingsStore.Changed += OnSettingsChanged;
         _sandboxStatus.Changed += OnSandboxStatusChanged;
-        ViewModel.ApplySandboxSettings(_settingsStore.Current);
+        ViewModel.ApplySettings(_settingsStore.Current);
         ViewModel.ApplySandboxStatus(_sandboxStatus.Current);
     }
 
@@ -57,7 +57,14 @@ public sealed class ChatComposerSession : IDisposable
     internal ChatPlacementController? Placement { get; }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs args) =>
-        ViewModel.ApplySandboxSettings(args.Snapshot);
+        ViewModel.ApplySettings(args.Snapshot);
+
+    /// <summary>The visitor's "Dismiss and don't show again": turns the device-local Lobster visits setting off.</summary>
+    internal void DisableLobsterVisits()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        _settingsStore.Update(null, edit => edit.ShowLobsterVisits = false);
+    }
 
     private void OnSandboxStatusChanged(object? sender, SandboxStatusSnapshot snapshot) =>
         ViewModel.ApplySandboxStatus(snapshot);
@@ -79,6 +86,7 @@ public sealed class ChatComposerSession : IDisposable
             (previousInputs is null || previousInputs.PlacementTargetIsNew ||
              !string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal)))
             Controller.AdmitMaterializedSession(inputs.CurrentThread.Id);
+        ViewModel.ApplyLobsterVisitorInputs(inputs);
         Placement?.ApplyInputs(inputs);
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
@@ -111,8 +119,12 @@ public sealed class ChatComposerSession : IDisposable
         ApplyVisibility();
     }
 
-    private void ApplyVisibility() =>
-        Controller.SetComposerVisible(_hostVisible && _composerVisible && _conversationVisible);
+    private void ApplyVisibility()
+    {
+        var visible = _hostVisible && _composerVisible && _conversationVisible;
+        Controller.SetComposerVisible(visible);
+        ViewModel.SetLobsterVisitorSurfaceVisible(visible);
+    }
 
     /// <summary>Disposes the controller then the view model exactly once. Safe to
     /// call multiple times; repeated calls are a no-op.</summary>
