@@ -2137,6 +2137,11 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                 RecordDroppedTerminalEvent(droppedReason);
             if (transition.ReloadHistory)
                 _ = LoadHistoryAsync(threadId, force: true);
+            // The opening event can be rejected after the retained terminal settled.
+            HandleOpenedLifecycle(
+                threadId,
+                transition.OpenedLifecycle,
+                transition.RuntimeGeneration);
             return;
         }
 

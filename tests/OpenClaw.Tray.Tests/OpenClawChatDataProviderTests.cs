@@ -8625,6 +8625,57 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task SessionResetCompletion_FallbackStepAfterEchoSendsTheQueuedFollowUp()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "hello-run", Status = "started" });
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "next-run", Status = "started" });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+        {
+            Method = "sessions.reset",
+            Ok = true,
+            Key = "main",
+        });
+        await provider.SendMessageAsync("main", "hello");
+        await provider.SendMessageAsync("main", "next");
+        Assert.Equal(["hello"], bridge.SentMessages);
+
+        var when = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var end = MakeAgentEvent(
+            "lifecycle",
+            """{"phase":"end"}""",
+            runId: "new-run");
+        end.Ts = when;
+        bridge.RaiseAgent(end);
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main",
+            Role = "user",
+            Text = "hello",
+            Ts = when + 1,
+        });
+        var fallback = MakeAgentEvent(
+            "lifecycle",
+            """{"phase":"fallback_step"}""",
+            runId: "new-run");
+        fallback.Ts = when + 2;
+        bridge.RaiseAgent(fallback);
+
+        await WaitForConditionAsync(() => bridge.SentMessages.Count == 2);
+        Assert.Equal(["hello", "next"], bridge.SentMessages);
+        Assert.Contains(
+            snapshots,
+            snapshot => snapshot.Timelines["main"].TurnActive == false);
+        Assert.DoesNotContain(
+            GetQueuedMessages(snapshots[^1], "main"),
+            queued => queued.Text == "next" &&
+                queued.SendState == ChatQueuedMessageSendState.Queued);
+        await provider.DisposeAsync();
+    }
+
+    [Fact]
     public async Task SessionResetCompletion_RunFloorDoesNotAdmitPreResetUserFrames()
     {
         const string marker = "user floor marker";
