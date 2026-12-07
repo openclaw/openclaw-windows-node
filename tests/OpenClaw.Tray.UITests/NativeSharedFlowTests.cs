@@ -190,7 +190,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                     await WaitAsync(() => readyFrame.Content is AiCompletionPage recovery &&
                         Find<InfoBar>(recovery, "ErrorBar").IsOpen, "configuration event withdraws Ready");
                     Assert.Empty(navigated);
-                    AssertNoNewRequests(server, before);
+                    await AssertOnlyConfigurationRefreshAsync(server, before);
                     Assert.Equal(starts, runtime.Starts);
                     Assert.Equal(stops, runtime.Stops);
                 }, invalidateDuringMount: duringMount, exerciseUnrelatedMetadata: true);
@@ -726,7 +726,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                         await server.NotifyConfigurationChangedAsync();
                         await WaitAsync(() => readyFrame.Content is AiCompletionPage,
                             "configuration event invalidates pending mount");
-                        AssertNoNewRequests(server, requests);
+                        await AssertOnlyConfigurationRefreshAsync(server, requests);
                     }
                 },
                 readyConsumed: readyWindow.CommitPresentation);
@@ -798,6 +798,25 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     private static void AssertNoNewRequests(FixtureGatewayServer server, int before) =>
         Assert.True(server.Requests.Count == before,
             $"Expected no new Gateway requests; got: {string.Join(", ", server.Requests.Skip(before).Select(request => request.Method))}");
+
+    private static async Task AssertOnlyConfigurationRefreshAsync(FixtureGatewayServer server, int before)
+    {
+        // config.changed refreshes the normal client's roster independently of Ready invalidation.
+        var occurrence = server.Requests.Take(before).Count(request => request.Method == "agents.list") + 1;
+        using var deadline = new CancellationTokenSource(RequestQuietTimeout);
+        try
+        {
+            await server.WaitForCompletedRequestAsync("agents.list", occurrence: occurrence,
+                cancellationToken: deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            // The handoff launcher handles cancellation as recovery; a test timeout must escape it.
+            Assert.Fail("Timed out waiting for the configuration roster refresh. Requests: " +
+                string.Join(", ", server.Requests.Skip(before).Select(request => request.Method)));
+        }
+        Assert.Equal(["agents.list"], server.Requests.Skip(before).Select(request => request.Method));
+    }
 
     private static void Invoke(Button button) =>
         Assert.IsAssignableFrom<IInvokeProvider>(
