@@ -64,6 +64,12 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private readonly PendingRequestRegistry _pendingRequests = new();
     private readonly object _sessionsLock = new();
     private const int DefaultSessionRefreshWindowMs = 250;
+    private const int PluginUiDescriptorsTimeoutMs = 12000;
+    private const int PluginUiDescriptorsRetryDelayMs = 250;
+    private readonly object _pluginCapabilityRefreshLock = new();
+    private long _pluginCapabilityRefreshSequence;
+    private long _lastPluginChangeGeneration = -1;
+    private long _pluginUiDescriptorsGeneration = -1;
     private readonly object _sessionRefreshLock = new();
     private CancellationTokenSource? _sessionRefreshCancellation;
     private bool _sessionRefreshDirty;
@@ -399,8 +405,15 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         Volatile.Write(ref _mainSessionKeyIsCanonical, false);
         Volatile.Write(ref _handshakeConnectionGeneration, 0);
         Volatile.Write(ref _hasHandshakeSnapshot, false);
-        Volatile.Write(ref _advertisedServerMethods, Array.Empty<string>());
         Volatile.Write(ref _advertisedServerCapabilities, Array.Empty<string>());
+        lock (_pluginCapabilityRefreshLock)
+        {
+            _pluginCapabilityRefreshSequence++;
+            _lastPluginChangeGeneration = -1;
+            _pluginUiDescriptorsGeneration = -1;
+            Volatile.Write(ref _advertisedServerMethods, Array.Empty<string>());
+            ResetControlUiLinkReaders();
+        }
         ResetBoardHelloFacts();
         Interlocked.Increment(ref _serverHandshakeGeneration);
         _pendingRequests.Drain(
@@ -468,6 +481,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler<DevicePairingListInfo>? DevicePairListUpdated;
     public event EventHandler<ModelsListInfo>? ModelsListUpdated;
     public event EventHandler? ModelCatalogInvalidated;
+    public event EventHandler? PluginCapabilitiesUpdated;
     public event EventHandler<PresenceEntry[]>? PresenceUpdated;
     public event EventHandler<JsonElement>? AgentsListUpdated;
     public event EventHandler<bool>? AgentsListUnsupportedChanged;
@@ -2093,6 +2107,17 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         string method, object? parameters, long connectionEpoch, int timeoutMs = 30000) =>
         SendResponseRequestAsync(method, parameters, timeoutMs, connectionEpoch);
 
+    public Task<JsonElement> SendLinkReaderRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, int timeoutMs,
+        CancellationToken cancellationToken) =>
+        SendResponseRequestAsync(
+            method, parameters, timeoutMs, connectionEpoch, cancellationToken, includeSendInTimeout: true);
+
+    internal Task<JsonElement> SendPluginUiDescriptorsRequestOnConnectionAsync(
+        long connectionEpoch, int timeoutMs) =>
+        SendResponseRequestAsync(
+            "plugins.uiDescriptors", new { }, timeoutMs, connectionEpoch, includeSendInTimeout: true);
+
     public Task<JsonElement> SendBoundedRequestOnConnectionAsync(
         string method, object? parameters, long connectionEpoch, TimeSpan budget,
         CancellationToken cancellationToken = default) =>
@@ -2181,9 +2206,15 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
     private async Task<JsonElement> SendResponseRequestAsync(
         string method, object? parameters, int timeoutMs, long? expectedConnectionEpoch = null,
-        CancellationToken requestCancellationToken = default, bool searchRead = false)
+        CancellationToken requestCancellationToken = default, bool searchRead = false,
+        bool includeSendInTimeout = false)
     {
-        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken, requestCancellationToken);
+        using var timeoutCancellation = includeSendInTimeout ? new CancellationTokenSource() : null;
+        timeoutCancellation?.CancelAfter(timeoutMs);
+        using var requestCancellation = timeoutCancellation is null
+            ? CancellationTokenSource.CreateLinkedTokenSource(CancellationToken, requestCancellationToken)
+            : CancellationTokenSource.CreateLinkedTokenSource(
+                CancellationToken, requestCancellationToken, timeoutCancellation.Token);
         var requestToken = requestCancellation.Token;
         requestToken.ThrowIfCancellationRequested();
         var connectionGeneration = GetReadyConnectionGeneration(method);
@@ -2221,6 +2252,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 throw new GatewayConnectionLostException(RemoteCloseStatusCode, ex.Message);
             }
 
+            if (includeSendInTimeout)
+                requestToken.ThrowIfCancellationRequested();
             if (sendOutcome == GenerationBoundSendOutcome.NotSent)
                 throw new GatewayRequestNotSentException(
                     $"Gateway connection changed before {method} could be sent.");
@@ -2231,6 +2264,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             return await pending.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), requestToken);
         }
         catch (TimeoutException ex)
+        {
+            throw new TimeoutException($"Timed out waiting for {method} response", ex);
+        }
+        catch (OperationCanceledException ex) when (
+            includeSendInTimeout &&
+            timeoutCancellation?.IsCancellationRequested == true &&
+            !requestCancellationToken.IsCancellationRequested &&
+            !CancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException($"Timed out waiting for {method} response", ex);
         }
@@ -3291,6 +3332,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 ref _advertisedServerCapabilities,
                 GatewayServerMethodAdvertisement.ParseCapabilities(payload));
             CaptureBoardHelloFacts(payload);
+            CaptureControlUiLinkReaders(payload);
             Interlocked.Increment(ref _serverHandshakeGeneration);
             // Write the key first, then publish the readiness flag. Pair with
             // Volatile.Read on the public getters so a reader observing
@@ -4410,6 +4452,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 ScheduleAgentRosterRefresh(sourceConnectionGeneration);
                 break;
             case "plugins.changed":
+                // Plugin changes invalidate both theme imports and capability metadata.
+                ThemeCatalogInvalidated?.Invoke(this, eventType!);
+                if (TryReadPluginChangeGeneration(root, out var pluginGeneration))
+                    SchedulePluginCapabilityRefresh(sourceConnectionGeneration, pluginGeneration);
+                break;
             case "users.prefs.changed":
                 // Plugin themes and the profile's imported themes may have changed.
                 ThemeCatalogInvalidated?.Invoke(this, eventType!);
@@ -4421,6 +4468,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 break;
             case "chat.metadata.changed":
                 ModelCatalogInvalidated?.Invoke(this, EventArgs.Empty);
+                break;
+            case "plugins.controlUi.changed":
+                if (IsValidPluginControlUiChangedEvent(root))
+                    SchedulePluginCapabilityRefresh(sourceConnectionGeneration, null);
                 break;
             case "cron":
                 // Pushed when jobs run or change. Subscribers refresh their own agent-scoped view.
@@ -5665,6 +5716,227 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         notification.Title = title;
         notification.Type = type;
         NotificationReceived?.Invoke(this, notification);
+    }
+
+    private static bool TryReadPluginChangeGeneration(JsonElement root, out long generationValue)
+    {
+        generationValue = -1;
+        if (!root.TryGetProperty("payload", out var payload) ||
+            payload.ValueKind != JsonValueKind.Object)
+            return false;
+
+        return payload.TryGetProperty("generation", out var generation) &&
+            generation.ValueKind == JsonValueKind.Number &&
+            generation.TryGetInt64(out generationValue) &&
+            generationValue >= 0;
+    }
+
+    private static bool IsValidPluginControlUiChangedEvent(JsonElement root) =>
+        root.TryGetProperty("payload", out var payload) &&
+        payload.ValueKind == JsonValueKind.Object &&
+        payload.TryGetProperty("revision", out var revision) &&
+        revision.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(revision.GetString());
+
+    private void SchedulePluginCapabilityRefresh(long sourceConnectionGeneration, long? sourceGeneration)
+    {
+        long sequence;
+        lock (_pluginCapabilityRefreshLock)
+        {
+            if (!CanRefreshPluginCapabilities(sourceConnectionGeneration))
+                return;
+
+            if (sourceGeneration is { } generation)
+            {
+                if (generation < _lastPluginChangeGeneration)
+                    return;
+                if (generation > _lastPluginChangeGeneration)
+                    _lastPluginChangeGeneration = generation;
+            }
+
+            sequence = ++_pluginCapabilityRefreshSequence;
+        }
+
+        _ = RefreshPluginCapabilitiesAsync(sourceConnectionGeneration, sequence, sourceGeneration);
+    }
+
+    private async Task RefreshPluginCapabilitiesAsync(
+        long connectionGeneration, long sequence, long? sourceGeneration)
+    {
+        try
+        {
+            for (var staleRetryCount = 0; ; staleRetryCount++)
+            {
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+                }
+
+                JsonElement response;
+                try
+                {
+                    response = await SendPluginUiDescriptorsRequestOnConnectionAsync(
+                        connectionGeneration, PluginUiDescriptorsTimeoutMs).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    lock (_pluginCapabilityRefreshLock)
+                    {
+                        if (sequence != _pluginCapabilityRefreshSequence ||
+                            !CanRefreshPluginCapabilities(connectionGeneration))
+                            return;
+                    }
+
+                    await Task.Delay(PluginUiDescriptorsRetryDelayMs).ConfigureAwait(false);
+                    lock (_pluginCapabilityRefreshLock)
+                    {
+                        if (sequence != _pluginCapabilityRefreshSequence ||
+                            !CanRefreshPluginCapabilities(connectionGeneration))
+                            return;
+                    }
+
+                    response = await SendPluginUiDescriptorsRequestOnConnectionAsync(
+                        connectionGeneration, PluginUiDescriptorsTimeoutMs).ConfigureAwait(false);
+                }
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+                }
+
+                if (!TryParsePluginUiDescriptors(
+                        response, AdvertisedServerMethods, out var methods, out var readers, out var descriptorGeneration))
+                {
+                    _logger.Warn("Plugin UI descriptor refresh returned an invalid response.");
+                    ClearPluginLinkReadersIfRefreshCurrent(connectionGeneration, sequence);
+                    return;
+                }
+
+                var staleDescriptorGeneration = false;
+                var supersededByAppliedGeneration = false;
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+
+                    if (descriptorGeneration is { } returnedGeneration)
+                    {
+                        supersededByAppliedGeneration = returnedGeneration < _pluginUiDescriptorsGeneration;
+                        staleDescriptorGeneration = !supersededByAppliedGeneration &&
+                            ((sourceGeneration is { } eventGeneration && returnedGeneration < eventGeneration) ||
+                             returnedGeneration < _lastPluginChangeGeneration);
+                    }
+                    if (!staleDescriptorGeneration && !supersededByAppliedGeneration)
+                    {
+                        Volatile.Write(ref _advertisedServerMethods, methods);
+                        ReplaceControlUiLinkReaders(readers);
+                        if (descriptorGeneration is { } generation)
+                            _pluginUiDescriptorsGeneration = generation;
+                    }
+                }
+
+                if (supersededByAppliedGeneration)
+                    return;
+                if (staleDescriptorGeneration)
+                {
+                    if (staleRetryCount == 0)
+                    {
+                        await Task.Delay(PluginUiDescriptorsRetryDelayMs).ConfigureAwait(false);
+                        continue;
+                    }
+                    _logger.Warn("Plugin UI descriptor refresh remained stale after retry; keeping the current catalog.");
+                    return;
+                }
+                break;
+            }
+
+            PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Plugin UI descriptor refresh failed: {ex.GetType().Name}");
+        }
+    }
+
+    private void ClearPluginLinkReadersIfRefreshCurrent(long connectionGeneration, long sequence)
+    {
+        lock (_pluginCapabilityRefreshLock)
+        {
+            if (sequence != _pluginCapabilityRefreshSequence ||
+                !CanRefreshPluginCapabilities(connectionGeneration))
+                return;
+
+            if (Volatile.Read(ref _advertisedControlUiLinkReaders).Length == 0)
+                return;
+
+            ReplaceControlUiLinkReaders([]);
+        }
+
+        try
+        {
+            PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Plugin capability invalidation notification failed: {ex.GetType().Name}");
+        }
+    }
+
+    private bool CanRefreshPluginCapabilities(long connectionGeneration) =>
+        !IsDisposed &&
+        !_operatorReadScopeUnavailable &&
+        OperatorScopePolicy.SatisfiesRead(GrantedOperatorScopes) &&
+        AdvertisedServerMethods.Contains("plugins.uiDescriptors", StringComparer.Ordinal) &&
+        TryGetReadyConnectionGeneration(out var currentGeneration) &&
+        currentGeneration == connectionGeneration;
+
+    private static bool TryParsePluginUiDescriptors(
+        JsonElement response,
+        IReadOnlyList<string> currentMethods,
+        out string[] methods,
+        out ControlUiLinkReaderDescriptor[] readers,
+        out long? generation)
+    {
+        methods = currentMethods.ToArray();
+        readers = [];
+        generation = null;
+        if (response.ValueKind != JsonValueKind.Object ||
+            !response.TryGetProperty("ok", out var ok) ||
+            ok.ValueKind != JsonValueKind.True ||
+            !response.TryGetProperty("descriptors", out var descriptorsValue) ||
+            descriptorsValue.ValueKind != JsonValueKind.Array)
+            return false;
+
+        if (response.TryGetProperty("methods", out var methodsValue))
+        {
+            if (methodsValue.ValueKind != JsonValueKind.Array)
+                return false;
+            var parsedMethods = new List<string>();
+            foreach (var value in methodsValue.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.String ||
+                    string.IsNullOrWhiteSpace(value.GetString()))
+                    return false;
+                var method = value.GetString()!;
+                if (!parsedMethods.Contains(method, StringComparer.Ordinal))
+                    parsedMethods.Add(method);
+            }
+            methods = parsedMethods.ToArray();
+        }
+        if (response.TryGetProperty("generation", out var generationValue))
+        {
+            if (generationValue.ValueKind != JsonValueKind.Number ||
+                !generationValue.TryGetInt64(out var parsedGeneration) ||
+                parsedGeneration < 0)
+                return false;
+            generation = parsedGeneration;
+        }
+        readers = ControlUiLinkReaderAdvertisement.Parse(response).ToArray();
+        return true;
     }
 
     private void ScheduleSessionRefresh(long sourceConnectionGeneration)
