@@ -1,4 +1,3 @@
-using OpenClawTray.Chat;
 using OpenClawTray.Services;
 
 namespace OpenClawTray.Presentation;
@@ -56,49 +55,26 @@ internal readonly record struct DesktopCompanionBounds(int X, int Y, int Width, 
 }
 
 /// <summary>Retains one dedicated conversation per Gateway, including a creation still awaiting acknowledgment.</summary>
-internal sealed class DesktopCompanionChatSessions(TimeProvider? clock = null)
+internal sealed class DesktopCompanionChatSessions
 {
-    /// <summary>How long an unreconciled uncertain create blocks a new one; then reopening creates again.</summary>
-    internal static TimeSpan UncertainCreateLifetime { get; } =
-        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_QUICK_CHAT_UNCERTAIN_TTL_SECONDS"), out var seconds) && seconds > 0
-            ? TimeSpan.FromSeconds(seconds)
-            : TimeSpan.FromMinutes(5);
-
-    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Dictionary<string, Task<string>> _sessions = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// An uncertain create stays retained, so reopening does not create again; reopening runs
-    /// <paramref name="resume"/>, which returns the session it created or rethrows the attempt while it
-    /// stays unresolved. The attempt is dropped once older than <see cref="UncertainCreateLifetime"/>.
-    /// </summary>
-    public Task<string> GetOrCreateAsync(string gatewayId, Func<Task<string>> create, CancellationToken ct,
-        Func<QuickChatCreationUncertainException, Task<string>>? resume = null)
+    public Task<string> GetOrCreateAsync(string gatewayId, Func<Task<string>> create, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        Task<string>? session;
+        Task<string> session;
         lock (_sessions)
         {
-            if (_sessions.TryGetValue(gatewayId, out session) &&
-                session.Exception?.InnerException is QuickChatCreationUncertainException pending)
+            if (!_sessions.TryGetValue(gatewayId, out session!))
             {
-                if (_clock.GetUtcNow() - pending.AttemptEndedAt > UncertainCreateLifetime)
-                    session = null;
-                else if (resume is not null)
-                    session = Start(gatewayId, () => resume(pending));
+                var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                session = completion.Task;
+                _sessions.Add(gatewayId, session);
+                _ = CreateAsync(gatewayId, create, completion);
             }
-            session ??= Start(gatewayId, create);
         }
         // Closing the bubble cancels the caller, not a possibly accepted sessions.create.
         return session.WaitAsync(ct);
-    }
-
-    private Task<string> Start(string gatewayId, Func<Task<string>> create)
-    {
-        var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _sessions[gatewayId] = completion.Task;
-        _ = CreateAsync(gatewayId, create, completion);
-        return completion.Task;
     }
 
     public void Select(string gatewayId, string sessionKey)
@@ -117,12 +93,9 @@ internal sealed class DesktopCompanionChatSessions(TimeProvider? clock = null)
         }
         catch (Exception ex)
         {
-            if (ex is not QuickChatCreationUncertainException)
-            {
-                lock (_sessions)
-                    if (_sessions.TryGetValue(gatewayId, out var current) && ReferenceEquals(current, completion.Task))
-                        _sessions.Remove(gatewayId);
-            }
+            lock (_sessions)
+                if (_sessions.TryGetValue(gatewayId, out var current) && ReferenceEquals(current, completion.Task))
+                    _sessions.Remove(gatewayId);
             completion.TrySetException(ex);
         }
     }

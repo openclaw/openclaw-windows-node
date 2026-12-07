@@ -10,17 +10,6 @@ public sealed class SessionCreateRequest
     public bool? SucceedsParent { get; init; }
     public bool Fork { get; init; }
     public string? ForkFrom { get; init; }
-
-    /// <summary>
-    /// Lets the Gateway deduplicate a retried create (in memory since at least v2026.8.1, durable
-    /// receipts since v2026.11.10). Gateways without support reject it as an unexpected property;
-    /// a first attempt then retries without it, while a replay reports the rejection instead of
-    /// creating again. A replay is settled only by a Gateway answer other than UNAVAILABLE.
-    /// </summary>
-    public string? IdempotencyKey { get; init; }
-
-    /// <summary>True when this request replays an earlier create whose outcome is unknown.</summary>
-    public bool IsReplay { get; init; }
 }
 
 /// <summary>Typed result of <c>sessions.create</c>.</summary>
@@ -36,9 +25,6 @@ public sealed class SessionCreateResult
 
     /// <summary>True when the request may have committed but no terminal response was observed.</summary>
     public bool OutcomeUncertain { get; init; }
-
-    /// <summary>The idempotency key the last attempt sent; null when none was sent.</summary>
-    public string? IdempotencyKey { get; init; }
 }
 
 /// <summary>Terminal result of <c>sessions.reset</c>.</summary>

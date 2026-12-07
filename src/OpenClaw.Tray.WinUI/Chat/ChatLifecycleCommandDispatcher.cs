@@ -13,8 +13,7 @@ internal sealed record ChatLifecycleCommandResult(
     ChatLifecycleCommandKind Command,
     bool Succeeded,
     string? NewSessionKey = null,
-    string? Error = null,
-    bool OutcomeUncertain = false);
+    string? Error = null);
 
 internal static class ChatLifecycleCommandParser
 {
@@ -118,8 +117,7 @@ internal sealed class ChatLifecycleCommandDispatcher(IChatGatewayBridge bridge)
             return new ChatLifecycleCommandResult(
                 ChatLifecycleCommandKind.New,
                 Succeeded: false,
-                Error: result.Error ?? "The gateway could not create a new session.",
-                OutcomeUncertain: result.OutcomeUncertain);
+                Error: result.Error ?? "The gateway could not create a new session.");
         }
 
         var newSessionKey = result.Key.Trim();

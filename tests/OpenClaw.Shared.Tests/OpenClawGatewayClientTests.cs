@@ -2904,7 +2904,7 @@ public class OpenClawGatewayClientTests
         await client.ConnectAsync();
         helper.MarkHandshakeReady();
 
-        var createTask = client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1" });
+        var createTask = client.CreateSessionAsync(new SessionCreateRequest());
         var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
         using (var document = JsonDocument.Parse(request))
             Assert.Equal("sessions.create", document.RootElement.GetProperty("method").GetString());
@@ -2915,7 +2915,6 @@ public class OpenClawGatewayClientTests
 
         Assert.False(result.Ok);
         Assert.True(result.OutcomeUncertain);
-        Assert.Equal("quick-1", result.IdempotencyKey);
         Assert.Contains("Check the session list", result.Error);
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
@@ -2945,77 +2944,6 @@ public class OpenClawGatewayClientTests
         Assert.True(result.OutcomeUncertain);
         Assert.Contains("Check the session list", result.Error);
         Assert.Equal(0, helper.GetPendingRequestCount());
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CreateSessionAsync_UnsupportedIdempotencyKey_RetriesWithoutKeyOnlyForFirstAttempt(bool isReplay)
-    {
-        using var server = new LoopbackWebSocketServer();
-        using var identity = new TempDirectory("session-create-idempotency-");
-        await server.StartAsync();
-        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
-        using var client = helper.Client;
-        await client.ConnectAsync();
-        helper.MarkHandshakeReady();
-
-        var createTask = client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1", IsReplay = isReplay });
-        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
-        using (var document = JsonDocument.Parse(first))
-            Assert.Equal("quick-1", document.RootElement.GetProperty("params").GetProperty("idempotencyKey").GetString());
-        await server.SendTextAsync($$$"""{"type":"res","id":"{{{ReadRequestId(first)}}}","ok":false,"error":{"code":"INVALID_REQUEST","message":"invalid sessions.create params: at root: unexpected property 'idempotencyKey'"}}""");
-
-        if (!isReplay)
-        {
-            var retry = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
-            using (var document = JsonDocument.Parse(retry))
-                Assert.False(document.RootElement.GetProperty("params").TryGetProperty("idempotencyKey", out _));
-            await server.SendTextAsync($$$"""{"type":"res","id":"{{{ReadRequestId(retry)}}}","ok":true,"payload":{"ok":true,"key":"agent:main:quick"}}""");
-        }
-
-        var result = await createTask.WaitAsync(StepTimeout);
-        Assert.Equal(!isReplay, result.Ok);
-        Assert.False(result.OutcomeUncertain);
-        if (!isReplay)
-            // Only a key the Gateway accepted is reported, so a later replay never sends an unsent key.
-            Assert.Null(result.IdempotencyKey);
-    }
-
-    [Fact]
-    public async Task CreateSessionAsync_ReplayWhileDisconnected_IsUncertain()
-    {
-        using var identity = new TempDirectory("session-create-replay-offline-");
-        using var client = new GatewayClientTestHelper(identityPath: identity.Path).Client;
-
-        var result = await client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1", IsReplay = true });
-
-        Assert.False(result.Ok);
-        Assert.True(result.OutcomeUncertain);
-        Assert.Equal("quick-1", result.IdempotencyKey);
-    }
-
-    [Theory]
-    [InlineData("UNAVAILABLE", "session creation was interrupted", true)]
-    [InlineData("INVALID_REQUEST", "idempotencyKey was reused with different parameters", false)]
-    public async Task CreateSessionAsync_ReplayError_IsUncertainOnlyWhenGatewayUnavailable(
-        string code, string message, bool uncertain)
-    {
-        using var server = new LoopbackWebSocketServer();
-        using var identity = new TempDirectory("session-create-replay-");
-        await server.StartAsync();
-        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
-        using var client = helper.Client;
-        await client.ConnectAsync();
-        helper.MarkHandshakeReady();
-
-        var createTask = client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1", IsReplay = true });
-        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
-        await server.SendTextAsync($$$"""{"type":"res","id":"{{{ReadRequestId(request)}}}","ok":false,"error":{"code":"{{{code}}}","message":"{{{message}}}"}}""");
-
-        var result = await createTask.WaitAsync(StepTimeout);
-        Assert.False(result.Ok);
-        Assert.Equal(uncertain, result.OutcomeUncertain);
     }
 
     private sealed class PostWriteDisconnectGatewayClient(

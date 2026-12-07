@@ -1,5 +1,4 @@
 // Verifies dedicated lobster session identity and in-flight creation ownership.
-using OpenClawTray.Chat;
 using OpenClawTray.Presentation;
 
 namespace OpenClaw.Tray.Tests.Presentation;
@@ -57,29 +56,5 @@ public sealed class DesktopCompanionChatSessionsTests
         await Assert.ThrowsAsync<IOException>(() => sessions.GetOrCreateAsync(
             "gateway", () => Task.FromException<string>(new IOException("unavailable")), default));
         Assert.Equal("chat", await sessions.GetOrCreateAsync("gateway", () => Task.FromResult("chat"), default));
-    }
-
-    [Fact]
-    public async Task UnreconciledUncertainCreationExpiresAndThenCreatesAgain()
-    {
-        var clock = new ManualClock(DateTimeOffset.UtcNow);
-        var sessions = new DesktopCompanionChatSessions(clock);
-        var uncertain = new QuickChatCreationUncertainException(
-            new HashSet<string>(), new OpenClaw.Shared.SessionCreateRequest(), clock.Now, clock.Now);
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(() => sessions.GetOrCreateAsync(
-            "gateway", () => Task.FromException<string>(uncertain), default, p => Task.FromException<string>(p)));
-
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(() => sessions.GetOrCreateAsync(
-            "gateway", () => throw new Exception("must not create"), default, p => Task.FromException<string>(p)));
-
-        clock.Now += DesktopCompanionChatSessions.UncertainCreateLifetime + TimeSpan.FromSeconds(1);
-        Assert.Equal("chat", await sessions.GetOrCreateAsync(
-            "gateway", () => Task.FromResult("chat"), default, p => Task.FromException<string>(p)));
-    }
-
-    private sealed class ManualClock(DateTimeOffset now) : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = now;
-        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

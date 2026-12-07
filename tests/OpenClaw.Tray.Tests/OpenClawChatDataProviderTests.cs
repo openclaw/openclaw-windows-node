@@ -2939,9 +2939,6 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         }
         public ConnectionStatus CurrentStatus { get; set; }
         public string? MainSessionKey { get; set; }
-        public string DefaultAgentId { get; set; } = "main";
-        public string? CanonicalMainSessionKey =>
-            MainSessionKey is { Length: > 0 } main && !main.Contains(':') ? $"agent:{DefaultAgentId}:{main}" : MainSessionKey;
         public bool HasHandshakeSnapshot { get; set; }
         public List<string> SentMessages { get; } = new();
         public List<string?> SentSessionKeys { get; } = new();
@@ -3039,8 +3036,6 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public Task<SessionCreateResult> CreateSessionAsync(SessionCreateRequest request)
         {
             CreateSessionRequests.Add(request);
-            if (CreateSessionHandler is { } handler)
-                return Task.FromResult(handler(request));
             if (PendingCreateSession is { } pending)
             {
                 PendingCreateSession = null;
@@ -3049,8 +3044,6 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             return Task.FromResult(CreateSessionResultQueue.TryDequeue(out var queued) ? queued : CreateSessionResult);
         }
         public Queue<SessionCreateResult> CreateSessionResultQueue { get; } = new();
-        /// <summary>When set, answers every create; models the Gateway's idempotency handling.</summary>
-        public Func<SessionCreateRequest, SessionCreateResult>? CreateSessionHandler { get; set; }
         public TaskCompletionSource<SessionCreateResult>? PendingCreateSession { get; set; }
 
         public Task<bool> ResetSessionAsync(string sessionKey)
@@ -11161,16 +11154,17 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             Ok = false, OutcomeUncertain = uncertain, Error = error,
         });
         var snap = await provider.LoadAsync();
+        var refreshesBefore = bridge.RequestSessionsCallCount;
 
-        var failure = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<InvalidOperationException>(
             () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
 
-        Assert.Equal(uncertain, failure is QuickChatCreationUncertainException);
         Assert.Equal("agent:main:main", Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+        Assert.Equal(uncertain, bridge.RequestSessionsCallCount > refreshesBefore);
     }
 
     [Fact]
-    public async Task QuickChat_UncertainRootCreate_ReopenAdoptsRosterSessionWithoutCreatingAgain()
+    public async Task CreateQuickChatSession_RootOutcomeUncertain_RefreshesSessionsAndThrows()
     {
         var (bridge, provider, _, _) = CreateProvider();
         await using var lifetime = provider;
@@ -11180,273 +11174,18 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.RaiseSessions(Array.Empty<SessionInfo>());
         bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
         {
-            Ok = false, OutcomeUncertain = true,
+            Ok = false,
+            OutcomeUncertain = true,
             Error = "The gateway did not respond before session creation timed out.",
         });
         var snap = await provider.LoadAsync();
-        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
-        Task<string> Open() => sessions.GetOrCreateAsync("gateway",
-            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), default,
-            provider.ResumeQuickChatSessionAsync);
+        var refreshesBefore = bridge.RequestSessionsCallCount;
 
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
-        Assert.True(bridge.RequestSessionsCallCount > 0);
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
-        Assert.Single(bridge.CreateSessionRequests);
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
 
-        bridge.RaiseSessions([
-            new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" },
-            new SessionInfo { Key = "agent:main:child", Status = "active", ParentSessionKey = "agent:main:other" },
-            new SessionInfo
-            {
-                Key = "agent:main:quick", Status = "active",
-                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            },
-        ]);
-
-        Assert.Equal("agent:main:quick", await Open());
-        Assert.Single(bridge.CreateSessionRequests);
-    }
-
-    /// <summary>Opens quick chat once with an uncertain create, leaving the attempt to reconcile.</summary>
-    private static async Task<Func<Task<string>>> StartUncertainQuickChatAsync(
-        OpenClawChatDataProvider provider, FakeBridge bridge, string mainSessionKey, SessionInfo[] roster)
-    {
-        bridge.HasHandshakeSnapshot = true;
-        bridge.MainSessionKey = mainSessionKey;
-        bridge.RaiseStatus(ConnectionStatus.Connected);
-        bridge.RaiseSessions(roster);
-        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
-        {
-            Ok = false, OutcomeUncertain = true,
-            Error = "The gateway did not respond before session creation timed out.",
-        });
-        var snap = await provider.LoadAsync();
-        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
-        Task<string> Open() => sessions.GetOrCreateAsync("gateway",
-            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), default,
-            provider.ResumeQuickChatSessionAsync);
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
-        return Open;
-    }
-
-    private static SessionInfo QuickChatRow(string key, string? parent, double? createdMinutesFromNow) => new()
-    {
-        Key = key, Status = "active", ParentSessionKey = parent,
-        CreatedAt = createdMinutesFromNow is { } m ? DateTimeOffset.UtcNow.AddMinutes(m).ToUnixTimeMilliseconds() : null,
-    };
-
-    [Theory]
-    [InlineData("main", "agent:main:main")]
-    [InlineData("agent:ops:main", "agent:ops:main")]
-    [InlineData("main", null)]
-    public async Task QuickChat_UncertainRootCreate_AdoptsRowStoredUnderDefaultMain(string mainKey, string? storedParent)
-    {
-        // Default DM scope stores a parentless create under the default agent's main session.
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var open = await StartUncertainQuickChatAsync(provider, bridge, mainKey, []);
-
-        bridge.RaiseSessions([QuickChatRow("agent:main:quick", storedParent, 0)]);
-
-        Assert.Equal("agent:main:quick", await open());
-        Assert.Single(bridge.CreateSessionRequests);
-    }
-
-    [Theory]
-    [InlineData(null, 10.0)]                 // root chat outside the attempt window
-    [InlineData("agent:main:other", 0.0)]    // child of a non-main session inside the window
-    [InlineData(null, null)]                 // row without a Gateway creation time
-    public async Task QuickChat_UncertainRootCreate_DoesNotAdoptSingleUnrelatedSession(string? parent, double? createdMinutes)
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var open = await StartUncertainQuickChatAsync(provider, bridge, "agent:main:main", []);
-
-        bridge.RaiseSessions([QuickChatRow("agent:main:unrelated", parent, createdMinutes)]);
-
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(open);
-        Assert.Single(bridge.CreateSessionRequests);
-    }
-
-    [Fact]
-    public async Task QuickChat_UncertainRootCreate_TwoCandidatesInWindowAdoptsNeither()
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var open = await StartUncertainQuickChatAsync(provider, bridge, "agent:main:main", []);
-
-        bridge.RaiseSessions([
-            QuickChatRow("agent:main:a", null, 0),
-            QuickChatRow("agent:main:b", "agent:main:main", 0),
-        ]);
-
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(open);
-        Assert.Single(bridge.CreateSessionRequests);
-    }
-
-    [Fact]
-    public async Task QuickChat_UncertainParentedCreate_AdoptsOnlyChildOfRequestedParent()
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var main = new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" };
-        var open = await StartUncertainQuickChatAsync(provider, bridge, "agent:main:main", [main]);
-        Assert.Equal("agent:main:main", Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
-
-        bridge.RaiseSessions([
-            main,
-            QuickChatRow("agent:main:root", null, 0),
-            QuickChatRow("agent:main:quick", "agent:main:main", 0),
-        ]);
-
-        Assert.Equal("agent:main:quick", await open());
-        Assert.Single(bridge.CreateSessionRequests);
-    }
-
-    [Fact]
-    public async Task QuickChat_UncertainParentedCreate_DoesNotAdoptSiblingUnderAnotherParent()
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var main = new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" };
-        var open = await StartUncertainQuickChatAsync(provider, bridge, "agent:main:main", [main]);
-
-        bridge.RaiseSessions([main, QuickChatRow("agent:main:sibling", "agent:main:other", 0)]);
-
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(open);
-        Assert.Single(bridge.CreateSessionRequests);
-    }
-
-    [Fact]
-    public async Task QuickChat_UncertainRootCreate_AliasExpandsUnderAdvertisedDefaultAgent()
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        bridge.DefaultAgentId = "ops";
-        var open = await StartUncertainQuickChatAsync(provider, bridge, "main", []);
-
-        bridge.RaiseSessions([QuickChatRow("agent:ops:quick", "agent:ops:main", 0)]);
-
-        Assert.Equal("agent:ops:quick", await open());
-        Assert.Single(bridge.CreateSessionRequests);
-    }
-
-    /// <summary>Opens quick chat once while the Gateway commits the create but its acknowledgment is lost.</summary>
-    private static async Task<Func<Task<string>>> StartDroppedAckQuickChatAsync(
-        OpenClawChatDataProvider provider, FakeBridge bridge, Queue<SessionCreateResult> replies,
-        TimeProvider? clock = null)
-    {
-        bridge.HasHandshakeSnapshot = true;
-        bridge.MainSessionKey = "agent:main:main";
-        bridge.RaiseStatus(ConnectionStatus.Connected);
-        bridge.RaiseSessions(Array.Empty<SessionInfo>());
-        bridge.CreateSessionHandler = request =>
-        {
-            var reply = replies.Dequeue();
-            return new SessionCreateResult
-            {
-                Ok = reply.Ok, Key = reply.Key, Error = reply.Error, OutcomeUncertain = reply.OutcomeUncertain,
-                IdempotencyKey = request.IdempotencyKey,
-            };
-        };
-        var snap = await provider.LoadAsync();
-        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions(clock);
-        Task<string> Open() => sessions.GetOrCreateAsync("gateway",
-            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), default,
-            provider.ResumeQuickChatSessionAsync);
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
-        return Open;
-    }
-
-    private static SessionCreateResult DroppedAck() => new()
-    {
-        Ok = false, OutcomeUncertain = true, Error = "The gateway connection closed before session creation completed.",
-    };
-
-    [Fact]
-    public async Task QuickChat_DroppedAck_ReplaysIdempotencyKeyAndIgnoresConcurrentWorkspaceChat()
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var open = await StartDroppedAckQuickChatAsync(provider, bridge, new([
-            DroppedAck(),
-            new SessionCreateResult { Ok = true, Key = "agent:main:quick" },
-        ]));
-        // A lone Workspace chat created inside the attempt window would satisfy parent-and-time matching.
-        bridge.RaiseSessions([QuickChatRow("agent:main:workspace", null, 0)]);
-
-        Assert.Equal("agent:main:quick", await open());
-
-        Assert.Collection(bridge.CreateSessionRequests,
-            original => Assert.False(original.IsReplay),
-            replay => Assert.True(replay.IsReplay));
-        var (first, second) = (bridge.CreateSessionRequests[0], bridge.CreateSessionRequests[1]);
-        Assert.False(string.IsNullOrWhiteSpace(first.IdempotencyKey));
-        Assert.Equal(first.IdempotencyKey, second.IdempotencyKey);
-        Assert.Equal(first.ParentSessionKey, second.ParentSessionKey);
-        Assert.Equal(first.EmitCommandHooks, second.EmitCommandHooks);
-        Assert.Equal(first.AgentId, second.AgentId);
-        Assert.Equal("agent:main:quick", await open());
-        Assert.Equal(2, bridge.CreateSessionRequests.Count);
-    }
-
-    [Fact]
-    public async Task QuickChat_DroppedAck_UncertainReplayKeepsAttempt()
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var open = await StartDroppedAckQuickChatAsync(provider, bridge, new([
-            DroppedAck(), DroppedAck(), new SessionCreateResult { Ok = true, Key = "agent:main:quick" },
-        ]));
-
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(open);
-        Assert.Equal("agent:main:quick", await open());
-        Assert.All(bridge.CreateSessionRequests.Skip(1), replay => Assert.True(replay.IsReplay));
-        Assert.Single(bridge.CreateSessionRequests.Select(r => r.IdempotencyKey).Distinct());
-    }
-
-    [Fact]
-    public async Task QuickChat_DroppedAck_RejectedReplayDropsAttemptSoNextOpenStartsAgain()
-    {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
-        var open = await StartDroppedAckQuickChatAsync(provider, bridge, new([
-            DroppedAck(),
-            new SessionCreateResult { Ok = false, Error = "INVALID_REQUEST idempotencyKey was reused with different parameters" },
-            new SessionCreateResult { Ok = true, Key = "agent:main:fresh" },
-        ]));
-
-        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(open);
-        Assert.IsNotType<QuickChatCreationUncertainException>(rejected);
-        Assert.Equal("agent:main:fresh", await open());
-
-        var fresh = bridge.CreateSessionRequests[2];
-        Assert.False(fresh.IsReplay);
-        Assert.NotEqual(bridge.CreateSessionRequests[0].IdempotencyKey, fresh.IdempotencyKey);
-    }
-
-    [Fact]
-    public async Task QuickChat_DroppedAck_KeyedAttemptPastRetentionAdoptsNothing()
-    {
-        var clock = new OpenClaw.TestSupport.ManualTimeProvider();
-        var (bridge, provider, _, _) = CreateProvider(throughputTimeProvider: clock);
-        await using var lifetime = provider;
-        var open = await StartDroppedAckQuickChatAsync(provider, bridge, new([
-            DroppedAck(), new SessionCreateResult { Ok = true, Key = "agent:main:fresh" },
-        ]), clock);
-        // A lone root chat inside the attempt window would satisfy parent-and-time matching.
-        bridge.RaiseSessions([new SessionInfo
-        {
-            Key = "agent:main:workspace", Status = "active", CreatedAt = clock.GetUtcNow().ToUnixTimeMilliseconds(),
-        }]);
-        clock.Advance(OpenClawChatDataProvider.QuickChatIdempotencyRetention);
-
-        var dropped = await Assert.ThrowsAsync<InvalidOperationException>(open);
-        Assert.IsNotType<QuickChatCreationUncertainException>(dropped);
-        Assert.Single(bridge.CreateSessionRequests);
-        Assert.Equal("agent:main:fresh", await open());
-        Assert.False(bridge.CreateSessionRequests[1].IsReplay);
+        Assert.Null(Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+        Assert.True(bridge.RequestSessionsCallCount > refreshesBefore);
     }
 
     [Fact]
@@ -11483,8 +11222,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
         // Mirrors DesktopCompanionChatHost: the window token cancels only the caller's wait.
         Task<string> Open(CancellationToken ct) => sessions.GetOrCreateAsync("gateway",
-            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), ct,
-            provider.ResumeQuickChatSessionAsync);
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), ct);
 
         using var closing = new CancellationTokenSource();
         var first = Open(closing.Token);
