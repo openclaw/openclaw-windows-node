@@ -7667,6 +7667,63 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Reset_RetainedError_KeepsRunIdentityForTheFailureNotice()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+            await provider.SendMessageAsync("main", "hello");
+
+            var when = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "new-run");
+            start.Ts = when;
+            var error = MakeAgentEvent(
+                "lifecycle",
+                """{"phase":"error","message":"gateway failed"}""",
+                runId: "new-run");
+            error.Ts = when + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(error);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = when + 2,
+            });
+
+            var errorRow = Assert.Single(
+                snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Text == "gateway failed");
+            var metadata = provider.GetEntryMetadata("main")[errorRow.Id];
+            Assert.Equal("new-run", metadata.LiveRunId);
+            Assert.Equal(
+                DateTimeOffset.FromUnixTimeMilliseconds(when + 1).ToLocalTime(),
+                metadata.Timestamp);
+
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "assistant",
+                IsTranscriptSnapshot = true,
+                Presentation = new(RunFailure: new("new-run", "Durable failure")),
+            });
+
+            var entries = snapshots[^1].Timelines["main"].Entries;
+            Assert.DoesNotContain(entries, entry => entry.Text == "gateway failed");
+            Assert.Contains(entries, entry => entry.Text == "Durable failure");
+        }
+    }
+
+    [Fact]
     public async Task SessionResetCompletion_DropsLiveEventsFromPreResetSubmittedRun()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });

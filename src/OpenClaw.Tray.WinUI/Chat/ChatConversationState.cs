@@ -4113,10 +4113,11 @@ internal sealed class ChatConversationState
         var mapped = ChatEventMapper.Map(terminal).Event;
         if (mapped is not null)
         {
+            var timestampMs = ChatEventMapper.ProducerTimestampMs(terminal.Ts) ?? 0;
             ApplyEventLocked(
                 threadId,
                 ChatContentFormatting.TruncateChatEvent(mapped),
-                metadata: null);
+                BuildLiveMetaLocked(threadId, timestampMs) with { LiveRunId = terminal.RunId });
         }
         return settled with { Snapshot = BuildSnapshotLocked(context) };
     }
