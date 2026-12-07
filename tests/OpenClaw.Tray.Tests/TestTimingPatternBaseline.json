@@ -99,7 +99,7 @@
     "tests/OpenClaw.Tray.UITests/ReactorChatLayoutProofTests.Conversation.cs": 32,
     "tests/OpenClaw.Tray.UITests/ReactorChatLayoutProofTests.Panels.cs": 16,
     "tests/OpenClaw.Tray.UITests/ReactorChatLayoutProofTests.WorkAlignment.cs": 13,
-    "tests/OpenClaw.Tray.UITests/ReactorChatLayoutProofTests.cs": 116,
+    "tests/OpenClaw.Tray.UITests/ReactorChatLayoutProofTests.cs": 115,
     "tests/OpenClaw.Tray.UITests/ReactorMarkdownReadingRampProofTests.cs": 1,
     "tests/OpenClaw.Tray.UITests/ReactorMarkdownWebParityProofTests.cs": 2,
     "tests/OpenClaw.Tray.UITests/ReactorQuestionProofTests.cs": 23,
