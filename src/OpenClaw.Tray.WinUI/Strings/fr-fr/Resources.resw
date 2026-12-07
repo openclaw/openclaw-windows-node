@@ -5843,6 +5843,18 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copié dans le presse-papiers.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Vérifiez l’état de l’identité. En cas d’erreur, corrigez-la et rouvrez la section d’identité de l’appareil. Essayez ensuite de copier {0} à nouveau.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Le presse-papiers est indisponible. Fermez toute application qui le bloque et réessayez de copier {0}.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Aucun fichier de clé d’appareil</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Impossible de lire l’identité de l’appareil. Ouvrez le journal de diagnostic pour plus de détails.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Sandbox du nœud indisponible: repli sur l'hôte</value>
   </data>
@@ -6287,6 +6299,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>Impossible de lancer le téléchargement</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>IA locale</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>IA locale</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>Configuration requise et installation</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>Exécutez le llama-server natif vérifié en privé sur cet ordinateur. Les modèles ne sont chargés qu'à la demande.</value></data>
   <data name="LocalAiPage_UnavailableInfoBar.Title" xml:space="preserve"><value>L'IA locale n'est pas disponible</value></data>
   <data name="LocalAiPage_UnavailableDetailsButton.Content" xml:space="preserve"><value>Voir pourquoi</value></data>
@@ -6427,7 +6440,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>Pourquoi l'IA locale n'est pas disponible</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>Fermer</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>Cette version de l'IA locale n'inclut pas de runtime llama-server natif pour l'architecture Windows détectée.</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Aucun GPU NVIDIA n'a été signalé par le pilote NVIDIA. Installez ou réparez le pilote NVIDIA, puis réessayez la configuration.</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Cette installation gérée nécessite un GPU NVIDIA compatible et son pilote. Intel Arc et les autres GPU non NVIDIA ne sont pas pris en charge par cette installation. Si cet ordinateur possède également un GPU NVIDIA, vérifiez son pilote et réessayez la configuration.</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>Le modèle sélectionné n'est pas disponible dans cette version de l'IA locale.</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw n'a pas pu lire un identifiant GPU NVIDIA stable, la mémoire, le pilote ou la capacité CUDA.</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} nécessite {1} de mémoire GPU pour les poids du modèle, le cache KV et l'espace de travail d'exécution. OpenClaw a détecté {2}.</value></data>
@@ -7437,24 +7450,26 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
     <value>Le choix de l'emplacement n'est pas disponible. Cette conversation utilisera l'emplacement par défaut du Gateway.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Envoyez un message pour créer cette conversation avant d'utiliser les commandes de cycle de vie.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Actualiser les questions</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Réponse envoyée</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Question annulée</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Question expirée</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Expirée</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Ignorée</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Vérification de l'état de la question.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>En attente de votre réponse</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Ouvrez le chat web pour répondre. Cette question nécessite la sélection de ressources ou des contrôles de stockage de secrets.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Votre réponse</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Ouvrir le lien de la question</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>Impossible d'ouvrir le lien de la question.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Impossible d'envoyer la réponse. Actualisez et réessayez.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnectez-vous et actualisez les questions avant de répondre.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Impossible d'envoyer votre réponse. Réessayez.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnectez-vous pour réessayer.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Envoi en cours...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Envoyer la réponse</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Annuler la question</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Impossible d'actualiser les questions. Réessayez ou ouvrez le chat web.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Cette question a expiré ou la connexion est interrompue. Actualisez avant de répondre.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>La réponse n'a pas été confirmée. Actualisez pour vérifier son état avant de réessayer.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Impossible de lire une question de l'agent. Actualisez ou ouvrez le chat web pour répondre.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Cette question a expiré ou la connexion est interrompue.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>La réponse n'a pas été confirmée. Vérification de son état.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Impossible de lire une question de l'agent. Ouvrez le chat web pour répondre.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Terminé</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>En attente d’approbation…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>En attente de votre réponse</value></data>
@@ -7830,7 +7845,7 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0} h {1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2} s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Cette question est en cours de résolution. Actualisez pour vérifier son état.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Cette question est en cours de résolution. Vérification de son état.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Choisissez une réponse valide pour chaque question.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Rechercher dans OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Rechercher dans OpenClaw</value></data>
@@ -10332,6 +10347,49 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Suivez le travail délégué depuis cette conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets et onglets publiés par cette session.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Aucun panneau n'est encore disponible pour cette conversation.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>La route d’IA locale enregistrée n’a pas pu être vérifiée. Conservez le point de terminaison et réconciliez le Gateway d’origine.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Le Gateway a refusé la configuration du fournisseur d’IA locale ; rien n’a été écrit. Mettez à jour le Gateway OpenClaw et réessayez.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>Le Gateway n’a pas pu confirmer quelle configuration d’IA locale il accepte ; rien n’a été écrit. Reconnectez le Gateway et réessayez.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Demander à OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Réveille-toi, mon ami !</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw n’a pas pu terminer cette action. Vérifiez l’instruction actuelle avant de continuer.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Impossible de connecter votre IA</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Envoyer un message à OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Posez une question sur la configuration, les canaux, les modèles ou un problème</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Continuer</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Copier le code</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Connectez-vous à une Gateway pour demander de l'aide à OpenClaw.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw n’a pas pu terminer l’opération. Vérifiez la conversation avant de continuer.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Ou saisissez votre propre réponse ci-dessous.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>Impossible de charger l’historique récent de la conversation. Reconnectez-vous si nécessaire, puis sélectionnez Réessayer avant de continuer.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>Impossible d'ouvrir le lien.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Chargement de la conversation…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>Non</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>Aucun</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Votre message n'a pas été envoyé. Vérifiez la connexion et réessayez.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Ouvrir le lien</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Aucune option n'est disponible pour cette étape. Ouvrez l’interface de contrôle pour continuer.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Ouvrir l’interface de contrôle</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Statut de livraison inconnu</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Non envoyé</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>Nous n’avons pas pu confirmer la réponse. Vérifiez la conversation avant de renvoyer votre message ; il ne sera pas renvoyé automatiquement.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>Nous n’avons pas pu confirmer la réponse. Reconnectez-vous si nécessaire, puis sélectionnez Réessayer pour actualiser la conversation ; votre message ne sera pas renvoyé.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Impossible de restaurer la conversation après cette action. Reconnectez-vous si nécessaire, puis sélectionnez Réessayer pour la recharger ; l’action ne sera pas renvoyée.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Impossible de démarrer Ask OpenClaw. Reconnectez-vous si nécessaire, puis sélectionnez Réessayer pour démarrer une nouvelle conversation.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Saisissez la valeur. Elle ne sera pas affichée.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Valeur masquée envoyée</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw a démarré une nouvelle conversation. Renvoyez votre message pour continuer.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>Configurer l'IA</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Envoyer</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Valider</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>Cette Gateway ne prend pas en charge Demander à OpenClaw.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Cette étape n'est pas encore prise en charge dans l'application Windows. Continuez dans l'interface de contrôle web ou annulez-la.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Oui</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (recommandé)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>Le code expire dans {0} minutes.</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>Tâches suggérées</value>
   </data>

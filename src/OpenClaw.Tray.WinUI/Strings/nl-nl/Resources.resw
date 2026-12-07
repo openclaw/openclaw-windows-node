@@ -5844,6 +5844,18 @@ Open Kanalen in het webdashboard.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} gekopieerd naar klembord.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Controleer de identiteitsstatus. Als er een fout is, los die dan op en open de sectie voor apparaatidentiteit opnieuw. Probeer daarna {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Het klembord is niet beschikbaar. Sluit apps die het klembord blokkeren en probeer {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Geen apparaatsleutelbestand</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>De apparaatidentiteit kon niet worden gelezen. Open het diagnoselogboek voor meer informatie.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Node-sandbox niet beschikbaar: host-fallback</value>
   </data>
@@ -6288,6 +6300,7 @@ Open Kanalen in het webdashboard.</value>
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>Kan de download niet starten</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>Lokale AI</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>Lokale AI</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>Vereisten en installatie</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>Voer de geverifieerde native llama-server privé uit op deze computer. Modellen worden alleen op aanvraag geladen.</value></data>
   <data name="LocalAiPage_UnavailableInfoBar.Title" xml:space="preserve"><value>Lokale AI is niet beschikbaar</value></data>
   <data name="LocalAiPage_UnavailableDetailsButton.Content" xml:space="preserve"><value>Bekijk waarom</value></data>
@@ -6428,7 +6441,7 @@ Open Kanalen in het webdashboard.</value>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>Waarom lokale AI niet beschikbaar is</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>Sluiten</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>Deze release van lokale AI bevat geen native llama-server-runtime voor de gedetecteerde Windows-architectuur.</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Er is geen NVIDIA-GPU gerapporteerd door het NVIDIA-stuurprogramma. Installeer of herstel het NVIDIA-stuurprogramma en probeer de installatie opnieuw.</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Deze beheerde installatie vereist een compatibele NVIDIA-GPU en bijbehorend stuurprogramma. Intel Arc en andere niet-NVIDIA-GPU's worden niet ondersteund door deze installatie. Als deze computer ook een NVIDIA-GPU heeft, controleer dan het stuurprogramma en probeer de installatie opnieuw.</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>Het geselecteerde model is niet beschikbaar in deze release van lokale AI.</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw kon geen stabiele NVIDIA-GPU-id, geheugen, stuurprogramma of CUDA-mogelijkheid lezen.</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} vereist {1} GPU-geheugen voor modelgewichten, KV-cache en runtime-werkruimte. OpenClaw detecteerde {2}.</value></data>
@@ -7438,24 +7451,26 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
     <value>Locatiekeuze is niet beschikbaar. Deze chat gebruikt de standaardlocatie van de Gateway.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Stuur een bericht om deze chat te maken voordat u levenscyclusopdrachten gebruikt.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Vragen vernieuwen</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Vraag beantwoord</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Vraag geannuleerd</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Vraag verlopen</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Verlopen</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Overgeslagen</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Niet beschikbaar</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Status van de vraag wordt gecontroleerd.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>Wachten op uw antwoord</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Open de webchat om deze vraag te beantwoorden. Hiervoor zijn resourceselectie of besturingselementen voor geheimenopslag nodig.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Uw antwoord</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Vraaglink openen</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>De vraaglink kon niet worden geopend.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Het antwoord kon niet worden verzonden. Vernieuw en probeer opnieuw.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Maak opnieuw verbinding en vernieuw de vragen voordat u antwoordt.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Uw antwoord kon niet worden verzonden. Probeer het opnieuw.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Maak opnieuw verbinding om het opnieuw te proberen.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Verzenden...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Antwoord verzenden</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Vraag annuleren</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Vragen konden niet worden vernieuwd. Probeer opnieuw of open de webchat.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Deze vraag is verlopen of de verbinding is verbroken. Vernieuw voordat u antwoordt.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Het antwoord is niet bevestigd. Vernieuw om de status te controleren voordat u opnieuw probeert.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Een vraag van de agent kon niet worden gelezen. Vernieuw of open de webchat om te antwoorden.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Deze vraag is verlopen of de verbinding is verbroken.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Het antwoord is niet bevestigd. De status wordt gecontroleerd.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Een vraag van de agent kon niet worden gelezen. Open de webchat om te antwoorden.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Voltooid</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>Wachten op goedkeuring…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Wachten op uw antwoord</value></data>
@@ -7831,7 +7846,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0} u {1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2} s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Deze vraag wordt afgehandeld. Vernieuw om de status te controleren.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Deze vraag wordt afgehandeld. De status wordt gecontroleerd.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Kies een geldig antwoord voor elke vraag.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Zoeken in OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Zoeken in OpenClaw</value></data>
@@ -10333,6 +10348,49 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Volg gedelegeerd werk vanuit dit gesprek.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets en tabbladen die deze sessie heeft gepubliceerd.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Er zijn nog geen panelen beschikbaar voor dit gesprek.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>De opgeslagen route voor Lokale AI kon niet worden geverifieerd. Behoud het eindpunt en herstel de oorspronkelijke Gateway.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>De Gateway heeft de providerconfiguratie voor Lokale AI geweigerd; er is niets weggeschreven. Werk de OpenClaw Gateway bij en probeer het opnieuw.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>De Gateway kon niet bevestigen welke configuratie voor Lokale AI hij accepteert; er is niets weggeschreven. Maak opnieuw verbinding met de Gateway en probeer het opnieuw.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Vraag het OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Word wakker, mijn vriend!</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw kon deze actie niet voltooien. Controleer de huidige vraag voordat u doorgaat.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Kan uw AI niet verbinden</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Annuleren</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Bericht aan OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Vraag naar installatie, kanalen, modellen of een probleem</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Doorgaan</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Code kopiëren</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Maak verbinding met een Gateway om OpenClaw om hulp te vragen.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw kon de bewerking niet voltooien. Controleer het gesprek voordat u doorgaat.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Of typ hieronder uw eigen antwoord.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>De nieuwste gespreksgeschiedenis kan niet worden geladen. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen voordat u verdergaat.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>De link kan niet worden geopend.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Gesprek laden…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>Nee</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>Geen</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Uw bericht is niet verzonden. Controleer de verbinding en probeer het opnieuw.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Link openen</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Er zijn geen opties beschikbaar voor deze stap. Open de Control UI om verder te gaan.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Control UI openen</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Bezorgstatus onbekend</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Niet verzonden</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Controleer het gesprek voordat u opnieuw verzendt; uw bericht wordt niet automatisch opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>We konden het antwoord niet bevestigen. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het gesprek te vernieuwen; uw bericht wordt niet opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Het gesprek kon na deze actie niet worden hersteld. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om het opnieuw te laden; de actie wordt niet opnieuw verzonden.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Ask OpenClaw kon niet worden gestart. Maak indien nodig opnieuw verbinding en kies Opnieuw proberen om een nieuw gesprek te starten.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Voer de waarde in. Deze wordt niet weergegeven.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Verborgen waarde verzonden</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw is een nieuw gesprek begonnen. Stuur uw bericht opnieuw om door te gaan.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>AI instellen</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Verzenden</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Bevestigen</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>Deze Gateway ondersteunt Vraag het OpenClaw niet.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Deze stap wordt nog niet ondersteund in de Windows-app. Ga verder in de webbeheerinterface of annuleer de stap.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Ja</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (aanbevolen)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>De code verloopt over {0} minuten.</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>Voorgestelde taken</value>
   </data>

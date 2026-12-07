@@ -10,8 +10,12 @@ public sealed record GatewayTaskSuggestion(string Id, string Title, string Promp
 public sealed record GatewayTaskSuggestionList(bool IsSupported, IReadOnlyList<GatewayTaskSuggestion> Suggestions);
 public sealed record GatewayTaskAcceptance(string TaskId, string Mode, string? CloudProfileId = null, string? Cwd = null);
 
-/// <summary>A read-only preflight rejected the cloud profile before task acceptance was dispatched.</summary>
-public sealed class GatewayTaskCloudProfileException() : InvalidOperationException("Choose a configured cloud profile before launching this task.");
+/// <summary>A read-only cloud preflight failed before task acceptance was dispatched.</summary>
+public sealed class GatewayTaskCloudProfileException(Exception? innerException)
+    : InvalidOperationException("Choose a configured cloud profile before launching this task.", innerException)
+{
+    public GatewayTaskCloudProfileException() : this(null) { }
+}
 
 /// <summary>Validates data before displaying Gateway-authored text as plain native content.</summary>
 public static class GatewayTaskSuggestions

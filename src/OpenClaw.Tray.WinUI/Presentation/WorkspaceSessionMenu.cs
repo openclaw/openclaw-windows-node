@@ -161,6 +161,13 @@ internal static class WorkspaceSessionMenu
         ];
     }
 
+    public static IReadOnlyList<WorkspaceSessionMenuEntry> BuildRowActions(WorkspaceSessionMenuState state) =>
+        Build(state)
+            .Where(entry => entry.Kind == WorkspaceSessionMenuEntryKind.Item
+                && entry.IsEnabled
+                && entry.Action is WorkspaceSessionMenuAction.TogglePin or WorkspaceSessionMenuAction.ToggleArchive)
+            .ToArray();
+
     private static IReadOnlyList<WorkspaceSessionMenuEntry> BuildArchived(
         WorkspaceSessionMenuState state, bool gw, bool canLifecycle) =>
     [

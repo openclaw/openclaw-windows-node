@@ -5843,6 +5843,18 @@
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} 已複製到剪貼簿。</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>檢查身分狀態。如果顯示錯誤，請解決錯誤並重新開啟裝置身分區段。然後再次嘗試複製 {0}。</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>剪貼簿無法使用。請關閉占用剪貼簿的應用程式，然後再次嘗試複製 {0}。</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>沒有裝置金鑰檔案</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>無法讀取裝置身分。請開啟診斷記錄查看詳細資料。</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>節點沙箱無法使用: 回退到主機</value>
   </data>
@@ -6287,6 +6299,7 @@
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>無法開始下載</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>本機 AI</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>本機 AI</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>需求與安裝指南</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>在這部電腦上私密執行經過驗證的原生 llama-server。模型只會在收到要求時載入。</value></data>
   <data name="LocalAiPage_UnavailableInfoBar.Title" xml:space="preserve"><value>本機 AI 無法使用</value></data>
   <data name="LocalAiPage_UnavailableDetailsButton.Content" xml:space="preserve"><value>查看原因</value></data>
@@ -6427,7 +6440,7 @@
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>本機 AI 無法使用的原因</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>關閉</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>此本機 AI 版本不包含適用於偵測到的 Windows 架構的原生 llama-server 執行階段。</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>NVIDIA 驅動程式未回報任何 NVIDIA GPU。請安裝或修復 NVIDIA 驅動程式,然後再試一次設定。</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>此受管理安裝需要相容的 NVIDIA GPU 及其驅動程式。此安裝不支援 Intel Arc 和其他非 NVIDIA GPU。如果這部電腦也配備 NVIDIA GPU，請檢查其驅動程式，然後再試一次設定。</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>所選模型在此本機 AI 版本中無法使用。</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw 無法讀取穩定的 NVIDIA GPU 識別碼、記憶體、驅動程式或 CUDA 能力。</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} 需要 {1} 的 GPU 記憶體,用於模型權重、KV 快取和執行階段工作區。OpenClaw 偵測到 {2}。</value></data>
@@ -7437,24 +7450,26 @@
     <value>位置選項無法使用。此聊天將使用 Gateway 的預設位置。</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>請先傳送訊息以建立此聊天，再使用對話生命週期命令。</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>重新整理問題</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>問題已回答</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>問題已取消</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>問題已過期</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>已過期</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>已略過</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>無法使用</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>正在檢查問題狀態。</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>等待您的回答</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>請開啟網頁版聊天回答此問題。此問題需要資源選擇或機密儲存控制項。</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>您的回答</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>開啟問題連結</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>無法開啟問題連結。</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>無法傳送回答。請重新整理後再試。</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>請重新連線並重新整理問題後再回答。</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>無法提交您的回答。請再試一次。</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>請重新連線後再試一次。</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>正在提交...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>提交回答</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>取消問題</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>無法重新整理問題。請再試一次或開啟網頁版聊天。</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>此問題已過期或連線已中斷。請重新整理後再回答。</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>回答尚未確認。請重新整理以檢查狀態後再試。</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>無法讀取代理程式的問題。請重新整理或開啟網頁版聊天作答。</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>此問題已過期或連線已中斷。</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>回答尚未確認。正在檢查狀態。</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>無法讀取代理程式的問題。請開啟網頁版聊天作答。</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>已完成</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>正在等待核准…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>等待您的回答</value></data>
@@ -7830,7 +7845,7 @@
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0}小時 {1}分 {2}秒</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1}分 {2}秒</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2}秒</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>正在處理此問題。請重新整理以查看其狀態。</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>正在處理此問題。正在檢查狀態。</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>請為每個問題選擇有效的答案。</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>搜尋 OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>搜尋 OpenClaw</value></data>
@@ -10332,6 +10347,49 @@
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>追蹤此對話中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此工作階段發布的小工具和索引標籤。</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此對話尚無可用的面板。</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>無法驗證已儲存的本機 AI 路由。請保留端點並協調原始 Gateway 的設定。</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Gateway 拒絕了本機 AI 提供者設定，未寫入任何內容。請更新 OpenClaw Gateway 後再試一次。</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>Gateway 無法確認它接受哪種本機 AI 設定，未寫入任何內容。請重新連線 Gateway 後再試一次。</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>詢問 OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>醒醒，我的朋友！</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw 無法完成此操作。繼續之前，請查看目前的提示。</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>無法連線您的 AI</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>傳訊息給 OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>詢問設定、頻道、模型或遇到的問題</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>繼續</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>複製程式碼</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>連線到閘道以向 OpenClaw 尋求協助。</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw 無法完成此操作。繼續之前，請檢查對話。</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>或在下方輸入您自己的回答。</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>無法載入最新的對話記錄。如需重新連線，請先連線，然後選取「重試」再繼續。</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>無法開啟連結。</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>正在載入對話…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>否</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>無</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>您的訊息未送出。請檢查連線後再試一次。</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>開啟連結</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>此步驟沒有可用選項。請開啟 Control UI 以繼續。</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>開啟 Control UI</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>傳送狀態不明</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>未傳送</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>無法確認回覆。再次傳送之前，請檢查對話；系統不會自動重新傳送您的訊息。</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>無法確認回覆。如需重新連線，請先連線，然後選取「重試」以重新整理對話；系統不會重新傳送您的訊息。</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>此操作後無法還原對話。如需重新連線，請先連線，然後選取「重試」以重新載入；系統不會再次傳送此操作。</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>重試</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>無法啟動 Ask OpenClaw。如需重新連線，請先連線，然後選取「重試」以開始新的對話。</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>輸入值。該值不會顯示。</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>已傳送隱藏的值</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw 已開始新的對話。請重新傳送訊息以繼續。</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>設定 AI</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>傳送</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>提交</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>此閘道不支援詢問 OpenClaw。</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Windows 應用程式尚不支援此步驟。請在網頁控制介面中繼續，或取消此步驟。</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>是</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0}（建議）</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>代碼將在 {0} 分鐘後過期。</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>建議的工作</value>
   </data>

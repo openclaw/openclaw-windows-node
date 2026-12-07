@@ -13,6 +13,16 @@
             <DataTemplate x:Key="AgentIdentityTemplate">
                 <controls:AgentIdentityBadge/>
             </DataTemplate>
+            <!-- Session row Pin/Archive: faded at rest like the web's muted actions; the subtle button's
+                 pointer-over and pressed states brighten them. -->
+            <Style x:Key="WorkspaceSessionActionButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}"/>
+                <Setter Property="Width" Value="24"/>
+                <Setter Property="Height" Value="24"/>
+                <Setter Property="MinWidth" Value="24"/>
+                <Setter Property="MinHeight" Value="24"/>
+                <Setter Property="Padding" Value="0"/>
+            </Style>
         </Grid.Resources>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="ShellLeadColumn" Width="256"/>
@@ -39,11 +49,26 @@
                     <Border x:Name="SessionTitleHost" Margin="16,0,8,0" Height="48"
                             HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed"
                             TitleBar.IsDragRegion="False" SizeChanged="OnSessionTitleSizeChanged">
-                        <TextBlock x:Name="SessionTitleText" MaxWidth="200" VerticalAlignment="Center"
-                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                   AutomationProperties.AutomationId="WorkspaceSessionTitle"/>
+                        <Grid TitleBar.IsDragRegion="False">
+                            <TextBlock x:Name="SessionTitleText" MaxWidth="200" VerticalAlignment="Center"
+                                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.AutomationId="WorkspaceSessionTitle"/>
+                            <!-- Home's two tabs replace the session title on the main chat and the helper. Like the
+                                 web hub tabs, they are quiet text with an accent bar under the selected one. The
+                                 negative margin hangs the first item's padding into the gutter so its label lines
+                                 up with the session title it replaces. -->
+                            <SelectorBar x:Name="HomeTabs" Visibility="Collapsed" VerticalAlignment="Center"
+                                         Margin="-12,0,0,0" Padding="0" TitleBar.IsDragRegion="False"
+                                         SelectionChanged="OnHomeTabSelectionChanged"
+                                         AutomationProperties.AutomationId="WorkspaceHomeTabs">
+                                <SelectorBarItem x:Name="HomeTabHome"
+                                                 AutomationProperties.AutomationId="WorkspaceHomeTab_Home"/>
+                                <SelectorBarItem x:Name="HomeTabAskOpenClaw"
+                                                 AutomationProperties.AutomationId="WorkspaceHomeTab_AskOpenClaw"/>
+                            </SelectorBar>
+                        </Grid>
                     </Border>
                     <!-- Tracks the side panel's tab list so it stays clickable; the rest of the bar stays draggable. -->
                     <Canvas x:Name="TitleBarPassthroughCanvas">
@@ -227,7 +252,7 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <Grid x:Name="ReopenPaneSlot" Height="56" Visibility="Collapsed"/>
-                <InfoBar x:Name="OperationInfo" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Error"
+                <InfoBar x:Name="OperationInfo" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Error" Closed="OnOperationClosed"
                          AutomationProperties.AutomationId="WorkspaceOperationFeedback"/>
                 <Grid x:Name="ContentHost" Grid.Row="2" AutomationProperties.AutomationId="WorkspaceContent"/>
             </Grid>
@@ -245,7 +270,7 @@
         <Grid x:Name="SettingsSection" Grid.ColumnSpan="2" Visibility="Collapsed"
               AutomationProperties.AutomationId="WorkspaceSettingsHost">
             <InfoBar x:Name="EmbeddedOperationInfo" Canvas.ZIndex="1" IsOpen="False" IsClosable="True"
-                     Severity="Error" VerticalAlignment="Top" Closed="OnEmbeddedOperationClosed"
+                     Severity="Error" VerticalAlignment="Top" Closed="OnOperationClosed"
                      AutomationProperties.AutomationId="WorkspaceEmbeddedOperationFeedback"/>
         </Grid>
         <!-- Opted-in page backdrops extend under this chrome; the pane buttons must stay above them. -->

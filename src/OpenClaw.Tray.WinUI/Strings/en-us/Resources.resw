@@ -5851,6 +5851,18 @@ Open Channels in the web dashboard.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copied to clipboard.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying {0} again.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>The clipboard is unavailable. Close any app holding the clipboard and try copying {0} again.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>No device key file</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Device identity could not be read. Open the diagnostics log for details.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Node Sandbox unavailable: host fallback</value>
   </data>
@@ -6359,6 +6371,7 @@ Open Channels in the web dashboard.</value>
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>Couldn't start the download</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>Local AI</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>Local AI</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>Requirements and setup</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>Run the verified native llama-server privately on this computer. Models load only when requested.</value></data>
   <data name="LocalAiPage_UnavailableInfoBar.Title" xml:space="preserve"><value>Local AI is not available</value></data>
   <data name="LocalAiPage_UnavailableDetailsButton.Content" xml:space="preserve"><value>See why</value></data>
@@ -6499,7 +6512,7 @@ Open Channels in the web dashboard.</value>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>Why Local AI is unavailable</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>Close</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>This Local AI release does not include a native llama-server runtime for the detected Windows architecture.</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>No NVIDIA GPU was reported by the NVIDIA driver. Install or repair the NVIDIA driver, then try setup again.</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>This managed setup requires a compatible NVIDIA GPU and driver. Intel Arc and other non-NVIDIA GPUs are not supported by this setup. If this computer also has an NVIDIA GPU, check its driver and try setup again.</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>The selected model is not available in this Local AI release.</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw could not read all required GPU, system memory, or disk facts. Recheck to try again.</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} requires {1} of GPU memory for model weights, KV cache, and runtime workspace. OpenClaw detected {2}.</value></data>
@@ -7508,24 +7521,26 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
     <value>Location choices are unavailable. This chat will use the Gateway's default location.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Send a message to create this chat before using lifecycle commands.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Refresh questions</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Question answered</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Question cancelled</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Question expired</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Expired</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Checking question status.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>Waiting for your answer</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Open web chat to answer this question. It requires resource selection or secret-store controls.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Your answer</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Open question link</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>The question link could not be opened.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>The answer could not be sent. Refresh and try again.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnect and refresh questions before answering.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Could not submit your answer. Try again.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconnect to try again.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Submitting...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Submit answer</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Cancel question</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Questions could not be refreshed. Retry or open web chat.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>This question is expired or disconnected. Refresh before answering.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>The answer was not confirmed. Refresh to check its status before retrying.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>An agent question could not be read. Refresh or open web chat to respond.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>This question is expired or disconnected.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>The answer was not confirmed. Checking its status.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>An agent question could not be read. Open web chat to respond.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Finished</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>Waiting for approval…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Waiting for your answer</value></data>
@@ -7901,7 +7916,7 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0}h {1}m {2}s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1}m {2}s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2}s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>This question is being resolved. Refresh to check its status.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>This question is being resolved. Checking its status.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Choose a valid answer for each question.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Search OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Search OpenClaw</value></data>
@@ -10403,6 +10418,49 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Follow delegated work from this conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets and tabs this session published.</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>No panels are available for this conversation yet.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>The saved Local AI route could not be verified. Preserve the endpoint and reconcile the original Gateway.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>The Gateway rejected the Local AI provider configuration, so nothing was written. Update the OpenClaw Gateway and retry.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>The Gateway could not confirm which Local AI configuration it accepts, so nothing was written. Reconnect the Gateway and retry.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Ask OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Wake up, my friend!</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw couldn't complete that action. Review the current prompt before continuing.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Couldn't connect your AI</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Message OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Ask about setup, channels, models, or a problem</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Continue</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Copy code</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Connect to a Gateway to ask OpenClaw for help.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw couldn't complete the operation. Review the conversation before continuing.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Or type your own answer below.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>The latest conversation history couldn't be loaded. Reconnect if needed, then select Try again before continuing.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>The link couldn't be opened.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Loading the conversation…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>No</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>None</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Your message wasn't sent. Check the connection and try again.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Open link</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>No options are available for this step. Open the Control UI to continue.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Open Control UI</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Delivery status unknown</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Not sent</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>We couldn't confirm the reply. Review the conversation before sending again; your message won't be resent.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>We couldn't confirm the reply. Reconnect if needed, then select Try again to refresh the conversation; your message won't be resent.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>The conversation couldn't be restored after that action. Reconnect if needed, then select Try again to reload it; the action won't be sent again.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Try again</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Ask OpenClaw couldn't be started. Reconnect if needed, then select Try again to start a new conversation.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Enter the value. It won't be shown.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Sent a hidden value</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw started a new conversation. Send your message again to continue.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>Set up AI</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Send</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Submit</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>This Gateway doesn't support Ask OpenClaw.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>This step isn't supported in the Windows app yet. Continue in the Control UI or cancel it.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (recommended)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>The code expires in {0} minutes.</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>Suggested tasks</value>
   </data>
