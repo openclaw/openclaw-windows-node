@@ -2130,6 +2130,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             evt,
             threadId,
             ProjectionContext());
+        var retainedTerminal = !terminal && transition.CompletionPhase is not null;
         if (!transition.Process)
         {
             if (transition.DroppedTerminalReason is { } droppedReason)
@@ -2140,6 +2141,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         }
 
         ObserveThroughput(threadId, evt, transition);
+        if (retainedTerminal)
+            _throughput.EndRun(threadId);
 
         HandleOpenedLifecycle(
             threadId,
@@ -2194,7 +2197,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
         if (transition.Suppressed)
         {
-            if (terminal)
+            if (terminal || retainedTerminal)
                 ScheduleQueuedSendDrain(threadId);
             return;
         }
@@ -2202,7 +2205,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var mapped = transition.MappedEvent;
         if (mapped is null)
         {
-            if (terminal)
+            if (terminal || retainedTerminal)
                 ScheduleQueuedSendDrain(threadId);
             return;
         }
@@ -2211,7 +2214,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             _telemetry.ObserveInboundOutput(threadId, evt.RunId, outputKind);
         if (transition.ToolMetadata is { } toolMetadata)
             _metadataStore.CacheTool(toolMetadata);
-        if (terminal)
+        if (terminal || retainedTerminal)
             ScheduleQueuedSendDrain(threadId);
     }
 
@@ -2348,6 +2351,22 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             opened.DeferredAbortRunId,
             opened.DeferredAbortCount,
             runtimeGeneration);
+        if (opened.SettledSnapshot is not null)
+            Publish(opened.SettledSnapshot);
+        if (opened.CompletionPhase is not null)
+        {
+            _throughput.EndRun(threadId);
+            var completion = _telemetry.PrepareFinishByRunId(
+                opened.CompletedRunId,
+                opened.CompletionPhase == "error"
+                    ? ChatTelemetryOutcome.Failure
+                    : ChatTelemetryOutcome.Success,
+                opened.CompletionPhase == "error"
+                    ? ChatTurnTelemetryReason.LifecycleError
+                    : ChatTurnTelemetryReason.LifecycleEnd);
+            _telemetry.CompletePreparedTurn(completion);
+            ScheduleQueuedSendDrain(threadId);
+        }
     }
 
     private void RaiseKeylessEventDiagnosticOnce()

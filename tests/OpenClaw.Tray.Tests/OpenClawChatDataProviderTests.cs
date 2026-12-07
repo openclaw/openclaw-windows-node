@@ -7570,6 +7570,103 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Reset_TerminalBeforeEcho_PublishesIdleSnapshotAndSendsQueuedFollowUp()
+    {
+        Func<Task>? drain = null;
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            new[] { MainSession() },
+            queueDrainScheduler: work =>
+            {
+                drain = work;
+                return Task.CompletedTask;
+            });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+
+            await provider.SendMessageAsync("main", "hello");
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+            await provider.SendMessageAsync("main", "next");
+            Assert.Equal(["hello"], bridge.SentMessages);
+            Assert.Contains(GetQueuedMessages(snapshots[^1], "main"), queued => queued.Text == "next");
+
+            var when = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "new-run");
+            start.Ts = when;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "new-run");
+            end.Ts = when + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            Assert.Equal(["hello"], bridge.SentMessages);
+
+            snapshots.Clear();
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = when + 2,
+            });
+
+            Assert.NotEmpty(snapshots);
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+            Assert.NotNull(drain);
+            await drain!();
+            Assert.Equal(["hello", "next"], bridge.SentMessages);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_EndBeforeStart_PublishesSettledSnapshotAndIgnoresReplay()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+            await provider.SendMessageAsync("main", "hello");
+
+            var when = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "new-run");
+            end.Ts = when;
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "new-run");
+            start.Ts = when + 1;
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = when + 2,
+            });
+            snapshots.Clear();
+            bridge.RaiseAgent(start);
+
+            Assert.NotEmpty(snapshots);
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+            var published = snapshots.Count;
+            var replay = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "new-run");
+            replay.Ts = when + 3;
+            bridge.RaiseAgent(replay);
+            Assert.Equal(published, snapshots.Count);
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+        }
+    }
+
+    [Fact]
     public async Task SessionResetCompletion_DropsLiveEventsFromPreResetSubmittedRun()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
