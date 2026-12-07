@@ -10377,8 +10377,6 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Omgeving</value></data>
   <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Opslagplaats</value></data>
   <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Vertakking</value></data>
-  <data name="Chat_SessionDetails_ExecutionNode" xml:space="preserve"><value>Uitvoeringsknooppunt</value></data>
-  <data name="Chat_SessionDetails_EnvironmentUnavailable" xml:space="preserve"><value>Er is geen omgevingsinformatie beschikbaar voor deze sessie.</value></data>
   <data name="Chat_SessionDetails_People" xml:space="preserve"><value>Personen</value></data>
   <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Eigenaar</value></data>
   <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Aangemaakt door</value></data>
@@ -10413,8 +10411,6 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>Vernieuwen is niet bevestigd. Opnieuw proberen gebruikt hetzelfde verzoek.</value></data>
   <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>De voortgangsactie is niet bevestigd. De nieuwste kaart wordt gecontroleerd.</value></data>
   <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Laden…</value></data>
-  <data name="Chat_SessionDetails_Partial" xml:space="preserve"><value>Sommige gegevens ontbreken mogelijk.</value></data>
-  <data name="Chat_SessionDetails_Pending" xml:space="preserve"><value>Wordt nog berekend.</value></data>
   <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>Je hebt geen toestemming om dit te bekijken.</value></data>
   <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>Deze informatie is niet beschikbaar.</value></data>
   <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Deze informatie kan niet worden geladen.</value></data>

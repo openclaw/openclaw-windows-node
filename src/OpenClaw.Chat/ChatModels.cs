@@ -127,7 +127,6 @@ public record ChatThread
     public string? Workspace { get; init; }
     public string? Repository { get; init; }
     public string? Branch { get; init; }
-    public string? ExecutionNode { get; init; }
     public string? HostName { get; init; }
     public string? Compute { get; init; }
     public string? ProfileName { get; init; }

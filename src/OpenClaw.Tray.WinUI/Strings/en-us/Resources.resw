@@ -10447,8 +10447,6 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Environment</value></data>
   <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Repository</value></data>
   <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Branch</value></data>
-  <data name="Chat_SessionDetails_ExecutionNode" xml:space="preserve"><value>Execution node</value></data>
-  <data name="Chat_SessionDetails_EnvironmentUnavailable" xml:space="preserve"><value>Environment information isn't available for this session.</value></data>
   <data name="Chat_SessionDetails_People" xml:space="preserve"><value>People</value></data>
   <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Owner</value></data>
   <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Created by</value></data>
@@ -10483,8 +10481,6 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>Refresh was not confirmed. Retry uses the same request.</value></data>
   <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>The progress action was not confirmed. The latest card is being checked.</value></data>
   <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Loading…</value></data>
-  <data name="Chat_SessionDetails_Partial" xml:space="preserve"><value>Some details may be missing.</value></data>
-  <data name="Chat_SessionDetails_Pending" xml:space="preserve"><value>Still being calculated.</value></data>
   <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>You don't have permission to view this.</value></data>
   <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>This information is unavailable.</value></data>
   <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Couldn't load this information.</value></data>

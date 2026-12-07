@@ -692,6 +692,29 @@ public sealed class ChatConversationPanelStateTests
         Assert.Equal(1, changes);
     }
 
+    [Fact]
+    public void TitleRow_KeepsTheDetailsCardOneGapBelowIt()
+    {
+        var state = new ChatConversationPanelState();
+        var details = state.SessionDetails;
+        var moves = 0;
+        details.Changed += () => moves++;
+
+        // The workspace's 56px title row extends over a conversation that starts 32px below the window top.
+        state.SetTitleRow(56, 140);
+        Assert.Equal(1, moves);
+        Assert.Equal(56 + ChatSessionDetailsState.CardGap, 32 + details.TopFor(32));
+        // A banner that pushes the conversation below the row leaves only the plain gap.
+        Assert.Equal(ChatSessionDetailsState.CardGap, details.TopFor(200));
+
+        // Other caption-row changes do not move the card; withdrawing the row does.
+        state.SetTitleRow(56, 200);
+        Assert.Equal(1, moves);
+        state.SetTitleRow(0, 200);
+        Assert.Equal(2, moves);
+        Assert.Equal(ChatSessionDetailsState.CardGap, details.TopFor(32));
+    }
+
     [Theory]
     [InlineData("run")]
     [InlineData("call")]

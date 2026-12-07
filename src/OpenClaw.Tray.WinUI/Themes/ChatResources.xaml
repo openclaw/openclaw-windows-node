@@ -455,58 +455,60 @@
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
     </Style>
-    <!-- The title bar's Details toggle, after the web chat's icon-only .chat-details-toggle, with the side
-         panel tabs' hover and selected fills. A ToggleButton raises combined CommonStates names. -->
+    <!-- The title bar's Details toggle, after the web chat header's 28px icon-only .chat-details-toggle
+         (ui/src/styles/chat/startup-layout.css@66e3d4d0, L523-L555), with the side panel tabs' corners, hover and selected fills.
+         The fill stays 28px inside the 40px title bar hit target. A ToggleButton raises combined CommonStates names. -->
     <Style x:Key="ChatTitleBarToggleStyle" TargetType="ToggleButton">
         <Setter Property="Background" Value="{ThemeResource SubtleButtonBackground}" />
         <Setter Property="Foreground" Value="{ThemeResource SubtleButtonForeground}" />
-        <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+        <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualMargin" Value="-3" />
+        <Setter Property="FocusVisualMargin" Value="3" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <ContentPresenter x:Name="ContentPresenter" Background="{TemplateBinding Background}"
-                                      Foreground="{TemplateBinding Foreground}" CornerRadius="{TemplateBinding CornerRadius}"
-                                      Padding="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
-                                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                      AutomationProperties.AccessibilityView="Raw">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Fill" Width="28" Height="28" Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}" />
+                        <ContentPresenter x:Name="ContentPresenter" Foreground="{TemplateBinding Foreground}"
+                                          Content="{TemplateBinding Content}" HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
                                 <VisualState x:Name="PointerOver">
                                     <VisualState.Setters>
-                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatToolActionHoverBrush}" />
+                                        <Setter Target="Fill.Background" Value="{ThemeResource ChatToolActionHoverBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatToolActionHoverForegroundBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <VisualState.Setters>
-                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatToolActionHoverBrush}" />
+                                        <Setter Target="Fill.Background" Value="{ThemeResource ChatToolActionHoverBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatToolActionHoverForegroundBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Checked">
                                     <VisualState.Setters>
-                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
+                                        <Setter Target="Fill.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatPanelTabSelectedTextBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPointerOver">
                                     <VisualState.Setters>
-                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
+                                        <Setter Target="Fill.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatPanelTabSelectedTextBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPressed">
                                     <VisualState.Setters>
-                                        <Setter Target="ContentPresenter.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
+                                        <Setter Target="Fill.Background" Value="{ThemeResource ChatPanelTabSelectedBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ChatPanelTabSelectedTextBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                    </ContentPresenter>
+                    </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

@@ -10376,8 +10376,6 @@
   <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>环境</value></data>
   <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>存储库</value></data>
   <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>分支</value></data>
-  <data name="Chat_SessionDetails_ExecutionNode" xml:space="preserve"><value>执行节点</value></data>
-  <data name="Chat_SessionDetails_EnvironmentUnavailable" xml:space="preserve"><value>此会话没有可用的环境信息。</value></data>
   <data name="Chat_SessionDetails_People" xml:space="preserve"><value>参与者</value></data>
   <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>所有者</value></data>
   <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>创建者</value></data>
@@ -10412,8 +10410,6 @@
   <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>刷新结果尚未确认。重试会使用相同请求。</value></data>
   <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>进度操作尚未确认。正在检查最新卡片。</value></data>
   <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>正在加载…</value></data>
-  <data name="Chat_SessionDetails_Partial" xml:space="preserve"><value>部分详细信息可能缺失。</value></data>
-  <data name="Chat_SessionDetails_Pending" xml:space="preserve"><value>仍在计算。</value></data>
   <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>你没有查看此内容的权限。</value></data>
   <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>此信息不可用。</value></data>
   <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>无法加载此信息。</value></data>

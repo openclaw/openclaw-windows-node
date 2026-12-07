@@ -79,7 +79,6 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
     private const string DiffIcon = "M12 3v14M5 10h14M5 21h14";
     private const string Folder = "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z";
     private const string GitBranch = "M4 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M16 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M4 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M6 7v10M8 9h5a5 5 0 0 0 5-5";
-    private const string Monitor = "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2zM8 21h8M12 17v4";
     private const string SquareTerminal = "M7 11l2-2-2-2M11 13h4M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2z";
     private const string Clock = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 6v6l4 2";
     private const string Pause = "M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1V5a1 1 0 0 1 1 -1zM7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1H7a1 1 0 0 1 -1 -1V5a1 1 0 0 1 1 -1z";
@@ -190,22 +189,17 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
             _setElementDark(root.ActualTheme == ElementTheme.Dark);
     }
 
-    /// <summary>The thread carries environment facts, so the card has content before any read finishes.</summary>
-    internal static bool HasEnvironment(ChatThread? thread) => thread is not null
-        && (Display(thread.Repository) ?? Display(thread.Branch) ?? Display(thread.ExecutionNode)) is not null;
-
     private Element? PeopleSection(ChatSessionDetailsSnapshot details)
     {
+        // Like the web, People shows only known people; a failed read shows nothing rather than an error.
         var section = details.People;
         var roster = section.Value;
-        var message = StateMessage(section.State);
-        if (Hidden(section) || roster?.IsSelfOnly(details.Viewer) == true
-            || (roster is null || roster.IsEmpty) && message is null)
+        if (Hidden(section) || roster is null || roster.IsEmpty || roster.IsSelfOnly(details.Viewer))
             return null;
-        var identified = roster?.People.Where(person => person.Identity is not null).ToList() ?? [];
-        var attributed = roster?.People.Where(person => person.Identity is null && Display(person.Label) is not null)
-            .OrderBy(person => person.Role == "Owner").ToList() ?? [];
-        var extra = roster?.UnlistedParticipants ?? 0;
+        var identified = roster.People.Where(person => person.Identity is not null).ToList();
+        var attributed = roster.People.Where(person => person.Identity is null && Display(person.Label) is not null)
+            .OrderBy(person => person.Role == "Owner").ToList();
+        var extra = roster.UnlistedParticipants;
 
         Element? preview = null;
         if (identified.Count > 0)
@@ -224,8 +218,6 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
                 if (extra > 0)
                     items.Add(Note(F("Chat_SessionDetails_MoreParticipants", "{0} more participants", extra)));
                 items.AddRange(attributed.Select(AttributionRow));
-                if (message is not null) items.Add(Note(message));
-                items.AddRange(RetryButton(DetailsSection.People, section.State));
                 return VStack(0, items.ToArray());
             },
             count: !expanded && extra == 0 && identified.Count > 3 ? identified.Count : null,
@@ -237,20 +229,15 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
 
     private Element? EnvironmentSection(ChatSessionDetailsSnapshot details)
     {
-        var host = Display(Props.Thread?.ExecutionNode);
         var repository = Display(Props.Thread?.Repository);
         var branch = Display(Props.Thread?.Branch);
-        var diff = details.Diff;
-        var changed = diff.Value is { } value
-            && (value.Additions > 0 || value.Deletions > 0 || value.ChangedPaths.Count > 0 || value.IsTruncated);
-        var message = StateMessage(diff.State);
-        if (host is null && repository is null && branch is null && !changed && message is null)
+        // Like the web, counts show only when there are changes, and diff errors are never shown.
+        var changes = details.Diff.Value is { } value && (value.Additions > 0 || value.Deletions > 0) ? value : null;
+        if (repository is null && branch is null && changes is null)
             return null;
         return Section("Environment", L("Chat_SessionDetails_Environment", "Environment"), IsExpanded("Environment", true), () =>
             {
                 var items = new List<Element>();
-                if (host is not null)
-                    items.Add(Row(RowLayout(Icon(Monitor), Label(host)), L("Chat_SessionDetails_ExecutionNode", "Execution node")));
                 if (repository is not null)
                 {
                     var repositoryLabel = L("Chat_SessionDetails_Repository", "Repository");
@@ -260,15 +247,12 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
                 }
                 if (branch is not null)
                     items.Add(Row(RowLayout(Icon(GitBranch), Label(branch)), L("Chat_SessionDetails_Branch", "Branch")));
-                else if (diff.Value is not null)
+                else if (changes is not null)
                     items.Add(Row(RowLayout(Icon(DiffIcon), Label(L("Chat_SessionDetails_Changes", "Changes")))));
-                if (diff.Value is { } changes) items.Add(DiffCounts(changes));
-                if (diff.State != ChatSessionDetailsReadState.Loading && message is not null)
-                    items.Add(Note(message));
-                items.AddRange(RetryButton(DetailsSection.Diff, diff.State));
+                if (changes is not null) items.Add(DiffCounts(changes));
                 return VStack(0, items.ToArray());
             },
-            meta: (host ?? branch) is { } summary ? Meta(summary) : null);
+            meta: branch is not null ? Meta(branch) : null);
     }
 
     private Element? SubagentsSection(ChatSessionDetailsSnapshot details, List<ChatSubagentRow> rows)
@@ -449,10 +433,15 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
     {
         var section = details.Progress;
         var card = section.Value;
-        var message = StateMessage(section.State);
-        if (Hidden(section) || card is null && message is null) return null;
-        var steps = card?.Steps ?? [];
-        var live = card is not null && ChatSessionDetailsPresentation.IsProgressCardCurrentRun(card, Props.RunProgress);
+        if (Hidden(section)) return null;
+        // Like the web, Progress shows only an existing card, or a muted line when access is denied.
+        if (card is null)
+            return section.State == ChatSessionDetailsReadState.Denied
+                ? Note(L("Chat_SessionDetails_Denied", "You don't have permission to view this."))
+                    .LiveRegion(AutomationLiveSetting.Polite).AutomationId("ChatSessionDetailsProgressDenied")
+                : null;
+        var steps = card.Steps;
+        var live = ChatSessionDetailsPresentation.IsProgressCardCurrentRun(card, Props.RunProgress);
         var runtime = RuntimeStatus(card, Props.RunProgress, live);
         return Section("Progress", L("Chat_SessionDetails_Progress", "Task progress"), IsExpanded("Progress", false), () =>
             {
@@ -461,8 +450,6 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
                 if (card is { Markdown: { } markdown } && !string.IsNullOrWhiteSpace(markdown))
                     items.Add(ReactorChatTimeline.BuildSafeMarkdown(markdown, compactSecondaryReading: true));
                 items.AddRange(steps.Select(step => StepRow(step, live)));
-                if (message is not null) items.Add(Note(message));
-                items.AddRange(RetryButton(DetailsSection.Progress, section.State));
                 var actionMessage = ProgressActionMessage(Props.ProgressActionState);
                 if (actionMessage is not null) items.Add(Note(actionMessage));
                 var actions = new List<Element>();
@@ -474,7 +461,7 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
                     actions.Add(Button(Meta(label), refresh).Resources(ChatVisuals.ToolbarButtonResources)
                         .IsEnabled(!refreshing).AutomationName(label).AutomationId("ChatSessionDetailsProgressRefresh"));
                 }
-                if (card is not null && Props.OnClearProgress is { } clear)
+                if (Props.OnClearProgress is { } clear)
                 {
                     var label = L("Chat_SessionDetails_ProgressClear", "Clear progress");
                     actions.Add(Button(Meta(label), clear).Resources(ChatVisuals.ToolbarButtonResources)
@@ -669,7 +656,7 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
     /// <summary>Try again for a section whose read failed; the reader decides which states qualify.</summary>
     private IEnumerable<Element> RetryButton(DetailsSection section, ChatSessionDetailsReadState state)
     {
-        if (Props.OnRetry is not { } retry || !ChatSessionDetailsReader.CanRetry(section, state))
+        if (Props.OnRetry is not { } retry || !ChatSessionDetailsReader.CanRetry(state))
             yield break;
         var label = L("Chat_SessionDetails_Retry", "Try again");
         yield return Button(TextBlock(label).FontSize(12), () => retry(section)).Resources(ChatVisuals.ToolbarButtonResources)
@@ -698,8 +685,6 @@ internal sealed class ReactorChatSessionDetails : Component<ReactorChatSessionDe
     private static string? StateMessage(ChatSessionDetailsReadState state) => state switch
     {
         ChatSessionDetailsReadState.Loading => L("Chat_SessionDetails_Loading", "Loading…"),
-        ChatSessionDetailsReadState.Partial => L("Chat_SessionDetails_Partial", "Some details may be missing."),
-        ChatSessionDetailsReadState.Pending => L("Chat_SessionDetails_Pending", "Still being calculated."),
         ChatSessionDetailsReadState.Denied => L("Chat_SessionDetails_Denied", "You don't have permission to view this."),
         ChatSessionDetailsReadState.Unavailable => L("Chat_SessionDetails_Unavailable", "This information is unavailable."),
         ChatSessionDetailsReadState.Failed => L("Chat_SessionDetails_Failed", "Couldn't load this information."),

@@ -44,6 +44,18 @@ public sealed partial class GatewayFixtureUiTests
                 FindById(run, ToggleId) is { Current.IsOffscreen: false } toggle && IsOn(toggle) == opened &&
                 (FindById(run, PaneId) is { Current.IsOffscreen: false }) == opened, description);
 
+            async Task OpenCardAsync(Func<Task> activate, string description)
+            {
+                await activate();
+                await OpenedAsync(true, description);
+            }
+
+            async Task CloseCardAsync(Func<Task> deactivate, string description)
+            {
+                await deactivate();
+                await OpenedAsync(false, description);
+            }
+
             // Native pointer input: UIA Toggle would skip the title-bar hit target and the outside-press handler.
             async Task ClickAsync(string id, string description) =>
                 await ClickOwnedElementAsync(run, window, await VisibleAsync(id, description));
@@ -66,35 +78,57 @@ public sealed partial class GatewayFixtureUiTests
                 }, $"capture {name}");
             }
 
+            // Like the web chat footer, the footer is the composer and the Subagents pill stacked above it.
+            System.Windows.Rect Footer(AutomationElement composer) =>
+                FindById(run, "ChatSubagentsPill") is { Current.IsOffscreen: false } pill
+                    ? System.Windows.Rect.Union(Bounds(composer), Bounds(pill)) : Bounds(composer);
+
             // Placement is read from two identical consecutive samples, after the card's motion settles.
             async Task PlacedAsync(bool docked, string description)
             {
-                (System.Windows.Rect Pane, System.Windows.Rect Composer)? previous = null;
+                (System.Windows.Rect Pane, System.Windows.Rect Footer, System.Windows.Rect Toggle)? previous = null;
                 await WaitUiAsync(run, () =>
                 {
-                    (System.Windows.Rect Pane, System.Windows.Rect Composer)? sample =
+                    (System.Windows.Rect Pane, System.Windows.Rect Footer, System.Windows.Rect Toggle)? sample =
                         FindById(run, PaneId) is { Current.IsOffscreen: false } pane &&
-                        FindById(run, "ChatComposerArea") is { Current.IsOffscreen: false } composer
-                            ? (Bounds(pane), Bounds(composer)) : null;
+                        FindById(run, "ChatComposerArea") is { Current.IsOffscreen: false } composer &&
+                        FindById(run, ToggleId) is { Current.IsOffscreen: false } toggle
+                            ? (Bounds(pane), Footer(composer), Bounds(toggle)) : null;
                     var settled = sample is { } s && previous == s && (docked
-                        // Docked: the card has its own column beside the composer.
-                        ? s.Composer.Right <= s.Pane.Left + 2 && s.Pane.Bottom > s.Composer.Top
-                        // Floating: the card overlaps the conversation and stays above the composer.
-                        : s.Composer.Right > s.Pane.Left && s.Pane.Bottom <= s.Composer.Top + 2);
+                        // Docked: the card has its own column beside the footer.
+                        ? s.Footer.Right <= s.Pane.Left + 2 && s.Pane.Bottom > s.Footer.Top
+                        // Floating: the card overlaps the conversation and stays above the whole footer.
+                        : s.Footer.Right > s.Pane.Left && s.Pane.Bottom <= s.Footer.Top + 2);
                     previous = sample;
                     return settled;
                 }, description);
+                // Like the web card below its pane header, the card starts below the title-bar toggle.
+                var placed = previous!.Value;
+                Assert.True(placed.Pane.Top >= placed.Toggle.Bottom - 1,
+                    $"{description}: card top {placed.Pane.Top} overlaps the toggle ending at {placed.Toggle.Bottom}.");
             }
+
+            int DiffReads() => run.Gateway.Requests.Count(request => request.Method == "sessions.diff");
 
             await ResizeAsync(1600, 900);
             await SelectSessionAsync(run, GatewayScenario.MainTitle, GatewayScenario.MainSessionKey);
             await OpenedAsync(true, "Session details shown by default beside a wide conversation");
 
-            await VisibleAsync("ChatSessionDetailsDiffRetry", "retry action after the synthetic diff failure");
-            Assert.Equal(1, run.Gateway.Requests.Count(request => request.Method == "sessions.diff"));
-            await InvokeWhenEnabledAsync(run, "ChatSessionDetailsDiffRetry", "enabled diff retry");
-            await VisibleAsync("ChatSessionDetailsDiffSummary", "diff summary after bounded computing polls");
-            Assert.Equal(4, run.Gateway.Requests.Count(request => request.Method == "sessions.diff"));
+            // Like the web, a failed diff read leaves Environment without counts, an error or a retry.
+            await WaitUiAsync(run, () => DiffReads() == 1 && FindText(run, "feature/session-details") is not null,
+                "environment after the synthetic diff failure");
+            Assert.Null(FindById(run, "ChatSessionDetailsDiffSummary"));
+            Assert.Null(FindText(run, "Couldn't load this information."));
+            Assert.Null(FindById(run, "ChatSessionDetailsDiffRetry"));
+
+            await CloseCardAsync(() => ClickAsync(ToggleId, "Session details title-bar toggle"),
+                "docked card toggled off from the title bar");
+            await CaptureAsync("session-details-toggled-off.png", ToggleId, "ChatComposerInput");
+            // Reopening reads again, and the diff is polled while the Gateway still computes it.
+            await OpenCardAsync(() => ClickAsync(ToggleId, "Session details title-bar toggle"),
+                "docked card toggled back on");
+            await VisibleAsync("ChatSessionDetailsDiffSummary", "diff summary after computing polls");
+            Assert.Equal(4, DiffReads());
             await PlacedAsync(docked: true, "card docked beside a wide conversation");
             await CaptureAsync("session-details-docked.png", ToggleId, PaneId, "ChatSessionDetailsDiffSummary");
 
@@ -104,7 +138,8 @@ public sealed partial class GatewayFixtureUiTests
                 return summaryElement is { } summary &&
                     FindText(run, "feature/session-details") is not null &&
                     FindText(run, "…\\fixture\\openclaw") is not null &&
-                    FindText(run, "Fixture Windows node") is not null &&
+                    // The fixture reports an execNode, but like the web the card never shows one.
+                    FindText(run, "Fixture Windows node") is null &&
                     summary.Current.Name.Contains("2 Working", StringComparison.Ordinal) &&
                     summary.Current.Name.Contains("2 Queued", StringComparison.Ordinal) &&
                     !summary.Current.Name.Contains("3 Done", StringComparison.Ordinal);
@@ -162,19 +197,12 @@ public sealed partial class GatewayFixtureUiTests
             await VisibleAsync("ChatSessionDetailsAutomation-0", "session automation scrolled into view");
             await CaptureAsync("session-details-lower.png", ToggleId, PaneId, "ChatSessionDetailsAutomation-0");
 
-            await ClickAsync(ToggleId, "Session details title-bar toggle");
-            await OpenedAsync(false, "docked card toggled off from the title bar");
-            await CaptureAsync("session-details-toggled-off.png", ToggleId, "ChatComposerInput");
-            await ClickAsync(ToggleId, "Session details title-bar toggle");
-            await OpenedAsync(true, "docked card toggled back on");
-            await PlacedAsync(docked: true, "card docked again after the toggle");
-
             await ResizeAsync(1000, 900);
             await OpenedAsync(true, "opened card kept on a narrow conversation");
             await PlacedAsync(docked: false, "card floating over a narrow conversation");
             await CaptureAsync("session-details-floating.png", ToggleId, PaneId, "ChatComposerInput");
-            await ClickAsync("ChatComposerInput", "composer outside the floating card");
-            await OpenedAsync(false, "floating card dismissed by a press outside it");
+            await CloseCardAsync(() => ClickAsync("ChatComposerInput", "composer outside the floating card"),
+                "floating card dismissed by a press outside it");
 
             await ClickAsync(ToggleId, "Session details title-bar toggle");
             await PlacedAsync(docked: false, "floating card reopened from the title bar");
@@ -183,8 +211,11 @@ public sealed partial class GatewayFixtureUiTests
                 throw new InvalidOperationException("Cannot activate the isolated Workspace for Session details keyboard proof.");
             environment.SetFocus();
             await WaitUiAsync(run, () => environment.Current.HasKeyboardFocus, "keyboard focus inside the floating card");
-            Send(run, window, "{ESC}");
-            await OpenedAsync(false, "floating card dismissed with Escape");
+            await CloseCardAsync(() =>
+            {
+                Send(run, window, "{ESC}");
+                return Task.CompletedTask;
+            }, "floating card dismissed with Escape");
             await WaitUiAsync(run, () => FindById(run, ToggleId) is { Current.HasKeyboardFocus: true },
                 "focus returned to the title-bar toggle");
 
@@ -192,6 +223,8 @@ public sealed partial class GatewayFixtureUiTests
             await OpenedAsync(true, "floating card reopened for its outputs");
             await InvokeWhenEnabledAsync(run, "ChatSessionDetailsOutputsToggle", "Outputs section toggle");
             await WaitForElementByIdAsync(run, "ChatSessionDetailsOutput-1", "expanded output list");
+            // The expanded card is taller than the transcript row, so it scrolls instead of covering the pill.
+            await PlacedAsync(docked: false, "tall floating card kept above the Subagents pill");
             await InvokeWhenEnabledAsync(run, "ChatSessionDetailsOutput-0", "session artifact");
             await WaitUiAsync(run, () => FindText(run, "Synthetic session notes from the fixture.") is not null,
                 "session-bound artifact preview");

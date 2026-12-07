@@ -819,12 +819,13 @@ bypass page callbacks or supply the UI behavior being asserted.
 
 `GatewayScenario.CreateSessionDetails()` (host scenario `session-details`)
 extends the sparse Automations catalog with one main session's details: branch
-`feature/session-details` on "Fixture Windows node", the child session "Prepare
+`feature/session-details`, an execNode the card must not show ("Fixture
+Windows node"), the child session "Prepare
 fixture notes", the people Fixture Owner, Fixture Main and Fixture Research, a
 running "Gateway worker" and a completed "Workspace indexer" process, and the
 assistant outputs "Session notes.txt" and "Run summary.txt". Its first
-`sessions.diff` fails as unavailable; after a retry it reports computing twice,
-then 8 additions and 2 deletions across 2 files. An "Unrelated session brief"
+`sessions.diff` fails as unavailable. After the card reopens, the diff reports
+computing twice, then 8 additions and 2 deletions. An "Unrelated session brief"
 automation belongs to another session and must stay hidden; a session-bound job
 with another execution owner stays visible. Section loads are read-only; the
 explicit progress refresh/clear controls exercise guarded Gateway writes.
@@ -844,17 +845,25 @@ summary counts start after the whole avatar stack, and saves
 ```
 
 `SessionDetails_TitleBarToggleDocksWideFloatsNarrowAndDismisses` opens chat at
-1600 by 900 DIPs, where the card docks by default, retries the diff and checks
-that four `sessions.diff` requests in total produce the summary. It checks the
-environment, subagent, People, process and automation rows, and that the
-completed process and unrelated automation are absent. A title-bar click hides
-and restores the docked card. At 1000 by 900 the opened card floats above the
-composer and a composer click dismisses it; after reopening, Escape from a
-section header closes it and returns focus to the toggle. Finally an output
-opens its session-bound preview through `artifacts.download`. With screenshots
-on it saves `session-details-docked.png`, `session-details-lower.png`,
-`session-details-toggled-off.png`, `session-details-floating.png` and
-`session-details-artifact-preview.png`. Toggle and outside clicks use native
+1600 by 900 DIPs, where the card docks by default. After the failed diff read,
+Environment shows the branch without counts, an error or **Try again**. A
+title-bar click hides the docked card and a second click restores it; the
+reopened card polls the computing diff until four `sessions.diff` requests in
+total produce the summary. Docked and floating cards must start below the
+title-bar toggle. The test checks the environment, subagent, task progress,
+People, process and automation rows, the progress refresh and clear actions,
+and that the completed process and unrelated automation are absent. At 1000 by
+900 the opened card floats above the composer and the Subagents pill, and a
+composer click dismisses it; after reopening, Escape from a section header
+closes it and returns focus to the toggle. Reopened with its outputs expanded,
+the taller card still ends above the pill. Finally an output opens its
+session-bound preview through `artifacts.download`, and the subagent summary
+opens the paged Subagents tab.
+With screenshots on it saves, in order, `session-details-toggled-off.png`,
+`session-details-docked.png`, `session-details-progress.png`,
+`session-details-lower.png`, `session-details-floating.png`,
+`session-details-artifact-preview.png` and `session-details-all-subagents.png`.
+Toggle and outside clicks use native
 pointer input, because UI Automation Toggle would bypass the title-bar hit
 target and the outside-press handler, and Escape is a native key press. The
 fixture UI opt-in enables that input; the test is not in the keyboard-proof
@@ -873,8 +882,8 @@ dotnet test .\tests\OpenClaw.Tray.UITests\OpenClaw.Tray.UITests.csproj -r win-ar
 
 On x64 use `-r win-x64 -p:Platform=x64`. CI fixture UI shard A runs this case
 with screenshots. `ChatSessionDetailsReaderTests` cover the reader's error
-classification without a desktop. This proves the app/fixture wire path, not a
-production Gateway.
+classification and diff polling without a desktop. This proves the app/fixture
+wire path, not a production Gateway.
 
 ## Systems inventory proof
 

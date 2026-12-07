@@ -69,6 +69,28 @@ public sealed class ChatSessionDetailsStateTests
     }
 
     [Fact]
+    public void ClosingCardRemainsDockedUntilExitCompletes_AndReopenCancelsClosing()
+    {
+        var state = Shown(Wide);
+        state.Toggle(keyboard: false);
+
+        Assert.False(state.Opened);
+        Assert.True(state.Closing);
+        Assert.True(state.Rendered);
+        Assert.True(state.Docked);
+        Assert.False(state.ShouldRead);
+
+        state.Toggle(keyboard: false);
+        Assert.True(state.Opened);
+        Assert.False(state.Closing);
+
+        state.Toggle(keyboard: false);
+        state.CompleteClose();
+        Assert.False(state.Rendered);
+        Assert.False(state.Docked);
+    }
+
+    [Fact]
     public void Resizing_HidesAnAutomaticCardButFloatsAnExplicitlyOpenedOne()
     {
         var state = Shown(Wide);

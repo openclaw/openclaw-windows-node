@@ -23,6 +23,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using OpenClawTray.Helpers;
+using Windows.Foundation;
 
 namespace OpenClawTray.Chat;
 
@@ -287,6 +288,82 @@ internal static class ChatMotion
                     EnterFrom(control, offset, milliseconds, fade: true);
             })
             .OnUnmountAdd(Reset);
+
+    /// <summary>Slides and fades a mounted host out before its owner removes it.</summary>
+    internal static ChatMotionHostElement ExitWhenClosing(this ChatMotionHostElement element, bool closing,
+        Vector3 offset, int milliseconds, Action onCompleted) =>
+        (ChatMotionHostElement)element.Set(control =>
+            {
+                var state = StateFor(control);
+                var previous = state.ExitClosing;
+                state.ExitClosing = closing;
+                if (closing && previous is not true)
+                    ExitTo(control, offset, milliseconds, onCompleted);
+                else if (!closing && previous is true)
+                {
+                    CancelExit(state);
+                    if (state.Facade)
+                        ResetFacade(control, state);
+                }
+            })
+            .OnUnmountAdd(Reset);
+
+    internal static void ExitTo(FrameworkElement control, Vector3 offset, int milliseconds, Action onCompleted)
+    {
+        var state = StateFor(control);
+        state.Generation++;
+        if (!AnimationsEnabled)
+        {
+            CompleteOnDispatcher(onCompleted);
+            return;
+        }
+
+        state.Facade = true;
+        state.Faded = true;
+        var duration = TimeSpan.FromMilliseconds(milliseconds);
+        if (!TrySet(() =>
+            {
+                control.TranslationTransition = new Vector3Transition { Duration = duration };
+                control.OpacityTransition = new ScalarTransition { Duration = duration };
+                control.Translation = offset;
+                control.Opacity = 0;
+            }))
+        {
+            ResetFacade(control, state);
+            CompleteOnDispatcher(onCompleted);
+            return;
+        }
+
+        var timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        timer.Interval = duration;
+        timer.IsRepeating = false;
+        TypedEventHandler<DispatcherQueueTimer, object> tick = (_, _) =>
+        {
+            CancelExit(state);
+            onCompleted();
+        };
+        state.ExitTimer = timer;
+        state.ExitTick = tick;
+        timer.Tick += tick;
+        timer.Start();
+    }
+
+    private static void CompleteOnDispatcher(Action onCompleted)
+    {
+        var dispatcher = DispatcherQueue.GetForCurrentThread();
+        if (dispatcher?.TryEnqueue(() => onCompleted()) != true)
+            onCompleted();
+    }
+
+    private static void CancelExit(MotionState state)
+    {
+        if (state.ExitTimer is not { } timer) return;
+        timer.Stop();
+        if (state.ExitTick is { } tick)
+            timer.Tick -= tick;
+        state.ExitTimer = null;
+        state.ExitTick = null;
+    }
 
     /// <summary>
     /// Fades the content in again whenever <paramref name="label"/> changes after the first render,
@@ -562,6 +639,7 @@ internal static class ChatMotion
         s_tokens.Remove(control);
         if (!s_states.TryGetValue(control, out var state))
             return;
+        CancelExit(state);
         s_states.Remove(control);
         if (state.Sized)
             ReleaseSize(control, state);
@@ -680,9 +758,12 @@ internal static class ChatMotion
         public bool Faded { get; set; }
         public bool Visual { get; set; }
         public bool Sized { get; set; }
+        public bool? ExitClosing { get; set; }
         public Microsoft.UI.Xaml.Media.Animation.Storyboard? Storyboard { get; set; }
         // A keyframe glide may still draw the control; its static Translation is the glide's start.
         public bool Gliding { get; set; }
+        public DispatcherQueueTimer? ExitTimer { get; set; }
+        public TypedEventHandler<DispatcherQueueTimer, object>? ExitTick { get; set; }
         public string? Glyph { get; set; }
         public int Generation { get; set; }
     }

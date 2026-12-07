@@ -151,7 +151,11 @@ internal sealed class ChatConversationPanelState
     internal ChatConversationPanelState()
     {
         // Registered before any observer, so chrome handling this event already sees the card's new placement.
-        Changed += () => SessionDetails.SetConversationVisible(!Presented || !Narrow && !Expanded);
+        Changed += () =>
+        {
+            SessionDetails.SetConversationVisible(!Presented || !Narrow && !Expanded);
+            SessionDetails.SetTitleRowHeight(TitleRowHeight);
+        };
     }
 
     /// <summary>

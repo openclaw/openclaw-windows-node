@@ -206,6 +206,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
         var (taskPillHeight, setTaskPillHeight) = UseState(0d);
         // The Details card's placement must never see the 800px default as a real measurement.
         var (viewportMeasured, setViewportMeasured) = UseState(false);
+        // The conversation's window offset, by which the Details card clears the title row and its toggle.
+        var (conversationTop, setConversationTop) = UseState(0d);
         var (collapsedQuestionId, setCollapsedQuestionId) = UseState<string?>(null);
         var questionsOwner = (props.Provider as OpenClawChatDataProvider)?.Questions;
         var (questionSnapshot, setQuestionSnapshot) = UseState(questionsOwner?.Snapshot(), threadSafe: true);
@@ -511,7 +513,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             : Array.Empty<ChatThread>();
         // Placement facts are reported after rendering, because a change re-renders this root.
         var detailsPresentation = $"{RuntimeHelpers.GetHashCode(props.Provider)}|{effectiveThread?.Id}|{effectiveThread?.AgentId}|{panelSessionId}";
-        var detailsKnown = ReactorChatSessionDetails.HasEnvironment(effectiveThread);
+        var detailsKnown = ChatSessionDetailsPresentation.HasEnvironment(effectiveThread);
         // Live-only subagents render in the card before the paged roster read returns them.
         var detailsHaveContent = _sessionDetails.Snapshot?.HasContent == true
             || allSubagentChildren.Count > 0
@@ -1183,7 +1185,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             .Ref(composerAreaRef)
             .OnUnmountAdd(ChatMotion.Reset)
             .WithKey("chat-composer-area");
-        // A docked card spans the reserved trailing column; a floating one covers the transcript above the composer.
+        // A docked card spans the reserved trailing column. A floating one covers only the transcript row, so like the
+        // web card above its chat footer it ends above the questions, queue, review and pills stacked over the composer.
         var detailsCard = ChatMotion.Host(Border(Component<ReactorChatSessionDetails, ReactorChatSessionDetailsProps>(
                     new(effectiveThread, _sessionDetails.Snapshot,
                         nativeProvider is not null && _panels.AreSubagentsReady && panelSession is { } outputSession
@@ -1210,9 +1213,13 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 // Only the floating card is raised above the transcript it covers.
                 .Translation(0, 0, details.Docked ? 0 : 32)
                 .Set(card => card.Shadow ??= new Microsoft.UI.Xaml.Media.ThemeShadow())
-                // The collapsed card owns its vertical gap, so a closed card adds no height to auto rows.
-                .Margin(0, ChatSessionDetailsState.CardGap, 0, ChatSessionDetailsState.CardGap)
-                .IsVisible(details.Opened))
+                // The collapsed card owns its vertical spacing, so a closed card adds no height to auto rows.
+                .Margin(0, details.TopFor(conversationTop), 0, ChatSessionDetailsState.CardGap)
+                .IsVisible(details.Rendered))
+            .ExitWhenClosing(details.Closing,
+                new System.Numerics.Vector3((float)(ChatSessionDetailsState.CardWidth
+                    + ChatSessionDetailsState.InlineInset), 0, 0),
+                ChatSessionDetailsState.MotionMilliseconds, details.CompleteClose)
             .EnterWhenShown(details.Opened, new System.Numerics.Vector3((float)(ChatSessionDetailsState.CardWidth / 2), 0, 0),
                 ChatSessionDetailsState.MotionMilliseconds, animate: details.Animate)
             .HAlign(HorizontalAlignment.Right)
@@ -1220,7 +1227,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             .Width(ChatSessionDetailsState.WidthFor(viewportWidth))
             .Margin(0, 0, ChatSessionDetailsState.InlineInset, 0)
             .WithKey("chat-session-details")
-            .Grid(row: 0, column: 0, rowSpan: details.Docked || showWelcome ? 6 : 5, columnSpan: 2);
+            .Grid(row: 0, column: 0, rowSpan: details.Docked || showWelcome ? 6 : 1, columnSpan: 2);
         var conversation = Grid(
             [GridSize.Star(), GridSize.Px(detailsReserve)],
             [showWelcome ? GridSize.Auto : props.Compact ? (isEmptyConversation ? GridSize.Auto : GridSize.Star()) : GridSize.Star(),
@@ -1271,7 +1278,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             {
                 setViewportMeasured(true);
                 setViewportWidth(width);
-            }, setViewportHeight))
+            }, setViewportHeight, setConversationTop))
             .OnUnmount(StopObservingConversationViewport);
         var subagents = Component<ReactorChatSubagents, ReactorChatSubagentsProps>(
             new(allSubagentChildren, _panels, subagentRosterIncomplete));
@@ -1288,12 +1295,14 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
 
     private sealed record ConversationViewportHandlers(SizeChangedEventHandler Size, RoutedEventHandler Loaded, EventHandler<object> Layout, Action Deactivate);
     private static readonly ConditionalWeakTable<FrameworkElement, ConversationViewportHandlers> ConversationViewports = new();
-    private static void ObserveConversationViewport(FrameworkElement element, Action<double> widthChanged, Action<double> heightChanged)
+    private static void ObserveConversationViewport(FrameworkElement element, Action<double> widthChanged,
+        Action<double> heightChanged, Action<double> topChanged)
     {
         var active = true;
         var queued = false;
         var previousWidth = double.NaN;
         var previousHeight = double.NaN;
+        var previousTop = double.NaN;
         void Publish()
         {
             queued = false;
@@ -1303,7 +1312,17 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             if (slot.Height > 0) height = Math.Min(height, slot.Height);
             for (var parent = VisualTreeHelper.GetParent(element); parent is not null; parent = VisualTreeHelper.GetParent(parent))
                 if (parent is FrameworkElement ancestor && ancestor.ActualHeight > 0) height = Math.Min(height, ancestor.ActualHeight);
-            if (element.XamlRoot is { } root) height = Math.Min(height, root.Size.Height);
+            if (element.XamlRoot is { } root)
+            {
+                height = Math.Min(height, root.Size.Height);
+                // Published before the width, so the first docked placement does not move.
+                try
+                {
+                    var top = element.TransformToVisual(null).TransformPoint(default).Y;
+                    if (Math.Abs(top - previousTop) >= .25 || double.IsNaN(previousTop)) { previousTop = top; topChanged(top); }
+                }
+                catch (ArgumentException) { }
+            }
             // Auto rows can overflow their Star allocation. Their enlarged ActualHeight
             // is not extra room for tasks and must never feed the reservation loop.
             if (Math.Abs(element.ActualWidth - previousWidth) >= .25 || double.IsNaN(previousWidth))

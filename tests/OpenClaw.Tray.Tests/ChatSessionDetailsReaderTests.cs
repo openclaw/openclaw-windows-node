@@ -1,9 +1,11 @@
 // Exercises Session details reads through the real authenticated fixture socket, not injected rows,
 // and the pure People projection and failure classification applied to Gateway payloads.
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using OpenClaw.Chat;
 using OpenClaw.Shared;
+using OpenClaw.Shared.Dashboards;
 using OpenClaw.TestSupport;
 using OpenClaw.TestSupport.Gateway;
 using OpenClawTray.Chat;
@@ -33,6 +35,18 @@ public sealed class ChatSessionDetailsReaderTests
                 new ChatSessionDetailsProcesses([new("Worker", "running", 1, null)], IsTruncated: false)),
         };
         Assert.True(snapshot.HasContent);
+    }
+
+    [Fact]
+    public void ProgressCardEventsMatchTheResolvedAgentScopedSessionKey()
+    {
+        var thread = new ChatThread { Id = "global", Title = "Main" };
+        var defaults = new BoardSessionDefaults("main", "main", "agent:main:main");
+
+        Assert.True(ChatSessionDetailsReader.ProgressCardEventMatchesThread(
+            "agent:main:global", thread, defaults));
+        Assert.False(ChatSessionDetailsReader.ProgressCardEventMatchesThread(
+            "agent:research:global", thread, defaults));
     }
 
     [Theory]
@@ -141,23 +155,25 @@ public sealed class ChatSessionDetailsReaderTests
         Assert.Equal(1, Count(server, "sessions.diff"));
 
         reader.Retry(ChatSessionDetailsReader.DetailsSection.Diff);
-        await WaitForAsync("the retried diff to settle", handler => reader.Changed += handler,
-            handler => reader.Changed -= handler,
-            () => reader.Snapshot?.Diff.State != ChatSessionDetailsReadState.Loading);
         if (keepDiffPending)
         {
-            Assert.Equal(ChatSessionDetailsReadState.Pending, reader.Snapshot?.Diff.State);
-            scenario.SessionDetailsDiffRemainsPending = false;
-            reader.Retry(ChatSessionDetailsReader.DetailsSection.Diff);
-            await WaitForAsync("the pending diff to become available", handler => reader.Changed += handler,
+            await WaitForAsync("the computing diff to report pending", handler => reader.Changed += handler,
                 handler => reader.Changed -= handler,
-                () => reader.Snapshot?.Diff.State == ChatSessionDetailsReadState.Available);
+                () => reader.Snapshot?.Diff.State == ChatSessionDetailsReadState.Pending);
+            var diffReadsAtPending = Count(server, "sessions.diff");
+            // Like the web, a computing summary polls again on its own while Details stays open.
+            await WaitForAsync("the computing diff to poll again", handler => reader.Changed += handler,
+                handler => reader.Changed -= handler,
+                () => Count(server, "sessions.diff") > diffReadsAtPending);
+            scenario.SessionDetailsDiffRemainsPending = false;
         }
-        var diff = reader.Snapshot!.Diff;
-        Assert.Equal(ChatSessionDetailsReadState.Available, diff.State);
-        Assert.Equal((8, 2, false), (diff.Value!.Additions, diff.Value.Deletions, diff.Value.IsTruncated));
-        Assert.Equal(["src/SessionDetails.cs", "tests/SessionDetailsTests.cs"], diff.Value.ChangedPaths);
-        Assert.Equal(keepDiffPending ? 7 : 4, Count(server, "sessions.diff"));
+        await WaitForAsync("the diff counts", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Diff.State == ChatSessionDetailsReadState.Available);
+        Assert.Equal(new ChatSessionDetailsDiff(8, 2), reader.Snapshot!.Diff.Value);
+        var diffReadsWithCounts = Count(server, "sessions.diff");
+        if (!keepDiffPending)
+            Assert.Equal(4, diffReadsWithCounts);
 
         Assert.True(reader.CanRefreshProgress);
         Assert.True(reader.CanClearProgress);
@@ -212,8 +228,8 @@ public sealed class ChatSessionDetailsReaderTests
                 && reader.Snapshot?.Progress.State == ChatSessionDetailsReadState.Empty);
         Assert.Equal(4, scenario.Boards.LastClearExpectedRevision);
 
-        // Reopening revalidates the completed diff after its retry/pending sequence.
-        Assert.Equal(keepDiffPending ? 8 : 5, Count(server, "sessions.diff"));
+        // Counts stop the polling, and reopening revalidates them once.
+        Assert.Equal(diffReadsWithCounts + 1, Count(server, "sessions.diff"));
         Assert.All(sectionReads.Where(method => method != "progressCard.get"), method => Assert.Equal(2, Count(server, method)));
         Assert.True(Count(server, "progressCard.get") > progressReadsAtInitialLoad);
         var diffReadsBeforeSessionEvent = Count(server, "sessions.diff");
@@ -256,6 +272,50 @@ public sealed class ChatSessionDetailsReaderTests
                     && reader.Snapshot?.Automations is { State: not ChatSessionDetailsReadState.Loading }
                     && reader.Snapshot.Automations.Value?.Jobs.Any(job => job.Id == "unrelated-session-brief"
                         && job.AgentId == "research") == true);
+        }
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task RecomputingDiffKeepsTheLastCountsUntilNewCountsArrive()
+    {
+        var scenario = GatewayScenario.CreateSessionDetails();
+        await using var gateway = await DetailsGateway.StartAsync(scenario);
+        var (server, client, provider, thread) = gateway;
+
+        using var reader = new ChatSessionDetailsReader();
+        reader.Bind(provider, thread, visible: true, () => true);
+        await WaitForAsync("initial details", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler, () => Settled(reader.Snapshot));
+        reader.Retry(ChatSessionDetailsReader.DetailsSection.Diff);
+        await WaitForAsync("the first counts", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Diff.State == ChatSessionDetailsReadState.Available);
+
+        var published = new List<ChatSessionDetailsSection<ChatSessionDetailsDiff>>();
+        EventHandler record = (_, _) =>
+        {
+            if (reader.Snapshot is { } snapshot)
+                lock (published) published.Add(snapshot.Diff);
+        };
+        reader.Changed += record;
+        scenario.SessionDetailsDiffRemainsPending = true;
+        reader.Bind(provider, thread, visible: false, () => true);
+        reader.Bind(provider, thread, visible: true, () => true);
+        await WaitForAsync("the recomputing diff", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Diff.State == ChatSessionDetailsReadState.Pending);
+        scenario.SessionDetailsDiffRemainsPending = false;
+        await WaitForAsync("the recomputed counts", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler,
+            () => reader.Snapshot?.Diff.State == ChatSessionDetailsReadState.Available);
+        reader.Changed -= record;
+
+        lock (published)
+        {
+            Assert.Contains(published, diff => diff.State == ChatSessionDetailsReadState.Pending);
+            Assert.All(published, diff => Assert.Equal(new ChatSessionDetailsDiff(8, 2), diff.Value));
         }
         Assert.Empty(server.UnexpectedRequests);
         await client.DisconnectAsync();
@@ -445,6 +505,78 @@ public sealed class ChatSessionDetailsReaderTests
             () => Count(server, "sessions.processes.list") > processReads && Settled(reader.Snapshot));
         Assert.Equal(otherCounts, otherReads.Select(method => Count(server, method)));
         Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task ObsoleteDeniedProcessesReadDoesNotStopReplacementBindingPolling()
+    {
+        var scenario = GatewayScenario.CreateSessionDetails();
+        await using var gateway = await DetailsGateway.StartAsync(scenario);
+        var (server, client, provider, thread) = gateway;
+        var interval = TimeSpan.FromSeconds(2);
+
+        using var reader = new ChatSessionDetailsReader(interval);
+        reader.Bind(provider, thread, visible: true, () => true);
+        await WaitForAsync("initial details", handler => reader.Changed += handler,
+            handler => reader.Changed -= handler, () => Settled(reader.Snapshot));
+
+        var replacementProcessesPublished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowObsoleteCallback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var obsoleteCallbackReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        long replacementProcessesPublishedAt = 0;
+        var rebindStarted = 0;
+        void OnChanged(object? sender, EventArgs args)
+        {
+            var snapshot = reader.Snapshot;
+            if (snapshot?.Processes.State == ChatSessionDetailsReadState.Denied
+                && Interlocked.CompareExchange(ref rebindStarted, 1, 0) == 0)
+            {
+                reader.Bind(provider, null, visible: true, sourceCurrent: static () => true);
+                scenario.SessionDetailsProcessesErrorCode = null;
+                reader.Bind(provider, thread, visible: true, sourceCurrent: static () => true);
+                allowObsoleteCallback.Task.GetAwaiter().GetResult();
+                obsoleteCallbackReturned.TrySetResult();
+            }
+            else if (Volatile.Read(ref rebindStarted) == 1
+                && snapshot is { Processes.State: ChatSessionDetailsReadState.Available })
+            {
+                Interlocked.CompareExchange(ref replacementProcessesPublishedAt, Stopwatch.GetTimestamp(), 0);
+                replacementProcessesPublished.TrySetResult();
+            }
+        }
+
+        reader.Changed += OnChanged;
+        try
+        {
+            scenario.SessionDetailsProcessesErrorCode = "FORBIDDEN";
+            await server.PublishSessionProcessesChangedAsync("main", "main");
+            await replacementProcessesPublished.Task.WaitAsync(StepTimeout);
+            var scheduleDeadline = interval / 2;
+            Assert.True(SpinWait.SpinUntil(() => reader.HasScheduledProcessRefresh, scheduleDeadline),
+                "The replacement timer was not installed.");
+            Assert.True(Stopwatch.GetElapsedTime(Volatile.Read(ref replacementProcessesPublishedAt)) < scheduleDeadline,
+                "The replacement timer must be installed before it can expire.");
+            allowObsoleteCallback.TrySetResult();
+            await obsoleteCallbackReturned.Task.WaitAsync(StepTimeout);
+
+            var processReads = Count(server, "sessions.processes.list");
+            await server.WaitForRequestAsync("sessions.processes.list", occurrence: processReads + 1)
+                .WaitAsync(interval * 4);
+            await WaitForAsync("replacement process polling", handler => reader.Changed += handler,
+                handler => reader.Changed -= handler,
+                () => Settled(reader.Snapshot)
+                    && reader.Snapshot?.Processes.State == ChatSessionDetailsReadState.Available
+                    && Count(server, "sessions.processes.list") > processReads);
+            Assert.Empty(server.UnexpectedRequests);
+        }
+        finally
+        {
+            allowObsoleteCallback.TrySetResult();
+            reader.Changed -= OnChanged;
+            reader.Bind(provider, thread, visible: false, sourceCurrent: static () => true);
+        }
+
         await client.DisconnectAsync();
     }
 

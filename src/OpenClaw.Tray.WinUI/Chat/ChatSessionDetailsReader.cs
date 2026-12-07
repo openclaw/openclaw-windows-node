@@ -77,11 +77,7 @@ internal sealed record ChatSessionDetailsChildren(
     IReadOnlyList<ChatThread> Rows,
     bool IsComplete);
 
-internal sealed record ChatSessionDetailsDiff(
-    int Additions,
-    int Deletions,
-    IReadOnlyList<string> ChangedPaths,
-    bool IsTruncated);
+internal sealed record ChatSessionDetailsDiff(int Additions, int Deletions);
 
 internal sealed record ChatSessionDetailsProcess(
     string Name,
@@ -136,7 +132,7 @@ internal sealed record ChatSessionDetailsSnapshot(
     /// <summary>Some section has rows to show, which makes the header Details toggle available.</summary>
     internal bool HasContent =>
         People.Value is { } people && !people.IsEmpty && !people.IsSelfOnly(Viewer)
-        || Diff.Value is { } diff && (diff.Additions > 0 || diff.Deletions > 0 || diff.ChangedPaths.Count > 0)
+        || Diff.Value is { } diff && (diff.Additions > 0 || diff.Deletions > 0)
         || Children.Value?.Rows.Count > 0
         || Processes.Value?.Rows.Any(process =>
             string.Equals(process.Status, "running", StringComparison.Ordinal)) == true
@@ -206,6 +202,11 @@ internal sealed class ChatSessionDetailsReader : IDisposable
     internal ChatSessionDetailsSnapshot? Snapshot
     {
         get { lock (_gate) return _snapshot; }
+    }
+
+    internal bool HasScheduledProcessRefresh
+    {
+        get { lock (_gate) return _processRefresh is { IsCancellationRequested: false }; }
     }
 
     internal event EventHandler? Changed;
@@ -298,6 +299,8 @@ internal sealed class ChatSessionDetailsReader : IDisposable
             if (!string.Equals(_identity, identity, StringComparison.Ordinal))
             {
                 _identity = identity;
+                for (var index = 0; index < _sectionGenerations.Length; index++)
+                    _sectionGenerations[index]++;
                 _snapshot = identity is not null && thread is not null
                     ? ChatSessionDetailsSnapshot.Loading(thread.Id) with
                     {
@@ -394,7 +397,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         var board = provider.BoardClient;
         if (client is null)
         {
-            Set(identity, sourceCurrent, snapshot => snapshot with
+            Set(identity, lifetime, sourceCurrent, snapshot => snapshot with
             {
                 People = Unsupported<ChatSessionDetailsPeople>(),
                 Children = Unsupported<ChatSessionDetailsChildren>(),
@@ -419,20 +422,33 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         if (pending.People.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.People,
                 ct => ReadPeopleAsync(client, thread, epoch, ct),
-                (section, generation) => Set(identity, sourceCurrent, DetailsSection.People, generation,
+                (section, generation) => Set(identity, lifetime, sourceCurrent, DetailsSection.People, generation,
                     snapshot => snapshot with { People = section }),
                 slots, token));
         if (pending.Children.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Children,
                 ct => ReadChildrenAsync(client, thread, epoch, ct),
-                (section, generation) => Set(identity, sourceCurrent, DetailsSection.Children, generation,
+                (section, generation) => Set(identity, lifetime, sourceCurrent, DetailsSection.Children, generation,
                     snapshot => snapshot with { Children = section }),
                 slots, token));
         if (pending.Diff.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Diff,
                 ct => ReadDiffAsync(client, thread, epoch, ct),
-                (section, generation) => Set(identity, sourceCurrent, DetailsSection.Diff, generation,
-                    snapshot => snapshot with { Diff = section }),
+                (section, generation) =>
+                {
+                    // Like the web, a computing or failed re-read keeps the last counts, and computing polls again.
+                    Set(identity, lifetime, sourceCurrent, DetailsSection.Diff, generation, snapshot => snapshot with
+                    {
+                        Diff = section is { Value: null, State: ChatSessionDetailsReadState.Pending
+                            or ChatSessionDetailsReadState.Failed or ChatSessionDetailsReadState.Unavailable }
+                            ? section with { Value = snapshot.Diff.Value }
+                            : section,
+                    });
+                    if (section.State == ChatSessionDetailsReadState.Pending)
+                        InvalidateSection(DetailsSection.Diff, () => sourceCurrent()
+                            && _sectionGenerations[(int)DetailsSection.Diff] == generation
+                            && string.Equals(_identity, identity, StringComparison.Ordinal));
+                },
                 slots, token));
         if (pending.Processes.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Processes,
@@ -440,32 +456,32 @@ internal sealed class ChatSessionDetailsReader : IDisposable
                 (section, generation) =>
                 {
                     // Like the web, a failed re-read keeps the last rows; only a denial clears them.
-                    Set(identity, sourceCurrent, DetailsSection.Processes, generation, snapshot => snapshot with
+                    Set(identity, lifetime, sourceCurrent, DetailsSection.Processes, generation, snapshot => snapshot with
                     {
                         Processes = section is { Value: null, State: ChatSessionDetailsReadState.Failed
                             or ChatSessionDetailsReadState.Unavailable }
                             ? section with { Value = snapshot.Processes.Value }
                             : section,
                     });
-                    ScheduleProcessRefresh(identity, section.State);
+                    ScheduleProcessRefresh(identity, section.State, generation, sourceCurrent);
                 },
                 slots, token));
         if (pending.Outputs.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Outputs,
                 ct => ReadOutputsAsync(client, thread, epoch, ct),
-                (section, generation) => Set(identity, sourceCurrent, DetailsSection.Outputs, generation,
+                (section, generation) => Set(identity, lifetime, sourceCurrent, DetailsSection.Outputs, generation,
                     snapshot => snapshot with { Outputs = section }),
                 slots, token));
         if (pending.Progress.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Progress,
                 ct => ReadProgressAsync(board, thread, epoch, ct),
-                (section, generation) => Set(identity, sourceCurrent, DetailsSection.Progress, generation,
+                (section, generation) => Set(identity, lifetime, sourceCurrent, DetailsSection.Progress, generation,
                     snapshot => snapshot with { Progress = section }),
                 slots, token));
         if (pending.Automations.State == ChatSessionDetailsReadState.Loading)
             tasks.Add(ReadSectionAsync(DetailsSection.Automations,
                 ct => ReadAutomationsAsync(client, thread, epoch, ct),
-                (section, generation) => Set(identity, sourceCurrent, DetailsSection.Automations, generation,
+                (section, generation) => Set(identity, lifetime, sourceCurrent, DetailsSection.Automations, generation,
                     snapshot => snapshot with { Automations = section }),
                 slots, token));
         try
@@ -607,25 +623,18 @@ internal sealed class ChatSessionDetailsReader : IDisposable
                 epoch, token).ConfigureAwait(false);
             if (ReadBool(payload, "computing") == true)
             {
-                if (attempt + 1 == MaximumDiffPollAttempts)
-                    return new(ChatSessionDetailsReadState.Pending);
                 await Task.Delay(DiffPollInterval, token).ConfigureAwait(false);
                 continue;
             }
+            // The web hides the counts when the Gateway reports why they are unavailable.
             if (ReadString(payload, "unavailableReason") is not null)
-                return new(ChatSessionDetailsReadState.Unavailable);
-            var files = payload.TryGetProperty("files", out var fileArray) && fileArray.ValueKind == JsonValueKind.Array
-                ? fileArray.EnumerateArray().Select(file => ReadString(file, "path"))
-                    .Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!).ToArray()
-                : [];
-            var diff = new ChatSessionDetailsDiff(
-                ReadInt(payload, "additions") ?? 0,
-                ReadInt(payload, "deletions") ?? 0,
-                files,
-                ReadBool(payload, "truncated") == true);
-            return new(files.Length == 0 && diff.Additions == 0 && diff.Deletions == 0
+                return new(ChatSessionDetailsReadState.Empty);
+            var diff = new ChatSessionDetailsDiff(ReadInt(payload, "additions") ?? 0, ReadInt(payload, "deletions") ?? 0);
+            return new(diff.Additions == 0 && diff.Deletions == 0
                 ? ChatSessionDetailsReadState.Empty : ChatSessionDetailsReadState.Available, diff);
         }
+        // Each read polls a bounded number of times so other sections' refreshes are not held back;
+        // the publish step starts the next read while the summary is still computing.
         return new(ChatSessionDetailsReadState.Pending);
     }
 
@@ -898,12 +907,14 @@ internal sealed class ChatSessionDetailsReader : IDisposable
 
     private void Set(
         string identity,
+        CancellationTokenSource lifetime,
         Func<bool> sourceCurrent,
         Func<ChatSessionDetailsSnapshot, ChatSessionDetailsSnapshot> update)
     {
         lock (_gate)
         {
-            if (_disposed || !_visible || !string.Equals(_identity, identity, StringComparison.Ordinal)
+            if (_disposed || !_visible || !ReferenceEquals(_activeRead, lifetime)
+                || !string.Equals(_identity, identity, StringComparison.Ordinal)
                 || !sourceCurrent() || _snapshot is null)
                 return;
             _snapshot = update(_snapshot);
@@ -913,6 +924,7 @@ internal sealed class ChatSessionDetailsReader : IDisposable
 
     private void Set(
         string identity,
+        CancellationTokenSource lifetime,
         Func<bool> sourceCurrent,
         DetailsSection section,
         int generation,
@@ -920,7 +932,8 @@ internal sealed class ChatSessionDetailsReader : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed || !_visible || !string.Equals(_identity, identity, StringComparison.Ordinal)
+            if (_disposed || !_visible || !ReferenceEquals(_activeRead, lifetime)
+                || !string.Equals(_identity, identity, StringComparison.Ordinal)
                 || _sectionGenerations[(int)section] != generation
                 || !sourceCurrent() || _snapshot is null)
                 return;
@@ -940,56 +953,63 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         var restart = false;
         var changed = false;
         var resumeProcessPolling = false;
+        var obsolete = false;
         lock (_gate)
         {
-            if (ReferenceEquals(_activeRead, lifetime))
-                _activeRead = null;
-            if (string.Equals(_identity, identity, StringComparison.Ordinal) && _snapshot is { } snapshot && !_disposed)
+            if (!ReferenceEquals(_activeRead, lifetime))
+                obsolete = true;
+            else
             {
-                if (_visible && !sourceCurrent())
+                _activeRead = null;
+                if (string.Equals(_identity, identity, StringComparison.Ordinal)
+                    && _snapshot is { } snapshot && !_disposed)
                 {
-                    _visible = false;
-                    _restartAfterRead = false;
-                    _pendingInvalidations.Clear();
-                    _deferredInvalidations.Clear();
-                    if (HasUnsettled(snapshot))
+                    if (_visible && !sourceCurrent())
                     {
+                        _visible = false;
+                        _restartAfterRead = false;
+                        _pendingInvalidations.Clear();
+                        _deferredInvalidations.Clear();
+                        if (HasUnsettled(snapshot))
+                        {
+                            _snapshot = MarkLoadingUnavailable(snapshot);
+                            changed = true;
+                        }
+                    }
+                    else if (_visible && _deferredInvalidations.Count > 0)
+                    {
+                        foreach (var section in _deferredInvalidations)
+                        {
+                            var updated = MarkSectionLoading(_snapshot, section);
+                            if (updated is null || ReferenceEquals(updated, _snapshot))
+                                continue;
+                            _snapshot = updated;
+                            _sectionGenerations[(int)section]++;
+                            changed = true;
+                        }
+                        _deferredInvalidations.Clear();
+                        _restartAfterRead = false;
+                        restart = changed;
+                    }
+                    else if (_visible && _restartAfterRead)
+                    {
+                        _restartAfterRead = false;
+                        restart = HasUnsettled(snapshot);
+                    }
+                    else if (_visible && lifetime.IsCancellationRequested && HasUnsettled(snapshot))
+                    {
+                        // An expired budget publishes no Processes result, so polling resumes here.
+                        resumeProcessPolling = snapshot.Processes.State == ChatSessionDetailsReadState.Loading;
                         _snapshot = MarkLoadingUnavailable(snapshot);
                         changed = true;
                     }
                 }
-                else if (_visible && _deferredInvalidations.Count > 0)
-                {
-                    foreach (var section in _deferredInvalidations)
-                    {
-                        var updated = MarkSectionLoading(_snapshot, section);
-                        if (updated is null || ReferenceEquals(updated, _snapshot))
-                            continue;
-                        _snapshot = updated;
-                        _sectionGenerations[(int)section]++;
-                        changed = true;
-                    }
-                    _deferredInvalidations.Clear();
+                else if (string.Equals(_identity, identity, StringComparison.Ordinal))
                     _restartAfterRead = false;
-                    restart = changed;
-                }
-                else if (_visible && _restartAfterRead)
-                {
-                    _restartAfterRead = false;
-                    restart = HasUnsettled(snapshot);
-                }
-                else if (_visible && lifetime.IsCancellationRequested && HasUnsettled(snapshot))
-                {
-                    // An expired budget publishes no Processes result, so polling resumes here.
-                    resumeProcessPolling = snapshot.Processes.State == ChatSessionDetailsReadState.Loading;
-                    _snapshot = MarkLoadingUnavailable(snapshot);
-                    changed = true;
-                }
             }
-            else if (string.Equals(_identity, identity, StringComparison.Ordinal))
-                _restartAfterRead = false;
         }
         lifetime.Dispose();
+        if (obsolete) return;
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
         if (resumeProcessPolling) ScheduleProcessRefresh(identity, ChatSessionDetailsReadState.Unavailable);
         if (restart) _ = Task.Run(() => StartPending(identity));
@@ -1130,16 +1150,23 @@ internal sealed class ChatSessionDetailsReader : IDisposable
 
     private void OnProgressCardChanged(IBoardGatewayClient client, BoardProgressChangedEvent change)
     {
-        string? sessionKey;
+        ChatThread? thread;
         lock (_gate)
         {
             if (!ReferenceEquals(_eventBoardClient, client) || !_visible)
                 return;
-            sessionKey = _thread?.Id;
+            thread = _thread;
         }
-        if (sessionKey is not null
-            && ProgressCardSessionIdentity.SameSession(change.SessionKey, sessionKey))
+        if (thread is not null && ProgressCardEventMatchesThread(change.SessionKey, thread, client.SessionDefaults))
             ScheduleInvalidations(client, [DetailsSection.Progress]);
+    }
+
+    internal static bool ProgressCardEventMatchesThread(
+        string? eventSessionKey, ChatThread thread, BoardSessionDefaults? defaults)
+    {
+        var target = ProgressCardSessionIdentity.Resolve(
+            new BoardSessionTarget(thread.Id, thread.AgentId), defaults);
+        return ProgressCardSessionIdentity.SameSession(eventSessionKey, target.WireKey);
     }
 
     private void OnCronEvent(IOperatorGatewayClient client, JsonElement change)
@@ -1361,15 +1388,14 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         string? IdempotencyKey = null,
         int? ExpectedRevision = null);
 
-    /// <summary>Whether the card offers Try again: failed reads, and a Diff whose checkpoint is still pending.</summary>
-    internal static bool CanRetry(DetailsSection section, ChatSessionDetailsReadState state) =>
-        state is ChatSessionDetailsReadState.Unavailable or ChatSessionDetailsReadState.Failed
-        || section == DetailsSection.Diff && state == ChatSessionDetailsReadState.Pending;
+    /// <summary>Whether a section can be read again: failed or unavailable reads.</summary>
+    internal static bool CanRetry(ChatSessionDetailsReadState state) =>
+        state is ChatSessionDetailsReadState.Unavailable or ChatSessionDetailsReadState.Failed;
 
     internal void Retry(DetailsSection section) =>
         InvalidateSection(
             section,
-            snapshot => CanRetry(section, State(snapshot, section)) ? MarkSectionLoading(snapshot, section) : null,
+            snapshot => CanRetry(State(snapshot, section)) ? MarkSectionLoading(snapshot, section) : null,
             () => _eventOperatorClient is not null && _sourceCurrent?.Invoke() == true);
 
     private static ChatSessionDetailsReadState State(ChatSessionDetailsSnapshot snapshot, DetailsSection section) =>
@@ -1539,12 +1565,27 @@ internal sealed class ChatSessionDetailsReader : IDisposable
     /// Like the web, a denial or missing method stops polling until another read is requested.
     /// </summary>
     private void ScheduleProcessRefresh(string identity, ChatSessionDetailsReadState state)
+        => ScheduleProcessRefresh(identity, state, static () => true);
+
+    private void ScheduleProcessRefresh(
+        string identity,
+        ChatSessionDetailsReadState state,
+        int generation,
+        Func<bool> sourceCurrent)
+        => ScheduleProcessRefresh(identity, state,
+            () => _sectionGenerations[(int)DetailsSection.Processes] == generation && sourceCurrent());
+
+    private void ScheduleProcessRefresh(
+        string identity,
+        ChatSessionDetailsReadState state,
+        Func<bool> sourceCurrent)
     {
         CancellationTokenSource? previous;
         CancellationTokenSource? refresh = null;
         lock (_gate)
         {
-            if (_disposed || !_visible || !string.Equals(_identity, identity, StringComparison.Ordinal))
+            if (_disposed || !_visible || !string.Equals(_identity, identity, StringComparison.Ordinal)
+                || !sourceCurrent())
                 return;
             previous = _processRefresh;
             if (state is not (ChatSessionDetailsReadState.Denied or ChatSessionDetailsReadState.Unsupported))

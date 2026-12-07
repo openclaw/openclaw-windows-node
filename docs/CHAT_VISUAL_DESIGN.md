@@ -1939,17 +1939,30 @@ The title bar's **Details** toggle opens a **Session details** card at the
 conversation's right edge. It is separate from the **Tool details** tab in the
 conversation side panel. The toggle sits before the side-panel controls and
 uses **Details** as its tooltip and accessible name. Its 16-pixel icon is a
-filled rendering of the web glyph, styled by `ChatTitleBarToggleStyle` with the
+filled rendering of the web glyph. `ChatTitleBarToggleStyle` draws the hover,
+pressed and checked fill as a 28-DIP square with an 8-pixel corner radius
+inside the 40-DIP target, like the web's 28-pixel header controls, using the
 chat hover and selected-tab brushes. The toggle shows only while chat is shown,
-the side panel does not cover the conversation, and the session has
-environment facts or loaded details. A side panel that covers the conversation
-hides the card and the toggle but keeps the reader's choice.
+the side panel does not cover the conversation, and, as on the web, the session
+has known details: a repository or branch on the chat thread,
+or a loaded section with something to show. That means people besides the
+viewer, nonzero diff counts, subagents (including live ones the roster has not
+listed yet), running processes, outputs or a dashboard, a task progress card or
+its denial, or automations or their denial. A side panel that covers the
+conversation hides the card and the toggle but keeps the reader's choice.
 
 A conversation area at least 1141 DIPs wide (768 + 2 × 30 + 313) docks the card
-by default in a trailing 313-DIP column, 8 DIPs from the top and bottom, and the
+by default in a trailing 313-DIP column ending 8 DIPs above the bottom, and the
 toggle hides and shows it. A narrower conversation floats the card only after
-an explicit open: it is top-aligned, raised with a `ThemeShadow`, and stops
-above the composer, except on the welcome screen. The card is 300 DIPs wide,
+an explicit open: it is raised with a `ThemeShadow` and, except on the welcome
+screen, ends 8 DIPs above the chat footer: the composer and any questions,
+queued messages, provider review or panel pills stacked above it. The web card
+likewise ends above its chat footer, which holds the composer, questions and
+queue; the web shows activity pills only on mobile. Both placements start 8
+DIPs below the title-bar row or the conversation top, whichever is further
+down, so the card never covers its toggle. The web measures from its
+conversation bounds because its toggle sits in the conversation header. The
+card is 300 DIPs wide,
 or the conversation width minus 21 DIPs when that is smaller, and sits 13 DIPs
 from the right edge, with an 8-pixel corner radius, opaque
 `ChatSessionDetailsSurfaceBrush` fill and a 1-pixel `ChatStrokeBrush` border.
@@ -1962,8 +1975,10 @@ to handle the key, then moves focus to the toggle. The card enters with a
 150-DIP slide and fade over 280 ms on its first opening in a mounted chat
 (unless the first measurement is narrow), after a pointer toggle, and when
 details arrive for a card that is waiting for them. Keyboard toggles and later
-automatic openings appear in place. With Windows animations off the entrance
-is immediate, and every close is immediate.
+automatic openings appear in place. Pointer toggles, outside presses and Escape
+close it with a slide and fade to the right over 280 ms; the docked column
+remains reserved until the motion completes. With Windows animations off, both
+opening and closing are immediate.
 
 The card lists People, Environment, Subagents, Processes, Outputs, Task
 progress and Automations, separated by 1-pixel `DividerStrokeColorDefaultBrush`
@@ -1977,7 +1992,7 @@ Expansion and show-all choices are kept for each session and section.
 | Section | Rows and limits | Notes |
 |---|---|---|
 | People | Three avatars, or two and "+N", with name tooltips. Expanded: identified people, with the owner marked **Owner**; then "{0} more participants" for unlisted ones; then text rows, owner last, for an owner or creator named without an identity | Hidden when only the viewing user is listed. With no unlisted participants, help text reads "People: {0}." and a collapsed header counts more than three identified people |
-| Environment | Execution node, repository and branch rows. Diff counts, "+N" in the success color and "−N" in the critical color, follow the branch row, or a **Changes** row when there is no branch | Shown when environment facts or diff information are available; hidden when empty. **Try again** follows a pending, unavailable or failed diff. The collapsed summary shows the node or branch |
+| Environment | Repository and branch rows. Diff counts, "+N" in the success color and "−N" in the critical color, follow the branch row, or a **Changes** row when there is no branch | Hidden without a repository, branch or changes. As on the web, an execution node is not shown, because it cannot tell the Gateway host from another computer, and counts appear only when a finished diff has additions or deletions and no unavailable reason. A computing, timed-out or failed diff read shows no message and keeps the last counts. The collapsed summary shows the branch |
 | Subagents | Working, queued, then finished. Up to five individual rows; above five, one summary row opens the list. It shows up to four 20-DIP avatars, overlapping by 6 DIPs with a 1-DIP surface ring and no badge, then up to two status counts. Selecting an individual row opens that subagent. Running labels shimmer; individual avatars carry a spinner or check badge, and started rows show elapsed time | Summary "1 subagent running" or "{0} subagents running". "Some subagents may not be shown." only after a read confirms the roster is incomplete. Hidden with no subagents |
 | Processes | Running processes only. Three rows, then "Show {0} more". Help text "Started: …" | "The process list is incomplete." when truncated. Hidden when none run |
 | Outputs | Dashboard, when the session has one, followed by assistant artifacts. Four total rows, then **View all**. Selecting the dashboard opens its panel; selecting an artifact opens its preview | "More outputs may be available." when another page exists |
@@ -1988,15 +2003,16 @@ Row text truncates with an ellipsis. Trailing text, such as a schedule or
 elapsed time, takes at most 147 DIPs, the web's 55% of a full-width row, so it
 cannot hide the row's name.
 
-Except Environment, unsupported and empty sections are hidden. A first-load
-section is also hidden until it has content; sections with retained content keep
-showing it while refreshing. Where a section has a state-message path, it can
-show "Loading…", "Some details may be missing.", "Still being calculated.",
-"You don't have permission to view this.", "This information is unavailable."
-or "Couldn't load this information." People, Environment, Task progress and
-Automations follow an unavailable or failed message with **Try again**, which
-re-reads only that section. Subagents, Processes and Outputs stay
-hidden when they have no displayable rows.
+Unsupported and empty sections are hidden. A first-load section is also hidden
+until it has content; sections with retained content keep showing it while
+refreshing. People, Environment, Subagents, Processes and Outputs show their
+rows or nothing, never a load error. As on the web's desktop card, Task
+progress shows its card, or a polite live note "You don't have permission to
+view this." when access is denied. Only Automations shows "Loading…", "You
+don't have permission to view this.", "This information is unavailable." or
+"Couldn't load this information.", plus "The automation list is incomplete."
+when the list is partial. Its unavailable and failed states add **Try again**,
+which re-reads only Automations.
 
 The node, repository and branch come from the selected chat thread.
 `ChatSessionDetailsReader` loads the rest while the conversation is shown and
@@ -2017,8 +2033,11 @@ each limited to 15 seconds within a 30-second budget, and sections still
 loading at the deadline become unavailable. Results are fenced by thread,
 session, reset generation, connection and profile revision. While reads are
 active, session-list, progress-card and cron events coalesce and reload only
-the affected section after the active read completes. A diff that the Gateway reports as computing is polled up to five
-times, 500 ms apart, before "Still being calculated." and **Try again** appear.
+the affected section after the active read completes. As on the web, a diff
+that the Gateway reports as computing is polled every 500 ms: each read polls
+up to five times, then the Diff section is read again. The last counts stay
+until a finished result arrives, and a failed diff read stays silent until the
+next read, such as when the card reopens.
 A `sessions.processes.changed` event for the session, matched by agent-scoped
 key, invalidates Processes only. Because the Gateway may drop that event,
 Processes are also re-read one minute after each read while those conditions hold,
@@ -2033,10 +2052,20 @@ Dashboard output row. Automatic reveal still follows the panel's passive
 reveal and dismissal rules.
 
 These rules follow the pinned web
-[card geometry](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/pages/chat/components/chat-details-geometry.ts#L10-L14),
-[toggle and dismissal](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/pages/chat/components/chat-details.tsx#L341-L402),
-[Details glyph](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/pages/chat/components/chat-pane-header.tsx#L63-L71)
-and [surface motion](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/styles/chat/details.css#L82-L143).
+[card geometry](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L10-L14),
+[card top](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L133-L137),
+[floating bottom](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L140-L160),
+[chat footer](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/chat-view.tsx#L649-L679),
+[mobile-only activity pills](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/chat-view.tsx#L167-L171),
+[toggle and dismissal](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details.tsx#L348-L398),
+[Details availability](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-content-presence.ts#L17-L35),
+[Details glyph](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-pane-header.tsx#L63-L71),
+[header toggle](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/styles/chat/startup-layout.css#L523-L555),
+[environment host](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-environment.tsx#L45-L48),
+[environment changes](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-environment-data.ts#L46-L52),
+[diff polling](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-session-workspace-diff.ts#L99-L143),
+[desktop task progress](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-session.tsx#L687-L700)
+and [surface motion](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/styles/chat/details.css#L82-L143).
 Icon sources are listed in the
 [third-party notices](../src/OpenClaw.Tray.WinUI/THIRD_PARTY_NOTICES.md#chat-session-details-card),
 and the [fixture proof](GATEWAY_FIXTURE_TESTING.md#session-details-proof)
@@ -2045,6 +2074,8 @@ covers the card end to end.
 Pull requests, the cached outputs count, the mobile layout
 and moving focus to the composer when the card's details disappear are not yet
 ported. Windows enters with a 150-DIP slide and fade on default easing and
-closes instantly. The web slides in from its edge without a fade on
-`cubic-bezier(0.32, 0.72, 0, 1)`, also slides out after a pointer toggle or
-outside press, and fades for 100 ms under reduced motion.
+slides right while fading on pointer toggle, outside press or Escape; it retains
+the docked column until the 280 ms exit completes. Windows animations off makes
+both transitions immediate. The web slides in and out at its edge on
+`cubic-bezier(0.32, 0.72, 0, 1)`; reduced motion uses a 100 ms fade without
+translation.

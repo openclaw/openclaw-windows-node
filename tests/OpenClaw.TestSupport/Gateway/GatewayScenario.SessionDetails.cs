@@ -230,18 +230,7 @@ public sealed partial class GatewayScenario
             return JsonSerializer.SerializeToElement(new { computing = true });
         if (attempt < 4)
             return JsonSerializer.SerializeToElement(new { computing = true });
-        return JsonSerializer.SerializeToElement(new
-        {
-            computing = false,
-            additions = 8,
-            deletions = 2,
-            truncated = false,
-            files = new[]
-            {
-                new { path = "src/SessionDetails.cs" },
-                new { path = "tests/SessionDetailsTests.cs" },
-            },
-        });
+        return JsonSerializer.SerializeToElement(new { computing = false, additions = 8, deletions = 2 });
     }
 
     private static JsonElement ReadSessionDetailsArtifact(JsonElement parameters)

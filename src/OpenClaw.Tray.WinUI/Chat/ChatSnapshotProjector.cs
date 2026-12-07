@@ -161,7 +161,6 @@ internal static class ChatSnapshotProjector
             Workspace = session.Channel,
             Repository = session.Worktree?.RepoRoot,
             Branch = session.Worktree?.Branch,
-            ExecutionNode = session.ExecNode,
             Model = session.Model,
             ModelProvider = session.Provider,
             ThinkingLevel = session.ThinkingLevel,

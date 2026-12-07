@@ -27,7 +27,7 @@ public sealed class ChatPlacementHistoryProjectionTests
     }
 
     [Fact]
-    public void Project_CopiesOnlyReportedWorktreeAndExecutionNodeEnvironment()
+    public void Project_CopiesOnlyTheReportedWorktreeAsKnownDetails()
     {
         var snapshot = ChatSnapshotProjector.Project(Input(ConnectionStatus.Connected) with
         {
@@ -43,14 +43,17 @@ public sealed class ChatPlacementHistoryProjectionTests
                     },
                     ExecNode = "runner-7",
                 },
+                new() { Key = "node-only", ExecNode = "runner-7" },
             ],
         });
 
-        var thread = Assert.Single(snapshot.Threads);
-        Assert.Equal(@"D:\projects\repo", thread.Repository);
-        Assert.Equal("feature/session-details", thread.Branch);
-        Assert.Equal("runner-7", thread.ExecutionNode);
-        Assert.Null(thread.HostName);
+        var main = snapshot.Threads.Single(thread => thread.Id == "main");
+        Assert.Equal(@"D:\projects\repo", main.Repository);
+        Assert.Equal("feature/session-details", main.Branch);
+        Assert.Null(main.HostName);
+        Assert.True(ChatSessionDetailsPresentation.HasEnvironment(main));
+        // Like the web, an execution node alone cannot tell the Gateway host from another computer.
+        Assert.False(ChatSessionDetailsPresentation.HasEnvironment(snapshot.Threads.Single(thread => thread.Id == "node-only")));
     }
 
     [Theory]

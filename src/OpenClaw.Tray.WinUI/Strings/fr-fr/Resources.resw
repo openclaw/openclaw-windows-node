@@ -10376,8 +10376,6 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Environnement</value></data>
   <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Dépôt</value></data>
   <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Branche</value></data>
-  <data name="Chat_SessionDetails_ExecutionNode" xml:space="preserve"><value>Nœud d'exécution</value></data>
-  <data name="Chat_SessionDetails_EnvironmentUnavailable" xml:space="preserve"><value>Les informations sur l'environnement ne sont pas disponibles pour cette session.</value></data>
   <data name="Chat_SessionDetails_People" xml:space="preserve"><value>Personnes</value></data>
   <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Propriétaire</value></data>
   <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Créé par</value></data>
@@ -10412,8 +10410,6 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>L’actualisation n’a pas été confirmée. Réessayez avec la même demande.</value></data>
   <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>L’action sur la progression n’a pas été confirmée. Vérification de la dernière carte.</value></data>
   <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Chargement…</value></data>
-  <data name="Chat_SessionDetails_Partial" xml:space="preserve"><value>Certaines informations peuvent manquer.</value></data>
-  <data name="Chat_SessionDetails_Pending" xml:space="preserve"><value>Calcul en cours.</value></data>
   <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>Vous n'avez pas l'autorisation d'afficher ces informations.</value></data>
   <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>Ces informations ne sont pas disponibles.</value></data>
   <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Impossible de charger ces informations.</value></data>

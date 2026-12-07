@@ -1,10 +1,12 @@
 // Intent and placement of the chat header's Details card, after the web chat inspector
-// (openclaw/openclaw ui/src/pages/chat/components/chat-details.tsx and chat-details-geometry.ts @ 8c2131db).
+// (openclaw/openclaw ui/src/pages/chat/components/chat-details.tsx and chat-details-geometry.ts @ 66e3d4d0).
 // Window chrome attaches its title-bar toggle and forwards gestures; the chat root reports facts after rendering:
 //   details.SetTriggerAttached(chatShown);
+//   details.SetTitleRowHeight(titleRowHeight);  // forwarded by ChatConversationPanelState
 //   details.Sync(presentationKey, measuredWidth, hasEnvironment, snapshot?.HasContent == true);
 //   details.Toggle(keyboard: false);   // toggle click
 //   details.DismissOutside();          // pointer press outside the card and its toggle
+//   .Margin(0, details.TopFor(conversationTop), 0, CardGap)  // card placement
 // A wide conversation docks the card beside the transcript until the user toggles it off. A narrow one
 // floats it above the conversation only after an explicit open; Escape or a press outside closes it.
 namespace OpenClawTray.Chat;
@@ -24,7 +26,8 @@ internal sealed class ChatSessionDetailsState
 
     private enum Intent { Auto, Open, Closed }
 
-    private readonly record struct View(bool Opened, bool Docked, bool ShouldRead, bool ShowsTrigger, bool Animate);
+    private readonly record struct View(
+        bool Opened, bool Docked, bool ShouldRead, bool ShowsTrigger, bool Animate, bool Closing);
 
     private Intent _intent;
     private string? _presentation;
@@ -33,6 +36,8 @@ internal sealed class ChatSessionDetailsState
     private bool _wide;
     private bool _known;
     private bool _hasContent;
+    private bool _closing;
+    private double _titleRowHeight;
     // Only the first opening of this mount slides in; later automatic openings appear in place.
     private bool _entrancePending = true;
 
@@ -43,8 +48,11 @@ internal sealed class ChatSessionDetailsState
     /// <summary>Known environment facts or loaded section content.</summary>
     internal bool Available => _known || _hasContent;
     internal bool Opened => Available && Presented && WantsPanel;
+    /// <summary>Remains rendered until the close motion has finished.</summary>
+    internal bool Rendered => Opened || _closing;
+    internal bool Closing => _closing;
     /// <summary>Opened beside a conversation wide enough to keep its reading column; otherwise it floats.</summary>
-    internal bool Docked => Opened && _wide;
+    internal bool Docked => Rendered && _wide;
     /// <summary>Reads run while the card is wanted, and until known facts establish the toggle.</summary>
     internal bool ShouldRead => Presented && (WantsPanel || !_known);
     internal bool ShowsTrigger => Presented && Available;
@@ -54,6 +62,21 @@ internal sealed class ChatSessionDetailsState
     /// <summary>The card's width inside a conversation of <paramref name="conversationWidth"/> pixels.</summary>
     internal static double WidthFor(double conversationWidth) =>
         Math.Clamp(conversationWidth - InlineInset - CardGap, 0, CardWidth);
+
+    /// <summary>
+    /// The card's top margin in a conversation <paramref name="conversationTop"/> pixels below the window top.
+    /// Like the web card below its pane header, it sits one gap below the title row holding its toggle.
+    /// </summary>
+    internal double TopFor(double conversationTop) =>
+        Math.Max(CardGap, _titleRowHeight + CardGap - conversationTop);
+
+    /// <summary>The window's title row, which can extend over the conversation; 0 when the host has none.</summary>
+    internal void SetTitleRowHeight(double height)
+    {
+        if (!double.IsFinite(height) || Math.Abs(height - _titleRowHeight) < 0.5) return;
+        _titleRowHeight = height;
+        Changed?.Invoke();
+    }
 
     private bool WantsPanel => _intent == Intent.Open || _intent == Intent.Auto && _wide;
     private bool Waiting => Presented && WantsPanel && !Available;
@@ -65,6 +88,7 @@ internal sealed class ChatSessionDetailsState
         var before = Capture();
         _attached = attached;
         if (!attached && _intent == Intent.Open) _intent = Intent.Auto;
+        if (!attached) _closing = false;
         Publish(before, _entrancePending);
     }
 
@@ -74,6 +98,7 @@ internal sealed class ChatSessionDetailsState
         if (_conversationVisible == visible) return;
         var before = Capture();
         _conversationVisible = visible;
+        if (!visible) _closing = false;
         Publish(before, _entrancePending);
     }
 
@@ -90,6 +115,7 @@ internal sealed class ChatSessionDetailsState
         {
             _presentation = presentation;
             _intent = Intent.Auto;
+            _closing = false;
         }
         if (width is { } measured)
         {
@@ -98,15 +124,25 @@ internal sealed class ChatSessionDetailsState
         }
         _known = known;
         _hasContent = hasContent;
+        if (!Available) _closing = false;
         Publish(before, arrival || _entrancePending);
     }
 
     /// <summary>The toggle's click. A keyboard toggle shows the card without motion.</summary>
     internal void Toggle(bool keyboard)
     {
+        if (Opened)
+        {
+            Close();
+            return;
+        }
+
         var before = Capture();
-        if (Opened) _intent = Intent.Closed;
-        else if (Presented) _intent = Intent.Open;
+        if (Presented)
+        {
+            _intent = Intent.Open;
+            _closing = false;
+        }
         else return;
         Publish(before, !keyboard);
     }
@@ -129,16 +165,29 @@ internal sealed class ChatSessionDetailsState
     {
         var before = Capture();
         _intent = Intent.Closed;
+        _closing = before.Opened;
+        Publish(before, animateOpening: false);
+    }
+
+    internal void CompleteClose()
+    {
+        if (!_closing) return;
+        var before = Capture();
+        _closing = false;
         Publish(before, animateOpening: false);
     }
 
     private void Publish(View before, bool animateOpening)
     {
         if (!Opened) Animate = false;
-        else if (!before.Opened) Animate = animateOpening;
+        else
+        {
+            _closing = false;
+            if (!before.Opened) Animate = animateOpening;
+        }
         if (Opened) _entrancePending = false;
         if (Capture() != before) Changed?.Invoke();
     }
 
-    private View Capture() => new(Opened, Docked, ShouldRead, ShowsTrigger, Animate);
+    private View Capture() => new(Opened, Docked, ShouldRead, ShowsTrigger, Animate, _closing);
 }
