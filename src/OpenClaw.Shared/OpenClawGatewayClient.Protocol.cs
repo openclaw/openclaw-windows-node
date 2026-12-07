@@ -213,43 +213,64 @@ public partial class OpenClawGatewayClient
             };
         }
 
+        var legacyLifecycle = false;
+        var sendIdempotencyKey = !string.IsNullOrWhiteSpace(request.IdempotencyKey);
+        SessionCreateResult WithIdempotencyKey(SessionCreateResult result) => !sendIdempotencyKey ? result : new()
+        {
+            Ok = result.Ok,
+            Key = result.Key,
+            SessionId = result.SessionId,
+            Error = result.Error,
+            IsSupported = result.IsSupported,
+            OutcomeUncertain = result.OutcomeUncertain,
+            IdempotencyKey = request.IdempotencyKey!.Trim(),
+        };
         try
         {
             JsonElement payload;
-            try
+            while (true)
             {
-                payload = await SendWizardRequestAsync(
-                    "sessions.create",
-                    BuildSessionCreateParameters(request),
-                    timeoutMs).ConfigureAwait(false);
-            }
-            catch (InvalidOperationException ex) when (
-                request.SucceedsParent.HasValue &&
-                IsLegacySucceedsParentError(ex.Message))
-            {
-                _logger.Warn("sessions.create retrying with legacy lifecycle parameters");
-                payload = await SendWizardRequestAsync(
-                    "sessions.create",
-                    BuildSessionCreateParameters(request, legacyLifecycleFallback: true),
-                    timeoutMs).ConfigureAwait(false);
+                try
+                {
+                    payload = await SendWizardRequestAsync(
+                        "sessions.create",
+                        BuildSessionCreateParameters(request, legacyLifecycle, sendIdempotencyKey),
+                        timeoutMs).ConfigureAwait(false);
+                    break;
+                }
+                catch (InvalidOperationException ex) when (
+                    !legacyLifecycle &&
+                    request.SucceedsParent.HasValue &&
+                    IsLegacySucceedsParentError(ex.Message))
+                {
+                    _logger.Warn("sessions.create retrying with legacy lifecycle parameters");
+                    legacyLifecycle = true;
+                }
+                catch (InvalidOperationException ex) when (
+                    sendIdempotencyKey && !request.IsReplay && IsIdempotencyKeyUnsupportedError(ex.Message))
+                {
+                    // A rejected request created nothing; only a first attempt may drop the key.
+                    _logger.Warn("sessions.create retrying without an idempotency key");
+                    sendIdempotencyKey = false;
+                }
             }
 
-            return ParseSessionCreateResult(payload);
+            return WithIdempotencyKey(ParseSessionCreateResult(payload));
         }
         catch (TimeoutException ex)
         {
             _logger.Warn($"sessions.create timed out: {ex.Message}");
-            return CreateSessionCreationTimeoutResult();
+            return WithIdempotencyKey(CreateSessionCreationTimeoutResult());
         }
         catch (GatewayConnectionLostException ex)
         {
             _logger.Warn($"sessions.create connection was lost before confirmation: {ex.Message}");
-            return CreateSessionCreationConnectionLostResult();
+            return WithIdempotencyKey(CreateSessionCreationConnectionLostResult());
         }
         catch (OperationCanceledException ex)
         {
             _logger.Warn($"sessions.create was interrupted before confirmation: {ex.Message}");
-            return CreateSessionCreationConnectionLostResult();
+            return WithIdempotencyKey(CreateSessionCreationConnectionLostResult());
         }
         catch (InvalidOperationException ex) when (IsUnknownMethodError(ex.Message))
         {
@@ -288,7 +309,8 @@ public partial class OpenClawGatewayClient
 
     internal static Dictionary<string, object?> BuildSessionCreateParameters(
         SessionCreateRequest request,
-        bool legacyLifecycleFallback = false)
+        bool legacyLifecycleFallback = false,
+        bool includeIdempotencyKey = true)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -297,6 +319,8 @@ public partial class OpenClawGatewayClient
             parameters["key"] = request.Key;
         if (!string.IsNullOrWhiteSpace(request.AgentId))
             parameters["agentId"] = request.AgentId;
+        if (includeIdempotencyKey && !string.IsNullOrWhiteSpace(request.IdempotencyKey))
+            parameters["idempotencyKey"] = request.IdempotencyKey.Trim();
 
         var unlinkLegacyParallelChild =
             legacyLifecycleFallback && request.SucceedsParent == false;
@@ -324,6 +348,14 @@ public partial class OpenClawGatewayClient
             "invalid sessions.create params",
             StringComparison.OrdinalIgnoreCase) == true &&
         message.Contains("succeedsParent", StringComparison.OrdinalIgnoreCase);
+
+    // Gateways before v2026.10.1 reject the key as an unexpected property; supporting Gateways
+    // reject it without an authenticated principal or device. Either rejection creates nothing.
+    private static bool IsIdempotencyKeyUnsupportedError(string? message) =>
+        message is not null &&
+        ((message.Contains("invalid sessions.create params", StringComparison.OrdinalIgnoreCase) &&
+          message.Contains("idempotencyKey", StringComparison.OrdinalIgnoreCase)) ||
+         message.Contains("idempotent session creation requires", StringComparison.OrdinalIgnoreCase));
 
     internal static SessionCreateResult ParseSessionCreateResult(JsonElement payload)
     {

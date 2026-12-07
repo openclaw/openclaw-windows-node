@@ -115,6 +115,16 @@ public class GatewayProtocolModelsTests
     }
 
     [Fact]
+    public void BuildSessionCreateParameters_SendsIdempotencyKeyUnlessDropped()
+    {
+        var request = new SessionCreateRequest { IdempotencyKey = " quick-1 " };
+
+        Assert.Equal("quick-1", OpenClawGatewayClient.BuildSessionCreateParameters(request)["idempotencyKey"]);
+        Assert.DoesNotContain("idempotencyKey",
+            OpenClawGatewayClient.BuildSessionCreateParameters(request, includeIdempotencyKey: false));
+    }
+
+    [Fact]
     public void BuildSessionCreateParameters_LegacyParallelFallbackUnlinksParent()
     {
         var request = new SessionCreateRequest

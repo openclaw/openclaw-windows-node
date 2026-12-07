@@ -2802,7 +2802,7 @@ public class OpenClawGatewayClientTests
         await client.ConnectAsync();
         helper.MarkHandshakeReady();
 
-        var createTask = client.CreateSessionAsync(new SessionCreateRequest());
+        var createTask = client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1" });
         var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
         using (var document = JsonDocument.Parse(request))
             Assert.Equal("sessions.create", document.RootElement.GetProperty("method").GetString());
@@ -2813,6 +2813,7 @@ public class OpenClawGatewayClientTests
 
         Assert.False(result.Ok);
         Assert.True(result.OutcomeUncertain);
+        Assert.Equal("quick-1", result.IdempotencyKey);
         Assert.Contains("Check the session list", result.Error);
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
@@ -2842,6 +2843,41 @@ public class OpenClawGatewayClientTests
         Assert.True(result.OutcomeUncertain);
         Assert.Contains("Check the session list", result.Error);
         Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateSessionAsync_UnsupportedIdempotencyKey_RetriesWithoutKeyOnlyForFirstAttempt(bool isReplay)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-create-idempotency-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        var createTask = client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1", IsReplay = isReplay });
+        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var document = JsonDocument.Parse(first))
+            Assert.Equal("quick-1", document.RootElement.GetProperty("params").GetProperty("idempotencyKey").GetString());
+        await server.SendTextAsync($$$"""{"type":"res","id":"{{{ReadRequestId(first)}}}","ok":false,"error":{"code":"INVALID_REQUEST","message":"invalid sessions.create params: at root: unexpected property 'idempotencyKey'"}}""");
+
+        if (!isReplay)
+        {
+            var retry = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+            using (var document = JsonDocument.Parse(retry))
+                Assert.False(document.RootElement.GetProperty("params").TryGetProperty("idempotencyKey", out _));
+            await server.SendTextAsync($$$"""{"type":"res","id":"{{{ReadRequestId(retry)}}}","ok":true,"payload":{"ok":true,"key":"agent:main:quick"}}""");
+        }
+
+        var result = await createTask.WaitAsync(StepTimeout);
+        Assert.Equal(!isReplay, result.Ok);
+        Assert.False(result.OutcomeUncertain);
+        if (!isReplay)
+            // Only a key the Gateway accepted is reported, so a later replay never sends an unsent key.
+            Assert.Null(result.IdempotencyKey);
     }
 
     private sealed class PostWriteDisconnectGatewayClient(
@@ -3822,6 +3858,41 @@ public class OpenClawGatewayClientTests
                 System.Reflection.BindingFlags.NonPublic)!
             .GetValue(client)!;
         Assert.True(isConnected);
+    }
+
+    [Theory]
+    [InlineData("""{"defaultAgentId":"ops","mainKey":"main"}""", "main", "agent:ops:main")]
+    [InlineData("""{"mainKey":"main"}""", "main", "agent:main:main")]
+    [InlineData("""{"defaultAgentId":"ops","mainKey":"main","mainSessionKey":"agent:ops:main"}""", "agent:ops:main", "agent:ops:main")]
+    public async Task CanonicalMainSessionKey_ExpandsLegacyAliasWithAdvertisedDefaultAgent(
+        string sessionDefaults, string expectedMain, string expectedCanonical)
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "synthetic",
+            new TestLogger(), identityPath: CreateTempIdentityPath());
+        var handshake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HandshakeSucceeded += (_, _) => handshake.TrySetResult();
+        await client.ConnectAsync();
+        await server.WaitForAcceptedCountAsync(1, StepTimeout);
+        await server.SendTextAsync("""{"type":"event","event":"connect.challenge","payload":{"nonce":"alias-fixture","ts":1785824000000}}""");
+        using var connect = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        var payload = System.Text.Json.Nodes.JsonNode.Parse($$$"""
+            {"type":"hello-ok","protocol":4,"server":{"version":"2026.9.25","connId":"fixture"},
+             "features":{"methods":[],"events":[]},"snapshot":{"presence":[],"health":{},
+             "stateVersion":{"presence":0,"health":0},"uptimeMs":0,"sessionDefaults":{{{sessionDefaults}}}},
+             "auth":{"deviceToken":"authenticated-token","role":"operator","scopes":["operator.admin"]},
+             "policy":{"maxPayload":1048576,"maxBufferedBytes":1048576,"tickIntervalMs":30000}}
+            """)!;
+        await server.SendTextAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "res", ["id"] = connect.RootElement.GetProperty("id").GetString(),
+            ["ok"] = true, ["payload"] = payload,
+        }.ToJsonString());
+        await handshake.Task.WaitAsync(StepTimeout);
+
+        Assert.Equal(expectedMain, client.MainSessionKey);
+        Assert.Equal(expectedCanonical, client.CanonicalMainSessionKey);
     }
 
     [Theory]

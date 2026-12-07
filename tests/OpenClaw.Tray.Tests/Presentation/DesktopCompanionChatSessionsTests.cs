@@ -65,16 +65,16 @@ public sealed class DesktopCompanionChatSessionsTests
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var sessions = new DesktopCompanionChatSessions(clock);
         var uncertain = new QuickChatCreationUncertainException(
-            new HashSet<string>(), parentSessionKey: null, clock.Now, clock.Now);
+            new HashSet<string>(), new OpenClaw.Shared.SessionCreateRequest(), clock.Now, clock.Now);
         await Assert.ThrowsAsync<QuickChatCreationUncertainException>(() => sessions.GetOrCreateAsync(
-            "gateway", () => Task.FromException<string>(uncertain), default, _ => null));
+            "gateway", () => Task.FromException<string>(uncertain), default, p => Task.FromException<string>(p)));
 
         await Assert.ThrowsAsync<QuickChatCreationUncertainException>(() => sessions.GetOrCreateAsync(
-            "gateway", () => throw new Exception("must not create"), default, _ => null));
+            "gateway", () => throw new Exception("must not create"), default, p => Task.FromException<string>(p)));
 
         clock.Now += DesktopCompanionChatSessions.UncertainCreateLifetime + TimeSpan.FromSeconds(1);
         Assert.Equal("chat", await sessions.GetOrCreateAsync(
-            "gateway", () => Task.FromResult("chat"), default, _ => null));
+            "gateway", () => Task.FromResult("chat"), default, p => Task.FromException<string>(p)));
     }
 
     private sealed class ManualClock(DateTimeOffset now) : TimeProvider

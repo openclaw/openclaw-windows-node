@@ -521,9 +521,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                 return result;
             // For /new timeouts, refresh the session list so the user can see
             // whether a session was created server-side before the response
-            // arrived. The sessions.create protocol has no idempotency key,
-            // so we cannot reliably auto-select the created session; the error
-            // message guides the user to check the list manually.
+            // arrived. This /new path does not replay with an idempotency key
+            // (only quick chat does), so we cannot reliably auto-select the
+            // created session; the error message guides the user to check the list.
             if (command == ChatLifecycleCommandKind.New)
             {
                 try { await _bridge.RequestSessionsAsync().ConfigureAwait(false); }
@@ -1165,7 +1165,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     /// removed), quick chat retries once as a root session; timeouts and other errors do not retry.
     /// A create that may have committed (timeout or lost connection) throws
     /// <see cref="QuickChatCreationUncertainException"/> so the caller keeps the attempt and
-    /// reconciles it from a refreshed roster instead of sending a duplicate create.
+    /// resumes it with <see cref="ResumeQuickChatSessionAsync"/> instead of sending a duplicate create.
     /// </summary>
     internal async Task<string> CreateQuickChatSessionAsync(
         ChatDataSnapshot snapshot, CancellationToken cancellationToken)
@@ -1178,26 +1178,82 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var startedAt = DateTimeOffset.UtcNow;
         if (StoredQuickChatParent(listed, target.SessionKey) is { } parentKey)
         {
-            var lifecycle = await ExecuteLifecycleCommandAsync(
-                    parentKey, ChatLifecycleCommandKind.New, claimFailure: IsUnknownParentRejection)
-                .ConfigureAwait(false);
-            if (lifecycle.Succeeded && lifecycle.NewSessionKey is { } newSessionKey)
-                return newSessionKey;
+            // The /new request: a child that keeps the parent's command hooks.
+            var parented = new SessionCreateRequest
+            {
+                ParentSessionKey = parentKey,
+                EmitCommandHooks = true,
+                SucceedsParent = false,
+                IdempotencyKey = NewQuickChatIdempotencyKey(),
+            };
+            var lifecycle = await _bridge.CreateSessionAsync(parented).ConfigureAwait(false);
             if (lifecycle.OutcomeUncertain)
-                throw await QuickChatCreationUncertainAsync(knownKeys, parentKey, startedAt).ConfigureAwait(false);
+                throw await QuickChatCreationUncertainAsync(knownKeys, parented, lifecycle, startedAt).ConfigureAwait(false);
+            if (CreatedQuickChatKey(lifecycle, parentKey) is { } newSessionKey)
+            {
+                await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+                return newSessionKey;
+            }
             if (!IsUnknownParentRejection(lifecycle))
-                throw new InvalidOperationException("The dedicated conversation could not be created.");
+                throw new InvalidOperationException(lifecycle.Error ?? "The dedicated conversation could not be created.");
         }
 
-        // Null lets the Gateway choose its default agent; the projector's "main" is a fallback.
-        var result = await CreateDraftSessionAsync(agentId: null, cancellationToken).ConfigureAwait(false);
+        // A null agent lets the Gateway choose its default; the projector's "main" is only a fallback.
+        var root = new SessionCreateRequest { EmitCommandHooks = false, IdempotencyKey = NewQuickChatIdempotencyKey() };
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = await _bridge.CreateSessionAsync(root).ConfigureAwait(false);
         if (result.OutcomeUncertain)
-            throw await QuickChatCreationUncertainAsync(knownKeys, parentKey: null, startedAt).ConfigureAwait(false);
+            throw await QuickChatCreationUncertainAsync(knownKeys, root, result, startedAt).ConfigureAwait(false);
         if (!result.IsSupported || !result.Ok || string.IsNullOrWhiteSpace(result.Key))
             throw new InvalidOperationException(result.Error ?? "The dedicated conversation could not be created.");
         await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
         return result.Key.Trim();
     }
+
+    /// <summary>
+    /// Resolves an uncertain quick-chat create. A request the Gateway accepted with an idempotency
+    /// key is replayed byte-identically, so the Gateway returns the session it created or creates it
+    /// once; a concurrent chat from another surface is never adopted. A Gateway that rejects the
+    /// key also rejected the original request, so that attempt is dropped. Requests sent without a
+    /// key (older Gateways), or older than the Gateway's receipt retention, fall back to
+    /// <see cref="TryReconcileQuickChatSession"/>. Rethrows <paramref name="pending"/> while unresolved.
+    /// </summary>
+    internal async Task<string> ResumeQuickChatSessionAsync(QuickChatCreationUncertainException pending)
+    {
+        var request = pending.Request;
+        if (request.IdempotencyKey is null ||
+            DateTimeOffset.UtcNow - pending.AttemptStartedAt >= QuickChatIdempotencyRetention)
+            return TryReconcileQuickChatSession(pending) ?? throw pending;
+
+        var replay = await _bridge.CreateSessionAsync(new SessionCreateRequest
+        {
+            ParentSessionKey = request.ParentSessionKey,
+            EmitCommandHooks = request.EmitCommandHooks,
+            SucceedsParent = request.SucceedsParent,
+            IdempotencyKey = request.IdempotencyKey,
+            IsReplay = true,
+        }).ConfigureAwait(false);
+        if (replay.OutcomeUncertain)
+            throw pending;
+        if (CreatedQuickChatKey(replay, request.ParentSessionKey) is not { } key)
+            throw new InvalidOperationException(replay.Error ?? "The dedicated conversation could not be created.");
+        await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+        return key;
+    }
+
+    /// <summary>
+    /// Gateway <c>SESSION_CREATE_IDEMPOTENCY_RETENTION_MS</c>: after it, a replay may find no receipt.
+    /// Measured from the attempt start, before the Gateway could have completed the create.
+    /// </summary>
+    internal static readonly TimeSpan QuickChatIdempotencyRetention = TimeSpan.FromMinutes(5);
+
+    private static string NewQuickChatIdempotencyKey() => $"quick-chat-{Guid.NewGuid():N}";
+
+    private static string? CreatedQuickChatKey(SessionCreateResult result, string? parentKey) =>
+        result is { IsSupported: true, Ok: true } && result.Key?.Trim() is { Length: > 0 } key &&
+        !string.Equals(key, parentKey, StringComparison.Ordinal)
+            ? key
+            : null;
 
     /// <summary>
     /// Adopts an uncertain quick-chat create once the roster lists exactly one new session with the
@@ -1231,7 +1287,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var main = _bridge.MainSessionKey;
         return !string.IsNullOrWhiteSpace(main) &&
                (string.Equals(rowParent, main, StringComparison.Ordinal) ||
-                (!main.Contains(':') && string.Equals(rowParent, $"agent:main:{main}", StringComparison.Ordinal)));
+                string.Equals(rowParent, _bridge.CanonicalMainSessionKey, StringComparison.Ordinal));
     }
 
     /// <summary>Tolerated Gateway/client clock difference when matching an uncertain create's row.</summary>
@@ -1251,13 +1307,21 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     }
 
     private async Task<QuickChatCreationUncertainException> QuickChatCreationUncertainAsync(
-        HashSet<string> knownKeys, string? parentKey, DateTimeOffset startedAt)
+        HashSet<string> knownKeys, SessionCreateRequest request, SessionCreateResult result, DateTimeOffset startedAt)
     {
-        if (parentKey is { Length: > 0 })
+        if (request.ParentSessionKey is { Length: > 0 } parentKey)
             knownKeys.Add(parentKey);
         var endedAt = DateTimeOffset.UtcNow;
         await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
-        return new QuickChatCreationUncertainException(knownKeys, parentKey, startedAt, endedAt);
+        // Record only the key the Gateway actually received; without one, the attempt can only reconcile.
+        var sent = new SessionCreateRequest
+        {
+            ParentSessionKey = request.ParentSessionKey,
+            EmitCommandHooks = request.EmitCommandHooks,
+            SucceedsParent = request.SucceedsParent,
+            IdempotencyKey = result.IdempotencyKey,
+        };
+        return new QuickChatCreationUncertainException(knownKeys, sent, startedAt, endedAt);
     }
 
     private async Task RefreshQuickChatSessionsAsync()
@@ -1266,8 +1330,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         catch (Exception ex) { Logger.Warn($"ChatDataProvider: quick chat session list refresh failed: {ex.Message}"); }
     }
 
-    private static bool IsUnknownParentRejection(ChatLifecycleCommandResult result) =>
-        !result.Succeeded && !result.OutcomeUncertain &&
+    private static bool IsUnknownParentRejection(SessionCreateResult result) =>
+        !result.Ok && !result.OutcomeUncertain &&
         result.Error?.Contains("unknown parent session", StringComparison.OrdinalIgnoreCase) == true;
 
     internal Task<SessionCreateResult> CreateDraftSessionAsync(
@@ -3079,13 +3143,15 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
 /// <summary>A quick-chat create may have committed; reconcile it from the roster before creating another.</summary>
 internal sealed class QuickChatCreationUncertainException(
-    IReadOnlySet<string> knownSessionKeys, string? parentSessionKey,
+    IReadOnlySet<string> knownSessionKeys, SessionCreateRequest request,
     DateTimeOffset attemptStartedAt, DateTimeOffset attemptEndedAt)
     : InvalidOperationException("The Gateway may have created the quick chat before the request failed.")
 {
     internal IReadOnlySet<string> KnownSessionKeys { get; } = knownSessionKeys;
+    /// <summary>The request as sent; its idempotency key is null when the Gateway did not receive one.</summary>
+    internal SessionCreateRequest Request { get; } = request;
     /// <summary>The parent the request sent; null for a root create.</summary>
-    internal string? ParentSessionKey { get; } = parentSessionKey;
+    internal string? ParentSessionKey => Request.ParentSessionKey;
     internal DateTimeOffset AttemptStartedAt { get; } = attemptStartedAt;
     internal DateTimeOffset AttemptEndedAt { get; } = attemptEndedAt;
 }

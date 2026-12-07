@@ -103,6 +103,23 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public string? MainSessionKey => Volatile.Read(ref _mainSessionKey);
 
     /// <summary>
+    /// <see cref="MainSessionKey"/> in canonical form. A legacy alias (e.g. <c>main</c>) expands
+    /// with the advertised <c>sessionDefaults.defaultAgentId</c>, falling back to <c>main</c>.
+    /// </summary>
+    public string? CanonicalMainSessionKey
+    {
+        get
+        {
+            var main = MainSessionKey;
+            if (string.IsNullOrWhiteSpace(main) || Volatile.Read(ref _mainSessionKeyIsCanonical) || main.Contains(':'))
+                return main;
+            return $"agent:{Volatile.Read(ref _defaultAgentId) ?? "main"}:{main}";
+        }
+    }
+
+    private string? _defaultAgentId;
+
+    /// <summary>
     /// True once the hello-ok handshake has been processed (i.e. session
     /// defaults are known). Reset to false on disconnect. Surfaces to the UI
     /// as <see cref="OpenClaw.Chat.ChatComposeTarget.IsReady"/>.
@@ -3304,6 +3321,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 payload,
                 out var canonicalMainSessionKey);
             Volatile.Write(ref _mainSessionKeyIsCanonical, hasCanonicalMainSessionKey);
+            Volatile.Write(ref _defaultAgentId, TryGetHandshakeDefaultAgentId(payload));
             Volatile.Write(
                 ref _mainSessionKey,
                 hasCanonicalMainSessionKey ? canonicalMainSessionKey : TryGetHandshakeMainSessionKey(payload));
@@ -4114,6 +4132,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         return null;
     }
+
+    private static string? TryGetHandshakeDefaultAgentId(JsonElement payload) =>
+        payload.TryGetProperty("snapshot", out var snapshot) && snapshot.ValueKind == JsonValueKind.Object &&
+        snapshot.TryGetProperty("sessionDefaults", out var defaults) && defaults.ValueKind == JsonValueKind.Object &&
+        defaults.TryGetProperty("defaultAgentId", out var agent) && agent.ValueKind == JsonValueKind.String &&
+        agent.GetString()?.Trim() is { Length: > 0 } agentId
+            ? agentId
+            : null;
 
     private static bool TryGetCanonicalHandshakeMainSessionKey(JsonElement payload, out string? value)
     {
@@ -6040,8 +6066,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 return false;
 
             // Legacy hello-ok snapshots exposed only the routing alias. Older
-            // gateways canonicalized that alias with the default main agent.
-            return string.Equals(sessionKey, $"agent:main:{mainSessionKey}", StringComparison.Ordinal);
+            // gateways canonicalized that alias with the default agent.
+            return string.Equals(sessionKey, CanonicalMainSessionKey, StringComparison.Ordinal);
         }
 
         // Compatibility for pre-handshake and older gateways. Once the

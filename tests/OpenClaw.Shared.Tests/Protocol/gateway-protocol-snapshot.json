@@ -97,7 +97,7 @@
       "kind": "request",
       "windowsUsage": "used",
       "requestFields": [
-        "key", "agentId", "parentSessionKey", "emitCommandHooks", "succeedsParent", "fork", "forkFrom"
+        "key", "agentId", "parentSessionKey", "emitCommandHooks", "succeedsParent", "fork", "forkFrom", "idempotencyKey"
       ],
       "requestFieldsSource": "internal static Dictionary<string, object?> BuildSessionCreateParameters("
     },
