@@ -244,11 +244,18 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             return null;
         }
 
+        var preview = new VoiceCapturePreviewGate();
         bool IsCurrentCapture() => !ct.IsCancellationRequested && IsCurrentInput(mounted, generation);
         void PostProgress(Action update)
         {
-            if (!Content.DispatcherQueue.TryEnqueue(() => { if (IsCurrentCapture()) update(); }))
-                Logger.Warn("Desktop lobster voice progress could not reach the UI dispatcher.");
+            preview.Post(
+                body =>
+                {
+                    if (!Content.DispatcherQueue.TryEnqueue(() => body()))
+                        Logger.Warn("Desktop lobster voice progress could not reach the UI dispatcher.");
+                },
+                IsCurrentCapture,
+                update);
         }
         onRecordingStarted?.Invoke();
         try
@@ -267,11 +274,13 @@ internal sealed class DesktopCompanionChatHost : IDisposable
         }
         finally
         {
-            if (IsCurrentInput(mounted, generation))
-            {
-                mounted!.SetVoiceTranscript(null);
-                mounted.SetVoiceAudioLevel(0);
-            }
+            preview.Complete(
+                IsCurrentInput(mounted, generation),
+                () =>
+                {
+                    mounted!.SetVoiceTranscript(null);
+                    mounted.SetVoiceAudioLevel(0);
+                });
         }
     }
 

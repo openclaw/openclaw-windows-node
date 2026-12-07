@@ -5843,6 +5843,18 @@
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} 已复制到剪贴板。</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>检查身份状态。如果显示错误，请解决错误并重新打开设备身份部分。然后再次尝试复制 {0}。</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>剪贴板不可用。请关闭占用剪贴板的应用，然后再次尝试复制 {0}。</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>没有设备密钥文件</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>无法读取设备身份。请打开诊断日志查看详情。</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>节点沙盒不可用: 回退到主机</value>
   </data>
@@ -6459,6 +6471,31 @@
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 条排队消息</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>已复制</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>复制失败</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>在默认浏览器中打开</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>在侧边栏中打开</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>复制链接</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>浏览器</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>正在加载链接预览</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>此预览不可用</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>正在显示已保存的信息</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>后退</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>前进</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>重新加载</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>在默认浏览器中打开</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>复制链接</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>转到</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>无法启动应用内浏览器。</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>应用内浏览器已停止响应。请在默认浏览器中打开此页面。</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>应用内浏览器不支持下载。请在默认浏览器中打开此页面进行下载。</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>应用内浏览器最多支持 10 个标签页。请在默认浏览器中打开此页面。</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>请输入 HTTP 或 HTTPS 地址。</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows 无法打开此链接。</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>无法复制此链接。</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>在默认浏览器中打开链接</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>在 Companion 外部打开聊天链接，而不是在侧边栏中打开。</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>悬停时显示链接预览</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>将鼠标悬停在聊天链接上后，获取并显示简短预览。</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>推理强度</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>更快</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>更深入</value></data>
@@ -10392,6 +10429,9 @@
   <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>人员：{0}。</value></data>
   <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>另外 {0} 位参与者</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此对话暂无可用的面板。</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>无法验证已保存的本地 AI 路由。请保留端点并协调原 Gateway 的配置。</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Gateway 拒绝了本地 AI 提供程序配置，未写入任何内容。请更新 OpenClaw Gateway 后重试。</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>Gateway 无法确认它接受哪种本地 AI 配置，未写入任何内容。请重新连接 Gateway 后重试。</value></data>
   <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
   <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>询问 OpenClaw</value></data>
   <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>醒醒，我的朋友！</value></data>

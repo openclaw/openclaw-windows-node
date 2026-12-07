@@ -190,7 +190,7 @@ public sealed class AccessibilityThemeResourceSourceTests
     [InlineData("PermissionsPage.xaml.cs", "private void OnCopyMcpUrl(", 1)]
     [InlineData("ConnectionPage.xaml.cs", "private void SetGatewayHostActionStatus(", 1)]
     [InlineData("ConnectionPage.xaml.cs", "private async Task OnApplyRepairCodeAsync(", 1)]
-    [InlineData("ConnectionPage.xaml.cs", "private async Task RunConnectivityTestAsync(", 2)]
+    [InlineData("ConnectionPage.xaml.cs", "private void ShowConnectivityResult(", 1)]
     public void ActionResultSurfaces_AnnounceTheirResultToScreenReaders(string page, string method, int expected)
     {
         // Retire when native UI tests can observe UIA notification events for these action results (#1946).
@@ -215,6 +215,8 @@ public sealed class AccessibilityThemeResourceSourceTests
     [Theory]
     [InlineData("private void OnAddBack(")]
     [InlineData("private async Task OnAddSaveAsync(")]
+    [InlineData("private async Task OnConnectSavedGatewayAsync(")]
+    [InlineData("private void OnPageUnloaded(")]
     public void LeavingTheAddForm_StopsThePendingConnectivityProbe(string method)
     {
         var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
@@ -224,27 +226,52 @@ public sealed class AccessibilityThemeResourceSourceTests
         Assert.Contains("StopConnectivityTest();", source[start..end]);
     }
 
-    // The URL box stays editable while saving, so an edit during the await can start a new probe.
-    [Theory]
-    [InlineData("private async Task DoDirectConnectFromAddFormAsync(")]
-    [InlineData("private async Task DoApplySetupCodeFromAddFormAsync(")]
-    public void SuccessfulAddFormSave_StopsAProbeStartedDuringTheSave(string method)
+    // The behavioral gate lives in AddGatewayConnectivityTest; the page must feed it the Add-form state.
+    [Fact]
+    public void ConnectivityTest_IsGatedOnTheAddForm()
     {
-        var body = MethodBody("ConnectionPage.xaml.cs", method);
-        var stop = body.IndexOf("StopConnectivityTest();", StringComparison.Ordinal);
-        var reload = body.IndexOf("LoadSavedGateways();", StringComparison.Ordinal);
-        Assert.True(stop >= 0 && reload > stop, $"{method} must stop the probe before reloading the gateway list");
+        var body = MethodBody("ConnectionPage.xaml.cs", "private void ScheduleConnectivityTest(");
+        // IsLoaded: Unloaded keeps the Add intent, and a late LostFocus must not probe from a detached page.
+        Assert.Contains("isFormOpen: () => IsLoaded && _userIntent == UserIntent.AddingGateway", body);
+    }
+    // Setting the URL fires TextChanged, which schedules a probe only if the form is already marked open.
+    [Fact]
+    public void AddDiscoveredGateway_OpensTheFormBeforeFillingInTheUrl()
+    {
+        var body = MethodBody("ConnectionPage.xaml.cs", "private void OnAddDiscoveredGateway(");
+        var intent = body.IndexOf("_userIntent = UserIntent.AddingGateway;", StringComparison.Ordinal);
+        var url = body.IndexOf("DirectUrlBox.Text = url;", StringComparison.Ordinal);
+        Assert.True(intent >= 0 && url >= 0, "Expected both the intent and URL assignments.");
+        Assert.True(intent < url, "_userIntent must be set before DirectUrlBox.Text.");
     }
 
-    // An HttpClient timeout throws TaskCanceledException without cancelling ct; it must reach an announced result.
-    [Fact]
-    public void ConnectivityProbe_TreatsOnlyCallerCancellationAsSilent()
+    // The URL box stays editable while saving, so an edit during the await can start a new probe.
+    // Only a Stop after the save completes, on its success path, catches that probe.
+    [Theory]
+    [InlineData("private async Task DoDirectConnectFromAddFormAsync(", "await _gatewayDirectConnectService.ConnectAsync(", "_userIntent = UserIntent.None;")]
+    [InlineData("private async Task DoApplySetupCodeFromAddFormAsync(", "await _connectionManager.ApplySetupCodeAsync(code, sshConfig);", "if (result.Outcome == SetupCodeOutcome.Success)")]
+    public void SuccessfulAddFormSave_StopsAProbeStartedDuringTheSave(string method, string save, string success)
     {
-        var body = MethodBody("ConnectionPage.xaml.cs", "private async Task RunConnectivityTestAsync(");
-        var allCatches = body.Split("catch (OperationCanceledException)").Length - 1;
-        var callerOnly = body.Split("catch (OperationCanceledException) when (ct.IsCancellationRequested)").Length - 1;
-        Assert.Equal(3, allCatches);
-        Assert.Equal(allCatches, callerOnly);
+        var body = MethodBody("ConnectionPage.xaml.cs", method);
+        var saved = body.IndexOf(save, StringComparison.Ordinal);
+        Assert.True(saved >= 0, $"{method}: save await not found");
+        var succeeded = body.IndexOf(success, saved, StringComparison.Ordinal);
+        Assert.True(succeeded > saved, $"{method}: success path must follow the save await");
+        var stop = body.IndexOf("StopConnectivityTest();", saved, StringComparison.Ordinal);
+        var reload = body.IndexOf("LoadSavedGateways();", saved, StringComparison.Ordinal);
+        Assert.True(stop > succeeded && reload > stop,
+            $"{method} must, after the save succeeds, stop the probe and then reload the gateway list");
+        Assert.DoesNotContain("}", body[succeeded..stop]);
+    }
+
+    // Stopping must also remove any "Testing connection…" or result text already on screen.
+    [Fact]
+    public void StopConnectivityTest_ClearsAndCollapsesTheResultText()
+    {
+        var body = MethodBody("ConnectionPage.xaml.cs", "private void StopConnectivityTest(");
+        Assert.Contains("_connectivityTest?.Stop();", body);
+        Assert.Contains("AddTestResultText.Text = \"\";", body);
+        Assert.Contains("AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;", body);
     }
 
     private static string MethodBody(string page, string method)

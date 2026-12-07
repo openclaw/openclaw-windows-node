@@ -11,4 +11,5 @@ public sealed class OperatorClientChangedEventArgs : EventArgs
     public string? GatewayRecordId { get; init; }
     public IOperatorGatewayClient? OldClient { get; init; }
     public IOperatorGatewayClient? NewClient { get; init; }
+    public string? OldGatewayRecordId { get; init; }
 }

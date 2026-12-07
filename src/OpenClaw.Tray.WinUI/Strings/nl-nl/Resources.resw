@@ -5844,6 +5844,18 @@ Open Kanalen in het webdashboard.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} gekopieerd naar klembord.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Controleer de identiteitsstatus. Als er een fout is, los die dan op en open de sectie voor apparaatidentiteit opnieuw. Probeer daarna {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Het klembord is niet beschikbaar. Sluit apps die het klembord blokkeren en probeer {0} opnieuw te kopiëren.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Geen apparaatsleutelbestand</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>De apparaatidentiteit kon niet worden gelezen. Open het diagnoselogboek voor meer informatie.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Node-sandbox niet beschikbaar: host-fallback</value>
   </data>
@@ -6460,6 +6472,31 @@ Open Kanalen in het webdashboard.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 bericht in wachtrij</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Gekopieerd</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Kopiëren mislukt</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Openen in de standaardbrowser</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Openen in zijpaneel</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Link kopiëren</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Webbrowser</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Linkvoorbeeld laden</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Dit voorbeeld is niet beschikbaar</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Opgeslagen informatie wordt getoond</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Terug</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Vooruit</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Opnieuw laden</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Openen in de standaardbrowser</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Link kopiëren</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Ga</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>De browser in de app kan niet worden gestart.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>De browser in de app reageert niet meer. Open de pagina in de standaardbrowser.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Downloads zijn niet beschikbaar in de browser in de app. Open de pagina in de standaardbrowser om te downloaden.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>De browser in de app ondersteunt maximaal 10 tabbladen. Open deze pagina in de standaardbrowser.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Voer een HTTP- of HTTPS-adres in.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows kan de link niet openen.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>De link kan niet worden gekopieerd.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Links openen in de standaardbrowser</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Chatlinks buiten Companion openen in plaats van in het zijpaneel.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Linkvoorbeelden tonen bij aanwijzen</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Een klein voorbeeld ophalen en tonen nadat je een chatlink aanwijst.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Denkinspanning</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Sneller</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Grondiger</value></data>
@@ -10393,6 +10430,9 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>Personen: {0}.</value></data>
   <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>Nog {0} deelnemers</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Er zijn nog geen panelen beschikbaar voor dit gesprek.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>De opgeslagen route voor Lokale AI kon niet worden geverifieerd. Behoud het eindpunt en herstel de oorspronkelijke Gateway.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>De Gateway heeft de providerconfiguratie voor Lokale AI geweigerd; er is niets weggeschreven. Werk de OpenClaw Gateway bij en probeer het opnieuw.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>De Gateway kon niet bevestigen welke configuratie voor Lokale AI hij accepteert; er is niets weggeschreven. Maak opnieuw verbinding met de Gateway en probeer het opnieuw.</value></data>
   <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
   <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Vraag het OpenClaw</value></data>
   <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Word wakker, mijn vriend!</value></data>

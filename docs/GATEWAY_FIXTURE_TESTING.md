@@ -1393,6 +1393,22 @@ The child receives its own environment rather than changing the caller's
 environment. All inherited `OPENCLAW_*` overrides are removed before the
 explicit fixture environment is supplied.
 
+By default, the Diagnostics identity fixture checks displayed values and
+disabled states only. It does not invoke copy actions or touch the clipboard,
+so it is safe on a shared desktop. Copy actions and exact clipboard-value proof
+are enabled by
+`OPENCLAW_RUN_ISOLATED_CLIPBOARD_PROOF=1` only in GitHub-hosted fixture shard A.
+The test also requires `GITHUB_ACTIONS=true` and
+`RUNNER_ENVIRONMENT=github-hosted`; never opt in on a shared desktop. These
+scenarios disable automatic screenshots, including failure captures, so identity
+values do not enter CI artifacts.
+
+When the identity writer is busy, Diagnostics retries up to 20 times per refresh
+at 250 ms intervals by default. The app accepts
+`OPENCLAW_DIAGNOSTICS_IDENTITY_RETRY_MS` to override the interval, capped at
+1,000 ms; fixture apps
+strip inherited overrides and use the default.
+
 The important controls are:
 
 | Control | Purpose |

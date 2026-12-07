@@ -140,6 +140,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
     public string DisplayName => "OpenClaw gateway";
     public IChatPlacementGateway? PlacementGateway => _bridge.PlacementGateway;
+    internal IChatGatewayBridge GatewayBridge => _bridge;
 
     public async Task<ChatAgentIdentity?> LoadAgentIdentityAsync(string agentId)
     {
@@ -244,6 +245,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         _bridge.AgentEventReceived += OnAgentEventReceived;
         _bridge.ModelsListUpdated += OnModelsListUpdated;
         _bridge.ModelCatalogInvalidated += OnModelCatalogInvalidated;
+        _bridge.PluginCapabilitiesUpdated += OnPluginCapabilitiesUpdated;
         _bridge.ToolDetailsInvalidated += OnToolDetailsInvalidated;
 
         // Bridge ctor may have been invoked AFTER the gateway client was
@@ -1445,6 +1447,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             _bridge.AgentEventReceived -= OnAgentEventReceived;
             _bridge.ModelsListUpdated -= OnModelsListUpdated;
             _bridge.ModelCatalogInvalidated -= OnModelCatalogInvalidated;
+            _bridge.PluginCapabilitiesUpdated -= OnPluginCapabilitiesUpdated;
             _bridge.ToolDetailsInvalidated -= OnToolDetailsInvalidated;
             _bridge.Dispose();
             return ValueTask.CompletedTask;
@@ -1857,6 +1860,13 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         if (_state.IsDisposed)
             return;
         Interlocked.Increment(ref _modelCatalogRevision);
+        Publish(_state.Snapshot(ProjectionContext()));
+    }
+
+    private void OnPluginCapabilitiesUpdated(object? sender, EventArgs args)
+    {
+        if (_state.IsDisposed)
+            return;
         Publish(_state.Snapshot(ProjectionContext()));
     }
 

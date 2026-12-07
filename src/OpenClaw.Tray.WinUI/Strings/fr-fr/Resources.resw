@@ -5843,6 +5843,18 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copié dans le presse-papiers.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Vérifiez l’état de l’identité. En cas d’erreur, corrigez-la et rouvrez la section d’identité de l’appareil. Essayez ensuite de copier {0} à nouveau.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Le presse-papiers est indisponible. Fermez toute application qui le bloque et réessayez de copier {0}.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Aucun fichier de clé d’appareil</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Impossible de lire l’identité de l’appareil. Ouvrez le journal de diagnostic pour plus de détails.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Sandbox du nœud indisponible: repli sur l'hôte</value>
   </data>
@@ -6459,6 +6471,31 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 message en attente</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Copié</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Échec de la copie</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Ouvrir dans le navigateur par défaut</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Ouvrir dans le panneau latéral</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Copier le lien</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Navigateur</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Chargement de l’aperçu du lien</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Cet aperçu n’est pas disponible</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Informations enregistrées affichées</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Précédent</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Suivant</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Actualiser</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Ouvrir dans le navigateur par défaut</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Copier le lien</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Accéder</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>Le navigateur intégré n’a pas pu démarrer.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>Le navigateur intégré ne répond plus. Ouvrez la page dans votre navigateur par défaut.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Les téléchargements ne sont pas disponibles dans le navigateur intégré. Ouvrez la page dans votre navigateur par défaut pour télécharger le fichier.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>Le navigateur intégré prend en charge jusqu’à 10 onglets. Ouvrez cette page dans votre navigateur par défaut.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Entrez une adresse HTTP ou HTTPS.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows n’a pas pu ouvrir le lien.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>Le lien n’a pas pu être copié.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Ouvrir les liens dans le navigateur par défaut</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Ouvrir les liens de discussion hors de Companion plutôt que dans le panneau latéral.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Afficher les aperçus au survol</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Récupérer et afficher un petit aperçu après le survol d’un lien de discussion.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Niveau d'effort</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Plus rapide</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Plus approfondi</value></data>
@@ -10392,6 +10429,9 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>Personnes : {0}.</value></data>
   <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>{0} autres participants</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Aucun panneau n'est encore disponible pour cette conversation.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>La route d’IA locale enregistrée n’a pas pu être vérifiée. Conservez le point de terminaison et réconciliez le Gateway d’origine.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Le Gateway a refusé la configuration du fournisseur d’IA locale ; rien n’a été écrit. Mettez à jour le Gateway OpenClaw et réessayez.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>Le Gateway n’a pas pu confirmer quelle configuration d’IA locale il accepte ; rien n’a été écrit. Reconnectez le Gateway et réessayez.</value></data>
   <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
   <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Demander à OpenClaw</value></data>
   <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Réveille-toi, mon ami !</value></data>
