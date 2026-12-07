@@ -11199,15 +11199,14 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Single(bridge.CreateSessionRequests);
     }
 
-    [Fact]
-    public async Task QuickChat_UncertainRootCreate_DoesNotAdoptUnrelatedNewSessions()
+    /// <summary>Opens quick chat once with an uncertain create, leaving the attempt to reconcile.</summary>
+    private static async Task<Func<Task<string>>> StartUncertainQuickChatAsync(
+        OpenClawChatDataProvider provider, FakeBridge bridge, string mainSessionKey, SessionInfo[] roster)
     {
-        var (bridge, provider, _, _) = CreateProvider();
-        await using var lifetime = provider;
         bridge.HasHandshakeSnapshot = true;
-        bridge.MainSessionKey = "agent:main:main";
+        bridge.MainSessionKey = mainSessionKey;
         bridge.RaiseStatus(ConnectionStatus.Connected);
-        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.RaiseSessions(roster);
         bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
         {
             Ok = false, OutcomeUncertain = true,
@@ -11219,23 +11218,80 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), default,
             provider.TryReconcileQuickChatSession);
         await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
+        return Open;
+    }
 
-        // A Workspace "+" root chat from outside the attempt window, and a /new child of main.
+    private static SessionInfo QuickChatRow(string key, string? parent, double? createdMinutesFromNow) => new()
+    {
+        Key = key, Status = "active", ParentSessionKey = parent,
+        CreatedAt = createdMinutesFromNow is { } m ? DateTimeOffset.UtcNow.AddMinutes(m).ToUnixTimeMilliseconds() : null,
+    };
+
+    [Theory]
+    [InlineData("main", "agent:main:main")]
+    [InlineData("agent:ops:main", "agent:ops:main")]
+    [InlineData("main", null)]
+    public async Task QuickChat_UncertainRootCreate_AdoptsRowStoredUnderDefaultMain(string mainKey, string? storedParent)
+    {
+        // Default DM scope stores a parentless create under the default agent's main session.
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        var open = await StartUncertainQuickChatAsync(provider, bridge, mainKey, []);
+
+        bridge.RaiseSessions([QuickChatRow("agent:main:quick", storedParent, 0)]);
+
+        Assert.Equal("agent:main:quick", await open());
+        Assert.Single(bridge.CreateSessionRequests);
+    }
+
+    [Theory]
+    [InlineData(null, 10.0)]                 // root chat outside the attempt window
+    [InlineData("agent:main:other", 0.0)]    // child of a non-main session inside the window
+    [InlineData(null, null)]                 // row without a Gateway creation time
+    public async Task QuickChat_UncertainRootCreate_DoesNotAdoptSingleUnrelatedSession(string? parent, double? createdMinutes)
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        var open = await StartUncertainQuickChatAsync(provider, bridge, "agent:main:main", []);
+
+        bridge.RaiseSessions([QuickChatRow("agent:main:unrelated", parent, createdMinutes)]);
+
+        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(open);
+        Assert.Single(bridge.CreateSessionRequests);
+    }
+
+    [Fact]
+    public async Task QuickChat_UncertainRootCreate_TwoCandidatesInWindowAdoptsNeither()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        var open = await StartUncertainQuickChatAsync(provider, bridge, "agent:main:main", []);
+
         bridge.RaiseSessions([
-            new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" },
-            new SessionInfo
-            {
-                Key = "agent:main:workspace-plus", Status = "active",
-                CreatedAt = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeMilliseconds(),
-            },
-            new SessionInfo
-            {
-                Key = "agent:main:slash-new", Status = "active", ParentSessionKey = "agent:main:main",
-                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            },
+            QuickChatRow("agent:main:a", null, 0),
+            QuickChatRow("agent:main:b", "agent:main:main", 0),
         ]);
 
-        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
+        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(open);
+        Assert.Single(bridge.CreateSessionRequests);
+    }
+
+    [Fact]
+    public async Task QuickChat_UncertainParentedCreate_AdoptsOnlyChildOfRequestedParent()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        var main = new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" };
+        var open = await StartUncertainQuickChatAsync(provider, bridge, "agent:main:main", [main]);
+        Assert.Equal("agent:main:main", Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+
+        bridge.RaiseSessions([
+            main,
+            QuickChatRow("agent:main:root", null, 0),
+            QuickChatRow("agent:main:quick", "agent:main:main", 0),
+        ]);
+
+        Assert.Equal("agent:main:quick", await open());
         Assert.Single(bridge.CreateSessionRequests);
     }
 

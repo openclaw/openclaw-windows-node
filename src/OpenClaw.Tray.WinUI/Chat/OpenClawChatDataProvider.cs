@@ -1201,9 +1201,11 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
     /// <summary>
     /// Adopts an uncertain quick-chat create once the roster lists exactly one new session with the
-    /// exact parent the request sent (null for a root create) and a Gateway creation time inside the
-    /// attempt window. Otherwise refreshes the roster and returns null. A root session created by
-    /// another surface inside the same window is indistinguishable, so two candidates adopt neither.
+    /// parent the request sent and a Gateway creation time inside the attempt window. Otherwise
+    /// refreshes the roster and returns null. Under the default DM scope the Gateway stores a
+    /// parentless create under the default agent's main session, so a root create matches a row
+    /// with no parent or the main parent. A session another surface creates with the same parent
+    /// inside the window is indistinguishable, so two candidates adopt neither.
     /// </summary>
     internal string? TryReconcileQuickChatSession(QuickChatCreationUncertainException pending)
     {
@@ -1211,13 +1213,25 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var latest = (pending.AttemptEndedAt + QuickChatReconcileClockSkew).ToUnixTimeMilliseconds();
         var created = (_bridge.GetSessionList() ?? [])
             .Where(s => s.IsGatewayListed && !pending.KnownSessionKeys.Contains(s.Key) &&
-                        string.Equals(s.ParentSessionKey, pending.ParentSessionKey, StringComparison.Ordinal) &&
+                        MatchesQuickChatParent(s.ParentSessionKey, pending.ParentSessionKey) &&
                         s.CreatedAt is { } createdAt && createdAt >= earliest && createdAt <= latest)
             .Select(s => s.Key).Distinct(StringComparer.Ordinal).ToArray();
         if (created.Length == 1)
             return created[0];
         _ = RefreshQuickChatSessionsAsync();
         return null;
+    }
+
+    private bool MatchesQuickChatParent(string? rowParent, string? requestedParent)
+    {
+        if (requestedParent is not null)
+            return string.Equals(rowParent, requestedParent, StringComparison.Ordinal);
+        if (rowParent is null)
+            return true;
+        var main = _bridge.MainSessionKey;
+        return !string.IsNullOrWhiteSpace(main) &&
+               (string.Equals(rowParent, main, StringComparison.Ordinal) ||
+                (!main.Contains(':') && string.Equals(rowParent, $"agent:main:{main}", StringComparison.Ordinal)));
     }
 
     /// <summary>Tolerated Gateway/client clock difference when matching an uncertain create's row.</summary>
