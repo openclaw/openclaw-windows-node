@@ -11332,7 +11332,8 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
 
     /// <summary>Opens quick chat once while the Gateway commits the create but its acknowledgment is lost.</summary>
     private static async Task<Func<Task<string>>> StartDroppedAckQuickChatAsync(
-        OpenClawChatDataProvider provider, FakeBridge bridge, Queue<SessionCreateResult> replies)
+        OpenClawChatDataProvider provider, FakeBridge bridge, Queue<SessionCreateResult> replies,
+        TimeProvider? clock = null)
     {
         bridge.HasHandshakeSnapshot = true;
         bridge.MainSessionKey = "agent:main:main";
@@ -11348,7 +11349,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             };
         };
         var snap = await provider.LoadAsync();
-        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
+        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions(clock);
         Task<string> Open() => sessions.GetOrCreateAsync("gateway",
             () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), default,
             provider.ResumeQuickChatSessionAsync);
@@ -11410,7 +11411,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         await using var lifetime = provider;
         var open = await StartDroppedAckQuickChatAsync(provider, bridge, new([
             DroppedAck(),
-            new SessionCreateResult { Ok = false, Error = "UNAVAILABLE Session creation receipt expired; start again" },
+            new SessionCreateResult { Ok = false, Error = "INVALID_REQUEST idempotencyKey was reused with different parameters" },
             new SessionCreateResult { Ok = true, Key = "agent:main:fresh" },
         ]));
 
@@ -11421,6 +11422,29 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var fresh = bridge.CreateSessionRequests[2];
         Assert.False(fresh.IsReplay);
         Assert.NotEqual(bridge.CreateSessionRequests[0].IdempotencyKey, fresh.IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task QuickChat_DroppedAck_KeyedAttemptPastRetentionAdoptsNothing()
+    {
+        var clock = new OpenClaw.TestSupport.ManualTimeProvider();
+        var (bridge, provider, _, _) = CreateProvider(throughputTimeProvider: clock);
+        await using var lifetime = provider;
+        var open = await StartDroppedAckQuickChatAsync(provider, bridge, new([
+            DroppedAck(), new SessionCreateResult { Ok = true, Key = "agent:main:fresh" },
+        ]), clock);
+        // A lone root chat inside the attempt window would satisfy parent-and-time matching.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:workspace", Status = "active", CreatedAt = clock.GetUtcNow().ToUnixTimeMilliseconds(),
+        }]);
+        clock.Advance(OpenClawChatDataProvider.QuickChatIdempotencyRetention);
+
+        var dropped = await Assert.ThrowsAsync<InvalidOperationException>(open);
+        Assert.IsNotType<QuickChatCreationUncertainException>(dropped);
+        Assert.Single(bridge.CreateSessionRequests);
+        Assert.Equal("agent:main:fresh", await open());
+        Assert.False(bridge.CreateSessionRequests[1].IsReplay);
     }
 
     [Fact]

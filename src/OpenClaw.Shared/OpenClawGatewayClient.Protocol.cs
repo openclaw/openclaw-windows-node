@@ -209,6 +209,9 @@ public partial class OpenClawGatewayClient
             return new SessionCreateResult
             {
                 Ok = false,
+                // A replay that never reached the Gateway leaves the original create unresolved.
+                OutcomeUncertain = request.IsReplay,
+                IdempotencyKey = request.IsReplay ? request.IdempotencyKey?.Trim() : null,
                 Error = "Gateway connection is not open"
             };
         }
@@ -270,6 +273,13 @@ public partial class OpenClawGatewayClient
         catch (OperationCanceledException ex)
         {
             _logger.Warn($"sessions.create was interrupted before confirmation: {ex.Message}");
+            return WithIdempotencyKey(CreateSessionCreationConnectionLostResult());
+        }
+        catch (InvalidOperationException ex) when (
+            request.IsReplay && GatewayRequestErrors.Code(ex) is null or "UNAVAILABLE")
+        {
+            // Only a Gateway answer other than UNAVAILABLE settles a replayed create.
+            _logger.Warn($"sessions.create replay was not settled: {ex.Message}");
             return WithIdempotencyKey(CreateSessionCreationConnectionLostResult());
         }
         catch (InvalidOperationException ex) when (IsUnknownMethodError(ex.Message))
@@ -349,7 +359,7 @@ public partial class OpenClawGatewayClient
             StringComparison.OrdinalIgnoreCase) == true &&
         message.Contains("succeedsParent", StringComparison.OrdinalIgnoreCase);
 
-    // Gateways before v2026.10.1 reject the key as an unexpected property; supporting Gateways
+    // Older Gateways reject the key as an unexpected property; supporting Gateways
     // reject it without an authenticated principal or device. Either rejection creates nothing.
     private static bool IsIdempotencyKeyUnsupportedError(string? message) =>
         message is not null &&

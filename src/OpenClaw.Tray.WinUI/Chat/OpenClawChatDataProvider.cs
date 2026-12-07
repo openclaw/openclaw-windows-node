@@ -115,6 +115,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     private readonly IChatGatewayBridge _bridge;
     private readonly ChatTelemetryTracker _telemetry = new();
     private readonly ChatThroughputTracker _throughput;
+    private readonly TimeProvider _timeProvider;
     private readonly ChatMetadataStore _metadataStore;
     private readonly ChatStatePersistence _persistence;
     private readonly ChatConversationState _state;
@@ -210,7 +211,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             ? new ChatQuestionCoordinator(questionGateway) : null;
         SkillUndo = new ChatSkillUndoTracker(() => bridge.CanUndoSkillChanges, bridge.UndoSkillChangesAsync);
         _post = post;
-        _throughput = new ChatThroughputTracker(throughputTimeProvider ?? TimeProvider.System);
+        _timeProvider = throughputTimeProvider ?? TimeProvider.System;
+        _throughput = new ChatThroughputTracker(_timeProvider);
         _deferredAbortScheduler =
             deferredAbortScheduler ?? (work => Task.Run(work));
         // Only the scheduling boundary is injectable; delay, admission and commits retain their owners.
@@ -1175,7 +1177,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var knownKeys = listed.Select(s => s.Key).ToHashSet(StringComparer.Ordinal);
         if (target.SessionKey is { Length: > 0 } targetKey)
             knownKeys.Add(targetKey);
-        var startedAt = DateTimeOffset.UtcNow;
+        var startedAt = _timeProvider.GetUtcNow();
         if (StoredQuickChatParent(listed, target.SessionKey) is { } parentKey)
         {
             // The /new request: a child that keeps the parent's command hooks.
@@ -1213,17 +1215,20 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     /// <summary>
     /// Resolves an uncertain quick-chat create. A request the Gateway accepted with an idempotency
     /// key is replayed byte-identically, so the Gateway returns the session it created or creates it
-    /// once; a concurrent chat from another surface is never adopted. A Gateway that rejects the
-    /// key also rejected the original request, so that attempt is dropped. Requests sent without a
-    /// key (older Gateways), or older than the Gateway's receipt retention, fall back to
-    /// <see cref="TryReconcileQuickChatSession"/>. Rethrows <paramref name="pending"/> while unresolved.
+    /// once; a concurrent chat from another surface is never adopted. Only a definitive Gateway
+    /// answer drops the attempt; an unavailable Gateway or connection keeps it pending. Requests sent
+    /// without a key (Gateways that reject it) fall back to <see cref="TryReconcileQuickChatSession"/>.
+    /// A keyed attempt past the Gateway's receipt retention is dropped without guessing from the
+    /// roster. Rethrows <paramref name="pending"/> while unresolved.
     /// </summary>
     internal async Task<string> ResumeQuickChatSessionAsync(QuickChatCreationUncertainException pending)
     {
         var request = pending.Request;
-        if (request.IdempotencyKey is null ||
-            DateTimeOffset.UtcNow - pending.AttemptStartedAt >= QuickChatIdempotencyRetention)
+        if (request.IdempotencyKey is null)
             return TryReconcileQuickChatSession(pending) ?? throw pending;
+        if (_timeProvider.GetUtcNow() - pending.AttemptStartedAt >= QuickChatIdempotencyRetention)
+            throw new InvalidOperationException(
+                "The Gateway could not confirm the earlier quick chat. Open quick chat again to start a new conversation.");
 
         var replay = await _bridge.CreateSessionAsync(new SessionCreateRequest
         {
@@ -1311,7 +1316,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     {
         if (request.ParentSessionKey is { Length: > 0 } parentKey)
             knownKeys.Add(parentKey);
-        var endedAt = DateTimeOffset.UtcNow;
+        var endedAt = _timeProvider.GetUtcNow();
         await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
         // Record only the key the Gateway actually received; without one, the attempt can only reconcile.
         var sent = new SessionCreateRequest

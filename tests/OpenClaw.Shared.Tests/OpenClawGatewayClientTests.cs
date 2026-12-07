@@ -2880,6 +2880,42 @@ public class OpenClawGatewayClientTests
             Assert.Null(result.IdempotencyKey);
     }
 
+    [Fact]
+    public async Task CreateSessionAsync_ReplayWhileDisconnected_IsUncertain()
+    {
+        using var identity = new TempDirectory("session-create-replay-offline-");
+        using var client = new GatewayClientTestHelper(identityPath: identity.Path).Client;
+
+        var result = await client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1", IsReplay = true });
+
+        Assert.False(result.Ok);
+        Assert.True(result.OutcomeUncertain);
+        Assert.Equal("quick-1", result.IdempotencyKey);
+    }
+
+    [Theory]
+    [InlineData("UNAVAILABLE", "session creation was interrupted", true)]
+    [InlineData("INVALID_REQUEST", "idempotencyKey was reused with different parameters", false)]
+    public async Task CreateSessionAsync_ReplayError_IsUncertainOnlyWhenGatewayUnavailable(
+        string code, string message, bool uncertain)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-create-replay-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        var createTask = client.CreateSessionAsync(new SessionCreateRequest { IdempotencyKey = "quick-1", IsReplay = true });
+        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        await server.SendTextAsync($$$"""{"type":"res","id":"{{{ReadRequestId(request)}}}","ok":false,"error":{"code":"{{{code}}}","message":"{{{message}}}"}}""");
+
+        var result = await createTask.WaitAsync(StepTimeout);
+        Assert.False(result.Ok);
+        Assert.Equal(uncertain, result.OutcomeUncertain);
+    }
+
     private sealed class PostWriteDisconnectGatewayClient(
         string url,
         string identityPath,
