@@ -402,6 +402,26 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
+    public string[] ChatRunIds(string sessionKey) => _scenario.ChatRunIds(sessionKey);
+
+    public Task PublishChatUserAsync(string sessionKey, string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        return PublishEventAsync(new
+        {
+            type = "event",
+            @event = "chat",
+            payload = new
+            {
+                sessionKey,
+                state = "final",
+                ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                message = new { role = "user", content = new[] { new { type = "text", text } } }
+            }
+        }, cancellationToken);
+    }
+
     public Task PublishChatRunEventAsync(string sessionKey, string runId, string stream, object data,
         CancellationToken cancellationToken = default) =>
         PublishChatRunEventAsync("agent", sessionKey, runId, stream, data, cancellationToken);
