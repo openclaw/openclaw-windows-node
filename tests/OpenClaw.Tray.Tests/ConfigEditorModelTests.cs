@@ -578,6 +578,11 @@ public class ConfigEditorModelTests
     [InlineData("""{ "a": { "v[0]": ["x", "y"] } }""", "a", """{ "v[0]": ["x"] }""", "a.v[0]", true)]
     [InlineData("""{ "a": { "v[]": ["x", "y"] } }""", "a", """{ "v[]": ["x"] }""", "a.v[]", true)]
     [InlineData("""{ "a": { "v ": ["x", "y"] } }""", "a", """{ "v ": ["x"] }""", "a.v ", true)]
+    // JavaScript's trim() strips a byte order mark too.
+    [InlineData("{ \"a\": { \"v\uFEFF\": [\"x\", \"y\"] } }", "a", "{ \"v\uFEFF\": [\"x\"] }", "a.v\uFEFF", true)]
+    // A bracket key above the list, and inside id-keyed entries where Gateway rewrites "[n]." to "[].".
+    [InlineData("""{ "a": { "v[0]": { "u": ["x", "y"] } } }""", "a", """{ "v[0]": { "u": ["x"] } }""", "a.v[0].u", true)]
+    [InlineData("""{ "l": [{ "id": "x", "v[0]": { "urls": ["a", "b"] } }] }""", "l", """[{ "id": "x", "v[0]": { "urls": ["a"] } }]""", "l[].v[0].urls", true)]
     public void PrepareSave_RefusesAReplacePathThatNamesTwoArrays(
         string config, string path, string draft, string replacePath, bool ambiguous)
     {

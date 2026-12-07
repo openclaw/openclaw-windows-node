@@ -5709,7 +5709,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
     <value>Corrigez les identifiants en double avant d&apos;enregistrer : {0}. Supprimer une entrée remplace toute cette liste, et une liste remplacée n&apos;est pas vérifiée pour les entrées qui partagent un identifiant. Vos modifications sont conservées. Donnez à chaque entrée un identifiant unique, puis enregistrez de nouveau.</value>
   </data>
   <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
-    <value>Ces listes ne peuvent pas être enregistrées depuis cette page : {0}. Un nom de paramètre contenant un point correspond aussi au chemin d&apos;un autre paramètre, donc la passerelle pourrait remplacer la mauvaise liste. Vos modifications sont conservées. Annulez la suppression dans ces listes, puis enregistrez de nouveau.</value>
+    <value>Ces listes ne peuvent pas être enregistrées depuis cette page : {0}. La passerelle pourrait interpréter ces chemins de liste autrement (par exemple un nom de paramètre contenant un point, un crochet ou un espace en bordure), donc elle pourrait remplacer la mauvaise liste ou aucune. Vos modifications sont conservées. Annulez la suppression dans ces listes, puis enregistrez de nouveau.</value>
   </data>
   <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
     <value>Ces modifications non enregistrées ont été faites pour une autre passerelle que celle actuellement connectée, elles n&apos;ont donc pas été enregistrées. Vos modifications sont conservées. Reconnectez-vous à cette passerelle pour les enregistrer, ou abandonnez-les.</value>

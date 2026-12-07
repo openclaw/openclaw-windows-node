@@ -5709,7 +5709,7 @@
     <value>请先修复重复的 ID 再保存：{0}。删除条目会替换整个列表，而替换后的列表不会检查是否有条目共用同一个 ID。你的编辑已保留。请为每个条目设置唯一的 ID，然后再次保存。</value>
   </data>
   <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
-    <value>无法从此页面保存这些列表：{0}。包含点号的设置名称也与另一个设置的路径匹配，因此网关可能会替换错误的列表。你的编辑已保留。请撤销对这些列表的删除，然后再次保存。</value>
+    <value>无法从此页面保存这些列表：{0}。网关可能会以不同方式解析这些列表路径（例如设置名称包含点号、方括号或首尾空格），因此可能会替换错误的列表，或不替换任何列表。你的编辑已保留。请撤销对这些列表的删除，然后再次保存。</value>
   </data>
   <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
     <value>这些未保存的更改是针对另一个网关所做的，而不是当前连接的网关，因此未保存。你的编辑已保留。请重新连接到该网关后保存，或放弃这些更改。</value>

@@ -5709,7 +5709,7 @@
     <value>請先修正重複的 ID 再儲存：{0}。刪除項目會取代整個清單，而取代後的清單不會檢查是否有項目共用同一個 ID。您的編輯已保留。請為每個項目設定唯一的 ID，然後再次儲存。</value>
   </data>
   <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
-    <value>無法從此頁面儲存這些清單：{0}。包含點號的設定名稱也與另一個設定的路徑相符，因此閘道可能會取代錯誤的清單。您的編輯已保留。請復原對這些清單的移除，然後再次儲存。</value>
+    <value>無法從此頁面儲存這些清單：{0}。閘道可能會以不同方式解析這些清單路徑（例如設定名稱包含點號、方括號或首尾空格），因此可能會取代錯誤的清單，或不取代任何清單。您的編輯已保留。請復原對這些清單的移除，然後再次儲存。</value>
   </data>
   <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
     <value>這些未儲存的變更是針對另一個閘道所做的，而不是目前連線的閘道，因此未儲存。您的編輯已保留。請重新連線到該閘道後儲存，或捨棄這些變更。</value>

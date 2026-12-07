@@ -5686,7 +5686,7 @@ Abrir Canais no painel web.</value>
     <value>Corrija os IDs duplicados antes de salvar: {0}. Remover uma entrada substitui a lista inteira, e uma lista substituída não é verificada quanto a entradas que compartilham um ID. Suas edições foram preservadas. Dê a cada entrada um ID exclusivo e salve novamente.</value>
   </data>
   <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
-    <value>Estas listas não podem ser salvas nesta página: {0}. Um nome de configuração que contém um ponto também corresponde ao caminho de outra configuração, então o Gateway poderia substituir a lista errada. Suas edições foram preservadas. Desfaça a remoção nessas listas e salve novamente.</value>
+    <value>Estas listas não podem ser salvas nesta página: {0}. O Gateway poderia interpretar esses caminhos de lista de outra forma (por exemplo, um nome de configuração com ponto, colchete ou espaço na borda), então poderia substituir a lista errada ou nenhuma. Suas edições foram preservadas. Desfaça a remoção nessas listas e salve novamente.</value>
   </data>
   <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
     <value>Estas alterações não salvas foram feitas para um Gateway diferente do que está conectado agora, por isso não foram salvas. Suas edições foram preservadas. Reconecte-se a esse Gateway para salvá-las ou descarte-as.</value>

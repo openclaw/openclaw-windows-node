@@ -262,8 +262,12 @@ internal static class ConfigEditorModel
         }
     }
 
+    // JavaScript's trim() also strips U+FEFF, which .NET does not treat as whitespace.
     private static bool ChangedByNormalization(string key) =>
-        key.Length != key.Trim().Length || key.Contains('[') || key.Contains(']');
+        key.Length > 0 && (TrimmedByGateway(key[0]) || TrimmedByGateway(key[^1]))
+        || key.Contains('[') || key.Contains(']');
+
+    private static bool TrimmedByGateway(char c) => char.IsWhiteSpace(c) || c == '\uFEFF';
 
     // A list the draft sends, named by its display path and located by key segments, so a literal
     // dotted key such as "vendor.urls" stays distinct from a nested vendor.urls list.
