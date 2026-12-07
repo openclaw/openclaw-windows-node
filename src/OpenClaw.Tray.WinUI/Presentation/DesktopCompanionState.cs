@@ -56,13 +56,21 @@ internal readonly record struct DesktopCompanionBounds(int X, int Y, int Width, 
 }
 
 /// <summary>Retains one dedicated conversation per Gateway, including a creation still awaiting acknowledgment.</summary>
-internal sealed class DesktopCompanionChatSessions
+internal sealed class DesktopCompanionChatSessions(TimeProvider? clock = null)
 {
+    /// <summary>How long an unreconciled uncertain create blocks a new one; then reopening creates again.</summary>
+    internal static TimeSpan UncertainCreateLifetime { get; } =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_QUICK_CHAT_UNCERTAIN_TTL_SECONDS"), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds)
+            : TimeSpan.FromMinutes(5);
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Dictionary<string, Task<string>> _sessions = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// An uncertain create stays retained, so reopening never creates again; it is replaced only when
-    /// <paramref name="reconcile"/> finds the session it may have created.
+    /// An uncertain create stays retained, so reopening does not create again; it is replaced when
+    /// <paramref name="reconcile"/> finds the session it may have created, or dropped once it is older
+    /// than <see cref="UncertainCreateLifetime"/>.
     /// </summary>
     public Task<string> GetOrCreateAsync(string gatewayId, Func<Task<string>> create, CancellationToken ct,
         Func<QuickChatCreationUncertainException, string?>? reconcile = null)
@@ -71,17 +79,19 @@ internal sealed class DesktopCompanionChatSessions
         Task<string>? session;
         lock (_sessions)
         {
-            if (_sessions.TryGetValue(gatewayId, out session))
+            if (_sessions.TryGetValue(gatewayId, out session) &&
+                session.Exception?.InnerException is QuickChatCreationUncertainException pending)
             {
-                if (session.Exception?.InnerException is QuickChatCreationUncertainException pending &&
-                    reconcile?.Invoke(pending) is { Length: > 0 } adopted)
+                if (reconcile?.Invoke(pending) is { Length: > 0 } adopted)
                     _sessions[gatewayId] = session = Task.FromResult(adopted);
+                else if (_clock.GetUtcNow() - pending.AttemptEndedAt > UncertainCreateLifetime)
+                    session = null;
             }
-            else
+            if (session is null)
             {
                 var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 session = completion.Task;
-                _sessions.Add(gatewayId, session);
+                _sessions[gatewayId] = session;
                 _ = CreateAsync(gatewayId, create, completion);
             }
         }

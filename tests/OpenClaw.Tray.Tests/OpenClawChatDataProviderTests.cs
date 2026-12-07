@@ -11188,11 +11188,74 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.RaiseSessions([
             new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" },
             new SessionInfo { Key = "agent:main:child", Status = "active", ParentSessionKey = "agent:main:other" },
-            new SessionInfo { Key = "agent:main:quick", Status = "active" },
+            new SessionInfo
+            {
+                Key = "agent:main:quick", Status = "active",
+                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            },
         ]);
 
         Assert.Equal("agent:main:quick", await Open());
         Assert.Single(bridge.CreateSessionRequests);
+    }
+
+    [Fact]
+    public async Task QuickChat_UncertainRootCreate_DoesNotAdoptUnrelatedNewSessions()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, OutcomeUncertain = true,
+            Error = "The gateway did not respond before session creation timed out.",
+        });
+        var snap = await provider.LoadAsync();
+        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
+        Task<string> Open() => sessions.GetOrCreateAsync("gateway",
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), default,
+            provider.TryReconcileQuickChatSession);
+        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
+
+        // A Workspace "+" root chat from outside the attempt window, and a /new child of main.
+        bridge.RaiseSessions([
+            new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" },
+            new SessionInfo
+            {
+                Key = "agent:main:workspace-plus", Status = "active",
+                CreatedAt = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeMilliseconds(),
+            },
+            new SessionInfo
+            {
+                Key = "agent:main:slash-new", Status = "active", ParentSessionKey = "agent:main:main",
+                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            },
+        ]);
+
+        await Assert.ThrowsAsync<QuickChatCreationUncertainException>(Open);
+        Assert.Single(bridge.CreateSessionRequests);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_LegacyMainAlias_RunsNewFromListedCanonicalMain()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var snap = await provider.LoadAsync();
+        Assert.Equal("main", snap.ComposeTarget.SessionKey);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Equal("agent:main:main", request.ParentSessionKey);
+        Assert.True(request.EmitCommandHooks);
     }
 
     [Fact]
