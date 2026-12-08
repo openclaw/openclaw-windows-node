@@ -128,7 +128,9 @@ public sealed class SpeechToTextService : ISpeechToTextService
             .WithLanguage(whisperLang)
             .WithThreads(Math.Max(1, Environment.ProcessorCount / 2));
 
-        using var processor = builder.Build();
+        // Cancellation can end enumeration before native inference returns. Drain
+        // the processor before releasing the gate that protects the model factory.
+        await using var processor = builder.Build();
 
         using var wavStream = PcmToWavStream(samples, 16000);
 
