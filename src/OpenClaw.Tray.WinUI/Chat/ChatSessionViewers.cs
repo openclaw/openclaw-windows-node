@@ -61,17 +61,26 @@ public sealed class ChatSessionViewers : IDisposable
     private bool _scheduled;
     private bool _disposed;
 
-    public ChatSessionViewers(IOpenClawLogger logger, Action<Action>? post, TimeProvider? timeProvider = null)
+    /// <summary>
+    /// The first retry waits <paramref name="initialRetryDelay"/>; when null, <see cref="RetryDelayEnvironmentVariable"/>
+    /// sets it (30 s by default).
+    /// </summary>
+    public ChatSessionViewers(IOpenClawLogger logger, Action<Action>? post, TimeProvider? timeProvider = null,
+        TimeSpan? initialRetryDelay = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _post = post;
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _initialRetryDelay = TimeSpan.FromMilliseconds(
-            int.TryParse(Environment.GetEnvironmentVariable(RetryDelayEnvironmentVariable), out var value)
-                ? Math.Clamp(value, MinimumRetryDelayMs, (int)MaximumRetryDelay.TotalMilliseconds)
-                : DefaultRetryDelayMs);
+        _initialRetryDelay = initialRetryDelay
+            ?? ParseRetryDelay(Environment.GetEnvironmentVariable(RetryDelayEnvironmentVariable));
         _nextRetryDelay = _initialRetryDelay;
     }
+
+    /// <summary>The first retry delay in milliseconds, kept between 1 s and 5 minutes; 30 s when unset or not a number.</summary>
+    internal static TimeSpan ParseRetryDelay(string? milliseconds) => TimeSpan.FromMilliseconds(
+        int.TryParse(milliseconds, out var value)
+            ? Math.Clamp(value, MinimumRetryDelayMs, (int)MaximumRetryDelay.TotalMilliseconds)
+            : DefaultRetryDelayMs);
 
     /// <summary>
     /// Follows a new operator client. Its connections start without a declaration and with nothing shown:

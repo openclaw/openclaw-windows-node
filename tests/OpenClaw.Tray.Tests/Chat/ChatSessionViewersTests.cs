@@ -427,15 +427,44 @@ public sealed class ChatSessionViewersTests
         Assert.Empty(harness.ScheduledRetries);
     }
 
+    [Theory]
+    [InlineData(null, 30_000)]
+    [InlineData("", 30_000)]
+    [InlineData("soon", 30_000)]
+    [InlineData("5000", 5_000)]
+    [InlineData("10", 1_000)]
+    [InlineData("-5", 1_000)]
+    [InlineData("999999999", 300_000)]
+    public void RetryDelaySetting_IsMillisecondsBetweenOneSecondAndFiveMinutes(string? value, int expectedMs) =>
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedMs), ChatSessionViewers.ParseRetryDelay(value));
+
+    [Fact]
+    public void FirstRetryDelay_IsTheOneTheOwnerIsGiven()
+    {
+        // The harness passes the web UI's 30 s, so OPENCLAW_SESSION_VIEWERS_RETRY_MS set where the tests run
+        // cannot change the other tests' backoff.
+        using var harness = new Harness(initialRetryDelay: TimeSpan.FromSeconds(5));
+        harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Clock.Advance(TimeSpan.FromSeconds(5));
+        harness.Drain();
+
+        Assert.Equal(2, harness.Wire.Calls.Count);
+        Assert.Equal(new[] { TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10) }, harness.ScheduledRetries);
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly Queue<Action> _posted = new();
 
-        public Harness()
+        // gateway-retry.ts GATEWAY_RETRY_INITIAL_DELAY_MS, passed explicitly so the environment cannot change it.
+        public Harness(TimeSpan? initialRetryDelay = null)
         {
             Clock.TimerScheduled += ScheduledRetries.Add;
             (Client, Wire) = ViewersGatewayProxy.Create();
-            Viewers = new ChatSessionViewers(NullLogger.Instance, _posted.Enqueue, Clock);
+            Viewers = new ChatSessionViewers(NullLogger.Instance, _posted.Enqueue, Clock,
+                initialRetryDelay ?? TimeSpan.FromSeconds(30));
             Viewers.SetClient(Client);
         }
 
