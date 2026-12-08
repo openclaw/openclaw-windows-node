@@ -295,6 +295,27 @@ public sealed class ChatNewChatSignalTests
     }
 
     [Fact]
+    public void UnknownMethodOnTheOldClientsConnection_DoesNotStopTheNewClient()
+    {
+        // The old client's connection answered "unknown method" before the switch. The new client's first
+        // connection has the same epoch, and the new chat shown for it is reported.
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => Task.FromException(new NotSupportedException("unknown method"));
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        var (replacement, replacementWire) = NewChatGatewayProxy.Create();
+
+        harness.Signal.SetClient(replacement);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        Assert.Single(harness.Wire.Calls);
+        Assert.Equal(new[] { Main }, replacementWire.Targets);
+        Assert.Equal(harness.Wire.Calls[0].Epoch, replacementWire.Calls[0].Epoch);
+    }
+
+    [Fact]
     public void WindowThatClosesAfterTheClientIsRemoved_IsNotKeptAlive()
     {
         // No saved Gateway is selected any more (no operator client) when the window that reported a new chat
