@@ -1046,6 +1046,47 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
+    public async Task RemovingTheSessionOfARefusedDraft_EndsItsDeclaration_AndReportsTheDraftAsANewChatAgain()
+    {
+        // The Gateway-default location: sessions.create succeeded and the first message was refused, so the draft
+        // is declared by its Gateway key. Deleting that session (sidebar or Sessions page) keeps the draft and its
+        // text, and the next send creates another session. Nothing projects the composer's inputs again, yet the
+        // removed session must not stay declared, and the draft is a new chat again.
+        using var context = new Context(targetIsNew: false, initialLoad: () =>
+            Task.FromException<ChatPlacementCatalog>(new InvalidOperationException("catalog unavailable")));
+        var gatewayDefaultOnly = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Placement.Changed += () =>
+        {
+            if (context.Placement.State.GatewayDefaultOnly) gatewayDefaultOnly.TrySetResult();
+        };
+        var draft = ChatDraft.Create("main");
+        context.Composer.RegisterDraft(draft);
+        var inputs = Inputs(draft.Key) with { PlacementRequiresCreation = true, PlacementDraft = draft };
+        context.Session.ApplyInputs(inputs);
+        await gatewayDefaultOnly.Task.WaitAsync(DiscoveryTimeout);
+        context.Session.ApplyInputs(inputs with { CurrentThread = draft.Project(inputs.CurrentThread) });
+        var shownNewChat = context.Session.NewChat;
+        Assert.NotNull(shownNewChat);
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(false);
+        context.Vm.SetDraft("keep this after removal");
+        Assert.False(await context.Composer.SendAsync());
+        Assert.Equal("agent:main:gateway-default", context.Session.ViewedChat?.SessionKey);
+        Assert.Null(context.Session.NewChat);
+        var rendered = context.RenderedChats.Count;
+        var declarations = context.DeclarationChanges;
+
+        context.Composer.DiscardConversationDraft("agent:main:gateway-default");
+
+        Assert.Null(draft.GatewaySessionKey);
+        Assert.Equal("keep this after removal", context.Vm.Draft);
+        Assert.Null(context.Session.ViewedChat);
+        Assert.Equal(shownNewChat, context.Session.NewChat);
+        Assert.Equal(rendered, context.RenderedChats.Count);
+        Assert.Equal(declarations + 1, context.DeclarationChanges);
+    }
+
+    [Fact]
     public async Task CreatedDraft_IsNoLongerANewChat_WhileItsModelUpdateIsPending()
     {
         // The Gateway-default location: sessions.create succeeded and the picked model is applied before the first

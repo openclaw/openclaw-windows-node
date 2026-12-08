@@ -154,6 +154,17 @@ internal sealed class ChatPlacementController(
             Notify();
     }
 
+    internal void MarkDraftSessionRemoved(ChatDraft draft)
+    {
+        bool shownDraft;
+        lock (_gate)
+            shownDraft = ReferenceEquals(_draft, draft);
+        // The shown draft's Gateway session was removed; the draft keeps its text and creates a session again on the
+        // next send. The composer stops declaring the removed session and reports the draft as a new chat again.
+        if (shownDraft)
+            Notify();
+    }
+
     internal bool IsKnownCreatedSession(string sessionKey)
     {
         lock (_gate) return _knownCreatedSessionKeys.Contains(sessionKey);

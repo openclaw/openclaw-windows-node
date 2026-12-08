@@ -215,7 +215,10 @@ internal sealed partial class ChatComposerController : IDisposable
             !string.Equals(draft.Key, sessionKey, StringComparison.Ordinal) &&
             string.Equals(draft.GatewaySessionKey, sessionKey, StringComparison.Ordinal));
         if (materializedDraft?.ForgetGatewaySessionKey(sessionKey) == true)
+        {
             _vm.DiscardMaterializedSessionDraft(materializedDraft.Key, sessionKey);
+            _placement?.MarkDraftSessionRemoved(materializedDraft);
+        }
         else
             _vm.DiscardConversationDraft(sessionKey);
     }
