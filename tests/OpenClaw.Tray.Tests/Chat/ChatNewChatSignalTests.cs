@@ -180,6 +180,29 @@ public sealed class ChatNewChatSignalTests
         Assert.False(harness.Wire.Calls[1].Cancellation.IsCancellationRequested);
     }
 
+    [Fact]
+    public async Task ReportThatEndsAfterTheNextConnectionsReport_LeavesThatOneToBeWithdrawn()
+    {
+        using var harness = new Harness();
+        var replies = new List<TaskCompletionSource>();
+        harness.Wire.Reply = _ =>
+        {
+            var reply = new TaskCompletionSource();
+            replies.Add(reply);
+            return reply.Task;
+        };
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        // The first connection's report ends only after the second connection's report replaced it.
+        await CompleteOffTheTestThread(() => replies[0].SetResult());
+        harness.Signal.Show(harness.Window, null);
+
+        Assert.True(harness.Wire.Calls[1].Cancellation.IsCancellationRequested);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
