@@ -147,6 +147,8 @@ public sealed partial class WorkspaceWindow : WindowEx
             SessionTitleHost, TitleBarPassthroughCanvas, SidePanelTabsPassthrough, QueueTitleRowLayout);
         // A joined side panel would cover the operation banner above chat, so the row is withdrawn while it shows.
         OperationInfo.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => QueueTitleRowLayout());
+        // TitleBar skips collapsed content when it builds drag regions and does not rebuild on visibility alone.
+        SessionDetailsToggleButton.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => QueueTitleRowLayout());
         NewAgentLabel.Text = LocalizationHelper.GetString("AgentCreation_Title");
         AutomationProperties.SetName(NewAgentOption, NewAgentLabel.Text);
         // ComboBox temporarily removes its selected presentation while the popup is open.

@@ -1441,6 +1441,8 @@ public sealed class WorkspaceNavigationTests
         var update = code[code.IndexOf("private void UpdateTitleBarActions()", StringComparison.Ordinal)..];
         update = update[..update.IndexOf("\n    }", StringComparison.Ordinal)];
         Assert.Contains("QueueTitleRowLayout();", update);
+        // The Details toggle sits in TitleBar content, where a visibility change alone leaves drag regions stale.
+        Assert.Contains("SessionDetailsToggleButton.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => QueueTitleRowLayout());", code);
         Assert.Contains("TitleBarFooter.HideFlyouts();", update);
         // Title-row placement owns the pass-through refresh after every show/hide or panel geometry change,
         // and withdraws the row while a banner above chat would sit under a joined panel.
