@@ -83,6 +83,9 @@ public sealed partial class ChatPage : Page
     /// <summary>The conversation the native composer last rendered; null for an uncreated draft.</summary>
     internal ViewedChat? ComposerChat => _reactorHost?.ViewedChat;
 
+    /// <summary>The uncreated new-chat draft the native composer shows when it would run on this Gateway.</summary>
+    internal ShownNewChat? ComposerNewChat => _reactorHost?.NewChat;
+
     private readonly ChatShownConversation _shownConversation = new();
 
     /// <summary>The session navigation asked this page to show and the composer has not rendered yet.</summary>
@@ -94,8 +97,8 @@ public sealed partial class ChatPage : Page
         _reactorHost?.IsUncreatedDraft(sessionKey) == true;
 
     /// <summary>
-    /// Raised on the UI thread when <see cref="ShowsNativeConversation"/> or <see cref="ComposerChat"/> may
-    /// have changed; the owning window decides what to declare to the Gateway.
+    /// Raised on the UI thread when <see cref="ShowsNativeConversation"/>, <see cref="ComposerChat"/> or
+    /// <see cref="ComposerNewChat"/> may have changed; the owning window decides what to tell the Gateway.
     /// </summary>
     internal event Action? ViewedChatChanged;
 
@@ -834,6 +837,11 @@ public sealed partial class ChatPage : Page
                 if (!ReferenceEquals(_reactorHost, mountedHost)) return;
                 _shownConversation.ComposerRendered();
                 ViewedChatChanged?.Invoke();
+            },
+            onNewChatChanged: () =>
+            {
+                if (ReferenceEquals(_reactorHost, mountedHost))
+                    ViewedChatChanged?.Invoke();
             });
         foreach (var draft in newDrafts)
             composerSession.Controller.RegisterDraft(draft);

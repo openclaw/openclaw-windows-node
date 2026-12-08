@@ -348,4 +348,50 @@ public sealed class ChatComposerSessionTests
             new ViewedChat?[] { new("agent:main:main", "main"), null, new(draft.Key, "work") },
             observed);
     }
+
+    [Fact]
+    public void NewChat_IsTheUncreatedDraftsAgentAndPickedModel_UntilTheGatewayCreatesIt()
+    {
+        // sessions.newChat.shown carries the agent and only a picked model (ChatDraft.Project leaves the
+        // model null for the agent's default), as the web UI's new-chat page does.
+        var changes = 0;
+        using var temp = new TempDirectory();
+        var dispatcher = new RecordingUiDispatcher();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
+        using var session = factory.Create(new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null, NewChatChanged: () => changes++), false);
+        var draft = ChatDraft.Create("work");
+        ChatComposerInputs Shown(string threadId, string? agentId, string? model, ChatDraft? placementDraft) =>
+            MakeInputs(threadId) with
+            {
+                CurrentThread = new ChatThread
+                {
+                    Id = threadId,
+                    Title = threadId,
+                    AgentId = agentId,
+                    Model = model,
+                    Status = ChatThreadStatus.Running,
+                    Activity = ChatActivity.Idle,
+                },
+                PlacementDraft = placementDraft,
+                PlacementTargetIsNew = placementDraft is not null,
+            };
+
+        session.ApplyInputs(Shown("agent:main:main", "main", "llama-cpp/qwen3", null));
+        Assert.Null(session.NewChat);
+        session.ApplyInputs(Shown(draft.Key, "work", null, draft));
+        Assert.Equal(new ShownNewChat(draft.Key, NewChatTarget.Create("work")!), session.NewChat);
+        session.ApplyInputs(Shown(draft.Key, "work", null, draft));
+        session.ApplyInputs(Shown(draft.Key, "work", "llama-cpp/qwen3", draft));
+        Assert.Equal(NewChatTarget.Create("work", "llama-cpp/qwen3"), session.NewChat?.Target);
+        session.ApplyInputs(Shown(draft.Key, null, "llama-cpp/qwen3", draft));
+        Assert.Null(session.NewChat);
+        session.ApplyInputs(Shown(draft.Key, "work", "llama-cpp/qwen3", draft));
+        draft.MarkCompleted();
+        session.ApplyInputs(Shown(draft.Key, "work", "llama-cpp/qwen3", draft));
+        Assert.Null(session.NewChat);
+
+        Assert.Equal(5, changes);
+    }
 }

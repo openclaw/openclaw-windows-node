@@ -1,4 +1,5 @@
 using OpenClaw.Shared;
+using OpenClawTray.Chat;
 
 namespace OpenClawTray.Presentation;
 
@@ -36,5 +37,23 @@ internal static class ChatVisibilityPolicy
             ? shown.AgentId
             : null;
         return new ViewedChat(requestedSessionKey, ownAgent ?? selectedAgentId);
+    }
+
+    /// <summary>
+    /// The new chat a visible Workspace chat reports before it exists (<c>sessions.newChat.shown</c>): the
+    /// uncreated draft the composer shows, unless navigation has asked for another session the composer has
+    /// not rendered yet (the page is leaving the draft). The composer already leaves out a draft placed on
+    /// another machine.
+    /// </summary>
+    public static NewChatTarget? ReportedNewChat(
+        bool nativeConversationShown,
+        string? requestedSessionKey,
+        ShownNewChat? composerNewChat)
+    {
+        if (!nativeConversationShown || composerNewChat is null)
+            return null;
+        return string.IsNullOrWhiteSpace(requestedSessionKey) || requestedSessionKey == composerNewChat.DraftKey
+            ? composerNewChat.Target
+            : null;
     }
 }

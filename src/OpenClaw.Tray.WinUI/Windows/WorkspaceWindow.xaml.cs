@@ -198,16 +198,23 @@ public sealed partial class WorkspaceWindow : WindowEx
 
     internal static string Text(string key) => LocalizationHelper.GetString($"WorkspaceShell_{key}");
 
-    // Tells the Gateway which conversation is on screen (sessions.viewers.set) so it can load that chat's
-    // model when the chat is opened or shown again. ChatSessionViewers owns the timing rules and
-    // ChatVisibilityPolicy.DeclaredChat picks the conversation; this window supplies its visibility,
-    // minimized state and page, and re-syncs when navigation commits a session. Like the web UI, focus
-    // alone declares nothing: activation only re-checks visibility.
-    private void SyncChatViewers() =>
+    // Tells the Gateway which conversation is on screen (sessions.viewers.set), or which new chat before it
+    // exists (sessions.newChat.shown), so it can load that chat's model when the chat is opened or shown
+    // again. ChatSessionViewers and ChatNewChatSignal own the timing rules and ChatVisibilityPolicy picks
+    // the conversation; this window supplies its visibility, minimized state and page, and re-syncs when
+    // navigation commits a session. Like the web UI, focus alone sends nothing: activation only re-checks
+    // visibility.
+    private void SyncChatViewers()
+    {
         CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible
             ? ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,
                 _chat.ComposerChat, _chat.IsUncreatedDraft, SelectedAgentId)
             : null);
+        CurrentApp.ChatNewChatSignal?.Show(this, IsChatVisible
+            ? ChatVisibilityPolicy.ReportedNewChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,
+                _chat.ComposerNewChat)
+            : null);
+    }
 
     private void OnAppWindowChangedForChatViewers(
         Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args) =>

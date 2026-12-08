@@ -156,6 +156,70 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         Assert.True(client.IsConnectedToGateway);
     }
 
+    [Fact]
+    public async Task NewChatShown_ReportsUseTheWebUiWireShapeOnTheCapturedConnection()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.write" } },
+            features = new { methods = new[] { "sessions.viewers.set", "sessions.newChat.shown" } } });
+        server.OnMethod("sessions.newChat.shown", _ => new { });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+
+        await client.ReportNewChatShownAsync(NewChatTarget.Create("main", "llama-cpp/qwen3")!, epoch);
+        await client.ReportNewChatShownAsync(NewChatTarget.Create("work")!, epoch);
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(
+            () => client.ReportNewChatShownAsync(NewChatTarget.Create("main")!, epoch + 1));
+
+        PrintProof(server);
+        Assert.Equal(2, server.FrameCount("sessions.newChat.shown"));
+        using var picked = JsonDocument.Parse(server.FrameFor("sessions.newChat.shown"));
+        Assert.Equal("""{"agentId":"main","model":"llama-cpp/qwen3"}""",
+            picked.RootElement.GetProperty("params").GetRawText());
+        using var agentDefault = JsonDocument.Parse(server.FrameFor("sessions.newChat.shown", occurrence: 1));
+        Assert.Equal("""{"agentId":"work"}""", agentDefault.RootElement.GetProperty("params").GetRawText());
+    }
+
+    [Fact]
+    public async Task NewChatShown_GatewayThatDoesNotAdvertiseTheMethodReceivesNothing()
+    {
+        // Gateways before 2026.12 advertise sessions.viewers.set but not sessions.newChat.shown.
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.write" } },
+            features = new { methods = new[] { "sessions.viewers.set", "chat.send" } } });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+
+        Assert.False(NewChatShown.IsAdvertised(client));
+        await Assert.ThrowsAsync<NotSupportedException>(() => client.ReportNewChatShownAsync(
+            NewChatTarget.Create("main")!, client.SessionMutationConnectionEpoch!.Value));
+        Assert.False(server.HasFrame("sessions.newChat.shown"));
+    }
+
+    [Fact]
+    public async Task NewChatShown_UnknownMethodReplyIsReportedAsUnsupported()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.write" } },
+            features = new { methods = new[] { "sessions.newChat.shown" } } });
+        server.OnMethod("sessions.newChat.shown",
+            _ => LoopbackResponse.Reject("INVALID_REQUEST", "unknown method: sessions.newChat.shown"));
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => client.ReportNewChatShownAsync(
+            NewChatTarget.Create("main")!, client.SessionMutationConnectionEpoch!.Value));
+        Assert.Equal(1, server.FrameCount("sessions.newChat.shown"));
+        Assert.True(client.IsConnectedToGateway);
+    }
+
     [Theory]
     [InlineData("operator.read", false)]
     [InlineData("operator.write", true)]

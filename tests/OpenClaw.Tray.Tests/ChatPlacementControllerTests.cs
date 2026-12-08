@@ -474,6 +474,30 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
+    public void LocalDraft_IsReportedAsANewChat_OnlyWhileItWouldRunOnThisGateway()
+    {
+        // sessions.newChat.shown loads a model on the Gateway host, which a chat placed on another machine
+        // never runs (the web UI reports nothing for a remote placement). Choosing a location does not
+        // re-project the composer inputs, so the session follows the placement's own change event.
+        using var context = new Context();
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs() with
+        {
+            PlacementRequiresCreation = true,
+            PlacementDraft = draft
+        });
+        var shownHere = new ShownNewChat(Key, NewChatTarget.Create("main")!);
+        Assert.Equal(shownHere, context.Session.NewChat);
+
+        context.Placement.SelectEnvironment("node:windows");
+        Assert.Null(context.Session.NewChat);
+
+        context.Placement.SelectEnvironment("local:gateway");
+        Assert.Equal(shownHere, context.Session.NewChat);
+    }
+
+    [Fact]
     public async Task LocalDraft_SelectionSurvivesNavigationAndReconnectWithoutChangingOtherSessions()
     {
         using var context = new Context();

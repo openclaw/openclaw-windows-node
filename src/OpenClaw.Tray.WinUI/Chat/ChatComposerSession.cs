@@ -46,6 +46,8 @@ public sealed class ChatComposerSession : IDisposable
         _sandboxStatus = sandboxStatus ?? throw new ArgumentNullException(nameof(sandboxStatus));
         _settingsStore.Changed += OnSettingsChanged;
         _sandboxStatus.Changed += OnSandboxStatusChanged;
+        if (Placement is not null)
+            Placement.Changed += OnPlacementChanged;
         ViewModel.ApplySandboxSettings(_settingsStore.Current);
         ViewModel.ApplySandboxStatus(_sandboxStatus.Current);
     }
@@ -63,8 +65,36 @@ public sealed class ChatComposerSession : IDisposable
     /// </summary>
     internal ViewedChat? ViewedChat { get; private set; }
 
+    /// <summary>
+    /// The new-chat draft this composer shows while the Gateway has not created it, with the agent and the
+    /// picked model it would start (<c>sessions.newChat.shown</c>); null for a created conversation and for
+    /// a draft placed on another machine, whose model the Gateway host would not run (the web UI's rule).
+    /// </summary>
+    internal ShownNewChat? NewChat { get; private set; }
+
+    private ChatComposerInputs? _lastInputs;
+
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs args) =>
         ViewModel.ApplySandboxSettings(args.Snapshot);
+
+    // A location change does not re-project the composer inputs; it can move the draft off this Gateway.
+    private void OnPlacementChanged()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        UpdateNewChat(_lastInputs);
+    }
+
+    private void UpdateNewChat(ChatComposerInputs? inputs)
+    {
+        var newChat = inputs?.PlacementDraft is { IsCompleted: false } draft &&
+            draft.PlacementSelection?.Environment.IsLocal != false &&
+            NewChatTarget.Create(inputs.CurrentThread.AgentId, inputs.CurrentThread.Model) is { } target
+                ? new ShownNewChat(draft.Key, target)
+                : null;
+        if (newChat == NewChat) return;
+        NewChat = newChat;
+        HostActions.NewChatChanged?.Invoke();
+    }
 
     private void OnSandboxStatusChanged(object? sender, SandboxStatusSnapshot snapshot) =>
         ViewModel.ApplySandboxStatus(snapshot);
@@ -74,6 +104,8 @@ public sealed class ChatComposerSession : IDisposable
     internal void ApplyInputs(ChatComposerInputs inputs)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
+        // Placement.ApplyInputs below can raise Placement.Changed; it must see these inputs.
+        _lastInputs = inputs;
         var previousInputs = ViewModel.Inputs;
         var previousThread = previousInputs?.CurrentThread.Id;
         _composerVisible = inputs.IsVisible;
@@ -97,6 +129,7 @@ public sealed class ChatComposerSession : IDisposable
             ViewedChat = viewed;
             HostActions.ViewedChatChanged?.Invoke(viewed);
         }
+        UpdateNewChat(inputs);
     }
 
     internal void SetHostVisible(bool visible)
@@ -137,6 +170,8 @@ public sealed class ChatComposerSession : IDisposable
             return;
 
         _settingsStore.Changed -= OnSettingsChanged;
+        if (Placement is not null)
+            Placement.Changed -= OnPlacementChanged;
         IsInputFocusPending = false;
         InputFocusRequested = null;
         _sandboxStatus.Changed -= OnSandboxStatusChanged;

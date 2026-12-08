@@ -28,8 +28,9 @@ suite whenever the typed client and the pinned schema diverge.
 The typed client implements the richer protocol surface -
 `commands.list`, the extended `sessions.patch` field set, `sessions.files.list`/
 `get`, `sessions.compaction.list`/`get`/`branch`/`restore`, the Usage page's
-unadvertised `sessions.usage` read, and the `sessions.viewers.set` declaration of
-the chat on screen - across
+unadvertised `sessions.usage` read, the `sessions.viewers.set` declaration of
+the chat on screen, and the `sessions.newChat.shown` report of a new chat on screen
+before the Gateway creates it - across
 `OpenClawGatewayClient.Protocol.cs`, `OpenClawGatewayClient.Usage.cs`,
 `OpenClawGatewayClient.SessionViewers.cs` and the
 DTO/payload builders in `GatewayProtocolModels.cs` and `Usage/SessionsUsageQuery.cs`.
@@ -47,6 +48,12 @@ rest of the connection. If that request is also rejected for an unexpected
 property, the Gateway is older than any setup installs: the client reports
 `sessions.usage` as unsupported for the connection and the page asks for a
 Gateway update instead of showing partial figures.
+
+`sessions.newChat.shown` is the one pinned method that is not on upstream `main`
+yet: its entry was verified against the Gateway pull request that adds it (the
+commit is in its `notes`). Gateways without it do not advertise it in hello-ok,
+so the client never sends it to them. Re-verify the entry once that pull request
+merges.
 
 Active and archived `sessions.list` requests set `includeDerivedTitles: true`
 so unlabeled conversations can use the Gateway's generated titles. Direct-peer

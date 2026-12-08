@@ -1,0 +1,279 @@
+using System.Reflection;
+using OpenClaw.Shared;
+using OpenClaw.TestSupport;
+using OpenClawTray.Chat;
+
+namespace OpenClaw.Tray.Tests.Chat;
+
+/// <summary>
+/// Timing of the <c>sessions.newChat.shown</c> report. Expected behavior mirrors the web Control UI
+/// (openclaw/openclaw ui/src/pages/new-session/new-chat-preload.test.ts): report a shown new chat once while
+/// it stays the same, again when its agent or model changes, again when it is shown after being hidden and
+/// on a new connection; nothing while hidden or disconnected, nothing to a Gateway that does not advertise
+/// the method, and no retry after a failure.
+/// </summary>
+public sealed class ChatNewChatSignalTests
+{
+    private static readonly NewChatTarget Main = NewChatTarget.Create("main")!;
+    private static readonly NewChatTarget MainOnQwen = NewChatTarget.Create("main", "llama-cpp/qwen3")!;
+    private static readonly NewChatTarget WorkOnQwen = NewChatTarget.Create("work", "llama-cpp/qwen3")!;
+
+    [Fact]
+    public void ShownNewChat_IsReportedOnceWhileItStaysTheSame()
+    {
+        using var harness = new Harness();
+
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+
+        Assert.Equal(new[] { MainOnQwen }, harness.Wire.Targets);
+        Assert.Equal(1, harness.Wire.Calls[0].Epoch);
+    }
+
+    [Fact]
+    public void PickingAModelOrAnotherAgent_ReportsAgain()
+    {
+        using var harness = new Harness();
+
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, WorkOnQwen);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main, MainOnQwen, WorkOnQwen }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void ChangesInOneDispatcherTurn_AreReportedOnce()
+    {
+        using var harness = new Harness();
+
+        harness.Signal.Show(harness.Window, Main);
+        harness.Signal.Show(harness.Window, MainOnQwen);
+
+        Assert.Equal(1, harness.PendingPosts);
+        harness.Drain();
+        Assert.Equal(new[] { MainOnQwen }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void HiddenNewChat_SendsNothing_AndIsReportedAgainWhenShownAgain()
+    {
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Signal.Show(harness.Window, null);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        Assert.Equal(new[] { Main, Main }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void NewConnection_IsToldAgain_WhileADroppedOneGetsNothing()
+    {
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Wire.Disconnect();
+        harness.Drain();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new[] { Main, MainOnQwen }, harness.Wire.Targets);
+        Assert.Equal(2, harness.Wire.Calls[^1].Epoch);
+    }
+
+    [Fact]
+    public void GatewayWithoutTheMethod_NeverReceivesAReport()
+    {
+        // Gateways before 2026.12, upstream main included, advertise sessions.viewers.set but not this method.
+        using var harness = new Harness();
+        harness.Wire.Methods = [SessionViewerPresence.Method, "chat.send"];
+
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        Assert.Empty(harness.Wire.Calls);
+    }
+
+    [Fact]
+    public void FailedReport_IsNotRetried_UntilTheNewChatChanges()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Wire.Reply = _ => Task.CompletedTask;
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+        Assert.Equal(new[] { Main, MainOnQwen }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void UnknownMethodReply_StopsReportsUntilTheNextConnection()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => Task.FromException(new NotSupportedException("unknown method"));
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, null);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Wire.Reply = _ => Task.CompletedTask;
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new[] { Main, MainOnQwen }, harness.Wire.Targets);
+        Assert.Equal(2, harness.Wire.Calls[^1].Epoch);
+    }
+
+    [Fact]
+    public void ReplacedClient_IsToldTheShownNewChat_AndTheOldClientIsReleased()
+    {
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        var (replacement, replacementWire) = NewChatGatewayProxy.Create();
+
+        harness.Signal.SetClient(replacement);
+        harness.Drain();
+        harness.Wire.Reconnect(epoch: 7);
+        harness.Drain();
+
+        Assert.Single(harness.Wire.Calls);
+        Assert.Equal(new[] { Main }, replacementWire.Targets);
+        Assert.Equal(0, harness.Wire.Subscribers);
+        Assert.Equal(2, replacementWire.Subscribers);
+    }
+
+    [Fact]
+    public void Dispose_CancelsAPendingReport_AndStopsListening()
+    {
+        var harness = new Harness();
+        var pending = new TaskCompletionSource();
+        harness.Wire.Reply = _ => pending.Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Dispose();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        pending.SetException(new InvalidOperationException("late"));
+
+        Assert.Single(harness.Wire.Calls);
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        Assert.Equal(0, harness.Wire.Subscribers);
+    }
+
+    private sealed class Harness : IDisposable
+    {
+        private readonly Queue<Action> _posted = new();
+
+        public Harness()
+        {
+            (Client, Wire) = NewChatGatewayProxy.Create();
+            Signal = new ChatNewChatSignal(NullLogger.Instance, _posted.Enqueue);
+            Signal.SetClient(Client);
+        }
+
+        public object Window { get; } = new();
+        public IOperatorGatewayClient Client { get; }
+        public NewChatGatewayProxy Wire { get; }
+        public ChatNewChatSignal Signal { get; }
+        public int PendingPosts => _posted.Count;
+
+        /// <summary>Runs the dispatcher turns queued so far and any they queue.</summary>
+        public void Drain()
+        {
+            while (_posted.TryDequeue(out var action))
+                action();
+        }
+
+        public void Dispose() => Signal.Dispose();
+    }
+}
+
+public sealed record NewChatCall(NewChatTarget Target, long Epoch, CancellationToken Cancellation);
+
+/// <summary>Operator client double: records new-chat reports and raises connection events; owns no timing policy.</summary>
+public class NewChatGatewayProxy : DispatchProxy
+{
+    private IOperatorGatewayClient _client = null!;
+    private EventHandler<ConnectionStatus>? _status;
+    private EventHandler? _handshake;
+
+    public bool Connected { get; set; } = true;
+    public long Epoch { get; set; } = 1;
+    public IReadOnlyList<string> Methods { get; set; } = [SessionViewerPresence.Method, NewChatShown.Method];
+    public Func<NewChatCall, Task> Reply { get; set; } = _ => Task.CompletedTask;
+    public List<NewChatCall> Calls { get; } = [];
+    public IEnumerable<NewChatTarget> Targets => Calls.Select(call => call.Target);
+    public int Subscribers => (_status?.GetInvocationList().Length ?? 0) + (_handshake?.GetInvocationList().Length ?? 0);
+
+    public static (IOperatorGatewayClient Client, NewChatGatewayProxy Wire) Create()
+    {
+        var client = DispatchProxy.Create<IOperatorGatewayClient, NewChatGatewayProxy>();
+        var proxy = (NewChatGatewayProxy)(object)client;
+        proxy._client = client;
+        return (client, proxy);
+    }
+
+    public void Disconnect()
+    {
+        Connected = false;
+        _status?.Invoke(_client, ConnectionStatus.Disconnected);
+    }
+
+    public void Reconnect(long epoch)
+    {
+        Epoch = epoch;
+        Connected = true;
+        _handshake?.Invoke(_client, EventArgs.Empty);
+        _status?.Invoke(_client, ConnectionStatus.Connected);
+    }
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        switch (method!.Name)
+        {
+            case "get_IsConnectedToGateway": return Connected;
+            case "get_SessionMutationConnectionEpoch": return Connected ? (long?)Epoch : null;
+            case "get_AdvertisedServerMethods": return Methods;
+            case "add_StatusChanged": _status += (EventHandler<ConnectionStatus>)args![0]!; return null;
+            case "remove_StatusChanged": _status -= (EventHandler<ConnectionStatus>)args![0]!; return null;
+            case "add_HandshakeSucceeded": _handshake += (EventHandler)args![0]!; return null;
+            case "remove_HandshakeSucceeded": _handshake -= (EventHandler)args![0]!; return null;
+            case "ReportNewChatShownAsync":
+                var call = new NewChatCall((NewChatTarget)args![0]!, (long)args[1]!, (CancellationToken)args[2]!);
+                Calls.Add(call);
+                return Reply(call);
+            default: throw new NotSupportedException(method.Name);
+        }
+    }
+}

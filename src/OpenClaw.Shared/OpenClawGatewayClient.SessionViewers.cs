@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace OpenClaw.Shared;
 
+// The chat-open signals: sessions.viewers.set (the chats on screen) and sessions.newChat.shown (a new chat
+// on screen before it exists). Both send once on a captured connection; their owners decide when.
 public partial class OpenClawGatewayClient
 {
     /// <summary>
@@ -35,6 +37,35 @@ public partial class OpenClawGatewayClient
         catch (InvalidOperationException ex) when (IsUnknownMethodError(ex.Message))
         {
             throw new NotSupportedException($"This Gateway does not support {SessionViewerPresence.Method}.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Says this connection shows a new chat of <paramref name="target"/> that does not exist yet
+    /// (<c>sessions.newChat.shown</c>) on <paramref name="connectionEpoch"/>, sending once within the same
+    /// deadline as a viewer declaration (<see cref="SessionViewerPresence.RequestTimeout"/>). Fails like
+    /// <see cref="DeclareSessionViewersAsync"/>: <see cref="NotSupportedException"/> without sending when
+    /// hello-ok did not advertise the method, and for an "unknown method" reply.
+    /// </summary>
+    public async Task ReportNewChatShownAsync(
+        NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (!NewChatShown.IsAdvertised(this))
+            throw new NotSupportedException($"This Gateway does not advertise {NewChatShown.Method}.");
+
+        var parameters = new JsonObject { ["agentId"] = target.AgentId };
+        if (target.Model is { } model)
+            parameters["model"] = model;
+        var request = SendBoundedRequestOnConnectionAsync(
+            "sessions.newChat.shown", parameters, connectionEpoch, SessionViewerPresence.RequestTimeout, cancellationToken);
+        try
+        {
+            await request.ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (IsUnknownMethodError(ex.Message))
+        {
+            throw new NotSupportedException($"This Gateway does not support {NewChatShown.Method}.", ex);
         }
     }
 }

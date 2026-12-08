@@ -1,9 +1,9 @@
 namespace OpenClaw.Tray.Tests.Chat;
 
 /// <summary>
-/// Source guard for the WinUI-only adapters that feed <c>ChatSessionViewers</c>; its timing rules and
-/// <c>ChatVisibilityPolicy.DeclaredChat</c> are covered behaviorally by <see cref="ChatSessionViewersTests"/>
-/// and <c>ChatVisibilityPolicyTests</c>.
+/// Source guard for the WinUI-only adapters that feed <c>ChatSessionViewers</c> and <c>ChatNewChatSignal</c>;
+/// their timing rules and <c>ChatVisibilityPolicy</c> are covered behaviorally by
+/// <see cref="ChatSessionViewersTests"/>, <see cref="ChatNewChatSignalTests"/> and <c>ChatVisibilityPolicyTests</c>.
 /// retirement_condition: replace with a native Workspace test that observes <c>sessions.viewers.set</c>
 /// through the Gateway fixture once the fixture advertises the method and Tray UI tests run in the
 /// required local closeout.
@@ -28,6 +28,8 @@ public sealed class ChatViewerWiringContractTests
         var sync = Body(workspace, "private void SyncChatViewers()");
         Assert.Contains("CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible", sync);
         Assert.Contains("ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,", sync);
+        Assert.Contains("CurrentApp.ChatNewChatSignal?.Show(this, IsChatVisible", sync);
+        Assert.Contains("ChatVisibilityPolicy.ReportedNewChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,", sync);
         Assert.Contains("_chat.ViewedChatChanged += SyncChatViewers;", workspace);
         Assert.Contains("AppWindow.Changed += OnAppWindowChangedForChatViewers;", workspace);
         Assert.Contains("Activated += OnActivatedForChatViewers;", workspace);
@@ -64,6 +66,8 @@ public sealed class ChatViewerWiringContractTests
             page);
         Assert.Contains("_reactorHost?.IsUncreatedDraft(sessionKey) == true", page);
         Assert.Contains("onViewedChatChanged: _ =>", page);
+        Assert.Contains("internal ShownNewChat? ComposerNewChat => _reactorHost?.NewChat;", page);
+        Assert.Matches(@"onNewChatChanged: \(\) =>\s*\{\s*if \(ReferenceEquals\(_reactorHost, mountedHost\)\)\s*ViewedChatChanged\?\.Invoke\(\);", page);
         foreach (var owner in new[] { "internal void SuspendSurface()", "internal void Initialize(Window ownerWindow)" })
             Assert.Contains("ViewedChatChanged?.Invoke();", Body(page, owner));
     }
@@ -95,5 +99,7 @@ public sealed class ChatViewerWiringContractTests
 
         Assert.Contains("SessionViewers.SetClient(client);", coordinator);
         Assert.Contains("SessionViewers.Dispose();", coordinator);
+        Assert.Contains("NewChatSignal.SetClient(client);", coordinator);
+        Assert.Contains("NewChatSignal.Dispose();", coordinator);
     }
 }

@@ -100,6 +100,13 @@
       "notes": "Verified at fe958cb7919cedb7240c316d53cdf0851d0c015e: packages/gateway-protocol/src/schema/sessions-viewer-presence.ts (closed object: optional NonEmptyString agentId, sessionKeys of at most SESSION_VIEWER_PRESENCE_MAX_KEYS = 32 keys of 1-512 characters), src/gateway/server-methods/sessions-subscriptions.ts (per-connection replace-set; the reply's sessionKeys are canonical and unused by the client) and src/gateway/methods/core-descriptors.ts (operator.read, since 2026.7, advertised). Sent only when hello-ok advertises it, as ui/src/lib/session-viewer-presence.ts does."
     },
     {
+      "method": "sessions.newChat.shown",
+      "kind": "request",
+      "windowsUsage": "used",
+      "requestFields": ["agentId", "model"],
+      "notes": "Not on upstream main yet: verified against the Gateway pull request that adds it, at bfee9177d4158e07ecf3feef8bfa3462e7bcda18. packages/gateway-protocol/src/schema/sessions-viewer-presence.ts (closed object: NonEmptyString agentId, optional NonEmptyString model; empty reply), src/gateway/server-methods/sessions-subscriptions.ts and src/gateway/methods/core-descriptors.appended.ts (operator.write, since 2026.12, advertised). Sent only when hello-ok advertises it, as ui/src/pages/new-session/new-chat-preload.ts does; re-verify against main once that pull request merges."
+    },
+    {
       "method": "sessions.create",
       "kind": "request",
       "windowsUsage": "used",

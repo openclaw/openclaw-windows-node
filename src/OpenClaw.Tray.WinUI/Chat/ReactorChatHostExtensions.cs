@@ -120,7 +120,8 @@ public static class ReactorChatHostExtensions
         Action<string>? onSessionCreated = null,
         Action<string, string>? onSessionPromoted = null,
         Action? onComposerChanged = null,
-        Action<ViewedChat?>? onViewedChatChanged = null)
+        Action<ViewedChat?>? onViewedChatChanged = null,
+        Action? onNewChatChanged = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(composerFactory);
@@ -166,7 +167,8 @@ public static class ReactorChatHostExtensions
             SessionCreated: onSessionCreated,
             SessionPromoted: onSessionPromoted,
             ComposerChanged: onComposerChanged,
-            ViewedChatChanged: onViewedChatChanged);
+            ViewedChatChanged: onViewedChatChanged,
+            NewChatChanged: onNewChatChanged);
         return composerFactory.Create(provider, hostActions, initialMuted);
     }
 
@@ -279,6 +281,8 @@ public sealed class MountedReactorChat(
     internal string? CurrentThreadId => session.ViewModel.Inputs?.CurrentThread.Id;
     /// <summary>The conversation shown by this mount; null for an uncreated new-chat draft.</summary>
     internal ViewedChat? ViewedChat => session.ViewedChat;
+    /// <summary>The uncreated new-chat draft shown by this mount when it would run on this Gateway; else null.</summary>
+    internal ShownNewChat? NewChat => session.NewChat;
     internal bool IsUncreatedDraft(string sessionKey) => session.Controller.FindDraft(sessionKey) is { IsCompleted: false };
     internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
 

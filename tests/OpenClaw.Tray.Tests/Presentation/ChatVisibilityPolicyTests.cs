@@ -1,4 +1,5 @@
 using OpenClaw.Shared;
+using OpenClawTray.Chat;
 using OpenClawTray.Presentation;
 
 namespace OpenClaw.Tray.Tests.Presentation;
@@ -43,6 +44,19 @@ public sealed class ChatVisibilityPolicyTests
             key => key == "agent:main:draft-1", "main"));
         Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, "agent:main:a", RenderedA, _ => false, "main"));
         Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, null, RenderedA, _ => false, "main"));
+    }
+
+    [Fact]
+    public void ReportedNewChat_IsTheShownDraft_UnlessNavigationIsLeavingIt()
+    {
+        var draft = new ShownNewChat("agent:main:draft-1", NewChatTarget.Create("main", "llama-cpp/qwen3")!);
+
+        Assert.Equal(draft.Target, ChatVisibilityPolicy.ReportedNewChat(true, null, draft));
+        Assert.Equal(draft.Target, ChatVisibilityPolicy.ReportedNewChat(true, "agent:main:draft-1", draft));
+        // Opening chat B from the sidebar while the draft is still rendered reports nothing for the draft.
+        Assert.Null(ChatVisibilityPolicy.ReportedNewChat(true, "agent:work:b", draft));
+        Assert.Null(ChatVisibilityPolicy.ReportedNewChat(false, null, draft));
+        Assert.Null(ChatVisibilityPolicy.ReportedNewChat(true, null, null));
     }
 
     [Theory]

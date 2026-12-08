@@ -209,6 +209,12 @@ public interface IOperatorGatewayClient
     /// </summary>
     Task DeclareSessionViewersAsync(SessionViewerDeclaration declaration, long connectionEpoch, CancellationToken cancellationToken = default)
         => Task.FromException(new NotSupportedException("Session viewer presence is not supported by this gateway client."));
+    /// <summary>
+    /// Says this connection shows a new chat that does not exist yet (<c>sessions.newChat.shown</c>) on the
+    /// captured connection. Throws <see cref="NotSupportedException"/> without sending when the Gateway does not offer it.
+    /// </summary>
+    Task ReportNewChatShownAsync(NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default)
+        => Task.FromException(new NotSupportedException("New-chat signals are not supported by this gateway client."));
 
     // ─── Gateway protocol APIs ───
     // These ship with default implementations so adding them does not source-break

@@ -6,8 +6,8 @@ using OpenClawTray.Services;
 namespace OpenClawTray.Chat;
 
 /// <summary>
-/// Owns native chat provider lifecycle, chat-specific speech playback and the viewer declaration
-/// that tells the Gateway which chats are on screen.
+/// Owns native chat provider lifecycle, chat-specific speech playback and the chat-open signals that
+/// tell the Gateway which chats are on screen, including a new chat before it exists.
 /// </summary>
 public sealed class OpenClawChatCoordinator : IDisposable
 {
@@ -30,6 +30,8 @@ public sealed class OpenClawChatCoordinator : IDisposable
     private readonly GatewaySpeechPlayback _gatewaySpeech;
     /// <summary>Chats the user has on screen, declared to the operator connection (<c>sessions.viewers.set</c>).</summary>
     public ChatSessionViewers SessionViewers { get; }
+    /// <summary>A new chat the user has on screen before it exists, reported to the operator connection (<c>sessions.newChat.shown</c>).</summary>
+    public ChatNewChatSignal NewChatSignal { get; }
     private bool _gatewayVoiceEnabled;
     private bool _ttsPlaybackAllowed;
     private string? _speechTarget;
@@ -99,6 +101,7 @@ public sealed class OpenClawChatCoordinator : IDisposable
         _gatewaySpeech = new(() => SpeechSetupReadiness.IsChatTtsPlaybackReady(_settings));
         _gatewaySpeech.Changed += PublishSpeechState;
         SessionViewers = new ChatSessionViewers(logger, post);
+        NewChatSignal = new ChatNewChatSignal(logger, post);
         settings.Saved += OnSettingsSaved;
     }
 
@@ -150,6 +153,7 @@ public sealed class OpenClawChatCoordinator : IDisposable
         OpenClawChatDataProvider? oldProvider;
         _gatewaySpeech.SetClient(client);
         SessionViewers.SetClient(client);
+        NewChatSignal.SetClient(client);
         PublishSpeechState(new(GatewaySpeechPhase.Idle));
 
         lock (_gate)
@@ -342,6 +346,7 @@ public sealed class OpenClawChatCoordinator : IDisposable
         _settings.Saved -= OnSettingsSaved;
         _gatewaySpeech.Dispose();
         SessionViewers.Dispose();
+        NewChatSignal.Dispose();
         speechCancellation.Cancel();
         speechCancellation.Dispose();
         try { _stopPlayback(); }
