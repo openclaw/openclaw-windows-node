@@ -559,8 +559,15 @@ internal sealed class ChatPlacementController(
         var preparationConfirmed = false;
         try
         {
+            // A placement on another machine is dispatched after the Gateway created the session, which can take a
+            // while; the composer declares the created session meanwhile.
             await gateway.PrepareAsync(threadId, agent, selection, epoch, operation.Token,
-                token => WaitForCurrentHistoryAsync(generation, epoch, token)).ConfigureAwait(false);
+                token => WaitForCurrentHistoryAsync(generation, epoch, token),
+                sessionCreated: () =>
+                {
+                    draft?.SetPlacementSessionCreated(true);
+                    Notify();
+                }).ConfigureAwait(false);
             draft?.RememberGatewaySessionKey(threadId);
             MarkCreatedSession(threadId);
             preparationConfirmed = true;

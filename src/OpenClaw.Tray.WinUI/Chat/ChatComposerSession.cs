@@ -103,12 +103,12 @@ public sealed class ChatComposerSession : IDisposable
             HostActions.DeclarationChanged?.Invoke();
     }
 
-    // A draft is the session the Gateway created for it, also once its first message was accepted (the Gateway
-    // knows no draft key), and nothing before that.
+    // A draft is the session the Gateway created for it, also while a placement on another machine is dispatched
+    // and once its first message was accepted (the Gateway knows no draft key), and nothing before that.
     private bool UpdateViewedChat(ChatComposerInputs inputs)
     {
         var viewed = inputs.PlacementDraft is { } draft
-            ? draft.GatewaySessionKey is { Length: > 0 } created
+            ? draft.ViewedSessionKey is { Length: > 0 } created
                 ? new ViewedChat(created, inputs.CurrentThread.AgentId)
                 : null
             : new ViewedChat(inputs.CurrentThread.Id, inputs.CurrentThread.AgentId);

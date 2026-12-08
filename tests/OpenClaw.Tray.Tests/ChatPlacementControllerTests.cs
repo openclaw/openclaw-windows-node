@@ -2241,6 +2241,91 @@ public sealed class ChatPlacementControllerTests
         }
     }
 
+    [Fact]
+    public async Task RemotePlacement_DeclaresTheCreatedSession_WhileItIsDispatched()
+    {
+        // sessions.create confirmed the session and sessions.dispatch can take a while on the other machine. Meanwhile
+        // the draft is shown as that session, also when the user opens another chat and comes back before any message.
+        var dispatch = new TaskCompletionSource<System.Text.Json.JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wire = new GatewayChatPlacementClient(() => 7L, (method, _, _, _) =>
+        {
+            if (method == "sessions.dispatch")
+            {
+                dispatching.TrySetResult();
+                return dispatch.Task;
+            }
+            object result = method switch
+            {
+                "projects.list" => new { projects = Array.Empty<object>() },
+                "agents.list" => new { agents = new[] { new { id = "main", workspace = "/fixture" } } },
+                "environments.list" => new
+                {
+                    environments = new object[]
+                    {
+                        new { id = "local:gateway", type = "local", status = "available" },
+                        new { id = "node:windows", type = "node", status = "available", sessionHost = true,
+                            workerSlots = new { available = 1 } }
+                    }
+                },
+                "sessions.describe" => new { session = (object?)null },
+                "sessions.create" => new { key = Key, ok = true },
+                _ => throw new InvalidOperationException(method)
+            };
+            return Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(result));
+        });
+        using var context = new Context(placementGateway: wire);
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs() with { PlacementDraft = draft, PlacementRequiresCreation = true });
+        context.Placement.SelectEnvironment("node:windows");
+        Assert.Equal("node:windows", context.Placement.State.Selection?.Environment.Id);
+        context.Vm.SetDraft("first message");
+        var sending = context.Composer.SendAsync();
+        try
+        {
+            await dispatching.Task.WaitAsync(DiscoveryTimeout);
+            Assert.Equal(0, context.Port.SendMessageCallCount);
+            Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+
+            context.Session.ApplyInputs(Inputs("agent:main:second") with
+            {
+                PlacementTargetIsNew = false, ShowPlacementPickers = false
+            });
+            context.Session.ApplyInputs(Inputs() with
+            {
+                PlacementDraft = draft, PlacementTargetIsNew = false, ShowPlacementPickers = false
+            });
+            Assert.False(dispatch.Task.IsCompleted);
+            Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+            Assert.Equal(Key, ChatVisibilityPolicy.DeclaredChat(true, Key, context.Session.ViewedChat,
+                context.Composer.FindDraft, "main")?.SessionKey);
+            Assert.Null(context.Session.NewChat);
+        }
+        finally
+        {
+            dispatch.TrySetResult(System.Text.Json.JsonSerializer.SerializeToElement(
+                new { ok = true, key = Key, placement = new { state = "active" } }));
+            await sending.WaitAsync(DiscoveryTimeout);
+        }
+    }
+
+    [Fact]
+    public void RemovedSession_OfADraftBeingDispatched_IsNoLongerDeclared()
+    {
+        using var context = new Context();
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        draft.SetPlacementSessionCreated(true);
+        context.Session.ApplyInputs(Inputs() with { PlacementDraft = draft });
+        Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+
+        context.Composer.DiscardConversationDraft(Key);
+
+        Assert.Null(draft.ViewedSessionKey);
+        Assert.Null(context.Session.ViewedChat);
+    }
+
     private sealed class Context : IDisposable
     {
         private readonly TempDirectory _settingsDirectory = new();
@@ -2261,7 +2346,8 @@ public sealed class ChatPlacementControllerTests
             bool targetIsNew = true,
             TimeProvider? timeProvider = null,
             Func<Task<ChatPlacementCatalog>>? initialLoad = null,
-            bool showPlacementPickers = true)
+            bool showPlacementPickers = true,
+            IChatPlacementGateway? placementGateway = null)
         {
             Gateway.Load = initialLoad;
             var dispatcher = new RecordingUiDispatcher();
@@ -2277,7 +2363,7 @@ public sealed class ChatPlacementControllerTests
                 ViewedChatChanged: RenderedChats.Add,
                 DeclarationChanged: () => DeclarationChanges++);
             Vm = new(dispatcher, false);
-            Placement = new(Gateway, dispatcher, timeProvider);
+            Placement = new(placementGateway ?? Gateway, dispatcher, timeProvider);
             Composer = new(Vm, Port, actions, Placement);
             Session = new(Vm, Composer, actions, _settingsStore, new SandboxStatusStore(), Placement);
             Session.ApplyInputs(Inputs() with
@@ -2323,7 +2409,8 @@ public sealed class ChatPlacementControllerTests
         }
 
         public async Task PrepareAsync(string sessionKey, string agentId, ChatPlacementSelection selection,
-            long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null)
+            long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null,
+            Action? sessionCreated = null)
         {
             if (beforeMutation is not null)
                 await beforeMutation(cancellationToken);

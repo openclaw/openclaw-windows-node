@@ -211,6 +211,13 @@ internal sealed partial class ChatComposerController : IDisposable
             _discardedSessions.Add(sessionKey);
             _sessionDiscardRevisions[sessionKey] = _sessionDiscardRevisions.GetValueOrDefault(sessionKey) + 1;
         }
+        // The removed session may be the one a placement on another machine created under this draft's own key and
+        // is still dispatching: the draft is uncreated again.
+        if (_drafts.TryGetValue(sessionKey, out var placedDraft))
+        {
+            placedDraft.SetPlacementSessionCreated(false);
+            _placement?.MarkDraftSessionRemoved(placedDraft);
+        }
         var materializedDraft = _drafts.Values.FirstOrDefault(draft =>
             !string.Equals(draft.Key, sessionKey, StringComparison.Ordinal) &&
             string.Equals(draft.GatewaySessionKey, sessionKey, StringComparison.Ordinal));

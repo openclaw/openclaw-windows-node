@@ -26,10 +26,11 @@ internal static class ChatVisibilityPolicy
     /// While navigation has asked for a session the composer has not rendered yet, that session is what
     /// the page shows (the web UI declares its route the same way), so a switch never declares the chat
     /// being left. A requested new-chat draft (<paramref name="findDraft"/> knows its local key) is the
-    /// Gateway session it created, even before its first message is accepted, and nothing while the
-    /// Gateway has not created it. Otherwise the composer's rendered thread is, including the chat view's
-    /// own fallback when a conversation disappears. The agent, which only scopes a key without an
-    /// <c>agent:</c> prefix, is the rendered chat's own, else the selected one.
+    /// Gateway session it created, even before its first message is accepted or while a placement on
+    /// another machine is dispatched, and nothing while the Gateway has not created it. Otherwise the
+    /// composer's rendered thread is, including the chat view's own fallback when a conversation
+    /// disappears. The agent, which only scopes a key without an <c>agent:</c> prefix, is the rendered
+    /// chat's own, else the selected one.
     /// </summary>
     public static ViewedChat? DeclaredChat(
         bool nativeConversationShown,
@@ -45,7 +46,7 @@ internal static class ChatVisibilityPolicy
                 ? rendered with { AgentId = selectedAgentId }
                 : composerChat;
         var sessionKey = findDraft(requestedSessionKey) is { } draft
-            ? draft.GatewaySessionKey
+            ? draft.ViewedSessionKey
             : requestedSessionKey;
         if (sessionKey is null)
             return null;

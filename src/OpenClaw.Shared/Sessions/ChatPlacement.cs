@@ -64,9 +64,14 @@ public interface IChatPlacementGateway
     long? ConnectionEpoch { get; }
     Task<ChatPlacementCatalog> LoadAsync(string agentId, CancellationToken cancellationToken);
     Task<ChatWorkspaceDirectory> BrowseAsync(string? path, long connectionEpoch, CancellationToken cancellationToken);
-    /// <summary>Rechecks the caller's session authority before each mutation when a guard is supplied.</summary>
+    /// <summary>
+    /// Rechecks the caller's session authority before each mutation when a guard is supplied. For a placement on
+    /// another machine, <paramref name="sessionCreated"/> runs once the Gateway created the session, before it is
+    /// dispatched there.
+    /// </summary>
     Task PrepareAsync(string sessionKey, string agentId, ChatPlacementSelection selection,
-        long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null);
+        long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null,
+        Action? sessionCreated = null);
 }
 
 public sealed class GatewayChatPlacementClient : IChatPlacementGateway
@@ -116,7 +121,8 @@ public sealed class GatewayChatPlacementClient : IChatPlacementGateway
     }
 
     public async Task PrepareAsync(string sessionKey, string agentId, ChatPlacementSelection selection,
-        long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null)
+        long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null,
+        Action? sessionCreated = null)
     {
         if (!selection.Environment.IsSelectable)
             throw new InvalidOperationException("The selected environment is unavailable.");
@@ -187,6 +193,7 @@ public sealed class GatewayChatPlacementClient : IChatPlacementGateway
             RequireSessionResult(created, sessionKey);
             if (environment.IsLocal)
                 return;
+            sessionCreated?.Invoke();
 
             var dispatched = await RequestAsync("sessions.dispatch",
                 new { key = sessionKey, agentId, deviceId = environment.Id["node:".Length..] },

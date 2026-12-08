@@ -27,6 +27,7 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
     private ChatPlacementIntentSnapshot? _placementIntent;
     private Task<SessionCreateResult>? _creationTask;
     private string? _gatewaySessionKey;
+    private bool _placementSessionCreated;
     private bool _creationOutcomeUncertain;
     private string? _lastSendText;
     private ChatAttachment[]? _lastSendAttachments;
@@ -40,6 +41,22 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
     {
         get { lock (_creationGate) return _gatewaySessionKey; }
     }
+
+    /// <summary>
+    /// The Gateway session this draft is shown as: <see cref="GatewaySessionKey"/>, or this draft's key once the
+    /// Gateway created that session for a placement on another machine whose dispatch is still pending.
+    /// </summary>
+    internal string? ViewedSessionKey
+    {
+        get { lock (_creationGate) return _gatewaySessionKey ?? (_placementSessionCreated ? Key : null); }
+    }
+
+    /// <summary>The Gateway created (true) or removed (false) the session a placement prepares under this draft's key.</summary>
+    internal void SetPlacementSessionCreated(bool created)
+    {
+        lock (_creationGate) _placementSessionCreated = created;
+    }
+
     internal string TargetKey => GatewaySessionKey ?? Key;
     internal void RememberGatewaySessionKey(string sessionKey)
     {

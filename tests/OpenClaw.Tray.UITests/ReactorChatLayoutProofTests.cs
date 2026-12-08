@@ -4403,7 +4403,8 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 [new("folder:child", "Child folder", "/gateway/canonical/child")]));
         }
         public async Task PrepareAsync(string sessionKey, string agentId, ChatPlacementSelection selection,
-            long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null)
+            long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null,
+            Action? sessionCreated = null)
         {
             if (beforeMutation is not null)
                 await beforeMutation(cancellationToken);
