@@ -857,7 +857,9 @@ and that the completed process and unrelated automation are absent. At 1000 by
 composer click dismisses it; after reopening, Escape from a section header
 closes it and returns focus to the toggle. Reopened with its outputs expanded,
 the taller card still ends above the pill. Finally an output opens its
-session-bound preview through `artifacts.download`, and the subagent summary
+session-bound preview through `artifacts.download` in the side panel; with the
+panel open, the toggle must sit left of the panel and still close and reopen
+the card by native click. The subagent summary then
 opens the paged Subagents tab.
 With screenshots on it saves, in order, `session-details-toggled-off.png`,
 `session-details-docked.png`, `session-details-progress.png`,

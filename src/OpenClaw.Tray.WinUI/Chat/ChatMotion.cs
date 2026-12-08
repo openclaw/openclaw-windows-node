@@ -5,6 +5,7 @@
 // Usage:
 //   ChatMotion.Host(bubble).EnterOnMount(rise: 8, milliseconds: 180, enabled: isNew)  // rise into place once
 //   ChatMotion.Host(card).EnterOnMount(rise: 6, milliseconds: 160, fade: true)      // rise and fade in
+//   ChatMotion.Host(timeline).ShiftWhenReserved(reserving, 156.5f, 280, animate)   // chat moves aside for a docked card
 //   card.Transition(...).RiseWithTransition(6, 200, enabled: settle)        // beside a Reactor Transition
 //   ChatMotion.Host(button).Opacity(visible ? 1 : 0).DeferredRevealTransitions(180)  // reveal
 //   ToolIcon(glyph).Set(text => ChatMotion.RotateDisclosure(text, glyph))
@@ -288,6 +289,22 @@ internal static class ChatMotion
                     EnterFrom(control, offset, milliseconds, fade: true);
             })
             .OnUnmountAdd(Reset);
+
+    /// <summary>
+    /// Eases a conversation slot to its new place when <paramref name="reserved"/> changes after the first render
+    /// and layout has already recentred it by <paramref name="shift"/> pixels (half the reserved width): it is
+    /// drawn where it was, then glides across, as the chat moves aside for a docked side card.
+    /// </summary>
+    internal static ChatMotionHostElement ShiftWhenReserved(this ChatMotionHostElement element, bool reserved,
+        float shift, int milliseconds, bool animate) =>
+        (ChatMotionHostElement)element.Set(control => ApplyShift(control, reserved, shift, milliseconds, animate))
+            .OnUnmountAdd(Reset);
+
+    internal static void ApplyShift(FrameworkElement control, bool reserved, float shift, int milliseconds, bool animate)
+    {
+        if (SwapToken(control, reserved) is bool previous && previous != reserved && animate)
+            EnterFrom(control, new Vector3(reserved ? shift : -shift, 0, 0), milliseconds, fade: false);
+    }
 
     /// <summary>Slides and fades a mounted host out before its owner removes it.</summary>
     internal static ChatMotionHostElement ExitWhenClosing(this ChatMotionHostElement element, bool closing,

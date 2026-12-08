@@ -91,6 +91,36 @@ public sealed class ChatSessionDetailsStateTests
     }
 
     [Fact]
+    public void ChatMakesRoomOnlyWhileADockedCardIsWanted()
+    {
+        var state = Shown(Wide);
+        Assert.True(state.Reserving);
+
+        // The room is released as the exit starts, while the closing card keeps its docked look.
+        state.Toggle(keyboard: false);
+        Assert.False(state.Reserving);
+        Assert.True(state.Docked);
+        state.CompleteClose();
+
+        var floating = Shown(Narrow);
+        floating.Toggle(keyboard: false);
+        Assert.True(floating.Opened);
+        Assert.False(floating.Reserving);
+    }
+
+    [Fact]
+    public void ResizeThatDocksAnOpenFloatingCardDoesNotAnimateTheChatShift()
+    {
+        var state = Shown(Narrow);
+        state.Toggle(keyboard: false);
+        Assert.True(state.Animate);
+
+        state.Sync("main", Wide, known: true, hasContent: false);
+        Assert.True(state.Reserving);
+        Assert.False(state.Animate);
+    }
+
+    [Fact]
     public void Resizing_HidesAnAutomaticCardButFloatsAnExplicitlyOpenedOne()
     {
         var state = Shown(Wide);

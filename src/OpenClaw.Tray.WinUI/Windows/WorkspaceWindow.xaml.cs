@@ -143,7 +143,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         // Tall caption buttons share one row with the side panel's tabs and toggle, as in the web Control UI.
         AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
         WorkspaceTitleBar.SizeChanged += (_, _) => QueueTitleRowLayout();
-        _titleRow = new WorkspaceTitleRow(AppWindow, WorkspaceTitleBar, TitleBarRightActions,
+        _titleRow = new WorkspaceTitleRow(AppWindow, WorkspaceTitleBar, TitleBarRightActions, SessionDetailsToggleButton,
             SessionTitleHost, TitleBarPassthroughCanvas, SidePanelTabsPassthrough, QueueTitleRowLayout);
         // A joined side panel would cover the operation banner above chat, so the row is withdrawn while it shows.
         OperationInfo.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => QueueTitleRowLayout());

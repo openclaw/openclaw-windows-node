@@ -1938,7 +1938,12 @@ and remain a follow-up.
 The title bar's **Details** toggle opens a **Session details** card at the
 conversation's right edge. It is separate from the **Tool details** tab in the
 conversation side panel. The toggle sits before the side-panel controls and
-uses **Details** as its tooltip and accessible name. Its 16-pixel icon is a
+uses **Details** as its tooltip and accessible name. While a side panel is open
+beside the conversation, the toggle stays over the conversation instead of the
+panel: `WorkspaceTitleRow` right-aligns it with the card's 13-DIP inset at the
+conversation's edge and moves its title-bar hit target with it, following the
+panel as it opens, closes or resizes, like the web toggle in the conversation
+header. Its 16-pixel icon is a
 filled rendering of the web glyph. `ChatTitleBarToggleStyle` draws the hover,
 pressed and checked fill as a 28-DIP square with an 8-pixel corner radius
 inside the 40-DIP target, like the web's 28-pixel header controls, using the
@@ -2074,8 +2079,14 @@ covers the card end to end.
 Pull requests, the cached outputs count, the mobile layout
 and moving focus to the composer when the card's details disappear are not yet
 ported. Windows enters with a 150-DIP slide and fade on default easing and
-slides right while fading on pointer toggle, outside press or Escape; it retains
-the docked column until the 280 ms exit completes. Windows animations off makes
-both transitions immediate. The web slides in and out at its edge on
+slides right while fading on pointer toggle, outside press or Escape; it keeps
+its docked shape until the 280 ms exit completes. A docked card also moves the
+chat: layout reserves the column as the card opens and releases it as the exit
+begins, and each chat slot (the transcript, questions, queue, review, pills and
+composer, not the theme artwork) starts at its old position, half the column
+(156.5 DIPs) away, and glides to its new one over the same 280 ms, so the chat
+slides left as the card arrives and back as it leaves. Keyboard openings,
+automatic re-openings and a resize that docks or floats an open card move the
+chat at once. Windows animations off makes both transitions immediate. The web slides in and out at its edge on
 `cubic-bezier(0.32, 0.72, 0, 1)`; reduced motion uses a 100 ms fade without
 translation.

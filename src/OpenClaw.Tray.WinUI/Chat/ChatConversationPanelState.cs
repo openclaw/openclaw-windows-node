@@ -131,6 +131,8 @@ internal sealed class ChatConversationPanelState
     /// without searching the chat's visual tree. Opaque here so this state stays free of UI types.
     /// </summary>
     internal object? TabStrip { get; private set; }
+    /// <summary>The mounted conversation column, published like <see cref="TabStrip"/> so chrome can stay over it.</summary>
+    internal object? Conversation { get; private set; }
     /// <summary>Host-reported: the panel header shares the window's caption row and the panel reaches the window top.</summary>
     internal bool JoinsTitleRow { get; private set; }
 
@@ -805,6 +807,14 @@ internal sealed class ChatConversationPanelState
     {
         if (ReferenceEquals(TabStrip, tabStrip)) return;
         TabStrip = tabStrip;
+        Changed?.Invoke();
+    }
+
+    /// <summary>The panel host publishes or withdraws its mounted conversation column.</summary>
+    internal void SetConversation(object? conversation)
+    {
+        if (ReferenceEquals(Conversation, conversation)) return;
+        Conversation = conversation;
         Changed?.Invoke();
     }
 

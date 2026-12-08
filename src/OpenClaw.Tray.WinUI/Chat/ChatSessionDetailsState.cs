@@ -53,10 +53,18 @@ internal sealed class ChatSessionDetailsState
     internal bool Closing => _closing;
     /// <summary>Opened beside a conversation wide enough to keep its reading column; otherwise it floats.</summary>
     internal bool Docked => Rendered && _wide;
+    /// <summary>
+    /// The conversation gives up <see cref="DockedSpace"/> for a docked card. Unlike <see cref="Docked"/> it ends
+    /// when the close begins, so the chat slides back while the card slides out.
+    /// </summary>
+    internal bool Reserving => Opened && _wide;
     /// <summary>Reads run while the card is wanted, and until known facts establish the toggle.</summary>
     internal bool ShouldRead => Presented && (WantsPanel || !_known);
     internal bool ShowsTrigger => Presented && Available;
-    /// <summary>The current opening slides in. Keyboard toggles and automatic re-openings appear at once.</summary>
+    /// <summary>
+    /// The current opening slides in, and the chat slides aside with it. Keyboard toggles and automatic re-openings
+    /// appear at once, and a resize that docks or floats an open card ends it.
+    /// </summary>
     internal bool Animate { get; private set; }
 
     /// <summary>The card's width inside a conversation of <paramref name="conversationWidth"/> pixels.</summary>
@@ -184,6 +192,7 @@ internal sealed class ChatSessionDetailsState
         {
             _closing = false;
             if (!before.Opened) Animate = animateOpening;
+            else if (before.Docked != Docked) Animate = false;
         }
         if (Opened) _entrancePending = false;
         if (Capture() != before) Changed?.Invoke();

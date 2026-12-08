@@ -230,6 +230,22 @@ public sealed partial class GatewayFixtureUiTests
                 "session-bound artifact preview");
             Assert.Contains(run.Gateway.Requests, request => request.Method == "artifacts.download");
             await CaptureAsync("session-details-artifact-preview.png", ToggleId, "ChatWorkspaceFilePane");
+            // As in the web chat header, the toggle stays over the conversation, not over the open side panel,
+            // and its moved title-bar hit target still takes a native click.
+            System.Windows.Rect? previousToggle = null;
+            await WaitUiAsync(run, () =>
+            {
+                System.Windows.Rect? sample = FindById(run, ToggleId) is { Current.IsOffscreen: false } toggle &&
+                    FindById(run, "ChatWorkspaceFilePane") is { Current.IsOffscreen: false } panel &&
+                    Bounds(toggle).Right <= Bounds(panel).Left ? Bounds(toggle) : null;
+                var settled = sample is not null && previousToggle == sample;
+                previousToggle = sample;
+                return settled;
+            }, "Details toggle kept over the conversation beside the open side panel");
+            await CloseCardAsync(() => ClickAsync(ToggleId, "Session details toggle beside the side panel"),
+                "card toggled off while the side panel is open");
+            await OpenCardAsync(() => ClickAsync(ToggleId, "Session details toggle beside the side panel"),
+                "card toggled back on while the side panel is open");
 
             await ClickAsync("ChatSessionDetailsAllSubagents", "All subagents summary");
             await VisibleAsync("ChatSubagentsPane", "paged Subagents tab");

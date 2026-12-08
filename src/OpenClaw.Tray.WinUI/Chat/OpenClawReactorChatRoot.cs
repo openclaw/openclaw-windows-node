@@ -525,7 +525,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             return static () => { };
         }), detailsPresentation, viewportMeasured, viewportWidth, detailsKnown, detailsHaveContent);
         // A docked card keeps its own column, so the transcript, composer and gutters lay out beside it.
-        var detailsReserve = details.Docked ? ChatSessionDetailsState.DockedSpace : 0;
+        // The column is released as the card starts closing, and the chat slides back while the card slides out.
+        var detailsReserve = details.Reserving ? ChatSessionDetailsState.DockedSpace : 0;
         var contentWidth = viewportWidth - detailsReserve;
         var panelRevision = _panels.Revision;
         UseEffect((Func<Action>)(() => dashboardBinding is null || dashboardTarget is null
@@ -1228,6 +1229,14 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             .Margin(0, 0, ChatSessionDetailsState.InlineInset, 0)
             .WithKey("chat-session-details")
             .Grid(row: 0, column: 0, rowSpan: details.Docked || showWelcome ? 6 : 1, columnSpan: 2);
+        // Each slot beside the card moves as one, so the chat slides aside as the card docks and back as it closes.
+        var chatShift = (float)(ChatSessionDetailsState.DockedSpace / 2);
+        var chatShiftAnimates = details.Reserving ? details.Animate : details.Closing;
+        Element Aside(Element content, int row) =>
+            ChatMotion.Host(content)
+                .ShiftWhenReserved(details.Reserving, chatShift, ChatSessionDetailsState.MotionMilliseconds, chatShiftAnimates)
+                .WithKey("chat-aside-" + row)
+                .Grid(row: row);
         var conversation = Grid(
             [GridSize.Star(), GridSize.Px(detailsReserve)],
             [showWelcome ? GridSize.Auto : props.Compact ? (isEmptyConversation ? GridSize.Auto : GridSize.Star()) : GridSize.Star(),
@@ -1237,23 +1246,21 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                     ? Empty()
                     : ChatBackgroundArtwork.Render(showWelcome ? ThemeBackgroundSurface.NewSession : ThemeBackgroundSurface.Conversation))
                 .WithKey("chat-background-artwork").Grid(row: 0, rowSpan: 6),
-            showWelcome || (props.Compact && isEmptyConversation)
-                ? Empty().Grid(row: 0)
+            Aside(showWelcome || (props.Compact && isEmptyConversation)
+                ? Empty()
                 : props.Compact
-                    ? Border(timelineElement).Grid(row: 0)
-                    : timelineElement.Grid(row: 0),
-            Border(VStack(0, taskSuggestions, Border(questions)
-                .OnMount(control => ObserveTaskReservedRow(control, setTaskQuestionHeight)).OnUnmount(StopObservingTaskReservedRow))).WithKey("chat-question-area").Grid(row: 1),
+                    ? Border(timelineElement)
+                    : timelineElement, 0),
+            Aside(Border(VStack(0, taskSuggestions, Border(questions)
+                .OnMount(control => ObserveTaskReservedRow(control, setTaskQuestionHeight)).OnUnmount(StopObservingTaskReservedRow))), 1),
             // A stable wrapper keeps the panel's own mount and unmount (and its fade) inside this slot.
-            Border(ReactorChatPendingMessages.Render(timelineProps, contentWidth, viewportHeight))
-                .OnMount(control => ObserveTaskReservedRow(control, setTaskPendingHeight)).OnUnmount(StopObservingTaskReservedRow)
-                .WithKey("chat-pending-messages").Grid(row: 2),
-            Border(Component<ReactorChatProviderReview, ReactorChatProviderReviewProps>(
+            Aside(Border(ReactorChatPendingMessages.Render(timelineProps, contentWidth, viewportHeight))
+                .OnMount(control => ObserveTaskReservedRow(control, setTaskPendingHeight)).OnUnmount(StopObservingTaskReservedRow), 2),
+            Aside(Border(Component<ReactorChatProviderReview, ReactorChatProviderReviewProps>(
                     new(isGatewayConnected ? effectiveThread?.ProviderReview : null, contentWidth)))
-                .OnMount(control => ObserveTaskReservedRow(control, setTaskReviewHeight)).OnUnmount(StopObservingTaskReservedRow)
-                .WithKey("chat-provider-review").Grid(row: 3),
+                .OnMount(control => ObserveTaskReservedRow(control, setTaskReviewHeight)).OnUnmount(StopObservingTaskReservedRow), 3),
             // Panel pills share one reading-width row; each pill hides itself when it has nothing to open.
-            Border(HStack(6,
+            Aside(Border(HStack(6,
                     Component<ReactorChatSubagentsPill, ReactorChatSubagentsPillProps>(new(_panels, subagentChildren))
                         .WithKey("chat-subagents-pill"),
                     Component<ReactorChatFilesPill, ReactorChatFilesPillProps>(
@@ -1262,9 +1269,8 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
                 .MaxWidth(ChatVisuals.ReadingWidth)
                 .Margin(ChatVisuals.Gutter(contentWidth), 0, ChatVisuals.Gutter(contentWidth), 0)
                 .HAlign(HorizontalAlignment.Stretch)
-                .OnMount(control => ObserveTaskReservedRow(control, setTaskPillHeight)).OnUnmount(StopObservingTaskReservedRow)
-                .WithKey("chat-panel-pills").Grid(row: 4),
-            composerArea.Grid(row: 5),
+                .OnMount(control => ObserveTaskReservedRow(control, setTaskPillHeight)).OnUnmount(StopObservingTaskReservedRow), 4),
+            Aside(composerArea, 5),
             detailsCard)
             .Background(Theme.Ref("ChatCanvasBrush"))
             .Set(grid =>
