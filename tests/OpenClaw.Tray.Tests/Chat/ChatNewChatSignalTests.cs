@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using OpenClaw.Shared;
 using OpenClaw.TestSupport;
 using OpenClawTray.Chat;
@@ -291,6 +292,39 @@ public sealed class ChatNewChatSignalTests
         Assert.Equal(new[] { Main, MainOnQwen }, replacementWire.Targets);
         Assert.All(replacementWire.Calls, call => Assert.Equal(1, call.Epoch));
         Assert.Equal(1, harness.Wire.Calls[0].Epoch);
+    }
+
+    [Fact]
+    public void WindowThatClosesAfterTheClientIsRemoved_IsNotKeptAlive()
+    {
+        // No saved Gateway is selected any more (no operator client) when the window that reported a new chat
+        // closes; nothing may keep it alive until another client connects.
+        using var harness = new Harness();
+        var window = ReportThenRemoveTheClientAndClose(harness);
+
+        for (var pass = 0; pass < CollectionPassBudget && window.IsAlive; pass++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(window.IsAlive);
+    }
+
+    private const int CollectionPassBudget = 100;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ReportThenRemoveTheClientAndClose(Harness harness)
+    {
+        var window = new object();
+        harness.Signal.Show(window, Main);
+        harness.Drain();
+        Assert.Equal(new[] { Main }, harness.Wire.Targets);
+        harness.Signal.SetClient(null);
+        harness.Drain();
+        harness.Signal.Show(window, null);
+        harness.Drain();
+        return new WeakReference(window);
     }
 
     [Fact]

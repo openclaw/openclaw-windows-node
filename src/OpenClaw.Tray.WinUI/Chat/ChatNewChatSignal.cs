@@ -69,7 +69,9 @@ public sealed class ChatNewChatSignal : IDisposable
             _client = client;
             // The new client may belong to another saved Gateway, which must not learn what was shown for this one.
             _shown.Clear();
-            // The next synchronization treats the new client's connection as one that was told nothing.
+            // The next synchronization treats the new client's connection as one that was told nothing; until
+            // then no owner (a window that may close meanwhile) stays referenced here.
+            _reported.Clear();
             _epoch = null;
             if (client is not null)
             {
