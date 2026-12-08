@@ -217,6 +217,28 @@ public sealed class ChatSessionViewersTests
     });
 
     [Fact]
+    public void RetiredRetryTimerFiringLate_DoesNotSendTheNewRetryEarly()
+    {
+        // A one-shot timer's callback can already be queued when the timer is disposed, so it may run once
+        // after a newer retry was scheduled. That newer retry keeps its own time.
+        var clock = new CallbackRecordingClock();
+        var (client, wire) = ViewersGatewayProxy.Create();
+        wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        using var viewers = new ChatSessionViewers(NullLogger.Instance, null, clock, TimeSpan.FromSeconds(30));
+        viewers.SetClient(client);
+        viewers.Show(this, MainChat);
+        viewers.Show(this, OtherChat);
+        Assert.Equal(2, clock.Callbacks.Count);
+
+        clock.Callbacks[0]();
+        Assert.Equal(2, wire.Calls.Count);
+
+        wire.Reply = _ => Task.CompletedTask;
+        clock.Callbacks[1]();
+        Assert.Equal(new[] { "agent:main:main", "agent:main:other", "agent:main:other" }, wire.DeclaredKeys);
+    }
+
+    [Fact]
     public void FailedDeclaration_RetriesTheSameSetWithWebUiBackoff_AndSuccessResetsIt()
     {
         using var harness = new Harness();
@@ -634,6 +656,20 @@ public sealed class ChatSessionViewersTests
         }
 
         public void Dispose() => Viewers.Dispose();
+    }
+
+    /// <summary>A clock whose timer callbacks the test can run by hand, also after their timer was disposed.</summary>
+    private sealed class CallbackRecordingClock : TimeProvider
+    {
+        private readonly ManualTimeProvider _timers = new();
+
+        public List<Action> Callbacks { get; } = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Callbacks.Add(() => callback(state));
+            return _timers.CreateTimer(callback, state, dueTime, period);
+        }
     }
 }
 
