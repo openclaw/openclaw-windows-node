@@ -145,7 +145,6 @@
     "tests/OpenClaw.Connection.Tests/SshTunnelServiceTests.cs": 3,
     "tests/OpenClaw.Connection.Tests/WindowsTcpListenerSnapshotTests.cs": 2,
     "tests/OpenClaw.E2ETests/Setup/E2ESetupFixture.cs": 1,
-    "tests/OpenClaw.E2ETests/Setup/MirroredWslPortLease.cs": 1,
     "tests/OpenClaw.E2ETests/Setup/SetupAndConnectTests.cs": 1,
     "tests/OpenClaw.GatewayFixtureHost/GatewayFixtureRun.cs": 1,
     "tests/OpenClaw.SetupEngine.Tests/BoundedProcessOutputTests.cs": 5,
