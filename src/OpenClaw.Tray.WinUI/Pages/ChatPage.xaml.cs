@@ -75,10 +75,12 @@ public sealed partial class ChatPage : Page
 
     /// <summary>
     /// True while this active page shows the native conversation host: not another surface, a removed
-    /// conversation, a placeholder, or the WebView2 fallback (whose web client declares its own chats).
+    /// conversation, a placeholder, or the WebView2 fallback (whose web client declares its own chats), and
+    /// not a conversation still mounted from the Gateway this app was connected to before a switch.
     /// </summary>
     internal bool ShowsNativeConversation =>
-        _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible;
+        _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible &&
+        ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, CurrentApp.ChatProvider);
 
     /// <summary>The conversation the native composer last rendered; null for an uncreated draft.</summary>
     internal ViewedChat? ComposerChat => _reactorHost?.ViewedChat;

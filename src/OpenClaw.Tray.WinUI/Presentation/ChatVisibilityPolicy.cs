@@ -13,6 +13,15 @@ internal static class ChatVisibilityPolicy
         !isClosed && isVisible && !isMinimized && page == WorkspacePageId.Home;
 
     /// <summary>
+    /// True when the chat page's conversation was mounted from the current Gateway's chat provider. After a
+    /// switch to another saved Gateway, the previous Gateway's conversation stays mounted until the page
+    /// remounts it with the new provider; until then nothing on screen belongs to the new Gateway, so
+    /// nothing is declared or reported to it.
+    /// </summary>
+    public static bool IsCurrentGatewayConversation(object? mountedProvider, object? currentProvider) =>
+        mountedProvider is not null && ReferenceEquals(mountedProvider, currentProvider);
+
+    /// <summary>
     /// The conversation a visible Workspace chat declares as on screen (<c>sessions.viewers.set</c>).
     /// While navigation has asked for a session the composer has not rendered yet, that session is what
     /// the page shows (the web UI declares its route the same way), so a switch never declares the chat

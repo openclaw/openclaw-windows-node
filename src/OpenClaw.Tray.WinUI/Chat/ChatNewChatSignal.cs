@@ -7,7 +7,10 @@
 // - nothing is sent for a hidden window (the owner reports null), unless hello-ok advertises the method,
 //   or after an "unknown method" reply on that connection;
 // - one report per dispatcher turn and no retry: when a report fails, the model loads with the first
-//   message, as it did before. Failures are only logged.
+//   message, as it did before. Failures are only logged;
+// - a new operator client starts with nothing shown: after a switch to another saved Gateway, what the
+//   owners showed belongs to the previous Gateway, which is never reported to the new one. The Workspace
+//   window shows its new chat again once the chat page shows the new Gateway's conversation.
 // Owners report null for a chat that would run on another machine or one already created; the second is
 // declared with sessions.viewers.set (ChatSessionViewers) instead.
 //
@@ -49,7 +52,10 @@ public sealed class ChatNewChatSignal : IDisposable
         _post = post;
     }
 
-    /// <summary>Follows a new operator client; its connections start with nothing reported.</summary>
+    /// <summary>
+    /// Follows a new operator client. Its connections start with nothing reported and nothing shown: what
+    /// the owners showed was for the previous client's Gateway, and they show again for the new one.
+    /// </summary>
     public void SetClient(IOperatorGatewayClient? client)
     {
         lock (_gate)
@@ -61,6 +67,8 @@ public sealed class ChatNewChatSignal : IDisposable
                 previous.HandshakeSucceeded -= OnHandshakeSucceeded;
             }
             _client = client;
+            // The new client may belong to another saved Gateway, which must not learn what was shown for this one.
+            _shown.Clear();
             // The next synchronization treats the new client's connection as one that was told nothing.
             _epoch = null;
             if (client is not null)
@@ -183,7 +191,9 @@ public sealed class ChatNewChatSignal : IDisposable
             bool first;
             lock (_gate)
             {
-                first = !_disposed && _epoch == epoch && !_unsupported;
+                // Each client numbers its connections from the start, so a replaced client's late reply can carry
+                // the current epoch: it stops nothing on the new client. After Dispose there is no client.
+                first = ReferenceEquals(_client, client) && _epoch == epoch && !_unsupported;
                 if (first) _unsupported = true;
             }
             if (first)

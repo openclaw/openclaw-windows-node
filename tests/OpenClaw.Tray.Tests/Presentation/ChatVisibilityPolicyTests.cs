@@ -59,6 +59,20 @@ public sealed class ChatVisibilityPolicyTests
         Assert.Null(ChatVisibilityPolicy.ReportedNewChat(true, null, null));
     }
 
+    [Fact]
+    public void CurrentGatewayConversation_IsOneMountedFromTheCurrentProvider()
+    {
+        var current = new object();
+        var previous = new object();
+
+        Assert.True(ChatVisibilityPolicy.IsCurrentGatewayConversation(current, current));
+        // After a switch to another saved Gateway, until the page remounts the conversation.
+        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(previous, current));
+        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(null, current));
+        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(null, null));
+        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(previous, null));
+    }
+
     [Theory]
     [InlineData(false, true, false, true, false, true)] // Visible Workspace chat
     [InlineData(false, true, true, true, false, false)] // Minimized Workspace

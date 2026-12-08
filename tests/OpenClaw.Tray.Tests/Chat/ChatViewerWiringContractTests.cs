@@ -70,6 +70,14 @@ public sealed class ChatViewerWiringContractTests
         Assert.Matches(@"onNewChatChanged: \(\) =>\s*\{\s*if \(ReferenceEquals\(_reactorHost, mountedHost\)\)\s*ViewedChatChanged\?\.Invoke\(\);", page);
         foreach (var owner in new[] { "internal void SuspendSurface()", "internal void Initialize(Window ownerWindow)" })
             Assert.Contains("ViewedChatChanged?.Invoke();", Body(page, owner));
+        // After a switch to another saved Gateway, the previous Gateway's conversation is not the new one's
+        // until the page remounts it, and the remount reports the change so the window shows it again.
+        var shows = page[page.IndexOf("internal bool ShowsNativeConversation =>", StringComparison.Ordinal)..];
+        shows = shows[..shows.IndexOf(';')];
+        Assert.Contains("ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, CurrentApp.ChatProvider)", shows);
+        var surface = Body(page, "private void ShowReactorSurface()");
+        var mounted = surface.IndexOf("_mountedProvider = provider;", StringComparison.Ordinal);
+        Assert.True(mounted >= 0 && surface.IndexOf("ViewedChatChanged?.Invoke();", mounted, StringComparison.Ordinal) > mounted);
     }
 
     [Fact]

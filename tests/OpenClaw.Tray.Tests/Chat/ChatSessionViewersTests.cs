@@ -280,16 +280,21 @@ public sealed class ChatSessionViewersTests
     }
 
     [Fact]
-    public void ReplacedClient_GetsTheShownChats_AndTheOldClientIsReleased()
+    public void ReplacedClient_IsToldNoChatShownForTheOldOne_UntilShownAgain_AndTheOldClientIsReleased()
     {
+        // A switch to another saved Gateway: the chat on screen was the previous Gateway's.
         using var harness = new Harness();
-        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Show(harness.Window, OtherChat);
         harness.Drain();
         var (replacement, replacementWire) = ViewersGatewayProxy.Create();
 
         harness.Viewers.SetClient(replacement);
         harness.Drain();
         harness.Wire.Reconnect(epoch: 7);
+        harness.Drain();
+        Assert.Empty(replacementWire.Calls);
+        // The chat page shows the new Gateway's conversation and the window shows it again.
+        harness.Viewers.Show(harness.Window, MainChat);
         harness.Drain();
 
         Assert.Single(harness.Wire.Calls);

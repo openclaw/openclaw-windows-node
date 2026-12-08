@@ -226,8 +226,9 @@ public sealed class ChatNewChatSignalTests
     }
 
     [Fact]
-    public void ReplacedClient_IsToldTheShownNewChat_AndTheOldClientIsReleased()
+    public void ReplacedClient_IsToldNothingShownForTheOldOne_UntilShownAgain_AndTheOldClientIsReleased()
     {
+        // A switch to another saved Gateway: the new chat on screen was the previous Gateway's.
         using var harness = new Harness();
         harness.Signal.Show(harness.Window, Main);
         harness.Drain();
@@ -237,11 +238,55 @@ public sealed class ChatNewChatSignalTests
         harness.Drain();
         harness.Wire.Reconnect(epoch: 7);
         harness.Drain();
+        Assert.Empty(replacementWire.Calls);
+        // The chat page shows the new Gateway's conversation and the window shows its new chat again.
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
 
         Assert.Single(harness.Wire.Calls);
         Assert.Equal(new[] { Main }, replacementWire.Targets);
         Assert.Equal(0, harness.Wire.Subscribers);
         Assert.Equal(2, replacementWire.Subscribers);
+    }
+
+    [Fact]
+    public void NewChatShownInTheTurnOfAClientSwitch_IsReportedToTheNewClient()
+    {
+        // The new client's first connection has the same epoch as the old client's.
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        var (replacement, replacementWire) = NewChatGatewayProxy.Create();
+
+        harness.Signal.SetClient(replacement);
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main }, replacementWire.Targets);
+        Assert.Equal(harness.Wire.Calls[0].Epoch, replacementWire.Calls[0].Epoch);
+    }
+
+    [Fact]
+    public async Task LateUnknownMethodReplyFromAReplacedClient_DoesNotStopTheNewClient()
+    {
+        // Each client numbers its connections from the start, so the old client's reply carries the new epoch.
+        using var harness = new Harness();
+        var oldReply = new TaskCompletionSource();
+        harness.Wire.Reply = _ => oldReply.Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        var (replacement, replacementWire) = NewChatGatewayProxy.Create();
+        harness.Signal.SetClient(replacement);
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(() => oldReply.SetException(new NotSupportedException("unknown method")));
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main, MainOnQwen }, replacementWire.Targets);
+        Assert.All(replacementWire.Calls, call => Assert.Equal(1, call.Epoch));
+        Assert.Equal(1, harness.Wire.Calls[0].Epoch);
     }
 
     [Fact]

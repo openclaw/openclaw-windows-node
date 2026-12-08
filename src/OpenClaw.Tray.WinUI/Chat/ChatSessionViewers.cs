@@ -7,7 +7,10 @@
 // - a failed declaration is retried after 30 s, doubling to at most 5 minutes; a change, a new
 //   connection or a success restarts that backoff;
 // - nothing is sent unless hello-ok advertises the method, so older Gateways never receive it, and an
-//   "unknown method" reply stops declarations on that connection. Failures are only logged.
+//   "unknown method" reply stops declarations on that connection. Failures are only logged;
+// - a new operator client starts with nothing shown: after a switch to another saved Gateway, the chats
+//   shown belong to the previous Gateway, which are never declared to the new one. The Workspace window
+//   shows its chat again once the chat page shows the new Gateway's conversation.
 // Like the web UI, focus alone sends nothing: a window that is visible but not focused still shows its
 // chat (the set also tells the Gateway not to notify about that chat), and the Gateway ignores a set
 // that did not change, so only showing a chat again after hiding it loads its model again.
@@ -70,7 +73,10 @@ public sealed class ChatSessionViewers : IDisposable
         _nextRetryDelay = _initialRetryDelay;
     }
 
-    /// <summary>Follows a new operator client; its connections start without a declaration.</summary>
+    /// <summary>
+    /// Follows a new operator client. Its connections start without a declaration and with nothing shown:
+    /// the chats the owners showed were the previous client's Gateway's, and they show again for the new one.
+    /// </summary>
     public void SetClient(IOperatorGatewayClient? client)
     {
         CancellationTokenSource? retired;
@@ -83,6 +89,8 @@ public sealed class ChatSessionViewers : IDisposable
                 previous.HandshakeSucceeded -= OnHandshakeSucceeded;
             }
             _client = client;
+            // The new client may belong to another saved Gateway, which must not learn the chats shown for this one.
+            _shown.Clear();
             _epoch = null;
             retired = ForgetConnectionLocked();
             if (client is not null)
