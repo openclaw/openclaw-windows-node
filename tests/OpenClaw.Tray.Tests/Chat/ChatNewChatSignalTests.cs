@@ -26,6 +26,9 @@ public sealed class ChatNewChatSignalTests
         harness.Signal.Show(harness.Window, MainOnQwen);
         harness.Drain();
         harness.Signal.Show(harness.Window, MainOnQwen);
+        Assert.Equal(0, harness.PendingPosts);
+        // A status event on the same connection synchronizes again without reporting again.
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
         harness.Drain();
 
         Assert.Equal(new[] { MainOnQwen }, harness.Wire.Targets);
@@ -69,6 +72,8 @@ public sealed class ChatNewChatSignalTests
 
         harness.Signal.Show(harness.Window, null);
         harness.Drain();
+        harness.Signal.Show(harness.Window, null);
+        Assert.Equal(0, harness.PendingPosts);
         Assert.Single(harness.Wire.Calls);
 
         harness.Signal.Show(harness.Window, Main);
@@ -96,6 +101,35 @@ public sealed class ChatNewChatSignalTests
     }
 
     [Fact]
+    public void NewConnection_IsToldAgain_EvenWhenNoTurnSawTheDrop()
+    {
+        // Connection events coalesce into one dispatcher turn, so the first turn can already see the new one.
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main, Main }, harness.Wire.Targets);
+        Assert.Equal(new long[] { 1, 2 }, harness.Wire.Calls.Select(call => call.Epoch));
+    }
+
+    [Fact]
+    public void SettingTheSameClientAgain_ReportsNothingNew()
+    {
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Signal.SetClient(harness.Client);
+        harness.Drain();
+
+        Assert.Single(harness.Wire.Calls);
+        Assert.Equal(2, harness.Wire.Subscribers);
+    }
+
+    [Fact]
     public void GatewayWithoutTheMethod_NeverReceivesAReport()
     {
         // Gateways before 2026.12, upstream main included, advertise sessions.viewers.set but not this method.
@@ -113,20 +147,24 @@ public sealed class ChatNewChatSignalTests
     }
 
     [Fact]
-    public void FailedReport_IsNotRetried_UntilTheNewChatChanges()
+    public void FailedReport_IsLoggedWithoutTheModel_AndNotRetried_UntilTheNewChatChanges()
     {
-        using var harness = new Harness();
+        var logger = new CapturingLogger();
+        using var harness = new Harness(logger);
         harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
-        harness.Signal.Show(harness.Window, Main);
-        harness.Drain();
-        harness.Signal.Show(harness.Window, Main);
-        harness.Drain();
-        Assert.Single(harness.Wire.Calls);
-
-        harness.Wire.Reply = _ => Task.CompletedTask;
         harness.Signal.Show(harness.Window, MainOnQwen);
         harness.Drain();
-        Assert.Equal(new[] { Main, MainOnQwen }, harness.Wire.Targets);
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+        var line = Assert.Single(logger.Debugs);
+        Assert.Contains(nameof(InvalidOperationException), line, StringComparison.Ordinal);
+        Assert.DoesNotContain("qwen3", line, StringComparison.Ordinal);
+
+        harness.Wire.Reply = _ => Task.CompletedTask;
+        harness.Signal.Show(harness.Window, WorkOnQwen);
+        harness.Drain();
+        Assert.Equal(new[] { MainOnQwen, WorkOnQwen }, harness.Wire.Targets);
     }
 
     [Fact]
@@ -153,6 +191,41 @@ public sealed class ChatNewChatSignalTests
     }
 
     [Fact]
+    public void UnknownMethodReply_IsLoggedOncePerConnection_WithoutTheModel()
+    {
+        var logger = new CapturingLogger();
+        using var harness = new Harness(logger);
+        harness.Wire.Reply = _ => Task.FromException(new NotSupportedException("unknown method"));
+
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Signal.Show(harness.SecondWindow, WorkOnQwen);
+        harness.Drain();
+
+        Assert.Equal(2, harness.Wire.Calls.Count);
+        var line = Assert.Single(logger.Infos);
+        Assert.DoesNotContain("qwen3", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LateUnknownMethodReplyFromAnOldConnection_DoesNotStopTheNewOne()
+    {
+        using var harness = new Harness();
+        var firstConnection = new TaskCompletionSource();
+        harness.Wire.Reply = call => call.Epoch == 1 ? firstConnection.Task : Task.CompletedTask;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(() => firstConnection.SetException(new NotSupportedException("unknown method")));
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main, Main, MainOnQwen }, harness.Wire.Targets);
+        Assert.Equal(2, harness.Wire.Calls[^1].Epoch);
+    }
+
+    [Fact]
     public void ReplacedClient_IsToldTheShownNewChat_AndTheOldClientIsReleased()
     {
         using var harness = new Harness();
@@ -172,37 +245,66 @@ public sealed class ChatNewChatSignalTests
     }
 
     [Fact]
-    public void Dispose_CancelsAPendingReport_AndStopsListening()
+    public async Task Dispose_CancelsAPendingReport_Silently_AndStopsListening()
     {
-        var harness = new Harness();
+        var logger = new CapturingLogger();
+        var harness = new Harness(logger);
+        harness.Wire.Reply = call =>
+        {
+            var reply = new TaskCompletionSource();
+            call.Cancellation.Register(() => reply.TrySetCanceled(call.Cancellation));
+            return reply.Task;
+        };
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(harness.Dispose);
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        Assert.Single(harness.Wire.Calls);
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        Assert.Equal(0, harness.Wire.Subscribers);
+        Assert.Empty(logger.Infos);
+        Assert.Empty(logger.Debugs);
+    }
+
+    [Fact]
+    public async Task UnknownMethodReplyAfterDispose_IsNotLogged()
+    {
+        var logger = new CapturingLogger();
+        var harness = new Harness(logger);
         var pending = new TaskCompletionSource();
         harness.Wire.Reply = _ => pending.Task;
         harness.Signal.Show(harness.Window, Main);
         harness.Drain();
 
         harness.Dispose();
-        harness.Signal.Show(harness.Window, MainOnQwen);
-        harness.Wire.Reconnect(epoch: 2);
-        harness.Drain();
-        pending.SetException(new InvalidOperationException("late"));
+        await CompleteOffTheTestThread(() => pending.SetException(new NotSupportedException("unknown method")));
 
         Assert.Single(harness.Wire.Calls);
-        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
-        Assert.Equal(0, harness.Wire.Subscribers);
+        Assert.Empty(logger.Infos);
     }
+
+    // Completes a pending reply on a thread-pool thread, where the report's continuation runs inline before this
+    // returns. On the test thread, the test framework's synchronization context makes .NET queue that continuation
+    // instead, so the assertions would race it.
+    private static Task CompleteOffTheTestThread(Action complete) => Task.Run(complete);
 
     private sealed class Harness : IDisposable
     {
         private readonly Queue<Action> _posted = new();
 
-        public Harness()
+        public Harness(IOpenClawLogger? logger = null)
         {
             (Client, Wire) = NewChatGatewayProxy.Create();
-            Signal = new ChatNewChatSignal(NullLogger.Instance, _posted.Enqueue);
+            Signal = new ChatNewChatSignal(logger ?? NullLogger.Instance, _posted.Enqueue);
             Signal.SetClient(Client);
         }
 
         public object Window { get; } = new();
+        public object SecondWindow { get; } = new();
         public IOperatorGatewayClient Client { get; }
         public NewChatGatewayProxy Wire { get; }
         public ChatNewChatSignal Signal { get; }
@@ -216,6 +318,16 @@ public sealed class ChatNewChatSignalTests
         }
 
         public void Dispose() => Signal.Dispose();
+    }
+
+    private sealed class CapturingLogger : IOpenClawLogger
+    {
+        public List<string> Infos { get; } = [];
+        public List<string> Debugs { get; } = [];
+        public void Info(string message) => Infos.Add(message);
+        public void Debug(string message) => Debugs.Add(message);
+        public void Warn(string message) { }
+        public void Error(string message, Exception? ex = null) { }
     }
 }
 
@@ -257,6 +369,9 @@ public class NewChatGatewayProxy : DispatchProxy
         _handshake?.Invoke(_client, EventArgs.Empty);
         _status?.Invoke(_client, ConnectionStatus.Connected);
     }
+
+    /// <summary>A status event that leaves the connection as it is.</summary>
+    public void RaiseStatus(ConnectionStatus status) => _status?.Invoke(_client, status);
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
