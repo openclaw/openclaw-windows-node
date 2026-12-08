@@ -2954,6 +2954,14 @@ public class OpenClawGatewayClientTests
         public TaskCompletionSource AdmittedWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource AdmittedWriteEnded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        // Writes one frame with the transport's own writer; tells whether it was sent and whether its start was signalled.
+        public async Task<(bool Sent, bool WriteStarted)> WriteFrameAsync(string message, long generation)
+        {
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var outcome = await base.SendGenerationBoundFrameAsync(message, generation, started, CancellationToken.None);
+            return (outcome == GenerationBoundSendOutcome.Sent, started.Task.IsCompleted);
+        }
+
         protected override async Task<GenerationBoundSendOutcome> SendGenerationBoundFrameAsync(
             string message, long generation, TaskCompletionSource? writeStarted, CancellationToken cancellationToken)
         {
@@ -3243,6 +3251,22 @@ public class OpenClawGatewayClientTests
     }
 
     private const int UnobservedFaultPasses = 10;
+
+    [Fact]
+    public async Task FrameWrite_SignalsItsStart_OnlyForAFrameItWrites()
+    {
+        var (server, identity, client, _) = await ConnectBoundedProbeAsync();
+        using var __ = server; using var ___ = identity; using var ____ = client;
+        var generation = client.SessionMutationConnectionEpoch!.Value;
+
+        var written = await client.WriteFrameAsync("""{"type":"req","id":"w1","method":"probe.written"}""", generation);
+        // A frame for a connection generation that no longer owns the socket is never written.
+        var refused = await client.WriteFrameAsync("""{"type":"req","id":"w2","method":"probe.refused"}""", generation + 1);
+
+        Assert.Equal((true, true), written);
+        Assert.Equal((false, false), refused);
+        Assert.Equal("probe.written", ReadRequestMethod(await server.ReceiveTextAsync().WaitAsync(StepTimeout)));
+    }
 
     [Theory]
     [InlineData(SessionViewerPresence.Method)]
