@@ -150,6 +150,72 @@ public sealed class ChatSessionViewersTests
         Assert.Equal(2, harness.Wire.Calls[^1].Epoch);
     }
 
+    // The next tests run on the thread pool, where a late reply is handled inside SetException. The test
+    // thread's synchronization context would queue that handling, and the test would assert before it.
+    [Fact]
+    public Task UnknownMethodReplyToARetiredRequest_StillStopsDeclarationsOnThatConnection() => Task.Run(() =>
+    {
+        using var harness = new Harness();
+        var retired = new TaskCompletionSource();
+        harness.Wire.Reply = _ => retired.Task;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        var inFlight = new TaskCompletionSource();
+        harness.Wire.Reply = _ => inFlight.Task;
+        harness.Viewers.Show(harness.Window, OtherChat);
+        harness.Drain();
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+
+        retired.SetException(new NotSupportedException("unknown method"));
+        harness.Wire.Reply = _ => Task.CompletedTask;
+        harness.Viewers.Show(harness.Window, ThirdChat);
+        harness.Drain();
+        harness.Clock.Advance(TimeSpan.FromMinutes(10));
+        harness.Drain();
+        Assert.Equal(new[] { "agent:main:main", "agent:main:other" }, harness.Wire.DeclaredKeys);
+
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new[] { "agent:main:main", "agent:main:other", "agent:main:third" }, harness.Wire.DeclaredKeys);
+        Assert.Equal(2, harness.Wire.Calls[^1].Epoch);
+        inFlight.SetResult();
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task UnknownMethodReplyFromAnEarlierConnection_LeavesTheCurrentOneDeclared(bool anotherClient) => Task.Run(() =>
+    {
+        using var harness = new Harness();
+        var late = new TaskCompletionSource();
+        harness.Wire.Reply = _ => late.Task;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        var current = harness.Wire;
+        if (anotherClient)
+        {
+            // Another saved Gateway, whose connection has the same epoch number.
+            var (client, wire) = ViewersGatewayProxy.Create();
+            current = wire;
+            harness.Viewers.SetClient(client);
+            harness.Viewers.Show(harness.Window, MainChat);
+        }
+        else
+        {
+            harness.Wire.Reply = _ => Task.CompletedTask;
+            harness.Wire.Reconnect(epoch: 2);
+        }
+        harness.Drain();
+
+        late.SetException(new NotSupportedException("unknown method"));
+        harness.Viewers.Show(harness.Window, OtherChat);
+        harness.Drain();
+
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        Assert.Equal(new[] { "agent:main:main", "agent:main:other" }, current.DeclaredKeys.TakeLast(2));
+        Assert.Equal(current.Epoch, current.Calls[^1].Epoch);
+    });
+
     [Fact]
     public void FailedDeclaration_RetriesTheSameSetWithWebUiBackoff_AndSuccessResetsIt()
     {

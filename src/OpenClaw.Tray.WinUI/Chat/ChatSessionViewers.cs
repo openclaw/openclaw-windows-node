@@ -239,6 +239,11 @@ public sealed class ChatSessionViewers : IDisposable
         var current = false;
         lock (_gate)
         {
+            // "Unknown method" describes the connection, not the request: a reply to a request that a newer
+            // declaration retired still stops declarations on that connection. One from an earlier
+            // connection or client does not.
+            if (failure is NotSupportedException && ReferenceEquals(client, _client) && attempt.Epoch == _epoch)
+                _unsupported = true;
             if (ReferenceEquals(_attempt, attempt))
             {
                 current = true;
@@ -251,11 +256,7 @@ public sealed class ChatSessionViewers : IDisposable
                 {
                     // The Gateway may or may not hold this set; the next synchronization sends it again.
                     _declared = null;
-                    if (failure is NotSupportedException)
-                    {
-                        _unsupported = true;
-                    }
-                    else
+                    if (failure is not NotSupportedException)
                     {
                         _retryDeclaration = attempt.Declaration;
                         retryDelay = ScheduleRetryLocked();
