@@ -145,7 +145,13 @@ internal sealed class ChatPlacementController(
     internal void MarkCreatedSession(string sessionKey)
     {
         if (string.IsNullOrWhiteSpace(sessionKey)) return;
-        lock (_gate) _knownCreatedSessionKeys.Add(sessionKey);
+        bool shownDraftCreated;
+        lock (_gate)
+            shownDraftCreated = _knownCreatedSessionKeys.Add(sessionKey) && _draft?.GatewaySessionKey == sessionKey;
+        // The shown draft has its Gateway session now. The composer declares it by that key and stops reporting it
+        // as a new chat, also while the history or the model update before its first message is pending.
+        if (shownDraftCreated)
+            Notify();
     }
 
     internal bool IsKnownCreatedSession(string sessionKey)
@@ -545,7 +551,7 @@ internal sealed class ChatPlacementController(
             await gateway.PrepareAsync(threadId, agent, selection, epoch, operation.Token,
                 token => WaitForCurrentHistoryAsync(generation, epoch, token)).ConfigureAwait(false);
             draft?.RememberGatewaySessionKey(threadId);
-            lock (_gate) _knownCreatedSessionKeys.Add(threadId);
+            MarkCreatedSession(threadId);
             preparationConfirmed = true;
             lock (_gate)
             {

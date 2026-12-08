@@ -1046,6 +1046,91 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
+    public async Task CreatedDraft_IsNoLongerANewChat_WhileItsModelUpdateIsPending()
+    {
+        // The Gateway-default location: sessions.create succeeded and the picked model is applied before the first
+        // message. The chat exists from that point, so the composer declares it by its Gateway key and stops
+        // reporting a new chat, without waiting for the model update or new inputs.
+        using var context = new Context(targetIsNew: false, initialLoad: () =>
+            Task.FromException<ChatPlacementCatalog>(new InvalidOperationException("catalog unavailable")));
+        var gatewayDefaultOnly = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Placement.Changed += () =>
+        {
+            if (context.Placement.State.GatewayDefaultOnly) gatewayDefaultOnly.TrySetResult();
+        };
+        var draft = ChatDraft.Create("main");
+        context.Composer.RegisterDraft(draft);
+        var inputs = Inputs(draft.Key) with { PlacementRequiresCreation = true, PlacementDraft = draft };
+        context.Session.ApplyInputs(inputs);
+        await gatewayDefaultOnly.Task.WaitAsync(DiscoveryTimeout);
+        context.Composer.SetModel("fixture/model");
+        context.Session.ApplyInputs(inputs with { CurrentThread = draft.Project(inputs.CurrentThread) });
+        Assert.NotNull(context.Session.NewChat);
+        var declarations = context.DeclarationChanges;
+        context.Vm.SetDraft("first message");
+        context.Port.PatchDraftOptionsGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var sending = context.Composer.SendAsync();
+        try
+        {
+            Assert.Equal("agent:main:gateway-default", draft.GatewaySessionKey);
+            Assert.Equal(1, context.Port.PatchDraftOptionsCallCount);
+            Assert.Equal(0, context.Port.SendMessageCallCount);
+            Assert.Null(context.Session.NewChat);
+            Assert.Equal("agent:main:gateway-default", context.Session.ViewedChat?.SessionKey);
+            Assert.Equal(declarations + 1, context.DeclarationChanges);
+        }
+        finally
+        {
+            context.Port.PatchDraftOptionsGate.TrySetResult();
+            await sending;
+        }
+    }
+
+    [Fact]
+    public async Task PreparedDraft_IsNoLongerANewChat_WhileItsHistoryIsPending()
+    {
+        // A chosen location: the Gateway created and placed the session and published it before its history loaded,
+        // so the first message waits for that history. The chat exists from the moment it was created.
+        using var context = new Context();
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        var inputs = Inputs() with { PlacementRequiresCreation = true, PlacementDraft = draft };
+        context.Session.ApplyInputs(inputs);
+        Assert.Equal(new ShownNewChat(Key, NewChatTarget.Create("main")!), context.Session.NewChat);
+        var published = inputs with
+        {
+            PlacementTargetIsNew = false, PlacementHistoryReady = false, ShowPlacementPickers = false
+        };
+        context.Gateway.Prepare = _ =>
+        {
+            context.Session.ApplyInputs(published);
+            return Task.CompletedTask;
+        };
+        var declarations = context.DeclarationChanges;
+        context.Vm.SetDraft("first message");
+
+        var sending = context.Composer.SendAsync();
+        try
+        {
+            Assert.False(sending.IsCompleted);
+            Assert.Equal(Key, draft.GatewaySessionKey);
+            Assert.Equal(0, context.Port.SendMessageCallCount);
+            Assert.Null(context.Session.NewChat);
+            Assert.Equal(new ViewedChat(Key, "main"), context.Session.ViewedChat);
+            Assert.Equal(declarations + 1, context.DeclarationChanges);
+
+            context.Session.ApplyInputs(published with { PlacementHistoryReady = true });
+            Assert.True(await sending);
+            Assert.Equal(1, context.Port.SendMessageCallCount);
+        }
+        finally
+        {
+            context.Session.Dispose();
+        }
+    }
+
+    [Fact]
     public void ProjectionReportsTheChatItRenders_ThoughThePlacementChangesFirst()
     {
         // Placement.ApplyInputs raises Placement.Changed inline, before the projection reports what it renders.
