@@ -145,6 +145,67 @@ public sealed class MxcFolderPermissionsTests
     }
 
     [Fact]
+    public void RevokingIndependentGrantStillAdmitsUnrelatedCommandsAfterItsParentDisappears()
+    {
+        var settings = new SettingsData { SandboxCustomFolders =
+            [new() { Path = @"D:\Removable\Work", Access = SandboxFolderAccess.ReadWrite }] };
+        var revoked = MxcFolderPermissions.RevokeTree(settings, Context, @"D:\Removable\Work");
+        MxcFolderAdmission.Metadata? Metadata(string path) => path.StartsWith(@"D:\", StringComparison.OrdinalIgnoreCase)
+            ? null : new(FileAttributes.Directory, 0, path);
+        Assert.Empty(revoked.SandboxCustomFolders!);
+        MxcRequestBuilder.ComposeResources(revoked, @"C:\State", @"C:\Scratch", Context, Metadata, Metadata);
+    }
+
+    [Theory]
+    [InlineData(@"D:\", "ordinary")]
+    [InlineData(@"C:\Windows", "ordinary")]
+    [InlineData(@"C:\Windows\System32", "ordinary")]
+    [InlineData(@"D:\Private\Child", "ordinary")]
+    [InlineData(@"D:\Work\Child", "missing-parent")]
+    [InlineData(@"D:\Work\Child", "junction")]
+    [InlineData(@"D:\Work\Child", "alias")]
+    [InlineData(@"D:\Work\Child", "unverifiable")]
+    public void NoAccessRepairKeepsExecutionAdmissionGuards(string path, string failure)
+    {
+        var context = Context with { ExecutorPrivatePaths = [@"D:\Private"] };
+        MxcFolderAdmission.Metadata? Metadata(string component)
+        {
+            if (component == @"D:\Work")
+                return failure switch
+                {
+                    "missing-parent" => null,
+                    "junction" => new(FileAttributes.Directory | FileAttributes.ReparsePoint, 0xA0000003, component),
+                    "alias" => new(FileAttributes.Directory, 0, @"C:\Elsewhere"),
+                    "unverifiable" => throw new UnauthorizedAccessException("Metadata unavailable"),
+                    _ => new(FileAttributes.Directory, 0, component),
+                };
+            return new(FileAttributes.Directory, 0, component);
+        }
+        Assert.Throws<NotSupportedException>(() =>
+            MxcFolderPermissions.ValidateEditablePath(path, context, SandboxFolderAccess.NoAccess, Metadata));
+    }
+
+    [Fact]
+    public void IndependentSubtreeRevokeRemovesUnneededBoundaryAndPreservesNarrowerDenies()
+    {
+        var settings = new SettingsData { SandboxCustomFolders =
+        [
+            new() { Path = @"D:\Removable\Work", Access = SandboxFolderAccess.ReadWrite },
+            new() { Path = @"D:\Removable\Work\Child", Access = SandboxFolderAccess.ReadOnly },
+            new() { Path = @"D:\Removable\Work\Private", Access = SandboxFolderAccess.NoAccess },
+            new() { Path = @"D:\Removable\Work-old", Access = SandboxFolderAccess.ReadWrite },
+        ] };
+        var revoked = MxcFolderPermissions.RevokeTree(settings, Context, @"D:\Removable\Work");
+        Assert.DoesNotContain(revoked.SandboxCustomFolders!, folder =>
+            MxcFolderPermissions.SamePath(folder.Path, @"D:\Removable\Work") ||
+            MxcFolderPermissions.SamePath(folder.Path, @"D:\Removable\Work\Child"));
+        Assert.Equal(SandboxFolderAccess.NoAccess,
+            MxcFolderPermissions.Inspect(revoked, Context, @"D:\Removable\Work\Private").Access);
+        Assert.Equal(SandboxFolderAccess.ReadWrite,
+            MxcFolderPermissions.Inspect(revoked, Context, @"D:\Removable\Work-old").Access);
+    }
+
+    [Fact]
     public void SubtreeRevokeRemovesNestedAllowsAndDenySurvivesBroaderGrantAndLaterRegrant()
     {
         var settings = new SettingsData { SandboxCustomFolders =
@@ -213,8 +274,8 @@ public sealed class MxcFolderPermissionsTests
         };
         var revoked = MxcFolderPermissions.RevokeTree(settings, context, @"D:\Work");
         Assert.Null(revoked.SandboxDocumentsAccess);
-        Assert.Equal(2, revoked.SandboxCustomFolders!.Count);
-        Assert.All(revoked.SandboxCustomFolders, entry => Assert.Equal(SandboxFolderAccess.NoAccess, entry.Access));
+        Assert.Single(revoked.SandboxCustomFolders!);
+        Assert.All(revoked.SandboxCustomFolders!, entry => Assert.Equal(SandboxFolderAccess.NoAccess, entry.Access));
         var regranted = MxcFolderPermissions.SetAccess(revoked, context, @"D:\Work", SandboxFolderAccess.ReadWrite);
         Assert.Equal(SandboxFolderAccess.NoAccess, MxcFolderPermissions.Inspect(regranted, context, @"D:\Work\Denied").Access);
         Assert.Equal(@"D:\Work", MxcFolderPermissions.Inspect(regranted, context, @"D:\Work\Docs").Source!.Path);

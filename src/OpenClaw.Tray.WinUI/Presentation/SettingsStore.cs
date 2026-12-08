@@ -123,7 +123,10 @@ internal sealed class SettingsStore : ISettingsStore
         public Editor(SettingsManager settings) => _settings = settings;
         public void SetSandboxFolders(string expectedFingerprint, OpenClaw.Shared.SettingsData folders)
         {
-            if (_settings.CapturePresentationSnapshot().SystemRunPolicyFingerprint != expectedFingerprint)
+            // Compare the save-shaped editable policy too, so failed legacy edits cannot hitchhike.
+            if (_settings.SandboxPolicies.Capture().Fingerprint != expectedFingerprint ||
+                (_settings.SystemRunPolicyFingerprint != expectedFingerprint &&
+                    OpenClaw.Shared.Mxc.MxcRequestBuilder.Fingerprint(_settings.ToSettingsData()) != expectedFingerprint))
                 throw new SettingsPersistenceConflictException();
             _settings.SandboxDocumentsAccess = folders.SandboxDocumentsAccess;
             _settings.SandboxDesktopAccess = folders.SandboxDesktopAccess;

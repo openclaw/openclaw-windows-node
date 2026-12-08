@@ -52,7 +52,7 @@ public static class MxcFolderPermissions
         return Edit(settings, row, access);
     }
 
-    /// <summary>Denies a subtree and removes all descendant allow overrides, including known-folder/preset overrides.</summary>
+    /// <summary>Removes subtree allows, retaining denies needed against inherited or preset access.</summary>
     public static SettingsData RevokeTree(SettingsData settings, MxcRequestContext context, string path)
     {
         path = NormalizePath(path);
@@ -78,26 +78,50 @@ public static class MxcFolderPermissions
             if (row.IsPreset && row.Access != SandboxFolderAccess.NoAccess)
                 result = SetAccess(result, context, row.Path, SandboxFolderAccess.NoAccess);
         }
-        return SetAccess(result, context, path, SandboxFolderAccess.NoAccess);
+        var boundary = Resolve(result, context).FirstOrDefault(row => SamePath(row.Path, path));
+        if (boundary?.Access == SandboxFolderAccess.NoAccess) return result;
+        if (boundary is not null) result = Edit(result, boundary, null);
+        return Inspect(result, context, path).Access is SandboxFolderAccess.ReadOnly or SandboxFolderAccess.ReadWrite
+            ? SetAccess(result, context, path, SandboxFolderAccess.NoAccess) : result;
     }
 
     /// <summary>Uses the execution path's metadata admission and physical protection rules before a UI saves a boundary.</summary>
     public static void ValidateEditablePath(string path, MxcRequestContext context) =>
         ValidateEditablePath(path, context, MxcFolderAdmission.ReadMetadata);
 
+    /// <summary>Validates an allow, deny, or removal (null) against the execution admission contract.</summary>
+    public static void ValidateEditablePath(string path, MxcRequestContext context, SandboxFolderAccess? access) =>
+        ValidateEditablePath(path, context, access, MxcFolderAdmission.ReadMetadata);
+
     internal static void ValidateEditablePath(string path, MxcRequestContext context,
+        Func<string, MxcFolderAdmission.Metadata?> readMetadata) =>
+        ValidateEditablePath(path, context, SandboxFolderAccess.ReadWrite, readMetadata);
+
+    internal static void ValidateEditablePath(string path, MxcRequestContext context, SandboxFolderAccess? access,
         Func<string, MxcFolderAdmission.Metadata?> readMetadata)
     {
+        if (access is not null and not SandboxFolderAccess.ReadOnly and not SandboxFolderAccess.ReadWrite and not SandboxFolderAccess.NoAccess)
+            throw new ArgumentOutOfRangeException(nameof(access));
         path = NormalizePath(path);
         if (SamePath(path, Path.GetPathRoot(path)!))
             throw new NotSupportedException("Volume roots cannot be shared. Select a non-root folder.");
         if (SamePath(path, context.WindowsDirectory) || SamePath(path, context.SystemDirectory))
             throw new NotSupportedException("Windows runtime access cannot be edited.");
         MxcFolderAdmission.Validate(path, readMetadata);
-        var protectedPaths = MxcPhysicalPaths.ProtectedPaths(
-            context.ProtectedPaths.Concat(context.ExecutorPrivatePaths), readMetadata);
-        if (protectedPaths.Any(root => SandboxPathRules.Within(path, NormalizePath(root))))
+        var protectedPaths = MxcPhysicalPaths.ProtectedPaths(context.ProtectedPaths, readMetadata);
+        var privatePaths = MxcPhysicalPaths.ProtectedPaths(context.ExecutorPrivatePaths, readMetadata);
+        if (privatePaths.Any(root => SandboxPathRules.Within(path, NormalizePath(root))) ||
+            (access is SandboxFolderAccess.ReadOnly or SandboxFolderAccess.ReadWrite &&
+                protectedPaths.Any(root => SandboxPathRules.Within(path, NormalizePath(root)))))
             throw new NotSupportedException("Protected and executor-private folders cannot be shared.");
+        if (access == SandboxFolderAccess.NoAccess)
+        {
+            var parent = Path.GetDirectoryName(path);
+            if (parent is null || readMetadata(parent) is not { } metadata ||
+                (metadata.Attributes & FileAttributes.Directory) == 0 || !MxcFolderAdmission.IsAdmissible(parent, metadata))
+                throw new NotSupportedException(
+                    $"The parent of No access folder '{path}' is unavailable. Restore that exact location and retry.");
+        }
     }
 
     /// <summary>

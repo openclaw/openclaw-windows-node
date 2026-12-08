@@ -33,13 +33,17 @@ Windows folder picker. Selecting a new admissible folder saves Read & write
 access for subsequent applicable operations on this Windows node, across chats
 and agents using it, and adds a local folder-context card to the originating
 draft without editing its text. Only selected context paths accompany an
-explicit Send, as a labeled plain-text block. They are not a Gateway attachment
+explicit Send, as a labeled plain-text block before the message. This ordinary-text
+prefix keeps a context-bearing `/reset` or `/new` message from becoming a Gateway
+lifecycle command. Without folder context, existing slash commands are unchanged.
+Paths are not a Gateway attachment
 type and no folder contents are uploaded. Paths may appear in the sent
 conversation. Failed sends restore context to the originating draft alongside
 its text and attachments. Cancel changes neither policy nor draft.
 Existing Read-only or No access rules never upgrade implicitly; change them in
 Sandbox settings. Inherited access does not create a duplicate grant.
-Shared cards reflect one committed effective-policy snapshot, not draft
+Shared cards reflect the last successfully committed effective-policy snapshot,
+including after a failed legacy preset save, not draft
 references. Denied folders disappear from the shared rail, even if a draft
 still references their paths. New conversations retain shared permissions,
 not draft context. The separate **Message folder paths** menu selects or removes
@@ -66,10 +70,18 @@ policy-change success. The notice expires after 12 seconds by default
 **Manage in Sandbox settings** uses the same saved policy. More-specific folder
 rules take precedence: granting a parent preserves narrower restrictions, shown
 as exceptions. The ordinary Settings access selector edits only that boundary.
-The confirmed composer X action denies the folder and removes or
-neutralizes its descendant allowing rules, including explicit child grants.
+The confirmed composer X action removes or neutralizes descendant allowing
+rules, including explicit child grants. An independent grant is removed without
+leaving an unnecessary deny boundary; narrower existing denies remain.
 Revoking an inherited child creates a deny exception. Protected and runtime
 paths remain restricted independently of saved folder grants.
+
+Sandbox retry refreshes the shared Windows folder/protection context for both
+Settings and composers. Superseded captures cannot replace the refreshed context.
+The UI uses the execution path's registered Companion package-state protections;
+failed inventory resolution leaves folder editing unverified until a successful retry.
+An ordinary protected grant can be repaired with **No access**, while runtime,
+executor-private, remapping and missing deny-parent guards still apply.
 
 Saved policy is not proof of runtime availability; composer grants require
 verified containment readiness, and each node operation retains its existing

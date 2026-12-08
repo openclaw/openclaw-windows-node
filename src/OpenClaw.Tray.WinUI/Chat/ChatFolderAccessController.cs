@@ -39,6 +39,7 @@ internal sealed class ChatFolderAccessController : IDisposable
         _folders = folders; _draft = draft; _host = host; _dispatcher = dispatcher;
         _clock = clock ?? TimeProvider.System;
         folders.Changed += OnPolicyChanged;
+        folders.ContextChanged += Notify;
     }
 
     private void OnPolicyChanged(object? sender, SettingsChangedEventArgs args)
@@ -144,6 +145,7 @@ internal sealed class ChatFolderAccessController : IDisposable
         _disposed = true;
         ClearNotice();
         _folders.Changed -= OnPolicyChanged;
+        _folders.ContextChanged -= Notify;
         Changed = null;
     }
 }

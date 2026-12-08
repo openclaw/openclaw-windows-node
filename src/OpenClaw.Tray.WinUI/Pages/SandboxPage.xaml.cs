@@ -46,7 +46,11 @@ public sealed partial class SandboxPage : Page
         _cleanupSource = CurrentApp.ActiveNodeService;
         _settingsStore = CurrentApp.Services?.GetRequiredService<ISettingsStore>();
         if (_settingsStore is not null) _settingsStore.Changed += OnFolderPolicyChanged;
-        if (FolderAccess is { } folders) folders.RevealRequested += RevealRequestedFolder;
+        if (FolderAccess is { } folders)
+        {
+            folders.RevealRequested += RevealRequestedFolder;
+            folders.ContextChanged += OnFolderContextChanged;
+        }
         if (_cleanupSource is not null) _cleanupSource.UploadCleanupChanged += OnUploadCleanupChanged;
         UpdateUploadCleanup();
         RevealRequestedFolder();
@@ -58,11 +62,17 @@ public sealed partial class SandboxPage : Page
         _cleanupSource = null;
         if (_settingsStore is not null) _settingsStore.Changed -= OnFolderPolicyChanged;
         _settingsStore = null;
-        if (FolderAccess is { } folders) folders.RevealRequested -= RevealRequestedFolder;
+        if (FolderAccess is { } folders)
+        {
+            folders.RevealRequested -= RevealRequestedFolder;
+            folders.ContextChanged -= OnFolderContextChanged;
+        }
     }
 
     private void OnFolderPolicyChanged(object? sender, SettingsChangedEventArgs args) =>
         DispatcherQueue.TryEnqueue(() => { if (IsLoaded) LoadFolders(); });
+    private void OnFolderContextChanged() =>
+        DispatcherQueue.TryEnqueue(() => { if (IsLoaded) { LoadFolders(); UpdateStatus(); } });
     private void OnUploadCleanupChanged() => DispatcherQueue.TryEnqueue(UpdateUploadCleanup);
     private void UpdateUploadCleanup() => UploadCleanupWarning.IsOpen = _cleanupSource?.UploadCleanupBlockedReason is not null;
 
@@ -78,11 +88,8 @@ public sealed partial class SandboxPage : Page
         _probeInFlight = true;
         try
         {
-            var result = await Task.Run(() => (Availability: MxcAvailability.Probe(),
-                Folders: MxcRequestContext.Capture(SettingsManager.SettingsDirectoryPath)));
-            _availability = result.Availability;
-            _folderContext = result.Folders;
-            if (FolderAccess is { } folderAccess) await folderAccess.EnsureReadyAsync();
+            _availability = await Task.Run(() => MxcAvailability.Probe());
+            if (FolderAccess is { } folderAccess) await folderAccess.RefreshAsync();
         }
         catch (Exception ex)
         {
@@ -288,7 +295,7 @@ public sealed partial class SandboxPage : Page
     private void LoadFolders()
     {
         if (CurrentApp.Settings is not { } settings) return;
-        _folderContext = FolderAccess?.ResolvedContext ?? _folderContext;
+        _folderContext = FolderAccess?.ResolvedContext;
         var wasSuppressed = _suppress;
         _suppress = true;
         try

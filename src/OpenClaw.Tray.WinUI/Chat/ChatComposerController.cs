@@ -289,7 +289,8 @@ internal sealed partial class ChatComposerController : IDisposable
         if (folders.Count > 0)
         {
             var context = LocalizationHelper.GetString("SharedFolders_ContextHeading") + "\n" + string.Join("\n", folders);
-            message = message.Length == 0 ? context : message + "\n\n" + context;
+            // Gateway slash-command normalization also requires an ordinary-text prefix.
+            message = message.Length == 0 ? context : context + "\n\n" + message;
         }
         if ((message.Length == 0 && attachments.Count == 0)
             || _vm.SlashDisplay.IsLoading

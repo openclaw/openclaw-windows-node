@@ -137,7 +137,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 "keyboard focus reveals the removal X");
             OwnedWindowCapture.Save(run, FindHub(run), "access-cards-focused-remove.png", [remove!]);
             await InvokeWhenEnabledAsync(run, () => FindById(run, "ChatFolderContexts"), "separate message path menu");
-            var documents = Path.Combine(run.Profile.RunDirectory, "Documents");
+            var documents = Path.Combine(run.Profile.RunDirectory, "Workspace", "Documents");
             await InvokeWhenEnabledAsync(run, () => FindButton(run,
                     documents + ": Read & write · Has exceptions. Include folder path when sending"),
                 "include a path without changing shared access");
@@ -274,12 +274,13 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             settings.SystemRunFilesystemScope = SystemRunFilesystemScope.SelectedFolders;
             settings.SandboxCustomFolders =
             [
-                new() { Path = Path.Combine(profile.RunDirectory, "Documents"), Access = SandboxFolderAccess.ReadWrite },
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace", "Documents"), Access = SandboxFolderAccess.ReadWrite },
                 new() { Path = Path.Combine(profile.RunDirectory, "Design lab"), Access = SandboxFolderAccess.ReadOnly },
                 new() { Path = Path.Combine(profile.RunDirectory, "Reports"), Access = SandboxFolderAccess.ReadWrite },
-                new() { Path = Path.Combine(profile.RunDirectory, "Notes"), Access = SandboxFolderAccess.ReadWrite },
-                new() { Path = Path.Combine(profile.RunDirectory, "Documents", "Private"), Access = SandboxFolderAccess.NoAccess },
-                new() { Path = Path.Combine(profile.RunDirectory, "Documents", "Project"), Access = SandboxFolderAccess.ReadWrite },
+                // This parent requires a persisted deny on revoke, so View can reveal its retained boundary.
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace"), Access = SandboxFolderAccess.ReadWrite },
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace", "Documents", "Private"), Access = SandboxFolderAccess.NoAccess },
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace", "Documents", "Project"), Access = SandboxFolderAccess.ReadWrite },
             ];
             foreach (var folder in settings.SandboxCustomFolders) Directory.CreateDirectory(folder.Path);
             File.WriteAllText(path, settings.ToJson());

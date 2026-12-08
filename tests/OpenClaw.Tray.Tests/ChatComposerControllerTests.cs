@@ -259,6 +259,11 @@ public sealed class ChatComposerControllerTests
     [InlineData(true, "")]
     [InlineData(false, "")]
     [InlineData(true, "/reset")]
+    [InlineData(false, "/reset")]
+    [InlineData(true, "/new start again")]
+    [InlineData(true, "  /RESET: keep this literal  ")]
+    [InlineData(true, "/reset@fixture soft")]
+    [InlineData(true, "/reset soft")]
     public async Task SendAsync_FolderContextStaysOutOfDraftAndOnlySubmittedReferencesSettleInOrigin(bool accepted, string text)
     {
         var (vm, controller, port, _) = MakeController();
@@ -278,7 +283,7 @@ public sealed class ChatComposerControllerTests
             Assert.Equal(accepted, await sending);
             Assert.Equal("Another conversation", vm.Draft);
             Assert.Empty(vm.PendingFolderReferences);
-            Assert.Equal((text.Length == 0 ? "" : text + "\n\n") + "SharedFolders_ContextHeading\nD:\\Selected",
+            Assert.Equal("SharedFolders_ContextHeading\nD:\\Selected" + (text.Trim().Length == 0 ? "" : "\n\n" + text.Trim()),
                 port.LastSendMessageCall!.Value.Message);
             Assert.Empty(port.LastSendMessageCall.Value.Attachments);
             vm.ApplyInputs(MakeInputs(revision: 3));

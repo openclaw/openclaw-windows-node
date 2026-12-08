@@ -600,6 +600,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         // WinUI-bound registrations are added here (not in the pure core) so the core
         // stays testable in a pure net10 project.
+        services.AddSingleton<SandboxFolderAccessService>(provider => new(
+            provider.GetRequiredService<ISettingsStore>(),
+            provider.GetRequiredService<IAppCommands>(),
+            provider.GetRequiredService<SandboxStatusStore>(),
+            capture: () => MxcWindowsRequestContext.Capture(context.Settings.SettingsDirectory)));
         services.AddSingleton<INavigationService>(new AppNavigationService(
             dispatcher,
             navigate: tag => ((IAppCommands)this).Navigate(tag),
