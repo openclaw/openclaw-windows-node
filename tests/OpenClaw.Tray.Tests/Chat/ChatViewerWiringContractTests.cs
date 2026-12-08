@@ -70,7 +70,7 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains("onViewedChatChanged: _ =>", page);
         Assert.Contains("internal ShownNewChat? ComposerNewChat => _reactorHost?.NewChat;", page);
         // A declaration change without a render only re-syncs; it does not end a navigation request.
-        Assert.Matches(@"onDeclarationChanged: \(\) =>\s*\{\s*if \(ReferenceEquals\(_reactorHost, mountedHost\)\)\s*ViewedChatChanged\?\.Invoke\(\);\s*\}\);", page);
+        Assert.Matches(@"onDeclarationChanged: \(\) =>\s*\{\s*if \(!ReferenceEquals\(_reactorHost, mountedHost\)\) return;\s*_shownConversation\.ComposerShows\(_reactorHost\?\.ShowsListedChat == true\);\s*ViewedChatChanged\?\.Invoke\(\);\s*\}\);", page);
         foreach (var owner in new[] { "internal void SuspendSurface()", "internal void Initialize(Window ownerWindow)" })
             Assert.Contains("ViewedChatChanged?.Invoke();", Body(page, owner));
         // After a switch to another saved Gateway, the previous Gateway's conversation is not the new one's
@@ -81,6 +81,31 @@ public sealed class ChatViewerWiringContractTests
         var surface = Body(page, "private void ShowReactorSurface()");
         var mounted = surface.IndexOf("_mountedProvider = provider;", StringComparison.Ordinal);
         Assert.True(mounted >= 0 && surface.IndexOf("ViewedChatChanged?.Invoke();", mounted, StringComparison.Ordinal) > mounted);
+    }
+
+    [Fact]
+    public void ChatPage_WaitsForAListedChat_AfterMountingFromAnotherProvider()
+    {
+        // ChatGatewaySwitchDeclarationTests drives these calls in this order with the production types.
+        var page = Source("Pages", "ChatPage.xaml.cs");
+
+        var shows = page[page.IndexOf("internal bool ShowsNativeConversation =>", StringComparison.Ordinal)..];
+        shows = shows[..shows.IndexOf(';')];
+        Assert.Contains("!_shownConversation.AwaitingListedChat", shows);
+        var surface = Body(page, "private void ShowReactorSurface()");
+        var mounting = surface.IndexOf("_shownConversation.Mounting(provider);", StringComparison.Ordinal);
+        Assert.InRange(mounting, 0, surface.IndexOf("ownerWindow.MountReactorChat(", StringComparison.Ordinal));
+        Assert.True(mounting > surface.IndexOf("_pendingSessionKey = threadIdToMount;", StringComparison.Ordinal));
+        var rendered = surface[surface.IndexOf("onViewedChatChanged: _ =>", StringComparison.Ordinal)..];
+        rendered = rendered[..rendered.IndexOf("onDeclarationChanged:", StringComparison.Ordinal)];
+        var end = rendered.IndexOf("_shownConversation.ComposerRendered();", StringComparison.Ordinal);
+        Assert.True(end >= 0 && rendered.IndexOf(
+            "_shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true);", end, StringComparison.Ordinal) > end);
+        // The first projection may run inside the mount, before the host is current.
+        var mounted = surface.IndexOf("_mountedProvider = provider;", StringComparison.Ordinal);
+        var firstProjection = surface.IndexOf("_shownConversation.ComposerShows(mountedHost.ShowsListedChat);", StringComparison.Ordinal);
+        Assert.True(firstProjection > mounted && mounted >= 0);
+        Assert.True(surface.IndexOf("ViewedChatChanged?.Invoke();", firstProjection, StringComparison.Ordinal) > firstProjection);
     }
 
     [Fact]

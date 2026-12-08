@@ -76,11 +76,14 @@ public sealed partial class ChatPage : Page
     /// <summary>
     /// True while this active page shows the native conversation host: not another surface, a removed
     /// conversation, a placeholder, or the WebView2 fallback (whose web client declares its own chats), and
-    /// not a conversation still mounted from the Gateway this app was connected to before a switch.
+    /// not a conversation still mounted from the Gateway this app was connected to before a switch. After the
+    /// remount for the new Gateway, not until the composer shows a conversation that Gateway lists: the chat
+    /// carried over is the previous Gateway's.
     /// </summary>
     internal bool ShowsNativeConversation =>
         _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible &&
-        ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, CurrentApp.ChatProvider);
+        ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, CurrentApp.ChatProvider) &&
+        !_shownConversation.AwaitingListedChat;
 
     /// <summary>The conversation the native composer last rendered; null for an uncreated draft.</summary>
     internal ViewedChat? ComposerChat => _reactorHost?.ViewedChat;
@@ -804,6 +807,7 @@ public sealed partial class ChatPage : Page
         PlaceholderPanel.Visibility = Visibility.Collapsed;
         ChatHost.Visibility = Visibility.Visible;
         var ownerWindow = _ownerWindow ?? throw new InvalidOperationException("Chat requires an owning window.");
+        _shownConversation.Mounting(provider);
         MountedReactorChat? mountedHost = null;
         var composerSession = ReactorChatHostExtensions.CreateComposerSession(
             ChatHost,
@@ -840,12 +844,14 @@ public sealed partial class ChatPage : Page
             {
                 if (!ReferenceEquals(_reactorHost, mountedHost)) return;
                 _shownConversation.ComposerRendered();
+                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true);
                 ViewedChatChanged?.Invoke();
             },
             onDeclarationChanged: () =>
             {
-                if (ReferenceEquals(_reactorHost, mountedHost))
-                    ViewedChatChanged?.Invoke();
+                if (!ReferenceEquals(_reactorHost, mountedHost)) return;
+                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true);
+                ViewedChatChanged?.Invoke();
             });
         foreach (var draft in newDrafts)
             composerSession.Controller.RegisterDraft(draft);
@@ -874,6 +880,7 @@ public sealed partial class ChatPage : Page
         // The first projection may have run inside Mount, before this host became current.
         if (mountedHost.ViewedChat is not null)
             _shownConversation.ComposerRendered();
+        _shownConversation.ComposerShows(mountedHost.ShowsListedChat);
         ViewedChatChanged?.Invoke();
         CurrentApp.ChatSpeech?.SetSpeechTarget(_reactorHost?.CurrentThreadId ?? threadIdToMount);
 

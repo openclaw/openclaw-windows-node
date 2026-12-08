@@ -1,0 +1,295 @@
+using OpenClaw.Chat;
+using OpenClaw.Shared;
+using OpenClaw.TestSupport;
+using OpenClaw.Tray.Tests.Presentation;
+using OpenClawTray.Chat;
+using OpenClawTray.Presentation;
+using OpenClawTray.Services;
+
+namespace OpenClaw.Tray.Tests.Chat;
+
+/// <summary>
+/// A switch to another saved Gateway, from the operator client to <c>sessions.viewers.set</c>. The operator client is
+/// replaced through null (GatewayConnectionManager.DisposeActiveClientAsync), and each change reaches the chat page as
+/// a provider change. With no provider the page keeps the mounted chat as a pending selection; with the new provider
+/// it mounts a new composer with that chat handed off as an explicit selection, before any projection. Once the new
+/// Gateway's sessions load, the chat view shows that selection compose-only when the Gateway does not list it
+/// (OpenClawReactorChatRoot). <see cref="Page"/> makes ChatPage's and WorkspaceWindow's calls in their order with the
+/// production tracker, policy, composer session and reporter; ChatViewerWiringContractTests pins that order in the
+/// page.
+/// </summary>
+public sealed class ChatGatewaySwitchDeclarationTests
+{
+    private const string PreviousGatewayChat = "agent:main:telegram:direct:previous-gateway-peer";
+    private const string NewGatewayChat = "agent:main:new-gateway-chat";
+
+    [Fact]
+    public void Remount_DeclaresNothingOfThePreviousGateway_UntilTheChatShownIsOneTheNewGatewayLists()
+    {
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate(PreviousGatewayChat);
+        page.Project(PreviousGatewayChat, listed: true);
+        Assert.Equal(new[] { PreviousGatewayChat }, page.PreviousWire.DeclaredKeys);
+
+        page.SwitchClient(null, null);
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        // Mounted from the new provider with the previous Gateway's chat handed off, before any projection.
+        Assert.Equal(PreviousGatewayChat, page.Shown.Requested);
+        Assert.Null(page.Composer!.ViewedChat);
+        Assert.Empty(page.CurrentWire.Calls);
+
+        // The new Gateway's sessions load without that chat, so the chat view shows it compose-only.
+        page.Project(PreviousGatewayChat, listed: false);
+        Assert.Equal(new ViewedChat(PreviousGatewayChat, "main"), page.Composer.ViewedChat);
+        Assert.Null(page.Shown.Requested);
+        Assert.Empty(page.CurrentWire.Calls);
+
+        // The user opens a chat the new Gateway lists.
+        page.Navigate(NewGatewayChat);
+        Assert.Empty(page.CurrentWire.Calls);
+        page.Project(NewGatewayChat, listed: true);
+        Assert.Equal(new[] { NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+        Assert.Single(page.PreviousWire.Calls);
+    }
+
+    [Fact]
+    public void Remount_DeclaresTheCarriedKey_OnceTheNewGatewayListsAChatWithThatKey()
+    {
+        // Both Gateways have a main session; the chat view then shows the new Gateway's own.
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate("agent:main:main");
+        page.Project("agent:main:main", listed: true);
+
+        page.SwitchClient(null, null);
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        Assert.Equal("agent:main:main", page.Shown.Requested);
+        Assert.Empty(page.CurrentWire.Calls);
+        page.Project("agent:main:main", listed: true);
+
+        Assert.Equal(new[] { "agent:main:main" }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void Remount_DeclaresTheShownChat_WhenItsFirstMessageMakesTheNewGatewayListIt()
+    {
+        // A switch without the null step carries no selection. The new Gateway has no sessions, so the chat view shows
+        // its compose target, which the Gateway lists after the first message: the same chat, no new render.
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate(PreviousGatewayChat);
+        page.Project(PreviousGatewayChat, listed: true);
+
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        Assert.Null(page.Shown.Requested);
+        page.Project("agent:main:main", listed: false);
+        Assert.Empty(page.CurrentWire.Calls);
+        var rendered = page.Renders;
+        page.Project("agent:main:main", listed: true);
+
+        Assert.Equal(rendered, page.Renders);
+        Assert.Equal(new[] { "agent:main:main" }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void NewChatDraft_OnTheNewGateway_EndsTheWait()
+    {
+        // A new-chat draft belongs to the composer that shows it; it is reported, and declared once created.
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate(PreviousGatewayChat);
+        page.Project(PreviousGatewayChat, listed: true);
+        page.SwitchClient(null, null);
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Project(PreviousGatewayChat, listed: false);
+        Assert.True(page.Shown.AwaitingListedChat);
+        var draft = ChatDraft.Create("main");
+
+        page.Navigate(draft.Key);
+        page.Project(draft.Key, listed: false, draft);
+        Assert.False(page.Shown.AwaitingListedChat);
+        Assert.Empty(page.CurrentWire.Calls);
+        draft.RememberGatewaySessionKey(NewGatewayChat);
+        page.Project(draft.Key, listed: false, draft);
+
+        Assert.Equal(new[] { NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void FirstMount_AndARemountFromTheSameProvider_DeclareAsBefore()
+    {
+        // Without a provider change nothing waits: a requested chat is declared at once, and a selection the Gateway
+        // does not list yet is declared too. A remount shows nothing until its composer projects.
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate(PreviousGatewayChat);
+        Assert.Equal(new[] { PreviousGatewayChat }, page.PreviousWire.DeclaredKeys);
+        page.Project(PreviousGatewayChat, listed: false);
+        page.Remount();
+        page.Project(NewGatewayChat, listed: false);
+
+        Assert.Equal(new[] { PreviousGatewayChat, "", NewGatewayChat }, page.PreviousWire.DeclaredKeys);
+    }
+
+    /// <summary>
+    /// The declaration path of ChatPage (ShowReactorSurface, QueueSession, the composer callbacks and
+    /// ShowsNativeConversation), WorkspaceWindow.SyncChatViewers and OpenClawChatCoordinator.SetOperatorClient.
+    /// </summary>
+    private sealed class Page : IDisposable
+    {
+        private readonly TempDirectory _settingsDirectory = new();
+        private readonly SettingsStore _settings;
+        private readonly ChatComposerFactory _factory;
+        private readonly Queue<Action> _posted = new();
+        private readonly object _window = new();
+        private IChatDataProvider? _currentProvider;
+        private IChatDataProvider? _mountedProvider;
+        private string? _mountedThreadId;
+        private string? _pendingSessionKey;
+
+        public Page()
+        {
+            var dispatcher = new RecordingUiDispatcher();
+            _settings = new SettingsStore(new SettingsManager(_settingsDirectory.Path), dispatcher);
+            _factory = new ChatComposerFactory(dispatcher, _settings, new SandboxStatusStore());
+            (PreviousClient, PreviousWire) = ViewersGatewayProxy.Create();
+            (CurrentClient, CurrentWire) = ViewersGatewayProxy.Create();
+            Viewers = new ChatSessionViewers(NullLogger.Instance, _posted.Enqueue, new ManualTimeProvider(),
+                TimeSpan.FromSeconds(30));
+        }
+
+        public IOperatorGatewayClient PreviousClient { get; }
+        public ViewersGatewayProxy PreviousWire { get; }
+        public IChatDataProvider PreviousProvider { get; } = new FakeChatDataProviderForComposerTests();
+        public IOperatorGatewayClient CurrentClient { get; }
+        public ViewersGatewayProxy CurrentWire { get; }
+        public IChatDataProvider CurrentProvider { get; } = new FakeChatDataProviderForComposerTests();
+        public ChatSessionViewers Viewers { get; }
+        public ChatShownConversation Shown { get; } = new();
+        public ChatComposerSession? Composer { get; private set; }
+        public int Renders { get; private set; }
+
+        private bool ShowsNativeConversation =>
+            Composer is not null &&
+            ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, _currentProvider) &&
+            !Shown.AwaitingListedChat;
+
+        /// <summary>App.OnOperatorClientChanged: the coordinator follows the client, then the page the provider.</summary>
+        public void SwitchClient(IOperatorGatewayClient? client, IChatDataProvider? provider)
+        {
+            Viewers.SetClient(client);
+            _currentProvider = provider;
+            ShowSurface();
+        }
+
+        /// <summary>WorkspaceWindow.RenderDestination: QueueSession, a sync, then the page's surface refresh.</summary>
+        public void Navigate(string sessionKey)
+        {
+            _pendingSessionKey = sessionKey;
+            Shown.Request(sessionKey);
+            Sync();
+            ShowSurface();
+        }
+
+        /// <summary>The page mounts its conversation again from the same provider.</summary>
+        public void Remount()
+        {
+            DisposeComposer();
+            ShowSurface();
+        }
+
+        /// <summary>The chat view projects a thread: one the provider lists, or a compose-only selection or draft.</summary>
+        public void Project(string threadId, bool listed, ChatDraft? draft = null) =>
+            Composer!.ApplyInputs(new ChatComposerInputs(
+                "connected", false,
+                new ChatThread
+                {
+                    Id = threadId, Title = threadId, AgentId = "main",
+                    Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle,
+                },
+                [], null, false, [], null, false)
+            {
+                PlacementTargetIsNew = !listed,
+                PlacementDraft = draft,
+            });
+
+        // ChatPage.ShowReactorSurface, with TrySelectSession for a selection on the mounted composer.
+        private void ShowSurface()
+        {
+            var pendingSessionKey = _pendingSessionKey;
+            if (pendingSessionKey is not null)
+                _pendingSessionKey = null;
+            else
+                Shown.EndUnhandedRequest();
+            var threadIdToMount = pendingSessionKey ?? _mountedThreadId;
+            if (Composer is not null && ReferenceEquals(_mountedProvider, _currentProvider))
+            {
+                if (pendingSessionKey is not null)
+                {
+                    _mountedThreadId = pendingSessionKey;
+                    Shown.HandedOff(pendingSessionKey);
+                }
+                return;
+            }
+            DisposeComposer();
+            if (_currentProvider is not { } provider)
+            {
+                _pendingSessionKey = threadIdToMount;
+                return;
+            }
+            Shown.Mounting(provider);
+            ChatComposerSession? mounted = null;
+            mounted = _factory.Create(provider, new ChatComposerHostActions(null, null, null, null,
+                ViewedChatChanged: _ =>
+                {
+                    if (!ReferenceEquals(Composer, mounted)) return;
+                    Renders++;
+                    Shown.ComposerRendered();
+                    Shown.ComposerShows(Composer?.ShowsListedChat == true);
+                    Sync();
+                },
+                DeclarationChanged: () =>
+                {
+                    if (!ReferenceEquals(Composer, mounted)) return;
+                    Shown.ComposerShows(Composer?.ShowsListedChat == true);
+                    Sync();
+                }), false);
+            Composer = mounted;
+            _mountedProvider = provider;
+            _mountedThreadId = threadIdToMount;
+            if (pendingSessionKey is not null)
+                Shown.HandedOff(pendingSessionKey);
+            if (mounted.ViewedChat is not null)
+                Shown.ComposerRendered();
+            Shown.ComposerShows(mounted.ShowsListedChat);
+            Sync();
+        }
+
+        private void DisposeComposer()
+        {
+            Composer?.Dispose();
+            Composer = null;
+            _mountedProvider = null;
+            _mountedThreadId = null;
+        }
+
+        // WorkspaceWindow.SyncChatViewers for a visible Workspace chat, then the dispatcher turn it posts.
+        private void Sync()
+        {
+            Viewers.Show(_window, ChatVisibilityPolicy.DeclaredChat(
+                ShowsNativeConversation, Shown.Requested, Composer?.ViewedChat, key => Composer?.Controller.FindDraft(key),
+                "main"));
+            while (_posted.TryDequeue(out var action))
+                action();
+        }
+
+        public void Dispose()
+        {
+            DisposeComposer();
+            Viewers.Dispose();
+            _settings.Dispose();
+            _settingsDirectory.Dispose();
+        }
+    }
+}

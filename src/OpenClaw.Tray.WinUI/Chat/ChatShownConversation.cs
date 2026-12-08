@@ -3,13 +3,19 @@
 // session is what the page shows (the web UI declares its route the same way). Once the composer has
 // rendered its answer to the request, the composer's thread is the truth again, including the chat
 // view's own fallback when a conversation disappears.
+// After the page mounts the composer from another chat provider (a switch to another saved Gateway, or a
+// new operator client), the request and the conversation it carries over were chosen on the previous
+// Gateway. The page then declares nothing until the composer shows a conversation the current provider
+// lists, or a new-chat draft of its own.
 //
 // Usage (ChatPage):
 //   _shown.Request(sessionKey);            // QueueSession or an active draft promotion
 //   _shown.HandedOff(sessionKey);          // the page asked the composer to show it
 //   _shown.EndUnhandedRequest();           // another surface took it, or a mount has nothing pending
 //   _shown.ComposerRendered();             // the composer projected a different conversation
-//   ChatVisibilityPolicy.DeclaredChat(..., _shown.Requested, composerChat, ...);
+//   _shown.Mounting(provider);             // before mounting the composer from a provider
+//   _shown.ComposerShows(listedChat);      // after each projection
+//   ChatVisibilityPolicy.DeclaredChat(shown && !_shown.AwaitingListedChat, _shown.Requested, composerChat, ...);
 
 namespace OpenClawTray.Chat;
 
@@ -17,9 +23,35 @@ namespace OpenClawTray.Chat;
 internal sealed class ChatShownConversation
 {
     private bool _handedOff;
+    private object? _provider;
 
     /// <summary>The session navigation asked for and the composer has not rendered yet; null otherwise.</summary>
     public string? Requested { get; private set; }
+
+    /// <summary>
+    /// True from a mount from another provider until the composer shows a conversation that provider lists, or a
+    /// new-chat draft of its own: nothing on screen is known to belong to the current Gateway before that.
+    /// </summary>
+    public bool AwaitingListedChat { get; private set; }
+
+    /// <summary>The page mounts the composer from <paramref name="provider"/>.</summary>
+    public void Mounting(object provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        if (_provider is not null && !ReferenceEquals(_provider, provider))
+            AwaitingListedChat = true;
+        _provider = provider;
+    }
+
+    /// <summary>
+    /// The mounted composer projected its inputs; <paramref name="listedChat"/> when it shows a conversation its
+    /// provider lists or a new-chat draft of its own, which ends the wait after a mount from another provider.
+    /// </summary>
+    public void ComposerShows(bool listedChat)
+    {
+        if (listedChat)
+            AwaitingListedChat = false;
+    }
 
     /// <summary>Navigation committed <paramref name="sessionKey"/>; the composer has not been asked yet.</summary>
     public void Request(string? sessionKey)

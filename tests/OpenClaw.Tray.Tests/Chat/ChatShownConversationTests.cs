@@ -58,6 +58,40 @@ public sealed class ChatShownConversationTests
     }
 
     [Fact]
+    public void MountFromAnotherProvider_WaitsForAListedChat_ThoughTheCarriedChatIsHandedOffAndRendered()
+    {
+        var shown = new ChatShownConversation();
+        var previous = new object();
+        var current = new object();
+
+        shown.Mounting(previous);
+        Assert.False(shown.AwaitingListedChat);
+        shown.Mounting(previous);
+        Assert.False(shown.AwaitingListedChat);
+
+        // A switch to another saved Gateway: the page hands the chat it carries over to the new mount.
+        shown.Mounting(current);
+        shown.HandedOff("agent:main:previous");
+        Assert.True(shown.AwaitingListedChat);
+        // The new Gateway does not list that chat, so the chat view shows it compose-only.
+        shown.ComposerRendered();
+        shown.ComposerShows(listedChat: false);
+        Assert.True(shown.AwaitingListedChat);
+        Assert.Null(shown.Requested);
+        // Removal and new requests do not end the wait; only a listed chat does.
+        shown.Clear();
+        shown.Request("agent:main:next");
+        Assert.True(shown.AwaitingListedChat);
+        shown.ComposerShows(listedChat: true);
+        Assert.False(shown.AwaitingListedChat);
+
+        // Another mount from the same provider does not wait again.
+        shown.Mounting(current);
+        Assert.False(shown.AwaitingListedChat);
+        Assert.Throws<ArgumentNullException>(() => shown.Mounting(null!));
+    }
+
+    [Fact]
     public void BlankRequestsAndRemovalLeaveNothingRequested()
     {
         var shown = new ChatShownConversation();

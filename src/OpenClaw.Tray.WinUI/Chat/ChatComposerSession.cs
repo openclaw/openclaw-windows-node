@@ -77,6 +77,14 @@ public sealed class ChatComposerSession : IDisposable
     /// </summary>
     internal ShownNewChat? NewChat { get; private set; }
 
+    /// <summary>
+    /// True while the last projection shows a conversation its provider lists, or a new-chat draft of this composer;
+    /// false before the first projection and for a session the provider does not list (a pending selection, or the
+    /// compose target before its first message). After a switch to another saved Gateway the chat page declares
+    /// nothing until this is true, so a chat carried over from the previous Gateway is never declared to the new one.
+    /// </summary>
+    internal bool ShowsListedChat { get; private set; }
+
     private ChatComposerInputs? _lastInputs;
     private bool _applyingInputs;
 
@@ -158,9 +166,14 @@ public sealed class ChatComposerSession : IDisposable
         }
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
-        if (UpdateViewedChat(inputs))
+        var listed = !inputs.PlacementTargetIsNew || inputs.PlacementDraft is not null;
+        var listedChanged = listed != ShowsListedChat;
+        ShowsListedChat = listed;
+        var viewedChanged = UpdateViewedChat(inputs);
+        if (viewedChanged)
             HostActions.ViewedChatChanged?.Invoke(ViewedChat);
-        if (UpdateNewChat(inputs))
+        // The same chat can become listed (its first message created it), which renders nothing new.
+        if (UpdateNewChat(inputs) || (listedChanged && !viewedChanged))
             HostActions.DeclarationChanged?.Invoke();
     }
 

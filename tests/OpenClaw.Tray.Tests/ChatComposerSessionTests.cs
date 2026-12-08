@@ -418,6 +418,39 @@ public sealed class ChatComposerSessionTests
     }
 
     [Fact]
+    public void ShowsListedChat_IsAListedConversationOrADraft_AndBecomingListedReSyncsWithoutARender()
+    {
+        // The chat page waits for this after a switch to another saved Gateway. A compose-only selection the provider
+        // does not list (a pending selection, or the compose target before its first message) is not listed.
+        var rendered = new List<ViewedChat?>();
+        var resyncs = 0;
+        using var temp = new TempDirectory();
+        var dispatcher = new RecordingUiDispatcher();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        using var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+            new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null,
+                ViewedChatChanged: rendered.Add, DeclarationChanged: () => resyncs++), false);
+        Assert.False(session.ShowsListedChat);
+
+        session.ApplyInputs(MakeInputs("agent:main:pending") with { PlacementTargetIsNew = true });
+        Assert.False(session.ShowsListedChat);
+        Assert.Equal(0, resyncs);
+        session.ApplyInputs(MakeInputs("agent:main:pending"));
+        Assert.True(session.ShowsListedChat);
+        Assert.Equal(1, resyncs);
+        Assert.Single(rendered);
+
+        session.ApplyInputs(MakeInputs("agent:main:other") with { PlacementTargetIsNew = true });
+        Assert.False(session.ShowsListedChat);
+        var draft = ChatDraft.Create(null, useGatewayDefaultAgent: true);
+        session.ApplyInputs(DraftInputs(draft.Key, "main", null, draft));
+        Assert.True(session.ShowsListedChat);
+        Assert.Equal(1, resyncs);
+        Assert.Equal(3, rendered.Count);
+    }
+
+    [Fact]
     public void DraftThatLeavesItsAgentToTheGateway_IsNotReportedAsANewChat()
     {
         // Its projected thread carries the displayed chat's agent ("main"), not the one the Gateway will pick.
