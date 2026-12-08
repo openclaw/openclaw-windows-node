@@ -3862,6 +3862,7 @@ public sealed class GatewayConnectionManager :
         _devicePairApprovalCoordinator.Reset();
 
         var old = _activeLifecycle;
+        var oldGatewayRecordId = _activeGatewayRecordId;
         _activeLifecycle = null;
         _activeGatewayRecordId = null;
         _activeSshTunnel = null;
@@ -3870,7 +3871,8 @@ public sealed class GatewayConnectionManager :
             OperatorClientChanged?.Invoke(this, new OperatorClientChangedEventArgs
             {
                 OldClient = old.DataClient,
-                NewClient = null
+                NewClient = null,
+                OldGatewayRecordId = oldGatewayRecordId,
             });
             old.Dispose();
         }

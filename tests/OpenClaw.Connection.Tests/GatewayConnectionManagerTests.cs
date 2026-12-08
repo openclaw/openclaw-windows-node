@@ -79,8 +79,10 @@ public class GatewayConnectionManagerTests : IDisposable
         SetupGateway(gatewayId, server.Endpoint.ToString());
         _resolver.OperatorCredential = new GatewayCredential(
             token, false, CredentialResolver.SourceSharedGatewayToken);
+        // The receipt retry advances immediately; only the real socket reconnect takes wall time.
         using var manager = new GatewayConnectionManager(
-            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance);
+            _resolver, new GatewayClientFactory(), _registry, NullLogger.Instance,
+            reconnectDelay: _ => Task.CompletedTask);
         var handshakes = 0;
         manager.OperatorClientChanged += (_, change) =>
         {
@@ -94,11 +96,18 @@ public class GatewayConnectionManagerTests : IDisposable
         await WaitUntilAsync(() => !manager.IsAutomaticGatewayRepairAllowed(gatewayId));
         await server.CloseConnectionsAsync();
         await WaitUntilAsync(() => manager.IsAutomaticGatewayRepairAllowed(gatewayId));
+        await server.WaitForCompletedRequestAsync("update.runs.get", occurrence: 2)
+            .WaitAsync(StepTimeout);
 
         Assert.Equal(2, Volatile.Read(ref handshakes));
-        Assert.Collection(server.Requests.Where(request => request.Method == "update.runs.get"),
-            request => Assert.NotEqual("ok", request.Outcome),
-            request => Assert.Equal("ok", request.Outcome));
+        var receiptOutcomes = server.Requests
+            .Where(request => request.Method == "update.runs.get")
+            .Select(request => request.Outcome)
+            .ToArray();
+        Assert.True(receiptOutcomes.Length == 2,
+            $"Expected exactly two update.runs.get requests (error:UNAVAILABLE, then ok) but saw {receiptOutcomes.Length}: " +
+            $"[{string.Join(", ", receiptOutcomes)}]. A third request means the manager retried after the receipt was confirmed.");
+        Assert.Equal(new[] { "error:UNAVAILABLE", "ok" }, receiptOutcomes);
     }
 
     [Fact]
@@ -2878,10 +2887,17 @@ public class GatewayConnectionManagerTests : IDisposable
             factory,
             _registry,
             NullLogger.Instance);
+        var clientChanges = new List<OperatorClientChangedEventArgs>();
+        manager.OperatorClientChanged += (_, args) => clientChanges.Add(args);
 
         await manager.ConnectAsync("gw-1");
         await manager.SwitchGatewayAsync("gw-2");
 
+        Assert.Equal(["gw-1", "gw-2"],
+            clientChanges.Where(args => args.NewClient is not null)
+                .Select(args => Assert.IsType<string>(args.GatewayRecordId)).ToArray());
+        var oldClientChange = Assert.Single(clientChanges, args => args.OldClient is not null);
+        Assert.Equal("gw-1", oldClientChange.OldGatewayRecordId);
         Assert.Equal(["operator-token-1", "operator-token-2"], factory.CreatedCredentials.Select(c => c.Token).ToArray());
         Assert.Equal(
             [_registry.GetIdentityDirectory("gw-1"), _registry.GetIdentityDirectory("gw-2")],
@@ -5487,10 +5503,10 @@ public class GatewayConnectionManagerTests : IDisposable
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        var started = Stopwatch.GetTimestamp();
         while (!condition())
         {
-            if (DateTime.UtcNow >= deadline)
+            if (Stopwatch.GetElapsedTime(started) >= StepTimeout)
                 throw new TimeoutException("Condition was not met before the timeout.");
 
             // slopwatch-ignore: SW004 Test delay is an intentional bounded async wait; replacing it would change the scenario under test.

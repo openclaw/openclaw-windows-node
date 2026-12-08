@@ -1,3 +1,5 @@
+using OpenClaw.Shared;
+
 namespace OpenClaw.Connection;
 
 public static class OperatorScopeHelper
@@ -28,10 +30,13 @@ public static class OperatorScopeHelper
     /// </summary>
     public static bool Satisfies(IReadOnlyList<string> grantedScopes, string requestedScope)
     {
+        if (requestedScope == ReadScope)
+            return OperatorScopePolicy.SatisfiesRead(grantedScopes);
+
         var granted = grantedScopes.Select(scope => scope.Trim()).ToArray();
         return granted.Contains(requestedScope, StringComparer.Ordinal) ||
             granted.Contains(AdminScope, StringComparer.Ordinal) ||
-            (requestedScope is ReadScope or "operator.talk" or "operator.sessions.read" or "operator.sessions.write" &&
+            (requestedScope is "operator.talk" or "operator.sessions.read" or "operator.sessions.write" &&
                 granted.Contains(WriteScope, StringComparer.Ordinal)) ||
             (requestedScope == "operator.sessions.read" &&
                 (granted.Contains(ReadScope, StringComparer.Ordinal) || granted.Contains("operator.sessions.write", StringComparer.Ordinal)));
