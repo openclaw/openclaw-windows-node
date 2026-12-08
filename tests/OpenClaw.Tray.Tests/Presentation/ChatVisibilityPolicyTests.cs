@@ -7,23 +7,26 @@ namespace OpenClaw.Tray.Tests.Presentation;
 public sealed class ChatVisibilityPolicyTests
 {
     private static readonly ViewedChat RenderedA = new("agent:main:a", "main");
+    private static readonly Func<string, ChatDraft?> NoDraft = _ => null;
+
+    private static Func<string, ChatDraft?> Drafts(ChatDraft draft) => key => key == draft.Key ? draft : null;
 
     [Fact]
     public void DeclaredChat_IsTheRequestedChat_EvenBeforeTheComposerRendersIt()
     {
         // Opening chat B from a toast while A is still rendered must never declare A.
         Assert.Equal(new ViewedChat("agent:work:b", "work"),
-            ChatVisibilityPolicy.DeclaredChat(true, "agent:work:b", RenderedA, _ => false, "work"));
+            ChatVisibilityPolicy.DeclaredChat(true, "agent:work:b", RenderedA, NoDraft, "work"));
         Assert.Equal(new ViewedChat("agent:main:a", "main"),
-            ChatVisibilityPolicy.DeclaredChat(true, "agent:main:a", RenderedA, _ => false, null));
+            ChatVisibilityPolicy.DeclaredChat(true, "agent:main:a", RenderedA, NoDraft, null));
     }
 
     [Fact]
     public void DeclaredChat_IsTheRenderedChat_WhenNothingIsRequested()
     {
         // After the composer answered (including its fallback when a chat disappeared elsewhere).
-        Assert.Equal(RenderedA, ChatVisibilityPolicy.DeclaredChat(true, null, RenderedA, _ => false, "work"));
-        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, " ", null, _ => false, "work"));
+        Assert.Equal(RenderedA, ChatVisibilityPolicy.DeclaredChat(true, null, RenderedA, NoDraft, "work"));
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, " ", null, NoDraft, "work"));
     }
 
     [Fact]
@@ -32,18 +35,36 @@ public sealed class ChatVisibilityPolicyTests
         var renderedGlobal = new ViewedChat("global", "work");
 
         Assert.Equal(new ViewedChat("global", "work"),
-            ChatVisibilityPolicy.DeclaredChat(true, "global", renderedGlobal, _ => false, "main"));
+            ChatVisibilityPolicy.DeclaredChat(true, "global", renderedGlobal, NoDraft, "main"));
         Assert.Equal(new ViewedChat("global", "ops"),
-            ChatVisibilityPolicy.DeclaredChat(true, "global", RenderedA, _ => false, "ops"));
+            ChatVisibilityPolicy.DeclaredChat(true, "global", RenderedA, NoDraft, "ops"));
     }
 
     [Fact]
     public void DeclaredChat_IsNothing_ForAnUncreatedDraftOrAHiddenConversation()
     {
-        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, "agent:main:draft-1", RenderedA,
-            key => key == "agent:main:draft-1", "main"));
-        Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, "agent:main:a", RenderedA, _ => false, "main"));
-        Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, null, RenderedA, _ => false, "main"));
+        var draft = ChatDraft.Create("main");
+
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, draft.Key, RenderedA, Drafts(draft), "main"));
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, "agent:main:a", RenderedA, NoDraft, "main"));
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, null, RenderedA, NoDraft, "main"));
+    }
+
+    [Fact]
+    public void DeclaredChat_IsTheGatewaySessionOfARequestedDraft_OnceTheGatewayCreatedIt()
+    {
+        // sessions.create succeeded but the first message was refused, so the draft is not promoted and navigation
+        // can still ask for it by its local key; that must declare the session the composer shows, not clear it.
+        var draft = ChatDraft.Create("work");
+        draft.RememberGatewaySessionKey("agent:work:created");
+        var renderedCreated = new ViewedChat("agent:work:created", "work");
+
+        Assert.Equal(renderedCreated,
+            ChatVisibilityPolicy.DeclaredChat(true, draft.Key, renderedCreated, Drafts(draft), "main"));
+        // Navigating back to it while another chat is still rendered.
+        Assert.Equal(new ViewedChat("agent:work:created", "main"),
+            ChatVisibilityPolicy.DeclaredChat(true, draft.Key, RenderedA, Drafts(draft), "main"));
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(false, draft.Key, renderedCreated, Drafts(draft), "main"));
     }
 
     [Fact]

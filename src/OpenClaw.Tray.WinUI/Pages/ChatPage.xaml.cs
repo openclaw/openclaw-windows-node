@@ -93,10 +93,12 @@ public sealed partial class ChatPage : Page
     /// <summary>The session navigation asked this page to show and the composer has not rendered yet.</summary>
     internal string? RequestedSessionKey => _shownConversation.Requested;
 
-    /// <summary>True for a new-chat draft the Gateway has not created yet.</summary>
-    internal bool IsUncreatedDraft(string sessionKey) =>
-        (_pendingDrafts.TryGetValue(sessionKey, out var draft) && !draft.IsCompleted) ||
-        _reactorHost?.IsUncreatedDraft(sessionKey) == true;
+    /// <summary>
+    /// The new-chat draft with this local key, queued by navigation or opened in the composer; null for a
+    /// Gateway session key. Its <see cref="ChatDraft.GatewaySessionKey"/> is set once the Gateway created it.
+    /// </summary>
+    internal ChatDraft? FindDraft(string sessionKey) =>
+        _pendingDrafts.GetValueOrDefault(sessionKey) ?? _reactorHost?.FindDraft(sessionKey);
 
     /// <summary>
     /// Raised on the UI thread when <see cref="ShowsNativeConversation"/>, <see cref="ComposerChat"/> or

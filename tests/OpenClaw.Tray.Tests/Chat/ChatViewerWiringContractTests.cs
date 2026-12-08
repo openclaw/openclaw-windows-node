@@ -28,6 +28,7 @@ public sealed class ChatViewerWiringContractTests
         var sync = Body(workspace, "private void SyncChatViewers()");
         Assert.Contains("CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible", sync);
         Assert.Contains("ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,", sync);
+        Assert.Contains("_chat.ComposerChat, _chat.FindDraft, SelectedAgentId)", sync);
         Assert.Contains("CurrentApp.ChatNewChatSignal?.Show(this, IsChatVisible", sync);
         Assert.Contains("ChatVisibilityPolicy.ReportedNewChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,", sync);
         Assert.Contains("_chat.ViewedChatChanged += SyncChatViewers;", workspace);
@@ -64,7 +65,8 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains(
             "_pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible",
             page);
-        Assert.Contains("_reactorHost?.IsUncreatedDraft(sessionKey) == true", page);
+        // Drafts queued by navigation and drafts the composer opened itself; the policy reads their Gateway key.
+        Assert.Contains("_pendingDrafts.GetValueOrDefault(sessionKey) ?? _reactorHost?.FindDraft(sessionKey)", page);
         Assert.Contains("onViewedChatChanged: _ =>", page);
         Assert.Contains("internal ShownNewChat? ComposerNewChat => _reactorHost?.NewChat;", page);
         Assert.Matches(@"onNewChatChanged: \(\) =>\s*\{\s*if \(ReferenceEquals\(_reactorHost, mountedHost\)\)\s*ViewedChatChanged\?\.Invoke\(\);", page);

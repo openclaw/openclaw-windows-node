@@ -208,7 +208,7 @@ public sealed partial class WorkspaceWindow : WindowEx
     {
         CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible
             ? ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,
-                _chat.ComposerChat, _chat.IsUncreatedDraft, SelectedAgentId)
+                _chat.ComposerChat, _chat.FindDraft, SelectedAgentId)
             : null);
         CurrentApp.ChatNewChatSignal?.Show(this, IsChatVisible
             ? ChatVisibilityPolicy.ReportedNewChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,

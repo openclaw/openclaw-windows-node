@@ -283,7 +283,8 @@ public sealed class MountedReactorChat(
     internal ViewedChat? ViewedChat => session.ViewedChat;
     /// <summary>The uncreated new-chat draft shown by this mount when it would run on this Gateway; else null.</summary>
     internal ShownNewChat? NewChat => session.NewChat;
-    internal bool IsUncreatedDraft(string sessionKey) => session.Controller.FindDraft(sessionKey) is { IsCompleted: false };
+    /// <summary>The new-chat draft with this local key that the composer still holds; else null.</summary>
+    internal ChatDraft? FindDraft(string sessionKey) => session.Controller.FindDraft(sessionKey);
     internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
 
     internal ChatConversationPanelState ConversationPanels => props.Panels;
