@@ -116,7 +116,7 @@ public sealed class ChatNewChatSignalTests
     }
 
     [Fact]
-    public void SettingTheSameClientAgain_ReportsNothingNew()
+    public void SettingTheSameClientAgain_ReportsNothingNew_AndKeepsTheShownNewChat()
     {
         using var harness = new Harness();
         harness.Signal.Show(harness.Window, Main);
@@ -124,9 +124,13 @@ public sealed class ChatNewChatSignalTests
 
         harness.Signal.SetClient(harness.Client);
         harness.Drain();
-
         Assert.Single(harness.Wire.Calls);
         Assert.Equal(2, harness.Wire.Subscribers);
+
+        // The same Gateway: the new chat is still on screen, so its next connection hears about it.
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new[] { Main, Main }, harness.Wire.Targets);
     }
 
     [Fact]

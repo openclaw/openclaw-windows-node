@@ -200,6 +200,48 @@ public sealed class ChatSessionViewersTests
     }
 
     [Fact]
+    public void NoChangeDuringBackoff_LeavesTheRetryAlone()
+    {
+        // An activation reports the chat already shown, and a surface that shows nothing reports none again:
+        // neither is a change, so neither restarts the backoff nor sends before the retry.
+        using var harness = new Harness();
+        var companion = new object();
+        harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Show(companion, null);
+        harness.Drain();
+        harness.Clock.Advance(TimeSpan.FromSeconds(30) - TimeSpan.FromMilliseconds(1));
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        harness.Drain();
+        Assert.Equal(2, harness.Wire.Calls.Count);
+        Assert.Equal(new[] { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60) }, harness.ScheduledRetries);
+    }
+
+    [Fact]
+    public void NewConnectionDuringBackoff_IsToldAtOnce()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+
+        harness.Wire.Reply = _ => Task.CompletedTask;
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new long[] { 1, 2 }, harness.Wire.Calls.Select(call => call.Epoch));
+
+        harness.Clock.Advance(TimeSpan.FromMinutes(10));
+        harness.Drain();
+        Assert.Equal(2, harness.Wire.Calls.Count);
+    }
+
+    [Fact]
     public void NewerDeclaration_RetiresThePendingOne_AndIgnoresItsLateFailure()
     {
         using var harness = new Harness();
@@ -299,6 +341,24 @@ public sealed class ChatSessionViewersTests
         harness.Drain();
 
         Assert.Empty(harness.Wire.Calls);
+    }
+
+    [Fact]
+    public void SettingTheSameClientAgain_DeclaresNothingNew_AndKeepsTheShownChat()
+    {
+        using var harness = new Harness();
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+
+        harness.Viewers.SetClient(harness.Client);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+        Assert.Equal(2, harness.Wire.Subscribers);
+
+        // The same Gateway: the chat is still on screen, so its next connection is told again.
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new[] { "agent:main:main", "agent:main:main" }, harness.Wire.DeclaredKeys);
     }
 
     [Fact]
