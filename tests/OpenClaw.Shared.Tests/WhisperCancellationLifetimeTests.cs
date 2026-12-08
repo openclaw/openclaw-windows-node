@@ -60,6 +60,7 @@ public sealed class WhisperCancellationLifetimeTests
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             await mutationEntered.Task.WaitAsync(StepTimeout);
 
+            // test-timing-exception: Bounded negative-progress probe while native inference is explicitly held.
             await Task.WhenAny(transcription, modelMutation, Task.Delay(NoEarlyCompletionWindow));
             Assert.False(transcription.IsCompleted,
                 "Transcription completed before native inference exited: " + transcription.Exception);
@@ -74,7 +75,8 @@ public sealed class WhisperCancellationLifetimeTests
             {
                 var error = await Record.ExceptionAsync(() => transcription.WaitAsync(StepTimeout));
                 // Cleanup must drain the processor even when an earlier assertion fails.
-                await native.StateFreed.Task.WaitAsync(StepTimeout);
+                if (native.Started.Task.IsCompletedSuccessfully)
+                    await native.StateFreed.Task.WaitAsync(StepTimeout);
                 if (error is not null && error is not OperationCanceledException)
                     native.TranscriptionError = error;
             }
@@ -119,7 +121,8 @@ public sealed class WhisperCancellationLifetimeTests
         finally
         {
             native.AllowReturn.Set();
-            await native.StateFreed.Task.WaitAsync(StepTimeout);
+            if (native.Started.Task.IsCompletedSuccessfully)
+                await native.StateFreed.Task.WaitAsync(StepTimeout);
             await (disposal ?? processor.DisposeAsync().AsTask()).WaitAsync(StepTimeout);
         }
         Assert.Null(native.NativeError);
