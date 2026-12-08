@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using OpenClawTray.Chat;
 
 namespace OpenClaw.Tray.Tests.Chat;
@@ -89,6 +90,36 @@ public sealed class ChatShownConversationTests
         shown.Mounting(current);
         Assert.False(shown.AwaitingListedChat);
         Assert.Throws<ArgumentNullException>(() => shown.Mounting(null!));
+    }
+
+    [Fact]
+    public void DetachedProvider_IsNotKeptAliveByTheOpenPage_AndAMountAfterItsCollectionWaits()
+    {
+        // The page detaches the provider when its operator client goes away and may stay open for long; the
+        // tracker must not keep that provider, and the history it loaded, alive.
+        var shown = new ChatShownConversation();
+        var detached = MountThenDetach(shown);
+
+        for (var pass = 0; pass < CollectionPassBudget && detached.IsAlive; pass++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(detached.IsAlive);
+        // A collected provider counts as another one.
+        shown.Mounting(new object());
+        Assert.True(shown.AwaitingListedChat);
+    }
+
+    private const int CollectionPassBudget = 100;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference MountThenDetach(ChatShownConversation shown)
+    {
+        var provider = new object();
+        shown.Mounting(provider);
+        return new WeakReference(provider);
     }
 
     [Fact]

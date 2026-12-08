@@ -23,7 +23,9 @@ namespace OpenClawTray.Chat;
 internal sealed class ChatShownConversation
 {
     private bool _handedOff;
-    private object? _provider;
+    // Weak: comparing providers must not keep a detached one, and the history it loaded, alive while the page
+    // stays open. A provider that was collected counts as another provider.
+    private WeakReference<object>? _provider;
 
     /// <summary>The session navigation asked for and the composer has not rendered yet; null otherwise.</summary>
     public string? Requested { get; private set; }
@@ -38,10 +40,13 @@ internal sealed class ChatShownConversation
     public void Mounting(object provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
-        if (_provider is not null && !ReferenceEquals(_provider, provider))
+        if (_provider is not null && !IsPrevious(provider))
             AwaitingListedChat = true;
-        _provider = provider;
+        _provider = new WeakReference<object>(provider);
     }
+
+    private bool IsPrevious(object provider) =>
+        _provider is { } known && known.TryGetTarget(out var previous) && ReferenceEquals(previous, provider);
 
     /// <summary>
     /// The mounted composer projected its inputs; <paramref name="listedChat"/> when it shows a conversation its
