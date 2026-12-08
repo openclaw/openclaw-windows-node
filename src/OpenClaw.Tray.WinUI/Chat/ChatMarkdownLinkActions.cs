@@ -605,6 +605,9 @@ internal sealed class ChatMarkdownLinkActions
 
     private async Task OpenExternallyAsync(RichTextBlock owner, Uri target)
     {
+        if (!ChatBrowserNavigationPolicy.IsAllowed(target))
+            return;
+
         try
         {
             if (await _launchExternal(target)) return;

@@ -156,6 +156,49 @@ public sealed class ReactorMarkdownWebParityProofTests(UIThreadFixture ui)
     }
 
     [Fact]
+    public async Task WebLinks_CredentialedAddressDoesNotOpenTheSystemBrowser()
+    {
+        await ui.ResetContainerAsync();
+        await ui.RunOnUIAsync(async () =>
+        {
+            const string destination = "https://user@example.com/path";
+            var inline = new List<string>();
+            var external = new List<string>();
+            var openExternally = false;
+            var actions = new ChatMarkdownLinkActions(
+                null,
+                uri => { external.Add(uri.AbsoluteUri); return Task.FromResult(true); },
+                uri => { inline.Add(uri.AbsoluteUri); return false; },
+                () => openExternally);
+            using var host = new ReactorHostControl { Width = 520 };
+            var content = ReactorChatTimeline.RenderSafeMarkdown("[Secret](" + destination + ")", null, false, actions);
+            var root = host.Reconciler.Mount(content, static () => { });
+            host.Content = root;
+            ui.Container.Children.Add(host);
+            try
+            {
+                var rich = Assert.Single(FindDescendants<RichTextBlock>(root!));
+                await WaitForRenderedConditionAsync(() => rich.ActualWidth > 0, "the credentialed chat link is laid out");
+                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(rich);
+                var secret = Assert.Single(peer.GetChildren(), child => child.GetName() == "Secret");
+                secret.GetPattern(PatternInterface.Invoke).As<IInvokeProvider>().Invoke();
+                await WaitForRenderedConditionAsync(() => inline.Count == 1, "plain click asks the side panel first");
+                Assert.Equal([destination], inline);
+                Assert.Empty(external);
+
+                openExternally = true;
+                secret.GetPattern(PatternInterface.Invoke).As<IInvokeProvider>().Invoke();
+                Assert.Empty(external);
+            }
+            finally
+            {
+                ui.Container.Children.Remove(host);
+                host.Content = null;
+            }
+        });
+    }
+
+    [Fact]
     public async Task WebLinks_NestedInBoldAndItalicFormattingUseChatActions()
     {
         await ui.ResetContainerAsync();
