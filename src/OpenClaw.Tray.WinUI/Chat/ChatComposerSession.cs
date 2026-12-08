@@ -62,7 +62,7 @@ public sealed class ChatComposerSession : IDisposable
     /// <summary>
     /// The conversation this composer shows, or null before the first projection and while it targets
     /// a new-chat draft the Gateway has not created (the web UI does not declare an uncreated chat). A draft
-    /// the Gateway has created is its session, even before its first message is accepted.
+    /// the Gateway has created is its session, before and after its first message is accepted.
     /// </summary>
     internal ViewedChat? ViewedChat { get; private set; }
 
@@ -126,7 +126,9 @@ public sealed class ChatComposerSession : IDisposable
         Placement?.ApplyInputs(inputs);
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
-        var viewed = inputs.PlacementDraft is { IsCompleted: false } draft
+        // A draft is the session the Gateway created for it, also once its first message was accepted (the
+        // Gateway knows no draft key), and nothing before that.
+        var viewed = inputs.PlacementDraft is { } draft
             ? draft.GatewaySessionKey is { Length: > 0 } created
                 ? new ViewedChat(created, inputs.CurrentThread.AgentId)
                 : null

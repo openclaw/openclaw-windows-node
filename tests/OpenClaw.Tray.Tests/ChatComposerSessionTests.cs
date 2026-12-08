@@ -308,10 +308,11 @@ public sealed class ChatComposerSessionTests
     }
 
     [Fact]
-    public void ViewedChat_FollowsTheShownThread_AndWaitsUntilANewChatDraftIsCreated()
+    public void ViewedChat_FollowsTheShownThread_AndIsANewChatDraftsGatewaySessionOnceCreated()
     {
-        // The projection reports the thread id the composer renders. Workspace declares its navigation
-        // destination first (ChatVisibilityPolicy.DeclaredChat), which after promotion is the Gateway's key.
+        // The projection reports the thread id the composer renders, nothing for a new-chat draft the Gateway
+        // has not created, and then the created session, also once the first message is accepted: the
+        // Gateway knows no draft key, so the declaration never falls back to it before the promoted chat renders.
         var observed = new List<ViewedChat?>();
         using var temp = new TempDirectory();
         var dispatcher = new RecordingUiDispatcher();
@@ -339,13 +340,16 @@ public sealed class ChatComposerSessionTests
         session.ApplyInputs(Shown("agent:main:main", "main"));
         session.ApplyInputs(Shown(draft.Key, "work", draft));
         Assert.Null(session.ViewedChat);
+        draft.RememberGatewaySessionKey("agent:work:created");
+        session.ApplyInputs(Shown(draft.Key, "work", draft));
         draft.MarkCompleted();
         session.ApplyInputs(Shown(draft.Key, "work", draft));
+        session.ApplyInputs(Shown("agent:work:created", "work"));
         session.Dispose();
         session.ApplyInputs(Shown("agent:main:retired", "main"));
 
         Assert.Equal(
-            new ViewedChat?[] { new("agent:main:main", "main"), null, new(draft.Key, "work") },
+            new ViewedChat?[] { new("agent:main:main", "main"), null, new("agent:work:created", "work") },
             observed);
     }
 
