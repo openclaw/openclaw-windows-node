@@ -48,6 +48,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Record pnpm toolchain
+        env:
+          COREPACK_ENABLE_NETWORK: '0'
+          COREPACK_ENABLE_AUTO_PIN: '0'
+        run: |
+          Write-Output "Runner: $env:RUNNER_NAME; account: $(whoami); checkout: $PWD; source: $env:GITHUB_SHA"
+          $commands = @(Get-Command pnpm -All -ErrorAction SilentlyContinue)
+          if ($commands.Count -eq 0) {
+            Write-Output 'pnpm is not available on PATH.'
+            return
+          }
+          $commands | Select-Object Name, CommandType, Source | ConvertTo-Json -Compress
+          $version = (pnpm --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'The selected pnpm version is unavailable without downloading it.' }
+          Write-Output "pnpm version: $version"
       - name: Verify native host and toolchain
         env:
           EXPECTED_SHA: ${{ github.sha }}
