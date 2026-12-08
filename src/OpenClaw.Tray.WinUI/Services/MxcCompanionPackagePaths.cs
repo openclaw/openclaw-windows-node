@@ -20,6 +20,7 @@ internal static class MxcCompanionPackagePaths
         {
             var paths = context.ProtectedPaths.ToList();
             var executorPaths = context.ExecutorPrivatePaths.ToList();
+            var runtimeNamespaces = context.PlatformRuntimeNamespaces.ToList();
             var companions = registeredPackages()
                 .Where(package => !package.IsFramework && !package.IsResourcePackage)
                 .Select(package => (Package: package, Leaf: DataLeaf(package)))
@@ -43,6 +44,7 @@ internal static class MxcCompanionPackagePaths
                     var scratch = ScratchRoot(package, local);
                     executorPaths.Add(scratch);
                     executorPaths.Add(Path.Combine(Path.GetDirectoryName(scratch)!, "FileWorkerCache"));
+                    runtimeNamespaces.Add(Path.GetDirectoryName(scratch)!);
                 }
             }
 
@@ -51,6 +53,7 @@ internal static class MxcCompanionPackagePaths
                 UserFolders = Array.AsReadOnly(context.UserFolders.ToArray()),
                 ProtectedPaths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList().AsReadOnly(),
                 ExecutorPrivatePaths = executorPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList().AsReadOnly(),
+                PlatformRuntimeNamespaces = runtimeNamespaces.Distinct(StringComparer.OrdinalIgnoreCase).ToList().AsReadOnly(),
             };
         }
         catch (Exception ex)

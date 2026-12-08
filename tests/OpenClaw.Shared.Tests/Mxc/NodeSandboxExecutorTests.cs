@@ -47,6 +47,29 @@ public sealed class NodeSandboxExecutorTests : IDisposable
             contextProvider: () => _context, fileWorker: _worker, logger: logger);
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposedExecutorRejectsCommandsAndFilesBeforePlatformLookup(bool fileOperation)
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_TRAY_LOCALAPPDATA_DIR", null);
+        var before = Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order().ToArray();
+        var calls = 0;
+        using var executor = new NodeSandboxExecutor(new(new SettingsData()), () => SettingsDirectory,
+            () => throw new InvalidOperationException("No native probe may run."),
+            spawn: _ => throw new InvalidOperationException("No spawn may run."))
+        {
+            PlatformScratchRootProvider = () => { calls++; throw new IOException("No package lookup may run."); },
+        };
+        executor.Dispose();
+        if (fileOperation)
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => executor.RunFileAsync(Noop()));
+        else
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => new MxcCommandRunner(executor).RunAsync(Command));
+        Assert.Equal(0, calls);
+        Assert.Equal(before, Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

@@ -133,6 +133,7 @@ public sealed class NodeSandboxExecutor : IDisposable
     internal async Task<T> RunAsync<T>(Workload<T> workload, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        _cleanup.ThrowIfDisposed();
         var policy = _policies.Capture();
         if (workload.ExpectedPolicy is not null && workload.ExpectedPolicy != policy.Fingerprint)
             throw Failure("Permissions changed while the command was awaiting approval. Retry for a fresh approval.",

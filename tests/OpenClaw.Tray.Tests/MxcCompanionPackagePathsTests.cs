@@ -37,6 +37,8 @@ public sealed class MxcCompanionPackagePathsTests
     private static string[] RuntimeRoots(MxcCompanionPackage package, string local = Local) =>
         new[] { "Runs", "FileWorkerCache" }.Select(leaf =>
             Path.Combine(local, "Packages", package.FamilyName, "LocalCache", "Local", "OpenClawMxc", leaf)).ToArray();
+    private static string RuntimeNamespace(MxcCompanionPackage package, string local = Local) =>
+        Path.Combine(local, "Packages", package.FamilyName, "LocalCache", "Local", "OpenClawMxc");
 
     [Fact]
     public void CurrentScratchRoot_ConfirmedNoPackageDoesNotReadPackageOrKnownFolder() =>
@@ -101,6 +103,8 @@ public sealed class MxcCompanionPackagePathsTests
         Assert.NotSame(original.ProtectedPaths, snapshot.ProtectedPaths);
         Assert.Equal(original.ExecutorPrivatePaths, snapshot.ExecutorPrivatePaths);
         Assert.NotSame(original.ExecutorPrivatePaths, snapshot.ExecutorPrivatePaths);
+        Assert.Equal(original.PlatformRuntimeNamespaces, snapshot.PlatformRuntimeNamespaces);
+        Assert.NotSame(original.PlatformRuntimeNamespaces, snapshot.PlatformRuntimeNamespaces);
     }
 
     [Fact]
@@ -121,6 +125,7 @@ public sealed class MxcCompanionPackagePathsTests
         var snapshot = MxcCompanionPackagePaths.Capture(Context, () => inventory, () => Local);
         Assert.Equal(Context.ProtectedPaths, snapshot.ProtectedPaths);
         Assert.Empty(snapshot.ExecutorPrivatePaths);
+        Assert.Empty(snapshot.PlatformRuntimeNamespaces);
     }
 
     [Fact]
@@ -132,6 +137,7 @@ public sealed class MxcCompanionPackagePathsTests
 
         Assert.Equal(expected, snapshot.ProtectedPaths);
         Assert.Equal(RuntimeRoots(Store).Concat(RuntimeRoots(Dev)), snapshot.ExecutorPrivatePaths);
+        Assert.Equal(new[] { RuntimeNamespace(Store), RuntimeNamespace(Dev) }, snapshot.PlatformRuntimeNamespaces);
         Assert.All(snapshot.ProtectedPaths.Skip(4), path => Assert.Contains(@"\LocalCache\", path));
     }
 
@@ -156,6 +162,7 @@ public sealed class MxcCompanionPackagePathsTests
 
         Assert.Equal(8, snapshot.ProtectedPaths.Count);
         Assert.Equal(4, snapshot.ExecutorPrivatePaths.Count);
+        Assert.Equal(2, snapshot.PlatformRuntimeNamespaces.Count);
     }
 
     [Theory]
@@ -217,18 +224,21 @@ public sealed class MxcCompanionPackagePathsTests
     }
 
     [Fact]
-    public void FreshCapture_ObservesNewInstallAndDetachesBothContextCollections()
+    public void FreshCapture_ObservesNewInstallAndDetachesMutableInputs()
     {
         var inventory = new List<MxcCompanionPackage> { Store };
         var originalPaths = Context.ProtectedPaths.ToList();
         var originalRuntime = new List<string> { @"C:\fixture\runtime" };
+        var originalNamespaces = new List<string> { @"C:\fixture\platform-runtime" };
         var folders = new List<MxcUserFolder> { new("Profile", @"C:\Users\fixture") };
-        var original = Context with { ProtectedPaths = originalPaths, UserFolders = folders, ExecutorPrivatePaths = originalRuntime };
+        var original = Context with { ProtectedPaths = originalPaths, UserFolders = folders,
+            ExecutorPrivatePaths = originalRuntime, PlatformRuntimeNamespaces = originalNamespaces };
         var first = MxcCompanionPackagePaths.Capture(original, () => inventory, () => Local);
         inventory.Add(Dev);
         var second = MxcCompanionPackagePaths.Capture(original, () => inventory, () => Local);
         originalPaths.Clear();
         originalRuntime.Clear();
+        originalNamespaces.Clear();
         folders.Clear();
 
         Assert.Equal(6, first.ProtectedPaths.Count);
@@ -238,9 +248,13 @@ public sealed class MxcCompanionPackagePathsTests
         Assert.Equal(3, first.ExecutorPrivatePaths.Count);
         Assert.Equal(5, second.ExecutorPrivatePaths.Count);
         Assert.Contains(@"C:\fixture\runtime", first.ExecutorPrivatePaths);
+        Assert.Equal(2, first.PlatformRuntimeNamespaces.Count);
+        Assert.Equal(3, second.PlatformRuntimeNamespaces.Count);
+        Assert.Contains(@"C:\fixture\platform-runtime", first.PlatformRuntimeNamespaces);
         Assert.Throws<NotSupportedException>(() => ((IList<string>)first.ProtectedPaths).Add("mutation"));
         Assert.Throws<NotSupportedException>(() => ((IList<MxcUserFolder>)first.UserFolders).Clear());
         Assert.Throws<NotSupportedException>(() => ((IList<string>)first.ExecutorPrivatePaths).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<string>)first.PlatformRuntimeNamespaces).Clear());
     }
 
     [Theory]
@@ -265,7 +279,8 @@ public sealed class MxcCompanionPackagePathsTests
         var request = MxcRequestBuilder.Build(command, new(), settings, scratch, snapshot);
 
         var devDenies = initializedDevRuntime ? RuntimeRoots(Dev, local) : new[] { devRuntime };
-        Assert.Equal(leaves.Prepend(settings).Concat(RuntimeRoots(Store, local)).Concat(devDenies).Order(),
+        Assert.Equal(leaves.Prepend(settings).Concat(RuntimeRoots(Store, local)).Concat(devDenies).Append(devRuntime)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(),
             request.Filesystem!.DeniedPaths.Order());
         Assert.Equal(scratch, Assert.Single(request.Filesystem.ReadwritePaths));
         Assert.Null(request.Environment);
@@ -308,6 +323,62 @@ public sealed class MxcCompanionPackagePathsTests
                 MxcRequestBuilder.Build(command, settings, settingsDirectory, scratch, context)).Message);
             settings.SandboxCustomFolders.RemoveAt(settings.SandboxCustomFolders.Count - 1);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OtherPackageUploadsStayPrivateWhileSelectedUploadsKeepManagedPolicy(bool development)
+    {
+        using var fixture = new TempDirectory("mxc-companion-uploads-");
+        var local = fixture.Combine("Local");
+        var selected = development ? Dev : Store;
+        var other = development ? Store : Dev;
+        var selectedRoot = RuntimeNamespace(selected, local);
+        var otherRoot = RuntimeNamespace(other, local);
+        var uploads = Path.Combine(selectedRoot, "Uploads-fixture");
+        var otherUploads = Path.Combine(otherRoot, "Uploads-fixture");
+        Directory.CreateDirectory(uploads);
+        Directory.CreateDirectory(otherUploads);
+        var scratch = Path.Combine(selectedRoot, "Runs", "owned", "scratch");
+        Directory.CreateDirectory(scratch);
+        var settingsDirectory = fixture.Combine("settings");
+        var context = MxcCompanionPackagePaths.Capture(Context with { ProtectedPaths = [settingsDirectory] },
+            () => [Store, Dev], () => local);
+        var settings = new SettingsData { SandboxCustomFolders =
+        [
+            new() { Path = Path.Combine(local, "Packages"), Access = SandboxFolderAccess.ReadWrite },
+        ] };
+        var resources = MxcRequestBuilder.ComposeResources(settings, settingsDirectory, scratch, context,
+            MxcFolderAdmission.ReadMetadata);
+        Assert.Contains(otherRoot, resources.DataAccess.ExecutorPrivatePaths);
+        Assert.DoesNotContain(selectedRoot, resources.DataAccess.ExecutorPrivatePaths);
+        Assert.Equal(SandboxFolderAccess.NoAccess, resources.DataAccess.EffectiveAccess(otherUploads));
+        var ordinary = ManagedUploadPolicy.Apply(resources, uploads, owned: true, mutate: false);
+        Assert.Equal(SandboxFolderAccess.ReadOnly, ordinary.DataAccess.EffectiveAccess(uploads));
+        var upload = ManagedUploadPolicy.Apply(resources, uploads, owned: true, mutate: true);
+        Assert.Equal(SandboxFolderAccess.ReadWrite, upload.DataAccess.EffectiveAccess(uploads));
+        Assert.Throws<NotSupportedException>(() =>
+            ManagedUploadPolicy.Apply(resources, otherUploads, owned: true, mutate: true));
+
+        settings.SandboxCustomFolders.Add(new() { Path = otherUploads, Access = SandboxFolderAccess.NoAccess });
+        var redundantDeny = MxcRequestBuilder.ComposeResources(settings, settingsDirectory, scratch, context,
+            MxcFolderAdmission.ReadMetadata);
+        Assert.Equal(SandboxFolderAccess.NoAccess, redundantDeny.DataAccess.EffectiveAccess(otherUploads));
+        Assert.Equal(SandboxFolderAccess.ReadOnly,
+            ManagedUploadPolicy.Apply(redundantDeny, uploads, owned: true, mutate: false).DataAccess.EffectiveAccess(uploads));
+        foreach (var access in new[] { SandboxFolderAccess.ReadOnly, SandboxFolderAccess.ReadWrite })
+        {
+            settings.SandboxCustomFolders[^1] = new() { Path = otherUploads, Access = access };
+            Assert.Contains("private", Assert.Throws<NotSupportedException>(() =>
+                MxcRequestBuilder.ComposeResources(settings, settingsDirectory, scratch, context,
+                    MxcFolderAdmission.ReadMetadata)).Message);
+        }
+        settings.SandboxCustomFolders[^1] = new()
+        { Path = Path.Combine(selectedRoot, "Runs"), Access = SandboxFolderAccess.NoAccess };
+        Assert.Contains("private", Assert.Throws<NotSupportedException>(() =>
+            MxcRequestBuilder.ComposeResources(settings, settingsDirectory, scratch, context,
+                MxcFolderAdmission.ReadMetadata)).Message);
     }
 
     [Fact]
