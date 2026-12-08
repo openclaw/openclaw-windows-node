@@ -56,6 +56,7 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatQuestionDraft.cs" Link="Chat\ChatQuestionDraft.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatRunProgressPresentation.cs" Link="Chat\ChatRunProgressPresentation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatReasoningPresentation.cs" Link="Chat\ChatReasoningPresentation.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSessionDetailsPresentation.cs" Link="Chat\ChatSessionDetailsPresentation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatNoticePresentation.cs" Link="Chat\ChatNoticePresentation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSkillUndoTracker.cs" Link="Chat\ChatSkillUndoTracker.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatToolOutputRecovery.cs" Link="Chat\ChatToolOutputRecovery.cs" />
@@ -95,6 +96,8 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatTimelineAssistantRuns.cs" Link="Chat\ChatTimelineAssistantRuns.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatToolDetailRequest.cs" Link="Chat\ChatToolDetailRequest.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatConversationPanelState.cs" Link="Chat\ChatConversationPanelState.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSessionDetailsState.cs" Link="Chat\ChatSessionDetailsState.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSessionDetailsReader.cs" Link="Chat\ChatSessionDetailsReader.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatLinkReaderResponseParser.cs" Link="Chat\ChatLinkReaderResponseParser.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserNavigationPolicy.cs" Link="Chat\ChatBrowserNavigationPolicy.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatLinkReaderPolicy.cs" Link="Chat\ChatLinkReaderPolicy.cs" />

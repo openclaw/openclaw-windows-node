@@ -275,9 +275,11 @@ public sealed partial class GatewayFixtureUiTests
             run.Gateway.Interactive!.Playback.Pause();
             const string pending = "Unfinished interactive fork proof";
             await run.InvokeAsync("app.chat.send", new { threadId = key, message = pending });
-            var nextList = run.Gateway.Requests.Count(request => request.Method == "sessions.list") + 1;
             run.Gateway.Interactive.Playback.Step();
-            await run.Gateway.WaitForCompletedRequestAsync("sessions.list", occurrence: nextList);
+            // The fork reads the listed run state, so wait until the app has applied it, not just requested it.
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{key}")
+                ?.Current.ItemStatus.Contains("Working", StringComparison.Ordinal) == true,
+                "sidebar parent reports its active run");
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, pending), "active parent turn");
             await OpenSessionMenuAsync(run, key);
             Invoke(FindById(run, "WorkspaceSessionMenuFork")!);

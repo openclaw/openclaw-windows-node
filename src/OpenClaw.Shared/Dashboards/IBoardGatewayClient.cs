@@ -29,6 +29,18 @@ public interface IBoardGatewayClient
     Task<BoardSnapshot> GetBoardAsync(BoardSessionTarget target, int timeoutMs = 15000);
     Task<BoardProgressCard?> GetProgressCardAsync(ProgressCardTarget target, int timeoutMs = 15000) =>
         Task.FromException<BoardProgressCard?>(new NotSupportedException("Progress cards are unavailable."));
+    Task<BoardProgressCard?> GetProgressCardOnConnectionAsync(
+        ProgressCardTarget target, long connectionEpoch, int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+        => Task.FromException<BoardProgressCard?>(new NotSupportedException("Connection-bound progress-card reads are unavailable."));
+    Task<BoardProgressRefreshReceipt> RefreshProgressCardOnConnectionAsync(
+        ProgressCardTarget target, string idempotencyKey, long connectionEpoch, int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+        => Task.FromException<BoardProgressRefreshReceipt>(new NotSupportedException("Progress-card refresh is unavailable."));
+    Task<BoardProgressCard?> ClearProgressCardOnConnectionAsync(
+        ProgressCardTarget target, int expectedRevision, long connectionEpoch, int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+        => Task.FromException<BoardProgressCard?>(new NotSupportedException("Progress-card clearing is unavailable."));
 }
 
 /// <summary>Access facts for the dashboards surface, from the hello scopes and methods.</summary>
@@ -54,6 +66,16 @@ public static class BoardAccessPolicy
     public static bool CanReadProgress(IBoardGatewayClient client) =>
         client.GrantedOperatorScopes.Count > 0 && HasScope(client, ReadScope) &&
         client.AdvertisedServerMethods.Contains("progressCard.get", StringComparer.Ordinal);
+
+    /// <summary>Refresh is a Gateway-side agent action and requires advertised write authority.</summary>
+    public static bool CanRefreshProgress(IBoardGatewayClient client) =>
+        client.GrantedOperatorScopes.Count > 0 && HasScope(client, WriteScope) &&
+        client.AdvertisedServerMethods.Contains("progressCard.refresh", StringComparer.Ordinal);
+
+    /// <summary>Clearing a saved card requires the advertised compare-and-swap write method.</summary>
+    public static bool CanClearProgress(IBoardGatewayClient client) =>
+        client.GrantedOperatorScopes.Count > 0 && HasScope(client, WriteScope) &&
+        client.AdvertisedServerMethods.Contains("progressCard.put", StringComparer.Ordinal);
 
     private static bool HasScope(IBoardGatewayClient client, string scope)
     {

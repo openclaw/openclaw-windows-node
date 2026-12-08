@@ -682,6 +682,10 @@ public sealed partial class GatewayFixtureProtocolTests
         Assert.Equal(800, UsageRow(lower).GetProperty("totalTokens").GetInt32());
         usage.SelectListing(ContextUsageListing.Delayed1200);
         var captured = server.HoldNextSessionList();
+        // A spawnedBy child listing is a separate read: it completes and does not consume the hold.
+        await client.SendWizardRequestAsync("sessions.list", new { spawnedBy = ContextUsageFixture.SessionKey })
+            .WaitAsync(deadline.Token);
+        Assert.False(captured.IsCompleted);
         var delayed = client.SendWizardRequestAsync("sessions.list");
         await captured.WaitAsync(deadline.Token);
         usage.SelectListing(ContextUsageListing.Lower600);

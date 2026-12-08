@@ -41,6 +41,14 @@ internal sealed class ChatToolDetailsProfile(
         }
     }
     internal bool IsAvailable => Snapshot.IsAvailable;
+    internal string? ProfileId
+    {
+        get
+        {
+            if (!Snapshot.IsAvailable) return null;
+            lock (_gate) return _profileId;
+        }
+    }
 
     internal string? BrowserProfileId
     {

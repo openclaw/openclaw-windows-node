@@ -453,7 +453,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler<GatewaySelfInfo>? GatewaySelfUpdated;
     public event EventHandler? SelfProfileChanged;
     public event EventHandler<SessionListChange>? SessionListChanged;
+    public event EventHandler<SessionListChange>? SessionProcessesChanged;
     public event EventHandler<JsonElement>? CronEventReceived;
+    public event EventHandler? CronInventoryChanged;
     public event EventHandler<JsonElement>? CronListUpdated;
     public event EventHandler<JsonElement>? CronStatusUpdated;
     public event EventHandler<JsonElement>? CronRunsUpdated;
@@ -2106,6 +2108,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public Task<JsonElement> SendWizardRequestOnConnectionAsync(
         string method, object? parameters, long connectionEpoch, int timeoutMs = 30000) =>
         SendResponseRequestAsync(method, parameters, timeoutMs, connectionEpoch);
+
+    public Task<JsonElement> SendWizardRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, int timeoutMs, CancellationToken cancellationToken) =>
+        SendResponseRequestAsync(method, parameters, timeoutMs, connectionEpoch, cancellationToken);
 
     public Task<JsonElement> SendLinkReaderRequestOnConnectionAsync(
         string method, object? parameters, long connectionEpoch, int timeoutMs,
@@ -4371,6 +4377,16 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 break;
             case "session":
                 ScheduleSessionRefresh(sourceConnectionGeneration);
+                break;
+            case "cron.inventory.changed":
+                CronInventoryChanged?.Invoke(this, EventArgs.Empty);
+                break;
+            case "sessions.processes.changed":
+                if (root.TryGetProperty("payload", out var processesPayload)
+                    && processesPayload.ValueKind == JsonValueKind.Object
+                    && GetString(processesPayload, "sessionKey") is { } processesSessionKey)
+                    SessionProcessesChanged?.Invoke(this,
+                        new SessionListChange("processes", processesSessionKey, GetString(processesPayload, "agentId")));
                 break;
             case "node.pair.requested":
             case "node.pair.resolved":

@@ -289,6 +289,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         return (token.SessionId, token.ReplacementGeneration);
     }
 
+    internal long GetResetGeneration(string threadId) =>
+        _state.GetResetGeneration(threadId);
+
     internal Task<ModelsListInfo?> RequestSessionModelsListAsync(string sessionKey) =>
         _bridge.RequestSessionModelsListAsync(sessionKey);
 
@@ -1493,6 +1496,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         _bridge.ResolveAssistantMediaAsync(sessionKey, media, cancellationToken);
 
     internal long? ToolOutputConnectionEpoch => _bridge.ChatMessageReadConnectionEpoch;
+    internal IOperatorGatewayClient? OperatorClient => _bridge.OperatorClient;
+    internal OpenClaw.Shared.Dashboards.IBoardGatewayClient? BoardClient => _bridge.BoardClient;
+    internal string? AuthenticatedProfileId => _bridge.AuthenticatedProfileId;
     internal Task<SessionFileList> ListSessionFilesAsync(string sessionKey) => _bridge.ListSessionFilesAsync(sessionKey);
     internal ChatToolDetailsProfileState ToolDetailsProfileState => _bridge.ToolDetailsProfileState;
     internal ChatToolDetailsProfileState ReadToolDetailsProfileState() => ToolDetailsProfileState;

@@ -1,4 +1,5 @@
 using OpenClaw.Shared;
+using OpenClaw.Shared.Dashboards;
 using OpenClawTray.Services;
 using System.Text.Json;
 
@@ -12,6 +13,9 @@ namespace OpenClawTray.Chat;
 public interface IChatGatewayBridge : IDisposable
 {
     bool IsConnected { get; }
+    IOperatorGatewayClient? OperatorClient => null;
+    IBoardGatewayClient? BoardClient => null;
+    string? AuthenticatedProfileId => null;
     bool IsLinkReaderMethodAdvertised(string method) => false;
     IReadOnlyList<ControlUiLinkReaderDescriptor> AdvertisedControlUiLinkReaders =>
         Array.Empty<ControlUiLinkReaderDescriptor>();
@@ -308,6 +312,9 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
     }
 
     public bool IsConnected => _client.IsConnectedToGateway;
+    public IOperatorGatewayClient OperatorClient => _client;
+    public IBoardGatewayClient BoardClient => _client;
+    public string? AuthenticatedProfileId => _toolDetailsProfile.ProfileId;
     public bool IsLinkReaderMethodAdvertised(string method) =>
         !string.IsNullOrWhiteSpace(method) &&
         CanReadLinkMetadata() &&

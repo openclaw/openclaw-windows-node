@@ -44,6 +44,8 @@ internal sealed class ChatConversationPanelState
     internal const string FileSlot = "file";
     private object? _provider;
     private string? _session;
+    private string? _sessionId;
+    private long _resetGeneration;
     private long _connectionGeneration;
     private long _timelineGeneration;
     private long _historyRevision;
@@ -78,6 +80,8 @@ internal sealed class ChatConversationPanelState
         }
     }
     internal ChatToolDetailRequest? Details { get; private set; }
+    /// <summary>The header Details card's intent and placement for this chat mount.</summary>
+    internal ChatSessionDetailsState SessionDetails { get; } = new();
     internal BoardSessionTarget? Dashboard { get; private set; }
     /// <summary>The selection came from an automatic reveal: show it beside a wide conversation only, without focus.</summary>
     internal bool Passive { get; private set; }
@@ -127,6 +131,8 @@ internal sealed class ChatConversationPanelState
     /// without searching the chat's visual tree. Opaque here so this state stays free of UI types.
     /// </summary>
     internal object? TabStrip { get; private set; }
+    /// <summary>The mounted conversation column, published like <see cref="TabStrip"/> so chrome can stay over it.</summary>
+    internal object? Conversation { get; private set; }
     /// <summary>Host-reported: the panel header shares the window's caption row and the panel reaches the window top.</summary>
     internal bool JoinsTitleRow { get; private set; }
 
@@ -144,6 +150,16 @@ internal sealed class ChatConversationPanelState
     internal static bool IsBrowserSlot(string slot) =>
         slot.StartsWith(BrowserSlotPrefix, StringComparison.Ordinal);
 
+    internal ChatConversationPanelState()
+    {
+        // Registered before any observer, so chrome handling this event already sees the card's new placement.
+        Changed += () =>
+        {
+            SessionDetails.SetConversationVisible(!Presented || !Narrow && !Expanded);
+            SessionDetails.SetTitleRowHeight(TitleRowHeight);
+        };
+    }
+
     /// <summary>
     /// Provider/session replacement discards all tabs. Connection or history
     /// replacement discards details and subagents but keeps the session
@@ -156,7 +172,7 @@ internal sealed class ChatConversationPanelState
         long timelineGeneration, long historyRevision, IReadOnlyList<ChatTimelineItem> entries,
         Func<bool> isCurrent, long profileRevision = 0, Func<bool>? subagentsCurrent = null,
         string? browserProfileId = null, bool browserProfileIsRefreshing = false,
-        bool browserProfileIsRetired = false)
+        bool browserProfileIsRetired = false, string? sessionId = null, long resetGeneration = 0)
     {
         var selectedBefore = Selected;
         if (!ReferenceEquals(_provider, provider) || _session != session)
@@ -200,18 +216,6 @@ internal sealed class ChatConversationPanelState
                     _browserProfileId = browserProfileId;
                 _browserProfileVerified = browserProfileId is not null;
                 _browserProfileIsRefreshing = browserProfileIsRefreshing;
-                if (_connectionGeneration != connectionGeneration || _timelineGeneration != timelineGeneration ||
-                    _historyRevision != historyRevision)
-                {
-                    if (_connectionGeneration != connectionGeneration)
-                        RetireReaderRequests();
-                    Remove(DetailsSlot);
-                    Remove(SubagentsSlot);
-                    Remove(FilesSlot);
-                    // A file read depends on the session and connection, not on which history page is loaded.
-                    if (_connectionGeneration != connectionGeneration) Remove(FileSlot);
-                    changed = true;
-                }
                 if (profileBecameUnverified)
                 {
                     RetireReaderRequests();
@@ -222,11 +226,25 @@ internal sealed class ChatConversationPanelState
                     changed = true;
                 }
             }
+            if (_connectionGeneration != connectionGeneration || _timelineGeneration != timelineGeneration ||
+                _historyRevision != historyRevision || _sessionId != sessionId || _resetGeneration != resetGeneration)
+            {
+                if (_connectionGeneration != connectionGeneration)
+                    RetireReaderRequests();
+                Remove(DetailsSlot);
+                Remove(SubagentsSlot);
+                Remove(FilesSlot);
+                // A file read depends on the session and connection, not on which history page is loaded.
+                if (_connectionGeneration != connectionGeneration) Remove(FileSlot);
+                changed = true;
+            }
             if (changed) Revision++;
         }
 
         _provider = provider;
         _session = session;
+        _sessionId = sessionId;
+        _resetGeneration = resetGeneration;
         _connectionGeneration = connectionGeneration;
         _timelineGeneration = timelineGeneration;
         _historyRevision = historyRevision;
@@ -792,6 +810,14 @@ internal sealed class ChatConversationPanelState
         Changed?.Invoke();
     }
 
+    /// <summary>The panel host publishes or withdraws its mounted conversation column.</summary>
+    internal void SetConversation(object? conversation)
+    {
+        if (ReferenceEquals(Conversation, conversation)) return;
+        Conversation = conversation;
+        Changed?.Invoke();
+    }
+
     /// <summary>
     /// Adopts a user drag order from the native tab strip. Only a permutation of the open tabs is
     /// accepted, so a stale order from before an open or close cannot add, drop or resurrect a tab.
@@ -871,6 +897,8 @@ internal sealed class ChatConversationPanelState
         _tabs.Clear();
         Selected = null;
         Details = null;
+        _sessionId = null;
+        _resetGeneration = 0;
         File = null;
         _browserTabs.Clear();
         SelectedBrowserTabId = null;
