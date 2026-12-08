@@ -14,6 +14,12 @@ namespace OpenClaw.Tray.Tests.Chat;
 /// </summary>
 public sealed class ChatSessionViewersTests
 {
+    private const string StepTimeoutVariable = "OPENCLAW_TRAY_TEST_SESSION_VIEWERS_TIMEOUT_SECONDS";
+    // Hang guard for a failure handled on the thread pool (the test thread has a synchronization context), which
+    // a loaded runner can starve for seconds; it never gates behavior.
+    private static readonly TimeSpan StepTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(StepTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
     private static readonly ViewedChat MainChat = new("agent:main:main", "main");
     private static readonly ViewedChat OtherChat = new("agent:main:other", "main");
     private static readonly ViewedChat ThirdChat = new("agent:main:third", "main");
@@ -289,7 +295,7 @@ public sealed class ChatSessionViewersTests
         harness.Viewers.Show(harness.Window, hide ? null : ThirdChat);
         // The test thread has a synchronization context, so the failure is handled on the thread pool.
         pending.SetException(new InvalidOperationException("UNAVAILABLE"));
-        Assert.Equal(TimeSpan.FromSeconds(30), await retryScheduled.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(TimeSpan.FromSeconds(30), await retryScheduled.Task.WaitAsync(StepTimeout));
         Assert.Equal(1, harness.PendingPosts);
         harness.Drain();
 
