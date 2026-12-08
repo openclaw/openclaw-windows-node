@@ -15,26 +15,32 @@ public sealed class SetupTargetAdmissionContractTests
         var normalized = app.Replace("\r\n", "\n");
 
         // Admission follows the app-owned WSL target: a remote or SSH gateway must start without it.
-        Assert.Contains(
-            """
-                    var startupGateway = _gatewayRegistry?.GetActive();
-                    var requiresTargetAdmission =
-                        startupGateway is not null &&
-                        GatewayRecordEditing.ResolveManagedDistroName(startupGateway) is not null;
-            """,
-            normalized,
+        // Line-level assertions keep this independent of checkout line endings and indentation.
+        var startupGateway = normalized.IndexOf(
+            "var startupGateway = _gatewayRegistry?.GetActive();",
             StringComparison.Ordinal);
+        Assert.True(startupGateway > 0, "Startup must read the active gateway record for admission.");
 
-        Assert.Contains(
-            """
-                    if (!requiresTargetAdmission || TryAdmitSetupTarget(out var setupTargetMessage))
-                    {
-                        StartGatewayConsumers();
-                    }
-                    else
-            """,
-            normalized,
+        var requiresAdmission = normalized.IndexOf(
+            "var requiresTargetAdmission =",
             StringComparison.Ordinal);
+        Assert.True(requiresAdmission > startupGateway, "Admission must be computed from that record.");
+
+        var managedDistro = normalized.IndexOf(
+            "GatewayRecordEditing.ResolveManagedDistroName(startupGateway) is not null;",
+            StringComparison.Ordinal);
+        Assert.True(
+            managedDistro > requiresAdmission && managedDistro - requiresAdmission < 400,
+            "Target admission must key on the setup-managed distro, not on every gateway.");
+
+        var gate = normalized.IndexOf(
+            "if (!requiresTargetAdmission || TryAdmitSetupTarget(out var setupTargetMessage))",
+            StringComparison.Ordinal);
+        Assert.True(gate > managedDistro, "The consumers must start when no managed target is in play.");
+        var consumers = normalized.IndexOf("StartGatewayConsumers();", gate, StringComparison.Ordinal);
+        Assert.True(
+            consumers > gate && consumers - gate < 200,
+            "The admitted branch must start the gateway consumers.");
 
         var retry = app.IndexOf("private async Task RetrySetupTargetAdmissionAsync()", StringComparison.Ordinal);
         Assert.True(retry > 0, "Deferred gateway consumers need a bounded admission retry.");
