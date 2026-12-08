@@ -121,7 +121,7 @@ public static class ReactorChatHostExtensions
         Action<string, string>? onSessionPromoted = null,
         Action? onComposerChanged = null,
         Action<ViewedChat?>? onViewedChatChanged = null,
-        Action? onNewChatChanged = null)
+        Action? onDeclarationChanged = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(composerFactory);
@@ -168,7 +168,7 @@ public static class ReactorChatHostExtensions
             SessionPromoted: onSessionPromoted,
             ComposerChanged: onComposerChanged,
             ViewedChatChanged: onViewedChatChanged,
-            NewChatChanged: onNewChatChanged);
+            DeclarationChanged: onDeclarationChanged);
         return composerFactory.Create(provider, hostActions, initialMuted);
     }
 

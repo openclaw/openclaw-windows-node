@@ -1015,6 +1015,50 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
+    public async Task CreatedDraftWhoseFirstSendIsRefused_IsDeclaredWithoutNewInputs()
+    {
+        // sessions.create succeeded and chat.send was refused. Only the composer re-renders (its inputs are not
+        // projected again), but the chat exists now: the composer declares it by its Gateway key and asks the host
+        // to re-sync. That is no newly rendered conversation, so it is not reported as one.
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementDraft = draft
+        });
+        Assert.Null(context.Session.ViewedChat);
+        var rendered = context.RenderedChats.Count;
+        var declarations = context.DeclarationChanges;
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(false);
+        context.Vm.SetDraft("refused first message");
+
+        Assert.False(await context.Composer.SendAsync());
+
+        Assert.Equal("agent:main:gateway-default", draft.GatewaySessionKey);
+        Assert.False(draft.IsCompleted);
+        Assert.Equal(new ViewedChat("agent:main:gateway-default", "main"), context.Session.ViewedChat);
+        Assert.Null(context.Session.NewChat);
+        Assert.Equal(rendered, context.RenderedChats.Count);
+        Assert.Equal(declarations + 1, context.DeclarationChanges);
+    }
+
+    [Fact]
+    public void ProjectionReportsTheChatItRenders_ThoughThePlacementChangesFirst()
+    {
+        // Placement.ApplyInputs raises Placement.Changed inline, before the projection reports what it renders.
+        // A rendered answer ends a navigation request, so that change must not reach the host as a re-sync.
+        using var context = new Context();
+
+        context.Session.ApplyInputs(Inputs("agent:main:other"));
+
+        Assert.Equal(new ViewedChat?[] { new(Key, "main"), new("agent:main:other", "main") }, context.RenderedChats);
+        Assert.Equal(0, context.DeclarationChanges);
+    }
+
+    [Fact]
     public async Task DraftSendDeferredByActiveResponse_KeepsDraftAndDoesNotPromote()
     {
         using var context = new Context();
@@ -2082,6 +2126,8 @@ public sealed class ChatPlacementControllerTests
         internal ChatComposerController Composer { get; }
         internal ChatComposerSession Session { get; }
         internal List<(string DraftKey, string SessionKey)> PromotedSessions { get; } = [];
+        internal List<ViewedChat?> RenderedChats { get; } = [];
+        internal int DeclarationChanges { get; private set; }
         internal Action<string>? SessionCreated { get; set; }
         internal Action<string, string>? SessionPromoted { get; set; }
 
@@ -2101,7 +2147,9 @@ public sealed class ChatPlacementControllerTests
                 {
                     PromotedSessions.Add((draftKey, sessionKey));
                     SessionPromoted?.Invoke(draftKey, sessionKey);
-                });
+                },
+                ViewedChatChanged: RenderedChats.Add,
+                DeclarationChanged: () => DeclarationChanges++);
             Vm = new(dispatcher, false);
             Placement = new(Gateway, dispatcher, timeProvider);
             Composer = new(Vm, Port, actions, Placement);

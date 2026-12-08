@@ -364,7 +364,7 @@ public sealed class ChatComposerSessionTests
         using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
         var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
         using var session = factory.Create(new FakeChatDataProviderForComposerTests(),
-            new ChatComposerHostActions(null, null, null, null, NewChatChanged: () => changes++), false);
+            new ChatComposerHostActions(null, null, null, null, DeclarationChanged: () => changes++), false);
         var draft = ChatDraft.Create("work");
         ChatComposerInputs Shown(string threadId, string? agentId, string? model, ChatDraft? placementDraft) =>
             MakeInputs(threadId) with

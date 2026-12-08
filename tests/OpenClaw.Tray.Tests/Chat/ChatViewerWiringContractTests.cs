@@ -69,7 +69,8 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains("_pendingDrafts.GetValueOrDefault(sessionKey) ?? _reactorHost?.FindDraft(sessionKey)", page);
         Assert.Contains("onViewedChatChanged: _ =>", page);
         Assert.Contains("internal ShownNewChat? ComposerNewChat => _reactorHost?.NewChat;", page);
-        Assert.Matches(@"onNewChatChanged: \(\) =>\s*\{\s*if \(ReferenceEquals\(_reactorHost, mountedHost\)\)\s*ViewedChatChanged\?\.Invoke\(\);", page);
+        // A declaration change without a render only re-syncs; it does not end a navigation request.
+        Assert.Matches(@"onDeclarationChanged: \(\) =>\s*\{\s*if \(ReferenceEquals\(_reactorHost, mountedHost\)\)\s*ViewedChatChanged\?\.Invoke\(\);\s*\}\);", page);
         foreach (var owner in new[] { "internal void SuspendSurface()", "internal void Initialize(Window ownerWindow)" })
             Assert.Contains("ViewedChatChanged?.Invoke();", Body(page, owner));
         // After a switch to another saved Gateway, the previous Gateway's conversation is not the new one's

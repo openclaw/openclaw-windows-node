@@ -62,7 +62,10 @@ public sealed class ChatComposerSession : IDisposable
     /// <summary>
     /// The conversation this composer shows, or null before the first projection and while it targets
     /// a new-chat draft the Gateway has not created (the web UI does not declare an uncreated chat). A draft
-    /// the Gateway has created is its session, before and after its first message is accepted.
+    /// the Gateway has created is its session, before and after its first message is accepted. A projection
+    /// reports a change with <see cref="ChatComposerHostActions.ViewedChatChanged"/>; a send that creates the
+    /// shown draft's session without new inputs reports it with
+    /// <see cref="ChatComposerHostActions.DeclarationChanged"/>.
     /// </summary>
     internal ViewedChat? ViewedChat { get; private set; }
 
@@ -75,30 +78,50 @@ public sealed class ChatComposerSession : IDisposable
     internal ShownNewChat? NewChat { get; private set; }
 
     private ChatComposerInputs? _lastInputs;
+    private bool _applyingInputs;
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs args) =>
         ViewModel.ApplySandboxSettings(args.Snapshot);
 
-    // A location change does not re-project the composer inputs; it can move the draft off this Gateway.
+    // A location change does not re-project the composer inputs. It can move the draft off this Gateway, and a
+    // send can create the shown draft's Gateway session without new inputs (after a refused first message only
+    // the composer re-renders). Neither renders another conversation, so the host re-syncs without ending a
+    // navigation request. A change raised while ApplyInputs runs is left to that projection.
     private void OnPlacementChanged()
     {
-        if (Volatile.Read(ref _disposed) != 0) return;
-        UpdateNewChat(_lastInputs);
+        if (Volatile.Read(ref _disposed) != 0 || _applyingInputs || _lastInputs is not { } inputs) return;
+        var viewedChanged = UpdateViewedChat(inputs);
+        if (UpdateNewChat(inputs) || viewedChanged)
+            HostActions.DeclarationChanged?.Invoke();
     }
 
-    private void UpdateNewChat(ChatComposerInputs? inputs)
+    // A draft is the session the Gateway created for it, also once its first message was accepted (the Gateway
+    // knows no draft key), and nothing before that.
+    private bool UpdateViewedChat(ChatComposerInputs inputs)
     {
-        // A draft the Gateway has not created, that names its agent and would run on this Gateway. A
-        // Gateway-default draft projects the displayed thread's agent, not the one the Gateway will pick.
-        var newChat = inputs?.PlacementDraft is { IsCompleted: false, GatewaySessionKey: null } draft &&
+        var viewed = inputs.PlacementDraft is { } draft
+            ? draft.GatewaySessionKey is { Length: > 0 } created
+                ? new ViewedChat(created, inputs.CurrentThread.AgentId)
+                : null
+            : new ViewedChat(inputs.CurrentThread.Id, inputs.CurrentThread.AgentId);
+        if (viewed == ViewedChat) return false;
+        ViewedChat = viewed;
+        return true;
+    }
+
+    // A draft the Gateway has not created, that names its agent and would run on this Gateway. A Gateway-default
+    // draft projects the displayed thread's agent, not the one the Gateway will pick.
+    private bool UpdateNewChat(ChatComposerInputs inputs)
+    {
+        var newChat = inputs.PlacementDraft is { IsCompleted: false, GatewaySessionKey: null } draft &&
             !draft.UsesGatewayDefaultAgent &&
             draft.PlacementSelection?.Environment.IsLocal != false &&
             NewChatTarget.Create(inputs.CurrentThread.AgentId, inputs.CurrentThread.Model) is { } target
                 ? new ShownNewChat(draft.Key, target)
                 : null;
-        if (newChat == NewChat) return;
+        if (newChat == NewChat) return false;
         NewChat = newChat;
-        HostActions.NewChatChanged?.Invoke();
+        return true;
     }
 
     private void OnSandboxStatusChanged(object? sender, SandboxStatusSnapshot snapshot) =>
@@ -109,7 +132,6 @@ public sealed class ChatComposerSession : IDisposable
     internal void ApplyInputs(ChatComposerInputs inputs)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
-        // Placement.ApplyInputs below can raise Placement.Changed; it must see these inputs.
         _lastInputs = inputs;
         var previousInputs = ViewModel.Inputs;
         var previousThread = previousInputs?.CurrentThread.Id;
@@ -123,22 +145,23 @@ public sealed class ChatComposerSession : IDisposable
             (previousInputs is null || previousInputs.PlacementTargetIsNew ||
              !string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal)))
             Controller.AdmitMaterializedSession(inputs.CurrentThread.Id);
-        Placement?.ApplyInputs(inputs);
+        // Placement.ApplyInputs raises Placement.Changed inline. This projection reports the conversation it
+        // renders itself below (a rendered answer ends a navigation request), so that change is no re-sync.
+        _applyingInputs = true;
+        try
+        {
+            Placement?.ApplyInputs(inputs);
+        }
+        finally
+        {
+            _applyingInputs = false;
+        }
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
-        // A draft is the session the Gateway created for it, also once its first message was accepted (the
-        // Gateway knows no draft key), and nothing before that.
-        var viewed = inputs.PlacementDraft is { } draft
-            ? draft.GatewaySessionKey is { Length: > 0 } created
-                ? new ViewedChat(created, inputs.CurrentThread.AgentId)
-                : null
-            : new ViewedChat(inputs.CurrentThread.Id, inputs.CurrentThread.AgentId);
-        if (viewed != ViewedChat)
-        {
-            ViewedChat = viewed;
-            HostActions.ViewedChatChanged?.Invoke(viewed);
-        }
-        UpdateNewChat(inputs);
+        if (UpdateViewedChat(inputs))
+            HostActions.ViewedChatChanged?.Invoke(ViewedChat);
+        if (UpdateNewChat(inputs))
+            HostActions.DeclarationChanged?.Invoke();
     }
 
     internal void SetHostVisible(bool visible)

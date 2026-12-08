@@ -32,5 +32,9 @@ internal sealed record ChatComposerHostActions(
     Action<string>? SessionCreated = null,
     Action<string, string>? SessionPromoted = null,
     Action? ComposerChanged = null,
+    // ViewedChatChanged: a projection of new inputs changed ChatComposerSession.ViewedChat, so the composer
+    // rendered that conversation. DeclarationChanged: what the composer declares or reports to the Gateway
+    // changed without such a render (its new-chat report, or a send created the shown draft's session); the
+    // host only re-syncs.
     Action<ViewedChat?>? ViewedChatChanged = null,
-    Action? NewChatChanged = null);
+    Action? DeclarationChanged = null);

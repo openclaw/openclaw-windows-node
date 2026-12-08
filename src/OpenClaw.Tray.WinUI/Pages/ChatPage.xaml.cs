@@ -842,7 +842,7 @@ public sealed partial class ChatPage : Page
                 _shownConversation.ComposerRendered();
                 ViewedChatChanged?.Invoke();
             },
-            onNewChatChanged: () =>
+            onDeclarationChanged: () =>
             {
                 if (ReferenceEquals(_reactorHost, mountedHost))
                     ViewedChatChanged?.Invoke();
