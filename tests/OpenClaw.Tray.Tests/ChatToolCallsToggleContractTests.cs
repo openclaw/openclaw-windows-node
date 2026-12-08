@@ -75,6 +75,21 @@ public sealed class ChatToolCallsToggleContractTests
     }
 
     [Fact]
+    public void ChatLinkSettingsToggles_BindAccessibleNamesToNamedCards()
+    {
+        var page = Read("src", "OpenClaw.Tray.WinUI", "Pages", "SettingsPage.xaml");
+
+        Assert.Contains("x:Name=\"SettingsRow_ChatLinksExternally\"", page);
+        Assert.Contains(
+            "AutomationProperties.Name=\"{Binding Header, ElementName=SettingsRow_ChatLinksExternally}\"",
+            page);
+        Assert.Contains("x:Name=\"SettingsRow_ChatLinkPreviews\"", page);
+        Assert.Contains(
+            "AutomationProperties.Name=\"{Binding Header, ElementName=SettingsRow_ChatLinkPreviews}\"",
+            page);
+    }
+
+    [Fact]
     public void HistoryLoadingAndFailureStates_HaveStableAutomationIds()
     {
         var timeline = Read("src", "OpenClaw.Tray.WinUI", "Chat", "ReactorChatTimeline.cs");

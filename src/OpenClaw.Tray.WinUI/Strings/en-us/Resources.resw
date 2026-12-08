@@ -5932,6 +5932,18 @@ Open Channels in the web dashboard.</value>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copied to clipboard.</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Check the identity status. If it shows an error, resolve it and reopen the device identity section. Then try copying {0} again.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>The clipboard is unavailable. Close any app holding the clipboard and try copying {0} again.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>No device key file</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Device identity could not be read. Open the diagnostics log for details.</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Node Sandbox unavailable: host fallback</value>
   </data>
@@ -6612,6 +6624,31 @@ Open Channels in the web dashboard.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 queued message</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Copied</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Copy failed</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Open in default browser</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Open in side panel</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Copy link</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Browser</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Loading link preview</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>This preview is unavailable</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Showing saved information</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Back</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Forward</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Reload</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Open in default browser</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Copy link</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Go</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>The in-app browser could not start.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>The in-app browser stopped responding. Open the page in your default browser.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Downloads are not available in the in-app browser. Open the page in your default browser to download it.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>The in-app browser supports up to 10 tabs. Open this page in your default browser.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Enter an HTTP or HTTPS address.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows could not open the link.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>The link could not be copied.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Open links in default browser</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Open chat links outside Companion instead of in the side panel.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Show link previews on hover</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Fetch and show a small preview after hovering over a chat link.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Effort</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Faster</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Smarter</value></data>
@@ -10479,6 +10516,7 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Refresh</value></data>
   <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>Dashboard</value></data>
   <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>Show side panel</value></data>
+  <data name="WorkspaceShell_SessionDetails" xml:space="preserve"><value>Details</value></data>
   <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>Minimize side panel</value></data>
   <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>Expand side panel</value></data>
   <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>Restore split</value></data>
@@ -10486,6 +10524,58 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>Files this session edited or read.</value></data>
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Follow delegated work from this conversation.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets and tabs this session published.</value></data>
+  <data name="Chat_SessionDetails_Title" xml:space="preserve"><value>Session details</value></data>
+  <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Environment</value></data>
+  <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Repository</value></data>
+  <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Branch</value></data>
+  <data name="Chat_SessionDetails_People" xml:space="preserve"><value>People</value></data>
+  <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Owner</value></data>
+  <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Created by</value></data>
+  <data name="Chat_SessionDetails_PersonParticipant" xml:space="preserve"><value>Participant</value></data>
+  <data name="Chat_SessionDetails_DiffSummary" xml:space="preserve"><value>{0} additions, {1} deletions</value></data>
+  <data name="Chat_SessionDetails_ChildRosterPartial" xml:space="preserve"><value>Some subagents may not be shown.</value></data>
+  <data name="Chat_SessionDetails_Subagents" xml:space="preserve"><value>Subagents</value></data>
+  <data name="Chat_SessionDetails_Processes" xml:space="preserve"><value>Processes</value></data>
+  <data name="Chat_SessionDetails_Process" xml:space="preserve"><value>Process</value></data>
+  <data name="Chat_SessionDetails_Started" xml:space="preserve"><value>Started</value></data>
+  <data name="Chat_SessionDetails_ProcessListTruncated" xml:space="preserve"><value>The process list is incomplete.</value></data>
+  <data name="Chat_SessionDetails_Outputs" xml:space="preserve"><value>Outputs</value></data>
+  <data name="Chat_SessionDetails_ShowSection" xml:space="preserve"><value>Show {0}</value></data>
+  <data name="Chat_SessionDetails_HideSection" xml:space="preserve"><value>Hide {0}</value></data>
+  <data name="Chat_SessionDetails_Retry" xml:space="preserve"><value>Try again</value></data>
+  <data name="Chat_SessionDetails_OutputListPartial" xml:space="preserve"><value>More outputs may be available.</value></data>
+  <data name="Chat_SessionDetails_Progress" xml:space="preserve"><value>Task progress</value></data>
+  <data name="Chat_SessionDetails_Automations" xml:space="preserve"><value>Automations</value></data>
+  <data name="Chat_SessionDetails_AutomationPaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="Chat_SessionDetails_AutomationRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="Chat_SessionDetails_AutomationNeedsAttention" xml:space="preserve"><value>Needs attention</value></data>
+  <data name="Chat_SessionDetails_NextRun" xml:space="preserve"><value>Next run</value></data>
+  <data name="Chat_SessionDetails_AutomationListPartial" xml:space="preserve"><value>The automation list is incomplete.</value></data>
+  <data name="Chat_SessionDetails_Runtime" xml:space="preserve"><value>Runtime</value></data>
+  <data name="Chat_SessionDetails_ProgressStepCompleted" xml:space="preserve"><value>Completed</value></data>
+  <data name="Chat_SessionDetails_ProgressStepInProgress" xml:space="preserve"><value>In progress</value></data>
+  <data name="Chat_SessionDetails_ProgressStepPending" xml:space="preserve"><value>Pending</value></data>
+  <data name="Chat_SessionDetails_ProgressPaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="Chat_SessionDetails_ProgressRefresh" xml:space="preserve"><value>Refresh progress</value></data>
+  <data name="Chat_SessionDetails_ProgressClear" xml:space="preserve"><value>Clear progress</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshing" xml:space="preserve"><value>Refreshing…</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>Refresh was not confirmed. Retry uses the same request.</value></data>
+  <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>The progress action was not confirmed. The latest card is being checked.</value></data>
+  <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Loading…</value></data>
+  <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>You don't have permission to view this.</value></data>
+  <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>This information is unavailable.</value></data>
+  <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Couldn't load this information.</value></data>
+  <data name="Chat_SessionDetails_Changes" xml:space="preserve"><value>Changes</value></data>
+  <data name="Chat_SessionDetails_ShowMore" xml:space="preserve"><value>Show {0} more</value></data>
+  <data name="Chat_SessionDetails_ShowLess" xml:space="preserve"><value>Show less</value></data>
+  <data name="Chat_SessionDetails_ViewAll" xml:space="preserve"><value>View all</value></data>
+  <data name="Chat_SessionDetails_AutomationShowMore" xml:space="preserve"><value>Show more</value></data>
+  <data name="Chat_SessionDetails_AllSubagents" xml:space="preserve"><value>All subagents</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunning" xml:space="preserve"><value>{0} subagents running</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunningOne" xml:space="preserve"><value>1 subagent running</value></data>
+  <data name="Chat_SessionDetails_PlanSteps" xml:space="preserve"><value>{0} of {1} steps</value></data>
+  <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>People: {0}.</value></data>
+  <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>{0} more participants</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>No panels are available for this conversation yet.</value></data>
   <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>The saved Local AI route could not be verified. Preserve the endpoint and reconcile the original Gateway.</value></data>
   <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>The Gateway rejected the Local AI provider configuration, so nothing was written. Update the OpenClaw Gateway and retry.</value></data>

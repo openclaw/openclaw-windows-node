@@ -135,7 +135,7 @@ internal static class ChatSnapshotProjector
             !string.IsNullOrEmpty(session.Key))?.Key;
     }
 
-    private static ChatThread ToThread(SessionInfo session, string title)
+    internal static ChatThread ToThread(SessionInfo session, string title)
     {
         var display = SessionDisplayResolver.Resolve(session);
         return new ChatThread
@@ -159,6 +159,8 @@ internal static class ChatSnapshotProjector
             Status = SessionVisibilityFilter.ToChatThreadStatus(session),
             Activity = SessionVisibilityFilter.ToChatThreadActivity(session),
             Workspace = session.Channel,
+            Repository = session.Worktree?.RepoRoot,
+            Branch = session.Worktree?.Branch,
             Model = session.Model,
             ModelProvider = session.Provider,
             ThinkingLevel = session.ThinkingLevel,

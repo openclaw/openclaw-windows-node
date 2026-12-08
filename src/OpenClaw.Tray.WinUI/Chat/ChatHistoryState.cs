@@ -334,6 +334,14 @@ internal sealed class ChatHistoryState
             right.ToolCallId is { Length: > 0 } rightCallId &&
             right.ToolRunId is { Length: > 0 } rightRunId &&
             (leftCallId != rightCallId || leftRunId != rightRunId);
+        // A repeated message with its own Gateway identity is distinct, even with the same text and time.
+        static bool HasConflictingMessageIdentity(ChatEntryMetadata? live, ChatEntryMetadata? history) =>
+            (live?.GatewayMessageId is { Length: > 0 } liveId &&
+             history?.GatewayMessageId is { Length: > 0 } historyId &&
+             !string.Equals(liveId, historyId, StringComparison.Ordinal)) ||
+            (live?.OpenClawSeq is { } liveSeq &&
+             history?.OpenClawSeq is { } historySeq &&
+             liveSeq != historySeq);
 
         var contentTimestamps = new Dictionary<string, List<(long Timestamp, ChatTimelineItem Entry)>>(
             StringComparer.Ordinal);
@@ -571,7 +579,10 @@ internal sealed class ChatHistoryState
                 var match = rebuiltTimes.FindIndex(value =>
                     Math.Abs(value.Timestamp - priorSeconds) <= 2 &&
                     value.Entry.Presentation?.StreamItemId is null &&
-                    !HasConflictingToolIdentity(entry, value.Entry));
+                    !HasConflictingToolIdentity(entry, value.Entry) &&
+                    !HasConflictingMessageIdentity(
+                        metadata,
+                        rebuiltMetadata.GetValueOrDefault(value.Entry.Id)));
                 if (match >= 0)
                 {
                     remappedEntryIds[entry.Id] = rebuiltTimes[match].Entry.Id;

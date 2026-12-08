@@ -383,11 +383,22 @@ else {
     }
     $version = [string]$sourcePackage.version
 
-    $wantPnpm = ([string]$sourcePackage.packageManager -replace '^pnpm@', '' -split '\+')[0]
-    $foundPnpm = Get-NativeOutput 'pnpm --version' { pnpm --version }
-    if ($foundPnpm.Split('.')[0] -ne $wantPnpm.Split('.')[0]) {
-        throw "pnpm $foundPnpm does not match the source's packageManager pnpm@$wantPnpm. Install it with: npm install -g pnpm@$wantPnpm"
+    $pnpmCheck = Join-Path $PSScriptRoot 'check-pnpm-version.mjs'
+    $packageManager = Get-NativeOutput 'validate source packageManager' {
+        node $pnpmCheck --package-json (Join-Path $sourceRoot 'package.json')
     }
+    $wantPnpm = ($packageManager -replace '^pnpm@', '' -split '\+')[0]
+    # Corepack and pnpm can select a different manager inside the source checkout.
+    Push-Location $sourceRoot
+    try {
+        $foundPnpm = Get-NativeOutput 'pnpm --version' { pnpm --version }
+        & node $pnpmCheck $foundPnpm
+        Assert-ExitCode 'validate selected pnpm'
+        if ($foundPnpm.Split('.')[0] -ne $wantPnpm.Split('.')[0]) {
+            throw "pnpm $foundPnpm does not match the source's packageManager pnpm@$wantPnpm. Install it with: npm install -g pnpm@$wantPnpm"
+        }
+    }
+    finally { Pop-Location }
 }
 
 # --- Build: payload identity -----------------------------------------------------------------

@@ -140,6 +140,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
     public string DisplayName => "OpenClaw gateway";
     public IChatPlacementGateway? PlacementGateway => _bridge.PlacementGateway;
+    internal IChatGatewayBridge GatewayBridge => _bridge;
 
     public async Task<ChatAgentIdentity?> LoadAgentIdentityAsync(string agentId)
     {
@@ -244,6 +245,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         _bridge.AgentEventReceived += OnAgentEventReceived;
         _bridge.ModelsListUpdated += OnModelsListUpdated;
         _bridge.ModelCatalogInvalidated += OnModelCatalogInvalidated;
+        _bridge.PluginCapabilitiesUpdated += OnPluginCapabilitiesUpdated;
         _bridge.ToolDetailsInvalidated += OnToolDetailsInvalidated;
 
         // Bridge ctor may have been invoked AFTER the gateway client was
@@ -286,6 +288,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var token = _state.CaptureHistoryToken(threadId);
         return (token.SessionId, token.ReplacementGeneration);
     }
+
+    internal long GetResetGeneration(string threadId) =>
+        _state.GetResetGeneration(threadId);
 
     internal Task<ModelsListInfo?> RequestSessionModelsListAsync(string sessionKey) =>
         _bridge.RequestSessionModelsListAsync(sessionKey);
@@ -1442,6 +1447,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             _bridge.AgentEventReceived -= OnAgentEventReceived;
             _bridge.ModelsListUpdated -= OnModelsListUpdated;
             _bridge.ModelCatalogInvalidated -= OnModelCatalogInvalidated;
+            _bridge.PluginCapabilitiesUpdated -= OnPluginCapabilitiesUpdated;
             _bridge.ToolDetailsInvalidated -= OnToolDetailsInvalidated;
             _bridge.Dispose();
             return ValueTask.CompletedTask;
@@ -1490,6 +1496,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         _bridge.ResolveAssistantMediaAsync(sessionKey, media, cancellationToken);
 
     internal long? ToolOutputConnectionEpoch => _bridge.ChatMessageReadConnectionEpoch;
+    internal IOperatorGatewayClient? OperatorClient => _bridge.OperatorClient;
+    internal OpenClaw.Shared.Dashboards.IBoardGatewayClient? BoardClient => _bridge.BoardClient;
+    internal string? AuthenticatedProfileId => _bridge.AuthenticatedProfileId;
     internal Task<SessionFileList> ListSessionFilesAsync(string sessionKey) => _bridge.ListSessionFilesAsync(sessionKey);
     internal ChatToolDetailsProfileState ToolDetailsProfileState => _bridge.ToolDetailsProfileState;
     internal ChatToolDetailsProfileState ReadToolDetailsProfileState() => ToolDetailsProfileState;
@@ -1851,6 +1860,13 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         if (_state.IsDisposed)
             return;
         Interlocked.Increment(ref _modelCatalogRevision);
+        Publish(_state.Snapshot(ProjectionContext()));
+    }
+
+    private void OnPluginCapabilitiesUpdated(object? sender, EventArgs args)
+    {
+        if (_state.IsDisposed)
+            return;
         Publish(_state.Snapshot(ProjectionContext()));
     }
 

@@ -970,14 +970,17 @@ computer-use, or MCP validation is also appropriate when explicitly requested or
 needed to unblock the work; agents should ask whether to run computer-use or
 provide manual UI proof steps, while still enforcing required automated tests.
 
-PRs should include `## Required proof pools`, `## Validation`, and
-`## Real behavior proof` sections. Select stable pool IDs from
+PRs should declare required proof pools under `## Evidence` and include
+`## Validation` and `## Real behavior proof` sections. Existing PRs and automated
+publishers may retain the legacy declaration location documented in the proof
+pool guide. Select stable pool IDs from
 [`docs/PROOF_POOLS.md`](docs/PROOF_POOLS.md), or declare `none` with a reason.
 Pool selection schedules capacity-dependent work but does not claim it ran.
 Paste concrete after-change output, visible UI evidence for visual changes,
 `winnode` output or raw MCP server JSON-RPC output for node commands, and
 gateway invoke output for gateway-mediated behavior when available. The default
-PR template includes these prompts.
+PR template provides the Evidence section; the proof pool guide supplies the
+Windows-specific declaration and proof requirements.
 
 ### Running Unit Tests
 
