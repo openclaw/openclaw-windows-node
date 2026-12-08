@@ -2086,7 +2086,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (IsSettingsVisible && _settings?.TryReturnToDashboardGallery() == true)
             return;
         PruneUnavailableGatewayHistory();
-        if (_navigation.GoBack()) RenderDestination();
+        if (_navigation.GoBack()) RenderRestoredDestination();
         else UpdateHistoryButtons();
     }
     private void NavigateForward()
@@ -2094,8 +2094,18 @@ public sealed partial class WorkspaceWindow : WindowEx
         if (DeferWhileModalOpen(NavigateForward)) return;
         _sidebarInvoked = false;
         PruneUnavailableGatewayHistory();
-        if (_navigation.GoForward()) RenderDestination();
+        if (_navigation.GoForward()) RenderRestoredDestination();
         else UpdateHistoryButtons();
+    }
+
+    // History keeps chat keys without their Gateway, so after a switch to another saved Gateway Back or Forward can
+    // restore the previous Gateway's chat. The chat page declares a restored chat this Gateway does not list only once
+    // it shows a chat this Gateway lists.
+    private void RenderRestoredDestination()
+    {
+        if (Destination is { Page: WorkspacePageId.Home, SessionKey: { } sessionKey })
+            _chat.RestoreSession(sessionKey, _state.Sessions.Any(session => session.Key == sessionKey));
+        RenderDestination();
     }
 
     private readonly DeferredNavigation _deferred = new();

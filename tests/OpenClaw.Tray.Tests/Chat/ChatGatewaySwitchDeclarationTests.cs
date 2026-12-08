@@ -14,9 +14,10 @@ namespace OpenClaw.Tray.Tests.Chat;
 /// a provider change. With no provider the page keeps the mounted chat as a pending selection; with the new provider
 /// it mounts a new composer with that chat handed off as an explicit selection, before any projection. Once the new
 /// Gateway's sessions load, the chat view shows that selection compose-only when the Gateway does not list it
-/// (OpenClawReactorChatRoot). <see cref="Page"/> makes ChatPage's and WorkspaceWindow's calls in their order with the
-/// production tracker, policy, composer session and reporter; ChatViewerWiringContractTests pins that order in the
-/// page.
+/// (OpenClawReactorChatRoot). Window history keeps chat keys without their Gateway, so Back and Forward can restore the
+/// previous Gateway's chat later. <see cref="Page"/> makes ChatPage's and WorkspaceWindow's calls in their order with the
+/// production tracker, policy, history, composer session and reporter; ChatViewerWiringContractTests pins that order in
+/// the page and the window.
 /// </summary>
 public sealed class ChatGatewaySwitchDeclarationTests
 {
@@ -133,6 +134,54 @@ public sealed class ChatGatewaySwitchDeclarationTests
     }
 
     [Fact]
+    public void BackToThePreviousGatewaysChat_AfterTheWaitEnded_DeclaresNothingUntilAListedChatIsShown()
+    {
+        // History keeps chat keys without their Gateway. After the switch the user opens a chat the new Gateway lists,
+        // which ends the wait, then goes Back to the chat that was open on the previous Gateway, and Forward again.
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate(PreviousGatewayChat);
+        page.Project(PreviousGatewayChat, listed: true);
+        page.SwitchClient(null, null);
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Project(PreviousGatewayChat, listed: false);
+        page.Navigate(NewGatewayChat);
+        page.Project(NewGatewayChat, listed: true);
+        Assert.False(page.Shown.AwaitingListedChat);
+
+        page.Back(listed: [NewGatewayChat]);
+        Assert.Equal(PreviousGatewayChat, page.History.Current.SessionKey);
+        page.Project(PreviousGatewayChat, listed: false);
+        Assert.Equal(new[] { NewGatewayChat, "" }, page.CurrentWire.DeclaredKeys);
+        page.Forward(listed: [NewGatewayChat]);
+        page.Project(NewGatewayChat, listed: true);
+
+        Assert.Equal(new[] { NewGatewayChat, "", NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+        Assert.Single(page.PreviousWire.Calls);
+    }
+
+    [Fact]
+    public void BackAndForwardOnOneGateway_DeclareAListedChatAtOnce_AndTheChatTheComposerStillShows()
+    {
+        // Back from another page to the chat the composer still shows declares it again, though the Gateway does not
+        // list it yet; a chat the Gateway lists is declared at once.
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate("agent:main:one");
+        page.Project("agent:main:one", listed: true);
+        page.Navigate("agent:main:two");
+        page.Project("agent:main:two", listed: false);
+        page.ShowPage(WorkspaceDestination.Settings("connection"));
+
+        page.Back(listed: ["agent:main:one"]);
+        page.Back(listed: ["agent:main:one"]);
+
+        Assert.False(page.Shown.AwaitingListedChat);
+        Assert.Equal(new[] { "agent:main:one", "agent:main:two", "", "agent:main:two", "agent:main:one" },
+            page.PreviousWire.DeclaredKeys);
+    }
+
+    [Fact]
     public void ChatPickedInTheChatView_IsDeclaredWhenCommitted_BeforeTheViewRendersIt()
     {
         // The composer commits the pick and the chat view renders it on a later pass. Meanwhile the Gateway must not
@@ -167,6 +216,7 @@ public sealed class ChatGatewaySwitchDeclarationTests
         private IChatDataProvider? _mountedProvider;
         private string? _mountedThreadId;
         private string? _pendingSessionKey;
+        private bool _chatVisible = true;
 
         public Page()
         {
@@ -204,12 +254,47 @@ public sealed class ChatGatewaySwitchDeclarationTests
             ShowSurface();
         }
 
-        /// <summary>
-        /// WorkspaceWindow.Navigate: history, then RenderDestination (QueueSession, a sync, then the page's surface refresh).
-        /// </summary>
+        /// <summary>WorkspaceWindow.Navigate: history, then RenderDestination.</summary>
         public void Navigate(string sessionKey)
         {
             History.Navigate(new WorkspaceDestination(WorkspacePageId.Home, sessionKey));
+            Render(sessionKey);
+        }
+
+        /// <summary>WorkspaceWindow.Navigate to a page without the chat, which then declares nothing.</summary>
+        public void ShowPage(WorkspaceDestination destination)
+        {
+            History.Navigate(destination);
+            _chatVisible = false;
+            Sync();
+        }
+
+        /// <summary>
+        /// WorkspaceWindow.NavigateBack and NavigateForward: RenderRestoredDestination tells the page whether the
+        /// window's session list (the current Gateway's, <paramref name="listed"/>) has a restored chat, then renders it.
+        /// </summary>
+        public void Back(IReadOnlyCollection<string> listed) => Restore(History.GoBack(), listed);
+
+        public void Forward(IReadOnlyCollection<string> listed) => Restore(History.GoForward(), listed);
+
+        private void Restore(bool moved, IReadOnlyCollection<string> listed)
+        {
+            Assert.True(moved);
+            if (History.Current is not { Page: WorkspacePageId.Home, SessionKey: { } sessionKey })
+            {
+                _chatVisible = false;
+                Sync();
+                return;
+            }
+            // ChatPage.RestoreSession.
+            Shown.Restored(sessionKey, listed.Contains(sessionKey), Composer?.ViewModel.Inputs?.CurrentThread.Id);
+            Render(sessionKey);
+        }
+
+        // WorkspaceWindow.RenderDestination for a chat: QueueSession, a sync, then the page's surface refresh.
+        private void Render(string sessionKey)
+        {
+            _chatVisible = true;
             _pendingSessionKey = sessionKey;
             Shown.Request(sessionKey);
             Sync();
@@ -316,12 +401,12 @@ public sealed class ChatGatewaySwitchDeclarationTests
             _mountedThreadId = null;
         }
 
-        // WorkspaceWindow.SyncChatViewers for a visible Workspace chat, then the dispatcher turn it posts.
+        // WorkspaceWindow.SyncChatViewers, then the dispatcher turn it posts.
         private void Sync()
         {
-            Viewers.Show(_window, ChatVisibilityPolicy.DeclaredChat(
+            Viewers.Show(_window, _chatVisible ? ChatVisibilityPolicy.DeclaredChat(
                 ShowsNativeConversation, Shown.Requested, Composer?.ViewedChat, key => Composer?.Controller.FindDraft(key),
-                "main"));
+                "main") : null);
             while (_posted.TryDequeue(out var action))
                 action();
         }

@@ -141,6 +141,26 @@ public sealed class ChatViewerWiringContractTests
     }
 
     [Fact]
+    public void Workspace_RestoresHistoryChats_ThroughTheCurrentGatewaysSessionList()
+    {
+        // ChatGatewaySwitchDeclarationTests drives this order with the production tracker and history.
+        var workspace = Source("Windows", "WorkspaceWindow.xaml.cs");
+        foreach (var signature in new[] { "internal void NavigateBack()", "private void NavigateForward()" })
+        {
+            var history = Body(workspace, signature);
+            Assert.Contains("RenderRestoredDestination();", history);
+            Assert.DoesNotContain("RenderDestination();", history);
+        }
+        var restored = Body(workspace, "private void RenderRestoredDestination()");
+        var check = restored.IndexOf(
+            "_chat.RestoreSession(sessionKey, _state.Sessions.Any(session => session.Key == sessionKey));",
+            StringComparison.Ordinal);
+        Assert.InRange(check, 0, restored.IndexOf("RenderDestination();", StringComparison.Ordinal));
+        Assert.Contains("_shownConversation.Restored(sessionKey, listed, _reactorHost?.CurrentThreadId);",
+            Body(Source("Pages", "ChatPage.xaml.cs"), "internal void RestoreSession("));
+    }
+
+    [Fact]
     public void Coordinator_DeclaresOnTheCurrentOperatorClient()
     {
         var coordinator = Source("Chat", "OpenClawChatCoordinator.cs");

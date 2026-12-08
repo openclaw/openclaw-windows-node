@@ -93,6 +93,26 @@ public sealed class ChatShownConversationTests
     }
 
     [Fact]
+    public void RestoredChat_WaitsForAListedChat_UnlessTheGatewayListsItOrTheComposerShowsIt()
+    {
+        var shown = new ChatShownConversation();
+
+        shown.Restored("agent:main:listed", listed: true, composerThread: "agent:main:other");
+        Assert.False(shown.AwaitingListedChat);
+        shown.Restored("agent:main:shown", listed: false, composerThread: "agent:main:shown");
+        Assert.False(shown.AwaitingListedChat);
+
+        // Possibly the previous Gateway's chat: history does not know which Gateway it came from.
+        shown.Restored("agent:main:previous-gateway", listed: false, composerThread: "agent:main:shown");
+        Assert.True(shown.AwaitingListedChat);
+        // Restoring a listed chat does not end a wait; the composer showing a listed chat does.
+        shown.Restored("agent:main:listed", listed: true, composerThread: null);
+        Assert.True(shown.AwaitingListedChat);
+        shown.ComposerShows(listedChat: true);
+        Assert.False(shown.AwaitingListedChat);
+    }
+
+    [Fact]
     public void DetachedProvider_IsNotKeptAliveByTheOpenPage_AndAMountAfterItsCollectionWaits()
     {
         // The page detaches the provider when its operator client goes away and may stay open for long; the

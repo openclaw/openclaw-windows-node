@@ -385,6 +385,14 @@ public sealed partial class ChatPage : Page
             _sessionRemoved = false;
     }
 
+    /// <summary>
+    /// Back or Forward restores <paramref name="sessionKey"/>, which the current Gateway's session list has when
+    /// <paramref name="listed"/>. Call before <see cref="QueueSession"/>: a chat this Gateway does not list may be
+    /// the previous saved Gateway's, and is declared only once the composer shows a chat this one lists.
+    /// </summary>
+    internal void RestoreSession(string sessionKey, bool listed) =>
+        _shownConversation.Restored(sessionKey, listed, _reactorHost?.CurrentThreadId);
+
     internal void InvalidatePendingSessionNavigation() => _reactorHost?.InvalidatePendingSessionNavigation();
 
     internal string QueueNewChatDraft(
