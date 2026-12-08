@@ -40,6 +40,27 @@ public sealed class SetupTargetAdmissionContractTests
     }
 
     [Fact]
+    public void Startup_StartsStandaloneMcpOnlyNodeBeforeTargetAdmission()
+    {
+        var app = Read("src", "OpenClaw.Tray.WinUI", "App.xaml.cs");
+
+        var mcpOnly = app.IndexOf(
+            "if (_settings is { EnableMcpServer: true, EnableNodeMode: false })",
+            StringComparison.Ordinal);
+        Assert.True(
+            mcpOnly > 0,
+            "Standalone local MCP must start on its own, not only from the admitted consumer starter.");
+
+        var admission = app.IndexOf(
+            "if (TryAdmitSetupTarget(out var setupTargetMessage))",
+            StringComparison.Ordinal);
+        Assert.True(admission > 0, "Target admission call missing.");
+        Assert.True(
+            mcpOnly < admission,
+            "Local MCP needs no Gateway or WSL target; it must not wait for shared-target admission.");
+    }
+
+    [Fact]
     public void LocalGatewayRemoval_ReleasesTheTrayLeaseForTheUninstallChild()
     {
         var page = Read("src", "OpenClaw.Tray.WinUI", "Pages", "SettingsPage.xaml.cs");

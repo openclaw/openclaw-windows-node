@@ -1172,6 +1172,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // the same target exclusively.
         EnsureSetupTargetLeaseLifetime();
         _startGatewayConsumers = StartGatewayConsumers;
+
+        // Standalone local MCP (PR #239) serves Windows capabilities over authenticated local MCP
+        // with no Gateway credential and no app-owned WSL target. Target admission must not hold it
+        // back: a setup window open in another profile would otherwise keep the MCP server down for
+        // the whole retry window, and closing it later would never bind MCP. Only WSL-dependent
+        // consumers stay behind admission. InitializeGatewayClient repeats this start idempotently.
+        if (_settings is { EnableMcpServer: true, EnableNodeMode: false })
+        {
+            TryStartLocalMcpOnlyNode();
+        }
+
         if (TryAdmitSetupTarget(out var setupTargetMessage))
         {
             StartGatewayConsumers();
