@@ -4,8 +4,8 @@
 // - each surface reports the chat it shows; the union is declared at most once per dispatcher turn;
 // - an unchanged set is not resent on the same connection, and every new connection is told again;
 // - one declaration is in flight at a time; a newer one retires the older;
-// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; a change, a new
-//   connection or a success restarts that backoff;
+// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; only a change or a new
+//   connection sends sooner, and a change, a new connection or a success restarts that backoff;
 // - nothing is sent unless hello-ok advertises the method, so older Gateways never receive it, and an
 //   "unknown method" reply stops declarations on that connection. Failures are only logged;
 // - a new operator client starts with nothing shown: after a switch to another saved Gateway, the chats
@@ -189,7 +189,10 @@ public sealed class ChatSessionViewers : IDisposable
             else
             {
                 var desired = SessionViewerDeclaration.Create(_shown.Values, client.MainSessionKey);
-                if (!desired.Equals(_declared))
+                // A failed declaration waits for its retry. Only a change, a new connection or the timer
+                // clears the timer, so another event on this connection (the client raises Connected
+                // right after HandshakeSucceeded) does not send it again sooner.
+                if (!desired.Equals(_declared) && _retryTimer is null)
                 {
                     retired ??= RetireAttemptLocked();
                     CancelRetryTimerLocked();

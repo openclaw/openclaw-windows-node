@@ -178,6 +178,28 @@ public sealed class ChatSessionViewersTests
     }
 
     [Fact]
+    public void ConnectionEventDuringBackoff_LeavesTheFailedDeclarationToItsRetry()
+    {
+        // The client raises HandshakeSucceeded, then StatusChanged(Connected), for one connection. A dispatcher
+        // turn can run between them; when its declaration fails before the next turn, that turn sends nothing.
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+        harness.Clock.Advance(TimeSpan.FromSeconds(30) - TimeSpan.FromMilliseconds(1));
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        harness.Drain();
+        Assert.Equal(new[] { "agent:main:main", "agent:main:main" }, harness.Wire.DeclaredKeys);
+        Assert.Equal(new[] { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60) }, harness.ScheduledRetries);
+    }
+
+    [Fact]
     public void NewerDeclaration_RetiresThePendingOne_AndIgnoresItsLateFailure()
     {
         using var harness = new Harness();
@@ -406,6 +428,8 @@ public class ViewersGatewayProxy : DispatchProxy
         Connected = false;
         _status?.Invoke(_client, ConnectionStatus.Disconnected);
     }
+
+    public void RaiseStatus(ConnectionStatus status) => _status?.Invoke(_client, status);
 
     public void Reconnect(long epoch)
     {
