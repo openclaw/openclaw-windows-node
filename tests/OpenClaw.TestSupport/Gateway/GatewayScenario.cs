@@ -73,6 +73,7 @@ public sealed partial class GatewayScenario
     private int _chatSendCount;
     private readonly string[]? _hubMethods;
     private readonly bool _hubReadOnly;
+    private readonly string[]? _operatorScopes;
 
     public FixtureBoards? Boards => _boards;
 
@@ -102,7 +103,8 @@ public sealed partial class GatewayScenario
         bool interactive = false, ContextUsageFixture? contextUsage = null, bool publishedModelCatalog = false,
         UsageAnalyticsFixture? usageAnalytics = null, bool accessibilityBaseline = false,
         FixtureBoards? boards = null, SystemsFixture? systems = null, InboxFeedData? inboxFeed = null, string[]? hubMethods = null, bool hubReadOnly = false,
-        ThemesFixture? themes = null, SystemAgentFixture? systemAgent = null, FixtureTaskSuggestions? taskSuggestions = null)
+        ThemesFixture? themes = null, SystemAgentFixture? systemAgent = null, FixtureTaskSuggestions? taskSuggestions = null,
+        string[]? operatorScopes = null)
     {
         _themes = themes;
         TaskSuggestions = taskSuggestions;
@@ -110,6 +112,7 @@ public sealed partial class GatewayScenario
         _accessibilityBaseline = accessibilityBaseline;
         _hubMethods = hubMethods;
         _hubReadOnly = hubReadOnly;
+        _operatorScopes = operatorScopes?.ToArray();
         _sessions = sessions;
         _reads = reads;
         if (!reads.TryGetValue("users.self", out var self) ||
@@ -161,6 +164,8 @@ public sealed partial class GatewayScenario
         });
         if (inboxFeed is not null)
             source = JsonSerializer.Serialize(new { baseline = source, inboxSeededApproval = inboxFeed.HasInitialApproval });
+        if (_operatorScopes is not null)
+            source = JsonSerializer.Serialize(new { baseline = source, operatorScopes = _operatorScopes });
         Sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))).ToLowerInvariant();
     }
 
@@ -506,6 +511,22 @@ public sealed partial class GatewayScenario
             publishedModelCatalog: publishedModelCatalog);
     }
 
+    public static GatewayScenario CreatePluginLinkReaderRefresh(string[]? operatorScopes = null)
+    {
+        var browse = CreateBrowse();
+        var reads = new Dictionary<string, JsonElement>(browse._reads, StringComparer.Ordinal)
+        {
+            ["plugins.uiDescriptors"] = JsonSerializer.SerializeToElement(new
+            {
+                ok = true,
+                descriptors = Array.Empty<object>(),
+                methods = new[] { "plugins.uiDescriptors" },
+                controlUiLinkReaders = Array.Empty<object>(),
+            }),
+        };
+        return new GatewayScenario(browse._sessions, reads, operatorScopes: operatorScopes);
+    }
+
     /// <summary>
     /// Creates a browse fixture with a profile whose avatar eligibility is resolved by the Gateway.
     /// It intentionally omits hasAvatar; when email is null, it also omits emails.
@@ -531,6 +552,22 @@ public sealed partial class GatewayScenario
     {
         if (role is not ("operator" or "node"))
             throw new ArgumentOutOfRangeException(nameof(role));
+        var grantedScopes = role == "node"
+            ? Array.Empty<string>()
+            : _operatorScopes ?? (_inboxFeed is not null
+                ? (_allowChatSend ? new[] { "operator.read", "operator.approvals", "operator.write" }
+                    : new[] { "operator.read", "operator.approvals" })
+                : IsInteractive
+                    ? new[] { "operator.read", "operator.write", "operator.sessions.read", "operator.sessions.write", "operator.questions", "operator.approvals" }
+                    : _hubMethods is not null ? (_hubReadOnly ? new[] { "operator.read" } : new[] { "operator.admin", "operator.write", "operator.read" })
+                    : _contextUsage is not null || _accessibilityBaseline ? new[] { "operator.read", "operator.write" }
+                    : _systems is not null ? new[] { "operator.admin", "operator.read", "operator.pairing" }
+                    : TaskSuggestions is not null ? new[] { "operator.admin", "operator.read", "operator.write" }
+                    : _themes is not null ? new[] { "operator.read", "operator.sessions.read" }
+                    : _systemAgent is not null ? new[] { "operator.admin", "operator.read", "operator.write" }
+                    : _allowAgentCreation || _allowSessionMutations || (_cronJobs is not null && !CronReadOnly)
+                        ? new[] { "operator.admin", "operator.read" }
+                        : new[] { _setup is null ? "operator.read" : "operator.admin" });
         var hello = new
         {
             type = GatewayProtocolContract.HelloOkType,
@@ -564,30 +601,20 @@ public sealed partial class GatewayScenario
             auth = new
             {
                 role,
-                scopes = role == "node"
-                    ? Array.Empty<string>()
-                    : _inboxFeed is not null
-                        ? (_allowChatSend ? new[] { "operator.read", "operator.approvals", "operator.write" }
-                            : new[] { "operator.read", "operator.approvals" })
-                    : IsInteractive
-                        ? new[] { "operator.read", "operator.write", "operator.sessions.read", "operator.sessions.write", "operator.questions", "operator.approvals" }
-                        : _hubMethods is not null ? (_hubReadOnly ? new[] { "operator.read" } : new[] { "operator.admin", "operator.write", "operator.read" })
-                        : _contextUsage is not null || _accessibilityBaseline ? new[] { "operator.read", "operator.write" }
-                        : _systems is not null ? new[] { "operator.admin", "operator.read", "operator.pairing" }
-                        : TaskSuggestions is not null ? new[] { "operator.admin", "operator.read", "operator.write" }
-                        : _themes is not null ? new[] { "operator.read", "operator.sessions.read" }
-                        : _systemAgent is not null ? new[] { "operator.admin", "operator.read", "operator.write" }
-                        : _allowAgentCreation || _allowSessionMutations || (_cronJobs is not null && !CronReadOnly)
-                            ? new[] { "operator.admin", "operator.read" }
-                            : new[] { _setup is null ? "operator.read" : "operator.admin" }
+                scopes = grantedScopes
             },
             policy = new { maxPayload = 1_048_576, maxBufferedBytes = 1_048_576, tickIntervalMs = 30_000 }
         };
-        if (_boards is null || role != "operator")
+        if ((_boards is null || role != "operator") && !_reads.ContainsKey("plugins.uiDescriptors"))
             return hello;
-        // Dashboards advertise board methods/events, trusted core widget kinds, and read/write/approval access.
+        // Add event capabilities only for scenarios that exercise their matching read surface.
         var dashboardHello = JsonSerializer.SerializeToNode(hello)!.AsObject();
         var features = dashboardHello["features"]!.AsObject();
+        if (_reads.ContainsKey("plugins.uiDescriptors"))
+            features["events"] = new JsonArray([.. features["events"]!.AsArray().Select(e => e!.DeepClone()),
+                JsonValue.Create("plugins.changed"), JsonValue.Create("plugins.controlUi.changed")]);
+        if (_boards is null || role != "operator")
+            return dashboardHello;
         features["events"] = new JsonArray([.. features["events"]!.AsArray().Select(e => e!.DeepClone()),
             .. FixtureBoards.Events.Select(e => (JsonNode)JsonValue.Create(e))]);
         dashboardHello["controlUiWidgetKinds"] = JsonSerializer.SerializeToNode(FixtureBoards.HelloWidgetKinds());
