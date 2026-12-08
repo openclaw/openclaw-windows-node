@@ -424,16 +424,11 @@ public sealed class E2ESetupFixture : IAsyncLifetime
                 start = MirroredWslPortLease.CandidateRangeStart,
                 end = MirroredWslPortLease.CandidateRangeEnd,
             },
-            windowsDynamicTcpRanges = lease.WindowsPortState.DynamicRanges.Select(range => new
+            windowsDynamicTcpRange = new
             {
-                start = range.Start,
-                end = range.End,
-            }),
-            windowsExcludedTcpRanges = lease.WindowsPortState.ExcludedRanges.Select(range => new
-            {
-                start = range.Start,
-                end = range.End,
-            }),
+                start = lease.WindowsDynamicRange.Start,
+                end = lease.WindowsDynamicRange.End,
+            },
             selectionChecks = new[]
             {
                 "outside-windows-dynamic-range",

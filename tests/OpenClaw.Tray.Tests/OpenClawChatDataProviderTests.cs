@@ -1715,6 +1715,333 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task HandoffWait_UsesProducerOrPersistedHistoryStartTimestamp(
+        bool fromHistory, bool hasStartTimestamp)
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var yielded = ended.AddMinutes(-1).ToUnixTimeMilliseconds();
+        var preparation = yielded - 30_000;
+        var parent = new SessionInfo
+        {
+            Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = true,
+            Status = "done", StartedAt = ended.AddMinutes(-3).UtcDateTime,
+            EndedAt = ended.ToUnixTimeMilliseconds(),
+        };
+        var child = new SessionInfo
+        {
+            Key = "agent:main:subagent:proof", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Prove the change", HasActiveRun = true, Status = "running",
+            StartedAt = ended.AddMinutes(-2).UtcDateTime,
+            CreatedAt = ended.AddMinutes(-5).ToUnixTimeMilliseconds(),
+        };
+        var finishedBeforeStart = new SessionInfo
+        {
+            Key = "agent:main:subagent:early", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Finished during tool preparation", Status = "done",
+            EndedAt = yielded - 1,
+        };
+        var finishedAfterStart = new SessionInfo
+        {
+            Key = "agent:main:subagent:current", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Finished after the handoff started", Status = "done",
+            StartedAt = ended.AddMinutes(-1).UtcDateTime, EndedAt = yielded + 1,
+            CreatedAt = ended.AddMinutes(-6).ToUnixTimeMilliseconds(),
+        };
+        var paused = new SessionInfo
+        {
+            Key = "agent:main:subagent:paused", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Paused", Status = "done", SubagentRunState = "paused",
+            StartedAt = ended.AddMinutes(-8).UtcDateTime, EndedAt = ended.AddMinutes(-7).ToUnixTimeMilliseconds(),
+        };
+        var background = new SessionInfo
+        {
+            Key = "agent:main:subagent:background", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Background", Status = "done", SubagentRunState = "paused", BackgroundProcessCount = 1,
+            StartedAt = ended.AddMinutes(-8).UtcDateTime, EndedAt = ended.AddMinutes(-7).ToUnixTimeMilliseconds(),
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            [parent, child, finishedBeforeStart, finishedAfterStart, paused, background]);
+        await using var lifetime = provider;
+        if (fromHistory)
+        {
+            var historyTimestamp = hasStartTimestamp ? $"\"timestamp\":{yielded}," : string.Empty;
+            using var json = JsonDocument.Parse($$$"""
+                {"messages":[
+                  {"role":"assistant",{{{historyTimestamp}}}"__openclaw":{"runId":"parent"},"content":[
+                    {"type":"toolCall","id":"yield","name":"sessions_yield","arguments":{}}
+                  ]},
+                  {"role":"toolResult","toolCallId":"yield","toolName":"sessions_yield",
+                    "timestamp":{{{yielded + 1}}},"__openclaw":{"runId":"parent"},
+                    "details":{"status":"yielded","acknowledgment":"Waiting for proof"}}
+                ]}
+                """);
+            var history = ParseHistoryPayload(json.RootElement);
+            bridge.HistoryBehavior = _ => Task.FromResult(history);
+            await provider.LoadAsync();
+            await provider.LoadHistoryAsync("main");
+        }
+        else
+        {
+            await provider.LoadAsync();
+            void Emit(string stream, string data, long timestamp)
+            {
+                var message = MakeAgentEvent(stream, data, runId: "parent");
+                message.Ts = timestamp;
+                bridge.RaiseAgent(message);
+            }
+            Emit("lifecycle", """{"phase":"start"}""", ended.AddMinutes(-3).ToUnixTimeMilliseconds());
+            Emit("tool", """{"phase":"input_delta","name":"sessions_yield","toolCallId":"yield","args":{}}""", preparation);
+            Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""",
+                hasStartTimestamp ? yielded : 0);
+            Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""",
+                hasStartTimestamp ? yielded + 500 : 0);
+            Emit("tool", """
+                {"phase":"result","name":"sessions_yield","toolCallId":"yield",
+                 "result":{"details":{"status":"yielded","acknowledgment":"Waiting for proof"}}}
+                """, yielded + 1);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
+                Ts = ended.ToUnixTimeMilliseconds(),
+                ContentParts = hasStartTimestamp
+                    ? [
+                        new()
+                        {
+                            Kind = ChatMessageContentPartKind.Tool,
+                            Tool = new ChatToolContentInfo
+                            {
+                                Kind = ChatToolContentKind.Call,
+                                CallId = "yield",
+                                ToolName = "sessions_yield",
+                            },
+                        },
+                    ]
+                    : [],
+            });
+            bridge.RaiseSessions([parent, child, finishedBeforeStart, finishedAfterStart, paused, background]);
+        }
+
+        var snapshot = snapshots[^1];
+        var timeline = snapshot.Timelines["main"];
+        var projectedWait = ChatSubagentPresentation.ProjectWait(
+            snapshot.Threads.Single(thread => thread.Id == "main"), timeline, snapshot.Threads,
+            provider.GetEntryMetadata("main"));
+        if (!hasStartTimestamp)
+        {
+            Assert.Null(projectedWait);
+            var startFacts = Assert.Single(provider.GetEntryMetadata("main").Values);
+            Assert.Null(startFacts.HandoffStartTimestampMs);
+            Assert.False(startFacts.HandoffStartFromProducer);
+        }
+        else
+        {
+            var wait = Assert.IsType<ChatSubagentWaitPresentation>(projectedWait);
+            Assert.Equal(yielded, wait.HandoffStartTimestampMs);
+            Assert.Equal(ended, wait.WaitStartedAt);
+            Assert.Equal("parent", wait.RunId);
+            Assert.Equal("Paused", ChatSubagentPresentation.ClassifyHandoffChild(
+                wait.Sessions.Single(session => session.Id == paused.Key)).ToString());
+            Assert.Equal("Background", ChatSubagentPresentation.ClassifyHandoffChild(
+                wait.Sessions.Single(session => session.Id == background.Key)).ToString());
+            Assert.Contains(wait.Sessions, session => session.Id == "agent:main:subagent:current");
+            Assert.Contains(wait.Sessions, session => session.Id == "agent:main:subagent:proof");
+            var startFacts = Assert.Single(provider.GetEntryMetadata("main").Values,
+                facts => facts.HandoffStartTimestampMs == yielded);
+            Assert.Equal(!fromHistory, startFacts.HandoffStartFromProducer);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(fromHistory ? yielded : preparation).ToLocalTime(),
+                startFacts.Timestamp);
+            Assert.Equal(ended.AddMinutes(-6).ToUnixTimeMilliseconds(),
+                snapshot.Threads.Single(thread => thread.Id == "agent:main:subagent:current").SessionCreatedAtMs);
+        }
+
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "resumed"));
+        Assert.Null(ChatSubagentPresentation.ProjectWait(snapshot.Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshot.Threads, provider.GetEntryMetadata("main")));
+    }
+
+    [Fact]
+    public async Task HandoffWait_TranscriptTimingOverridesLiveChatToolTimestamp()
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var transcriptYield = ended.AddMinutes(-2).ToUnixTimeMilliseconds();
+        var liveChatYield = ended.AddSeconds(-50).ToUnixTimeMilliseconds();
+        var parent = new SessionInfo
+        {
+            Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = true,
+            Status = "done", StartedAt = ended.AddMinutes(-3).UtcDateTime,
+            EndedAt = ended.ToUnixTimeMilliseconds(), LastRunId = "parent",
+        };
+        var child = new SessionInfo
+        {
+            Key = "agent:main:subagent:proof", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Prove the change", HasActiveRun = true, Status = "running",
+            StartedAt = ended.AddMinutes(-2).UtcDateTime,
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider([parent, child]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+
+        void Emit(string stream, string data, long timestamp = 0)
+        {
+            var message = MakeAgentEvent(stream, data, runId: "parent");
+            message.Ts = timestamp;
+            bridge.RaiseAgent(message);
+        }
+
+        Emit("lifecycle", """{"phase":"start"}""", ended.AddMinutes(-3).ToUnixTimeMilliseconds());
+        Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""");
+        Emit("tool", """
+            {"phase":"result","name":"sessions_yield","toolCallId":"yield",
+             "result":{"details":{"status":"yielded","acknowledgment":"Waiting for proof"}}}
+            """);
+
+        Assert.Null(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartTimestampMs);
+
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
+            Ts = liveChatYield, IsTranscriptSnapshot = false,
+            ContentParts =
+            [
+                new()
+                {
+                    Kind = ChatMessageContentPartKind.Tool,
+                    Tool = new ChatToolContentInfo
+                    {
+                        Kind = ChatToolContentKind.Call,
+                        CallId = "yield",
+                        ToolName = "sessions_yield",
+                    },
+                },
+            ],
+        });
+
+        var before = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            snapshots[^1].Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshots[^1].Threads, provider.GetEntryMetadata("main")));
+        Assert.Equal(liveChatYield, before.HandoffStartTimestampMs);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+        Assert.False(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
+            Ts = transcriptYield, IsTranscriptSnapshot = true,
+            ContentParts =
+            [
+                new()
+                {
+                    Kind = ChatMessageContentPartKind.Tool,
+                    Tool = new ChatToolContentInfo
+                    {
+                        Kind = ChatToolContentKind.Call,
+                        CallId = "yield",
+                        ToolName = "sessions_yield",
+                    },
+                },
+            ],
+        });
+
+        var sessionMessageSnapshot = snapshots[^1];
+        var sessionMessageWait = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            sessionMessageSnapshot.Threads.Single(thread => thread.Id == "main"),
+            sessionMessageSnapshot.Timelines["main"], sessionMessageSnapshot.Threads,
+            provider.GetEntryMetadata("main")));
+        Assert.Equal(transcriptYield, sessionMessageWait.HandoffStartTimestampMs);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+
+        using var json = JsonDocument.Parse($$$"""
+            {"messages":[
+              {"role":"assistant","timestamp":{{{transcriptYield}}},"__openclaw":{"runId":"parent"},"content":[
+                {"type":"toolCall","id":"yield","name":"sessions_yield","arguments":{}}
+              ]},
+              {"role":"toolResult","toolCallId":"yield","toolName":"sessions_yield",
+                "timestamp":{{{transcriptYield + 1}}},"__openclaw":{"runId":"parent"},
+                "details":{"status":"yielded","acknowledgment":"Waiting for proof"}}
+            ]}
+            """);
+        var history = ParseHistoryPayload(json.RootElement);
+        bridge.HistoryBehavior = _ => Task.FromResult(history);
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+
+        var afterSnapshot = snapshots[^1];
+        var after = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            afterSnapshot.Threads.Single(thread => thread.Id == "main"),
+            afterSnapshot.Timelines["main"], afterSnapshot.Threads, provider.GetEntryMetadata("main")));
+        Assert.Equal(transcriptYield, after.HandoffStartTimestampMs);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+        Assert.Equal(before.WaitStartedAt, after.WaitStartedAt);
+        Assert.Equal(before.Sessions.Select(session => session.Id), after.Sessions.Select(session => session.Id));
+    }
+
+    [Fact]
+    public async Task HandoffWait_TranscriptTimingKeepsChildrenCompletedDuringToolPreparationVisible()
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var historyYield = ended.AddMinutes(-2).ToUnixTimeMilliseconds();
+        var liveYield = ended.AddMinutes(-1).ToUnixTimeMilliseconds();
+        var parent = new SessionInfo
+        {
+            Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = true,
+            Status = "done", StartedAt = ended.AddMinutes(-3).UtcDateTime,
+            EndedAt = ended.ToUnixTimeMilliseconds(), LastRunId = "parent",
+        };
+        var completedDuringPreparation = new SessionInfo
+        {
+            Key = "agent:main:subagent:early", ParentSessionKey = "main", Classification = "subagent",
+            Status = "done", StartedAt = ended.AddMinutes(-2).UtcDateTime,
+            EndedAt = ended.AddSeconds(-90).ToUnixTimeMilliseconds(),
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider([parent, completedDuringPreparation]);
+        await using var lifetime = provider;
+        using var json = JsonDocument.Parse($$$"""
+            {"messages":[
+              {"role":"assistant","timestamp":{{{historyYield}}},"__openclaw":{"runId":"parent"},"content":[
+                {"type":"toolCall","id":"yield","name":"sessions_yield","arguments":{}}
+              ]},
+              {"role":"toolResult","toolCallId":"yield","toolName":"sessions_yield",
+                "timestamp":{{{historyYield + 1}}},"__openclaw":{"runId":"parent"},
+                "details":{"status":"yielded","acknowledgment":"Waiting"}}
+            ]}
+            """);
+        var history = ParseHistoryPayload(json.RootElement);
+        bridge.HistoryBehavior = _ => Task.FromResult(history);
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync("main");
+
+        var before = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            snapshots[^1].Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshots[^1].Threads, provider.GetEntryMetadata("main")));
+        Assert.Contains(before.Sessions, child => child.Id == completedDuringPreparation.Key);
+        Assert.False(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+
+        void EmitStart(long timestamp)
+        {
+            var message = MakeAgentEvent("tool",
+                """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""",
+                runId: "parent");
+            message.Ts = timestamp;
+            bridge.RaiseAgent(message);
+        }
+
+        EmitStart(liveYield);
+        EmitStart(liveYield + 500);
+
+        var after = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            snapshots[^1].Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshots[^1].Threads, provider.GetEntryMetadata("main")));
+        Assert.Equal(historyYield, after.HandoffStartTimestampMs);
+        Assert.Contains(after.Sessions, child => child.Id == completedDuringPreparation.Key);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+    }
+
+    [Theory]
     [InlineData("final", false)]
     [InlineData("final", true)]
     [InlineData("error", false)]
@@ -2833,6 +3160,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public event EventHandler<AgentEventInfo>? AgentEventReceived;
         public event EventHandler<ModelsListInfo>? ModelsListUpdated;
         public event EventHandler? ModelCatalogInvalidated;
+        public event EventHandler? PluginCapabilitiesUpdated;
         public bool IsDisposed { get; private set; }
         public int DisposeCount { get; private set; }
 
@@ -2850,6 +3178,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public void RaiseAgent(AgentEventInfo a) => AgentEventReceived?.Invoke(this, a);
         public void RaiseModels(ModelsListInfo m) { CurrentModels = m; ModelsListUpdated?.Invoke(this, m); }
         public void RaiseModelCatalogInvalidated() => ModelCatalogInvalidated?.Invoke(this, EventArgs.Empty);
+        public void RaisePluginCapabilitiesUpdated() => PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
         public void Dispose()
         {
             IsDisposed = true;
@@ -16081,6 +16410,19 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task PluginCapabilityUpdate_RefreshesProviderSnapshotForLiveReaderDescriptors()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        snapshots.Clear();
+
+        bridge.RaisePluginCapabilitiesUpdated();
+
+        Assert.Single(snapshots);
+    }
+
+    [Fact]
     public async Task ModelsListUpdated_KeepsExplicitlyUnconfiguredModelsDisabled()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
@@ -20493,6 +20835,28 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             }
             """;
         return MakeAgentEvent("approval", json, sessionKey: sessionKey);
+    }
+
+    [Fact]
+    public async Task ApprovalRequestedForDirectChildPublishesItsOwnPendingTimeline()
+    {
+        const string childKey = "agent:main:subagent:approval";
+        var child = new SessionInfo
+        {
+            Key = childKey,
+            AgentId = "worker",
+            ParentSessionKey = "main",
+            Classification = "subagent",
+            Status = "done",
+            SubagentRunState = "paused",
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession(), child]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+
+        bridge.RaiseAgent(MakeApprovalRequestedEvent("appr-child-1", childKey));
+
+        Assert.NotNull(snapshots[^1].Timelines[childKey].PendingPermission);
     }
 
     [Fact]

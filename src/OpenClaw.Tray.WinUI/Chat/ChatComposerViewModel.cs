@@ -79,10 +79,18 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     internal Action? TestOnlyAfterDequeueBeforeApplyLock;
 #pragma warning restore CS0649
 
-    private string _draft = string.Empty;
-    private long _draftRevision;
-    private IReadOnlyList<ChatAttachment> _pendingAttachments = Array.Empty<ChatAttachment>();
-    private bool _isSending;
+    private sealed class ConversationDraft
+    {
+        public string Text = string.Empty;
+        public long Revision;
+        public IReadOnlyList<ChatAttachment> Attachments = Array.Empty<ChatAttachment>();
+        public bool IsRetired;
+    }
+
+    private readonly Dictionary<string, ConversationDraft> _drafts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _draftGenerations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _sendingOperations = new(StringComparer.Ordinal);
+    private ConversationDraft _draft = new();
     private bool _isRecording;
     private bool _isSpeakerMuted;
     private string? _voiceTranscript;
@@ -112,10 +120,13 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     /// copy of composer state.</summary>
     public int RenderRevision { get; private set; }
 
-    public string Draft => _draft;
-    public long DraftRevision => _draftRevision;
-    public IReadOnlyList<ChatAttachment> PendingAttachments => _pendingAttachments;
-    public bool IsSending => _isSending;
+    public string Draft => _draft.Text;
+    public long DraftRevision => _draft.Revision;
+    public IReadOnlyList<ChatAttachment> PendingAttachments => _draft.Attachments;
+    internal bool HasUnsentConversationContent =>
+        HasContent(_draft) || _drafts.Values.Any(HasContent);
+    public bool IsSending =>
+        _inputs is { } inputs && _sendingOperations.ContainsKey(inputs.CurrentThread.Id);
     public bool IsRecording => _isRecording;
     public bool IsSpeakerMuted => _isSpeakerMuted;
     public string? VoiceTranscript => _voiceTranscript;
@@ -171,9 +182,9 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     public bool CanSend =>
         _inputs is { } inputs
         && inputs.ConnectionState == "connected"
-        && !_isSending
+        && !IsSending
         && !SlashDisplay.IsLoading
-        && (_draft.Trim().Length > 0 || _pendingAttachments.Count > 0);
+        && (_draft.Text.Trim().Length > 0 || _draft.Attachments.Count > 0);
 
     /// <summary>Applies the latest immutable projection from the root. Rejects any
     /// projection whose revision does not strictly advance the applied one, so an
@@ -190,10 +201,241 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
             if (_inputs is { } applied && applied.HasSameProjection(inputs))
                 return false;
 
+            if (_inputs is null)
+                _drafts[inputs.CurrentThread.Id] = _draft;
+            else if (!string.Equals(_inputs.CurrentThread.Id, inputs.CurrentThread.Id, StringComparison.Ordinal))
+            {
+                if (!_drafts.TryGetValue(inputs.CurrentThread.Id, out var draft))
+                    _drafts[inputs.CurrentThread.Id] = draft = new ConversationDraft();
+                _draft = draft;
+                _slashMenuState = ReactorSlashMenuState.Closed;
+                _dismissedSlashInputRevision = null;
+            }
             _inputs = inputs;
             RecomputeSlashDisplay();
             return true;
         });
+    }
+
+    internal void BindMaterializedDraft(string localKey, string sessionKey)
+    {
+        MutateIfChanged(() =>
+        {
+            if (!_drafts.TryGetValue(localKey, out var draft))
+                return false;
+
+            if (_drafts.TryGetValue(sessionKey, out var existing))
+            {
+                if (ReferenceEquals(existing, draft) || HasContent(existing))
+                    return false;
+
+                _drafts[sessionKey] = draft;
+                if (ReferenceEquals(_draft, existing))
+                {
+                    _draft = draft;
+                    RecomputeSlashDisplay();
+                    return true;
+                }
+
+                return false;
+            }
+
+            _drafts[sessionKey] = draft;
+            return false;
+        });
+    }
+
+    internal void DiscardMaterializedSessionDraft(string localKey, string sessionKey)
+    {
+        MutateIfChanged(() =>
+        {
+            AdvanceDraftGeneration(sessionKey);
+            if (!_drafts.TryGetValue(sessionKey, out var sessionDraft))
+                return false;
+
+            if (_drafts.TryGetValue(localKey, out var localDraft) &&
+                ReferenceEquals(sessionDraft, localDraft))
+            {
+                _drafts.Remove(sessionKey);
+                if (ReferenceEquals(_draft, localDraft) &&
+                    string.Equals(_inputs?.CurrentThread.Id, sessionKey, StringComparison.Ordinal))
+                    ResetActiveDraft();
+                return true;
+            }
+
+            sessionDraft.IsRetired = true;
+            foreach (var alias in _drafts
+                         .Where(pair => ReferenceEquals(pair.Value, sessionDraft))
+                         .Select(pair => pair.Key)
+                         .ToArray())
+            {
+                if (!string.Equals(alias, sessionKey, StringComparison.Ordinal))
+                    AdvanceDraftGeneration(alias);
+                _drafts.Remove(alias);
+            }
+
+            if (ReferenceEquals(_draft, sessionDraft))
+                ResetActiveDraft();
+            return true;
+        });
+    }
+
+    internal void PromoteMaterializedDraft(string localKey, string sessionKey)
+    {
+        MutateIfChanged(() =>
+        {
+            if (!_drafts.TryGetValue(localKey, out var source))
+                return false;
+
+            if (!_drafts.TryGetValue(sessionKey, out var destination) ||
+                ReferenceEquals(destination, source))
+            {
+                _drafts[sessionKey] = source;
+                return false;
+            }
+
+            var mergedText = MergeDraftText(destination.Text, source.Text);
+            var mergedAttachments = destination.Attachments.ToList();
+            foreach (var attachment in source.Attachments)
+            {
+                if (!mergedAttachments.Any(existing => ReferenceEquals(existing, attachment)))
+                    mergedAttachments.Add(attachment);
+            }
+
+            var changed = !string.Equals(destination.Text, mergedText, StringComparison.Ordinal) ||
+                destination.Attachments.Count != mergedAttachments.Count;
+            var activeDraftChanged = ReferenceEquals(_draft, source);
+            _drafts[localKey] = destination;
+            if (changed)
+            {
+                destination.Text = mergedText;
+                destination.Attachments = mergedAttachments;
+                destination.Revision++;
+            }
+            if (activeDraftChanged)
+                _draft = destination;
+            if (changed || activeDraftChanged)
+                RecomputeSlashDisplay();
+            return changed || activeDraftChanged;
+        });
+    }
+
+    internal void DiscardConversationDraft(string key)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        MutateIfChanged(() =>
+        {
+            AdvanceDraftGeneration(key);
+            if (!_drafts.TryGetValue(key, out var draft))
+                return false;
+
+            draft.IsRetired = true;
+            foreach (var alias in _drafts
+                         .Where(pair => ReferenceEquals(pair.Value, draft))
+                         .Select(pair => pair.Key)
+                         .ToArray())
+            {
+                if (!string.Equals(alias, key, StringComparison.Ordinal))
+                    AdvanceDraftGeneration(alias);
+                _drafts.Remove(alias);
+            }
+
+            if (ReferenceEquals(_draft, draft))
+                ResetActiveDraft();
+            return true;
+        });
+    }
+
+    private void ResetActiveDraft()
+    {
+        _draft = new ConversationDraft();
+        if (_inputs is { } inputs)
+            _drafts[inputs.CurrentThread.Id] = _draft;
+        _slashMenuState = ReactorSlashMenuState.Closed;
+        _dismissedSlashInputRevision = null;
+        RecomputeSlashDisplay();
+    }
+
+    private static string MergeDraftText(string destination, string source) =>
+        destination.Length == 0 ? source :
+        source.Length == 0 ? destination :
+        $"{destination}\n{source}";
+
+    /// <summary>
+    /// Captures the submitted content before awaiting transport. The rollback is
+    /// bound to the originating draft, not whichever conversation is visible later.
+    /// </summary>
+    internal (Action Take, Action Restore) PrepareSubmission(
+        long revision, IReadOnlyList<ChatAttachment> attachments)
+    {
+        var fallbackDraft = _draft;
+        var draftKey = _inputs?.CurrentThread.Id;
+        var generation = GetDraftGeneration(draftKey);
+        var text = fallbackDraft.Text;
+        long? clearedRevision = null;
+        IReadOnlyList<ChatAttachment> takenAttachments = Array.Empty<ChatAttachment>();
+        var taken = false;
+        void Take() => MutateIfChanged(() =>
+        {
+            if (taken)
+                return false;
+            var draft = ResolveDraft(draftKey, fallbackDraft, generation);
+            if (draft is null)
+                return false;
+            taken = true;
+            if (draft.Revision == revision)
+            {
+                draft.Text = string.Empty;
+                clearedRevision = ++draft.Revision;
+            }
+            else if (text.Length > 0 && draft.Text.StartsWith(text, StringComparison.Ordinal))
+            {
+                draft.Text = draft.Text[text.Length..];
+                clearedRevision = ++draft.Revision;
+            }
+            var attachmentsToRestore = new List<ChatAttachment>();
+            foreach (var submitted in attachments)
+            {
+                if (draft.Attachments.Any(current => ReferenceEquals(current, submitted)) &&
+                    !attachmentsToRestore.Any(current => ReferenceEquals(current, submitted)))
+                {
+                    attachmentsToRestore.Add(submitted);
+                }
+            }
+            takenAttachments = attachmentsToRestore;
+            draft.Attachments = ChatComposerSubmissionPolicy.RemoveSubmittedAttachments(
+                draft.Attachments, attachments);
+            if (ReferenceEquals(draft, _draft))
+                RecomputeSlashDisplay();
+            return true;
+        });
+
+        void Restore() => MutateIfChanged(() =>
+        {
+            if (!taken)
+                return false;
+            taken = false;
+            var draft = ResolveDraft(draftKey, fallbackDraft, generation);
+            if (draft is null)
+                return false;
+            if (clearedRevision is { } cleared)
+            {
+                var restoredText = draft.Revision == cleared
+                    ? text + draft.Text
+                    : MergeDraftText(text, draft.Text);
+                if (!string.Equals(draft.Text, restoredText, StringComparison.Ordinal))
+                {
+                    draft.Text = restoredText;
+                    draft.Revision++;
+                }
+            }
+            draft.Attachments = takenAttachments.Concat(draft.Attachments.Where(
+                current => !takenAttachments.Any(submitted => ReferenceEquals(current, submitted)))).ToArray();
+            if (ReferenceEquals(draft, _draft))
+                RecomputeSlashDisplay();
+            return true;
+        });
+        return (Take, Restore);
     }
 
     internal void SetSessionModelCatalog(ChatSessionModelCatalog? catalog)
@@ -213,14 +455,14 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         // change; that repeat must not count as a new edit or reset slash state.
         MutateIfChanged(() =>
         {
-            if (string.Equals(_draft, value, StringComparison.Ordinal))
+            if (string.Equals(_draft.Text, value, StringComparison.Ordinal))
                 return false;
 
-            _draftRevision++;
+            _draft.Revision++;
             _dismissedSlashInputRevision = null;
-            _draft = value;
+            _draft.Text = value;
             _slashMenuState = ReactorSlashCommandController.ReconcileState(
-                _draft,
+                _draft.Text,
                 _inputs?.AvailableCommands,
                 _slashMenuState);
             RecomputeSlashDisplay();
@@ -228,50 +470,53 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         });
     }
 
-    public void ClearDraft()
+    public void AppendVoiceTranscript(string transcript) =>
+        AppendVoiceTranscript(
+            _inputs?.CurrentThread.Id, _draft,
+            GetDraftGeneration(_inputs?.CurrentThread.Id), transcript);
+
+    internal Action<string> CreateVoiceTranscriptAppender()
     {
-        Mutate(() => ApplyClearDraft());
+        var draftKey = _inputs?.CurrentThread.Id;
+        var fallbackDraft = _draft;
+        var generation = GetDraftGeneration(draftKey);
+        return transcript => AppendVoiceTranscript(draftKey, fallbackDraft, generation, transcript);
     }
 
-    /// <summary>
-    /// Clears the draft only if no edit queued ahead of this call changed it.
-    /// The revision check runs inside the mutation, after those edits apply.
-    /// </summary>
-    public void ClearDraftIfUnchanged(long submittedRevision)
+    private void AppendVoiceTranscript(
+        string? draftKey, ConversationDraft fallbackDraft, long generation, string transcript)
     {
         MutateIfChanged(() =>
         {
-            if (!ChatComposerSubmissionPolicy.ShouldClearInput(submittedRevision, _draftRevision))
+            var draft = ResolveDraft(draftKey, fallbackDraft, generation);
+            if (draft is null)
+                return false;
+            var currentText = draft.Text.TrimEnd();
+            var updatedText = currentText.Length == 0 ? transcript : $"{currentText} {transcript}";
+            if (string.Equals(draft.Text, updatedText, StringComparison.Ordinal))
                 return false;
 
-            ApplyClearDraft();
+            draft.Text = updatedText;
+            draft.Revision++;
+            if (ReferenceEquals(draft, _draft))
+            {
+                _dismissedSlashInputRevision = null;
+                _slashMenuState = ReactorSlashCommandController.ReconcileState(
+                    draft.Text,
+                    _inputs?.AvailableCommands,
+                    _slashMenuState);
+                RecomputeSlashDisplay();
+            }
             return true;
         });
-    }
-
-    private void ApplyClearDraft()
-    {
-        _draftRevision++;
-        _draft = string.Empty;
-        _slashMenuState = ReactorSlashCommandController.ReconcileState(
-            _draft,
-            _inputs?.AvailableCommands,
-            _slashMenuState);
-        RecomputeSlashDisplay();
-    }
-
-    public void AppendVoiceTranscript(string transcript)
-    {
-        var draft = _draft.TrimEnd();
-        SetDraft(draft.Length == 0 ? transcript : $"{draft} {transcript}");
     }
 
     public void CommitSlashText(string value, ReactorSlashMenuState nextState)
     {
         Mutate(() =>
         {
-            _draftRevision++;
-            _draft = value;
+            _draft.Revision++;
+            _draft.Text = value;
             _slashMenuState = nextState;
             RecomputeSlashDisplay();
         });
@@ -290,7 +535,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     {
         Mutate(() =>
         {
-            _dismissedSlashInputRevision = (int)_draftRevision;
+            _dismissedSlashInputRevision = (int)_draft.Revision;
             _slashMenuState = ReactorSlashMenuState.Closed;
             RecomputeSlashDisplay();
         });
@@ -318,7 +563,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     public void ReconcileAfterCatalogRefresh()
     {
         if (!ReactorSlashCommandController.ShouldReconcileAfterCatalogRefresh(
-                (int)_draftRevision,
+                (int)_draft.Revision,
                 _dismissedSlashInputRevision))
         {
             return;
@@ -327,7 +572,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         Mutate(() =>
         {
             _slashMenuState = ReactorSlashCommandController.ReconcileState(
-                _draft,
+                _draft.Text,
                 _inputs?.AvailableCommands,
                 _slashMenuState);
             RecomputeSlashDisplay();
@@ -336,19 +581,43 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
 
     public void AddAttachments(IReadOnlyList<ChatAttachment> attachments)
     {
+        var draftKey = _inputs?.CurrentThread.Id;
+        AddAttachments(draftKey, _draft, GetDraftGeneration(draftKey), attachments);
+    }
+
+    internal Action<IReadOnlyList<ChatAttachment>> CreateAttachmentAppender()
+    {
+        var draftKey = _inputs?.CurrentThread.Id;
+        var fallbackDraft = _draft;
+        var generation = GetDraftGeneration(draftKey);
+        return attachments => AddAttachments(draftKey, fallbackDraft, generation, attachments);
+    }
+
+    private void AddAttachments(
+        string? draftKey,
+        ConversationDraft fallbackDraft,
+        long generation,
+        IReadOnlyList<ChatAttachment> attachments)
+    {
         if (attachments.Count == 0)
             return;
 
-        Mutate(() => _pendingAttachments = _pendingAttachments.Concat(attachments).ToArray());
+        Mutate(() =>
+        {
+            var draft = ResolveDraft(draftKey, fallbackDraft, generation);
+            if (draft is null)
+                return;
+            draft.Attachments = draft.Attachments.Concat(attachments).ToArray();
+        });
     }
 
     public void RemoveAttachment(ChatAttachment attachment)
     {
         Mutate(() =>
         {
-            var next = new List<ChatAttachment>(_pendingAttachments.Count);
+            var next = new List<ChatAttachment>(_draft.Attachments.Count);
             var removed = false;
-            foreach (var current in _pendingAttachments)
+            foreach (var current in _draft.Attachments)
             {
                 if (!removed && ReferenceEquals(current, attachment))
                 {
@@ -360,18 +629,36 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
             }
 
             if (removed)
-                _pendingAttachments = next;
+                _draft.Attachments = next;
         });
     }
 
     /// <summary>Removes only the attachments an accepted send actually submitted, by
     /// reference identity, so attachments added while the send was in flight survive.</summary>
     public void RemoveSubmittedAttachments(IReadOnlyList<ChatAttachment> submitted) =>
-        Mutate(() => _pendingAttachments = ChatComposerSubmissionPolicy.RemoveSubmittedAttachments(
-            _pendingAttachments,
+        Mutate(() => _draft.Attachments = ChatComposerSubmissionPolicy.RemoveSubmittedAttachments(
+            _draft.Attachments,
             submitted));
 
-    public void SetSending(bool value) => Mutate(() => _isSending = value);
+    public void SetSending(string sessionKey, long operation, bool value)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(sessionKey);
+        MutateIfChanged(() =>
+        {
+            if (value)
+            {
+                if (_sendingOperations.TryGetValue(sessionKey, out var current) && current == operation)
+                    return false;
+                _sendingOperations[sessionKey] = operation;
+                return true;
+            }
+
+            if (!_sendingOperations.TryGetValue(sessionKey, out var active) || active != operation)
+                return false;
+            _sendingOperations.Remove(sessionKey);
+            return true;
+        });
+    }
 
     public void SetRecording(bool value) => Mutate(() =>
     {
@@ -389,11 +676,34 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     {
         var commandModeEnabled = _inputs?.ConnectionState == "connected" && !_isRecording;
         SlashDisplay = ReactorSlashCommandController.Evaluate(
-            _draft,
+            _draft.Text,
             _slashMenuState,
             commandModeEnabled,
             _inputs?.CommandsSupported ?? false,
             _inputs?.AvailableCommands);
+    }
+
+    private static bool HasContent(ConversationDraft draft) =>
+        !string.IsNullOrEmpty(draft.Text) || draft.Attachments.Count > 0;
+
+    private long GetDraftGeneration(string? key) =>
+        key is not null ? _draftGenerations.GetValueOrDefault(key) : 0;
+
+    private void AdvanceDraftGeneration(string key) =>
+        _draftGenerations[key] = _draftGenerations.GetValueOrDefault(key) + 1;
+
+    private ConversationDraft? ResolveDraft(string? key, ConversationDraft fallback, long generation)
+    {
+        if (fallback.IsRetired)
+            return null;
+        if (key is not null)
+        {
+            if (_draftGenerations.GetValueOrDefault(key) != generation)
+                return null;
+            if (_drafts.TryGetValue(key, out var current))
+                return current.IsRetired ? null : current;
+        }
+        return fallback;
     }
 
     /// <summary>Enqueues <paramref name="change"/> onto a single internal FIFO and

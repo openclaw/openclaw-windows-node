@@ -1,8 +1,9 @@
 // Joins the chat side panel's header to the Workspace window's caption row, as in the web
 // Control UI: places the title-bar actions flush against the caption buttons, offers the row
-// to the panel, and keeps the panel's tabs clickable under the title bar. WorkspaceWindow owns
-// one instance and calls Update from a coalesced low-priority pass:
-//   _titleRow = new WorkspaceTitleRow(AppWindow, WorkspaceTitleBar, TitleBarRightActions,
+// to the panel, keeps the panel's tabs clickable under the title bar, and keeps the chat Details
+// toggle over the conversation rather than over an open panel. WorkspaceWindow owns one instance
+// and calls Update from a coalesced low-priority pass:
+//   _titleRow = new WorkspaceTitleRow(AppWindow, WorkspaceTitleBar, TitleBarRightActions, SessionDetailsToggleButton,
 //       SessionTitleHost, TitleBarPassthroughCanvas, SidePanelTabsPassthrough, QueueTitleRowLayout);
 //   _titleRow.Update(panel, offer: chatShown && !bannerAboveChat, startInset);
 //   _titleRow.Dispose(); // on window close
@@ -20,26 +21,31 @@ internal sealed class WorkspaceTitleRow : IDisposable
 {
     // Space kept between the side panel's tabs and the title-bar actions.
     private const double ActionGap = 8;
+    // The title-bar actions' spacing, kept between the Details toggle and them while no panel is open.
+    private const double ActionSpacing = 4;
     private const double SessionTitleInset = 16;
     // The TabView template part that hosts the tab items.
     private const string TabListPartName = "TabListView";
     private readonly AppWindow _window;
     private readonly TitleBar _titleBar;
     private readonly FrameworkElement _actions;
+    private readonly FrameworkElement _detailsToggle;
     private readonly FrameworkElement _sessionTitle;
     private readonly Canvas _passthroughCanvas;
     private readonly FrameworkElement _tabsPassthrough;
     private readonly Action _invalidate;
     private FrameworkElement? _tabStrip;
     private FrameworkElement? _tabList;
+    private FrameworkElement? _conversation;
     private XamlRoot? _root;
 
-    internal WorkspaceTitleRow(AppWindow window, TitleBar titleBar, FrameworkElement actions,
+    internal WorkspaceTitleRow(AppWindow window, TitleBar titleBar, FrameworkElement actions, FrameworkElement detailsToggle,
         FrameworkElement sessionTitle, Canvas passthroughCanvas, FrameworkElement tabsPassthrough, Action invalidate)
     {
         _window = window;
         _titleBar = titleBar;
         _actions = actions;
+        _detailsToggle = detailsToggle;
         _sessionTitle = sessionTitle;
         _passthroughCanvas = passthroughCanvas;
         _tabsPassthrough = tabsPassthrough;
@@ -83,9 +89,46 @@ internal sealed class WorkspaceTitleRow : IDisposable
         // The joined header covers the whole bar height so no strip of panel body falls in the drag region.
         panel?.SetTitleRow(offer ? _titleBar.ActualHeight : 0,
             _actions.ActualWidth + captionWidth + ActionGap, panelStartInset, captionHeight);
+        TrackConversation(panel?.Conversation as FrameworkElement);
+        var toggleMoved = PlaceDetailsToggle(captionHeight);
         Track(offer && panel is { JoinsTitleRow: true } ? panel.TabStrip as FrameworkElement : null);
         PlaceTabsPassthrough();
+        // A margin change alone leaves the toggle's measured bounds stale until the next layout pass.
+        if (toggleMoved) _titleBar.UpdateLayout();
         _titleBar.RecomputeDragRegions();
+    }
+
+    /// <summary>
+    /// Right-aligns the Details toggle with the card under it, at the conversation's edge, so an open side
+    /// panel never covers it. Without a panel it stays just before the title-bar actions.
+    /// </summary>
+    private bool PlaceDetailsToggle(double captionHeight)
+    {
+        if (_detailsToggle.Parent is not FrameworkElement content) return false;
+        var right = ActionSpacing;
+        if (_conversation is { IsLoaded: true } conversation)
+        {
+            try
+            {
+                var edge = conversation.TransformToVisual(content).TransformPoint(new Point(conversation.ActualWidth, 0)).X;
+                right = Math.Max(right, content.ActualWidth - edge + ChatSessionDetailsState.InlineInset);
+            }
+            catch (ArgumentException) { }
+        }
+        var top = captionHeight > 0 ? Math.Max(0, (captionHeight - _detailsToggle.Height) / 2) : _detailsToggle.Margin.Top;
+        var margin = new Thickness(0, top, right, 0);
+        if (margin.Equals(_detailsToggle.Margin)) return false;
+        _detailsToggle.Margin = margin;
+        return true;
+    }
+
+    // The conversation resizes as the panel slides, opens or is resized, so the toggle follows each frame.
+    private void TrackConversation(FrameworkElement? conversation)
+    {
+        if (ReferenceEquals(conversation, _conversation)) return;
+        if (_conversation is not null) _conversation.SizeChanged -= OnTrackedSizeChanged;
+        _conversation = conversation;
+        if (conversation is not null) conversation.SizeChanged += OnTrackedSizeChanged;
     }
 
     // Pass-through rectangles are physical pixels; a monitor scale change keeps DIP bounds but moves them.
@@ -122,13 +165,13 @@ internal sealed class WorkspaceTitleRow : IDisposable
     {
         if (_tabList is not null)
         {
-            _tabList.SizeChanged -= OnTabListSizeChanged;
+            _tabList.SizeChanged -= OnTrackedSizeChanged;
             _tabList.EffectiveViewportChanged -= OnTabListViewportChanged;
             _tabList.Unloaded -= OnTabListUnloaded;
         }
         _tabList = tabs;
         if (tabs is null) return;
-        tabs.SizeChanged += OnTabListSizeChanged;
+        tabs.SizeChanged += OnTrackedSizeChanged;
         tabs.EffectiveViewportChanged += OnTabListViewportChanged;
         tabs.Unloaded += OnTabListUnloaded;
     }
@@ -168,7 +211,7 @@ internal sealed class WorkspaceTitleRow : IDisposable
 
     // The panel or sidebar can slide the tabs without resizing them.
     private void OnTabListViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args) => _invalidate();
-    private void OnTabListSizeChanged(object sender, SizeChangedEventArgs args) => _invalidate();
+    private void OnTrackedSizeChanged(object sender, SizeChangedEventArgs args) => _invalidate();
 
     private static FrameworkElement? FindPart(DependencyObject parent)
     {
@@ -184,6 +227,7 @@ internal sealed class WorkspaceTitleRow : IDisposable
     public void Dispose()
     {
         Track(null);
+        TrackConversation(null);
         if (_root is not null) _root.Changed -= OnRootChanged;
         _root = null;
     }

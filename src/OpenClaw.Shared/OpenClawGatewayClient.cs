@@ -64,6 +64,12 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private readonly PendingRequestRegistry _pendingRequests = new();
     private readonly object _sessionsLock = new();
     private const int DefaultSessionRefreshWindowMs = 250;
+    private const int PluginUiDescriptorsTimeoutMs = 12000;
+    private const int PluginUiDescriptorsRetryDelayMs = 250;
+    private readonly object _pluginCapabilityRefreshLock = new();
+    private long _pluginCapabilityRefreshSequence;
+    private long _lastPluginChangeGeneration = -1;
+    private long _pluginUiDescriptorsGeneration = -1;
     private readonly object _sessionRefreshLock = new();
     private CancellationTokenSource? _sessionRefreshCancellation;
     private bool _sessionRefreshDirty;
@@ -399,8 +405,15 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         Volatile.Write(ref _mainSessionKeyIsCanonical, false);
         Volatile.Write(ref _handshakeConnectionGeneration, 0);
         Volatile.Write(ref _hasHandshakeSnapshot, false);
-        Volatile.Write(ref _advertisedServerMethods, Array.Empty<string>());
         Volatile.Write(ref _advertisedServerCapabilities, Array.Empty<string>());
+        lock (_pluginCapabilityRefreshLock)
+        {
+            _pluginCapabilityRefreshSequence++;
+            _lastPluginChangeGeneration = -1;
+            _pluginUiDescriptorsGeneration = -1;
+            Volatile.Write(ref _advertisedServerMethods, Array.Empty<string>());
+            ResetControlUiLinkReaders();
+        }
         ResetBoardHelloFacts();
         Interlocked.Increment(ref _serverHandshakeGeneration);
         _pendingRequests.Drain(
@@ -440,7 +453,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler<GatewaySelfInfo>? GatewaySelfUpdated;
     public event EventHandler? SelfProfileChanged;
     public event EventHandler<SessionListChange>? SessionListChanged;
+    public event EventHandler<SessionListChange>? SessionProcessesChanged;
     public event EventHandler<JsonElement>? CronEventReceived;
+    public event EventHandler? CronInventoryChanged;
     public event EventHandler<JsonElement>? CronListUpdated;
     public event EventHandler<JsonElement>? CronStatusUpdated;
     public event EventHandler<JsonElement>? CronRunsUpdated;
@@ -468,6 +483,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler<DevicePairingListInfo>? DevicePairListUpdated;
     public event EventHandler<ModelsListInfo>? ModelsListUpdated;
     public event EventHandler? ModelCatalogInvalidated;
+    public event EventHandler? PluginCapabilitiesUpdated;
     public event EventHandler<PresenceEntry[]>? PresenceUpdated;
     public event EventHandler<JsonElement>? AgentsListUpdated;
     public event EventHandler<bool>? AgentsListUnsupportedChanged;
@@ -489,6 +505,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public event EventHandler<DeviceTokenReceivedEventArgs>? DeviceTokenReceived;
     /// <summary>Raised when the hello-ok handshake completes successfully.</summary>
     public event EventHandler? HandshakeSucceeded;
+    public event EventHandler<GatewayUpdateRunObservation>? UpdateRunChanged;
     /// <summary>Raised after the WebSocket transport connects, before the gateway handshake begins.</summary>
     public event EventHandler? TransportConnected;
     /// <summary>Raised when the gateway requires pairing approval for this device.</summary>
@@ -1126,6 +1143,12 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         if (!payload.TryGetProperty("messages", out var msgs) || msgs.ValueKind != JsonValueKind.Array)
             return info;
 
+        var activityByMessage = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (payload.TryGetProperty("activity", out var sidecar) && sidecar.ValueKind == JsonValueKind.Array)
+            foreach (var group in sidecar.EnumerateArray())
+                if (group.ValueKind == JsonValueKind.Object && ReadFirstString(group, "messageId") is { } messageId &&
+                    group.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+                    activityByMessage[messageId] = items;
         var list = new List<ChatMessageInfo>(msgs.GetArrayLength());
         foreach (var source in msgs.EnumerateArray())
         {
@@ -1145,7 +1168,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
             // Content can include text and structured tool call/result blocks.
             string text = ExtractMessageText(m, role);
-            var toolContent = ExtractToolContent(m, role, text);
+            var activityMessageId = ReadFirstString(m, "messageId") ?? openClawMetadata.Id;
+            var toolContent = ExtractToolContent(m, role, text,
+                activityMessageId is not null && activityByMessage.TryGetValue(activityMessageId, out var activityItems)
+                    ? activityItems : null);
             var contentParts = AppendOpenClawHistoryMedia(
                 m,
                 ExtractOrderedMessageContent(m, role, toolContent));
@@ -1406,7 +1432,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private static IReadOnlyList<ChatToolContentInfo> ExtractToolContent(
         JsonElement message,
         string role,
-        string messageText)
+        string messageText,
+        JsonElement? activityItems = null)
     {
         var blocks = new List<ChatToolContentInfo>();
         var messageTruncation = ReadChatTruncation(message);
@@ -1463,6 +1490,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 {
                     Kind = kind.Value,
                     CallId = callId,
+                    ActivityFacts = ReadToolActivityFacts(message, callId, activityItems),
                     ParentCallId = kind == ChatToolContentKind.Call
                         ? ReadFirstString(item, "parentToolCallId")
                         : null,
@@ -1521,6 +1549,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 IsError = ReadBoolean(message, "isError", "is_error"),
                 HandoffReceipt = fallbackHandoff,
                 ResultDiffFacts = ChatToolResultDiffFacts.Read(message),
+                ActivityFacts = ReadToolActivityFacts(message, ReadFirstString(message, "callId", "tool_call_id", "toolCallId", "tool_use_id", "toolUseId"), activityItems),
             });
         }
 
@@ -1531,6 +1560,30 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 block.Args = null;
         }
         return blocks;
+    }
+
+    private static ChatToolActivityFacts? ReadToolActivityFacts(
+        JsonElement message, string? callId, JsonElement? activityItems = null)
+    {
+        if (string.IsNullOrWhiteSpace(callId))
+            return null;
+        var activity = activityItems ?? (message.TryGetProperty("activity", out var attached) ? attached : default);
+        if (activity.ValueKind != JsonValueKind.Array)
+            return null;
+        ChatToolActivityFacts? facts = null;
+        foreach (var item in activity.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object ||
+                ReadFirstString(item, "toolCallId", "itemId") != callId)
+                continue;
+            var candidate = ChatToolActivityFacts.Read(item, requireCanonical: true);
+            if (candidate is null) continue;
+            // Retain distinct item identities across history/live handoff, then select the
+            // last nonsuppressed record for this invocation. Hiding applies to that selection.
+            facts = ChatToolActivityFacts.Merge(facts, candidate);
+        }
+        // An authoritative list with no valid matching record must not invent legacy activity.
+        return facts ?? new ChatToolActivityFacts(HideFromChannelProgress: true, AuthoritativeAbsence: true);
     }
 
     private static (bool? Truncated, string? Reason) ReadChatTruncation(JsonElement message)
@@ -2056,11 +2109,118 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         string method, object? parameters, long connectionEpoch, int timeoutMs = 30000) =>
         SendResponseRequestAsync(method, parameters, timeoutMs, connectionEpoch);
 
+    public Task<JsonElement> SendWizardRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, int timeoutMs, CancellationToken cancellationToken) =>
+        SendResponseRequestAsync(method, parameters, timeoutMs, connectionEpoch, cancellationToken);
+
+    public Task<JsonElement> SendLinkReaderRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, int timeoutMs,
+        CancellationToken cancellationToken) =>
+        SendResponseRequestAsync(
+            method, parameters, timeoutMs, connectionEpoch, cancellationToken, includeSendInTimeout: true);
+
+    internal Task<JsonElement> SendPluginUiDescriptorsRequestOnConnectionAsync(
+        long connectionEpoch, int timeoutMs) =>
+        SendResponseRequestAsync(
+            "plugins.uiDescriptors", new { }, timeoutMs, connectionEpoch, includeSendInTimeout: true);
+
+    public Task<JsonElement> SendBoundedRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, TimeSpan budget,
+        CancellationToken cancellationToken = default) =>
+        SendBoundedRequestOnConnectionAsync(
+            method, parameters, connectionEpoch, budget, TimeProvider.System, cancellationToken);
+
+    /// <summary>
+    /// One monotonic budget covers send-queue admission and the reply wait. Expiry or cancellation
+    /// before the frame write starts is reported as not sent; afterwards the outcome is unknown and
+    /// the request is never resent. A frame write already in progress is bounded by the transport.
+    /// </summary>
+    internal async Task<JsonElement> SendBoundedRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, TimeSpan budget,
+        TimeProvider timeProvider, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(budget, TimeSpan.Zero);
+        using var deadline = new CancellationTokenSource(budget, timeProvider);
+        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            CancellationToken, cancellationToken, deadline.Token);
+        var requestToken = requestCancellation.Token;
+        if (requestToken.IsCancellationRequested)
+            throw new GatewayRequestNotSentException($"{method} was cancelled before it could be sent.");
+        var connectionGeneration = GetReadyConnectionGeneration(method);
+        if (connectionGeneration != connectionEpoch)
+            throw new GatewayRequestNotSentException(ConnectionChangedBeforeSendError);
+        if (!HasHandshakeSnapshot)
+            throw new GatewayRequestNotSentException($"{HandshakePendingError}; refusing to send '{method}'");
+
+        _logger.Info($"[GatewayClient] Sending bounded frame: {method}");
+        var requestId = Guid.NewGuid().ToString();
+        PendingRequestRegistration<JsonElement> pending;
+        try
+        {
+            pending = _pendingRequests.RegisterWizard(requestId, method);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // The connection closed after the readiness check; no frame was written.
+            throw new GatewayRequestNotSentException($"{method} was not sent: {ex.Message}");
+        }
+        try
+        {
+            GenerationBoundSendOutcome sendOutcome;
+            try
+            {
+                // Awaited without WaitAsync: the transport outcome reports whether the write started.
+                sendOutcome = await SendRawWithOutcomeAsync(
+                        SerializeRequest(requestId, method, parameters),
+                        connectionGeneration,
+                        requestToken)
+                    .ConfigureAwait(false);
+            }
+            catch (System.Net.WebSockets.WebSocketException ex)
+            {
+                throw new GatewayRequestOutcomeUnknownException(
+                    method, GatewayRequestOutcomeUnknownReason.ConnectionLost, ex);
+            }
+
+            if (sendOutcome == GenerationBoundSendOutcome.NotSent)
+                throw new GatewayRequestNotSentException(deadline.IsCancellationRequested
+                    ? $"{method} could not be sent before its deadline."
+                    : $"Gateway connection changed before {method} could be sent.");
+            if (sendOutcome == GenerationBoundSendOutcome.Unconfirmed && !pending.Task.IsCompleted)
+                throw new GatewayRequestOutcomeUnknownException(
+                    method, GatewayRequestOutcomeUnknownReason.ConnectionLost);
+
+            try
+            {
+                return await pending.Task.WaitAsync(requestToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex)
+            {
+                var reason = deadline.IsCancellationRequested
+                    ? GatewayRequestOutcomeUnknownReason.DeadlineExpired
+                    : cancellationToken.IsCancellationRequested
+                        ? GatewayRequestOutcomeUnknownReason.Cancelled
+                        : GatewayRequestOutcomeUnknownReason.ConnectionLost;
+                throw new GatewayRequestOutcomeUnknownException(method, reason, ex);
+            }
+        }
+        finally
+        {
+            _pendingRequests.TryRemove(pending.Handle);
+        }
+    }
+
     private async Task<JsonElement> SendResponseRequestAsync(
         string method, object? parameters, int timeoutMs, long? expectedConnectionEpoch = null,
-        CancellationToken requestCancellationToken = default, bool searchRead = false)
+        CancellationToken requestCancellationToken = default, bool searchRead = false,
+        bool includeSendInTimeout = false)
     {
-        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken, requestCancellationToken);
+        using var timeoutCancellation = includeSendInTimeout ? new CancellationTokenSource() : null;
+        timeoutCancellation?.CancelAfter(timeoutMs);
+        using var requestCancellation = timeoutCancellation is null
+            ? CancellationTokenSource.CreateLinkedTokenSource(CancellationToken, requestCancellationToken)
+            : CancellationTokenSource.CreateLinkedTokenSource(
+                CancellationToken, requestCancellationToken, timeoutCancellation.Token);
         var requestToken = requestCancellation.Token;
         requestToken.ThrowIfCancellationRequested();
         var connectionGeneration = GetReadyConnectionGeneration(method);
@@ -2098,6 +2258,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 throw new GatewayConnectionLostException(RemoteCloseStatusCode, ex.Message);
             }
 
+            if (includeSendInTimeout)
+                requestToken.ThrowIfCancellationRequested();
             if (sendOutcome == GenerationBoundSendOutcome.NotSent)
                 throw new GatewayRequestNotSentException(
                     $"Gateway connection changed before {method} could be sent.");
@@ -2108,6 +2270,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             return await pending.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), requestToken);
         }
         catch (TimeoutException ex)
+        {
+            throw new TimeoutException($"Timed out waiting for {method} response", ex);
+        }
+        catch (OperationCanceledException ex) when (
+            includeSendInTimeout &&
+            timeoutCancellation?.IsCancellationRequested == true &&
+            !requestCancellationToken.IsCancellationRequested &&
+            !CancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException($"Timed out waiting for {method} response", ex);
         }
@@ -3168,6 +3338,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 ref _advertisedServerCapabilities,
                 GatewayServerMethodAdvertisement.ParseCapabilities(payload));
             CaptureBoardHelloFacts(payload);
+            CaptureControlUiLinkReaders(payload);
             Interlocked.Increment(ref _serverHandshakeGeneration);
             // Write the key first, then publish the readiness flag. Pair with
             // Volatile.Read on the public getters so a reader observing
@@ -4165,11 +4336,26 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                     root,
                     sourceConnectionGeneration);
                 break;
+            case "update.run.changed":
+                if (IsCurrentConnectionGeneration(sourceConnectionGeneration) &&
+                    root.TryGetProperty("payload", out var updatePayload) &&
+                    GatewayUpdateRunObservation.Parse(updatePayload) is { } update)
+                    UpdateRunChanged?.Invoke(this, update);
+                break;
+            case "shutdown":
+                if (IsCurrentConnectionGeneration(sourceConnectionGeneration) &&
+                    root.TryGetProperty("payload", out var shutdownPayload) &&
+                    GatewayUpdateRunObservation.ParseShutdown(shutdownPayload) is { } updating)
+                    UpdateRunChanged?.Invoke(this, updating);
+                break;
             // Session subscribers receive tool lifecycle, including parent links,
             // through the Gateway's agent-payload mirror.
             case "agent":
             case "session.tool":
                 HandleAgentEvent(root, rawMessageLength);
+                break;
+            case "task.suggestion":
+                TaskSuggestionsInvalidated?.Invoke(this, EventArgs.Empty);
                 break;
             case "question.requested":
             case "question.resolved":
@@ -4191,6 +4377,16 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 break;
             case "session":
                 ScheduleSessionRefresh(sourceConnectionGeneration);
+                break;
+            case "cron.inventory.changed":
+                CronInventoryChanged?.Invoke(this, EventArgs.Empty);
+                break;
+            case "sessions.processes.changed":
+                if (root.TryGetProperty("payload", out var processesPayload)
+                    && processesPayload.ValueKind == JsonValueKind.Object
+                    && GetString(processesPayload, "sessionKey") is { } processesSessionKey)
+                    SessionProcessesChanged?.Invoke(this,
+                        new SessionListChange("processes", processesSessionKey, GetString(processesPayload, "agentId")));
                 break;
             case "node.pair.requested":
             case "node.pair.resolved":
@@ -4272,6 +4468,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 ScheduleAgentRosterRefresh(sourceConnectionGeneration);
                 break;
             case "plugins.changed":
+                // Plugin changes invalidate both theme imports and capability metadata.
+                ThemeCatalogInvalidated?.Invoke(this, eventType!);
+                if (TryReadPluginChangeGeneration(root, out var pluginGeneration))
+                    SchedulePluginCapabilityRefresh(sourceConnectionGeneration, pluginGeneration);
+                break;
             case "users.prefs.changed":
                 // Plugin themes and the profile's imported themes may have changed.
                 ThemeCatalogInvalidated?.Invoke(this, eventType!);
@@ -4283,6 +4484,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 break;
             case "chat.metadata.changed":
                 ModelCatalogInvalidated?.Invoke(this, EventArgs.Empty);
+                break;
+            case "plugins.controlUi.changed":
+                if (IsValidPluginControlUiChangedEvent(root))
+                    SchedulePluginCapabilityRefresh(sourceConnectionGeneration, null);
                 break;
             case "cron":
                 // Pushed when jobs run or change. Subscribers refresh their own agent-scoped view.
@@ -5529,6 +5734,227 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         NotificationReceived?.Invoke(this, notification);
     }
 
+    private static bool TryReadPluginChangeGeneration(JsonElement root, out long generationValue)
+    {
+        generationValue = -1;
+        if (!root.TryGetProperty("payload", out var payload) ||
+            payload.ValueKind != JsonValueKind.Object)
+            return false;
+
+        return payload.TryGetProperty("generation", out var generation) &&
+            generation.ValueKind == JsonValueKind.Number &&
+            generation.TryGetInt64(out generationValue) &&
+            generationValue >= 0;
+    }
+
+    private static bool IsValidPluginControlUiChangedEvent(JsonElement root) =>
+        root.TryGetProperty("payload", out var payload) &&
+        payload.ValueKind == JsonValueKind.Object &&
+        payload.TryGetProperty("revision", out var revision) &&
+        revision.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(revision.GetString());
+
+    private void SchedulePluginCapabilityRefresh(long sourceConnectionGeneration, long? sourceGeneration)
+    {
+        long sequence;
+        lock (_pluginCapabilityRefreshLock)
+        {
+            if (!CanRefreshPluginCapabilities(sourceConnectionGeneration))
+                return;
+
+            if (sourceGeneration is { } generation)
+            {
+                if (generation < _lastPluginChangeGeneration)
+                    return;
+                if (generation > _lastPluginChangeGeneration)
+                    _lastPluginChangeGeneration = generation;
+            }
+
+            sequence = ++_pluginCapabilityRefreshSequence;
+        }
+
+        _ = RefreshPluginCapabilitiesAsync(sourceConnectionGeneration, sequence, sourceGeneration);
+    }
+
+    private async Task RefreshPluginCapabilitiesAsync(
+        long connectionGeneration, long sequence, long? sourceGeneration)
+    {
+        try
+        {
+            for (var staleRetryCount = 0; ; staleRetryCount++)
+            {
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+                }
+
+                JsonElement response;
+                try
+                {
+                    response = await SendPluginUiDescriptorsRequestOnConnectionAsync(
+                        connectionGeneration, PluginUiDescriptorsTimeoutMs).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    lock (_pluginCapabilityRefreshLock)
+                    {
+                        if (sequence != _pluginCapabilityRefreshSequence ||
+                            !CanRefreshPluginCapabilities(connectionGeneration))
+                            return;
+                    }
+
+                    await Task.Delay(PluginUiDescriptorsRetryDelayMs).ConfigureAwait(false);
+                    lock (_pluginCapabilityRefreshLock)
+                    {
+                        if (sequence != _pluginCapabilityRefreshSequence ||
+                            !CanRefreshPluginCapabilities(connectionGeneration))
+                            return;
+                    }
+
+                    response = await SendPluginUiDescriptorsRequestOnConnectionAsync(
+                        connectionGeneration, PluginUiDescriptorsTimeoutMs).ConfigureAwait(false);
+                }
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+                }
+
+                if (!TryParsePluginUiDescriptors(
+                        response, AdvertisedServerMethods, out var methods, out var readers, out var descriptorGeneration))
+                {
+                    _logger.Warn("Plugin UI descriptor refresh returned an invalid response.");
+                    ClearPluginLinkReadersIfRefreshCurrent(connectionGeneration, sequence);
+                    return;
+                }
+
+                var staleDescriptorGeneration = false;
+                var supersededByAppliedGeneration = false;
+                lock (_pluginCapabilityRefreshLock)
+                {
+                    if (sequence != _pluginCapabilityRefreshSequence ||
+                        !CanRefreshPluginCapabilities(connectionGeneration))
+                        return;
+
+                    if (descriptorGeneration is { } returnedGeneration)
+                    {
+                        supersededByAppliedGeneration = returnedGeneration < _pluginUiDescriptorsGeneration;
+                        staleDescriptorGeneration = !supersededByAppliedGeneration &&
+                            ((sourceGeneration is { } eventGeneration && returnedGeneration < eventGeneration) ||
+                             returnedGeneration < _lastPluginChangeGeneration);
+                    }
+                    if (!staleDescriptorGeneration && !supersededByAppliedGeneration)
+                    {
+                        Volatile.Write(ref _advertisedServerMethods, methods);
+                        ReplaceControlUiLinkReaders(readers);
+                        if (descriptorGeneration is { } generation)
+                            _pluginUiDescriptorsGeneration = generation;
+                    }
+                }
+
+                if (supersededByAppliedGeneration)
+                    return;
+                if (staleDescriptorGeneration)
+                {
+                    if (staleRetryCount == 0)
+                    {
+                        await Task.Delay(PluginUiDescriptorsRetryDelayMs).ConfigureAwait(false);
+                        continue;
+                    }
+                    _logger.Warn("Plugin UI descriptor refresh remained stale after retry; keeping the current catalog.");
+                    return;
+                }
+                break;
+            }
+
+            PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Plugin UI descriptor refresh failed: {ex.GetType().Name}");
+        }
+    }
+
+    private void ClearPluginLinkReadersIfRefreshCurrent(long connectionGeneration, long sequence)
+    {
+        lock (_pluginCapabilityRefreshLock)
+        {
+            if (sequence != _pluginCapabilityRefreshSequence ||
+                !CanRefreshPluginCapabilities(connectionGeneration))
+                return;
+
+            if (Volatile.Read(ref _advertisedControlUiLinkReaders).Length == 0)
+                return;
+
+            ReplaceControlUiLinkReaders([]);
+        }
+
+        try
+        {
+            PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Plugin capability invalidation notification failed: {ex.GetType().Name}");
+        }
+    }
+
+    private bool CanRefreshPluginCapabilities(long connectionGeneration) =>
+        !IsDisposed &&
+        !_operatorReadScopeUnavailable &&
+        OperatorScopePolicy.SatisfiesRead(GrantedOperatorScopes) &&
+        AdvertisedServerMethods.Contains("plugins.uiDescriptors", StringComparer.Ordinal) &&
+        TryGetReadyConnectionGeneration(out var currentGeneration) &&
+        currentGeneration == connectionGeneration;
+
+    private static bool TryParsePluginUiDescriptors(
+        JsonElement response,
+        IReadOnlyList<string> currentMethods,
+        out string[] methods,
+        out ControlUiLinkReaderDescriptor[] readers,
+        out long? generation)
+    {
+        methods = currentMethods.ToArray();
+        readers = [];
+        generation = null;
+        if (response.ValueKind != JsonValueKind.Object ||
+            !response.TryGetProperty("ok", out var ok) ||
+            ok.ValueKind != JsonValueKind.True ||
+            !response.TryGetProperty("descriptors", out var descriptorsValue) ||
+            descriptorsValue.ValueKind != JsonValueKind.Array)
+            return false;
+
+        if (response.TryGetProperty("methods", out var methodsValue))
+        {
+            if (methodsValue.ValueKind != JsonValueKind.Array)
+                return false;
+            var parsedMethods = new List<string>();
+            foreach (var value in methodsValue.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.String ||
+                    string.IsNullOrWhiteSpace(value.GetString()))
+                    return false;
+                var method = value.GetString()!;
+                if (!parsedMethods.Contains(method, StringComparer.Ordinal))
+                    parsedMethods.Add(method);
+            }
+            methods = parsedMethods.ToArray();
+        }
+        if (response.TryGetProperty("generation", out var generationValue))
+        {
+            if (generationValue.ValueKind != JsonValueKind.Number ||
+                !generationValue.TryGetInt64(out var parsedGeneration) ||
+                parsedGeneration < 0)
+                return false;
+            generation = parsedGeneration;
+        }
+        readers = ControlUiLinkReaderAdvertisement.Parse(response).ToArray();
+        return true;
+    }
+
     private void ScheduleSessionRefresh(long sourceConnectionGeneration)
     {
         lock (_sessionRefreshLock)
@@ -5959,6 +6385,18 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         else if (authoritativeSessionList)
             // The Gateway omits this field once no children are active. Sparse events still preserve it.
             session.HasActiveSubagentRun = null;
+        if (item.TryGetProperty("subagentRunState", out var subagentRunState))
+            session.SubagentRunState = subagentRunState.ValueKind == JsonValueKind.String
+                ? subagentRunState.GetString() : null;
+        else if (authoritativeSessionList)
+            session.SubagentRunState = null;
+        if (item.TryGetProperty("backgroundProcessCount", out var backgroundProcessCount))
+            session.BackgroundProcessCount =
+                backgroundProcessCount.ValueKind == JsonValueKind.Number &&
+                backgroundProcessCount.TryGetInt32(out var processCount) && processCount > 0
+                    ? processCount : null;
+        else if (authoritativeSessionList)
+            session.BackgroundProcessCount = null;
         if (item.TryGetProperty("providerReview", out var review))
             session.ProviderReview = ParseProviderReview(review);
         else if (authoritativeSessionList)

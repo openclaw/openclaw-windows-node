@@ -13,6 +13,12 @@ namespace OpenClaw.Connection.LocalAi;
 /// <summary>Reports whether an endpoint lifecycle operation completed and, on failure, its user-facing detail.</summary>
 public sealed record LocalAiEndpointLifecycleResult(bool Success, string? Detail = null)
 {
+    /// <summary>
+    /// A failed publication must retain the verified listener and route for reconciliation.
+    /// This does not authorize inference or turn an unconfirmed publication into success.
+    /// </summary>
+    public bool PreserveEndpoint { get; init; }
+
     /// <summary>Creates a successful lifecycle result.</summary>
     public static LocalAiEndpointLifecycleResult Ok() => new(true);
     /// <summary>Creates a failed lifecycle result with user-facing detail.</summary>

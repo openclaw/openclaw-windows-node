@@ -3019,6 +3019,15 @@
   <data name="Chat_ContextUsage_Title" xml:space="preserve">
     <value>上下文使用详情</value>
   </data>
+  <data name="Chat_ContextUsage_Throughput" xml:space="preserve">
+    <value>每秒令牌数</value>
+  </data>
+  <data name="Chat_Throughput_Tooltip" xml:space="preserve">
+    <value>每秒令牌数：本会话中最新模型响应、平均值 (μ) 以及近期模型调用的第 95 百分位数 (p95)。~ 表示流式传输期间的实时估算。</value>
+  </data>
+  <data name="Chat_Throughput_ValueFormat" xml:space="preserve">
+    <value>{0} 令牌/秒 · μ {1} · p95 {2}</value>
+  </data>
   <data name="Chat_Composer_InputHelp" xml:space="preserve">
     <value>按 Enter 发送，按 Shift+Enter 换行。</value>
   </data>
@@ -3805,7 +3814,7 @@
     <value>Inspect local diagnostics</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Header" xml:space="preserve">
-    <value>Connection event timeline</value>
+    <value>连接事件时间线</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Description" xml:space="preserve">
     <value>Live state-machine events, websocket frames, credential resolution, and pairing handshakes.</value>
@@ -3940,25 +3949,25 @@
     <value>Back to Diagnostics</value>
   </data>
   <data name="SettingsRow_AutoStart_Description.Text" xml:space="preserve">
-    <value>Launch OpenClaw automatically when you sign in.</value>
+    <value>登录时自动启动 OpenClaw。</value>
   </data>
   <data name="SettingsRow_GlobalHotkey_Description.Text" xml:space="preserve">
-    <value>Enable global hotkeys (Ctrl+Alt+Shift+V for voice, Ctrl+Alt+; for settings).</value>
+    <value>启用全局热键（Ctrl+Alt+Shift+V 用于语音，Ctrl+Alt+; 用于设置）。</value>
   </data>
   <data name="SettingsRow_LegacyChat_Description.Text" xml:space="preserve">
-    <value>When on, Chat hosts the gateway's web chat instead of the native Windows experience.</value>
+    <value>开启后，聊天将显示网关的 Web 聊天，而不是原生 Windows 体验。</value>
   </data>
   <data name="SettingsRow_Notifications_Description.Text" xml:space="preserve">
-    <value>Show toast notifications for events you've subscribed to below.</value>
+    <value>为你在下方订阅的事件显示通知。</value>
   </data>
   <data name="SettingsRow_NotifSound_Description.Text" xml:space="preserve">
-    <value>Notification sound played alongside the toast.</value>
+    <value>随通知一起播放的提示音。</value>
   </data>
   <data name="SettingsRow_ScreenRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the screen via screen.* commands.</value>
+    <value>允许代理通过 screen.* 命令捕获屏幕。</value>
   </data>
   <data name="SettingsRow_CamRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the camera via camera.* commands.</value>
+    <value>允许代理通过 camera.* 命令捕获摄像头。</value>
   </data>
   <data name="SettingsRow_Location_Description.Text" xml:space="preserve">
     <value>允许代理通过 location.* 命令读取设备位置。</value>
@@ -5375,6 +5384,15 @@
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>设备令牌</value>
   </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>Tailscale 账户</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>使用我的 Tailscale 账户登录</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>聊天和仪表板将以你的 Tailscale 用户身份操作，而不是共享所有者。Companion 不再为它们发送此网关的共享令牌。</value>
+  </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>未知</value>
   </data>
@@ -5825,6 +5843,18 @@
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} 已复制到剪贴板。</value>
   </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>检查身份状态。如果显示错误，请解决错误并重新打开设备身份部分。然后再次尝试复制 {0}。</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>剪贴板不可用。请关闭占用剪贴板的应用，然后再次尝试复制 {0}。</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>没有设备密钥文件</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>无法读取设备身份。请打开诊断日志查看详情。</value>
+  </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>节点沙盒不可用: 回退到主机</value>
   </data>
@@ -6167,7 +6197,7 @@
     <value>关于</value>
   </data>
   <data name="SettingsPage_GatewayInfoExpander.Header" xml:space="preserve">
-    <value>Gateway info</value>
+    <value>网关信息</value>
   </data>
   <data name="SettingsPage_GatewayInfoLabel_Version.Text" xml:space="preserve">
     <value>Version</value>
@@ -6269,6 +6299,7 @@
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>无法开始下载</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>本地 AI</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>本地 AI</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>要求和安装指南</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>在此计算机上私密运行经过验证的原生 llama-server。模型仅在收到请求时加载。</value></data>
   <data name="LocalAiPage_UnavailableInfoBar.Title" xml:space="preserve"><value>本地 AI 不可用</value></data>
   <data name="LocalAiPage_UnavailableDetailsButton.Content" xml:space="preserve"><value>查看原因</value></data>
@@ -6409,7 +6440,7 @@
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>本地 AI 不可用的原因</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>关闭</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>此本地 AI 版本不包含适用于检测到的 Windows 体系结构的原生 llama-server 运行时。</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>NVIDIA 驱动未报告任何 NVIDIA GPU。请安装或修复 NVIDIA 驱动,然后重试安装。</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>此托管安装需要兼容的 NVIDIA GPU 及其驱动程序。此安装不支持 Intel Arc 和其他非 NVIDIA GPU。如果此计算机还配有 NVIDIA GPU，请检查其驱动程序，然后重试安装。</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>所选模型在此本地 AI 版本中不可用。</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw 无法读取稳定的 NVIDIA GPU 标识符、内存、驱动或 CUDA 能力。</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0}需要 {1} 的 GPU 内存用于模型权重、KV 缓存和运行时工作区。OpenClaw 检测到 {2}。</value></data>
@@ -6440,6 +6471,31 @@
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 条排队消息</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>已复制</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>复制失败</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>在默认浏览器中打开</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>在侧边栏中打开</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>复制链接</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>浏览器</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>正在加载链接预览</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>此预览不可用</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>正在显示已保存的信息</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>后退</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>前进</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>重新加载</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>在默认浏览器中打开</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>复制链接</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>转到</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>无法启动应用内浏览器。</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>应用内浏览器已停止响应。请在默认浏览器中打开此页面。</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>应用内浏览器不支持下载。请在默认浏览器中打开此页面进行下载。</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>应用内浏览器最多支持 10 个标签页。请在默认浏览器中打开此页面。</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>请输入 HTTP 或 HTTPS 地址。</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows 无法打开此链接。</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>无法复制此链接。</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>在默认浏览器中打开链接</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>在 Companion 外部打开聊天链接，而不是在侧边栏中打开。</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>悬停时显示链接预览</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>将鼠标悬停在聊天链接上后，获取并显示简短预览。</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>推理强度</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>更快</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>更深入</value></data>
@@ -7134,7 +7190,7 @@
   <data name="WorkspaceShell_ProjectMetrics" xml:space="preserve"><value>Project metrics</value></data>
   <data name="WorkspaceShell_Priorities" xml:space="preserve"><value>Priorities</value></data>
   <data name="WorkspaceShell_Title" xml:space="preserve"><value>Workspace</value></data>
-  <data name="WorkspaceShell_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_Home" xml:space="preserve"><value>主页</value></data>
   <data name="WorkspaceShell_Agents" xml:space="preserve"><value>Agents</value></data>
   <data name="WorkspaceShell_AgentDetail" xml:space="preserve"><value>Agent</value></data>
   <data name="WorkspaceShell_WriterDetail" xml:space="preserve"><value>Agent</value></data>
@@ -7146,7 +7202,7 @@
   <data name="WorkspaceShell_Automations" xml:space="preserve"><value>Automations</value></data>
   <data name="WorkspaceShell_AutomationDetail" xml:space="preserve"><value>Automation details</value></data>
   <data name="WorkspaceShell_Plugins" xml:space="preserve"><value>Plugins</value></data>
-  <data name="WorkspaceShell_Sessions" xml:space="preserve"><value>Sessions</value></data>
+  <data name="WorkspaceShell_Sessions" xml:space="preserve"><value>会话</value></data>
   <data name="WorkspaceShell_Activity" xml:space="preserve"><value>Activity</value></data>
   <data name="WorkspaceShell_Tasks" xml:space="preserve"><value>Tasks</value></data>
   <data name="WorkspaceShell_Meetings" xml:space="preserve"><value>Meetings</value></data>
@@ -7163,8 +7219,8 @@
   <data name="WorkspaceShell_Permissions" xml:space="preserve"><value>Permissions</value></data>
   <data name="WorkspaceShell_Sandbox" xml:space="preserve"><value>Sandbox</value></data>
   <data name="WorkspaceShell_Debug" xml:space="preserve"><value>Diagnostics</value></data>
-  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>Settings</value></data>
-  <data name="WorkspaceShell_About" xml:space="preserve"><value>About OpenClaw</value></data>
+  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>设置</value></data>
+  <data name="WorkspaceShell_About" xml:space="preserve"><value>关于 OpenClaw</value></data>
   <data name="WorkspaceShell_AgentsDescription" xml:space="preserve"><value>Your gateway agents and their recent conversations.</value></data>
   <data name="WorkspaceShell_AgentDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
   <data name="WorkspaceShell_WriterDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
@@ -7182,7 +7238,7 @@
   <data name="WorkspaceShell_MeetingsDescription" xml:space="preserve"><value>Meeting workflows provided by your gateway.</value></data>
   <data name="WorkspaceShell_NoAgents" xml:space="preserve"><value>No agents loaded</value></data>
   <data name="WorkspaceShell_SelectAssistant" xml:space="preserve"><value>Select assistant</value></data>
-  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>No conversations to show.</value></data>
+  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>没有可显示的对话。</value></data>
   <data name="WorkspaceShell_ConnectionRequired" xml:space="preserve"><value>Connect a gateway to load agents and conversations.</value></data>
   <data name="WorkspaceShell_ConnectionInfo.Message" xml:space="preserve"><value>Connect a gateway to load live workspace data.</value></data>
   <data name="WorkspaceShell_SessionFailed" xml:space="preserve"><value>The gateway could not create a new session. Refresh the list before retrying.</value></data>
@@ -7251,16 +7307,16 @@
   <data name="WorkspaceShell_AgentSettings" xml:space="preserve"><value>Agent settings</value></data>
   <data name="WorkspaceShell_AgentFiles" xml:space="preserve"><value>Workspace files</value></data>
   <data name="WorkspaceShell_ManageConnection" xml:space="preserve"><value>Manage connection</value></data>
-  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>Connection event timeline</value></data>
+  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>连接事件时间线</value></data>
   <data name="WorkspaceShell_PairedDevices" xml:space="preserve"><value>Paired devices</value></data>
-  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>Pair a device</value></data>
+  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>配对设备</value></data>
   <data name="WorkspaceShell_OpenDashboard" xml:space="preserve"><value>Open gateway dashboard</value></data>
-  <data name="WorkspaceShell_Help" xml:space="preserve"><value>Help &amp; about</value></data>
+  <data name="WorkspaceShell_Help" xml:space="preserve"><value>帮助和关于</value></data>
   <data name="WorkspaceShell_Documentation" xml:space="preserve"><value>Documentation</value></data>
   <data name="WorkspaceShell_Support" xml:space="preserve"><value>获取支持</value></data>
   <data name="WorkspaceShell_Community" xml:space="preserve"><value>Community</value></data>
   <data name="WorkspaceShell_ReleaseNotes" xml:space="preserve"><value>Release notes</value></data>
-  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>Get apps</value></data>
+  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>获取应用</value></data>
   <data name="WorkspaceShell_AccountNoGateway" xml:space="preserve"><value>无网关</value></data>
   <data name="WorkspaceShell_AccountGatewayVersionFormat" xml:space="preserve"><value>{0} · v{1}</value></data>
   <data name="WorkspaceShell_AccountCurrentGateway" xml:space="preserve"><value>当前网关</value></data>
@@ -7280,7 +7336,7 @@
   <data name="WorkspaceShell_Owner.Text" xml:space="preserve"><value>所有者</value></data>
   <data name="WorkspaceShell_PersonalWorkspace.Text" xml:space="preserve"><value>Personal workspace</value></data>
   <data name="WorkspaceShell_Pages.Text" xml:space="preserve"><value>Pages</value></data>
-  <data name="WorkspaceShell_SessionsLabel.Text" xml:space="preserve"><value>Sessions</value></data>
+  <data name="WorkspaceShell_SessionsLabel.Text" xml:space="preserve"><value>会话</value></data>
   <data name="WorkspaceShell_PagesCustomize.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>自定义页面</value></data>
   <data name="WorkspaceShell_MoreButton.Content" xml:space="preserve"><value>More</value></data>
   <data name="WorkspaceShell_Refresh.Content" xml:space="preserve"><value>Refresh</value></data>
@@ -7419,30 +7475,32 @@
     <value>位置选项不可用。此聊天将使用 Gateway 的默认位置。</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>请先发送消息以创建此聊天，然后再使用会话生命周期命令。</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>刷新问题</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>问题已回答</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>问题已取消</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>问题已过期</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>已过期</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>已跳过</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>不可用</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>正在检查问题状态。</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>等待您的回答</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>请打开网页版聊天回答此问题。此问题需要资源选择或机密存储控件。</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>您的回答</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>打开问题链接</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>无法打开问题链接。</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>无法发送回答。请刷新后重试。</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>请重新连接并刷新问题后再回答。</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>无法提交您的回答。请重试。</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>请重新连接后重试。</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>正在提交...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>提交回答</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>取消问题</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>无法刷新问题。请重试或打开网页版聊天。</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>此问题已过期或连接已断开。请刷新后再回答。</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>回答尚未确认。请刷新以检查状态后再重试。</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>无法读取智能体的问题。请刷新或打开网页版聊天作答。</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>此问题已过期或连接已断开。</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>回答尚未确认。正在检查状态。</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>无法读取智能体的问题。请打开网页版聊天作答。</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>已完成</value></data>
-  <data name="Chat_Run_Approval" xml:space="preserve"><value>等待批准</value></data>
+  <data name="Chat_Run_Approval" xml:space="preserve"><value>等待批准…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>等待您的回答</value></data>
   <data name="Chat_Run_Compacting" xml:space="preserve"><value>正在压缩上下文</value></data>
   <data name="Chat_Run_CompactionRetry" xml:space="preserve"><value>压缩上下文后正在重试</value></data>
-  <data name="Chat_Run_Retry" xml:space="preserve"><value>正在重试模型请求</value></data>
+  <data name="Chat_Run_Retry" xml:space="preserve"><value>正在重试…</value></data>
   <data name="Chat_Run_RetryIn" xml:space="preserve"><value>{0} 秒后重试</value></data>
   <data name="Chat_History_UnavailableTitle" xml:space="preserve"><value>无法加载此对话</value></data>
   <data name="Chat_History_UnavailableBody" xml:space="preserve"><value>请重试以加载其消息。</value></data>
@@ -7452,7 +7510,8 @@
   <data name="Chat_Run_Working" xml:space="preserve"><value>正在处理</value></data>
   <data name="Chat_Run_Tool" xml:space="preserve"><value>正在运行 {0}</value></data>
   <data name="Chat_Questions_NoLongerAvailable" xml:space="preserve"><value>问题已不可用</value></data>
-  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0:N0} 个输出令牌</value></data>
+  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0} 个输出令牌</value></data>
+  <data name="Chat_Run_OutputTokenOne" xml:space="preserve"><value>1 个输出令牌</value></data>
   <data name="Chat_Questions_OtherPlaceholder" xml:space="preserve"><value>在此输入您自己的答案</value></data>
   <data name="Chat_Questions_KeyboardHint" xml:space="preserve"><value>Enter 换行 / Ctrl+Enter 继续</value></data>
   <data name="Chat_Questions_Expand" xml:space="preserve"><value>展开问题</value></data>
@@ -7811,7 +7870,7 @@
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0}小时 {1}分 {2}秒</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1}分 {2}秒</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2}秒</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>正在处理此问题。请刷新以查看其状态。</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>正在处理此问题。正在检查状态。</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>请为每个问题选择有效的答案。</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>搜索 OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>搜索 OpenClaw</value></data>
@@ -8106,7 +8165,11 @@
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>当前会话列表中没有子代理。</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>子代理：{0} 个运行中，{1} 个已完成</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>运行中</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>后台运行</value></data>
+  <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>后台运行</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>排队中</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>等待批准</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>已完成</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>已停止</value></data>
   <data name="Chat_Subagents_Failed" xml:space="preserve"><value>失败</value></data>
@@ -10301,6 +10364,7 @@
   <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>刷新</value></data>
   <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>仪表板</value></data>
   <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>显示侧面板</value></data>
+  <data name="WorkspaceShell_SessionDetails" xml:space="preserve"><value>详细信息</value></data>
   <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>最小化侧面板</value></data>
   <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>展开侧面板</value></data>
   <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>恢复拆分视图</value></data>
@@ -10308,5 +10372,205 @@
   <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>此会话编辑或读取的文件。</value></data>
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>跟踪此对话中委派的工作。</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>此会话发布的小组件和选项卡。</value></data>
+  <data name="Chat_SessionDetails_Title" xml:space="preserve"><value>会话详细信息</value></data>
+  <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>环境</value></data>
+  <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>存储库</value></data>
+  <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>分支</value></data>
+  <data name="Chat_SessionDetails_People" xml:space="preserve"><value>参与者</value></data>
+  <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>所有者</value></data>
+  <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>创建者</value></data>
+  <data name="Chat_SessionDetails_PersonParticipant" xml:space="preserve"><value>参与者</value></data>
+  <data name="Chat_SessionDetails_DiffSummary" xml:space="preserve"><value>新增 {0} 项，删除 {1} 项</value></data>
+  <data name="Chat_SessionDetails_ChildRosterPartial" xml:space="preserve"><value>可能未显示全部子代理。</value></data>
+  <data name="Chat_SessionDetails_Subagents" xml:space="preserve"><value>子代理</value></data>
+  <data name="Chat_SessionDetails_Processes" xml:space="preserve"><value>进程</value></data>
+  <data name="Chat_SessionDetails_Process" xml:space="preserve"><value>进程</value></data>
+  <data name="Chat_SessionDetails_Started" xml:space="preserve"><value>已开始</value></data>
+  <data name="Chat_SessionDetails_ProcessListTruncated" xml:space="preserve"><value>进程列表不完整。</value></data>
+  <data name="Chat_SessionDetails_Outputs" xml:space="preserve"><value>输出</value></data>
+  <data name="Chat_SessionDetails_ShowSection" xml:space="preserve"><value>显示{0}</value></data>
+  <data name="Chat_SessionDetails_HideSection" xml:space="preserve"><value>隐藏{0}</value></data>
+  <data name="Chat_SessionDetails_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="Chat_SessionDetails_OutputListPartial" xml:space="preserve"><value>可能还有其他输出。</value></data>
+  <data name="Chat_SessionDetails_Progress" xml:space="preserve"><value>任务进度</value></data>
+  <data name="Chat_SessionDetails_Automations" xml:space="preserve"><value>自动化</value></data>
+  <data name="Chat_SessionDetails_AutomationPaused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="Chat_SessionDetails_AutomationRunning" xml:space="preserve"><value>运行中</value></data>
+  <data name="Chat_SessionDetails_AutomationNeedsAttention" xml:space="preserve"><value>需要关注</value></data>
+  <data name="Chat_SessionDetails_NextRun" xml:space="preserve"><value>下次运行</value></data>
+  <data name="Chat_SessionDetails_AutomationListPartial" xml:space="preserve"><value>自动化列表不完整。</value></data>
+  <data name="Chat_SessionDetails_Runtime" xml:space="preserve"><value>运行状态</value></data>
+  <data name="Chat_SessionDetails_ProgressStepCompleted" xml:space="preserve"><value>已完成</value></data>
+  <data name="Chat_SessionDetails_ProgressStepInProgress" xml:space="preserve"><value>进行中</value></data>
+  <data name="Chat_SessionDetails_ProgressStepPending" xml:space="preserve"><value>待处理</value></data>
+  <data name="Chat_SessionDetails_ProgressPaused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="Chat_SessionDetails_ProgressRefresh" xml:space="preserve"><value>刷新进度</value></data>
+  <data name="Chat_SessionDetails_ProgressClear" xml:space="preserve"><value>清除进度</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshing" xml:space="preserve"><value>正在刷新…</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>刷新结果尚未确认。重试会使用相同请求。</value></data>
+  <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>进度操作尚未确认。正在检查最新卡片。</value></data>
+  <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>正在加载…</value></data>
+  <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>你没有查看此内容的权限。</value></data>
+  <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>此信息不可用。</value></data>
+  <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>无法加载此信息。</value></data>
+  <data name="Chat_SessionDetails_Changes" xml:space="preserve"><value>更改</value></data>
+  <data name="Chat_SessionDetails_ShowMore" xml:space="preserve"><value>再显示 {0} 个</value></data>
+  <data name="Chat_SessionDetails_ShowLess" xml:space="preserve"><value>收起</value></data>
+  <data name="Chat_SessionDetails_ViewAll" xml:space="preserve"><value>查看全部</value></data>
+  <data name="Chat_SessionDetails_AutomationShowMore" xml:space="preserve"><value>显示更多</value></data>
+  <data name="Chat_SessionDetails_AllSubagents" xml:space="preserve"><value>所有子代理</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunning" xml:space="preserve"><value>{0} 个子代理正在运行</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunningOne" xml:space="preserve"><value>1 个子代理正在运行</value></data>
+  <data name="Chat_SessionDetails_PlanSteps" xml:space="preserve"><value>{0}/{1} 个步骤</value></data>
+  <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>人员：{0}。</value></data>
+  <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>另外 {0} 位参与者</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此对话暂无可用的面板。</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>无法验证已保存的本地 AI 路由。请保留端点并协调原 Gateway 的配置。</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Gateway 拒绝了本地 AI 提供程序配置，未写入任何内容。请更新 OpenClaw Gateway 后重试。</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>Gateway 无法确认它接受哪种本地 AI 配置，未写入任何内容。请重新连接 Gateway 后重试。</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>询问 OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>醒醒，我的朋友！</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw 无法完成此操作。继续之前，请查看当前提示。</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>无法连接您的 AI</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>给 OpenClaw 发消息</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>询问设置、频道、模型或遇到的问题</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>继续</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>复制代码</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>连接到网关以向 OpenClaw 寻求帮助。</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw 无法完成此操作。继续之前，请检查对话。</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>或在下方输入您自己的回答。</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>无法加载最新的对话记录。如需重新连接，请先连接，然后选择“重试”再继续。</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>无法打开链接。</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>正在加载对话…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>否</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>无</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>您的消息未发送。请检查连接后重试。</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>打开链接</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>此步骤没有可用选项。请打开 Control UI 继续。</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>打开 Control UI</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>送达状态未知</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>未发送</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>无法确认回复。再次发送之前，请检查对话；系统不会自动重新发送您的消息。</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>无法确认回复。如需重新连接，请先连接，然后选择“重试”以刷新对话；系统不会重新发送您的消息。</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>此操作后无法恢复对话。如需重新连接，请先连接，然后选择“重试”以重新加载；系统不会再次发送此操作。</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>无法启动 Ask OpenClaw。如需重新连接，请先连接，然后选择“重试”以开始新对话。</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>输入值。该值不会显示。</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>已发送隐藏的值</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw 已开始新的对话。请重新发送消息以继续。</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>设置 AI</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>发送</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>提交</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>此网关不支持询问 OpenClaw。</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Windows 应用尚不支持此步骤。请在网页控制台中继续，或取消此步骤。</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>是</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0}（推荐）</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>代码将在 {0} 分钟后过期。</value></data>
+  <data name="Chat_Tasks_Title" xml:space="preserve">
+    <value>建议的任务</value>
+  </data>
+  <data name="Chat_Tasks_RefreshFailed" xml:space="preserve">
+    <value>无法刷新建议的任务。</value>
+  </data>
+  <data name="Chat_Tasks_Refresh" xml:space="preserve">
+    <value>刷新任务</value>
+  </data>
+  <data name="Chat_Tasks_Instructions" xml:space="preserve">
+    <value>显示说明</value>
+  </data>
+  <data name="Chat_Tasks_Copied" xml:space="preserve">
+    <value>已复制说明</value>
+  </data>
+  <data name="Chat_Tasks_Copy" xml:space="preserve">
+    <value>复制说明</value>
+  </data>
+  <data name="Chat_Tasks_CopyFailed" xml:space="preserve">
+    <value>无法复制说明。</value>
+  </data>
+  <data name="Chat_Tasks_Started" xml:space="preserve">
+    <value>任务已启动。请在会话中查看。</value>
+  </data>
+  <data name="Chat_Tasks_Starting" xml:space="preserve">
+    <value>正在启动任务...</value>
+  </data>
+  <data name="Chat_Tasks_Unconfirmed" xml:space="preserve">
+    <value>尚未确认任务是否启动。重试将检查同一个任务，不会创建新任务。重新连接后，请查看会话或网页聊天。</value>
+  </data>
+  <data name="Chat_Tasks_Retry" xml:space="preserve">
+    <value>重试同一个任务</value>
+  </data>
+  <data name="Chat_Tasks_Local" xml:space="preserve">
+    <value>在新会话中启动</value>
+  </data>
+  <data name="Chat_Tasks_Options" xml:space="preserve">
+    <value>选择任务启动位置</value>
+  </data>
+  <data name="Chat_Tasks_Session" xml:space="preserve">
+    <value>在此会话中启动</value>
+  </data>
+  <data name="Chat_Tasks_Repository" xml:space="preserve">
+    <value>网关上的仓库路径</value>
+  </data>
+  <data name="Chat_Tasks_Worktree" xml:space="preserve">
+    <value>在新的工作树中启动</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfile" xml:space="preserve">
+    <value>已配置的云配置文件 ID</value>
+  </data>
+  <data name="Chat_Tasks_Cloud" xml:space="preserve">
+    <value>在云端启动</value>
+  </data>
+  <data name="Chat_Tasks_Dismiss" xml:space="preserve">
+    <value>忽略任务</value>
+  </data>
+  <data name="Chat_Tasks_Compatibility" xml:space="preserve">
+    <value>请更新网关或使用网页聊天启动此任务。</value>
+  </data>
+  <data name="Chat_Tasks_RepositoryRequired" xml:space="preserve">
+    <value>输入 Gateway 上含有提交的仓库绝对路径。任务尚未启动。</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfileRequired" xml:space="preserve">
+    <value>请选择已配置的云配置文件。任务尚未启动。</value>
+  </data>
+  <data name="Chat_Tasks_HideInstructions" xml:space="preserve"><value>隐藏说明</value></data>
+  <data name="Chat_Tasks_Hide" xml:space="preserve"><value>在本地隐藏</value></data>
+  <data name="Chat_Tasks_HideHelp" xml:space="preserve"><value>仅在本地隐藏此通知。任务结果仍然未知。</value></data>
+  <data name="Chat_Tasks_AdministratorRequired" xml:space="preserve"><value>需要 Gateway 管理员权限才能启动建议的任务。</value></data>
+  <data name="Chat_Tasks_DismissFailed" xml:space="preserve"><value>无法忽略此任务。请重试。</value></data>
+  <data name="Chat_Tasks_IdentityUnavailable" xml:space="preserve"><value>建议任务需要经过验证的 Gateway 操作员身份。请检查您的 Gateway 访问权限，然后重试。</value></data>
+  <data name="Chat_Tasks_Eyebrow" xml:space="preserve"><value>建议任务 · 在 {0} 中</value></data>
+  <data name="Chat_Tasks_DismissTitle" xml:space="preserve"><value>忽略 {0}</value></data>
+  <data name="Chat_Tasks_Previous" xml:space="preserve"><value>上一个建议任务</value></data>
+  <data name="Chat_Tasks_Next" xml:space="preserve"><value>下一个建议任务</value></data>
+  <data name="Chat_Tasks_ChooseRepository" xml:space="preserve"><value>选择仓库</value></data>
+  <data name="Chat_Tasks_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="Chat_Tasks_Summary" xml:space="preserve"><value>建议任务摘要</value></data>
+  <data name="Chat_Activity_RawDetails" xml:space="preserve"><value>原始详细信息</value></data>
+  <data name="Chat_Activity_BlockedCount" xml:space="preserve"><value>{0} 项已阻止</value></data>
+  <data name="Chat_Activity_SkippedCount" xml:space="preserve"><value>{0} 项已跳过</value></data>
+  <data name="Chat_Activity_UnknownCount" xml:space="preserve"><value>{0} 项未知</value></data>
+  <data name="Chat_Activity_Blocked" xml:space="preserve"><value>已阻止</value></data>
+  <data name="Chat_Activity_Skipped" xml:space="preserve"><value>已跳过</value></data>
+  <data name="Chat_Activity_Unknown" xml:space="preserve"><value>结果未知</value></data>
+  <data name="Chat_Run_Phrase_shelling" xml:space="preserve"><value>剥壳中</value></data>
+  <data name="Chat_Run_Phrase_scuttling" xml:space="preserve"><value>疾行中</value></data>
+  <data name="Chat_Run_Phrase_clawing" xml:space="preserve"><value>挥爪中</value></data>
+  <data name="Chat_Run_Phrase_pinching" xml:space="preserve"><value>夹钳中</value></data>
+  <data name="Chat_Run_Phrase_molting" xml:space="preserve"><value>蜕壳中</value></data>
+  <data name="Chat_Run_Phrase_bubbling" xml:space="preserve"><value>冒泡中</value></data>
+  <data name="Chat_Run_Phrase_tiding" xml:space="preserve"><value>逐潮中</value></data>
+  <data name="Chat_Run_Phrase_reefing" xml:space="preserve"><value>穿礁中</value></data>
+  <data name="Chat_Run_Phrase_cracking" xml:space="preserve"><value>破壳中</value></data>
+  <data name="Chat_Run_Phrase_sifting" xml:space="preserve"><value>筛选中</value></data>
+  <data name="Chat_Run_Phrase_brining" xml:space="preserve"><value>盐渍中</value></data>
+  <data name="Chat_Run_Phrase_nautiling" xml:space="preserve"><value>鹦鹉螺漫游中</value></data>
+  <data name="Chat_Run_Phrase_krilling" xml:space="preserve"><value>磷虾游动中</value></data>
+  <data name="Chat_Run_Phrase_barnacling" xml:space="preserve"><value>藤壶附着中</value></data>
+  <data name="Chat_Run_Phrase_lobstering" xml:space="preserve"><value>捕龙虾中</value></data>
+  <data name="Chat_Run_Phrase_tidepooling" xml:space="preserve"><value>探索潮池中</value></data>
+  <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>采珠中</value></data>
+  <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>咔嚓中</value></data>
+  <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>浮出水面中</value></data>
 </root>

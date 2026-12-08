@@ -393,7 +393,7 @@ internal sealed class BootstrapTokenLifecycle
         if (record is null)
             return false;
 
-        var hasSharedToken = !string.IsNullOrWhiteSpace(record.SharedGatewayToken);
+        var hasSharedToken = !string.IsNullOrWhiteSpace(record.OperatorSharedGatewayToken);
         var hasBootstrapToken = !string.IsNullOrWhiteSpace(record.BootstrapToken);
         if (!hasSharedToken && !hasBootstrapToken)
             return false;
@@ -512,7 +512,7 @@ internal sealed class BootstrapTokenLifecycle
 
         var record = _registry.GetById(attempt.GatewayRecordId!);
         var canReconnectWithSharedToken =
-            !string.IsNullOrWhiteSpace(record?.SharedGatewayToken);
+            !string.IsNullOrWhiteSpace(record?.OperatorSharedGatewayToken);
         if (!hasOperatorToken && !canReconnectWithSharedToken)
             return;
         if (token.Role != "operator" &&
