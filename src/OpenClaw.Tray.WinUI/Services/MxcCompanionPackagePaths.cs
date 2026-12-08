@@ -5,6 +5,12 @@ namespace OpenClawTray.Services;
 /// <summary>Projects registered Companion identities into one command's private-state denies.</summary>
 internal static class MxcCompanionPackagePaths
 {
+    // GetCurrentPackageFullName's zero-buffer query uses these Win32 status codes.
+    // Keep a lookup failure distinct from the authoritative no-package result.
+    private const int AppModelErrorNoPackage = 15700;
+    private const int ErrorInsufficientBuffer = 122;
+    private const int ErrorSuccess = 0;
+
     internal static MxcRequestContext Capture(
         MxcRequestContext context,
         Func<IEnumerable<MxcCompanionPackage>> registeredPackages,
@@ -13,6 +19,7 @@ internal static class MxcCompanionPackagePaths
         try
         {
             var paths = context.ProtectedPaths.ToList();
+            var executorPaths = context.ExecutorPrivatePaths.ToList();
             var companions = registeredPackages()
                 .Where(package => !package.IsFramework && !package.IsResourcePackage)
                 .Select(package => (Package: package, Leaf: DataLeaf(package)))
@@ -33,6 +40,9 @@ internal static class MxcCompanionPackagePaths
                     var cache = Path.Combine(local, "Packages", package.FamilyName, "LocalCache");
                     paths.Add(Path.Combine(cache, "Roaming", leaf!));
                     paths.Add(Path.Combine(cache, "Local", leaf!));
+                    var scratch = ScratchRoot(package, local);
+                    executorPaths.Add(scratch);
+                    executorPaths.Add(Path.Combine(Path.GetDirectoryName(scratch)!, "FileWorkerCache"));
                 }
             }
 
@@ -40,6 +50,7 @@ internal static class MxcCompanionPackagePaths
             {
                 UserFolders = Array.AsReadOnly(context.UserFolders.ToArray()),
                 ProtectedPaths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList().AsReadOnly(),
+                ExecutorPrivatePaths = executorPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList().AsReadOnly(),
             };
         }
         catch (Exception ex)
@@ -49,6 +60,30 @@ internal static class MxcCompanionPackagePaths
                 "Companion package-state protection could not be resolved. " +
                 "Check this Windows user's Companion registrations and local app data access, then retry.", ex);
         }
+    }
+
+    internal static string? CurrentScratchRoot(int packageStatus,
+        Func<MxcCompanionPackage> currentPackage, Func<string> unredirectedLocalAppData)
+    {
+        if (packageStatus == AppModelErrorNoPackage)
+            return null;
+        if (packageStatus is not (ErrorSuccess or ErrorInsufficientBuffer))
+            throw new NotSupportedException("Windows could not confirm the current Companion package identity.");
+        return ScratchRoot(currentPackage(), unredirectedLocalAppData());
+    }
+
+    internal static string ScratchRoot(MxcCompanionPackage package, string unredirectedLocalAppData)
+    {
+        if (DataLeaf(package) is null || package.IsFramework || package.IsResourcePackage)
+            throw new InvalidOperationException("The current package is not a supported Companion.");
+        RequireFamilyName(package);
+        if (!Path.IsPathFullyQualified(unredirectedLocalAppData))
+            throw new InvalidOperationException("Windows did not supply an absolute local app data path.");
+        var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(unredirectedLocalAppData));
+        if (local == Path.GetPathRoot(local))
+            throw new InvalidOperationException("Local app data cannot be a volume root.");
+
+        return Path.Combine(local, "Packages", package.FamilyName, "LocalCache", "Local", "OpenClawMxc", "Runs");
     }
 
     private static string? DataLeaf(MxcCompanionPackage package)

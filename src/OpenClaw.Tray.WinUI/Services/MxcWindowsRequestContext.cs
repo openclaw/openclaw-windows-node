@@ -11,6 +11,20 @@ internal static class MxcWindowsRequestContext
         MxcCompanionPackagePaths.Capture(
             MxcRequestContext.Capture(settingsDirectory), EnumeratePackages, UnredirectedLocalAppData);
 
+    internal static string? GetPackagedScratchRoot()
+    {
+        uint length = 0;
+        var status = GetCurrentPackageFullName(ref length, IntPtr.Zero);
+        return MxcCompanionPackagePaths.CurrentScratchRoot(status, CurrentPackage, UnredirectedLocalAppData);
+    }
+
+    private static MxcCompanionPackage CurrentPackage()
+    {
+        var package = global::Windows.ApplicationModel.Package.Current;
+        var id = package.Id;
+        return new(id.Name, id.Publisher, id.FamilyName, package.IsFramework, package.IsResourcePackage);
+    }
+
     private static IEnumerable<MxcCompanionPackage> EnumeratePackages()
     {
         foreach (var package in new PackageManager().FindPackagesForUser(string.Empty))
@@ -45,4 +59,7 @@ internal static class MxcWindowsRequestContext
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int SHGetKnownFolderPath(
         [MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
 }
