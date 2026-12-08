@@ -778,6 +778,52 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
+    public void SetupConfig_SavedConsentFromAnOlderReleaseIsDroppedAndOtherOptionsSurvive()
+    {
+        // Saved setup files written before destructive consent became runtime-only carry the
+        // consent fields. Loading one must keep the user's options and withhold only the consent.
+        var path = Path.Combine(_tempDir, "saved-setup-2026.12.1.json");
+        File.WriteAllText(path, """
+            {
+              "DistroName": "OpenClawGateway-Custom",
+              "GatewayPort": 18791,
+              "BaseDistro": "Ubuntu-22.04",
+              "Headless": true,
+              "RollbackTimeoutSeconds": 90,
+              "ConfirmDestructive": true,
+              "ConfirmedDestructiveDistroName": "OpenClawGateway"
+            }
+            """);
+
+        Assert.True(SetupConfig.TryLoadFromFile(path, out var config, out var error), error);
+        Assert.Equal("OpenClawGateway-Custom", config.DistroName);
+        Assert.Equal(18791, config.GatewayPort);
+        Assert.Equal("Ubuntu-22.04", config.BaseDistro);
+        Assert.True(config.Headless);
+        Assert.Equal(90, config.RollbackTimeoutSeconds);
+        Assert.False(config.ConfirmDestructive);
+        Assert.Null(config.ConfirmedDestructiveDistroName);
+
+        var ctx = CreateContext(config);
+        var expectedInstallPath = Path.Combine(_localTempDir, "wsl", config.DistroName);
+        var step = new CleanupStaleDistroStep(
+            new FakeWslRegistrationInspector(
+                new WslRegistrationInspection(WslRegistrationInspectionStatus.Unavailable)));
+
+        // Saved consent is withheld, so the existing state is preserved.
+        Assert.Equal(
+            StepOutcome.FailedTerminal,
+            step.EnsureRegisteredDistroCleanupAllowed(ctx, config.DistroName, expectedInstallPath)!.Outcome);
+
+        // Runtime consent still grants the same operation after the file's consent was dropped.
+        config.ConfirmDestructive = true;
+        Assert.Null(step.EnsureRegisteredDistroCleanupAllowed(
+            ctx,
+            config.DistroName,
+            expectedInstallPath));
+    }
+
+    [Fact]
     public void CleanupStaleDistro_HeadlessFailureExplainsCliOverride()
     {
         var ctx = CreateContext(new SetupConfig

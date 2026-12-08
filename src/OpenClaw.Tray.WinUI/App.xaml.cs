@@ -1166,8 +1166,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
 
         // A setup or uninstall run owns the shared WSL setup target exclusively while it replaces
-        // the distro or the gateway record. Gateway consumers must not initialize against a target
-        // another run may unregister, so admission comes first and the retry starts them later.
+        // the distro or the gateway record. Only a gateway on that app-owned distro can be replaced
+        // by another profile's run, so only those consumers wait for admission: a remote or SSH
+        // gateway never uses the target and must not lose its connection over it.
         // Deferred until after the first-run setup decision, because that in-process setup needs
         // the same target exclusively.
         EnsureSetupTargetLeaseLifetime();
@@ -1183,7 +1184,12 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             TryStartLocalMcpOnlyNode();
         }
 
-        if (TryAdmitSetupTarget(out var setupTargetMessage))
+        var startupGateway = _gatewayRegistry?.GetActive();
+        var requiresTargetAdmission =
+            startupGateway is not null &&
+            GatewayRecordEditing.ResolveManagedDistroName(startupGateway) is not null;
+
+        if (!requiresTargetAdmission || TryAdmitSetupTarget(out var setupTargetMessage))
         {
             StartGatewayConsumers();
         }

@@ -9,26 +9,38 @@ namespace OpenClaw.Tray.Tests;
 public sealed class SetupTargetAdmissionContractTests
 {
     [Fact]
-    public void Startup_StartsGatewayConsumersOnlyAfterTargetAdmission()
+    public void Startup_AdmitsTargetOnlyForManagedLocalGateways()
     {
         var app = Read("src", "OpenClaw.Tray.WinUI", "App.xaml.cs");
+        var normalized = app.Replace("\r\n", "\n");
+
+        // Admission follows the app-owned WSL target: a remote or SSH gateway must start without it.
+        Assert.Contains(
+            """
+                    var startupGateway = _gatewayRegistry?.GetActive();
+                    var requiresTargetAdmission =
+                        startupGateway is not null &&
+                        GatewayRecordEditing.ResolveManagedDistroName(startupGateway) is not null;
+            """,
+            normalized,
+            StringComparison.Ordinal);
 
         Assert.Contains(
             """
-                    if (TryAdmitSetupTarget(out var setupTargetMessage))
+                    if (!requiresTargetAdmission || TryAdmitSetupTarget(out var setupTargetMessage))
                     {
                         StartGatewayConsumers();
                     }
                     else
-            """.Replace("\r\n", "\n"),
-            app.Replace("\r\n", "\n"),
+            """,
+            normalized,
             StringComparison.Ordinal);
 
         var retry = app.IndexOf("private async Task RetrySetupTargetAdmissionAsync()", StringComparison.Ordinal);
         Assert.True(retry > 0, "Deferred gateway consumers need a bounded admission retry.");
         Assert.Contains(
             "if (!TryAdmitSetupTarget(out _))\n                continue;",
-            app.Replace("\r\n", "\n"),
+            normalized,
             StringComparison.Ordinal);
 
         var initialize = app.IndexOf("InitializeGatewayClient();", StringComparison.Ordinal);
@@ -52,7 +64,7 @@ public sealed class SetupTargetAdmissionContractTests
             "Standalone local MCP must start on its own, not only from the admitted consumer starter.");
 
         var admission = app.IndexOf(
-            "if (TryAdmitSetupTarget(out var setupTargetMessage))",
+            "TryAdmitSetupTarget(out var setupTargetMessage)",
             StringComparison.Ordinal);
         Assert.True(admission > 0, "Target admission call missing.");
         Assert.True(
