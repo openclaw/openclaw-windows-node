@@ -2887,10 +2887,17 @@ public class GatewayConnectionManagerTests : IDisposable
             factory,
             _registry,
             NullLogger.Instance);
+        var clientChanges = new List<OperatorClientChangedEventArgs>();
+        manager.OperatorClientChanged += (_, args) => clientChanges.Add(args);
 
         await manager.ConnectAsync("gw-1");
         await manager.SwitchGatewayAsync("gw-2");
 
+        Assert.Equal(["gw-1", "gw-2"],
+            clientChanges.Where(args => args.NewClient is not null)
+                .Select(args => Assert.IsType<string>(args.GatewayRecordId)).ToArray());
+        var oldClientChange = Assert.Single(clientChanges, args => args.OldClient is not null);
+        Assert.Equal("gw-1", oldClientChange.OldGatewayRecordId);
         Assert.Equal(["operator-token-1", "operator-token-2"], factory.CreatedCredentials.Select(c => c.Token).ToArray());
         Assert.Equal(
             [_registry.GetIdentityDirectory("gw-1"), _registry.GetIdentityDirectory("gw-2")],

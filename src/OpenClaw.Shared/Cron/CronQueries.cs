@@ -11,6 +11,10 @@ public sealed record CronListQuery
 {
     /// <summary>Owning agent; null lists every agent the operator can read.</summary>
     public string? AgentId { get; init; }
+    /// <summary>Exact session binding for session-scoped readers; null preserves existing inventory scope.</summary>
+    public string? SessionKey { get; init; }
+    /// <summary>Resolved owner of <see cref="SessionKey"/> for canonical scope matching.</summary>
+    public string? SessionAgentId { get; init; }
     public string Query { get; init; } = "";
     public CronEnabledFilter Enabled { get; init; } = CronEnabledFilter.All;
     /// <summary>"all", "at", "every", "cron", "on-exit", "stream" or "event".</summary>
@@ -30,6 +34,8 @@ public sealed record CronListQuery
     {
         var p = new JsonObject();
         if (!string.IsNullOrWhiteSpace(AgentId)) p["agentId"] = AgentId.Trim();
+        if (!string.IsNullOrWhiteSpace(SessionKey)) p["sessionKey"] = SessionKey.Trim();
+        if (!string.IsNullOrWhiteSpace(SessionAgentId)) p["sessionAgentId"] = SessionAgentId.Trim();
         p["includeDisabled"] = Enabled == CronEnabledFilter.All;
         p["includeDeliveryPreviews"] = false;
         p["limit"] = Math.Clamp(Limit, 1, 200);

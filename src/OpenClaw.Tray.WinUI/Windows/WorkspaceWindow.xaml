@@ -70,6 +70,18 @@
                             </SelectorBar>
                         </Grid>
                     </Border>
+                    <!-- The chat Details card's toggle and the web chat header's details icon. It stays over the
+                         conversation, above its card, rather than over an open side panel. -->
+                    <ToggleButton x:Name="SessionDetailsToggleButton" Click="OnSessionDetailsToggle" Visibility="Collapsed"
+                                  AutomationProperties.AutomationId="WorkspaceSessionDetailsToggle"
+                                  HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,4,0"
+                                  TitleBar.IsDragRegion="False"
+                                  Width="40" Height="40" Padding="0" Style="{StaticResource ChatTitleBarToggleStyle}">
+                        <Viewbox Width="16" Height="16">
+                            <PathIcon Width="24" Height="24"
+                                      Data="F0 M1.2 7A3.8 3.8 0 1 0 8.8 7A3.8 3.8 0 1 0 1.2 7Z M2.8 7A2.2 2.2 0 1 0 7.2 7A2.2 2.2 0 1 0 2.8 7Z M1.2 17A3.8 3.8 0 1 0 8.8 17A3.8 3.8 0 1 0 1.2 17Z M2.8 17A2.2 2.2 0 1 0 7.2 17A2.2 2.2 0 1 0 2.8 17Z M13 6.2H21A0.8 0.8 0 0 1 21 7.8H13A0.8 0.8 0 0 1 13 6.2Z M13 16.2H21A0.8 0.8 0 0 1 21 17.8H13A0.8 0.8 0 0 1 13 16.2Z"/>
+                        </Viewbox>
+                    </ToggleButton>
                     <!-- Tracks the side panel's tab list so it stays clickable; the rest of the bar stays draggable. -->
                     <Canvas x:Name="TitleBarPassthroughCanvas">
                         <Border x:Name="SidePanelTabsPassthrough" TitleBar.IsDragRegion="False" Visibility="Collapsed"/>

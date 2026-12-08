@@ -32,7 +32,10 @@ Check before building; the script fails fast on most of these:
 - For Packaged, authenticated GitHub CLI (`gh`). No local Node/pnpm build is needed;
   deployment obtains the Node runtime version recorded in the released MSIX.
 - For explicit source builds only, pnpm with the same major as the source's `packageManager` (main uses pnpm 12):
-  `npm install -g pnpm@<version>`. The script prints the exact version on mismatch.
+  `npm install -g pnpm@<version>`. The declared and source-directory-selected versions
+  must be outside the affected range for CVE-2026-145650 (`>=12.0.0 <12.10.0`).
+  For an affected source checkout, select an approved fixed manager and regenerate
+  its lockfile before retrying. The script prints the exact version on mismatch.
 
 ## Default multi-instance native Gateway testing
 
