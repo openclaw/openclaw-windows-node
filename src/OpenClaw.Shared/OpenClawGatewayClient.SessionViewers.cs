@@ -3,7 +3,9 @@ using System.Text.Json.Nodes;
 namespace OpenClaw.Shared;
 
 // The chat-open signals: sessions.viewers.set (the chats on screen) and sessions.newChat.shown (a new chat
-// on screen before it exists). Both send once on a captured connection; their owners decide when.
+// on screen before it exists). Both send once on a captured connection; their owners decide when. Neither
+// waits past its deadline or its caller's cancellation, even for a frame write already in progress: that
+// frame still finishes on the shared socket, and the outcome is unknown.
 public partial class OpenClawGatewayClient
 {
     /// <summary>
@@ -29,7 +31,8 @@ public partial class OpenClawGatewayClient
         if (declaration.AgentId is { } agentId)
             parameters["agentId"] = agentId;
         var request = SendBoundedRequestOnConnectionAsync(
-            "sessions.viewers.set", parameters, connectionEpoch, SessionViewerPresence.RequestTimeout, cancellationToken);
+            "sessions.viewers.set", parameters, connectionEpoch, SessionViewerPresence.RequestTimeout,
+            TimeProvider.System, cancellationToken, boundWriteWait: true);
         try
         {
             await request.ConfigureAwait(false);
@@ -58,7 +61,8 @@ public partial class OpenClawGatewayClient
         if (target.Model is { } model)
             parameters["model"] = model;
         var request = SendBoundedRequestOnConnectionAsync(
-            "sessions.newChat.shown", parameters, connectionEpoch, SessionViewerPresence.RequestTimeout, cancellationToken);
+            "sessions.newChat.shown", parameters, connectionEpoch, SessionViewerPresence.RequestTimeout,
+            TimeProvider.System, cancellationToken, boundWriteWait: true);
         try
         {
             await request.ConfigureAwait(false);
