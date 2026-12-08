@@ -199,9 +199,10 @@ public sealed partial class WorkspaceWindow : WindowEx
     internal static string Text(string key) => LocalizationHelper.GetString($"WorkspaceShell_{key}");
 
     // Tells the Gateway which conversation is on screen (sessions.viewers.set) so it can load that chat's
-    // model when the chat is opened, focused or returned to. ChatSessionViewers owns the timing rules and
+    // model when the chat is opened or shown again. ChatSessionViewers owns the timing rules and
     // ChatVisibilityPolicy.DeclaredChat picks the conversation; this window supplies its visibility,
-    // minimized state, page and activation, and re-syncs when navigation commits a session.
+    // minimized state and page, and re-syncs when navigation commits a session. Like the web UI, focus
+    // alone declares nothing: activation only re-checks visibility.
     private void SyncChatViewers() =>
         CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible
             ? ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,
@@ -216,7 +217,6 @@ public sealed partial class WorkspaceWindow : WindowEx
     {
         if (IsClosed) return;
         SyncChatViewers();
-        CurrentApp.ChatSessionViewers?.FocusChanged(this, args.WindowActivationState != WindowActivationState.Deactivated);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -2417,7 +2417,6 @@ public sealed partial class WorkspaceWindow : WindowEx
         IsClosed = true;
         // A closed window shows no chat; the app and its Gateway connection keep running in the tray.
         SyncChatViewers();
-        CurrentApp.ChatSessionViewers?.FocusChanged(this, focused: false);
         AppWindow.Changed -= OnAppWindowChangedForChatViewers;
         Activated -= OnActivatedForChatViewers;
         _chat.ViewedChatChanged -= SyncChatViewers;

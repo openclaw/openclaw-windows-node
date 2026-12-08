@@ -31,15 +31,15 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains("_chat.ViewedChatChanged += SyncChatViewers;", workspace);
         Assert.Contains("AppWindow.Changed += OnAppWindowChangedForChatViewers;", workspace);
         Assert.Contains("Activated += OnActivatedForChatViewers;", workspace);
-        Assert.Contains(
-            "CurrentApp.ChatSessionViewers?.FocusChanged(this, args.WindowActivationState != WindowActivationState.Deactivated)",
-            workspace);
+        // Activation only re-checks visibility: focus alone declares nothing, as in the web UI.
+        var activated = Body(workspace, "private void OnActivatedForChatViewers(");
+        Assert.Contains("SyncChatViewers();", activated);
+        Assert.DoesNotContain("ChatSessionViewers", activated);
 
         var closed = Body(workspace, "private void OnClosed(");
         var cleared = closed.IndexOf("SyncChatViewers();", StringComparison.Ordinal);
         Assert.InRange(cleared, 0, closed.IndexOf("_chat.CloseSurface();", StringComparison.Ordinal));
         Assert.True(closed.IndexOf("IsClosed = true;", StringComparison.Ordinal) < cleared);
-        Assert.Contains("FocusChanged(this, focused: false);", closed);
     }
 
     [Fact]

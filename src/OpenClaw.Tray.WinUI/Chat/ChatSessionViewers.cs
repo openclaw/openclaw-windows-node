@@ -4,19 +4,18 @@
 // - each surface reports the chat it shows; the union is declared at most once per dispatcher turn;
 // - an unchanged set is not resent on the same connection, and every new connection is told again;
 // - one declaration is in flight at a time; a newer one retires the older;
-// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; a change, a focus
-//   gain, a new connection or a success restarts that backoff;
+// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; a change, a new
+//   connection or a success restarts that backoff;
 // - nothing is sent unless hello-ok advertises the method, so older Gateways never receive it, and an
 //   "unknown method" reply stops declarations on that connection. Failures are only logged.
-// Windows addition: each focus gain of a window (unfocused to focused) declares the shown chats again
-// even when they did not change, because the Gateway loads a chat's model when it is focused; the web UI
-// reacts to page visibility only. Losing focus sends nothing.
+// Like the web UI, focus alone sends nothing: a window that is visible but not focused still shows its
+// chat (the set also tells the Gateway not to notify about that chat), and the Gateway ignores a set
+// that did not change, so only showing a chat again after hiding it loads its model again.
 //
 // Usage:
 //   var viewers = new ChatSessionViewers(logger, dispatcherQueue.AsPost());
 //   viewers.SetClient(operatorClient);
 //   viewers.Show(workspace, new ViewedChat("agent:main:main", "main")); // the chat is on screen
-//   viewers.FocusChanged(workspace, focused: true);                      // its window was activated
 //   viewers.Show(workspace, null);                                       // minimized, Settings or closed
 
 using OpenClaw.Shared;
@@ -47,7 +46,6 @@ public sealed class ChatSessionViewers : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _initialRetryDelay;
     private readonly Dictionary<object, ViewedChat> _shown = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<object> _focused = new(ReferenceEqualityComparer.Instance);
     private IOperatorGatewayClient? _client;
     private long? _epoch;
     // What the Gateway holds for _epoch as far as this app knows; null after a failure (unknown).
@@ -58,8 +56,6 @@ public sealed class ChatSessionViewers : IDisposable
     private object? _retryToken;
     private TimeSpan _nextRetryDelay;
     private bool _scheduled;
-    // A focus gain asks for the shown chats once more; cleared by the next non-empty declaration.
-    private bool _redeclare;
     private bool _disposed;
 
     public ChatSessionViewers(IOpenClawLogger logger, Action<Action>? post, TimeProvider? timeProvider = null)
@@ -123,29 +119,6 @@ public sealed class ChatSessionViewers : IDisposable
         Schedule();
     }
 
-    /// <summary>
-    /// Reports the activation of <paramref name="owner"/>'s window. Each gain of focus (from unfocused)
-    /// declares the shown chats again at once, even unchanged, and restarts the retry backoff; a repeated
-    /// activation of an already focused window and a loss of focus send nothing.
-    /// </summary>
-    public void FocusChanged(object owner, bool focused)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        lock (_gate)
-        {
-            if (_disposed) return;
-            if (!focused)
-            {
-                _focused.Remove(owner);
-                return;
-            }
-            if (!_focused.Add(owner)) return;
-            _redeclare = true;
-            ResetRetryLocked();
-        }
-        Schedule();
-    }
-
     public void Dispose()
     {
         CancellationTokenSource? retired;
@@ -160,7 +133,6 @@ public sealed class ChatSessionViewers : IDisposable
             }
             _client = null;
             _shown.Clear();
-            _focused.Clear();
             CancelRetryTimerLocked();
             retired = RetireAttemptLocked();
         }
@@ -209,16 +181,13 @@ public sealed class ChatSessionViewers : IDisposable
             else
             {
                 var desired = SessionViewerDeclaration.Create(_shown.Values, client.MainSessionKey);
-                var redeclare = _redeclare && !desired.IsEmpty;
-                if (redeclare || !desired.Equals(_declared))
+                if (!desired.Equals(_declared))
                 {
                     retired ??= RetireAttemptLocked();
                     CancelRetryTimerLocked();
                     attempt = new Attempt(current, desired, new CancellationTokenSource());
                     _attempt = attempt;
                     _declared = desired;
-                    if (!desired.IsEmpty)
-                        _redeclare = false;
                 }
             }
         }
