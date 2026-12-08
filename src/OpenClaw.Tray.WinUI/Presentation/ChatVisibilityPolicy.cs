@@ -41,7 +41,9 @@ internal static class ChatVisibilityPolicy
         if (!nativeConversationShown)
             return null;
         if (string.IsNullOrWhiteSpace(requestedSessionKey))
-            return composerChat;
+            return composerChat is { AgentId: null } rendered
+                ? rendered with { AgentId = selectedAgentId }
+                : composerChat;
         var sessionKey = findDraft(requestedSessionKey) is { } draft
             ? draft.GatewaySessionKey
             : requestedSessionKey;

@@ -32,12 +32,20 @@ public sealed class ChatVisibilityPolicyTests
     [Fact]
     public void DeclaredChat_ScopesABareKeyWithTheChatsOwnAgent_ElseTheSelectedOne()
     {
+        // The same while navigation is pending and once the composer has rendered the chat, so the scope does not
+        // change when the request ends.
         var renderedGlobal = new ViewedChat("global", "work");
+        var renderedGlobalWithoutAgent = new ViewedChat("global");
 
         Assert.Equal(new ViewedChat("global", "work"),
             ChatVisibilityPolicy.DeclaredChat(true, "global", renderedGlobal, NoDraft, "main"));
         Assert.Equal(new ViewedChat("global", "ops"),
             ChatVisibilityPolicy.DeclaredChat(true, "global", RenderedA, NoDraft, "ops"));
+        Assert.Equal(new ViewedChat("global", "ops"),
+            ChatVisibilityPolicy.DeclaredChat(true, "global", renderedGlobalWithoutAgent, NoDraft, "ops"));
+        Assert.Equal(new ViewedChat("global", "ops"),
+            ChatVisibilityPolicy.DeclaredChat(true, null, renderedGlobalWithoutAgent, NoDraft, "ops"));
+        Assert.Equal(renderedGlobal, ChatVisibilityPolicy.DeclaredChat(true, null, renderedGlobal, NoDraft, "ops"));
     }
 
     [Fact]
