@@ -61,14 +61,16 @@ public sealed class ChatComposerSession : IDisposable
 
     /// <summary>
     /// The conversation this composer shows, or null before the first projection and while it targets
-    /// a new-chat draft the Gateway has not created (the web UI does not declare an uncreated chat).
+    /// a new-chat draft the Gateway has not created (the web UI does not declare an uncreated chat). A draft
+    /// the Gateway has created is its session, even before its first message is accepted.
     /// </summary>
     internal ViewedChat? ViewedChat { get; private set; }
 
     /// <summary>
     /// The new-chat draft this composer shows while the Gateway has not created it, with the agent and the
-    /// picked model it would start (<c>sessions.newChat.shown</c>); null for a created conversation and for
-    /// a draft placed on another machine, whose model the Gateway host would not run (the web UI's rule).
+    /// picked model it would start (<c>sessions.newChat.shown</c>); null for a created conversation, for a
+    /// draft placed on another machine, whose model the Gateway host would not run (the web UI's rule), and
+    /// for a draft that leaves its agent to the Gateway's default, whose agent this app does not know.
     /// </summary>
     internal ShownNewChat? NewChat { get; private set; }
 
@@ -86,7 +88,10 @@ public sealed class ChatComposerSession : IDisposable
 
     private void UpdateNewChat(ChatComposerInputs? inputs)
     {
-        var newChat = inputs?.PlacementDraft is { IsCompleted: false } draft &&
+        // A draft the Gateway has not created, that names its agent and would run on this Gateway. A
+        // Gateway-default draft projects the displayed thread's agent, not the one the Gateway will pick.
+        var newChat = inputs?.PlacementDraft is { IsCompleted: false, GatewaySessionKey: null } draft &&
+            !draft.UsesGatewayDefaultAgent &&
             draft.PlacementSelection?.Environment.IsLocal != false &&
             NewChatTarget.Create(inputs.CurrentThread.AgentId, inputs.CurrentThread.Model) is { } target
                 ? new ShownNewChat(draft.Key, target)
@@ -121,8 +126,10 @@ public sealed class ChatComposerSession : IDisposable
         Placement?.ApplyInputs(inputs);
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
-        var viewed = inputs.PlacementDraft is { IsCompleted: false }
-            ? null
+        var viewed = inputs.PlacementDraft is { IsCompleted: false } draft
+            ? draft.GatewaySessionKey is { Length: > 0 } created
+                ? new ViewedChat(created, inputs.CurrentThread.AgentId)
+                : null
             : new ViewedChat(inputs.CurrentThread.Id, inputs.CurrentThread.AgentId);
         if (viewed != ViewedChat)
         {

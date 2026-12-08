@@ -394,4 +394,74 @@ public sealed class ChatComposerSessionTests
 
         Assert.Equal(5, changes);
     }
+
+    [Fact]
+    public void DraftTheGatewayCreated_IsDeclaredByItsSessionKey_AndNoLongerReportedAsANewChat()
+    {
+        // sessions.create succeeded but the first message was not accepted (or not yet): the chat exists, so
+        // it is declared with sessions.viewers.set under its Gateway key, not reported as a new chat.
+        using var composer = new DraftComposer();
+        var draft = ChatDraft.Create("work");
+
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
+        Assert.Equal(NewChatTarget.Create("work", "llama-cpp/qwen3"), composer.Session.NewChat?.Target);
+        Assert.Null(composer.Session.ViewedChat);
+        draft.RememberGatewaySessionKey("agent:work:created");
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
+
+        Assert.Null(composer.Session.NewChat);
+        Assert.Equal(new ViewedChat("agent:work:created", "work"), composer.Session.ViewedChat);
+    }
+
+    [Fact]
+    public void DraftThatLeavesItsAgentToTheGateway_IsNotReportedAsANewChat()
+    {
+        // Its projected thread carries the displayed chat's agent ("main"), not the one the Gateway will pick.
+        using var composer = new DraftComposer();
+        var draft = ChatDraft.Create(null, useGatewayDefaultAgent: true);
+
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "main", null, draft));
+
+        Assert.Null(composer.Session.NewChat);
+        Assert.Null(composer.Session.ViewedChat);
+    }
+
+    private static ChatComposerInputs DraftInputs(string threadId, string? agentId, string? model, ChatDraft? draft) =>
+        MakeInputs(threadId) with
+        {
+            CurrentThread = new ChatThread
+            {
+                Id = threadId,
+                Title = threadId,
+                AgentId = agentId,
+                Model = model,
+                Status = ChatThreadStatus.Running,
+                Activity = ChatActivity.Idle,
+            },
+            PlacementDraft = draft,
+            PlacementTargetIsNew = draft is not null,
+        };
+
+    private sealed class DraftComposer : IDisposable
+    {
+        private readonly TempDirectory _temp = new();
+        private readonly SettingsStore _store;
+
+        public DraftComposer()
+        {
+            var dispatcher = new RecordingUiDispatcher();
+            _store = new SettingsStore(new SettingsManager(_temp.Path), dispatcher);
+            Session = new ChatComposerFactory(dispatcher, _store, new SandboxStatusStore()).Create(
+                new FakeChatDataProviderForComposerTests(), new ChatComposerHostActions(null, null, null, null), false);
+        }
+
+        public ChatComposerSession Session { get; }
+
+        public void Dispose()
+        {
+            Session.Dispose();
+            _store.Dispose();
+            _temp.Dispose();
+        }
+    }
 }
