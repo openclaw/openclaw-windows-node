@@ -4,10 +4,13 @@
 // - a new chat is reported when it is shown (opened, or shown again after it was hidden) and again when
 //   its agent or model changes; the same target is not reported twice on one connection, and a new
 //   connection is told again;
-// - nothing is sent for a hidden window (the owner reports null), unless hello-ok advertises the method,
-//   or after an "unknown method" reply on that connection;
+// - nothing is sent for a hidden window (the owner reports null), to a Gateway whose hello-ok does not
+//   advertise the method, or after an "unknown method" reply on that connection;
 // - one report per dispatcher turn and no retry: when a report fails, the model loads with the first
 //   message, as it did before. Failures are only logged;
+// - a report still on its way is withdrawn as soon as its owner shows another new chat or none, before
+//   the next dispatcher turn: one queued behind another frame is then not sent. A frame already being
+//   written still reaches the Gateway;
 // - a new operator client starts with nothing shown: after a switch to another saved Gateway, what the
 //   owners showed belongs to the previous Gateway, which is never reported to the new one. The Workspace
 //   window shows its new chat again once the chat page shows the new Gateway's conversation.
@@ -39,7 +42,8 @@ public sealed class ChatNewChatSignal : IDisposable
     private readonly Dictionary<object, NewChatTarget> _shown = new(ReferenceEqualityComparer.Instance);
     // What each owner reported on _epoch; forgotten when the owner shows nothing, so showing it again reports again.
     private readonly Dictionary<object, NewChatTarget> _reported = new(ReferenceEqualityComparer.Instance);
-    private readonly CancellationTokenSource _lifetime = new();
+    // Each owner's report on its way. Whoever removes one disposes it, cancelling it first to withdraw it.
+    private readonly Dictionary<object, CancellationTokenSource> _pending = new(ReferenceEqualityComparer.Instance);
     private IOperatorGatewayClient? _client;
     private long? _epoch;
     private bool _unsupported;
@@ -58,6 +62,7 @@ public sealed class ChatNewChatSignal : IDisposable
     /// </summary>
     public void SetClient(IOperatorGatewayClient? client)
     {
+        CancellationTokenSource[] withdrawn;
         lock (_gate)
         {
             if (_disposed || ReferenceEquals(client, _client)) return;
@@ -72,12 +77,14 @@ public sealed class ChatNewChatSignal : IDisposable
             // The next synchronization treats the new client's connection as one that was told nothing, and
             // forgets what the owners reported, since they now show nothing.
             _epoch = null;
+            withdrawn = TakePendingLocked();
             if (client is not null)
             {
                 client.StatusChanged += OnConnectionStatusChanged;
                 client.HandshakeSucceeded += OnHandshakeSucceeded;
             }
         }
+        Withdraw(withdrawn);
         Schedule();
     }
 
@@ -88,6 +95,7 @@ public sealed class ChatNewChatSignal : IDisposable
     public void Show(object owner, NewChatTarget? target)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        CancellationTokenSource? withdrawn;
         lock (_gate)
         {
             if (_disposed) return;
@@ -100,12 +108,18 @@ public sealed class ChatNewChatSignal : IDisposable
                 if (_shown.TryGetValue(owner, out var current) && current == target) return;
                 _shown[owner] = target;
             }
+            // A report queued behind another frame can be written before the next dispatcher turn, so it is
+            // withdrawn now. It may never have been sent: the owner's next new chat is reported, even the same one.
+            if (_pending.Remove(owner, out withdrawn))
+                _reported.Remove(owner);
         }
+        Withdraw(withdrawn);
         Schedule();
     }
 
     public void Dispose()
     {
+        CancellationTokenSource[] withdrawn;
         lock (_gate)
         {
             if (_disposed) return;
@@ -118,9 +132,9 @@ public sealed class ChatNewChatSignal : IDisposable
             _client = null;
             _shown.Clear();
             _reported.Clear();
+            withdrawn = TakePendingLocked();
         }
-        _lifetime.Cancel();
-        _lifetime.Dispose();
+        Withdraw(withdrawn);
     }
 
     private void OnConnectionStatusChanged(object? sender, ConnectionStatus status) => Schedule();
@@ -145,8 +159,8 @@ public sealed class ChatNewChatSignal : IDisposable
     {
         IOperatorGatewayClient? client;
         long epoch;
-        CancellationToken lifetime;
-        List<NewChatTarget> reports = [];
+        List<CancellationTokenSource> withdrawn = [];
+        List<(object Owner, NewChatTarget Target, CancellationTokenSource Report, CancellationToken Cancellation)> reports = [];
         lock (_gate)
         {
             _scheduled = false;
@@ -168,26 +182,52 @@ public sealed class ChatNewChatSignal : IDisposable
             if (client is null || current is not { } connected || _unsupported || !NewChatShown.IsAdvertised(client))
                 return;
             epoch = connected;
-            lifetime = _lifetime.Token;
             foreach (var (owner, target) in _shown)
             {
                 if (_reported.TryGetValue(owner, out var reported) && reported == target) continue;
                 _reported[owner] = target;
-                reports.Add(target);
+                // A report made on the previous connection gives way to this one.
+                if (_pending.Remove(owner, out var previous))
+                    withdrawn.Add(previous);
+                var report = new CancellationTokenSource();
+                _pending[owner] = report;
+                reports.Add((owner, target, report, report.Token));
             }
         }
-        foreach (var target in reports)
-            _ = ReportAsync(client, target, epoch, lifetime);
+        Withdraw(withdrawn);
+        foreach (var (owner, target, report, cancellation) in reports)
+            _ = ReportAsync(client, owner, target, epoch, report, cancellation);
     }
 
-    private async Task ReportAsync(IOperatorGatewayClient client, NewChatTarget target, long epoch, CancellationToken lifetime)
+    // Removes every pending report; the caller withdraws them after leaving the lock.
+    private CancellationTokenSource[] TakePendingLocked()
+    {
+        var pending = _pending.Values.ToArray();
+        _pending.Clear();
+        return pending;
+    }
+
+    // Called outside the lock: cancellation runs the withdrawn report's continuations synchronously.
+    private static void Withdraw(CancellationTokenSource? report)
+    {
+        if (report is null) return;
+        report.Cancel();
+        report.Dispose();
+    }
+
+    private static void Withdraw(IEnumerable<CancellationTokenSource> reports)
+    {
+        foreach (var report in reports)
+            Withdraw(report);
+    }
+
+    private async Task ReportAsync(
+        IOperatorGatewayClient client, object owner, NewChatTarget target, long epoch,
+        CancellationTokenSource report, CancellationToken cancellation)
     {
         try
         {
-            await client.ReportNewChatShownAsync(target, epoch, lifetime).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
-        {
+            await client.ReportNewChatShownAsync(target, epoch, cancellation).ConfigureAwait(false);
         }
         catch (NotSupportedException)
         {
@@ -202,10 +242,25 @@ public sealed class ChatNewChatSignal : IDisposable
             if (first)
                 _logger.Info($"[NewChatSignal] {NewChatShown.Method}: not supported on this connection; not reporting again until it reconnects.");
         }
+        catch (Exception) when (cancellation.IsCancellationRequested)
+        {
+            // Withdrawn: its owner shows another new chat or none, the client changed, or the signal was disposed.
+        }
         catch (Exception ex)
         {
             // Agent ids and model names stay out of the log; the model simply loads with the first message.
             _logger.Debug($"[NewChatSignal] {NewChatShown.Method} failed ({ex.GetType().Name}); not retried.");
+        }
+        finally
+        {
+            bool settled;
+            lock (_gate)
+            {
+                // Still the owner's report: it ends here, so a later change does not take it for one on its way.
+                settled = _pending.TryGetValue(owner, out var current) && ReferenceEquals(current, report) &&
+                          _pending.Remove(owner);
+            }
+            if (settled) report.Dispose();
         }
     }
 }

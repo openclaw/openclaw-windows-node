@@ -11,7 +11,8 @@ namespace OpenClaw.Tray.Tests.Chat;
 /// (openclaw/openclaw ui/src/pages/new-session/new-chat-preload.test.ts): report a shown new chat once while
 /// it stays the same, again when its agent or model changes, again when it is shown after being hidden and
 /// on a new connection; nothing while hidden or disconnected, nothing to a Gateway that does not advertise
-/// the method, and no retry after a failure.
+/// the method, and no retry after a failure. A report still on its way is withdrawn as soon as its new chat
+/// is hidden or replaced, before the next dispatcher turn.
 /// </summary>
 public sealed class ChatNewChatSignalTests
 {
@@ -80,6 +81,130 @@ public sealed class ChatNewChatSignalTests
         harness.Signal.Show(harness.Window, Main);
         harness.Drain();
         Assert.Equal(new[] { Main, Main }, harness.Wire.Targets);
+    }
+
+    // A report can wait behind another frame on the socket and be written before the next dispatcher turn.
+    [Fact]
+    public void ReportOnItsWay_IsWithdrawnBeforeTheNextTurn_WhenItsNewChatIsHidden()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => new TaskCompletionSource().Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Signal.Show(harness.Window, null);
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        harness.Drain();
+
+        Assert.Single(harness.Wire.Calls);
+    }
+
+    [Fact]
+    public void ReportOnItsWay_IsWithdrawnBeforeTheNextTurn_WhenAnotherNewChatReplacesIt()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => new TaskCompletionSource().Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Signal.Show(harness.Window, WorkOnQwen);
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main, WorkOnQwen }, harness.Wire.Targets);
+        Assert.False(harness.Wire.Calls[1].Cancellation.IsCancellationRequested);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SameNewChatShownAgainInTheTurnItsReportWasWithdrawn_IsReportedAgain(bool hiddenBetween)
+    {
+        // The withdrawn report may never have been sent.
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => new TaskCompletionSource().Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Signal.Show(harness.Window, hiddenBetween ? null : MainOnQwen);
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main, Main }, harness.Wire.Targets);
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        Assert.False(harness.Wire.Calls[1].Cancellation.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void SameNewChatShownAgainInOneTurn_AfterItsReportEnded_IsNotReportedAgain()
+    {
+        // As in the web page, a change that is undone before the next turn sends nothing.
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        Assert.Equal(new[] { Main }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void ClientSwitch_WithdrawsTheReportsStillOnTheirWayToTheOldClient()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => new TaskCompletionSource().Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        var (replacement, _) = NewChatGatewayProxy.Create();
+
+        harness.Signal.SetClient(replacement);
+
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void NewConnection_WithdrawsTheReportStillOnItsWayOnThePreviousOne()
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => new TaskCompletionSource().Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        Assert.Equal(new long[] { 1, 2 }, harness.Wire.Calls.Select(call => call.Epoch));
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        Assert.False(harness.Wire.Calls[1].Cancellation.IsCancellationRequested);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithdrawnReport_EndsWithoutALogLine(bool writeStarted)
+    {
+        var logger = new CapturingLogger();
+        using var harness = new Harness(logger);
+        harness.Wire.Reply = call =>
+        {
+            // The client ends a withdrawn report as not sent, or as unknown once its frame was being written.
+            var reply = new TaskCompletionSource();
+            Exception ending = writeStarted
+                ? new GatewayRequestOutcomeUnknownException(NewChatShown.Method, GatewayRequestOutcomeUnknownReason.Cancelled)
+                : new GatewayRequestNotSentException($"{NewChatShown.Method} was cancelled before it could be sent.");
+            call.Cancellation.Register(() => reply.TrySetException(ending));
+            return reply.Task;
+        };
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(() => harness.Signal.Show(harness.Window, null));
+
+        Assert.True(harness.Wire.Calls[0].Cancellation.IsCancellationRequested);
+        Assert.Empty(logger.Debugs);
+        Assert.Empty(logger.Infos);
     }
 
     [Fact]
