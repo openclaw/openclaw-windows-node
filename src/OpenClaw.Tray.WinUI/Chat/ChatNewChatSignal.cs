@@ -61,9 +61,8 @@ public sealed class ChatNewChatSignal : IDisposable
                 previous.HandshakeSucceeded -= OnHandshakeSucceeded;
             }
             _client = client;
+            // The next synchronization treats the new client's connection as one that was told nothing.
             _epoch = null;
-            _reported.Clear();
-            _unsupported = false;
             if (client is not null)
             {
                 client.StatusChanged += OnConnectionStatusChanged;
@@ -144,6 +143,7 @@ public sealed class ChatNewChatSignal : IDisposable
             _scheduled = false;
             if (_disposed) return;
             client = _client;
+            // The epoch is the ready connection's generation: null between connections, new for each one.
             var current = client is { IsConnectedToGateway: true } ? client.SessionMutationConnectionEpoch : null;
             if (current != _epoch)
             {
@@ -153,11 +153,7 @@ public sealed class ChatNewChatSignal : IDisposable
                 _unsupported = false;
             }
             if (client is null || current is not { } connected || _unsupported || !NewChatShown.IsAdvertised(client))
-            {
-                // Telling becomes possible again only with a new report, as in the web page.
-                _reported.Clear();
                 return;
-            }
             epoch = connected;
             lifetime = _lifetime.Token;
             foreach (var owner in _reported.Keys.Where(owner => !_shown.ContainsKey(owner)).ToArray())
