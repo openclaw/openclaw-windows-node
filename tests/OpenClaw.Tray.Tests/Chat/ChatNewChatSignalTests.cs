@@ -311,6 +311,23 @@ public sealed class ChatNewChatSignalTests
         Assert.False(window.IsAlive);
     }
 
+    [Fact]
+    public void WindowThatClosesAfterAnUnknownMethodReply_IsNotKeptAlive()
+    {
+        // The connection answered "unknown method", so nothing more is reported on it; the window that reported a
+        // new chat closes on that same connection, and nothing may keep it alive until the next connection.
+        using var harness = new Harness();
+        var window = ReportUnsupportedThenClose(harness);
+
+        for (var pass = 0; pass < CollectionPassBudget && window.IsAlive; pass++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(window.IsAlive);
+    }
+
     private const int CollectionPassBudget = 100;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -322,6 +339,19 @@ public sealed class ChatNewChatSignalTests
         Assert.Equal(new[] { Main }, harness.Wire.Targets);
         harness.Signal.SetClient(null);
         harness.Drain();
+        harness.Signal.Show(window, null);
+        harness.Drain();
+        return new WeakReference(window);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ReportUnsupportedThenClose(Harness harness)
+    {
+        var window = new object();
+        harness.Wire.Reply = _ => Task.FromException(new NotSupportedException("unknown method"));
+        harness.Signal.Show(window, Main);
+        harness.Drain();
+        Assert.Equal(new[] { Main }, harness.Wire.Targets);
         harness.Signal.Show(window, null);
         harness.Drain();
         return new WeakReference(window);

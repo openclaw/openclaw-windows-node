@@ -162,12 +162,14 @@ public sealed class ChatNewChatSignal : IDisposable
                 _reported.Clear();
                 _unsupported = false;
             }
+            // An owner that shows nothing is forgotten, so showing it again reports again. This also runs on a
+            // connection that reports nothing more, so a window that closed meanwhile is not kept here.
+            foreach (var owner in _reported.Keys.Where(owner => !_shown.ContainsKey(owner)).ToArray())
+                _reported.Remove(owner);
             if (client is null || current is not { } connected || _unsupported || !NewChatShown.IsAdvertised(client))
                 return;
             epoch = connected;
             lifetime = _lifetime.Token;
-            foreach (var owner in _reported.Keys.Where(owner => !_shown.ContainsKey(owner)).ToArray())
-                _reported.Remove(owner);
             foreach (var (owner, target) in _shown)
             {
                 if (_reported.TryGetValue(owner, out var reported) && reported == target) continue;
