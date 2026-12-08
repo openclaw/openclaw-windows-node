@@ -41,6 +41,29 @@ public sealed class InnoInstallationMetadataTests
     }
 
     [WindowsFact]
+    public void StableSelfUpdateRepairsTheVersionThatStoreMigrationValidates()
+    {
+        const string installedRelease = "2026.12.1";
+        const string fileVersion = "2026.12.1.0";
+        using var fixture = new RegistrationFixture();
+        using (var stale = fixture.Open())
+        {
+            stale.SetValue("DisplayVersion", "2026.11.3");
+            stale.SetValue("DisplayName", "OpenClaw Companion version 2026.11.3");
+            Assert.False(MigrationVersionPolicy.IsExecutableVersionCompatible(
+                Assert.IsType<string>(stale.GetValue("DisplayVersion")), fileVersion, installedRelease));
+        }
+
+        Assert.Equal(InnoMetadataRefreshOutcome.Refreshed,
+            fixture.Owner.Refresh(Executable, installedRelease, false, false, false).Outcome);
+
+        using var repaired = fixture.Open();
+        Assert.Equal("OpenClaw Companion version 2026.12.1", repaired.GetValue("DisplayName"));
+        Assert.True(MigrationVersionPolicy.IsExecutableVersionCompatible(
+            Assert.IsType<string>(repaired.GetValue("DisplayVersion")), fileVersion, installedRelease));
+    }
+
+    [WindowsFact]
     public void InterruptedDisplayRefreshIsRepairedOnNextStartup()
     {
         foreach (var changedField in new[] { "DisplayVersion", "DisplayName" })
