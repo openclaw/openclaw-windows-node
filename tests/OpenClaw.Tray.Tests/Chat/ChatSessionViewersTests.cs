@@ -16,6 +16,7 @@ public sealed class ChatSessionViewersTests
 {
     private static readonly ViewedChat MainChat = new("agent:main:main", "main");
     private static readonly ViewedChat OtherChat = new("agent:main:other", "main");
+    private static readonly ViewedChat ThirdChat = new("agent:main:third", "main");
 
     [Fact]
     public void OpeningSwitchingAndHidingTheChat_DeclaresEachChangeAndOneNotViewedUpdate()
@@ -221,6 +222,63 @@ public sealed class ChatSessionViewersTests
         harness.Drain();
         Assert.Equal(2, harness.Wire.Calls.Count);
         Assert.Equal(new[] { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60) }, harness.ScheduledRetries);
+    }
+
+    [Fact]
+    public void SameSetReportedWithOtherDetailsDuringBackoff_LeavesTheRetryAlone()
+    {
+        // The Workspace reports a requested chat with the selected agent, then the rendered chat with the chat's own
+        // agent. A key with the agent: prefix declares the same set either way, so the failed set keeps its retry
+        // time and its backoff.
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Viewers.Show(harness.Window, new ViewedChat("agent:main:main"));
+        harness.Drain();
+
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Clock.Advance(TimeSpan.FromSeconds(30) - TimeSpan.FromMilliseconds(1));
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        harness.Drain();
+        Assert.Equal(2, harness.Wire.Calls.Count);
+        Assert.Equal(new[] { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60) }, harness.ScheduledRetries);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetChangedWhileTheFailingOneIsInFlight_IsDeclaredAtOnce_AndTheOldRetryIsDropped(bool hide)
+    {
+        // The Gateway holds MainChat. OtherChat is in flight when the user opens a third chat (or hides the window),
+        // and OtherChat fails before the next dispatcher turn. The newer set must not wait for OtherChat's retry:
+        // meanwhile the Gateway would keep MainChat as viewed and not notify about it.
+        using var harness = new Harness();
+        var retryScheduled = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Clock.TimerScheduled += due => retryScheduled.TrySetResult(due);
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        var pending = new TaskCompletionSource();
+        harness.Wire.Reply = _ => pending.Task;
+        harness.Viewers.Show(harness.Window, OtherChat);
+        harness.Drain();
+
+        harness.Wire.Reply = _ => Task.CompletedTask;
+        harness.Viewers.Show(harness.Window, hide ? null : ThirdChat);
+        // The test thread has a synchronization context, so the failure is handled on the thread pool.
+        pending.SetException(new InvalidOperationException("UNAVAILABLE"));
+        Assert.Equal(TimeSpan.FromSeconds(30), await retryScheduled.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, harness.PendingPosts);
+        harness.Drain();
+
+        Assert.Equal(new[] { "agent:main:main", "agent:main:other", hide ? "" : "agent:main:third" },
+            harness.Wire.DeclaredKeys);
+        harness.Clock.Advance(TimeSpan.FromMinutes(10));
+        harness.Drain();
+        Assert.Equal(3, harness.Wire.Calls.Count);
+        Assert.Single(harness.ScheduledRetries);
     }
 
     [Fact]

@@ -4,8 +4,9 @@
 // - each surface reports the chat it shows; the union is declared at most once per dispatcher turn;
 // - an unchanged set is not resent on the same connection, and every new connection is told again;
 // - one declaration is in flight at a time; a newer one retires the older;
-// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; only a change or a new
-//   connection sends sooner, and a change, a new connection or a success restarts that backoff;
+// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; only a different set or a
+//   new connection sends sooner, and a different set, a new connection or a success restarts that backoff
+//   (a chat reported with other details that declare the same set changes nothing);
 // - nothing is sent unless hello-ok advertises the method, so older Gateways never receive it, and an
 //   "unknown method" reply stops declarations on that connection. Failures are only logged;
 // - a new operator client starts with nothing shown: after a switch to another saved Gateway, the chats
@@ -55,6 +56,8 @@ public sealed class ChatSessionViewers : IDisposable
     private SessionViewerDeclaration? _declared = SessionViewerDeclaration.None;
     private bool _unsupported;
     private Attempt? _attempt;
+    // The set whose failure started the backoff; another set restarts it.
+    private SessionViewerDeclaration? _retryDeclaration;
     private ITimer? _retryTimer;
     private object? _retryToken;
     private TimeSpan _nextRetryDelay;
@@ -131,7 +134,6 @@ public sealed class ChatSessionViewers : IDisposable
                 if (_shown.TryGetValue(owner, out var current) && current == chat) return;
                 _shown[owner] = chat;
             }
-            ResetRetryLocked();
         }
         Schedule();
     }
@@ -198,9 +200,13 @@ public sealed class ChatSessionViewers : IDisposable
             else
             {
                 var desired = SessionViewerDeclaration.Create(_shown.Values, client.MainSessionKey);
-                // A failed declaration waits for its retry. Only a change, a new connection or the timer
-                // clears the timer, so another event on this connection (the client raises Connected
-                // right after HandshakeSucceeded) does not send it again sooner.
+                // A failed declaration waits for its retry. Only a different set, a new connection or the
+                // timer clears the timer, so another event on this connection (the client raises Connected
+                // right after HandshakeSucceeded) or a chat reported with other details does not send it
+                // again sooner. The set is compared as sent, also when it changed while the failed one was
+                // in flight.
+                if (_retryDeclaration is not null && !desired.Equals(_retryDeclaration))
+                    ResetRetryLocked();
                 if (!desired.Equals(_declared) && _retryTimer is null)
                 {
                     retired ??= RetireAttemptLocked();
@@ -246,9 +252,14 @@ public sealed class ChatSessionViewers : IDisposable
                     // The Gateway may or may not hold this set; the next synchronization sends it again.
                     _declared = null;
                     if (failure is NotSupportedException)
+                    {
                         _unsupported = true;
+                    }
                     else
+                    {
+                        _retryDeclaration = attempt.Declaration;
                         retryDelay = ScheduleRetryLocked();
+                    }
                 }
             }
         }
@@ -283,6 +294,7 @@ public sealed class ChatSessionViewers : IDisposable
     private void ResetRetryLocked()
     {
         CancelRetryTimerLocked();
+        _retryDeclaration = null;
         _nextRetryDelay = _initialRetryDelay;
     }
 
