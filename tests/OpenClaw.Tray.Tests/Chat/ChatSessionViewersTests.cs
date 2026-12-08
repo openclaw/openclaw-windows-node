@@ -57,6 +57,26 @@ public sealed class ChatSessionViewersTests
     }
 
     [Fact]
+    public void SameChatAgain_OrHidingNothing_PostsNoSynchronization()
+    {
+        // The window reports its chat on every activation and render. Only a change costs a dispatcher turn:
+        // the same chat again, or hiding an owner that shows nothing, posts nothing.
+        using var harness = new Harness();
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+
+        harness.Viewers.Show(harness.Window, MainChat);
+        Assert.Equal(0, harness.PendingPosts);
+
+        harness.Viewers.Show(harness.Window, null);
+        harness.Drain();
+        harness.Viewers.Show(harness.Window, null);
+        harness.Viewers.Show(new object(), null);
+        Assert.Equal(0, harness.PendingPosts);
+        Assert.Equal(new[] { "agent:main:main", "" }, harness.Wire.DeclaredKeys);
+    }
+
+    [Fact]
     public void RestoreFromMinimized_DeclaresTheChatAgain_WhileActivationAloneSendsNothing()
     {
         // The Gateway loads a chat's model when its key is added to the set, and ignores an unchanged
