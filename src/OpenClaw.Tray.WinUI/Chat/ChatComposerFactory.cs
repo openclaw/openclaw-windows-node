@@ -9,7 +9,8 @@ namespace OpenClawTray.Chat;
 /// services; each session owns its settings subscription.
 /// </summary>
 internal sealed class ChatComposerFactory(
-    IUiDispatcher dispatcher, ISettingsStore settingsStore, SandboxStatusStore sandboxStatus) : IChatComposerFactory
+    IUiDispatcher dispatcher, ISettingsStore settingsStore, SandboxStatusStore sandboxStatus,
+    SandboxFolderAccessService? folders = null) : IChatComposerFactory
 {
     private readonly IUiDispatcher _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
     private readonly ISettingsStore _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
@@ -28,6 +29,6 @@ internal sealed class ChatComposerFactory(
         var placement = provider.PlacementGateway is { } gateway
             ? new ChatPlacementController(gateway, _dispatcher) : null;
         var controller = new ChatComposerController(viewModel, port, hostActions, placement);
-        return new ChatComposerSession(viewModel, controller, hostActions, _settingsStore, _sandboxStatus, placement);
+        return new ChatComposerSession(viewModel, controller, hostActions, _settingsStore, _sandboxStatus, placement, folders, _dispatcher);
     }
 }

@@ -121,6 +121,16 @@ internal sealed class SettingsStore : ISettingsStore
         private readonly SettingsManager _settings;
 
         public Editor(SettingsManager settings) => _settings = settings;
+        public void SetSandboxFolders(string expectedFingerprint, OpenClaw.Shared.SettingsData folders)
+        {
+            if (_settings.CapturePresentationSnapshot().SystemRunPolicyFingerprint != expectedFingerprint)
+                throw new SettingsPersistenceConflictException();
+            _settings.SandboxDocumentsAccess = folders.SandboxDocumentsAccess;
+            _settings.SandboxDesktopAccess = folders.SandboxDesktopAccess;
+            _settings.SandboxDownloadsAccess = folders.SandboxDownloadsAccess;
+            _settings.SandboxCustomFolders = (folders.SandboxCustomFolders ?? [])
+                .Select(folder => new OpenClaw.Shared.SandboxCustomFolder { Path = folder.Path, Access = folder.Access }).ToList();
+        }
         public void ApplySystemRunPreset(OpenClaw.Shared.SystemRunAccessPreset preset) => _settings.ApplySystemRunPreset(preset);
 
         public bool AutoStart { set => _settings.AutoStart = value; }

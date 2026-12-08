@@ -13,6 +13,70 @@ the accent color, rather than the web client's orange/red palette.
 This source-derived presentation does not imply pixel-identical macOS text
 rasterization, a copied user avatar or the web client's personalized background.
 
+## Shared folder access
+
+Inside the writing surface, shared folder cards sit alongside file cards in
+the attachment rail, with an **All chats** scope, a complete overflow list, and
+**Grant folder access…**. Cards use the existing file-pill styling with only
+a folder icon and name, without permission checkmarks, access labels or
+draft-selection colors. Their hover text includes the full path and effective
+access, including parent exceptions; accessibility retains those details.
+Clicking the card does not open a permissions popover.
+**Manage in Sandbox settings** opens the finer controls. The scope
+flyout explains node-wide permissions. Status distinguishes tools off,
+checking, failed verification and positively unsupported Windows. Only the
+unsupported state describes uncontained compatibility execution.
+When tools are off, **Manage in System tools** opens Permissions and focuses
+the actual System tools toggle without changing it.
+**Grant folder access…** opens the native
+Windows folder picker. Selecting a new admissible folder saves Read & write
+access for subsequent applicable operations on this Windows node, across chats
+and agents using it, and adds a local folder-context card to the originating
+draft without editing its text. Only selected context paths accompany an
+explicit Send, as a labeled plain-text block. They are not a Gateway attachment
+type and no folder contents are uploaded. Paths may appear in the sent
+conversation. Failed sends restore context to the originating draft alongside
+its text and attachments. Cancel changes neither policy nor draft.
+Existing Read-only or No access rules never upgrade implicitly; change them in
+Sandbox settings. Inherited access does not create a duplicate grant.
+Shared cards reflect one committed effective-policy snapshot, not draft
+references. Denied folders disappear from the shared rail, even if a draft
+still references their paths. New conversations retain shared permissions,
+not draft context. The separate **Message folder paths** menu selects or removes
+send context without editing permissions. It warns when a retained reference
+has no saved access; sending a path never grants access.
+
+The card's X is revealed on hover or keyboard focus and remains available to
+touch and accessibility, following the attachment controls. It requests
+**Remove folder access?**, not message-context removal. The dialog explains
+that removing access affects the folder and all subfolders across all chats
+on this node, with **Cancel** focused by default and explicit **Remove access**.
+Cancel changes nothing. Only confirmation invokes persisted subtree revocation.
+The dialog also notes that running commands, previously accessed content and
+prior writes cannot be undone.
+
+The small **Sandbox updated · View** link appears temporarily only after a persisted policy change and opens
+the real Sandbox page with the affected boundary scrolled into view and its
+existing access selector focused. The page retains its original layout and
+boundary-only access controls; it adds no duplicate revoke buttons or success
+row. Selecting an already-granted folder adds context without showing a
+policy-change success. The notice expires after 12 seconds by default
+(`OPENCLAW_FOLDER_UPDATED_NOTICE_SECONDS` overrides its duration).
+
+**Manage in Sandbox settings** uses the same saved policy. More-specific folder
+rules take precedence: granting a parent preserves narrower restrictions, shown
+as exceptions. The ordinary Settings access selector edits only that boundary.
+The confirmed composer X action denies the folder and removes or
+neutralizes its descendant allowing rules, including explicit child grants.
+Revoking an inherited child creates a deny exception. Protected and runtime
+paths remain restricted independently of saved folder grants.
+
+Saved policy is not proof of runtime availability; composer grants require
+verified containment readiness, and each node operation retains its existing
+admission checks. A failed save adds no draft reference. Revocation affects
+future applicable access, not previously copied content, prior writes, or
+already-running commands.
+
 ## Geometry and typography
 
 `ChatVisuals` owns the shared geometry. The reading surface is capped at 768

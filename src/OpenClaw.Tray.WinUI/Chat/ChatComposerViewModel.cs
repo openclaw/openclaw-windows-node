@@ -1,5 +1,6 @@
 using OpenClaw.Chat;
 using OpenClaw.Shared;
+using OpenClaw.Shared.Mxc;
 using OpenClawTray.Presentation;
 using System;
 using System.Collections.Generic;
@@ -84,6 +85,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         public string Text = string.Empty;
         public long Revision;
         public IReadOnlyList<ChatAttachment> Attachments = Array.Empty<ChatAttachment>();
+        public IReadOnlyList<string> FolderReferences = [];
         public bool IsRetired;
     }
 
@@ -123,6 +125,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     public string Draft => _draft.Text;
     public long DraftRevision => _draft.Revision;
     public IReadOnlyList<ChatAttachment> PendingAttachments => _draft.Attachments;
+    public IReadOnlyList<string> PendingFolderReferences => _draft.FolderReferences;
     internal bool HasUnsentConversationContent =>
         HasContent(_draft) || _drafts.Values.Any(HasContent);
     public bool IsSending =>
@@ -184,7 +187,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         && inputs.ConnectionState == "connected"
         && !IsSending
         && !SlashDisplay.IsLoading
-        && (_draft.Text.Trim().Length > 0 || _draft.Attachments.Count > 0);
+        && (_draft.Text.Trim().Length > 0 || _draft.Attachments.Count > 0 || _draft.FolderReferences.Count > 0);
 
     /// <summary>Applies the latest immutable projection from the root. Rejects any
     /// projection whose revision does not strictly advance the applied one, so an
@@ -301,15 +304,18 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
                 if (!mergedAttachments.Any(existing => ReferenceEquals(existing, attachment)))
                     mergedAttachments.Add(attachment);
             }
+            var mergedFolders = MergeFolderReferences(destination.FolderReferences, source.FolderReferences);
 
             var changed = !string.Equals(destination.Text, mergedText, StringComparison.Ordinal) ||
-                destination.Attachments.Count != mergedAttachments.Count;
+                destination.Attachments.Count != mergedAttachments.Count ||
+                destination.FolderReferences.Count != mergedFolders.Count;
             var activeDraftChanged = ReferenceEquals(_draft, source);
             _drafts[localKey] = destination;
             if (changed)
             {
                 destination.Text = mergedText;
                 destination.Attachments = mergedAttachments;
+                destination.FolderReferences = mergedFolders;
                 destination.Revision++;
             }
             if (activeDraftChanged)
@@ -361,12 +367,15 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         source.Length == 0 ? destination :
         $"{destination}\n{source}";
 
+    private static IReadOnlyList<string> MergeFolderReferences(IEnumerable<string> first, IEnumerable<string> second) =>
+        first.Concat(second).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
     /// <summary>
     /// Captures the submitted content before awaiting transport. The rollback is
     /// bound to the originating draft, not whichever conversation is visible later.
     /// </summary>
     internal (Action Take, Action Restore) PrepareSubmission(
-        long revision, IReadOnlyList<ChatAttachment> attachments)
+        long revision, IReadOnlyList<ChatAttachment> attachments, IReadOnlyList<string>? folderReferences = null)
     {
         var fallbackDraft = _draft;
         var draftKey = _inputs?.CurrentThread.Id;
@@ -374,6 +383,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         var text = fallbackDraft.Text;
         long? clearedRevision = null;
         IReadOnlyList<ChatAttachment> takenAttachments = Array.Empty<ChatAttachment>();
+        IReadOnlyList<string> takenFolders = [];
         var taken = false;
         void Take() => MutateIfChanged(() =>
         {
@@ -405,6 +415,8 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
             takenAttachments = attachmentsToRestore;
             draft.Attachments = ChatComposerSubmissionPolicy.RemoveSubmittedAttachments(
                 draft.Attachments, attachments);
+            takenFolders = draft.FolderReferences.Where(path => folderReferences?.Contains(path, StringComparer.OrdinalIgnoreCase) == true).ToArray();
+            draft.FolderReferences = draft.FolderReferences.Except(takenFolders, StringComparer.OrdinalIgnoreCase).ToArray();
             if (ReferenceEquals(draft, _draft))
                 RecomputeSlashDisplay();
             return true;
@@ -431,6 +443,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
             }
             draft.Attachments = takenAttachments.Concat(draft.Attachments.Where(
                 current => !takenAttachments.Any(submitted => ReferenceEquals(current, submitted)))).ToArray();
+            draft.FolderReferences = MergeFolderReferences(takenFolders, draft.FolderReferences);
             if (ReferenceEquals(draft, _draft))
                 RecomputeSlashDisplay();
             return true;
@@ -482,6 +495,38 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
         var generation = GetDraftGeneration(draftKey);
         return transcript => AppendVoiceTranscript(draftKey, fallbackDraft, generation, transcript);
     }
+
+    /// <summary>Captures the originating draft so a late picker never writes into a different chat.</summary>
+    internal Action<string> CreateFolderReferenceAppender()
+    {
+        var draftKey = _inputs?.CurrentThread.Id;
+        var fallbackDraft = _draft;
+        var generation = GetDraftGeneration(draftKey);
+        return path => MutateIfChanged(() =>
+        {
+            var draft = ResolveDraft(draftKey, fallbackDraft, generation);
+            path = MxcFolderPermissions.NormalizePath(path);
+            if (draft is null || draft.FolderReferences.Contains(path, StringComparer.OrdinalIgnoreCase))
+                return false;
+            draft.FolderReferences = [.. draft.FolderReferences, path];
+            draft.Revision++;
+            if (ReferenceEquals(draft, _draft))
+            {
+                _dismissedSlashInputRevision = null;
+                RecomputeSlashDisplay();
+            }
+            return true;
+        });
+    }
+
+    internal void RemoveFolderReference(string path) => MutateIfChanged(() =>
+    {
+        var next = _draft.FolderReferences.Where(current => !MxcFolderPermissions.SamePath(current, path)).ToArray();
+        if (next.Length == _draft.FolderReferences.Count) return false;
+        _draft.FolderReferences = next;
+        _draft.Revision++;
+        return true;
+    });
 
     private void AppendVoiceTranscript(
         string? draftKey, ConversationDraft fallbackDraft, long generation, string transcript)
@@ -684,7 +729,7 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     }
 
     private static bool HasContent(ConversationDraft draft) =>
-        !string.IsNullOrEmpty(draft.Text) || draft.Attachments.Count > 0;
+        !string.IsNullOrEmpty(draft.Text) || draft.Attachments.Count > 0 || draft.FolderReferences.Count > 0;
 
     private long GetDraftGeneration(string? key) =>
         key is not null ? _draftGenerations.GetValueOrDefault(key) : 0;

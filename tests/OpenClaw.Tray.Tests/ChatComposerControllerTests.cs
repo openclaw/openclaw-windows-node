@@ -253,6 +253,41 @@ public sealed class ChatComposerControllerTests
         Assert.Equal("line one\nline two\nline three", port.LastSendMessageCall!.Value.Message);
     }
 
+    [Theory]
+    [InlineData(true, "Please inspect")]
+    [InlineData(false, "Please inspect")]
+    [InlineData(true, "")]
+    [InlineData(false, "")]
+    [InlineData(true, "/reset")]
+    public async Task SendAsync_FolderContextStaysOutOfDraftAndOnlySubmittedReferencesSettleInOrigin(bool accepted, string text)
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft(text);
+            vm.CreateFolderReferenceAppender()(@"D:\Selected");
+            Assert.Equal(text, vm.Draft);
+            port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var sending = controller.SendAsync();
+            Assert.Empty(vm.PendingFolderReferences);
+            vm.CreateFolderReferenceAppender()(@"D:\Later");
+            vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("second")));
+            vm.SetDraft("Another conversation");
+            port.SendMessageGate.SetResult(accepted);
+            Assert.Equal(accepted, await sending);
+            Assert.Equal("Another conversation", vm.Draft);
+            Assert.Empty(vm.PendingFolderReferences);
+            Assert.Equal((text.Length == 0 ? "" : text + "\n\n") + "SharedFolders_ContextHeading\nD:\\Selected",
+                port.LastSendMessageCall!.Value.Message);
+            Assert.Empty(port.LastSendMessageCall.Value.Attachments);
+            vm.ApplyInputs(MakeInputs(revision: 3));
+            Assert.Equal(accepted ? "" : text, vm.Draft);
+            Assert.Equal(accepted ? new[] { @"D:\Later" } : new[] { @"D:\Selected", @"D:\Later" },
+                vm.PendingFolderReferences);
+        }
+    }
+
     [Fact]
     public async Task SendAsync_ActiveTurn_AcceptedFollowUpClearsComposerAndAllowsAnotherDraft()
     {

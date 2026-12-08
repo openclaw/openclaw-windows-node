@@ -10484,4 +10484,38 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Parels duiken</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Knippen</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Bovenkomen</value></data>
+  <data name="SharedFolders_Title" xml:space="preserve"><value>Opgeslagen mapmachtigingen</value></data>
+  <data name="SharedFolders_AllChats" xml:space="preserve"><value>Alle chats</value></data>
+  <data name="SharedFolders_Unavailable" xml:space="preserve"><value>Maptoegang niet beschikbaar</value></data>
+  <data name="SharedFolders_Updated" xml:space="preserve"><value>Sandbox bijgewerkt · Bekijken</value></data>
+  <data name="SharedFolders_RemoveTitle" xml:space="preserve"><value>Maptoegang verwijderen?</value></data>
+  <data name="SharedFolders_RemoveBody" xml:space="preserve"><value>De agent verliest toegang tot deze map en submappen in alle chats op dit Windows-knooppunt.</value></data>
+  <data name="SharedFolders_RemoveLimitations" xml:space="preserve"><value>Lopende opdrachten worden niet gestopt. Eerder geraadpleegde inhoud en eerdere schrijfacties kunnen niet ongedaan worden gemaakt.</value></data>
+  <data name="SharedFolders_RemoveConfirm" xml:space="preserve"><value>Toegang verwijderen</value></data>
+  <data name="SharedFolders_RemoveNamed" xml:space="preserve"><value>Gedeelde toegang tot {0} verwijderen</value></data>
+  <data name="SharedFolders_ConfirmationRequired" xml:space="preserve"><value>Maptoegang verwijderen vereist bevestiging in het chatvenster.</value></data>
+  <data name="SharedFolders_MessagePaths" xml:space="preserve"><value>Mappaden in bericht ({0})</value></data>
+  <data name="SharedFolders_ContextNoAccess" xml:space="preserve"><value>Geen opgeslagen toegang. Dit pad verzenden verleent geen toegang.</value></data>
+  <data name="SharedFolders_ContextHeading" xml:space="preserve"><value>Mapcontext (paden op dit Windows-knooppunt, geen inhoud geüpload):</value></data>
+  <data name="SharedFolders_ToolsOff" xml:space="preserve"><value>Systeemhulpmiddelen zijn uitgeschakeld</value></data>
+  <data name="SharedFolders_ContextIncluded" xml:space="preserve"><value>Dit mappad wordt meegestuurd wanneer u het bericht verzendt. Er wordt geen mapinhoud geüpload.</value></data>
+  <data name="SharedFolders_IncludeContext" xml:space="preserve"><value>Mappad meesturen bij verzenden</value></data>
+  <data name="SharedFolders_RemoveContext" xml:space="preserve"><value>Uit bericht verwijderen (gedeelde toegang behouden)</value></data>
+  <data name="SharedFolders_Error" xml:space="preserve"><value>Maptoegang kon niet worden bijgewerkt</value></data>
+  <data name="SharedFolders_ShortScope" xml:space="preserve"><value>Lees- en schrijftoegang · Alle chats op dit Windows-knooppunt</value></data>
+  <data name="SharedFolders_Grant" xml:space="preserve"><value>Maptoegang verlenen&#x2026;</value></data>
+  <data name="SharedFolders_GrantWrite" xml:space="preserve"><value>Lezen en schrijven toestaan</value></data>
+  <data name="SharedFolders_Manage" xml:space="preserve"><value>Beheren in Sandbox-instellingen</value></data>
+  <data name="SharedFolders_ManageSystemTools" xml:space="preserve"><value>Beheren in System tools</value></data>
+  <data name="SharedFolders_SettingsUnavailable" xml:space="preserve"><value>System tools-instellingen konden niet worden geopend. Open Machtigingen in Instellingen om System tools te bekijken.</value></data>
+  <data name="SharedFolders_Scope" xml:space="preserve"><value>Lees- en schrijftoegang voor nieuwe mappen. Geldt voor alle chats en agents op dit Windows-knooppunt, niet voor andere pc’s. Selectie voegt een niet-verzonden conceptverwijzing toe. Bestaande beperkingen blijven behouden.</value></data>
+  <data name="SharedFolders_Inherited" xml:space="preserve"><value>{0} via map {1}</value></data>
+  <data name="SharedFolders_Exceptions" xml:space="preserve"><value>Heeft uitzonderingen</value></data>
+  <data name="SharedFolders_More" xml:space="preserve"><value>+{0} meer</value></data>
+  <data name="SharedFolders_SavedOnly" xml:space="preserve"><value>Opgeslagen beleid voor volgende toepasselijke knooppuntbewerkingen. Elke bewerking wordt afzonderlijk toegelaten; opgeslagen toegang bewijst niet dat de runtime beschikbaar is.</value></data>
+  <data name="SharedFolders_RuntimeRequired" xml:space="preserve"><value>Maptoegang vereist geverifieerde Windows-sandboxondersteuning en ingeschakelde systeemhulpmiddelen. Controleer de Sandbox-instellingen.</value></data>
+  <data name="SharedFolders_Revoke" xml:space="preserve"><value>Toegang tot deze map en submappen intrekken voor alle chats</value></data>
+  <data name="SharedFolders_Revoked" xml:space="preserve"><value>Toekomstige toegang tot deze map en submappen is ingetrokken voor alle chats op dit knooppunt. Eerder gekopieerde inhoud kan blijven bestaan. Lopende opdrachten worden niet gestopt; eerdere schrijfacties worden niet teruggedraaid.</value></data>
+  <data name="SharedFolders_Removed" xml:space="preserve"><value>Geneste toestemmingen verwijderd of geweigerd:&#10;{0}</value></data>
+  <data name="SharedFolders_Failed" xml:space="preserve"><value>Maptoegang kon niet worden opgeslagen of geverifieerd: {0}</value></data>
 </root>

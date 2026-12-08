@@ -124,6 +124,102 @@ public sealed class MxcFolderPermissionsTests
         Assert.Throws<InvalidOperationException>(() => MxcFolderPermissions.Edit(settings, row, SandboxFolderAccess.NoAccess));
     }
 
+    [Fact]
+    public void ParentGrantPreservesRestrictionsAndInheritedLookupUsesFolderBoundaries()
+    {
+        var settings = new SettingsData { SandboxCustomFolders =
+        [
+            new() { Path = @"D:\Work\Reference", Access = SandboxFolderAccess.ReadOnly },
+            new() { Path = @"D:\Work\Private", Access = SandboxFolderAccess.NoAccess },
+        ] };
+        var edited = MxcFolderPermissions.SetAccess(settings, Context, @"D:\Work", SandboxFolderAccess.ReadWrite);
+        var inherited = MxcFolderPermissions.Inspect(edited, Context, @"d:\WORK\Projects");
+        Assert.Equal(SandboxFolderAccess.ReadWrite, inherited.Access);
+        Assert.Equal(@"D:\Work", inherited.Source!.Path);
+        Assert.Null(MxcFolderPermissions.Inspect(edited, Context, @"D:\Work-old").Source);
+        var parent = MxcFolderPermissions.Inspect(edited, Context, @"D:\Work");
+        Assert.Equal(2, parent.Exceptions.Count);
+        Assert.Equal(SandboxFolderAccess.ReadOnly, MxcFolderPermissions.Inspect(edited, Context, @"D:\Work\Reference").Access);
+        Assert.Equal(SandboxFolderAccess.NoAccess, MxcFolderPermissions.Inspect(edited, Context, @"D:\Work\Private").Access);
+        Assert.Equal(2, settings.SandboxCustomFolders!.Count);
+    }
+
+    [Fact]
+    public void SubtreeRevokeRemovesNestedAllowsAndDenySurvivesBroaderGrantAndLaterRegrant()
+    {
+        var settings = new SettingsData { SandboxCustomFolders =
+        [
+            new() { Path = @"D:\Work", Access = SandboxFolderAccess.ReadWrite },
+            new() { Path = @"D:\Work\Project\Output", Access = SandboxFolderAccess.ReadWrite },
+            new() { Path = @"d:\work\PROJECT\Reference\", Access = SandboxFolderAccess.ReadOnly },
+            new() { Path = @"D:\Work\Project\Private", Access = SandboxFolderAccess.NoAccess },
+            new() { Path = @"D:\Work\Project-old", Access = SandboxFolderAccess.ReadWrite },
+        ] };
+        var revoked = MxcFolderPermissions.RevokeTree(settings, Context, @"D:\Work\Project");
+        Assert.Equal(SandboxFolderAccess.NoAccess, MxcFolderPermissions.Inspect(revoked, Context, @"D:\Work\Project\Output").Access);
+        Assert.DoesNotContain(revoked.SandboxCustomFolders!, folder => folder.Path.EndsWith("Output"));
+        Assert.DoesNotContain(revoked.SandboxCustomFolders!, folder => folder.Path.Contains("Reference"));
+        Assert.Equal(SandboxFolderAccess.ReadWrite, MxcFolderPermissions.Inspect(revoked, Context, @"D:\Work\Project-old").Access);
+        var regranted = MxcFolderPermissions.SetAccess(revoked, Context, @"D:\Work\Project", SandboxFolderAccess.ReadWrite);
+        Assert.Equal(4, regranted.SandboxCustomFolders!.Count);
+        Assert.Equal(SandboxFolderAccess.NoAccess, MxcFolderPermissions.Inspect(regranted, Context, @"D:\Work\Project\Private").Access);
+        Assert.Equal(@"D:\Work\Project", MxcFolderPermissions.Inspect(regranted, Context, @"D:\Work\Project\Output").Source!.Path);
+    }
+
+    [Fact]
+    public void RevokingPresetParentNeutralizesKnownFolderPresetChildrenAndKeepsProtectedVeto()
+    {
+        var settings = SystemRunPermissionPresets.Apply(new(), SystemRunAccessPreset.Open);
+        settings.SandboxDocumentsAccess = SandboxFolderAccess.ReadWrite;
+        var revoked = MxcFolderPermissions.RevokeTree(settings, Context, @"C:\Users\Example");
+        Assert.Equal(SandboxFolderAccess.NoAccess, MxcFolderPermissions.Inspect(revoked, Context, @"C:\Users\Example\Documents\file").Access);
+        Assert.Equal(SandboxFolderAccess.NoAccess, revoked.SandboxDocumentsAccess);
+        var regranted = MxcFolderPermissions.SetAccess(revoked, Context, @"C:\Users\Example", SandboxFolderAccess.ReadWrite);
+        Assert.Equal(SandboxFolderAccess.NoAccess, MxcFolderPermissions.Inspect(regranted, Context, @"C:\Users\Example\Documents").Access);
+        regranted = MxcFolderPermissions.SetAccess(regranted, Context, @"C:\Users\Example\.ssh\keys", SandboxFolderAccess.ReadWrite);
+        var protectedFolder = MxcFolderPermissions.Inspect(regranted, Context, @"C:\Users\Example\.ssh\keys");
+        Assert.True(protectedFolder.IsProtected);
+        Assert.Equal(SandboxFolderAccess.NoAccess, protectedFolder.Access);
+        Assert.Empty(protectedFolder.Exceptions);
+        var denied = MxcFolderPermissions.SetAccess(regranted, Context, @"C:\Users\Example", SandboxFolderAccess.NoAccess);
+        Assert.Empty(MxcFolderPermissions.Inspect(denied, Context, @"C:\Users\Example").Exceptions);
+    }
+
+    [Fact]
+    public void EditablePathAdmissionRejectsRootsProtectedFoldersAndJunctions()
+    {
+        MxcFolderAdmission.Metadata? Ordinary(string path) => new(FileAttributes.Directory, 0, path);
+        Assert.Throws<NotSupportedException>(() => MxcFolderPermissions.ValidateEditablePath(@"D:\", Context, Ordinary));
+        Assert.Throws<NotSupportedException>(() => MxcFolderPermissions.ValidateEditablePath(@"C:\Users\Example\.ssh", Context, Ordinary));
+        Assert.Throws<NotSupportedException>(() => MxcFolderPermissions.ValidateEditablePath(@"D:\Alias", Context,
+            path => path == @"D:\Alias" ? new(FileAttributes.Directory | FileAttributes.ReparsePoint, 0xA0000003, path) : Ordinary(path)));
+        MxcFolderPermissions.ValidateEditablePath(@"D:\Normal", Context, Ordinary);
+    }
+
+    [Fact]
+    public void SubtreeRevokeRemovesHiddenAndUnresolvedDescendantAllowsWithoutRemovingDenies()
+    {
+        var context = Context with { UserFolders = [new("Documents", @"D:\Work\Docs", "Offline known folder")] };
+        var settings = new SettingsData
+        {
+            SandboxDocumentsAccess = SandboxFolderAccess.ReadOnly,
+            SandboxCustomFolders =
+            [
+                new() { Path = @"D:\Work", Access = SandboxFolderAccess.ReadWrite },
+                new() { Path = @"D:\Work\Docs", Access = SandboxFolderAccess.ReadWrite },
+                new() { Path = @"D:\Work\Denied", Access = SandboxFolderAccess.ReadWrite },
+                new() { Path = @"d:\work\denied", Access = SandboxFolderAccess.NoAccess },
+            ],
+        };
+        var revoked = MxcFolderPermissions.RevokeTree(settings, context, @"D:\Work");
+        Assert.Null(revoked.SandboxDocumentsAccess);
+        Assert.Equal(2, revoked.SandboxCustomFolders!.Count);
+        Assert.All(revoked.SandboxCustomFolders, entry => Assert.Equal(SandboxFolderAccess.NoAccess, entry.Access));
+        var regranted = MxcFolderPermissions.SetAccess(revoked, context, @"D:\Work", SandboxFolderAccess.ReadWrite);
+        Assert.Equal(SandboxFolderAccess.NoAccess, MxcFolderPermissions.Inspect(regranted, context, @"D:\Work\Denied").Access);
+        Assert.Equal(@"D:\Work", MxcFolderPermissions.Inspect(regranted, context, @"D:\Work\Docs").Source!.Path);
+    }
+
     private static MxcRequestContext Context => new()
     {
         WindowsDirectory = @"C:\Windows",
@@ -251,6 +347,8 @@ public sealed class MxcFolderPermissionsTests
         Assert.Equal(SandboxFolderAccess.ReadOnly, edited.SandboxDocumentsAccess);
         Assert.Equal(SandboxFolderAccess.Blocked, Assert.Single(edited.SandboxCustomFolders!).Access);
         Assert.Equal(SandboxFolderAccess.Blocked, settings.SandboxDocumentsAccess);
+        settings.SandboxCustomFolders.Add(new() { Path = @"D:\", Access = SandboxFolderAccess.ReadWrite });
+        Assert.Equal(SandboxFolderAccess.ReadWrite, MxcFolderPermissions.Inspect(settings, Context, @"D:\Work").Access);
     }
 
     [Fact]

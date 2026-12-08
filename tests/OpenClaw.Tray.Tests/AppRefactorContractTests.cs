@@ -2348,7 +2348,7 @@ public sealed class AppRefactorContractTests
         Assert.DoesNotContain("FileAccessSummary", source);
         Assert.DoesNotContain("ResolvedFoldersExpander", xaml);
         Assert.Contains("UnavailableActionBar.Title =", status);
-        Assert.Contains("MxcFolderPermissions.Resolve(settings.SnapshotSystemRunSettings(), _folderContext)", source);
+        Assert.Contains("MxcFolderPermissions.Resolve(data, _folderContext)", source);
     }
 
     [Fact]
@@ -2357,16 +2357,13 @@ public sealed class AppRefactorContractTests
         var source = ReadSandboxPageSource();
         var load = ExtractMethod(source, "LoadFolders");
         var edit = ExtractMethod(source, "SetFolderAccess");
-        foreach (var folder in new[] { "Documents", "Downloads", "Desktop" })
-        {
-            Assert.Contains($"settings.Sandbox{folder}Access = edited.Sandbox{folder}Access;", edit);
-        }
         Assert.Contains("MxcFolderPermissions.Resolve", load);
         Assert.DoesNotContain("Save(", load);
         Assert.DoesNotContain("settings.SandboxCustomFolders =", load);
         Assert.DoesNotContain("SystemRunFilesystemScope =", edit);
-        Assert.Contains("MxcFolderPermissions.Edit(settings.SnapshotSystemRunSettings(), row.Permission, access)", edit);
-        Assert.Contains("settings.SandboxCustomFolders = edited.SandboxCustomFolders", edit);
+        Assert.Contains("FolderAccess!.SetAccess(row.Permission.Path, access)", edit);
+        Assert.DoesNotContain("settings.Sandbox", edit);
+        Assert.DoesNotContain("Revoke", edit);
         Assert.DoesNotContain("OnRemoveCustomFolder", source);
         Assert.DoesNotContain("SetFolderAccess(row, null)", source);
     }

@@ -12,8 +12,94 @@ public sealed record MxcFolderPermission(
     bool IsRuntime,
     string? Error);
 
+/// <summary>Saved effective folder access, not a claim that the OS can execute an operation.</summary>
+public sealed record MxcFolderAccess(
+    string Path, SandboxFolderAccess? Access, MxcFolderPermission? Source,
+    IReadOnlyList<MxcFolderPermission> Exceptions, bool IsProtected);
+
 public static class MxcFolderPermissions
 {
+    /// <summary>Projects the most-specific saved rule and its exceptions, with immutable protection vetoes.</summary>
+    public static MxcFolderAccess Inspect(SettingsData settings, MxcRequestContext context, string path)
+    {
+        path = NormalizePath(path);
+        var rows = Resolve(settings, context);
+        var source = rows.Where(row => row.Error is null && row.Access is not null &&
+                SandboxPathRules.Within(path, row.Path))
+            .OrderByDescending(row => row.Path.Length).FirstOrDefault();
+        var protectedRoots = context.ProtectedPaths.Concat(context.ExecutorPrivatePaths).Select(NormalizePath).ToArray();
+        if (protectedRoots.Any(root => SandboxPathRules.Within(path, root)))
+            return new(path, SandboxFolderAccess.NoAccess, source, [], true);
+        var exceptions = rows.Where(row => row.Error is null && row.Access is not null && !SamePath(path, row.Path) &&
+                SandboxPathRules.Within(row.Path, path))
+            .Select(row => protectedRoots.Any(root => SandboxPathRules.Within(row.Path, root))
+                ? row with { Access = SandboxFolderAccess.NoAccess } : row)
+            .Where(row => row.Access != source?.Access)
+            .Concat(protectedRoots.Where(root => source?.Access != SandboxFolderAccess.NoAccess &&
+                    !SamePath(root, path) && SandboxPathRules.Within(root, path))
+                .Select(root => new MxcFolderPermission(root, SandboxFolderAccess.NoAccess, [], false, false,
+                    false, false, false, null)))
+            .DistinctBy(row => row.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        return new(path, source?.Access, source, exceptions, false);
+    }
+
+    /// <summary>Sets one boundary, preserving narrower overrides. Use RevokeTree for explicit subtree revocation.</summary>
+    public static SettingsData SetAccess(SettingsData settings, MxcRequestContext context, string path, SandboxFolderAccess access)
+    {
+        path = NormalizePath(path);
+        var row = Resolve(settings, context).FirstOrDefault(row => SamePath(path, row.Path)) ??
+            new MxcFolderPermission(path, null, [], false, false, false, false, false, null);
+        return Edit(settings, row, access);
+    }
+
+    /// <summary>Denies a subtree and removes all descendant allow overrides, including known-folder/preset overrides.</summary>
+    public static SettingsData RevokeTree(SettingsData settings, MxcRequestContext context, string path)
+    {
+        path = NormalizePath(path);
+        var result = MxcRequestBuilder.Snapshot(settings);
+        var descendants = Resolve(settings, context).Where(row =>
+            !SamePath(row.Path, path) && SandboxPathRules.Within(row.Path, path)).ToArray();
+        result.SandboxCustomFolders = (result.SandboxCustomFolders ?? []).Where(folder =>
+            folder.Access is not (SandboxFolderAccess.ReadOnly or SandboxFolderAccess.ReadWrite) ||
+            !descendants.Any(row => SamePath(row.Path, folder.Path))).ToList();
+        foreach (var row in descendants)
+        {
+            // Remove hidden known-folder allows too, even beneath a custom deny or unresolved OS folder.
+            if (row.KnownFolders.Contains("Documents") && result.SandboxDocumentsAccess is
+                SandboxFolderAccess.ReadOnly or SandboxFolderAccess.ReadWrite)
+                result.SandboxDocumentsAccess = null;
+            if (row.KnownFolders.Contains("Desktop") && result.SandboxDesktopAccess is
+                SandboxFolderAccess.ReadOnly or SandboxFolderAccess.ReadWrite)
+                result.SandboxDesktopAccess = null;
+            if (row.KnownFolders.Contains("Downloads") && result.SandboxDownloadsAccess is
+                SandboxFolderAccess.ReadOnly or SandboxFolderAccess.ReadWrite)
+                result.SandboxDownloadsAccess = null;
+            // A preset child must be neutralized, not exposed again by removing its override.
+            if (row.IsPreset && row.Access != SandboxFolderAccess.NoAccess)
+                result = SetAccess(result, context, row.Path, SandboxFolderAccess.NoAccess);
+        }
+        return SetAccess(result, context, path, SandboxFolderAccess.NoAccess);
+    }
+
+    /// <summary>Uses the execution path's metadata admission and physical protection rules before a UI saves a boundary.</summary>
+    public static void ValidateEditablePath(string path, MxcRequestContext context) =>
+        ValidateEditablePath(path, context, MxcFolderAdmission.ReadMetadata);
+
+    internal static void ValidateEditablePath(string path, MxcRequestContext context,
+        Func<string, MxcFolderAdmission.Metadata?> readMetadata)
+    {
+        path = NormalizePath(path);
+        if (SamePath(path, Path.GetPathRoot(path)!))
+            throw new NotSupportedException("Volume roots cannot be shared. Select a non-root folder.");
+        if (SamePath(path, context.WindowsDirectory) || SamePath(path, context.SystemDirectory))
+            throw new NotSupportedException("Windows runtime access cannot be edited.");
+        MxcFolderAdmission.Validate(path, readMetadata);
+        var protectedPaths = MxcPhysicalPaths.ProtectedPaths(
+            context.ProtectedPaths.Concat(context.ExecutorPrivatePaths), readMetadata);
+        if (protectedPaths.Any(root => SandboxPathRules.Within(path, NormalizePath(root))))
+            throw new NotSupportedException("Protected and executor-private folders cannot be shared.");
+    }
+
     /// <summary>
     /// Explicit paths replace known-folder overrides, which replace preset entries at the
     /// same normalized path. Equal-priority conflicts prefer No access, then read-only.

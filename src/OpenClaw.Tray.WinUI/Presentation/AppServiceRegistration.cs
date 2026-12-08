@@ -59,6 +59,7 @@ internal static class AppServiceRegistration
         // its Saved-event subscription during shutdown.
         services.AddSingleton<ISettingsStore, SettingsStore>();
         services.AddSingleton<SandboxStatusStore>();
+        services.AddSingleton<SandboxFolderAccessService>();
         services.AddSingleton<IPermissionsPageRuntimeSource, PermissionsPageRuntimeSource>();
         services.AddSingleton<IHostHardwareProbe, CudaHostHardwareProbe>();
 

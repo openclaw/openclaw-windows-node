@@ -892,7 +892,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 .Foreground(Theme.Ref("ChatSecondaryTextBrush"))
                 .AutomationId("ChatDraftSendStatus")
                 .LiveRegion(AutomationLiveSetting.Polite));
-        if (imageTiles.Length + filePills.Length > 0)
+        var folderAccess = props.Minimal ? null : props.Session.FolderAccess;
+        if (imageTiles.Length + filePills.Length > 0 || folderAccess is not null)
         {
             Element WrapRow(Element[] children, string key) => children.Length == 0
                 ? Empty().WithKey(key)
@@ -905,12 +906,15 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             // Image tiles wrap on their own row above the file pills, and both grow the composer. The
             // cap allows one row of tiles plus four pill rows before the rail scrolls vertically.
             var railMaxHeight = ChatVisuals.AttachmentRailMaxHeight + (imageTiles.Length > 0
-                ? ChatVisuals.AttachmentThumbnailCell + (filePills.Length > 0 ? ChatVisuals.AttachmentRailRowGap : 0)
+                ? ChatVisuals.AttachmentThumbnailCell + (filePills.Length > 0 || folderAccess is not null ? ChatVisuals.AttachmentRailRowGap : 0)
                 : 0);
             composerChildren.Add(ScrollViewer(Border(VStack(
-                        imageTiles.Length > 0 && filePills.Length > 0 ? ChatVisuals.AttachmentRailRowGap : 0,
+                        imageTiles.Length > 0 && (filePills.Length > 0 || folderAccess is not null) ? ChatVisuals.AttachmentRailRowGap : 0,
                         WrapRow(imageTiles, "attachment-images"),
-                        WrapRow(filePills, "attachment-files")))
+                        folderAccess is null ? WrapRow(filePills, "attachment-files") :
+                            Component<ReactorSharedFolders, ReactorSharedFoldersProps>(
+                                new(folderAccess, vm.SandboxStatus, vm.PendingFolderReferences, filePills))
+                                .WithKey("chat-shared-folders")))
                     // Vertical room keeps focus visuals inside the clipped scroller. The trailing gutter is
                     // always reserved: toggling it with overflow could keep its own overflow alive.
                     .Padding(0, 3, ChatVisuals.AttachmentRailScrollBarInset, 3))

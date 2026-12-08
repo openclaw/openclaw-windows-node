@@ -10483,4 +10483,38 @@
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>採珠中</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>揮螯中</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>浮出水面中</value></data>
+  <data name="SharedFolders_Title" xml:space="preserve"><value>已儲存的資料夾權限</value></data>
+  <data name="SharedFolders_AllChats" xml:space="preserve"><value>所有聊天</value></data>
+  <data name="SharedFolders_Unavailable" xml:space="preserve"><value>資料夾存取無法使用</value></data>
+  <data name="SharedFolders_Updated" xml:space="preserve"><value>沙箱已更新 · 檢視</value></data>
+  <data name="SharedFolders_RemoveTitle" xml:space="preserve"><value>移除資料夾存取權？</value></data>
+  <data name="SharedFolders_RemoveBody" xml:space="preserve"><value>代理程式將失去此 Windows 節點上所有聊天中對此資料夾及其子資料夾的存取權。</value></data>
+  <data name="SharedFolders_RemoveLimitations" xml:space="preserve"><value>正在執行的命令不會停止。先前存取的內容和先前的寫入無法復原。</value></data>
+  <data name="SharedFolders_RemoveConfirm" xml:space="preserve"><value>移除存取權</value></data>
+  <data name="SharedFolders_RemoveNamed" xml:space="preserve"><value>移除 {0} 的共用存取權</value></data>
+  <data name="SharedFolders_ConfirmationRequired" xml:space="preserve"><value>移除資料夾存取權需要在聊天視窗中確認。</value></data>
+  <data name="SharedFolders_MessagePaths" xml:space="preserve"><value>訊息中的資料夾路徑（{0}）</value></data>
+  <data name="SharedFolders_ContextNoAccess" xml:space="preserve"><value>未儲存存取權。傳送此路徑不會授予存取權。</value></data>
+  <data name="SharedFolders_ContextHeading" xml:space="preserve"><value>資料夾內容參照（此 Windows 節點上的路徑，不上傳內容）：</value></data>
+  <data name="SharedFolders_ToolsOff" xml:space="preserve"><value>系統工具已關閉</value></data>
+  <data name="SharedFolders_ContextIncluded" xml:space="preserve"><value>傳送訊息時將包含此資料夾路徑。不會上傳資料夾內容。</value></data>
+  <data name="SharedFolders_IncludeContext" xml:space="preserve"><value>傳送時包含資料夾路徑</value></data>
+  <data name="SharedFolders_RemoveContext" xml:space="preserve"><value>從訊息中移除（保留共用存取權）</value></data>
+  <data name="SharedFolders_Error" xml:space="preserve"><value>無法更新資料夾存取</value></data>
+  <data name="SharedFolders_ShortScope" xml:space="preserve"><value>讀寫存取權 · 適用於此 Windows 節點上的所有聊天</value></data>
+  <data name="SharedFolders_Grant" xml:space="preserve"><value>授予資料夾存取權&#x2026;</value></data>
+  <data name="SharedFolders_GrantWrite" xml:space="preserve"><value>授予讀寫權限</value></data>
+  <data name="SharedFolders_Manage" xml:space="preserve"><value>在沙箱設定中管理</value></data>
+  <data name="SharedFolders_ManageSystemTools" xml:space="preserve"><value>在 System tools 中管理</value></data>
+  <data name="SharedFolders_SettingsUnavailable" xml:space="preserve"><value>無法開啟 System tools 設定。請在設定中開啟「權限」以檢視 System tools。</value></data>
+  <data name="SharedFolders_Scope" xml:space="preserve"><value>新資料夾將獲得讀寫權限。適用於此 Windows 節點上的所有聊天和代理程式，不適用於其他電腦。選取後會新增尚未傳送的草稿參照。現有限制保持不變。</value></data>
+  <data name="SharedFolders_Inherited" xml:space="preserve"><value>{0}，繼承自 {1}</value></data>
+  <data name="SharedFolders_Exceptions" xml:space="preserve"><value>包含例外規則</value></data>
+  <data name="SharedFolders_More" xml:space="preserve"><value>另有 {0} 個</value></data>
+  <data name="SharedFolders_SavedOnly" xml:space="preserve"><value>已儲存供後續適用節點作業使用的原則。每項作業會個別驗證；已儲存的權限不代表執行環境可用。</value></data>
+  <data name="SharedFolders_RuntimeRequired" xml:space="preserve"><value>授予資料夾權限需要經過驗證的 Windows 沙箱支援並啟用系統工具。請檢查沙箱設定。</value></data>
+  <data name="SharedFolders_Revoke" xml:space="preserve"><value>在所有聊天中撤銷此資料夾及其子資料夾的存取權</value></data>
+  <data name="SharedFolders_Revoked" xml:space="preserve"><value>已在此節點的所有聊天中撤銷此資料夾及其子資料夾的後續存取權。先前複製的內容可能仍會保留。正在執行的命令不會停止，先前的寫入不會復原。</value></data>
+  <data name="SharedFolders_Removed" xml:space="preserve"><value>已移除或拒絕的巢狀授權：&#10;{0}</value></data>
+  <data name="SharedFolders_Failed" xml:space="preserve"><value>無法儲存或驗證資料夾存取權：{0}</value></data>
 </root>
