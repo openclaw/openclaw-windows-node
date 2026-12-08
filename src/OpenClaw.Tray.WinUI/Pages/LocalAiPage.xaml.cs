@@ -84,7 +84,9 @@ public sealed partial class LocalAiPage : Page
         EngineVersionText.Text = _viewModel.EngineVersion ?? LocalizationHelper.GetString("LocalAiPage_Value_Unknown");
         EndpointText.Text = _viewModel.Endpoint;
         ProcessIdText.Text = _viewModel.ProcessId ?? LocalizationHelper.GetString("LocalAiPage_Process_NotRunning");
-        EngineDetailText.Text = _viewModel.EngineDetail ?? string.Empty;
+        EngineDetailText.Text = _viewModel.EngineDetailResourceKey is { } detailKey
+            ? LocalizationHelper.GetString(detailKey)
+            : _viewModel.EngineDetail ?? string.Empty;
         EngineDetailText.Visibility = string.IsNullOrWhiteSpace(EngineDetailText.Text) ? Visibility.Collapsed : Visibility.Visible;
         EngineStatusDot.Fill = EngineStatusText.Foreground = ResolveBrush(_viewModel.EngineState switch
         {

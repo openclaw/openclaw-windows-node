@@ -223,13 +223,7 @@ public static class LlamaServerRouterConfiguration
                 HasPinnedName(additionalPaths[first + index], model.WeightShards[index]);
         }
         if (!colocated)
-        {
-            throw new InvalidDataException(
-                "The model's split weight files are not side by side under their original names, " +
-                "so llama-server cannot load them. This happens when the Hugging Face cache links them " +
-                "to its blobs folder. Delete the model's snapshot folder in that cache, then run " +
-                "Local AI setup again to store them as regular files.");
-        }
+            throw new SplitWeightsNotColocatedException();
 
         static bool HasPinnedName(string path, PinnedArtifact artifact) =>
             string.Equals(Path.GetFileName(path), artifact.RelativePath.Split('/')[^1], StringComparison.OrdinalIgnoreCase);
@@ -347,3 +341,12 @@ public static class LlamaServerRouterConfiguration
     private static string Invariant<T>(T value) where T : IFormattable =>
         value.ToString(null, CultureInfo.InvariantCulture);
 }
+
+/// <summary>
+/// Thrown when a model's split weight files cannot be loaded because they are not side by side
+/// under their pinned names. The runtime publishes it as
+/// <see cref="LocalAiRuntimeDetailCode.SplitWeightsNotColocated"/> so clients can localize it.
+/// </summary>
+public sealed class SplitWeightsNotColocatedException() : IOException(
+    "The model's split weight files aren't stored together, so llama-server can't load them. " +
+    "Delete the model's snapshot folder in the Hugging Face cache, then run Local AI setup again.");

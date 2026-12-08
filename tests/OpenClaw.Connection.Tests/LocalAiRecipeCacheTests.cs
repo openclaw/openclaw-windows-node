@@ -109,7 +109,7 @@ public class LocalAiRecipeCacheTests
     {
         (LocalModelInfo model, string directory) = SplitModel();
 
-        Assert.Throws<InvalidDataException>(() => LlamaServerRouterConfiguration.ValidateSplitWeightsColocated(model,
+        Assert.Throws<SplitWeightsNotColocatedException>(() => LlamaServerRouterConfiguration.ValidateSplitWeightsColocated(model,
             Path.Combine(directory, primaryName),
             [Path.Combine(shardDirectory == "blobs" ? Path.Combine(directory, "blobs") : directory, shardName)]));
     }
