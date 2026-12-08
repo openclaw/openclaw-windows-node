@@ -493,7 +493,11 @@ public sealed partial class ChatPage : Page
             InvalidateNativeSetupForNavigation();
         (App.Current as App)?.ChatSpeech?.SetSpeechTarget(sessionKey);
         _mountedThreadId = sessionKey;
+        // The composer committed this chat and renders it on a later pass. Like navigation, it is what the page
+        // shows from now on, also when the window's history already holds it.
+        _shownConversation.HandedOff(sessionKey);
         SessionSelected?.Invoke(sessionKey, previousSessionKey);
+        ViewedChatChanged?.Invoke();
     }
 
     private void OnComposerSessionPromoted(

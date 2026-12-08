@@ -132,6 +132,26 @@ public sealed class ChatGatewaySwitchDeclarationTests
         Assert.Equal(new[] { PreviousGatewayChat, "", NewGatewayChat }, page.PreviousWire.DeclaredKeys);
     }
 
+    [Fact]
+    public void ChatPickedInTheChatView_IsDeclaredWhenCommitted_BeforeTheViewRendersIt()
+    {
+        // The composer commits the pick and the chat view renders it on a later pass. Meanwhile the Gateway must not
+        // keep the chat the user left as viewed (it would not notify about it).
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate("agent:main:one");
+        page.Project("agent:main:one", listed: true);
+        page.ChatViewReady();
+
+        Assert.True(page.Composer!.Controller.TrySelectSession("agent:main:two"));
+
+        Assert.Equal("agent:main:two", page.History.Current.SessionKey);
+        Assert.Equal(new[] { "agent:main:one", "agent:main:two" }, page.PreviousWire.DeclaredKeys);
+        page.Project("agent:main:two", listed: true);
+        Assert.Null(page.Shown.Requested);
+        Assert.Equal(new[] { "agent:main:one", "agent:main:two" }, page.PreviousWire.DeclaredKeys);
+    }
+
     /// <summary>
     /// The declaration path of ChatPage (ShowReactorSurface, QueueSession, the composer callbacks and
     /// ShowsNativeConversation), WorkspaceWindow.SyncChatViewers and OpenClawChatCoordinator.SetOperatorClient.
@@ -167,6 +187,7 @@ public sealed class ChatGatewaySwitchDeclarationTests
         public IChatDataProvider CurrentProvider { get; } = new FakeChatDataProviderForComposerTests();
         public ChatSessionViewers Viewers { get; }
         public ChatShownConversation Shown { get; } = new();
+        public WorkspaceNavigationHistory History { get; } = new();
         public ChatComposerSession? Composer { get; private set; }
         public int Renders { get; private set; }
 
@@ -183,14 +204,20 @@ public sealed class ChatGatewaySwitchDeclarationTests
             ShowSurface();
         }
 
-        /// <summary>WorkspaceWindow.RenderDestination: QueueSession, a sync, then the page's surface refresh.</summary>
+        /// <summary>
+        /// WorkspaceWindow.Navigate: history, then RenderDestination (QueueSession, a sync, then the page's surface refresh).
+        /// </summary>
         public void Navigate(string sessionKey)
         {
+            History.Navigate(new WorkspaceDestination(WorkspacePageId.Home, sessionKey));
             _pendingSessionKey = sessionKey;
             Shown.Request(sessionKey);
             Sync();
             ShowSurface();
         }
+
+        /// <summary>The chat view's first render binds its selection hand-off (OpenClawReactorChatRoot).</summary>
+        public void ChatViewReady() => Composer!.Controller.BindSelectionHandoff(_ => { });
 
         /// <summary>The page mounts its conversation again from the same provider.</summary>
         public void Remount()
@@ -241,6 +268,11 @@ public sealed class ChatGatewaySwitchDeclarationTests
             Shown.Mounting(provider);
             ChatComposerSession? mounted = null;
             mounted = _factory.Create(provider, new ChatComposerHostActions(null, null, null, null,
+                SessionSelected: (sessionKey, previousSessionKey) =>
+                {
+                    if (ReferenceEquals(Composer, mounted))
+                        ComposerSessionSelected(sessionKey, previousSessionKey);
+                },
                 ViewedChatChanged: _ =>
                 {
                     if (!ReferenceEquals(Composer, mounted)) return;
@@ -263,6 +295,16 @@ public sealed class ChatGatewaySwitchDeclarationTests
             if (mounted.ViewedChat is not null)
                 Shown.ComposerRendered();
             Shown.ComposerShows(mounted.ShowsListedChat);
+            Sync();
+        }
+
+        // ChatPage.OnComposerSessionSelected, raising SessionSelected to WorkspaceWindow.OnChatSessionSelected.
+        private void ComposerSessionSelected(string sessionKey, string? previousSessionKey)
+        {
+            _mountedThreadId = sessionKey;
+            Shown.HandedOff(sessionKey);
+            if (History.SelectChatSession(sessionKey, previousSessionKey))
+                Sync();
             Sync();
         }
 

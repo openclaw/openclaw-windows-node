@@ -10,7 +10,7 @@
 //
 // Usage (ChatPage):
 //   _shown.Request(sessionKey);            // QueueSession or an active draft promotion
-//   _shown.HandedOff(sessionKey);          // the page asked the composer to show it
+//   _shown.HandedOff(sessionKey);          // the page asked the composer to show it, or the composer committed it
 //   _shown.EndUnhandedRequest();           // another surface took it, or a mount has nothing pending
 //   _shown.ComposerRendered();             // the composer projected a different conversation
 //   _shown.Mounting(provider);             // before mounting the composer from a provider

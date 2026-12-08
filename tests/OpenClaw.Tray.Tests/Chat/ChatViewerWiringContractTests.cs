@@ -129,6 +129,18 @@ public sealed class ChatViewerWiringContractTests
     }
 
     [Fact]
+    public void ChatPage_ShowsTheComposersSelection_FromTheMomentItIsCommitted()
+    {
+        // ChatGatewaySwitchDeclarationTests drives this order with the production types: the window syncs inside
+        // SessionSelected, before the chat view renders the selection.
+        var selected = Body(Source("Pages", "ChatPage.xaml.cs"), "internal void OnComposerSessionSelected(");
+        var handedOff = selected.IndexOf("_shownConversation.HandedOff(sessionKey);", StringComparison.Ordinal);
+        var raised = selected.IndexOf("SessionSelected?.Invoke(sessionKey, previousSessionKey);", StringComparison.Ordinal);
+        Assert.InRange(handedOff, 0, raised);
+        Assert.True(selected.IndexOf("ViewedChatChanged?.Invoke();", raised, StringComparison.Ordinal) > raised);
+    }
+
+    [Fact]
     public void Coordinator_DeclaresOnTheCurrentOperatorClient()
     {
         var coordinator = Source("Chat", "OpenClawChatCoordinator.cs");
