@@ -3295,17 +3295,11 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Goedkeuring voor uitvoering vereist</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Opdrachtgoedkeuring aangevraagd</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>Goedkeuring is nodig om de onderstaande opdracht uit te voeren op deze Windows-companion. Sta eenmalig toe om door te gaan, sta altijd toe om deze opdracht te onthouden, of weiger om te annuleren.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Eenmalig toestaan geldt alleen voor deze aanvraag. Altijd toestaan slaat waar mogelijk een exacte toestaan-regel op.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Goedkeuring {0} ingediend voor {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Verbinden met gateway…</value>

@@ -3294,17 +3294,11 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Approbation d'exécution requise</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Approbation de commande demandée</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>Une approbation est requise pour exécuter la commande ci-dessous sur ce compagnon Windows. Autorisez une fois pour continuer, autorisez toujours pour mémoriser cette commande, ou refusez pour annuler.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Autoriser une fois s'applique uniquement à cette demande. Toujours autoriser enregistre une règle d'autorisation exacte lorsque c'est possible.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Approbation {0} envoyée pour {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Connexion à la passerelle…</value>

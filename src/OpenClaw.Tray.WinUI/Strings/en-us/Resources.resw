@@ -3344,17 +3344,11 @@ MXC could not be verified. Commands are blocked. Repair the installation or retr
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Exec approval needed</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Command approval requested</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>Approval is needed to run the command below on this Windows companion. Allow once to proceed, Always allow to remember this command, or Deny to cancel.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Allow once applies only to this request. Always allow saves an exact allow rule when possible.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Approval {0} submitted for {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Connecting to gateway…</value>

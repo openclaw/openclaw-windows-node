@@ -3294,17 +3294,11 @@
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>需要执行批准</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>已请求命令批准</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>在此 Windows 伴侣上运行以下命令需要获得批准。允许一次以继续，始终允许以记住此命令，或拒绝以取消。</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>“允许一次”仅适用于此请求。“始终允许”会在可能时保存一条精确的允许规则。</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>已为 {1} 提交批准 {0}。</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>正在连接到网关…</value>

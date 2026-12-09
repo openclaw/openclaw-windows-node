@@ -3313,17 +3313,11 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Aprovação de execução necessária</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Aprovação de comando solicitada</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>É necessária aprovação para executar o comando abaixo neste aplicativo complementar do Windows. Permitir uma vez para prosseguir, Sempre permitir para lembrar este comando, ou Negar para cancelar.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Permitir uma vez se aplica somente a esta solicitação. Sempre permitir salva uma regra de permissão exata quando possível.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Aprovação {0} enviada para {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Conectando ao Gateway…</value>
