@@ -17,8 +17,9 @@ the monitor work area and does not close an open chat.
 Quick-chat recovery uses the same compact content inset, with no reserved
 spinner space after loading. **Open Connection** appears for unavailable chat
 connections, not a failed session operation on an otherwise connected Gateway.
-While setup is open (for example, minimized during native Gateway onboarding),
-it restores the setup window instead of opening Connection settings.
+While Gateway onboarding is unfinished and its setup window is open (for example,
+minimized after choosing native Gateway), it restores that setup window instead of
+opening Connection settings. With an active Gateway, it opens Connection settings.
 For interactive preview, use the `chat-interactive` Gateway fixture: the
 default browse fixture is read-only and rejects the dedicated conversation's
 `sessions.create` request.

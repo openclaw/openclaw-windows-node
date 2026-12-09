@@ -38,7 +38,7 @@ internal interface IWindowManager
     /// <summary>Reports native or Dashboard admission without reading ambient pending chat intent.</summary>
     Task<bool> TryShowHubAsync(string navigateTo, string? chatSessionKey = null);
     void ShowConnectionStatus();
-    /// <summary>Returns to an open setup window, otherwise shows Connection settings.</summary>
+    /// <summary>Returns to unfinished Gateway onboarding if its setup window is open, otherwise shows Connection settings.</summary>
     void ShowConnectionRecovery();
     /// <summary>Shows the onboarding flow.</summary>
     Task ShowOnboardingAsync();
