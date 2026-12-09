@@ -421,11 +421,13 @@ public sealed partial class GatewayFixtureUiTests
             Assert.NotNull(FindById(run, "SettingsPageMarker"));
             Assert.Null(FindById(run, "SettingsNavNotificationPreferences"));
             Assert.NotNull(FindText(run, "Show notifications for:"));
-            var categories = FindById(run, "GeneralNotificationCategoriesCard");
-            Assert.NotNull(categories);
+            // LabeledBy names the group from the heading text, so wait for that name instead of reading it once.
+            AutomationElement? namedCategories = null;
+            await WaitUiAsync(run, () => (namedCategories = FindById(run, "GeneralNotificationCategoriesCard"))
+                is { Current.Name: "Show notifications for:" }, "notification categories group named by its heading");
+            var categories = namedCategories!;
             Assert.Equal(ControlType.Group, categories.Current.ControlType);
-            Assert.Equal("Show notifications for:", categories.Current.Name);
-            var soundGroup = NearestNamedGroup(FindById(run, "SettingsPageSound")!);
+            var soundGroup = NearestNamedGroup(await WaitForElementByIdAsync(run, "SettingsPageSound", "notification sound"));
             Assert.False(soundGroup is not null && Automation.Compare(soundGroup, categories),
                 "Sound is not a notification category.");
             foreach (var (id, name) in new[] {
@@ -439,9 +441,10 @@ public sealed partial class GatewayFixtureUiTests
                 Assert.Equal(name, box.Current.Name);
                 Assert.True(box.TryGetCurrentPattern(TogglePattern.Pattern, out _));
                 // Screen readers announce the nearest named group once as focus enters it (#1945).
-                var group = NearestNamedGroup(box);
-                Assert.True(group is not null && Automation.Compare(group, categories),
-                    $"{name} must be inside the named notification categories group, not [{group?.Current.Name}].");
+                AutomationElement? group = null;
+                await WaitUiAsync(run, () => (group = NearestNamedGroup(box)) is not null, $"named group around {name}");
+                Assert.True(Automation.Compare(group!, categories),
+                    $"{name} must be inside the named notification categories group, not [{group!.Current.Name}].");
             }
 
             var pageLeft = FindById(run, "SettingsPageMarker")!.Current.BoundingRectangle.Left;
