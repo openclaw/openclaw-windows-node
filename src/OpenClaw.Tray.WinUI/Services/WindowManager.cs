@@ -675,6 +675,22 @@ internal sealed class WindowManager : IWindowManager
         }
     }
 
+    /// <summary>
+    /// Recovers a disconnected surface. An open setup window owns the user's
+    /// unfinished Gateway choice, so it is restored instead of Connection settings,
+    /// whose empty-registry guidance offers a different (WSL) setup path.
+    /// </summary>
+    public void ShowConnectionRecovery()
+    {
+        if (_isShuttingDown) return;
+        if (_setupWindow is { IsClosed: false } setupWindow)
+        {
+            setupWindow.BringToFrontForSetupLaunch();
+            return;
+        }
+        ShowHub("connection");
+    }
+
     /// <summary>Shows onboarding and starts at its initial Gateway setup milestone.</summary>
     public async Task ShowOnboardingAsync()
     {

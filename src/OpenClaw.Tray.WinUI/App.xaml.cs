@@ -3825,6 +3825,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         _windowManager?.ShowHub(navigateTo, activate);
     }
 
+    internal void ShowConnectionRecovery() => _windowManager?.ShowConnectionRecovery();
+
     private void ShowSettings()
     {
         ShowHub("settings");

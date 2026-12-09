@@ -260,6 +260,26 @@ public sealed class WindowManagerTests
         Assert.Contains("WinRT.Interop.WindowNative.GetWindowHandle(_setupWindow)", manager);
     }
 
+    [Fact]
+    public void LobsterOpenConnection_RestoresOpenSetupBeforeConnectionSettings()
+    {
+        // Issue #2318: during unfinished native onboarding, Connection settings'
+        // empty-registry guidance offers WSL setup instead of the setup in progress.
+        var chatHost = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Windows", "DesktopCompanionChatHost.cs"));
+        Assert.Contains("_connection.Click += (_, _) => _app?.ShowConnectionRecovery();", chatHost);
+        Assert.DoesNotContain("ShowHub(\"connection\")", chatHost);
+
+        AssertInOrder(
+            ReadManager(),
+            "public void ShowConnectionRecovery()",
+            "if (_isShuttingDown) return;",
+            "if (_setupWindow is { IsClosed: false } setupWindow)",
+            "setupWindow.BringToFrontForSetupLaunch();",
+            "return;",
+            "ShowHub(\"connection\");");
+    }
+
     private static string ReadManager() => File.ReadAllText(Path.Combine(
         TestRepositoryPaths.GetRepositoryRoot(),
         "src",
