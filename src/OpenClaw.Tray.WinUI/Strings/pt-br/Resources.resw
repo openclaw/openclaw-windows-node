@@ -5209,7 +5209,7 @@ Abrir Canais no painel web.</value>
     <value>Por que este Gateway não pode iniciar</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
-    <value>O esquema dos dados armazenados é mais antigo do que o esperado por este pacote do Gateway. Verifique as opções de recuperação antes de tentar iniciar o Gateway.</value>
+    <value>O esquema dos dados salvos é mais antigo do que este pacote do Gateway espera. Colete os diagnósticos do Gateway antes de tentar um reparo.</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
     <value>Os dados armazenados foram gravados por um pacote mais recente do Gateway. Atualize o OpenClaw antes de iniciar este Gateway.</value>
@@ -5220,65 +5220,44 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
     <value>O Gateway não conseguiu identificar com segurança a ação necessária para os dados. Não há reparo automático disponível para este resultado.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryStart.Content" xml:space="preserve">
-    <value>Verificar recuperação</value>
-  </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
-    <value>Verificar status</value>
+    <value>Consultar registros do host</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryConfirmTitle" xml:space="preserve">
-    <value>Verificar recuperação do Gateway?</value>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>Esta verificação lê os registros salvos no host. Ela não verifica se o Gateway está em execução.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryConfirmBody" xml:space="preserve">
-    <value>O OpenClaw registrará uma solicitação de recuperação e poderá preparar arquivos locais do pacote. Os dados do Gateway só serão alterados depois que o pacote verificar a cobertura do backup e a autorização. Nenhuma reinicialização do Gateway será solicitada.</value>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>Este pacote do Gateway não permite consultar os registros do host.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryConfirmButton" xml:space="preserve">
-    <value>Continuar</value>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>A sessão está registrada, mas nenhum registro do Gateway foi encontrado. O estado atual não foi verificado.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryCancelButton" xml:space="preserve">
-    <value>Cancelar</value>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>A sessão e uma inicialização do Gateway estão registradas. Isso não indica se o Gateway está em execução agora.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryReady" xml:space="preserve">
-    <value>Verifique se já existe uma solicitação de recuperação ou inicie uma verificação explícita.</value>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>A sessão e uma observação anterior do Gateway estão registradas. O estado atual não foi verificado.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryUnsupported" xml:space="preserve">
-    <value>Este pacote do Gateway não oferece uma operação de recuperação compatível. Verifique se há uma atualização do OpenClaw na Microsoft Store e conecte-se novamente.</value>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>O pacote está ocupado. Tente consultar os registros mais tarde.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryQueued" xml:space="preserve">
-    <value>A solicitação de recuperação foi aceita e entrou na fila. Ela ainda não foi concluída.</value>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>O pacote não tem uma sessão pronta para inspeção.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryRunning" xml:space="preserve">
-    <value>A recuperação ainda está em andamento. Verifique o status antes de realizar outra ação.</value>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>O registro do Gateway não corresponde à sessão atual.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryCompleted" xml:space="preserve">
-    <value>O pacote confirmou a recuperação e a inicialização do Gateway. Conecte-se novamente para verificar a conexão atual.</value>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>O pacote não conseguiu ler o registro salvo do Gateway.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryCompletionUnconfirmed" xml:space="preserve">
-    <value>O pacote informou que a operação foi concluída, mas nem todas as etapas de recuperação e inicialização do Gateway foram confirmadas. Verifique a conexão antes de usá-la.</value>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>Não foi possível confirmar os registros do host.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryBlockedCoverage" xml:space="preserve">
-    <value>A recuperação automática parou antes de reparar os dados ou iniciar o Gateway porque não foi possível verificar a cobertura completa do backup.</value>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>Configuração salva: inicialização automática do Gateway ativada.</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
-    <value>O pacote bloqueou esta solicitação. Ele não confirmou a conclusão do reparo. Verifique o status da operação antes de realizar outra ação de recuperação.</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryBlockedTargetChanged" xml:space="preserve">
-    <value>Uma recuperação inacabada de um pacote ou sessão anterior do Gateway ainda está registrada. O OpenClaw a manteve e não iniciou nenhuma nova operação. Execute clawctl collect-logs para coletar os diagnósticos do Gateway antes de tentar novamente.</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
-    <value>A operação de recuperação falhou. O efeito sobre os dados do Gateway não foi confirmado. Verifique o status antes de iniciar outra operação.</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryUnknown" xml:space="preserve">
-    <value>O OpenClaw não consegue confirmar se esta solicitação de recuperação foi concluída. Não inicie outra operação; verifique o status novamente.</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryBusy" xml:space="preserve">
-    <value>Uma operação de ciclo de vida do Gateway está em andamento, então não é possível verificar o status da recuperação agora. Tente novamente quando ela terminar.</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryStatusUnavailable" xml:space="preserve">
-    <value>O pacote do Gateway não conseguiu confirmar o status. A operação ainda pode estar em andamento; não inicie outra solicitação.</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryNoOperation" xml:space="preserve">
-    <value>Nenhuma operação de recuperação está registrada no momento. Iniciar uma é opcional.</value>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>Configuração salva: inicialização automática do Gateway desativada.</value>
   </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>O túnel SSH está inativo.</value>

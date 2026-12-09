@@ -48,18 +48,6 @@ public interface IGatewayConnectionManager : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken = default) =>
         Task.FromResult<NativeGatewayPassiveStatus?>(null);
 
-    Task<NativeGatewayRecoveryOperationResult?> StartNativeGatewayRecoveryOperationAsync(
-        string gatewayId,
-        string operationId,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<NativeGatewayRecoveryOperationResult?>(null);
-
-    Task<NativeGatewayRecoveryOperationResult?> GetNativeGatewayRecoveryOperationAsync(
-        string gatewayId,
-        string operationId,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<NativeGatewayRecoveryOperationResult?>(null);
-
     /// <summary>
     /// True while a user-initiated gateway lifecycle action (manual WSL start/stop/restart) is in
     /// progress. Managed-local auto-repair observes this to suppress itself so a manual restart and an

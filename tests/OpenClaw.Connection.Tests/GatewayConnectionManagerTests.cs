@@ -757,6 +757,11 @@ public class GatewayConnectionManagerTests : IDisposable
     public async Task NativeGateway_AuthFailureDuringMaintenanceKeepsDeviceTokenAndShowsRecovery()
     {
         SetupNativeGateway();
+        var identityDir = _registry.GetIdentityDirectory("native");
+        var identity = new DeviceIdentity(identityDir, NullLogger.Instance);
+        identity.Initialize();
+        identity.StoreDeviceTokenForRole("operator", "operator-token");
+        identity.StoreDeviceTokenForRole("node", "node-token");
         NativeGatewayMaintenanceException? maintenanceError = null;
         var runtime = new FakeNativeGatewayRuntime
         {
@@ -771,7 +776,7 @@ public class GatewayConnectionManagerTests : IDisposable
         await manager.ConnectAsync();
         var maintenance = new NativeGatewayMaintenanceNotice(
             "older", [new NativeGatewayMaintenanceStore("state", 1, 2)], "repair");
-        var capabilities = new NativeGatewayRecoveryCapabilities(1, true, true, false, 1);
+        var capabilities = new NativeGatewayRecoveryCapabilities(1, true, "1.0");
         maintenanceError = new NativeGatewayMaintenanceException(maintenance, capabilities);
         var inspectGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         runtime.InspectGate = inspectGate.Task;
@@ -790,8 +795,50 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Same(maintenance, manager.CurrentSnapshot.GatewayMaintenance);
         Assert.Same(capabilities, manager.CurrentSnapshot.GatewayRecoveryCapabilities);
         Assert.Single(_factory.CreatedClients);
+        Assert.Equal("operator-token", DeviceIdentity.TryReadStoredDeviceTokenForRole(identityDir, "operator"));
+        Assert.Equal("node-token", DeviceIdentity.TryReadStoredDeviceTokenForRole(identityDir, "node"));
         maintenanceError = null;
         await manager.DisconnectAsync().WaitAsync(StepTimeout);
+    }
+
+    [Fact]
+    public async Task NativeMaintenance_PassiveCheckReadsOnlyTheCurrentPackagesRecords()
+    {
+        SetupNativeGateway();
+        const string family = "OpenClaw.Gateway_123456789abcd";
+        _registry.AddOrUpdate(_registry.GetById("native")! with
+        {
+            NativePackageFamilyName = family,
+            NativeRuntimeContract = NativeGatewayPackageClient.IsolatedContract
+        });
+        string aliases = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "WindowsApps", family);
+        var package = new NativeGatewayPackage(family, "1.0", Path.Combine(aliases, "openclaw.exe"), Path.Combine(aliases, "clawctl.exe"));
+        var calls = new List<string>();
+        var client = new NativeGatewayPackageClient((_, args, _) =>
+        {
+            string command = string.Join(" ", args);
+            calls.Add(command);
+            return Task.FromResult(command switch
+            {
+                "gateway-service status --json" => new NativeGatewayCommandResult(1,
+                    """{"ok":false,"schemaVersion":1,"command":"gateway-service status","integration":{"kind":"isolated-session","version":1,"gatewayRecovery":{"version":1,"repairOperations":false,"passiveStatus":true,"artifactPreparation":true}},"gateway":{"state":"stopped","maintenance":{"version":1,"direction":"older","action":"diagnostics","stores":[{"kind":"agent","foundVersion":1,"supportedVersion":2},{"kind":"agent","foundVersion":1,"supportedVersion":2}]}}}"""),
+                "status --passive --json" => new NativeGatewayCommandResult(0,
+                    """{"ok":true,"schemaVersion":1,"command":"status","integration":{"kind":"isolated-session","version":1,"gatewayRecovery":{"version":1,"repairOperations":false,"passiveStatus":true,"artifactPreparation":true}},"host":{"version":1,"sessionState":"recorded","gatewayState":"not-recorded","observation":"cannot-inspect","reason":"records-only"}}"""),
+                _ => throw new InvalidOperationException("Unexpected package command: " + command)
+            });
+        });
+        await using var runtime = new IsolatedGatewayRuntime(new CallbackNativePackageResolver(() => package), client,
+            () => new WindowsTcpListenerSnapshotResult([], true, true), () => new Dictionary<int, ulong>(), _ => false);
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        await manager.ConnectAsync();
+        Assert.Equal("diagnostics", manager.CurrentSnapshot.GatewayMaintenance?.Action);
+        Assert.Null(await manager.GetNativeGatewayRecoveryStatusAsync("another-gateway"));
+        var read = await manager.GetNativeGatewayRecoveryStatusAsync("native");
+        Assert.Equal(NativeGatewayHostRecord.NotRecorded, read?.Record);
+        Assert.Equal(["gateway-service status --json", "status --passive --json"], calls);
+        Assert.Empty(_factory.CreatedClients);
     }
 
     [Fact]
@@ -1173,7 +1220,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var client = Assert.Single(_factory.CreatedClients).DataClient;
         var maintenance = new NativeGatewayMaintenanceNotice(
             "older", [new NativeGatewayMaintenanceStore("state", 1, 2)], "repair");
-        var capabilities = new NativeGatewayRecoveryCapabilities(1, true, true, false, 1);
+        var capabilities = new NativeGatewayRecoveryCapabilities(1, true, "1.0");
         maintenanceError = new NativeGatewayMaintenanceException(maintenance, capabilities);
 
         var authorization = await client.ReconnectAuthorizationAsync!(CancellationToken.None);

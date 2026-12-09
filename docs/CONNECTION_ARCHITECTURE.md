@@ -976,60 +976,21 @@ maintenance, `NativeGatewayPackageClient` accepts only a versioned, typed
 `gateway.maintenance` receipt. Older data maps to repair guidance, newer data
 maps to package-update guidance, and an unknown data version maps to diagnostic
 guidance. The Connection page uses localized, fixed copy; package error text,
-paths and operation IDs are not rendered as recovery facts.
+paths and record identifiers are not rendered as maintenance facts.
 
-Automatic repair is offered only when the receipt's action is `repair` and the
-installed package advertises recovery contract version 1 with
-`repairOperations=true` and `doctorUpdatePhaseProtocol=1`. The package version
-must still match the advertised version when an operation is invoked. Passive
-status has a separate capability gate and does not authorize repair.
+**Check host records** runs only for the active isolated Gateway when the installed
+package advertised version 1 passive status and the resolved package version still
+matches. Companion issues a bounded, read-only `status --passive --json` request.
+The [coordinated package implementation](https://github.com/openclaw/openclaw-windows-packaging/blob/74b37f108956fd20bfa98824a80334e17aa725c8/src/OpenClaw.Launcher/Gateway/GatewayPassiveInspection.cs)
+returns `records-only` with exit 0: the session is recorded, and the Gateway record
+is absent, records a launch, or records an earlier observation. A reported
+`expectedRunning` is the saved autostart setting, not evidence of a running process.
 
-The user must confirm before Companion invokes
-`gateway-service repair start --operation-id <N-guid> --json`. A successful
-response means the operation was queued, not that data was repaired or the
-Gateway is ready. Companion keeps the same operation ID and queries
-`gateway-service repair status --operation-id <N-guid> --json`; if the start
-acknowledgment is uncertain, it queries that ID rather than replaying the
-request. An operation ID without a result body remains uncertain and keeps the
-start action disabled. Passive `status --passive --json` can recover the
-operation ID after a page or app restart. When a result body is present, its
-operation ID and target must match the passive snapshot. That operation is
-shown even when the package could not inspect live Gateway state. Passive status
-returns documented inspection limits (`lifecycle-busy`, `journal-unreadable`,
-`setup-required`, `cannot-inspect`) with exit code 1 and `ok: false`; Companion
-reads those as typed status, not as a command failure. A `lifecycle-busy` read
-carries no target or operation unless it reports the target's operation that was
-itself blocked with `lifecycle-busy` at admission. Without an operation, a
-busy lifecycle is shown as busy, and an unreadable journal, unready setup or
-unknown reason is shown as unavailable rather than as evidence that no operation
-exists. Only reasons for which the package read the current target's journal
-(`not-observed`, `start-disabled`, `cannot-inspect`) report that no operation is
-recorded.
-
-Passive status sees only the current package target. An unfinished operation
-from an earlier package or session is still in the journal, and blocks every new
-start, when `repair start` is blocked with `target-changed`, or when
-`repair status` reports `expired` with `target-changed` while that earlier
-operation is still queued or running. Companion shows dedicated guidance to keep
-it and run `clawctl collect-logs`; it stops tracking the ID and neither adopts
-nor deletes that operation. An `expired` result whose earlier operation is
-terminal, or that has no operation, is shown as no current operation. A later
-passive check cannot see the earlier target, so it replaces that guidance with
-no current operation even though new starts remain blocked; the package does not
-report that block through passive status.
-
-The UI reports completion only when the operation confirms a verified backup,
-completed Doctor work, confirmed admission, and confirmed Gateway start. A
-`coverage-unverified` block explicitly says those steps were not confirmed; it
-is not a successful migration. These operation states are not proof that the
-current Gateway remains healthy after the operation, so the user must reconnect
-and confirm the live connection separately.
-
-The protocol and UI owners are `NativeGatewayPackageClient`,
-`GatewayConnectionManager`, and `ConnectionPagePlan` /
-`ConnectionPage.xaml.cs`. Their package-client, manager and page-projection
-tests cover the typed boundary and user-visible guidance. These tests do not
-prove Microsoft Store rollout or a real Store-updated Gateway recovery.
+Exit 1 with a typed refusal distinguishes a busy lifecycle lock, incomplete setup,
+a record for a different session, and an unreadable Gateway record. Other failures
+or unrecognized responses leave the records unconfirmed. Neither success nor refusal
+checks a live listener, inspects an operation journal, changes data, or authorizes a
+restart. Ordinary connection and pairing still require their own live checks.
 
 ## Client instance lifecycle
 

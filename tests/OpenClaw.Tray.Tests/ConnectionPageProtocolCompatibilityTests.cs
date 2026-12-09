@@ -139,30 +139,28 @@ public sealed class ConnectionPageProtocolCompatibilityTests
     }
 
     [Theory]
-    [InlineData("older", "repair", "ConnectionPage_GatewayMaintenanceOlder", true, true)]
-    [InlineData("newer", "upgrade", "ConnectionPage_GatewayMaintenanceNewer", false, true)]
-    [InlineData("older", "repair", "ConnectionPage_GatewayMaintenanceOlder", false, false)]
-    [InlineData("unknown", "diagnostics", "ConnectionPage_GatewayMaintenanceDiagnostics", false, true)]
-    public void GatewayMaintenance_ProjectsTypedRecoveryGuidance(
-        string direction,
-        string action,
-        string expectedBulletKey,
-        bool supportsRepair,
-        bool repairCapabilityAdvertised)
+    [InlineData("older", "repair", "ConnectionPage_GatewayMaintenanceOlder", true)]
+    [InlineData("newer", "upgrade", "ConnectionPage_GatewayMaintenanceNewer", true)]
+    [InlineData("older", "repair", "ConnectionPage_GatewayMaintenanceOlder", false)]
+    [InlineData("unknown", "diagnostics", "ConnectionPage_GatewayMaintenanceDiagnostics", true)]
+    [InlineData("older", "diagnostics", "ConnectionPage_GatewayMaintenanceDiagnostics", true)]
+    public async Task GatewayMaintenance_ProjectsTypedRecoveryGuidance(
+        string direction, string action, string expectedBulletKey, bool supportsPassive)
     {
-        var maintenance = new NativeGatewayMaintenanceNotice(
-            direction,
-            [new NativeGatewayMaintenanceStore("agent", 1, 44)],
-            action);
-        var capabilities = new NativeGatewayRecoveryCapabilities(
-            1,
-            RepairOperations: repairCapabilityAdvertised,
-            PassiveStatus: true,
-            ArtifactPreparation: true,
-            DoctorUpdatePhaseProtocol: repairCapabilityAdvertised ? 1 : null)
-        {
-            PackageVersion = "1.0.0"
-        };
+        var package = new NativeGatewayPackage("OpenClaw.Gateway_123456789abcd", "1.0", "openclaw.exe", "clawctl.exe");
+        var integration = new Dictionary<string, object> { ["kind"] = "isolated-session", ["version"] = 1 };
+        if (supportsPassive)
+            integration["gatewayRecovery"] = new { version = 1, passiveStatus = true, repairOperations = false };
+        var client = new NativeGatewayPackageClient((_, _, _) => Task.FromResult(new NativeGatewayCommandResult(1,
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                ok = false, schemaVersion = 1, command = "gateway-service status", integration,
+                gateway = new { state = "stopped", maintenance = new { version = 1, direction, action,
+                    stores = new[] { new { kind = "agent", foundVersion = direction == "newer" ? 45 : 1, supportedVersion = 44 } } } }
+            }))));
+        var error = await Assert.ThrowsAsync<NativeGatewayMaintenanceException>(() => client.StatusAsync(package, default));
+        var maintenance = error.Maintenance;
+        var capabilities = error.RecoveryCapabilities;
         var snapshot = new GatewayConnectionSnapshot
         {
             OverallState = OverallConnectionState.Error,
@@ -191,243 +189,54 @@ public sealed class ConnectionPageProtocolCompatibilityTests
         Assert.Same(capabilities, plan.GatewayRecoveryCapabilities);
         Assert.Equal("gw-1", plan.RelevantGatewayId);
         Assert.Null(plan.RecoveryDetail);
-        Assert.Equal(supportsRepair, plan.CanStartGatewayRecovery);
+        Assert.Equal(supportsPassive, plan.CanCheckGatewayRecords);
     }
 
     [Fact]
-    public void PassiveGatewayRecoveryStatus_WithoutOperationBodyRetainsIdAndBlocksAnotherRequest()
+    public void RegistrySwitchDoesNotShowThePreviousGatewaysMaintenanceOrHostCheck()
     {
-        var capabilities = new NativeGatewayRecoveryCapabilities(
-            1,
-            RepairOperations: true,
-            PassiveStatus: true,
-            ArtifactPreparation: true,
-            DoctorUpdatePhaseProtocol: 1)
-        {
-            PackageVersion = "1.0.0"
-        };
-        var status = new NativeGatewayPassiveStatus(
-            Target: null,
-            ExpectedRunning: null,
-            SessionState: "recorded",
-            GatewayState: "not-recorded",
-            Observation: "observed",
-            Reason: null,
-            OperationId: "operation-1",
-            Operation: null,
-            RecoveryCapabilities: capabilities);
-
-        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(status);
-
-        Assert.Equal("operation-1", projection.OperationId);
-        Assert.Null(projection.Operation);
-        Assert.Equal("ConnectionPage_GatewayRecoveryUnknown", projection.StatusResourceKey);
-    }
-
-    [Theory]
-    [InlineData("cannot-inspect", "running", null)]
-    [InlineData("cannot-inspect", "blocked", null)]
-    [InlineData("lifecycle-busy", "blocked", "lifecycle-busy")]
-    public void PassiveGatewayRecoveryStatus_ShowsTheTargetsOperationWhenLiveStateCannotBeInspected(
-        string reason,
-        string outcome,
-        string? operationReason)
-    {
-        var operation = new NativeGatewayRecoveryOperationResult(
-            outcome,
-            RecoveryOperation(outcome, operationReason),
-            Reason: operationReason);
-
-        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(
-            PassiveCannotInspect(reason, "operation-2", operation));
-
-        Assert.Equal("operation-2", projection.OperationId);
-        Assert.Same(operation, projection.Operation);
-        Assert.Null(projection.StatusResourceKey);
-    }
-
-    [Theory]
-    [InlineData("not-observed", "ConnectionPage_GatewayRecoveryNoOperation")]
-    [InlineData("start-disabled", "ConnectionPage_GatewayRecoveryNoOperation")]
-    [InlineData("cannot-inspect", "ConnectionPage_GatewayRecoveryNoOperation")]
-    [InlineData("lifecycle-busy", "ConnectionPage_GatewayRecoveryBusy")]
-    [InlineData("journal-unreadable", "ConnectionPage_GatewayRecoveryStatusUnavailable")]
-    [InlineData("setup-required", "ConnectionPage_GatewayRecoveryStatusUnavailable")]
-    [InlineData("unknown", "ConnectionPage_GatewayRecoveryStatusUnavailable")]
-    public void PassiveGatewayRecoveryStatus_ReportsNoOperationOnlyWhenTheTargetsJournalWasRead(
-        string reason,
-        string expectedStatusResourceKey)
-    {
-        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(
-            PassiveCannotInspect(reason, operationId: null, operation: null));
-
-        Assert.Null(projection.OperationId);
-        Assert.Null(projection.Operation);
-        Assert.Equal(expectedStatusResourceKey, projection.StatusResourceKey);
-    }
-
-    private static readonly NativeGatewayRecoveryTarget CurrentRecoveryTarget =
-        new("app", "sandbox", "1", "1.0.0", @"C:\gateway");
-
-    private static NativeGatewayRecoveryOperation RecoveryOperation(
-        string outcome,
-        string? reason,
-        NativeGatewayRecoveryTarget? target = null) =>
-        new(
-            "operation-2",
-            target ?? CurrentRecoveryTarget,
-            Phase: "doctor",
-            Outcome: outcome,
-            Restart: false,
-            StartRevoked: false,
-            BackupVerified: false,
-            DoctorCompleted: false,
-            AdmissionConfirmed: false,
-            StartConfirmed: false,
-            Reason: reason);
-
-    // The package reports its target whenever it read that target's journal; a busy lock,
-    // unreadable journal, or unready setup reports none.
-    private static NativeGatewayPassiveStatus PassiveCannotInspect(
-        string reason,
-        string? operationId,
-        NativeGatewayRecoveryOperationResult? operation) =>
-        new(
-            Target: operation is not null || reason is "not-observed" or "start-disabled" or "cannot-inspect"
-                ? CurrentRecoveryTarget
-                : null,
-            ExpectedRunning: null,
-            SessionState: "recorded",
-            GatewayState: "unknown",
-            Observation: "cannot-inspect",
-            Reason: reason,
-            OperationId: operationId,
-            Operation: operation,
-            RecoveryCapabilities: new NativeGatewayRecoveryCapabilities(
-                1,
-                RepairOperations: true,
-                PassiveStatus: true,
-                ArtifactPreparation: true,
-                DoctorUpdatePhaseProtocol: 1));
-
-    [Theory]
-    [InlineData("blocked", null, "ConnectionPage_GatewayRecoveryBlockedTargetChanged")]
-    [InlineData("expired", "queued", "ConnectionPage_GatewayRecoveryBlockedTargetChanged")]
-    [InlineData("expired", "running", "ConnectionPage_GatewayRecoveryBlockedTargetChanged")]
-    [InlineData("expired", "completed", "ConnectionPage_GatewayRecoveryNoOperation")]
-    [InlineData("expired", null, "ConnectionPage_GatewayRecoveryNoOperation")]
-    public void GatewayRecoveryResult_ExplainsAnEarlierTargetsOperationWithoutTrackingIt(
-        string outcome,
-        string? earlierOperationOutcome,
-        string expectedStatusResourceKey)
-    {
-        var earlierOperation = earlierOperationOutcome is null
-            ? null
-            : RecoveryOperation(
-                earlierOperationOutcome,
-                reason: null,
-                new NativeGatewayRecoveryTarget("app", "sandbox", "0", "0.9.0", @"C:\gateway-earlier"));
-
-        // The package client returns an expired operation only for the ID that was queried, and
-        // removes an earlier target's operation from a blocked start.
-        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryResult(
-            new NativeGatewayRecoveryOperationResult(outcome, earlierOperation, Reason: "target-changed"),
-            currentOperationId: "operation-2");
-
-        Assert.Null(projection.OperationId);
-        Assert.Equal(expectedStatusResourceKey, projection.StatusResourceKey);
-    }
-
-    [Theory]
-    [InlineData("queued", "operation-2", "ConnectionPage_GatewayRecoveryQueued")]
-    [InlineData("running", "operation-2", "ConnectionPage_GatewayRecoveryRunning")]
-    [InlineData("unknown", "operation-2", "ConnectionPage_GatewayRecoveryUnknown")]
-    [InlineData("completed", null, "ConnectionPage_GatewayRecoveryCompletionUnconfirmed")]
-    [InlineData("blocked", null, "ConnectionPage_GatewayRecoveryBlocked")]
-    [InlineData("failed", null, "ConnectionPage_GatewayRecoveryFailed")]
-    [InlineData("expired", null, "ConnectionPage_GatewayRecoveryNoOperation")]
-    [InlineData("not-found", null, "ConnectionPage_GatewayRecoveryNoOperation")]
-    public void GatewayRecoveryResult_ReleasesTheTrackedOperationOnlyWhenTerminal(
-        string outcome,
-        string? expectedOperationId,
-        string expectedStatusResourceKey)
-    {
-        var operation = new NativeGatewayRecoveryOperation(
-            "operation-2",
-            new NativeGatewayRecoveryTarget("app", "sandbox", "1", "1.0.0", @"C:\gateway"),
-            Phase: "doctor",
-            Outcome: outcome,
-            Restart: true,
-            StartRevoked: false,
-            BackupVerified: false,
-            DoctorCompleted: false,
-            AdmissionConfirmed: false,
-            StartConfirmed: false,
-            Reason: null);
-
-        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryResult(
-            new NativeGatewayRecoveryOperationResult(outcome, operation, Reason: null),
-            currentOperationId: "operation-1");
-
-        Assert.Equal(expectedOperationId, projection.OperationId);
-        Assert.Equal(expectedStatusResourceKey, projection.StatusResourceKey);
-    }
-
-    [Theory]
-    [InlineData(true, "operation-1", "ConnectionPage_GatewayRecoveryUnknown")]
-    [InlineData(false, null, "ConnectionPage_GatewayRecoveryNoOperation")]
-    public void GatewayRecoveryResult_KeepsAnUnconfirmedStartTrackedWhenItsFirstQueryFindsNothing(
-        bool startUnconfirmed,
-        string? expectedOperationId,
-        string expectedStatusResourceKey)
-    {
-        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryResult(
-            new NativeGatewayRecoveryOperationResult("not-found", Operation: null, Reason: "operation-not-found"),
-            currentOperationId: "operation-1",
-            startUnconfirmed);
-
-        Assert.Equal(expectedOperationId, projection.OperationId);
-        Assert.Equal(expectedStatusResourceKey, projection.StatusResourceKey);
-    }
-
-    [Theory]
-    [InlineData("repair", true, true, true, nameof(GatewayRecoveryCheck.Operation))]
-    [InlineData("repair", false, true, true, nameof(GatewayRecoveryCheck.PassiveStatus))]
-    [InlineData("upgrade", true, true, true, nameof(GatewayRecoveryCheck.PassiveStatus))]
-    [InlineData("repair", true, true, false, nameof(GatewayRecoveryCheck.PassiveStatus))]
-    [InlineData("repair", false, false, true, nameof(GatewayRecoveryCheck.Unavailable))]
-    public void GatewayRecoveryCheck_QueriesAnOperationOnlyWhenRepairIsSupported(
-        string action,
-        bool repairOperations,
-        bool passiveStatus,
-        bool hasOperation,
-        string expected)
-    {
-        var snapshot = new GatewayConnectionSnapshot
+        var previous = new GatewayConnectionSnapshot
         {
             OverallState = OverallConnectionState.Error,
-            OperatorState = RoleConnectionState.Error,
-            GatewayMaintenance = new NativeGatewayMaintenanceNotice(
-                "older",
-                [new NativeGatewayMaintenanceStore("agent", 1, 44)],
-                action),
-            GatewayRecoveryCapabilities = new NativeGatewayRecoveryCapabilities(
-                1,
-                RepairOperations: repairOperations,
-                PassiveStatus: passiveStatus,
-                ArtifactPreparation: true,
-                DoctorUpdatePhaseProtocol: repairOperations ? 1 : null),
-            GatewayId = "gw-1",
-            GatewayUrl = "wss://gateway.example"
+            GatewayId = "old",
+            GatewayMaintenance = new("newer", [new("agent", 44, 1)], "upgrade"),
+            GatewayRecoveryCapabilities = new(1, true, "1.0"),
         };
-        var plan = ConnectionPagePlan.Build(
-            snapshot,
-            new GatewayRecord { Id = "gw-1", Url = "wss://gateway.example" },
-            self: null,
-            settings: null,
-            savedGatewayCount: 1);
+        var selected = new GatewayRecord { Id = "new", Url = "wss://new.example" };
+        var plan = ConnectionPagePlan.Build(previous, selected, null, null, 2);
+        Assert.NotEqual(RecoveryCategory.GatewayMaintenance, plan.Recovery);
+        Assert.False(plan.CanCheckGatewayRecords);
+        Assert.Null(plan.GatewayMaintenance);
+    }
 
-        Assert.Equal(expected, plan.GetGatewayRecoveryCheck(hasOperation).ToString());
+    [Theory]
+    [InlineData(0, "records-only", "recorded", "not-recorded", null, "GatewayRecordsNone", null)]
+    [InlineData(0, "records-only", "recorded", "launch-recorded", true, "GatewayRecordsLaunch", "GatewayRecordsAutoOn")]
+    [InlineData(0, "records-only", "recorded", "last-observed", false, "GatewayRecordsPrevious", "GatewayRecordsAutoOff")]
+    [InlineData(1, "setup-required", "not-configured", "unknown", null, "GatewayRecordsSetup", null)]
+    [InlineData(1, "lifecycle-busy", "unknown", "unknown", null, "GatewayRecordsBusy", null)]
+    [InlineData(1, "target-changed", "recorded", "unknown", null, "GatewayRecordsChanged", null)]
+    [InlineData(1, "host-record-unreadable", "recorded", "unknown", null, "GatewayRecordsUnreadable", null)]
+    public async Task PassiveHostRecords_ProjectOnlySavedFactsAndInspectionLimits(int exitCode, string reason,
+        string sessionState, string gatewayState, bool? expectedRunning, string statusKey, string? preferenceKey)
+    {
+        // The external command is the fixture boundary; parsing and presentation both use production code.
+        var package = new NativeGatewayPackage("OpenClaw.Gateway_123456789abcd", "1.0", "openclaw.exe", "clawctl.exe");
+        var client = new NativeGatewayPackageClient((_, args, _) =>
+        {
+            Assert.Equal(["status", "--passive", "--json"], args);
+            return Task.FromResult(new NativeGatewayCommandResult(exitCode, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                ok = exitCode == 0, schemaVersion = 1, command = "status",
+                integration = new { kind = "isolated-session", version = 1,
+                    gatewayRecovery = new { version = 1, repairOperations = false, passiveStatus = true, artifactPreparation = true } },
+                host = new { version = 1, observation = "cannot-inspect", sessionState, gatewayState, expectedRunning, reason }
+            })));
+        });
+
+        var projection = ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(await client.GetPassiveRecoveryStatusAsync(package, default));
+        Assert.Equal("ConnectionPage_" + statusKey, projection.StatusKey);
+        Assert.Equal(preferenceKey is null ? null : "ConnectionPage_" + preferenceKey, projection.PreferenceKey);
     }
 
     [Fact]
@@ -504,25 +313,19 @@ public sealed class ConnectionPageProtocolCompatibilityTests
             "ConnectionPage_GatewayMaintenanceNewer",
             "ConnectionPage_GatewayMaintenanceUnknown",
             "ConnectionPage_GatewayMaintenanceDiagnostics",
-            "ConnectionPage_GatewayRecoveryStart.Content",
             "ConnectionPage_GatewayRecoveryCheckStatus.Content",
-            "ConnectionPage_GatewayRecoveryConfirmTitle",
-            "ConnectionPage_GatewayRecoveryConfirmBody",
-            "ConnectionPage_GatewayRecoveryConfirmButton",
-            "ConnectionPage_GatewayRecoveryCancelButton",
-            "ConnectionPage_GatewayRecoveryReady",
-            "ConnectionPage_GatewayRecoveryUnsupported",
-            "ConnectionPage_GatewayRecoveryQueued",
-            "ConnectionPage_GatewayRecoveryRunning",
-            "ConnectionPage_GatewayRecoveryCompleted",
-            "ConnectionPage_GatewayRecoveryCompletionUnconfirmed",
-            "ConnectionPage_GatewayRecoveryBlockedCoverage",
-            "ConnectionPage_GatewayRecoveryBlocked",
-            "ConnectionPage_GatewayRecoveryFailed",
-            "ConnectionPage_GatewayRecoveryUnknown",
-            "ConnectionPage_GatewayRecoveryBusy",
-            "ConnectionPage_GatewayRecoveryStatusUnavailable",
-            "ConnectionPage_GatewayRecoveryNoOperation",
+            "ConnectionPage_GatewayRecordsReady",
+            "ConnectionPage_GatewayRecordsUnsupported",
+            "ConnectionPage_GatewayRecordsNone",
+            "ConnectionPage_GatewayRecordsLaunch",
+            "ConnectionPage_GatewayRecordsPrevious",
+            "ConnectionPage_GatewayRecordsBusy",
+            "ConnectionPage_GatewayRecordsSetup",
+            "ConnectionPage_GatewayRecordsChanged",
+            "ConnectionPage_GatewayRecordsUnreadable",
+            "ConnectionPage_GatewayRecordsUnavailable",
+            "ConnectionPage_GatewayRecordsAutoOn",
+            "ConnectionPage_GatewayRecordsAutoOff",
         };
         var root = TestRepositoryPaths.GetRepositoryRoot();
         var english = XDocument.Load(Path.Combine(

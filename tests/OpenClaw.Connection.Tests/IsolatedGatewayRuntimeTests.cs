@@ -1752,17 +1752,15 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task RecoveryStartIsNotSentAfterTheRuntimeIsDisposed()
+    public async Task PassiveReadDoesNotInvokeAnUnadvertisedChangedOrDisposedPackage()
     {
-        var capabilities = new NativeGatewayRecoveryCapabilities(1, true, true, false, 1)
-        {
-            PackageVersion = _package.Version,
-        };
+        var advertised = new NativeGatewayRecoveryCapabilities(1, true, _package.Version);
+        Assert.Null(await _runtime.GetRecoveryStatusAsync(_record, advertised with { PassiveStatus = false }, default));
+        await Assert.ThrowsAsync<NativeGatewayContractException>(() =>
+            _runtime.GetRecoveryStatusAsync(_record, advertised with { PackageVersion = "0.0.0" }, default));
         await _runtime.DisposeAsync();
-
-        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-            _runtime.StartRecoveryOperationAsync(_record, capabilities, Guid.NewGuid().ToString("N"), CancellationToken.None));
-        Assert.DoesNotContain(_calls, call => call.StartsWith("gateway-service repair", StringComparison.Ordinal));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => _runtime.GetRecoveryStatusAsync(_record, advertised, default));
+        Assert.Empty(_calls);
     }
 
     [Fact]
@@ -1798,7 +1796,7 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     {
         var client = new NativeGatewayPackageClient((_, _, _) =>
             Task.FromResult(new NativeGatewayCommandResult(0,
-                """{"ok":true,"schemaVersion":1,"command":"gateway-service status","integration":{"kind":"isolated-session","version":1,"gatewayRecovery":{"version":1,"repairOperations":true,"passiveStatus":true,"artifactPreparation":false,"doctorUpdatePhaseProtocol":1}},"gateway":{"state":"stopped","maintenance":{"version":1,"direction":"older","action":"repair","stores":[{"kind":"state","foundVersion":1,"supportedVersion":2}]}}}""")));
+                """{"ok":true,"schemaVersion":1,"command":"gateway-service status","integration":{"kind":"isolated-session","version":1,"gatewayRecovery":{"version":1,"repairOperations":false,"passiveStatus":true,"artifactPreparation":true,"doctorUpdatePhaseProtocol":1}},"gateway":{"state":"stopped","maintenance":{"version":1,"direction":"older","action":"repair","stores":[{"kind":"state","foundVersion":1,"supportedVersion":2}]}}}""")));
         await using var runtime = new IsolatedGatewayRuntime(new Resolver(_package), client,
             () => new WindowsTcpListenerSnapshotResult(_listeners, true, true),
             () => new Dictionary<int, ulong> { [ProcessId] = 77 }, _ => true);
@@ -1809,7 +1807,7 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
         Assert.False(authorization.Allowed);
         Assert.False(authorization.Retryable);
         Assert.Equal("older", authorization.Maintenance?.Direction);
-        Assert.True(authorization.RecoveryCapabilities?.SupportsRepairCheck);
+        Assert.True(authorization.RecoveryCapabilities?.SupportsPassiveStatus);
     }
 
     [Theory]

@@ -78,8 +78,6 @@ public sealed record IsolatedGatewayStatus(
     public IsolatedGatewayLaunch? Launch { get; init; }
     public bool ReportedFailure { get; init; }
     public string? FailureDetail { get; init; }
-    public NativeGatewayRecoveryCapabilities? RecoveryCapabilities { get; init; }
-    public NativeGatewayMaintenanceNotice? Maintenance { get; init; }
 
     /// <summary>
     /// Whether the package reports the Gateway running on <paramref name="port"/>. A package that
@@ -115,65 +113,24 @@ public sealed record NativeGatewayMaintenanceNotice(
     IReadOnlyList<NativeGatewayMaintenanceStore> Stores,
     string Action);
 
-public sealed record NativeGatewayRecoveryCapabilities(
-    int Version,
-    bool RepairOperations,
-    bool PassiveStatus,
-    bool ArtifactPreparation,
-    int? DoctorUpdatePhaseProtocol)
+public sealed record NativeGatewayRecoveryCapabilities(int Version, bool PassiveStatus, string PackageVersion)
 {
-    public string PackageVersion { get; init; } = string.Empty;
-    public string? Reason { get; init; }
-
-    public bool SupportsRepairCheck =>
-        Version == 1 && RepairOperations && DoctorUpdatePhaseProtocol == 1;
-
     public bool SupportsPassiveStatus => Version == 1 && PassiveStatus;
 }
 
-public sealed record NativeGatewayRecoveryTarget(
-    string ApplicationId,
-    string SandboxId,
-    string Generation,
-    string PackageVersion,
-    string ApplicationDirectory)
+/// <summary>Facts from a passive host-record read, never live Gateway health or recovery progress.</summary>
+public enum NativeGatewayHostRecord
 {
-    public bool Matches(NativeGatewayRecoveryTarget other) =>
-        string.Equals(ApplicationId, other.ApplicationId, StringComparison.Ordinal) &&
-        string.Equals(SandboxId, other.SandboxId, StringComparison.Ordinal) &&
-        Generation == other.Generation &&
-        string.Equals(PackageVersion, other.PackageVersion, StringComparison.Ordinal) &&
-        string.Equals(ApplicationDirectory, other.ApplicationDirectory, StringComparison.OrdinalIgnoreCase);
+    NotRecorded,
+    LaunchRecorded,
+    LastObserved,
+    LifecycleBusy,
+    SetupRequired,
+    TargetChanged,
+    Unreadable
 }
 
-public sealed record NativeGatewayRecoveryOperation(
-    string Id,
-    NativeGatewayRecoveryTarget Target,
-    string Phase,
-    string Outcome,
-    bool Restart,
-    bool StartRevoked,
-    bool BackupVerified,
-    bool DoctorCompleted,
-    bool AdmissionConfirmed,
-    bool StartConfirmed,
-    string? Reason);
-
-public sealed record NativeGatewayRecoveryOperationResult(
-    string Outcome,
-    NativeGatewayRecoveryOperation? Operation,
-    string? Reason);
-
-public sealed record NativeGatewayPassiveStatus(
-    NativeGatewayRecoveryTarget? Target,
-    bool? ExpectedRunning,
-    string SessionState,
-    string GatewayState,
-    string Observation,
-    string? Reason,
-    string? OperationId,
-    NativeGatewayRecoveryOperationResult? Operation,
-    NativeGatewayRecoveryCapabilities? RecoveryCapabilities);
+public sealed record NativeGatewayPassiveStatus(NativeGatewayHostRecord Record, bool? ExpectedRunning = null);
 
 public sealed class NativeGatewayMaintenanceException(
     NativeGatewayMaintenanceNotice maintenance,
@@ -244,23 +201,11 @@ public interface INativeGatewayRuntime : IAsyncDisposable
     GatewayEndpointProvenance Inspect(GatewayRecord record);
 }
 
-/// <summary>Versioned, package-backed recovery observations and explicit recovery requests.</summary>
+/// <summary>Read-only host record inspection for a package that advertised passive status.</summary>
 public interface INativeGatewayRecoveryRuntime
 {
     Task<NativeGatewayPassiveStatus?> GetRecoveryStatusAsync(
         GatewayRecord record,
         NativeGatewayRecoveryCapabilities expectedCapabilities,
-        CancellationToken cancellationToken);
-
-    Task<NativeGatewayRecoveryOperationResult?> StartRecoveryOperationAsync(
-        GatewayRecord record,
-        NativeGatewayRecoveryCapabilities expectedCapabilities,
-        string operationId,
-        CancellationToken cancellationToken);
-
-    Task<NativeGatewayRecoveryOperationResult?> GetRecoveryOperationAsync(
-        GatewayRecord record,
-        NativeGatewayRecoveryCapabilities expectedCapabilities,
-        string operationId,
         CancellationToken cancellationToken);
 }

@@ -197,7 +197,6 @@ public sealed class NativeGatewayPackageClient
         using JsonDocument document = Parse(result, "gateway-service status");
         JsonElement root = document.RootElement;
         RequireIntegration(root, "gateway-service status");
-        var recoveryCapabilities = ReadRecoveryCapabilities(root, package.Version, _logger);
         bool reportedFailure = ReportsFailure(root);
         string? failure = reportedFailure ? ReadFailureMessage(root) : null;
         if (reportedFailure &&
@@ -206,7 +205,7 @@ public sealed class NativeGatewayPackageClient
         JsonElement gateway = RequiredObject(root, "gateway");
         var maintenance = ReadMaintenance(gateway, _logger);
         if (maintenance is not null)
-            throw new NativeGatewayMaintenanceException(maintenance, recoveryCapabilities);
+            throw new NativeGatewayMaintenanceException(maintenance, ReadRecoveryCapabilities(root, package.Version, _logger));
         string state = RequiredString(gateway, "state");
         if (state is not ("running" or "not-started" or "stopped" or "starting" or "unhealthy" or "unknown"))
             throw new NativeGatewayContractException(failure ?? "The Gateway package reported an unknown lifecycle state.");
@@ -226,9 +225,7 @@ public sealed class NativeGatewayPackageClient
                     SupportsLaunchReceipts = supportsLaunch,
                     Launch = launch,
                     ReportedFailure = reportedFailure,
-                    FailureDetail = failure,
-                    RecoveryCapabilities = recoveryCapabilities,
-                    Maintenance = maintenance
+                    FailureDetail = failure
                 };
 
         // The package omits the port when several owned listeners leave its endpoint ambiguous.
@@ -265,9 +262,7 @@ public sealed class NativeGatewayPackageClient
             state, port, sid, listeners, sessionState, readinessState, readinessReason)
             {
                 SupportsLaunchReceipts = supportsLaunch,
-                Launch = launch,
-                RecoveryCapabilities = recoveryCapabilities,
-                Maintenance = maintenance
+                Launch = launch
             };
     }
 
@@ -300,119 +295,36 @@ public sealed class NativeGatewayPackageClient
         var capabilities = ReadRecoveryCapabilities(root, package.Version, _logger);
         if (capabilities is not { Version: 1, PassiveStatus: true })
             throw UnsupportedRecovery();
-        if (!IsPassiveInspectionLimit(root, result.ExitCode))
-            RequireSuccess(root, result.ExitCode);
-
         JsonElement host = RequiredObject(root, "host");
-        if (RequiredInt(host, "version") != 1)
+        if (RequiredInt(host, "version") != 1 || RequiredString(host, "observation") != "cannot-inspect")
             throw UnsupportedRecovery();
-        string observation = RequiredString(host, "observation");
-        if (observation is not ("observed" or "cannot-inspect"))
-            throw UnsupportedRecovery();
-        string? reason = ReadRecoveryReason(host, "reason");
-        NativeGatewayRecoveryTarget? target = ReadRecoveryTarget(host, "target");
-        bool? expectedRunning = ReadOptionalBoolean(host, "expectedRunning");
-        string sessionState = RequiredString(host, "sessionState");
-        string gatewayState = RequiredString(host, "gatewayState");
 
-        NativeGatewayRecoveryOperation? operation = null;
-        string? operationId = null;
-        if (host.TryGetProperty("operationId", out JsonElement idValue))
+        string reason = RequiredString(host, "reason");
+        if (result.ExitCode == 1 && ReportsFailure(root))
         {
-            if (idValue.ValueKind != JsonValueKind.String)
-                throw UnsupportedRecovery();
-            operationId = idValue.GetString();
-            RequireRecoveryOperationId(operationId);
+            return new(reason switch
+            {
+                "lifecycle-busy" => NativeGatewayHostRecord.LifecycleBusy,
+                "setup-required" => NativeGatewayHostRecord.SetupRequired,
+                "target-changed" => NativeGatewayHostRecord.TargetChanged,
+                "host-record-unreadable" => NativeGatewayHostRecord.Unreadable,
+                _ => throw UnsupportedRecovery(),
+            });
         }
-        if (host.TryGetProperty("operation", out JsonElement operationValue))
-            operation = ReadRecoveryOperation(operationValue);
-        if (operation is not null &&
-            (target is null || !target.Matches(operation.Target) ||
-             operationId is null || operation.Id != operationId))
-            throw UnsupportedRecovery();
-        // "lifecycle-busy" is either a lock that prevented this read, which carries no target or
-        // operation, or the recorded reason of an operation that was blocked at admission.
-        if (reason == "lifecycle-busy" &&
-            operation is not { Outcome: "blocked", Reason: "lifecycle-busy" } &&
-            (target is not null || operation is not null || operationId is not null))
-            throw UnsupportedRecovery();
 
-        NativeGatewayRecoveryOperationResult? operationResult = operation is null
-            ? null
-            : new NativeGatewayRecoveryOperationResult(
-                operation.Outcome, operation, operation.Reason);
-        return new NativeGatewayPassiveStatus(
-            target,
-            expectedRunning,
-            sessionState,
-            gatewayState,
-            observation,
-            reason,
-            operationId,
-            operationResult,
-            capabilities);
-    }
-
-    public async Task<NativeGatewayRecoveryOperationResult> StartRecoveryOperationAsync(
-        NativeGatewayPackage package,
-        string operationId,
-        CancellationToken cancellationToken)
-    {
-        RequireRecoveryOperationId(operationId);
-        var result = await InvokeAsync(package,
-            ["gateway-service", "repair", "start", "--operation-id", operationId, "--json"],
-            null, cancellationToken).ConfigureAwait(false);
-        using var document = Parse(result, "gateway-service repair start");
-        JsonElement root = document.RootElement;
-        RequireIntegration(root, "gateway-service repair start");
-        ThrowIfMaintenance(root, package.Version, _logger);
-        RequireRecoveryOperationCapabilities(root, package.Version, _logger);
-        var operationResult = ReadRecoveryOperationResult(root);
-        if (operationResult.Operation is not { } operation)
-            throw UnsupportedRecovery();
-        if (operation.Id != operationId)
-        {
-            // While another operation is unfinished, the package answers with that operation
-            // instead of starting a second repair. An earlier target's operation blocks this
-            // request without becoming its operation; only one in flight for this package
-            // version may be adopted.
-            if (operationResult.Outcome == "blocked")
-                return operationResult with { Operation = null };
-            if (operationResult.Outcome is not ("queued" or "running") ||
-                operation.Outcome != operationResult.Outcome ||
-                !string.Equals(operation.Target.PackageVersion, package.Version, StringComparison.Ordinal))
-                throw UnsupportedRecovery();
-        }
-        if (result.ExitCode == 0 &&
-            root.TryGetProperty("ok", out JsonElement ok) &&
-            ok.ValueKind == JsonValueKind.True)
-            return operationResult;
-        if (operationResult.Outcome is "blocked" or "failed" or "expired")
-            return operationResult;
         RequireSuccess(root, result.ExitCode);
-        throw UnsupportedRecovery();
-    }
-
-    public async Task<NativeGatewayRecoveryOperationResult> GetRecoveryOperationStatusAsync(
-        NativeGatewayPackage package,
-        string operationId,
-        CancellationToken cancellationToken)
-    {
-        RequireRecoveryOperationId(operationId);
-        var result = await InvokeAsync(package,
-            ["gateway-service", "repair", "status", "--operation-id", operationId, "--json"],
-            null, cancellationToken).ConfigureAwait(false);
-        using var document = Parse(result, "gateway-service repair status");
-        JsonElement root = document.RootElement;
-        RequireIntegration(root, "gateway-service repair status");
-        RequireRecoveryOperationCapabilities(root, package.Version, _logger);
-        var operationResult = ReadRecoveryOperationResult(root);
-        if (operationResult.Operation is { } operation && operation.Id != operationId)
+        if (reason != "records-only" || RequiredString(host, "sessionState") != "recorded")
             throw UnsupportedRecovery();
-        if (result.ExitCode != 0 &&
-            operationResult.Outcome is not ("blocked" or "failed" or "expired" or "unknown" or "not-found"))
-            RequireSuccess(root, result.ExitCode);
-        return operationResult;
+
+        // expectedRunning is the saved autostart preference, not a process observation.
+        bool? expected = ReadOptionalBoolean(host, "expectedRunning");
+        return new((RequiredString(host, "gatewayState"), expected) switch
+        {
+            ("not-recorded", null) => NativeGatewayHostRecord.NotRecorded,
+            ("launch-recorded", not null) => NativeGatewayHostRecord.LaunchRecorded,
+            ("last-observed", not null) => NativeGatewayHostRecord.LastObserved,
+            _ => throw UnsupportedRecovery(),
+        }, expected);
     }
 
     public async Task StopAsync(
@@ -518,19 +430,7 @@ public sealed class NativeGatewayPackageClient
             int version = RequiredInt(advertised, "version");
             if (version != 1)
                 throw UnsupportedRecovery();
-            int? doctorProtocol = advertised.TryGetProperty("doctorUpdatePhaseProtocol", out _)
-                ? RequiredInt(advertised, "doctorUpdatePhaseProtocol")
-                : null;
-            return new NativeGatewayRecoveryCapabilities(
-                version,
-                RequiredBoolean(advertised, "repairOperations"),
-                RequiredBoolean(advertised, "passiveStatus"),
-                RequiredBoolean(advertised, "artifactPreparation"),
-                doctorProtocol)
-            {
-                PackageVersion = packageVersion,
-                Reason = ReadRecoveryReason(advertised, "reason")
-            };
+            return new NativeGatewayRecoveryCapabilities(version, RequiredBoolean(advertised, "passiveStatus"), packageVersion);
         }
         catch (InvalidOperationException)
         {
@@ -554,14 +454,16 @@ public sealed class NativeGatewayPackageClient
             if (direction is not ("older" or "newer" or "unknown") ||
                 action is not ("repair" or "upgrade" or "diagnostics"))
                 throw UnsupportedRecovery();
-            if (direction == "older" && action != "repair" ||
-                direction == "newer" && action != "upgrade" ||
+            if (direction == "newer" && action != "upgrade" ||
                 direction == "unknown" && action != "diagnostics")
                 throw UnsupportedRecovery();
 
             JsonElement storesElement = RequiredArray(value, "stores");
+            // The receipt can cover multiple agents with the same store kind.
+            const int maxMaintenanceStores = 1024;
+            if (storesElement.GetArrayLength() > maxMaintenanceStores)
+                throw UnsupportedRecovery();
             var stores = new List<NativeGatewayMaintenanceStore>();
-            var kinds = new HashSet<string>(StringComparer.Ordinal);
             foreach (JsonElement store in storesElement.EnumerateArray())
             {
                 if (store.ValueKind != JsonValueKind.Object)
@@ -570,12 +472,10 @@ public sealed class NativeGatewayPackageClient
                 int found = RequiredInt(store, "foundVersion");
                 int supported = RequiredInt(store, "supportedVersion");
                 if (kind is not ("agent" or "state") ||
-                    !kinds.Add(kind) || found < 0 || supported < 0)
+                    found < 0 || supported < 0 || found > supported && direction != "newer")
                     throw UnsupportedRecovery();
                 stores.Add(new NativeGatewayMaintenanceStore(kind, found, supported));
             }
-            if (stores.Count > 8 || direction != "unknown" && stores.Count == 0)
-                throw UnsupportedRecovery();
             return new NativeGatewayMaintenanceNotice(direction, stores, action);
         }
         catch (NativeGatewayContractException)
@@ -596,96 +496,6 @@ public sealed class NativeGatewayPackageClient
             throw new NativeGatewayMaintenanceException(maintenance, capabilities);
     }
 
-    private static void RequireRecoveryOperationCapabilities(
-        JsonElement root, string packageVersion, IOpenClawLogger logger)
-    {
-        if (ReadRecoveryCapabilities(root, packageVersion, logger)?.SupportsRepairCheck != true)
-            throw UnsupportedRecovery();
-    }
-
-    private static NativeGatewayRecoveryOperationResult ReadRecoveryOperationResult(JsonElement root)
-    {
-        string outcome = RequiredString(root, "outcome");
-        if (outcome is not ("queued" or "running" or "completed" or "blocked" or "failed" or
-            "expired" or "unknown" or "not-found"))
-            throw UnsupportedRecovery();
-
-        NativeGatewayRecoveryOperation? operation = root.TryGetProperty("operation", out JsonElement value)
-            ? ReadRecoveryOperation(value)
-            : null;
-        string? reason = ReadRecoveryReason(root, "reason");
-        if (reason is null &&
-            root.TryGetProperty("error", out JsonElement error) &&
-            error.ValueKind == JsonValueKind.Object)
-            reason = ReadRecoveryReason(error, "code");
-        if (reason is null)
-            reason = operation?.Reason;
-        return new NativeGatewayRecoveryOperationResult(outcome, operation, reason);
-    }
-
-    private static NativeGatewayRecoveryOperation ReadRecoveryOperation(JsonElement value)
-    {
-        if (value.ValueKind != JsonValueKind.Object || RequiredInt(value, "version") != 1)
-            throw UnsupportedRecovery();
-        string id = RequiredString(value, "id");
-        RequireRecoveryOperationId(id);
-        string phase = RequiredString(value, "phase");
-        string outcome = RequiredString(value, "outcome");
-        if (phase is not ("accepted" or "preparing" or "backup" or "doctor" or
-                "admission" or "start" or "finished") ||
-            outcome is not ("queued" or "running" or "completed" or "blocked" or
-                "failed" or "expired"))
-            throw UnsupportedRecovery();
-        return new NativeGatewayRecoveryOperation(
-            id,
-            ReadRecoveryTarget(value, "target") ?? throw UnsupportedRecovery(),
-            phase,
-            outcome,
-            RequiredBoolean(value, "restart"),
-            RequiredBoolean(value, "startRevoked"),
-            RequiredBoolean(value, "backupVerified"),
-            RequiredBoolean(value, "doctorCompleted"),
-            RequiredBoolean(value, "admissionConfirmed"),
-            RequiredBoolean(value, "startConfirmed"),
-            ReadRecoveryReason(value, "reason"));
-    }
-
-    private static NativeGatewayRecoveryTarget? ReadRecoveryTarget(
-        JsonElement parent, string propertyName)
-    {
-        if (!parent.TryGetProperty(propertyName, out JsonElement target) ||
-            target.ValueKind == JsonValueKind.Null)
-            return null;
-        if (target.ValueKind != JsonValueKind.Object)
-            throw UnsupportedRecovery();
-        return new NativeGatewayRecoveryTarget(
-            RequiredBoundedString(target, "applicationId", 256),
-            RequiredBoundedString(target, "sandboxId", 256),
-            RequiredBoundedString(target, "generation", 256),
-            RequiredBoundedString(target, "packageVersion", 128),
-            RequiredBoundedString(target, "applicationDirectory", 2048));
-    }
-
-    private static string? ReadRecoveryReason(JsonElement parent, string propertyName)
-    {
-        if (!parent.TryGetProperty(propertyName, out JsonElement value) ||
-            value.ValueKind == JsonValueKind.Null)
-            return null;
-        if (value.ValueKind != JsonValueKind.String)
-            throw UnsupportedRecovery();
-        string reason = value.GetString()!;
-        return reason is
-            "payload-unsupported" or "payload-unavailable" or "payload-metadata-unreadable" or
-            "coverage-unverified" or "newer-schema" or "admission-unverified" or
-            "target-changed" or "operation-conflict" or "operation-not-found" or
-            "worker-unconfirmed" or "planning-interrupted" or "planning-failed" or
-            "mutation-surface-unsupported" or "stale-plan" or "invalid-options" or
-            "lifecycle-busy" or "start-disabled" or "not-observed" or "journal-unreadable" or
-            "setup-required" or "cannot-inspect" or "operation-pending" or "recovery-blocked"
-            ? reason
-            : "unknown";
-    }
-
     private static bool? ReadOptionalBoolean(JsonElement parent, string propertyName)
     {
         if (!parent.TryGetProperty(propertyName, out JsonElement value) ||
@@ -704,30 +514,12 @@ public sealed class NativeGatewayPackageClient
             ? result
             : throw UnsupportedRecovery();
 
-    private static string RequiredBoundedString(
-        JsonElement parent, string propertyName, int maximumLength)
-    {
-        string value = RequiredString(parent, propertyName);
-        if (value.Length is 0 || value.Length > maximumLength || value.Any(char.IsControl))
-            throw UnsupportedRecovery();
-        return value;
-    }
-
     private static JsonElement RequiredArray(JsonElement parent, string propertyName)
     {
         if (!parent.TryGetProperty(propertyName, out JsonElement value) ||
             value.ValueKind != JsonValueKind.Array)
             throw UnsupportedRecovery();
         return value;
-    }
-
-    private static void RequireRecoveryOperationId(string? operationId)
-    {
-        if (operationId is null ||
-            !Guid.TryParseExact(operationId, "N", out Guid parsed) ||
-            parsed == Guid.Empty ||
-            !string.Equals(parsed.ToString("N"), operationId, StringComparison.Ordinal))
-            throw UnsupportedRecovery();
     }
 
     private static NativeGatewayContractException UnsupportedRecovery() =>
@@ -801,23 +593,6 @@ public sealed class NativeGatewayPackageClient
 
     private static bool ReportsFailure(JsonElement root) =>
         root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False;
-
-    /// <summary>
-    /// Passive status reports what it could not inspect with exit code 1 and <c>ok=false</c>,
-    /// but still returns a typed host record. Only these documented reasons are status; any
-    /// other failure remains a command failure.
-    /// </summary>
-    private static bool IsPassiveInspectionLimit(JsonElement root, int exitCode) =>
-        exitCode == 1 &&
-        ReportsFailure(root) &&
-        root.TryGetProperty("host", out JsonElement host) &&
-        host.ValueKind == JsonValueKind.Object &&
-        host.TryGetProperty("observation", out JsonElement observation) &&
-        observation.ValueKind == JsonValueKind.String &&
-        observation.GetString() == "cannot-inspect" &&
-        host.TryGetProperty("reason", out JsonElement reason) &&
-        reason.ValueKind == JsonValueKind.String &&
-        reason.GetString() is "lifecycle-busy" or "journal-unreadable" or "setup-required" or "cannot-inspect";
 
     private static string? ReadFailureMessage(JsonElement root)
     {

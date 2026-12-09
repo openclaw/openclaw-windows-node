@@ -5232,7 +5232,7 @@
     <value>此 Gateway 無法啟動的原因</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
-    <value>儲存資料的結構描述版本低於此 Gateway 套件所需版本。請先查看復原選項，再嘗試啟動。</value>
+    <value>已儲存資料的結構版本低於此閘道套件所預期的版本。請先收集閘道診斷資訊，再嘗試修復。</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
     <value>儲存的資料是由較新的 Gateway 套件寫入。請先更新 OpenClaw，再啟動此 Gateway。</value>
@@ -5243,65 +5243,44 @@
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
     <value>Gateway 無法安全判斷所需的資料作業。此結果不支援自動修復。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryStart.Content" xml:space="preserve">
-    <value>檢查復原選項</value>
-  </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
-    <value>檢查狀態</value>
+    <value>查看主機記錄</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryConfirmTitle" xml:space="preserve">
-    <value>檢查 Gateway 復原？</value>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>這項檢查只會讀取已儲存的主機記錄，不會檢查閘道是否正在執行。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryConfirmBody" xml:space="preserve">
-    <value>OpenClaw 將記錄復原要求，並可能準備本機套件檔案。只有在套件確認完整備份涵蓋範圍和執行許可後，才會變更 Gateway 資料。不會要求重新啟動 Gateway。</value>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>此閘道套件不支援讀取主機記錄。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryConfirmButton" xml:space="preserve">
-    <value>繼續</value>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>工作階段已記錄，但找不到閘道記錄。未檢查即時狀態。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryCancelButton" xml:space="preserve">
-    <value>取消</value>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>已記錄工作階段與一次閘道啟動，但這不代表閘道目前正在執行。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryReady" xml:space="preserve">
-    <value>檢查是否已有復原要求，或開始明確的復原檢查。</value>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>已記錄工作階段與先前觀察到的閘道狀態。未檢查即時狀態。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryUnsupported" xml:space="preserve">
-    <value>此 Gateway 套件未提供受支援的復原作業。請在 Microsoft Store 檢查 OpenClaw 更新，然後重新連線。</value>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>套件忙碌中。請稍後再查看記錄。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryQueued" xml:space="preserve">
-    <value>復原要求已接受並排入佇列。尚未完成。</value>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>套件沒有可供檢查的就緒工作階段。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryRunning" xml:space="preserve">
-    <value>復原仍在執行。請再次檢查狀態，再採取其他動作。</value>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>閘道記錄與目前的工作階段不符。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryCompleted" xml:space="preserve">
-    <value>套件已確認復原和 Gateway 啟動。請重新連線以驗證目前連線。</value>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>套件無法讀取已儲存的閘道記錄。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryCompletionUnconfirmed" xml:space="preserve">
-    <value>套件回報作業已完成，但並未確認所有復原和 Gateway 啟動步驟。請先檢查連線，再依賴此 Gateway。</value>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>無法確認主機記錄。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryBlockedCoverage" xml:space="preserve">
-    <value>由於無法驗證完整備份涵蓋範圍，自動復原在修復 Gateway 資料或啟動 Gateway 之前已停止。</value>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>已儲存的設定：已開啟閘道自動啟動。</value>
   </data>
-  <data name="ConnectionPage_GatewayRecoveryBlocked" xml:space="preserve">
-    <value>套件已封鎖此要求。未確認修復已完成。請先檢查作業狀態，再採取其他復原動作。</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryBlockedTargetChanged" xml:space="preserve">
-    <value>仍記錄著來自先前 Gateway 套件或工作階段的未完成復原。OpenClaw 已保留該記錄，且未啟動任何新作業。請先執行 clawctl collect-logs 收集 Gateway 診斷資訊，然後再重試。</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryFailed" xml:space="preserve">
-    <value>復原作業失敗。無法確認其對 Gateway 資料的影響。開始其他作業前請先檢查狀態。</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryUnknown" xml:space="preserve">
-    <value>OpenClaw 無法確認此復原要求是否完成。請勿開始另一個復原作業；請再次檢查狀態。</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryBusy" xml:space="preserve">
-    <value>Gateway 生命週期作業正在進行，因此目前無法檢查復原狀態。請在作業完成後重試。</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryStatusUnavailable" xml:space="preserve">
-    <value>Gateway 套件無法確認狀態。作業可能仍在執行；請勿立即開始另一個要求。</value>
-  </data>
-  <data name="ConnectionPage_GatewayRecoveryNoOperation" xml:space="preserve">
-    <value>目前沒有記錄復原作業。是否開始作業由你決定。</value>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>已儲存的設定：已關閉閘道自動啟動。</value>
   </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH 通道已中斷。</value>

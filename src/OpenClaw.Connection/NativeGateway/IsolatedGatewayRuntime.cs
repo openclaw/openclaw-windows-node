@@ -97,6 +97,7 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime, INativeGatew
         NativeGatewayRecoveryCapabilities expectedCapabilities,
         CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         RequireRecord(record);
         if (!expectedCapabilities.SupportsPassiveStatus)
             return null;
@@ -115,77 +116,6 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime, INativeGatew
         {
             throw new TimeoutException(
                 "The Gateway recovery status could not be confirmed before the inspection deadline.", error);
-        }
-    }
-
-    public async Task<NativeGatewayRecoveryOperationResult?> StartRecoveryOperationAsync(
-        GatewayRecord record,
-        NativeGatewayRecoveryCapabilities expectedCapabilities,
-        string operationId,
-        CancellationToken cancellationToken)
-    {
-        RequireRecord(record);
-        if (!expectedCapabilities.SupportsRepairCheck)
-            return null;
-
-        using var timeout = new CancellationTokenSource(_inspectionTimeout, _timeProvider);
-        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        bool entered = false;
-        bool dispatched = false;
-        try
-        {
-            // Disposal stops owned work under this gate, so a request is sent only while the
-            // runtime is live. After a timeout the gate is released while the package query may
-            // still be finishing; the uncertain-start message tells the caller to query first.
-            await _gate.WaitAsync(bounded.Token).ConfigureAwait(false);
-            entered = true;
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            NativeGatewayPackage package = await ResolveAsync(record, bounded.Token)
-                .WaitAsync(bounded.Token).ConfigureAwait(false);
-            RequireSamePackageVersion(package, expectedCapabilities);
-            dispatched = true;
-            return await _client.StartRecoveryOperationAsync(package, operationId, bounded.Token)
-                .WaitAsync(bounded.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException(
-                dispatched
-                    ? "The Gateway recovery request was dispatched, but its acceptance could not be confirmed. Query the same operation before retrying."
-                    : "The Gateway recovery request was not sent before the inspection deadline. Check its status before retrying.",
-                error);
-        }
-        finally
-        {
-            if (entered)
-                _gate.Release();
-        }
-    }
-
-    public async Task<NativeGatewayRecoveryOperationResult?> GetRecoveryOperationAsync(
-        GatewayRecord record,
-        NativeGatewayRecoveryCapabilities expectedCapabilities,
-        string operationId,
-        CancellationToken cancellationToken)
-    {
-        RequireRecord(record);
-        if (!expectedCapabilities.SupportsRepairCheck)
-            return null;
-
-        using var timeout = new CancellationTokenSource(_inspectionTimeout, _timeProvider);
-        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        try
-        {
-            NativeGatewayPackage package = await ResolveAsync(record, bounded.Token)
-                .WaitAsync(bounded.Token).ConfigureAwait(false);
-            RequireSamePackageVersion(package, expectedCapabilities);
-            return await _client.GetRecoveryOperationStatusAsync(package, operationId, bounded.Token)
-                .WaitAsync(bounded.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException(
-                "The Gateway recovery operation status could not be confirmed before the inspection deadline.", error);
         }
     }
 
@@ -989,28 +919,6 @@ public sealed class NativeGatewayRuntimeRouter(
         isolated is INativeGatewayRecoveryRuntime recoveryRuntime
             ? recoveryRuntime.GetRecoveryStatusAsync(record, expectedCapabilities, cancellationToken)
             : Task.FromResult<NativeGatewayPassiveStatus?>(null);
-
-    public Task<NativeGatewayRecoveryOperationResult?> StartRecoveryOperationAsync(
-        GatewayRecord record,
-        NativeGatewayRecoveryCapabilities expectedCapabilities,
-        string operationId,
-        CancellationToken cancellationToken) =>
-        record.NativeRuntimeContract == NativeGatewayPackageClient.IsolatedContract &&
-        isolated is INativeGatewayRecoveryRuntime recoveryRuntime
-            ? recoveryRuntime.StartRecoveryOperationAsync(
-                record, expectedCapabilities, operationId, cancellationToken)
-            : Task.FromResult<NativeGatewayRecoveryOperationResult?>(null);
-
-    public Task<NativeGatewayRecoveryOperationResult?> GetRecoveryOperationAsync(
-        GatewayRecord record,
-        NativeGatewayRecoveryCapabilities expectedCapabilities,
-        string operationId,
-        CancellationToken cancellationToken) =>
-        record.NativeRuntimeContract == NativeGatewayPackageClient.IsolatedContract &&
-        isolated is INativeGatewayRecoveryRuntime recoveryRuntime
-            ? recoveryRuntime.GetRecoveryOperationAsync(
-                record, expectedCapabilities, operationId, cancellationToken)
-            : Task.FromResult<NativeGatewayRecoveryOperationResult?>(null);
 
     public async Task RestartAsync(GatewayRecord record, CancellationToken cancellationToken)
     {

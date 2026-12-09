@@ -128,16 +128,6 @@ internal enum RecoveryCategory
     GatewayMaintenance,
 }
 
-/// <summary>Package query that can confirm native Gateway recovery progress.</summary>
-internal enum GatewayRecoveryCheck
-{
-    Unavailable,
-    /// <summary>Query the known repair operation by its ID.</summary>
-    Operation,
-    /// <summary>Read the package's passive status, which names any recorded operation.</summary>
-    PassiveStatus,
-}
-
 /// <summary>
 /// Final projection consumed by ConnectionPage.xaml.cs. Apply to UI via
 /// VisualStateManager + simple property setters.
@@ -195,20 +185,7 @@ internal sealed record ConnectionPagePlan
     public string? RecoveryApproveCommand { get; init; }
     public NativeGatewayMaintenanceNotice? GatewayMaintenance { get; init; }
     public NativeGatewayRecoveryCapabilities? GatewayRecoveryCapabilities { get; init; }
-    public bool CanStartGatewayRecovery =>
-        GatewayMaintenance?.Action == "repair" &&
-        GatewayRecoveryCapabilities?.SupportsRepairCheck == true;
-
-    /// <summary>
-    /// Operation queries need the same repair capability as starting one; otherwise a known ID
-    /// is confirmed through passive status when the package advertises it.
-    /// </summary>
-    public GatewayRecoveryCheck GetGatewayRecoveryCheck(bool hasOperation) =>
-        hasOperation && CanStartGatewayRecovery
-            ? GatewayRecoveryCheck.Operation
-            : GatewayRecoveryCapabilities?.SupportsPassiveStatus == true
-                ? GatewayRecoveryCheck.PassiveStatus
-                : GatewayRecoveryCheck.Unavailable;
+    public bool CanCheckGatewayRecords => GatewayRecoveryCapabilities?.SupportsPassiveStatus == true;
 
     // ─── Active gateway display ───
     public string? ActiveGatewayDisplayName { get; init; }
@@ -238,6 +215,11 @@ internal sealed record ConnectionPagePlan
         UserIntent userIntent = UserIntent.None,
         GatewayNodeInfo? localNode = null)
     {
+        // The registry can publish a selection before the manager publishes its next snapshot.
+        // Never attach the previous package’s maintenance notice or passive capability to that selection.
+        if (snap.GatewayMaintenance is not null && (activeRecord is null || activeRecord.Id != snap.GatewayId))
+            snap = GatewayConnectionSnapshot.Idle;
+
         var displayName = activeRecord?.FriendlyName
             ?? activeRecord?.Url
             ?? snap.GatewayName
@@ -258,92 +240,25 @@ internal sealed record ConnectionPagePlan
             settings);
     }
 
-    /// <summary>
-    /// An operation for the current target is shown even when live Gateway state could not be
-    /// inspected. Without one, "no operation" is reported only for reasons where the package
-    /// read the target's journal; a busy lock, unreadable journal, unready setup, or unknown
-    /// reason stays uncertain.
-    /// </summary>
-    internal static (
-        string? OperationId,
-        NativeGatewayRecoveryOperationResult? Operation,
-        string? StatusResourceKey) ProjectNativeGatewayRecoveryStatus(
-        NativeGatewayPassiveStatus status)
-    {
-        if (status.Operation is { } operation)
+    internal static (string StatusKey, string? PreferenceKey) ProjectNativeGatewayRecoveryStatus(
+        NativeGatewayPassiveStatus status) => (
+        status.Record switch
         {
-            return (
-                status.OperationId ?? operation.Operation?.Id,
-                operation,
-                null);
-        }
-
-        if (status.OperationId is { } operationId)
-            return (operationId, null, "ConnectionPage_GatewayRecoveryUnknown");
-
-        if (status.Observation == "observed" ||
-            status.Reason is "not-observed" or "start-disabled" or "cannot-inspect")
-            return (null, null, "ConnectionPage_GatewayRecoveryNoOperation");
-
-        return (
-            null,
-            null,
-            status.Reason == "lifecycle-busy"
-                ? "ConnectionPage_GatewayRecoveryBusy"
-                : "ConnectionPage_GatewayRecoveryStatusUnavailable");
-    }
-
-    /// <summary>
-    /// Terminal outcomes release the tracked operation so Start can be offered again; any
-    /// other outcome keeps it so an unconfirmed request is queried rather than replayed.
-    /// When a start request could not be confirmed, an immediate not-found does not prove
-    /// that the request was never accepted, so the operation stays tracked as unknown until
-    /// a later explicit status check.
-    /// </summary>
-    internal static (string? OperationId, string StatusResourceKey) ProjectNativeGatewayRecoveryResult(
-        NativeGatewayRecoveryOperationResult result,
-        string? currentOperationId,
-        bool startUnconfirmed = false)
-    {
-        if (startUnconfirmed && result.Outcome == "not-found")
-            return (currentOperationId, "ConnectionPage_GatewayRecoveryUnknown");
-
-        var operationId = result.Outcome is "completed" or "blocked" or "failed" or "expired" or "not-found"
-            ? null
-            : result.Operation?.Id ?? currentOperationId;
-        var statusResourceKey = result.Outcome switch
+            NativeGatewayHostRecord.NotRecorded => "ConnectionPage_GatewayRecordsNone",
+            NativeGatewayHostRecord.LaunchRecorded => "ConnectionPage_GatewayRecordsLaunch",
+            NativeGatewayHostRecord.LastObserved => "ConnectionPage_GatewayRecordsPrevious",
+            NativeGatewayHostRecord.LifecycleBusy => "ConnectionPage_GatewayRecordsBusy",
+            NativeGatewayHostRecord.SetupRequired => "ConnectionPage_GatewayRecordsSetup",
+            NativeGatewayHostRecord.TargetChanged => "ConnectionPage_GatewayRecordsChanged",
+            NativeGatewayHostRecord.Unreadable => "ConnectionPage_GatewayRecordsUnreadable",
+            _ => "ConnectionPage_GatewayRecordsUnavailable",
+        },
+        status.ExpectedRunning switch
         {
-            "queued" => "ConnectionPage_GatewayRecoveryQueued",
-            "running" => "ConnectionPage_GatewayRecoveryRunning",
-            "completed" when result.Operation is
-            {
-                BackupVerified: true,
-                DoctorCompleted: true,
-                AdmissionConfirmed: true,
-                StartConfirmed: true,
-            } => "ConnectionPage_GatewayRecoveryCompleted",
-            "completed" => "ConnectionPage_GatewayRecoveryCompletionUnconfirmed",
-            "blocked" when result.Reason == "coverage-unverified" &&
-                           result.Operation is
-                           {
-                               BackupVerified: false,
-                               DoctorCompleted: false,
-                               AdmissionConfirmed: false,
-                               StartConfirmed: false,
-                           } => "ConnectionPage_GatewayRecoveryBlockedCoverage",
-            // Passive status reads only the current target, so it cannot reveal this blocker.
-            "blocked" when result.Reason == "target-changed" => "ConnectionPage_GatewayRecoveryBlockedTargetChanged",
-            "blocked" => "ConnectionPage_GatewayRecoveryBlocked",
-            "failed" => "ConnectionPage_GatewayRecoveryFailed",
-            // An earlier target's unfinished operation still blocks every new start.
-            "expired" when result.Reason == "target-changed" &&
-                           result.Operation?.Outcome is "queued" or "running"
-                => "ConnectionPage_GatewayRecoveryBlockedTargetChanged",
-            "expired" or "not-found" => "ConnectionPage_GatewayRecoveryNoOperation",
-            _ => "ConnectionPage_GatewayRecoveryUnknown",
-        };
-        return (operationId, statusResourceKey);
-    }
+            true => "ConnectionPage_GatewayRecordsAutoOn",
+            false => "ConnectionPage_GatewayRecordsAutoOff",
+            null => null,
+        });
 
     private static ConnectionPagePlan BuildDerived(
         GatewayConnectionSnapshot snap,

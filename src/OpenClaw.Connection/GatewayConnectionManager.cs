@@ -1598,71 +1598,16 @@ public sealed class GatewayConnectionManager :
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!TryGetNativeGatewayRecoveryContext(gatewayId, requireRepair: false, out var record, out var capabilities) ||
-            !capabilities.SupportsPassiveStatus ||
-            _nativeGatewayRuntime is not INativeGatewayRecoveryRuntime recoveryRuntime)
+        var current = _stateMachine.Current;
+        if (_disposed || string.IsNullOrWhiteSpace(gatewayId) ||
+            _registry.ActiveGatewayId != gatewayId || current.GatewayId != gatewayId ||
+            current.GatewayMaintenance is null ||
+            current.GatewayRecoveryCapabilities is not { SupportsPassiveStatus: true } capabilities ||
+            _nativeGatewayRuntime is not INativeGatewayRecoveryRuntime recoveryRuntime ||
+            _registry.GetById(gatewayId) is not { NativeRuntimeContract: NativeGatewayPackageClient.IsolatedContract } record)
             return Task.FromResult<NativeGatewayPassiveStatus?>(null);
 
         return recoveryRuntime.GetRecoveryStatusAsync(record, capabilities, cancellationToken);
-    }
-
-    public async Task<NativeGatewayRecoveryOperationResult?> StartNativeGatewayRecoveryOperationAsync(
-        string gatewayId,
-        string operationId,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!TryGetNativeGatewayRecoveryContext(gatewayId, requireRepair: true, out var record, out var capabilities) ||
-            _nativeGatewayRuntime is not INativeGatewayRecoveryRuntime recoveryRuntime)
-            return null;
-
-        return await recoveryRuntime.StartRecoveryOperationAsync(
-            record, capabilities, operationId, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async Task<NativeGatewayRecoveryOperationResult?> GetNativeGatewayRecoveryOperationAsync(
-        string gatewayId,
-        string operationId,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!TryGetNativeGatewayRecoveryContext(gatewayId, requireRepair: true, out var record, out var capabilities) ||
-            _nativeGatewayRuntime is not INativeGatewayRecoveryRuntime recoveryRuntime)
-            return null;
-
-        return await recoveryRuntime.GetRecoveryOperationAsync(
-            record, capabilities, operationId, cancellationToken).ConfigureAwait(false);
-    }
-
-    private bool TryGetNativeGatewayRecoveryContext(
-        string gatewayId,
-        bool requireRepair,
-        out GatewayRecord record,
-        out NativeGatewayRecoveryCapabilities capabilities)
-    {
-        record = null!;
-        capabilities = null!;
-        var current = _stateMachine.Current;
-        // Recovery calls deliberately do not use the reconnect-scoped operation token:
-        // cancelling a start between its durable journal write and worker launch could strand
-        // a queued operation. Disposal instead stops new calls here.
-        if (_disposed ||
-            string.IsNullOrWhiteSpace(gatewayId) ||
-            _registry.ActiveGatewayId != gatewayId ||
-            current.GatewayId != gatewayId ||
-            current.GatewayMaintenance is not { } maintenance ||
-            current.GatewayRecoveryCapabilities is not { } advertised ||
-            requireRepair && (maintenance.Action != "repair" || !advertised.SupportsRepairCheck) ||
-            !requireRepair && !advertised.SupportsPassiveStatus)
-            return false;
-
-        var activeRecord = _registry.GetById(gatewayId);
-        if (activeRecord?.NativeRuntimeContract != NativeGatewayPackageClient.IsolatedContract)
-            return false;
-
-        record = activeRecord;
-        capabilities = advertised;
-        return true;
     }
 
     public bool IsAutomaticGatewayRepairAllowed(string gatewayId)
