@@ -15,6 +15,39 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
 
 internal static class ConfigEditorModel
 {
+    internal static JsonElement? ResolveChildForTree(JsonElement? parent, string name)
+    {
+        if (parent is not { ValueKind: JsonValueKind.Object } value ||
+            !value.TryGetProperty(name, out var child))
+            return null;
+
+        return child;
+    }
+
+    internal static bool TryResolveOpaqueAncestor(
+        JsonElement root, string path, out string ancestorPath, out JsonElement ancestor)
+    {
+        ancestorPath = "";
+        ancestor = default;
+        var segments = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            if (current.ValueKind != JsonValueKind.Object ||
+                !current.TryGetProperty(segments[i], out current))
+                return false;
+
+            if (current.ValueKind == JsonValueKind.Object)
+                continue;
+
+            ancestorPath = string.Join('.', segments[..(i + 1)]);
+            ancestor = current;
+            return true;
+        }
+
+        return false;
+    }
+
     internal static JsonElement? ResolveSchemaAtPath(JsonElement schema, string path)
     {
         var current = schema;

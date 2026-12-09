@@ -340,24 +340,27 @@ public sealed partial class ConfigPage : Page
 
     private bool BuildSchemaTreeNodes(IList<TreeViewNode> parent, JsonElement schema, JsonElement? config, string basePath)
     {
-        if (!schema.TryGetProperty("properties", out var properties) ||
+        if (schema.ValueKind != JsonValueKind.Object ||
+            !schema.TryGetProperty("properties", out var properties) ||
             properties.ValueKind != JsonValueKind.Object)
             return false;
 
         var anyVisible = false;
         foreach (var prop in properties.EnumerateObject().OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
         {
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+                continue;
             var path = string.IsNullOrEmpty(basePath) ? prop.Name : $"{basePath}.{prop.Name}";
             var propType = ExtractSchemaType(prop.Value);
             if (propType != "object" && !prop.Value.TryGetProperty("properties", out _))
                 continue;
 
-            var configValue = config.HasValue && config.Value.TryGetProperty(prop.Name, out var cv)
-                ? (JsonElement?)cv
-                : null;
+            var configValue = ConfigEditorModel.ResolveChildForTree(config, prop.Name);
 
             var node = new TreeViewNode();
-            var childVisible = BuildSchemaTreeNodes(node.Children, prop.Value, configValue, path);
+            var childVisible = !configValue.HasValue || configValue.Value.ValueKind == JsonValueKind.Object
+                ? BuildSchemaTreeNodes(node.Children, prop.Value, configValue, path)
+                : false;
             var selfMatches = MatchesSearch(path, prop.Value);
             if (!selfMatches && !childVisible && !string.IsNullOrWhiteSpace(_searchText))
                 continue;
@@ -398,10 +401,17 @@ public sealed partial class ConfigPage : Page
                 (section, section.Length == 0 ? requested : requested[(section.Length + 1)..]);
         }
 
-        if (TryGetElementAtPath(_serverSnapshot.Root, _selectedPath, out var element) &&
-            element.ValueKind == JsonValueKind.Object)
+        if (TryGetElementAtPath(_serverSnapshot.Root, _selectedPath, out var element))
         {
             ShowDetail(_selectedPath, element);
+            return;
+        }
+
+        if (ConfigEditorModel.TryResolveOpaqueAncestor(
+                _serverSnapshot.Root, _selectedPath, out var opaquePath, out var opaqueValue))
+        {
+            _selectedPath = opaquePath;
+            ShowDetail(opaquePath, opaqueValue);
             return;
         }
 
