@@ -2244,14 +2244,25 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         try
         {
             GenerationBoundSendOutcome sendOutcome;
+            using var dispatchTimeout = CancellationTokenSource.CreateLinkedTokenSource(requestToken);
+            dispatchTimeout.CancelAfter(timeoutMs);
             try
             {
                 sendOutcome = await SendRawWithOutcomeAsync(
                         SerializeRequest(requestId, method, parameters),
                         connectionGeneration,
-                        requestToken)
+                        dispatchTimeout.Token)
                     .WaitAsync(requestToken)
                     .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (requestToken.IsCancellationRequested)
+            {
+                dispatchTimeout.Cancel();
+                throw;
+            }
+            catch (OperationCanceledException ex) when (dispatchTimeout.IsCancellationRequested && !requestToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Timed out sending {method} request", ex);
             }
             catch (System.Net.WebSockets.WebSocketException ex)
             {
@@ -2261,17 +2272,25 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             if (includeSendInTimeout)
                 requestToken.ThrowIfCancellationRequested();
             if (sendOutcome == GenerationBoundSendOutcome.NotSent)
+            {
+                requestToken.ThrowIfCancellationRequested();
+                if (dispatchTimeout.IsCancellationRequested)
+                    throw new TimeoutException($"Timed out sending {method} request");
                 throw new GatewayRequestNotSentException(
                     $"Gateway connection changed before {method} could be sent.");
+            }
             if (sendOutcome == GenerationBoundSendOutcome.Unconfirmed && !pending.Task.IsCompleted)
                 throw new GatewayConnectionLostException(
                     RemoteCloseStatusCode,
                     RemoteCloseStatusDescription);
-            return await pending.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), requestToken);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Timed out waiting for {method} response", ex);
+            try
+            {
+                return await pending.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), requestToken);
+            }
+            catch (TimeoutException ex)
+            {
+                throw new TimeoutException($"Timed out waiting for {method} response", ex);
+            }
         }
         catch (OperationCanceledException ex) when (
             includeSendInTimeout &&
@@ -2531,6 +2550,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         await SendTrackedRequestAsync("config.get");
     }
 
+    public Task<JsonElement> RequestConfigDetailedAsync(int timeoutMs = 15000) =>
+        SendWizardRequestAsync("config.get", timeoutMs: timeoutMs);
+
     public async Task RequestConfigSchemaAsync()
     {
         await SendTrackedRequestAsync("config.schema");
@@ -2597,6 +2619,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             return new ConfigPatchResult
             {
                 Ok = false,
+                IsGatewayRejection = GatewayRequestErrors.Code(ex) == "INVALID_REQUEST",
                 TimedOut = ex is TimeoutException,
                 HasStaleBaseHashSignal = staleBaseHash,
             };
