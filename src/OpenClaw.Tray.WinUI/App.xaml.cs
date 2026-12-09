@@ -141,6 +141,13 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     /// <summary>The active hub window, exposed so pages can obtain an HWND for file pickers.</summary>
     internal Microsoft.UI.Xaml.Window? ActiveHubWindow => _windowManager?.ActiveHubWindow;
+
+    internal void NotifySessionDeleted(string sessionKey)
+    {
+        if (_windowManager?.ActiveHubWindow is WorkspaceWindow workspace)
+            workspace.OnSessionDeleted(sessionKey);
+    }
+
     /// <summary>The current voice service instance (node or standalone).</summary>
     internal VoiceService? VoiceService => _nodeService?.VoiceService ?? _standaloneVoiceService;
     /// <summary>The full device ID of the local node service (if running).</summary>
@@ -1003,10 +1010,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             // Model recovery also covers the local runtime's health check.
             new WslExeCommandRunner(localAiLogger, TimeSpan.FromSeconds(420)),
             new LocalAiGatewayDistroResolver(_gatewayRegistry),
-            localAiLogger);
+            localAiLogger,
+            LocalizationHelper.GetString);
         _localAiGatewayLifecycle = new LocalAiGatewayLifecycle(localAiPaths,
             SettingsManager.SettingsDirectoryPath, () => _gatewayRegistry, () => _connectionManager,
-            localAiEndpointLifecycle, localAiLogger);
+            localAiEndpointLifecycle, localAiLogger, LocalizationHelper.GetString);
         _localAiRuntime = new LlamaServerRuntimeService(
             new LlamaServerRuntimeOptions
             {
@@ -1214,7 +1222,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
             isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
                 _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false,
+            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
             repairPortConflictAsync: (record, ct) =>
                 OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
                     _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
@@ -1226,7 +1234,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                             OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
                                 record,
                                 _gatewayRegistry?.GetActive()) &&
-                            (_connectionManager?.IsAutomaticReconnectAllowed(record.Id) ?? false))
+                            (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
                     : Task.FromResult(new ManagedLocalPortConflictRepairResult(
                         ManagedLocalPortConflictRepairOutcome.NotNeeded)),
             isPortConflictCandidate: () =>
@@ -1240,7 +1248,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                   && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
             diagnostics,
             appLogger,
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false);
+            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
         _managedLocalAutoRepairMonitor.Start();
 
         InitializeGatewayClient();
@@ -1669,6 +1677,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     {
         var client = _connectionManager?.OperatorClient;
         if (client == null || string.IsNullOrWhiteSpace(sessionKey)) return;
+        var deleteOperation = action == "delete"
+            ? new WorkspaceSessionOperation(client, () => _connectionManager?.OperatorClient)
+            : null;
 
         try
         {
@@ -1727,11 +1738,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 }
             }
 
+            if (deleteOperation is not null)
+            {
+                await deleteOperation.DeleteAsync(sessionKey);
+                NotifySessionDeleted(sessionKey);
+                return;
+            }
+
             var sent = action switch
             {
                 "reset" => await client.ResetSessionAsync(sessionKey),
                 "compact" => await client.CompactSessionAsync(sessionKey, 400),
-                "delete" => await client.DeleteSessionAsync(sessionKey, deleteTranscript: true),
                 "thinking" => await client.PatchSessionAsync(sessionKey, thinkingLevel: value),
                 "verbose" => await client.PatchSessionAsync(sessionKey, verboseLevel: value),
                 _ => false
@@ -2609,7 +2626,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
         else
         {
-            _chatCoordinator?.SetOperatorClient(null);
+            _chatCoordinator?.SetOperatorClient(null, null);
             _pairingApprovalCoordinator?.Reset();
         }
 

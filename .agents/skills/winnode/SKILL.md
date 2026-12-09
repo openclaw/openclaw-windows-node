@@ -552,7 +552,10 @@ Navigate Workspace or the Settings companion to a specific page.
 {"page": "workspace:home"}
 ```
 Returns `{ navigated, page }`. `home` and `chat` open Workspace chat;
-`workspace:notifications` opens Workspace notifications. Unprefixed routes
+`workspace:notifications` opens Workspace notifications. `workspace:ask-openclaw`
+opens the Home page's Ask OpenClaw tab, OpenClaw's built-in setup and repair
+helper. It returns a tool error, without opening a window, when the connected
+Gateway does not offer `openclaw.chat` with `operator.admin`. Unprefixed routes
 such as `sessions`, `settings`, and `connection` open the Settings companion.
 Deprecated Workspace routes return Home. Unknown `workspace:` routes return
 a tool error before any window is opened or navigation is forwarded.

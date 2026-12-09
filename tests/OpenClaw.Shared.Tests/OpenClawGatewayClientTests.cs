@@ -586,6 +586,44 @@ public class OpenClawGatewayClientTests
         }
     }
 
+    private sealed class BlockedLinkReaderSendClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        public TaskCompletionSource SendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
+        {
+            if (message.Contains("\"controlUi.linkPreview\"", StringComparison.Ordinal))
+            {
+                SendStarted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
+    private sealed class BlockedPluginUiDescriptorsSendClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        public TaskCompletionSource SendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
+        {
+            if (message.Contains("\"plugins.uiDescriptors\"", StringComparison.Ordinal))
+            {
+                SendStarted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
     [Fact]
     public async Task SessionFileRead_DeadlineCoversABlockedSend()
     {
@@ -619,6 +657,70 @@ public class OpenClawGatewayClientTests
         await client.SendStarted.Task.WaitAsync(StepTimeout);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(StepTimeout));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task LinkReaderDeadlineCoversABlockedSend()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("link-reader-");
+        await server.StartAsync();
+        using var client = new BlockedLinkReaderSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendLinkReaderRequestOnConnectionAsync(
+            "controlUi.linkPreview", new { url = "https://example.com" },
+            client.SessionMutationConnectionEpoch!.Value, 200, CancellationToken.None);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task PluginUiDescriptorsDeadlineCoversABlockedSend()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("plugin-ui-descriptors-");
+        await server.StartAsync();
+        using var client = new BlockedPluginUiDescriptorsSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendPluginUiDescriptorsRequestOnConnectionAsync(
+            client.SessionMutationConnectionEpoch!.Value, 200);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task LinkReaderCancellationStopsABlockedSendWithoutBecomingATimeout()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("link-reader-");
+        using var cancellation = new CancellationTokenSource();
+        await server.StartAsync();
+        using var client = new BlockedLinkReaderSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendLinkReaderRequestOnConnectionAsync(
+            "controlUi.linkPreview", new { url = "https://example.com" },
+            client.SessionMutationConnectionEpoch!.Value, 10000, cancellation.Token);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(StepTimeout));
+
         Assert.Equal(0, helper.GetPendingRequestCount());
         await AssertChatMessageReadConnectionUsable(client, server);
     }
@@ -2254,6 +2356,7 @@ public class OpenClawGatewayClientTests
     [Theory]
     [InlineData("delete")]
     [InlineData("wizard")]
+    [InlineData("bounded")]
     [InlineData("config.patch")]
     public async Task ConfirmedMutation_RefusesCapturedEpochAfterConnectionChanged(string request)
     {
@@ -2270,9 +2373,10 @@ public class OpenClawGatewayClientTests
         {
             "delete" => client.DeleteSessionConfirmedAsync("agent:test:session", stale),
             "wizard" => client.SendWizardRequestOnConnectionAsync("config.get", new { }, stale),
+            "bounded" => client.SendBoundedRequestOnConnectionAsync("openclaw.chat", new { }, stale, TimeSpan.FromSeconds(5)),
             _ => client.PatchConfigOnConnectionAsync(emptyConfig.RootElement, "h1", stale),
         };
-        if (request is "delete" or "wizard")
+        if (request is "delete" or "wizard" or "bounded")
             await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => send);
         else
             await Assert.ThrowsAsync<InvalidOperationException>(() => send);
@@ -3059,6 +3163,149 @@ public class OpenClawGatewayClientTests
         Assert.False(createResult.OutcomeUncertain);
         Assert.Contains("could be sent", createResult.Error);
         Assert.Contains("could be sent", sendException.Message);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    private sealed class BoundedProbeGatewayClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        private int _chatFrames;
+        public int ChatFrames => Volatile.Read(ref _chatFrames);
+        // When set, the write is held until the request token fires and is then reported as not started.
+        public Func<CancellationToken, Task>? HoldBeforeWrite { get; set; }
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message, long generation, CancellationToken cancellationToken)
+        {
+            if (HoldBeforeWrite is { } hold)
+            {
+                await hold(cancellationToken);
+                return GenerationBoundSendOutcome.NotSent;
+            }
+            using (var frame = JsonDocument.Parse(message))
+            {
+                if (frame.RootElement.TryGetProperty("method", out var method) && method.GetString() == "openclaw.chat")
+                    Interlocked.Increment(ref _chatFrames);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
+    private static async Task<(LoopbackWebSocketServer Server, TempDirectory Identity, BoundedProbeGatewayClient Client, GatewayClientTestHelper Helper)> ConnectBoundedProbeAsync()
+    {
+        var server = new LoopbackWebSocketServer();
+        var identity = new TempDirectory("bounded-request-");
+        await server.StartAsync();
+        var client = new BoundedProbeGatewayClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        return (server, identity, client, helper);
+    }
+
+    [Fact]
+    public async Task BoundedRequest_DeadlineAfterWrite_ReportsUnknownOutcomeWithoutResending()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        var clock = new ManualTimeProvider();
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(190), clock, CancellationToken.None);
+        await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        clock.Advance(TimeSpan.FromSeconds(189));
+        Assert.False(send.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(GatewayRequestOutcomeUnknownReason.DeadlineExpired, unknown.Reason);
+        Assert.Equal(1, client.ChatFrames);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_DeadlineWhileQueuedBeforeWrite_ReportsNotSent()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        var clock = new ManualTimeProvider();
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HoldBeforeWrite = async token =>
+        {
+            queued.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            catch (OperationCanceledException) { }
+        };
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(5), clock, CancellationToken.None);
+        await queued.Task.WaitAsync(StepTimeout);
+        clock.Advance(TimeSpan.FromSeconds(5));
+
+        var notSent = await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => send.WaitAsync(StepTimeout));
+        Assert.Contains("deadline", notSent.Message);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_ClosedAfterReadinessCheck_ReportsNotSent()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        helper.ClearPendingRequests();
+
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, client.ChatFrames);
+    }
+
+    [Theory]
+    [InlineData(GatewayRequestOutcomeUnknownReason.Cancelled)]
+    [InlineData(GatewayRequestOutcomeUnknownReason.ConnectionLost)]
+    public async Task BoundedRequest_InterruptedAfterWrite_ReportsUnknownOutcome(GatewayRequestOutcomeUnknownReason reason)
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        using var caller = new CancellationTokenSource();
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromMinutes(5), TimeProvider.System, caller.Token);
+        await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        if (reason == GatewayRequestOutcomeUnknownReason.Cancelled)
+            caller.Cancel();
+        else
+            await server.CloseSocketAsync(0);
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(reason, unknown.Reason);
+        Assert.Equal(1, client.ChatFrames);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_GatewayRejection_KeepsSystemAgentDetailCode()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromMinutes(5));
+        var id = ReadRequestId(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id, ok = false,
+            error = new { code = "UNAVAILABLE", message = "No model", details = new { code = "system_agent_inference_unavailable" } },
+        }));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => send.WaitAsync(StepTimeout));
+        Assert.True(GatewayRequestErrors.TryGetCodes(error, out var code, out var detail));
+        Assert.Equal("UNAVAILABLE", code);
+        Assert.Equal(GatewayRequestErrors.SystemAgentInferenceUnavailable, detail);
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
 
