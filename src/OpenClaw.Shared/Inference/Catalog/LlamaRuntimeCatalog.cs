@@ -16,7 +16,8 @@ public sealed record LlamaRuntimeVariant
         IReadOnlyList<PinnedArtifact> artifacts,
         string? releaseTag = null,
         IReadOnlyList<LlamaRuntimeFile>? requiredFiles = null,
-        string family = "llama.cpp")
+        string family = "llama.cpp",
+        bool requiresDriverCudaMinorVersion = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(cudaVersion);
@@ -41,12 +42,21 @@ public sealed record LlamaRuntimeVariant
         ReleaseTag = releaseTag ?? LlamaRuntimeCatalog.ReleaseTag;
         RequiredFiles = requiredFiles ?? [];
         Family = family;
+        RequiresDriverCudaMinorVersion = requiresDriverCudaMinorVersion;
     }
 
     public string Id { get; }
     public string Family { get; }
     public Architecture Architecture { get; }
     public Version CudaVersion { get; }
+    /// <summary>
+    /// True when the display driver must report at least this runtime's CUDA
+    /// <c>major.minor</c>, not just its major version. A runtime built against a newer
+    /// CUDA minor than the driver supports fails when llama-server loads it, so such a
+    /// runtime is gated before install. The runtimes pinned before CUDA 13.5 were
+    /// qualified on the major version alone and keep that rule.
+    /// </summary>
+    public bool RequiresDriverCudaMinorVersion { get; }
     public IReadOnlyList<PinnedArtifact> Artifacts { get; }
     public IReadOnlyList<LlamaRuntimeFile> RequiredFiles { get; }
     /// <summary>
@@ -247,7 +257,9 @@ public static partial class LlamaRuntimeCatalog
             ? architecture == Architecture.Arm64 ? s_nemotronBoltArm64 : null
             : family == BonsaiRuntimeCatalog.Family
                 ? BonsaiRuntimeCatalog.Find(architecture)
-                : family == "llama.cpp" ? Find(architecture) : null;
+                : family == Inkling2RuntimeFamily
+                    ? FindInkling2(architecture)
+                    : family == "llama.cpp" ? Find(architecture) : null;
 
     /// <summary>
     /// Resolves a runtime id from an already-installed receipt, including a retired
@@ -262,6 +274,7 @@ public static partial class LlamaRuntimeCatalog
             : s_variants.SingleOrDefault(variant => string.Equals(variant.Id, id, StringComparison.Ordinal))
                 ?? (string.Equals(BonsaiRuntimeCatalog.X64.Id, id, StringComparison.Ordinal) ? BonsaiRuntimeCatalog.X64 : null)
                 ?? (string.Equals(s_nemotronBoltArm64.Id, id, StringComparison.Ordinal) ? s_nemotronBoltArm64 : null)
+                ?? FindInstalledInkling2(id)
                 ?? s_legacyVariants.SingleOrDefault(variant => string.Equals(variant.Id, id, StringComparison.Ordinal));
 
     private static IReadOnlyList<LlamaRuntimeFile> X64RuntimeFiles() =>

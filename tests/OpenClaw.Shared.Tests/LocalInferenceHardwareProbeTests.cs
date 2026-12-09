@@ -44,7 +44,7 @@ public sealed class LocalInferenceHardwareProbeTests(ITestOutputHelper output)
 
         public CudaDriverAvailability TryInitialize() => _reader.TryInitialize();
         public int? TryReadDeviceCount() => _reader.TryReadDeviceCount();
-        public int? TryReadCudaMajorVersion() => _reader.TryReadCudaMajorVersion();
+        public (int Major, int Minor)? TryReadCudaVersion() => _reader.TryReadCudaVersion();
         public int? TryReadDeviceHandle(int ordinal) => _reader.TryReadDeviceHandle(ordinal);
         public string? TryReadDeviceName(int device) => _reader.TryReadDeviceName(device);
         public string? TryReadDeviceUuid(int device) => _reader.TryReadDeviceUuid(device);

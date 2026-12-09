@@ -136,26 +136,15 @@ public static class LocalInferenceSelector
         if (!hardware.HasNvidiaGpu)
             return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.NoNvidiaGpu);
 
-        LocalModelInfo? model;
-        LocalInferenceRunProfile profile;
-        LocalInferenceModelSelectionOrigin modelSelectionOrigin;
-        string? boundGpuStableId = null;
-        GpuInfo? sparkGpu = hardware.NvidiaGpus.FirstOrDefault(
-            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
+        GpuInfo? sparkGpu = FindRtxSpark(hardware);
         var sparkPick = sparkGpu is null
             ? null
             : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
+        LocalInferenceModelSelectionOrigin modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Explicit;
         if (string.IsNullOrWhiteSpace(requestedModelId))
         {
-            if (sparkPick is not null)
-            {
-                // Bind the plan to this adapter: the SKU table answers "what should
-                // THIS Spark run", so the recipe is only valid on the Spark that
-                // produced it, never on some other GPU eligibility might rank higher.
-                (model, profile) = sparkPick.Value;
-                boundGpuStableId = sparkGpu!.StableId;
-            }
-            else
+            modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Default;
+            if (sparkPick is null)
             {
                 // Either no Spark, or a Spark SKU with no recommended model. In the
                 // latter case the Spark is excluded rather than failing the whole
@@ -172,46 +161,59 @@ public static class LocalInferenceSelector
                         LocalInferenceSelectionFailureCode.NotRecommendedForSku);
                 }
 
-                (runtime, model, profile) = SelectDefaultModelAndProfile(genericHardware, runtime);
+                (LlamaRuntimeVariant genericRuntime, LocalModelInfo genericModel, LocalInferenceRunProfile genericProfile) =
+                    SelectDefaultModelAndProfile(genericHardware, runtime);
+                return LocalInferenceSelectionResult.Selected(
+                    new LocalInferencePlan(genericRuntime, genericModel, genericProfile, modelSelectionOrigin));
             }
 
-            modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Default;
+            // The SKU recommendation resolves exactly like the same id requested
+            // explicitly below: the recipe's own runtime family, its pinned profile
+            // and the binding to this Spark.
+            requestedModelId = sparkPick.Value.Model.Id;
+        }
+
+        LocalModelInfo? model = includeRetiredInstalledModel
+            ? LocalModelCatalog.FindInstalled(requestedModelId)
+            : LocalModelCatalog.Find(requestedModelId);
+        if (model is null)
+            return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.UnknownModel);
+        runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
+        if (runtime is null)
+            return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
+
+        LocalInferenceRunProfile profile;
+        string? boundGpuStableId = null;
+        if (sparkPick is { } recommended &&
+            string.Equals(recommended.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            // Setup persists the recommended model id and passes it back here, so
+            // the SKU's own recommendation arrives as an explicit request. Re-deriving
+            // its profile through the generic fit-test would silently discard the
+            // pinned profile the SKU table specifies (the 64 GB tier's reduced context
+            // is not the largest that merely fits) and drop the adapter binding.
+            // Bind the plan to this adapter: the SKU table answers "what should
+            // THIS Spark run", so the recipe is only valid on the Spark that
+            // produced it, never on some other GPU eligibility might rank higher.
+            // A request for any other model is a real user override and still uses
+            // the generic fit-test below.
+            profile = recommended.Profile;
+            boundGpuStableId = sparkGpu!.StableId;
         }
         else
         {
-            model = includeRetiredInstalledModel
-                ? LocalModelCatalog.FindInstalled(requestedModelId)
-                : LocalModelCatalog.Find(requestedModelId);
-            if (model is null)
-                return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.UnknownModel);
-            runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
-            if (runtime is null)
-                return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
-            if (sparkPick is { } recommended &&
-                string.Equals(recommended.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                // Setup persists the recommended model id and passes it back here, so
-                // the SKU's own recommendation arrives as an explicit request. Re-deriving
-                // its profile through the generic fit-test would silently discard the
-                // pinned profile the SKU table specifies (the 64 GB tier's reduced context
-                // is not the largest that merely fits) and drop the adapter binding.
-                // A request for any other model is a real user override and still uses
-                // the generic fit-test below.
-                profile = recommended.Profile;
-                boundGpuStableId = sparkGpu!.StableId;
-            }
-            else
-            {
-                profile = SelectBestFittingProfile(hardware, runtime, model, includeRetiredInstalledModel) ??
-                    LocalModelCatalog.GetProfiles(model)[^1];
-            }
-
-            modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Explicit;
+            profile = SelectBestFittingProfile(hardware, runtime, model, includeRetiredInstalledModel) ??
+                LocalModelCatalog.GetProfiles(model)[^1];
         }
 
         return LocalInferenceSelectionResult.Selected(
             new LocalInferencePlan(runtime, model, profile, modelSelectionOrigin, boundGpuStableId));
     }
+
+    /// <summary>The RTX Spark adapter whose SKU table drives default selection, if this host has one.</summary>
+    internal static GpuInfo? FindRtxSpark(HostHardwareInfo hardware) =>
+        hardware.NvidiaGpus.FirstOrDefault(
+            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
 
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(
         HostHardwareInfo hardware,
@@ -256,6 +258,16 @@ public static class LocalInferenceSelector
             new LocalManagedInferenceProfile(runtime, model, profile).Fits(hardware, installed));
 }
 
+/// <summary>How the display driver's CUDA version compares with a runtime's requirement.</summary>
+internal enum DriverCudaSupport
+{
+    Supported = 0,
+    MajorTooLow = 1,
+    /// <summary>The runtime needs the driver's minor version and the probe could not read it.</summary>
+    MinorUnknown = 2,
+    MinorTooLow = 3,
+}
+
 internal static class LocalInferenceQualificationPolicy
 {
     public static bool IsNemotronBolt(LocalModelInfo model) =>
@@ -287,7 +299,26 @@ internal static class LocalInferenceQualificationPolicy
         ArgumentNullException.ThrowIfNull(gpu);
         ArgumentNullException.ThrowIfNull(runtime);
         return HasCompleteFacts(gpu) &&
-            gpu.CudaMajorVersion >= runtime.CudaVersion.Major;
+            GetDriverCudaSupport(gpu, runtime) == DriverCudaSupport.Supported;
+    }
+
+    /// <summary>
+    /// Compares the CUDA version the display driver reports with the one the runtime was
+    /// built against. Every runtime needs the driver's major version. Only a runtime that
+    /// sets <see cref="LlamaRuntimeVariant.RequiresDriverCudaMinorVersion"/> also needs the
+    /// minor version, and for it an unread minor version never counts as supported.
+    /// </summary>
+    internal static DriverCudaSupport GetDriverCudaSupport(GpuInfo gpu, LlamaRuntimeVariant runtime)
+    {
+        if (gpu.CudaMajorVersion < runtime.CudaVersion.Major)
+            return DriverCudaSupport.MajorTooLow;
+        if (!runtime.RequiresDriverCudaMinorVersion || gpu.CudaMajorVersion > runtime.CudaVersion.Major)
+            return DriverCudaSupport.Supported;
+        if (gpu.CudaMinorVersion is not { } minorVersion)
+            return DriverCudaSupport.MinorUnknown;
+        return minorVersion < runtime.CudaVersion.Minor
+            ? DriverCudaSupport.MinorTooLow
+            : DriverCudaSupport.Supported;
     }
 
     public static long GetRequiredMemoryBytes(

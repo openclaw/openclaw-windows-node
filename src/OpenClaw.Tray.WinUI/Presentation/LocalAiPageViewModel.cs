@@ -559,7 +559,7 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         var options = new List<LocalAiModelOption>();
         if (installedPlan is not null)
             options.Add(ToOption(installedPlan, recommendedId, isCurrent: true));
-        foreach (LocalInferencePlan plan in LocalInferenceEligibility.OfferedPlans(id => LocalInferenceEligibility.Evaluate(hardware, id)))
+        foreach (LocalInferencePlan plan in LocalInferenceEligibility.OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id)))
         {
             if (!string.Equals(plan.Model.Id, installedPlan?.Model.Id, StringComparison.OrdinalIgnoreCase))
                 options.Add(ToOption(plan, recommendedId, isCurrent: false));
