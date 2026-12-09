@@ -474,7 +474,7 @@ public sealed partial class LocalAiSetupControl : UserControl
         _suppressLocalAiSelection = true;
         LocalAiModelSelector.Items.Clear();
         int selectedIndex = -1;
-        LocalInferencePlan[] offered = LocalInferenceEligibility.OfferedPlans(EvaluateLocalAiModel).ToArray();
+        LocalInferencePlan[] offered = LocalInferenceEligibility.OfferedPlans(_localAiHardware!, EvaluateLocalAiModel).ToArray();
         (LocalModelInfo Model, LocalInferencePlan Plan)[] fittingModels =
             (_localAiPinnedPlan is { Model.CustomRecipe: not null } pinned ? offered.Prepend(pinned) : offered)
             .Select(plan => (plan.Model, plan))

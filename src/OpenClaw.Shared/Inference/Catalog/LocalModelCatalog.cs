@@ -480,6 +480,8 @@ public static partial class LocalModelCatalog
                 MinimumSystemMemoryBytes: 16L * 1024 * 1024 * 1024,
                 MinimumFreeDiskBytes: 8L * 1024 * 1024 * 1024),
             CreateNemotronBolt(),
+            CreateInkling2MiniIq3Xxs(),
+            CreateInkling2MiniQ4KXl(),
         });
 
     // Retired from new installs and never offered, recommended, or selectable.
@@ -545,6 +547,8 @@ public static partial class LocalModelCatalog
                         ? CreateNemotronBoltProfiles()
                         : string.Equals(model.Id, Qwen4_35BModelId, StringComparison.Ordinal)
                             ? CreateQwen4Profiles(model)
+                        : IsInkling2Mini(model.Id)
+                            ? CreateInkling2MiniProfiles()
                             : CreateProfiles(model))))
             .Concat(s_legacyModels
                 .Select(model => (model, profiles: Array.AsReadOnly(

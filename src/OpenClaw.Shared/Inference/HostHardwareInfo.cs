@@ -43,6 +43,10 @@ public enum GpuVendor
 /// Major version of the CUDA driver API the display driver supports, when known.
 /// </param>
 /// <param name="StableId">A CUDA driver-provided stable adapter identifier.</param>
+/// <param name="CudaMinorVersion">
+/// Minor version of the CUDA driver API the display driver supports, when known. Only a
+/// runtime that sets <c>LlamaRuntimeVariant.RequiresDriverCudaMinorVersion</c> consults it.
+/// </param>
 public sealed record GpuInfo(
     GpuVendor Vendor,
     string Name,
@@ -52,7 +56,8 @@ public sealed record GpuInfo(
     long? FreeSharedGpuMemoryBytes = null,
     string? DriverVersion = null,
     int? CudaMajorVersion = null,
-    string? StableId = null)
+    string? StableId = null,
+    int? CudaMinorVersion = null)
 {
     /// <summary>
     /// True for an RTX Spark unified-memory adapter (e.g. "NVIDIA RTX Spark

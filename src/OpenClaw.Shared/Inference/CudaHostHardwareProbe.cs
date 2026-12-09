@@ -10,7 +10,7 @@ internal interface ICudaDeviceReader
 {
     CudaDriverAvailability TryInitialize();
     int? TryReadDeviceCount();
-    int? TryReadCudaMajorVersion();
+    (int Major, int Minor)? TryReadCudaVersion();
     int? TryReadDeviceHandle(int ordinal);
     string? TryReadDeviceName(int device);
     string? TryReadDeviceUuid(int device);
@@ -24,7 +24,7 @@ internal sealed class NvcudaDeviceReader : ICudaDeviceReader
 
     public int? TryReadDeviceCount() => NvcudaDriver.TryReadDeviceCount();
 
-    public int? TryReadCudaMajorVersion() => NvcudaDriver.TryReadCudaMajorVersion();
+    public (int Major, int Minor)? TryReadCudaVersion() => NvcudaDriver.TryReadCudaVersion();
 
     public int? TryReadDeviceHandle(int ordinal) => NvcudaDriver.TryReadDeviceHandle(ordinal);
 
@@ -123,21 +123,21 @@ public sealed class CudaHostHardwareProbe : IHostHardwareProbe
         if (devices <= 0)
             return [];
 
-        int? cudaMajorVersion = Read(() => _reader.TryReadCudaMajorVersion());
+        (int Major, int Minor)? cudaVersion = Read(() => _reader.TryReadCudaVersion());
 
         return Enumerable.Range(0, devices)
-            .Select(ordinal => CaptureGpu(ordinal, cudaMajorVersion))
+            .Select(ordinal => CaptureGpu(ordinal, cudaVersion))
             .ToList();
     }
 
-    private GpuInfo CaptureGpu(int ordinal, int? cudaMajorVersion)
+    private GpuInfo CaptureGpu(int ordinal, (int Major, int Minor)? cudaVersion)
     {
         // Contained per device so one failing device or entry point cannot
         // discard the devices that read cleanly.
         try
         {
             if (_reader.TryReadDeviceHandle(ordinal) is not { } device)
-                return Unidentified(cudaMajorVersion);
+                return Unidentified(cudaVersion);
 
             // Every fact is read independently so one failure cannot discard the
             // others, and a missing UUID keeps the device visible as incomplete
@@ -145,8 +145,9 @@ public sealed class CudaHostHardwareProbe : IHostHardwareProbe
             var identifiedGpu = new GpuInfo(
                 GpuVendor.Nvidia,
                 Read(() => _reader.TryReadDeviceName(device)) ?? UnidentifiedGpuName,
-                CudaMajorVersion: cudaMajorVersion,
-                StableId: Read(() => _reader.TryReadDeviceUuid(device)));
+                CudaMajorVersion: cudaVersion?.Major,
+                StableId: Read(() => _reader.TryReadDeviceUuid(device)),
+                CudaMinorVersion: cudaVersion?.Minor);
 
             if (Read(() => _reader.TryReadMemoryInfo(device)) is not { } memory)
             {
@@ -161,7 +162,7 @@ public sealed class CudaHostHardwareProbe : IHostHardwareProbe
         }
         catch
         {
-            return Unidentified(cudaMajorVersion);
+            return Unidentified(cudaVersion);
         }
     }
 
@@ -176,6 +177,10 @@ public sealed class CudaHostHardwareProbe : IHostHardwareProbe
         try { return read(); } catch { return null; }
     }
 
-    private static GpuInfo Unidentified(int? cudaMajorVersion = null) =>
-        new(GpuVendor.Nvidia, UnidentifiedGpuName, CudaMajorVersion: cudaMajorVersion);
+    private static GpuInfo Unidentified((int Major, int Minor)? cudaVersion = null) =>
+        new(
+            GpuVendor.Nvidia,
+            UnidentifiedGpuName,
+            CudaMajorVersion: cudaVersion?.Major,
+            CudaMinorVersion: cudaVersion?.Minor);
 }

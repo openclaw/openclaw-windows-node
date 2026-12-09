@@ -37,6 +37,8 @@ internal static class NvcudaDriver
     internal const int CudaUuidSize = 16;
 
     private const int DeviceNameCapacity = 256;
+    private const int CudaDriverVersionMajorFactor = 1000;
+    private const int CudaDriverVersionMinorFactor = 10;
 
     /// <summary>
     /// Classifies CUDA driver availability. Only <see cref="CudaDriverAvailability.Absent"/>
@@ -72,12 +74,22 @@ internal static class NvcudaDriver
     internal static int? TryReadDeviceHandle(int ordinal) =>
         TryNative(() => CuDeviceGet(out int device, ordinal) == CudaSuccess ? device : (int?)null, null);
 
-    internal static int? TryReadCudaMajorVersion() =>
+    internal static (int Major, int Minor)? TryReadCudaVersion() =>
         TryNative(
-            () => CuDriverGetVersion(out int driverVersion) == CudaSuccess && driverVersion > 0
-                ? driverVersion / 1000
-                : (int?)null,
+            () => CuDriverGetVersion(out int driverVersion) == CudaSuccess
+                ? ParseCudaDriverVersion(driverVersion)
+                : null,
             null);
+
+    /// <summary>
+    /// Splits the <c>cuDriverGetVersion</c> encoding (<c>major * 1000 + minor * 10</c>,
+    /// for example 13050 for CUDA 13.5) into its parts, or null when it is not positive.
+    /// </summary>
+    internal static (int Major, int Minor)? ParseCudaDriverVersion(int driverVersion) =>
+        driverVersion > 0
+            ? (driverVersion / CudaDriverVersionMajorFactor,
+                driverVersion % CudaDriverVersionMajorFactor / CudaDriverVersionMinorFactor)
+            : null;
 
     internal static string? TryReadDeviceName(int device) =>
         TryNative(

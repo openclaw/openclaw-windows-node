@@ -40,7 +40,7 @@ public class LocalInferenceCommitBudgetTests
     {
         public CudaDriverAvailability TryInitialize() => CudaDriverAvailability.Ready;
         public int? TryReadDeviceCount() => 1;
-        public int? TryReadCudaMajorVersion() => 13;
+        public (int Major, int Minor)? TryReadCudaVersion() => (13, 4);
         public int? TryReadDeviceHandle(int ordinal) => 0;
         public string? TryReadDeviceName(int device) => "NVIDIA RTX Spark N1X";
         public string? TryReadDeviceUuid(int device) => "GPU-commit-budget";

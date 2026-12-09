@@ -14,6 +14,8 @@ public enum LocalInferenceUnavailableReasonKind
     Unknown,
     InsufficientSystemMemory,
     InsufficientDiskSpace,
+    /// <summary>The NVIDIA driver must be updated to provide the CUDA version the model's runtime needs.</summary>
+    DriverCudaVersionTooOld,
 }
 
 /// <summary>
@@ -30,7 +32,8 @@ public sealed record LocalInferenceUnavailableReason(
     string? DetectedDriverVersion,
     string MinimumDriverVersion,
     double RequiredSystemGigabytes = 0,
-    double RequiredDiskGigabytes = 0);
+    double RequiredDiskGigabytes = 0,
+    string? RequiredCudaVersion = null);
 
 public static class LocalInferenceEligibilityDiagnostics
 {
@@ -60,6 +63,8 @@ public static class LocalInferenceEligibilityDiagnostics
                     LocalInferenceUnavailableReasonKind.InsufficientSystemMemory,
                 LocalInferenceEligibilityFailureCode.InsufficientDiskSpace =>
                     LocalInferenceUnavailableReasonKind.InsufficientDiskSpace,
+                LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld =>
+                    LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld,
                 _ => LocalInferenceUnavailableReasonKind.Unknown,
             },
         };
@@ -72,8 +77,12 @@ public static class LocalInferenceEligibilityDiagnostics
             eligibility.SelectedGpu?.DriverVersion,
             LocalInferenceEligibility.MinimumNvidiaDriverVersion.ToString(),
             ToGigabytes(eligibility.RequiredSystemMemoryBytes),
-            ToGigabytes(eligibility.RequiredDiskBytes));
+            ToGigabytes(eligibility.RequiredDiskBytes),
+            eligibility.Plan?.Runtime.CudaVersion.ToString(CudaVersionFieldCount));
     }
+
+    // CUDA versions are shown as major.minor, for example "13.5".
+    private const int CudaVersionFieldCount = 2;
 
     private static double ToGigabytes(long bytes) => bytes / (1024d * 1024d * 1024d);
 }
