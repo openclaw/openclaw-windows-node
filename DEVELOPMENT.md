@@ -151,7 +151,7 @@ OpenClaw.*.Tests  ──test──▶  corresponding shared, connection, tray, s
 | **Connection Management** | `OpenClaw.Connection/` | Gateway registry, credential precedence, pairing, tunnels, and reconnect policy |
 | **Notification System** | `OpenClaw.Tray.WinUI/App.xaml.cs` | Event routing, toast notifications, classification |
 | **WebView2 Integration** | `OpenClaw.Tray.WinUI/Pages/ChatPage.xaml.cs`, `OpenClaw.Tray.WinUI/Helpers/GatewayChatHelper.cs` | Optional Workspace web-chat fallback with lifecycle and navigation guards |
-| **Tray Icon Management** | `OpenClaw.Tray.WinUI/Helpers/IconHelper.cs` | GDI handle management, dynamic icon generation |
+| **Tray Icon Management** | `OpenClaw.Tray.WinUI/Services/TrayController.cs`, `OpenClaw.Tray.WinUI/Helpers/StatusBadgeIconFactory.cs` | Tray icon lifetime, status-badged icon generation |
 | **Session Tracking** | `OpenClaw.Shared/OpenClawGatewayClient.cs` | Session state, activity tracking, polling |
 | **Settings & Logging** | `OpenClaw.Tray.WinUI/Services/` | JSON settings persistence, file rotation logging |
 
@@ -820,44 +820,6 @@ The shared WebView2 profile and browser dependencies remain in use by chat and
 other app surfaces. Removing the retired popup does not delete profile data,
 conversation history, drafts, or Gateway credentials. Workspace close/reopen
 cleans up its mounted host without changing the app-owned provider lifetime.
-
-### GDI Handle Management
-
-The tray icon system uses GDI handles for icon creation. Proper management prevents handle leaks:
-
-**Icon Creation Pattern:**
-```csharp
-// Create bitmap
-using var bitmap = new Bitmap(16, 16);
-using var graphics = Graphics.FromImage(bitmap);
-graphics.DrawSomething(...);
-
-// Convert to icon (creates GDI handle)
-var hIcon = bitmap.GetHicon();
-var icon = Icon.FromHandle(hIcon);
-
-// Clone to own the data
-var result = (Icon)icon.Clone();
-
-// CRITICAL: Destroy the GDI handle
-DestroyIcon(hIcon);
-
-return result;
-```
-
-**Why This Matters:**
-- GDI handles are a limited system resource (10,000 per process on Windows)
-- Not calling `DestroyIcon()` causes handle leaks
-- Each tray icon update could leak a handle without proper cleanup
-- The pattern: Create → Clone → Destroy ensures we own the icon data and release the GDI handle
-
-**Caching:**
-Icons are cached to avoid repeated GDI operations:
-```csharp
-private static Icon? _connectedIcon;
-private static Icon? _disconnectedIcon;
-// ... etc
-```
 
 ### Session Tracking and Polling
 
