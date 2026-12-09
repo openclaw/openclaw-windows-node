@@ -786,6 +786,6 @@ internal static class ChatEventMapper
             return SanitizeGatewayErrorText(error);
 
         var message = StringProperty(evt.Data, "message");
-        return string.IsNullOrWhiteSpace(message) ? "Agent error" : message;
+        return string.IsNullOrWhiteSpace(message) ? "Agent error" : SanitizeGatewayErrorText(message);
     }
 }

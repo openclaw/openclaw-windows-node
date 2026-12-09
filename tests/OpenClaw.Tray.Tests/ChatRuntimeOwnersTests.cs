@@ -1211,6 +1211,30 @@ public sealed class ChatEventMapperTests
         Assert.NotEqual("Agent error", text);
     }
 
+    [Theory]
+    [InlineData("lifecycle", "phase")]
+    [InlineData("job", "state")]
+    public void Map_ErrorRedactsCredentialInMessageFallback(string stream, string stateField)
+    {
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            [stateField] = "error",
+            ["message"] = "api_key=shortsecret at https://gateway.example/path?token=querysecret",
+        }));
+
+        var mapped = ChatEventMapper.Map(new AgentEventInfo
+        {
+            Stream = stream,
+            SessionKey = "main",
+            Data = document.RootElement.Clone(),
+        });
+
+        var text = Assert.IsType<ChatErrorEvent>(mapped.Event).Text;
+        Assert.DoesNotContain("shortsecret", text);
+        Assert.DoesNotContain("querysecret", text);
+        Assert.StartsWith("api_key=", text);
+    }
+
     [Fact]
     public void Map_LifecycleErrorRedactsBareProviderKeyInGatewayExplanation()
     {
