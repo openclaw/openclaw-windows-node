@@ -5279,10 +5279,10 @@ Open Channels in the web dashboard.</value>
     <value>The Gateway record does not match the current session.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
-    <value>The package could not read the saved Gateway record.</value>
+    <value>The package could not read the saved Gateway record. Run clawctl collect-logs to create a local diagnostics archive.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
-    <value>Host records could not be confirmed.</value>
+    <value>Host records could not be confirmed. Try the check again. If it still fails, run clawctl collect-logs to create a local diagnostics archive.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
     <value>Saved setting: automatic Gateway startup is on.</value>

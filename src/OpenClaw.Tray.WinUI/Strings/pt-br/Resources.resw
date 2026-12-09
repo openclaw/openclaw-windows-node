@@ -5248,10 +5248,10 @@ Abrir Canais no painel web.</value>
     <value>O registro do Gateway não corresponde à sessão atual.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
-    <value>O pacote não conseguiu ler o registro salvo do Gateway.</value>
+    <value>O pacote não conseguiu ler o registro salvo do Gateway. Execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
-    <value>Não foi possível confirmar os registros do host.</value>
+    <value>Não foi possível confirmar os registros do host. Tente verificar novamente. Se a falha persistir, execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
     <value>Configuração salva: inicialização automática do Gateway ativada.</value>

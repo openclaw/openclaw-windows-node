@@ -5271,10 +5271,10 @@
     <value>网关记录与当前会话不匹配。</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
-    <value>软件包无法读取已保存的网关记录。</value>
+    <value>软件包无法读取已保存的网关记录。请运行 clawctl collect-logs 创建本地诊断归档。</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
-    <value>无法确认主机记录。</value>
+    <value>无法确认主机记录。请重试。如果仍然失败，请运行 clawctl collect-logs 创建本地诊断归档。</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
     <value>已保存的设置：网关自动启动已开启。</value>

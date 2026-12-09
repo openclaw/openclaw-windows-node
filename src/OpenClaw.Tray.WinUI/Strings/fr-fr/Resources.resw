@@ -5271,10 +5271,10 @@ Ouvrir Canaux dans le tableau de bord web.</value>
     <value>Les données de la passerelle ne correspondent pas à la session actuelle.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
-    <value>Le paquet n’a pas pu lire les données enregistrées de la passerelle.</value>
+    <value>Le paquet n’a pas pu lire les données enregistrées de la passerelle. Exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
-    <value>Impossible de confirmer les données de l’hôte.</value>
+    <value>Impossible de confirmer les données de l’hôte. Réessayez. Si le problème persiste, exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
   </data>
   <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
     <value>Paramètre enregistré : démarrage automatique de la passerelle activé.</value>

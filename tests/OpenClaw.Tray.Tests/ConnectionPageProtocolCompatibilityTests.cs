@@ -351,6 +351,8 @@ public sealed class ConnectionPageProtocolCompatibilityTests
 
             foreach (var key in keys)
                 Assert.False(string.IsNullOrWhiteSpace(GetResourceValue(document, key)), $"{locale} is missing {key}");
+            foreach (var failure in new[] { "ConnectionPage_GatewayRecordsUnreadable", "ConnectionPage_GatewayRecordsUnavailable" })
+                Assert.Contains("clawctl collect-logs", GetResourceValue(document, failure), StringComparison.Ordinal);
         }
     }
 
