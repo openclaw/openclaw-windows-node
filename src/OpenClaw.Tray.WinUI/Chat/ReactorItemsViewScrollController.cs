@@ -94,7 +94,8 @@ file sealed class ItemsViewVerticalScrollControllerHandler
         else
         {
             positioner.TailVisibilityChanged = newElement.TailVisibilityChanged;
-            positioner.HistoryNavigation.Update(newElement.HistoryAnchors);
+            if (!oldElement.HistoryAnchors.SequenceEqual(newElement.HistoryAnchors))
+                positioner.HistoryNavigation.Update(newElement.HistoryAnchors);
             positioner.UpdateContentRevision(newElement.ContentRevision);
             if (!string.Equals(oldElement.InitialTailRequestKey, newElement.InitialTailRequestKey, StringComparison.Ordinal))
                 positioner.Request(
@@ -312,6 +313,9 @@ file sealed class InitialTailPositioner : IDisposable
         {
             _tailNavigationQueue.Clear();
             StopLandingVerification();
+            // A pending correction's dispatch returns early without rows; a stale flag would
+            // otherwise keep later growth from spending its bounded correction budget.
+            _tailCorrectionPending = false;
             if (_initialPending)
             {
                 _version++;
@@ -816,7 +820,7 @@ file sealed class InitialTailPositioner : IDisposable
                 && args.NewSize.Height == args.PreviousSize.Height))
             return;
 
-        _reflowCorrection.Arm();
+        _reflowCorrection.ViewportResized();
         if (_scrollView is { } scrollView)
             ObserveGeometry(scrollView);
     }
@@ -830,7 +834,8 @@ file sealed class InitialTailPositioner : IDisposable
             _verification.TailGrew();
             _reflowCorrection.ArmForExtentGrowth(
                 _following, IsAtBottom(sender), _initialPending,
-                _disclosureAnchored || _readerAnchored || _readerBringCorrelationId is not null);
+                _disclosureAnchored || _readerAnchored || _readerBringCorrelationId is not null,
+                correctionPending: _tailCorrectionPending);
         }
         _extentHeight = extentHeight;
         ObserveGeometry(sender);

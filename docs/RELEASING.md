@@ -18,6 +18,51 @@ packages with their matching public certificates, provenance metadata, and
 installation instructions. Unsigned Store packages stay in Actions for manual
 Partner Center submission.
 
+## Companion and Gateway coordination matrix
+
+Use this matrix to distinguish which Gateway channel belongs with a Companion
+build from where each product is distributed. It records the intended release
+coordination, not a guarantee that every installed Companion automatically
+selects or installs that Gateway.
+
+| Companion build or distribution | Corresponding Gateway source or distribution |
+|---|---|
+| Development build from current `main` | npm `latest` |
+| GitHub alpha release | GitHub Gateway packaging beta release |
+| Windows app Store beta flight | Gateway Store beta flight |
+| GitHub stable release (including stable corrections) | GitHub Gateway packaging stable release |
+| Windows app Store public/stable release | Gateway Store public/stable release |
+
+GitHub alpha/stable and Store beta/public are separate release surfaces.
+Their publishing relationships are:
+
+| GitHub source release | Microsoft Store destination |
+|---|---|
+| Companion alpha from `openclaw/openclaw-windows-node` | OpenClaw Windows app beta flight |
+| Companion stable/correction from `openclaw/openclaw-windows-node` | OpenClaw Windows app public/stable listing |
+| Gateway packaging beta from `openclaw/openclaw-windows-packaging` | OpenClaw Gateway beta flight |
+| Gateway packaging stable from `openclaw/openclaw-windows-packaging` | OpenClaw Gateway public/stable listing |
+
+The central publisher in `openclaw/releases` calls the Store beta-flight
+destination `development` and the public destination `production`, with product
+keys `companion` and `gateway`. These API names do not rename a Companion alpha
+to beta or make a GitHub release a Store-distributed package. See
+[Store publication](MICROSOFT_STORE.md) for authorization and activation gates.
+
+Companion versions, Gateway packaging versions, and the Gateway payload versions
+inside those packages are distinct identities. This channel mapping does not
+require matching version numbers or decide whether a Companion release pins an
+exact packaging release or tracks the newest release in its channel.
+That exact-version selection policy remains undecided. Current development
+selectors and WSL behavior are documented below; this matrix does not change
+them or switch an existing remote Gateway.
+
+GitHub publication does not establish Store availability. Certification and
+rollout can lag independently for each product and flight, so corresponding
+channels may temporarily expose different versions. Record the exact Companion
+version, packaging tag/package version, Gateway payload version, distribution
+channel, and available proof when qualifying a pair.
+
 ## Gateway compatibility channels
 
 Keep Companion development and compatibility fixes on one branch. There is no
@@ -421,6 +466,21 @@ assigned above; UI tests with fake operations are not package-boundary or real
 migration proof.
 
 ## Promote a published alpha to stable
+
+Every Tuesday at **18:00 UTC** (10 AM Pacific standard time, 11 AM Pacific
+daylight time), **Actions > Weekly stable promotion** selects the most recently
+published, non-draft canonical alpha release and dispatches **Promote alpha to
+stable** on main with `prepare=true`. It skips when no alpha exists or that
+alpha's version line is already stable.
+Selection uses publication time, not GitHub's stable-only Latest marker. If the
+selected alpha fails the existing eligibility checks, the run fails rather than
+silently selecting an older alpha.
+
+The scheduler only requests preparation. The request uses the same serialized
+promotion workflow, source/CI validation, rebuild, signing, and **stable-release**
+release-manager approval as manual preparation. It never approves publication. A pending approval is not cancelled
+by the next scheduled run. Store publication remains a separate central
+approval described in [Microsoft Store publication](MICROSOFT_STORE.md).
 
 Use **Actions > Promote alpha to stable**, on **main**, to select a published
 `vX.Y.Z-alpha.N` candidate. This is an additional supported release path: it
@@ -1020,8 +1080,9 @@ Signing on those allowlists. Because these are NTFS hardlinks, signing the
 staged file signs the real payload file.
 
 After signing, CI verifies the actual payload directory, not the staging folder.
-If hardlink signing does not affect the payload, the verifier fails before
-release artifacts are created.
+The verifier checks the OpenClaw signature on first-party binaries and the
+Microsoft signature on the bundled Reactor assemblies before creating release
+artifacts.
 
 ## Expected release workflow jobs
 

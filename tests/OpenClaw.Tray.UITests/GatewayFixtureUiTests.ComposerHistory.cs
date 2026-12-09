@@ -162,6 +162,11 @@ public sealed partial class GatewayFixtureUiTests
                         request.Method == "chat.send" &&
                         request.SessionKey == createdKey)),
                     "first send to the materialized Gateway session");
+                await WaitUiAsync(run, () =>
+                    FindById(run, "ChatComposerInput") is { } current &&
+                    ((ValuePattern)current.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.Length == 0,
+                    "submitted text cleared while the send is pending");
+                await CaptureIfRequestedAsync(run, "composer-cleared-before-acceptance.png");
 
                 await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceNavHome"),
                     "navigate Home while send is pending");

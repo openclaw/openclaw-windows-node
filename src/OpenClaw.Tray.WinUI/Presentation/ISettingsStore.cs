@@ -75,6 +75,7 @@ public interface ISettingsEditor
     int DesktopCompanionScalePercent { set; }
     string NotificationSound { set; }
     string AppTheme { set; }
+    OpenClaw.Shared.Themes.AppearanceSettings Appearance { set; }
 
     /// <summary>Writes the raw diagnostics override (null clears it back to the computed default).</summary>
     bool? ShowDiagnosticsOverride { set; }
@@ -107,12 +108,17 @@ public interface ISettingsEditor
     bool VoiceTtsEnabled { set; }
     bool ShowChatToolCalls { set; }
     bool ShowChatThinking { set; }
+    bool OpenChatLinksExternally { set; }
+    bool ShowChatLinkPreviews { set; }
 
     /// <summary>
     /// Pins or unpins one page for a saved-Gateway scope, applied to the live persisted list inside the
     /// store update so disjoint edits are never lost. UI-only: never requires a runtime capability reload.
     /// </summary>
     void SetPagePinned(string scopeKey, string tag, bool pinned);
+
+    /// <summary>Remembers the Home tab the user selected for a saved-Gateway scope. UI-only.</summary>
+    void SetHomeTab(string? scopeKey, WorkspaceHomeTab tab);
 }
 
 /// <summary>
@@ -135,6 +141,7 @@ public sealed record SettingsSnapshot
         DesktopCompanionScalePercent = OpenClaw.Shared.DesktopCompanionScale.Normalize(data.DesktopCompanionScalePercent),
         NotificationSound = data.NotificationSound ?? "Default",
         AppTheme = SettingsManager.NormalizeAppTheme(data.AppTheme),
+        Appearance = data.Appearance ?? OpenClaw.Shared.Themes.AppearanceSettings.Default,
         ShowDiagnosticsEffective = data.ShowDiagnostics ?? Helpers.DiagnosticsGate.BuildDefault,
         NotifyHealth = data.NotifyHealth,
         NotifyUrgent = data.NotifyUrgent,
@@ -166,9 +173,13 @@ public sealed record SettingsSnapshot
         LocationConsentGiven = data.LocationConsentGiven,
         ShowChatToolCalls = data.ShowChatToolCalls,
         ShowChatThinking = data.ShowChatThinking,
+        OpenChatLinksExternally = data.OpenChatLinksExternally,
+        ShowChatLinkPreviews = data.ShowChatLinkPreviews,
         PinnedPagesByGateway = data.PinnedPagesByGateway?.ToImmutableDictionary(
             entry => entry.Key, entry => entry.Value.ToImmutableArray(), StringComparer.Ordinal) ??
             ImmutableDictionary<string, ImmutableArray<string>>.Empty,
+        HomeTabByGateway = data.HomeTabByGateway?.ToImmutableDictionary(StringComparer.Ordinal) ??
+            ImmutableDictionary<string, string>.Empty,
     };
 
     public OpenClaw.Shared.SystemRunFilesystemScope? SystemRunFilesystemScope { get; init; }
@@ -183,6 +194,7 @@ public sealed record SettingsSnapshot
     public int DesktopCompanionScalePercent { get; init; } = OpenClaw.Shared.DesktopCompanionScale.DefaultPercent;
     public string NotificationSound { get; init; } = "Default";
     public string AppTheme { get; init; } = "System";
+    public OpenClaw.Shared.Themes.AppearanceSettings Appearance { get; init; } = OpenClaw.Shared.Themes.AppearanceSettings.Default;
 
     /// <summary>The effective diagnostics visibility (override applied over the computed default).</summary>
     public bool ShowDiagnosticsEffective { get; init; }
@@ -220,6 +232,8 @@ public sealed record SettingsSnapshot
 
     public bool ShowChatToolCalls { get; init; }
     public bool ShowChatThinking { get; init; } = true;
+    public bool OpenChatLinksExternally { get; init; }
+    public bool ShowChatLinkPreviews { get; init; }
 
     /// <summary>Immutable copy of the local sidebar page pins keyed by Gateway scope.</summary>
     public System.Collections.Immutable.ImmutableDictionary<string, System.Collections.Immutable.ImmutableArray<string>> PinnedPagesByGateway { get; init; } =
@@ -227,4 +241,10 @@ public sealed record SettingsSnapshot
 
     public System.Collections.Immutable.ImmutableArray<string> PinnedPagesFor(string? gatewayId) =>
         PinnedPagesByGateway.TryGetValue(PinnedPages.ScopeKey(gatewayId), out var pins) ? pins : PinnedPages.DefaultPins;
+
+    /// <summary>Last user-selected Home tab keyed by Gateway scope (raw tags; unknown tags read as Home).</summary>
+    public ImmutableDictionary<string, string> HomeTabByGateway { get; init; } = ImmutableDictionary<string, string>.Empty;
+
+    public WorkspaceHomeTab HomeTabFor(string? gatewayId) =>
+        WorkspaceHomeTabs.Parse(HomeTabByGateway.TryGetValue(PinnedPages.ScopeKey(gatewayId), out var tag) ? tag : null);
 }

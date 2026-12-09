@@ -217,16 +217,66 @@ public sealed class WorkspaceNavigationTests
     }
 
     [Fact]
-    public void Workspace_OnlyHomeAndFooterNotificationsHaveRoutableDestinations()
+    public void Workspace_OnlyHomeTabsAndFooterNotificationsHaveRoutableDestinations()
     {
-        Assert.Equal(new[] { WorkspacePageId.Home, WorkspacePageId.Notifications, WorkspacePageId.Settings },
+        Assert.Equal(new[] { WorkspacePageId.Home, WorkspacePageId.Notifications, WorkspacePageId.Settings, WorkspacePageId.AskOpenClaw },
             Enum.GetValues<WorkspacePageId>());
-        Assert.Equal(new[] { "home", "notifications" }, WorkspaceNavigation.Routes.Keys);
+        Assert.Equal(new[] { "home", "notifications", "ask-openclaw" }, WorkspaceNavigation.Routes.Keys);
         foreach (var (tag, page) in WorkspaceNavigation.Routes)
         {
             Assert.True(WorkspaceNavigation.TryResolveWorkspace($"workspace:{tag}", out var destination));
             Assert.Equal(page, destination.Page);
         }
+    }
+
+    [Fact]
+    public void AskTab_IsAnAppDestinationThatNeverReplacesTheRememberedChat()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+        history.Navigate(WorkspaceDestination.Settings("connection"));
+
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.AppDestination.Page);
+        Assert.Equal("agent:main:main", history.ChatDestination.SessionKey);
+        Assert.True(history.GoBack());
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.Current.Page);
+        Assert.True(history.GoBack());
+        Assert.Equal("agent:main:main", history.Current.SessionKey);
+        Assert.True(history.GoForward());
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.Current.Page);
+    }
+
+    [Fact]
+    public void SelectingAChatWhileAskTabIsShown_RemembersItWithoutLeavingTheTab()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+
+        history.SelectChatSession("agent:main:other");
+
+        Assert.Equal(WorkspacePageId.AskOpenClaw, history.Current.Page);
+        Assert.Equal("agent:main:other", history.ChatDestination.SessionKey);
+    }
+
+    [Fact]
+    public void PruningAskTab_FallsBackWithoutHistoryEntryAndDropsBackForwardEntries()
+    {
+        var history = new WorkspaceNavigationHistory();
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+        history.Navigate(new(WorkspacePageId.Home, "agent:main:main"));
+        history.Navigate(new(WorkspacePageId.AskOpenClaw));
+
+        Assert.True(history.PruneAskOpenClaw(new(WorkspacePageId.Home, "agent:main:main")));
+
+        Assert.Equal(WorkspacePageId.Home, history.Current.Page);
+        Assert.Equal(WorkspacePageId.Home, history.AppDestination.Page);
+        // Collapsing the pruned history leaves no Back entry that repeats the page already shown.
+        while (history.GoBack())
+            Assert.NotEqual(WorkspacePageId.AskOpenClaw, history.Current.Page);
+        Assert.False(history.PruneAskOpenClaw(new(WorkspacePageId.Home)));
     }
 
     public static IEnumerable<object[]> RemovedRoutes() =>
@@ -718,6 +768,29 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("ListenOnceAsync(args, cancellationToken, OnTranscription, OnAudioLevel)", capture);
         Assert.Contains("!cancellationToken.IsCancellationRequested && _pageActive", capture);
         Assert.Contains("generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost)", capture);
+        Assert.Contains("var preview = new VoiceCapturePreviewGate();", capture);
+        Assert.Contains("preview.Complete(", capture);
+    }
+
+    [Fact]
+    public void RemovedChatSession_CannotRestoreItsGatewaySpeechTarget()
+    {
+        var chat = File.ReadAllText(Source("Pages", "ChatPage.xaml.cs"));
+        var speechTarget = chat[chat.IndexOf("onSpeechTargetChanged: sessionKey =>", StringComparison.Ordinal)..
+            chat.IndexOf("onSessionCreated:", StringComparison.Ordinal)];
+        Assert.Contains(
+            "if (_pageActive && !_sessionRemoved && ReferenceEquals(_reactorHost, mountedHost))",
+            speechTarget);
+    }
+
+    [Fact]
+    public void RemovedChatSession_InitializeKeepsRetainedComposerHostHidden()
+    {
+        var chat = File.ReadAllText(Source("Pages", "ChatPage.xaml.cs"));
+        var initialize = chat[chat.IndexOf("internal void Initialize(Window ownerWindow)", StringComparison.Ordinal)..
+            chat.IndexOf("private void OnSpeechStateChanged", StringComparison.Ordinal)];
+
+        Assert.Contains("_reactorHost?.SetHostVisible(!_sessionRemoved);", initialize);
     }
 
     [Fact]
@@ -735,10 +808,13 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("_pendingVoice.Cancel()", suspension);
         Assert.Contains("_reactorHost?.SetHostVisible(false)", suspension);
         Assert.DoesNotContain("DisposeReactorHost();", suspension);
-        Assert.Contains("_reactorHost?.SetHostVisible(true)", chat);
-        Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceTranscript(text)", chat);
-        Assert.Contains("if (IsCurrentCapture()) host?.SetVoiceAudioLevel(level)", chat);
+        Assert.Contains("_reactorHost?.SetHostVisible(!_sessionRemoved)", chat);
+        Assert.Contains("() => host?.SetVoiceTranscript(text)", chat);
+        Assert.Contains("() => host?.SetVoiceAudioLevel(level)", chat);
+        Assert.Contains("preview.Complete(", chat);
         Assert.Contains("e.Key == global::Windows.System.VirtualKey.E ||", workspace);
+        // AltGr is Ctrl+Alt; search must not swallow AltGr text input (#2312).
+        Assert.Contains("else if (ctrl && !alt && (e.Key == global::Windows.System.VirtualKey.K ||", workspace);
         Assert.Contains("(IsSettingsVisible && e.Key == global::Windows.System.VirtualKey.F)", workspace);
     }
 
@@ -1365,6 +1441,8 @@ public sealed class WorkspaceNavigationTests
         var update = code[code.IndexOf("private void UpdateTitleBarActions()", StringComparison.Ordinal)..];
         update = update[..update.IndexOf("\n    }", StringComparison.Ordinal)];
         Assert.Contains("QueueTitleRowLayout();", update);
+        // The Details toggle sits in TitleBar content, where a visibility change alone leaves drag regions stale.
+        Assert.Contains("SessionDetailsToggleButton.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => QueueTitleRowLayout());", code);
         Assert.Contains("TitleBarFooter.HideFlyouts();", update);
         // Title-row placement owns the pass-through refresh after every show/hide or panel geometry change,
         // and withdraws the row while a banner above chat would sit under a joined panel.
@@ -1538,7 +1616,31 @@ public sealed class WorkspaceNavigationTests
         Assert.Contains("Navigate(destination);", exit);
         // A deferred exit resolves its target after the dialog; unavailable pinned pages are pruned first.
         AssertInOrder(exit, "if (DeferWhileModalOpen(ExitSettings)) return;",
+            "if (!HelperAvailable())", "_navigation.PruneAskOpenClaw(ResolveHomeDestination());",
             "PruneUnavailableGatewayHistory();", "var destination = _navigation.AppDestination;");
+
+        var homeTabs = File.ReadAllText(Source("Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var actionChange = homeTabs[homeTabs.IndexOf("private void OnAskConversationChanged", StringComparison.Ordinal)..
+            homeTabs.IndexOf("private void ApplyAskDraft", StringComparison.Ordinal)];
+        Assert.Contains("conversation.TakePendingAction() is { } action && IsAskOpenClawShown()", actionChange);
+        Assert.Contains("Destination.Page == WorkspacePageId.AskOpenClaw", homeTabs);
+        Assert.Contains("ContentHost.Visibility == Visibility.Visible", homeTabs);
+        // Set up AI must reach the active Gateway's model setup; Local AI setup refuses a remote Gateway.
+        Assert.Contains("Action onSetUpAi = () => OpenCompanion(CompanionPageId.DefaultModel);", homeTabs);
+        Assert.DoesNotContain("ShowLocalAiSetup", homeTabs);
+        // Scope comes from the registry, so the client must belong to that same Gateway.
+        Assert.Contains("CurrentApp.ConnectionManager?.CurrentSnapshot.GatewayId == CurrentApp.Registry?.ActiveGatewayId", homeTabs);
+        // Text typed for one Gateway must not stay in the mounted composer after a scope switch.
+        var applyDraft = homeTabs[homeTabs.IndexOf("private void ApplyAskDraft", StringComparison.Ordinal)..
+            homeTabs.IndexOf("private void HandleAskAction", StringComparison.Ordinal)];
+        AssertInOrder(applyDraft, "if (!string.Equals(_askComposerScope, scope, StringComparison.Ordinal))",
+            "chat.ClearComposerDraft();", "chat.TryPrefillDraft(snapshot.Draft);");
+        // Inbox "Open chat" opens the agent's main chat (where exec approvals live), never the remembered tab.
+        var inbox = workspace[workspace.IndexOf("private void OpenGatewayInboxRoute", StringComparison.Ordinal)..
+            workspace.IndexOf("private void OnBack(", StringComparison.Ordinal)];
+        AssertInOrder(inbox, "string.Equals(route, \"chat\", StringComparison.OrdinalIgnoreCase)",
+            "Navigate(new WorkspaceDestination(WorkspacePageId.Home, HomeKey()), preserveConversation: false);");
+        Assert.DoesNotContain("NavigateHome", inbox);
 
         static void AssertInOrder(string source, params string[] fragments)
         {
@@ -2015,6 +2117,9 @@ public sealed class WorkspaceNavigationTests
             new SessionInfo { Key = "agent:main:live", HasActiveRun = true, Status = "done", UpdatedAt = new DateTime(2026, 3, 1) },
             new SessionInfo { Key = "agent:main:legacy", Status = "running", UpdatedAt = new DateTime(2026, 2, 1) },
             new SessionInfo { Key = "agent:main:stale", HasActiveRun = false, Status = "running", UpdatedAt = new DateTime(2026, 1, 1) },
+            new SessionInfo { Key = "agent:main:queue", HasActiveRun = true, Status = "queued" },
+            new SessionInfo { Key = "agent:main:child-work", HasActiveSubagentRun = true, Icon = "book" },
+            new SessionInfo { Key = "agent:main:failure", Status = "timeout", Icon = "unknown-icon" },
         };
 
         var rows = WorkspaceProjection.Sessions(sessions, null, new WorkspaceSessionOrder()).ToDictionary(row => row.Key);
@@ -2022,7 +2127,41 @@ public sealed class WorkspaceNavigationTests
         Assert.True(rows["agent:main:live"].IsWorking);
         Assert.True(rows["agent:main:legacy"].IsWorking);
         Assert.False(rows["agent:main:stale"].IsWorking);
+        Assert.True(rows["agent:main:queue"].IsQueued);
+        Assert.True(rows["agent:main:child-work"].IsWorking);
+        Assert.Equal("book", rows["agent:main:child-work"].Icon);
+        Assert.True(rows["agent:main:failure"].HasRunError);
+        Assert.Null(rows["agent:main:failure"].Icon);
+    }
 
+    [Fact]
+    public void Projection_AwaitingAnswerIsPendingAndConversationScoped()
+    {
+        var sessions = new[]
+        {
+            new SessionInfo { Key = "agent:main:first", AgentId = "main" },
+            new SessionInfo { Key = "agent:main:second", AgentId = "main" },
+        };
+        ChatQuestionPrompt[] prompts =
+        [
+            new(new GatewayQuestionRequest("pending", "agent:main:first", "main", "run-1", 1,
+                long.MaxValue, "pending", [])),
+            new(new GatewayQuestionRequest("answered", "agent:main:second", "main", "run-2", 2,
+                long.MaxValue, "answered", [])),
+            new(new GatewayQuestionRequest("other-agent", "agent:main:second", "other", "run-3", 3,
+                long.MaxValue, "pending", [])),
+            new(new GatewayQuestionRequest("agent-only", null, "main", null, 4,
+                long.MaxValue, "pending", [])),
+            new(new GatewayQuestionRequest("global", null, null, null, 5,
+                long.MaxValue, "pending", [])),
+        ];
+
+        var rows = WorkspaceProjection.Sessions(
+            sessions, null, new WorkspaceSessionOrder(), questionPrompts: prompts)
+            .ToDictionary(row => row.Key);
+
+        Assert.True(rows["agent:main:first"].IsAwaitingAnswer);
+        Assert.False(rows["agent:main:second"].IsAwaitingAnswer);
     }
 
     [Fact]

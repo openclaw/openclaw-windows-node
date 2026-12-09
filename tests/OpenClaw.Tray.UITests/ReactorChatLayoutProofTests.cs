@@ -661,7 +661,12 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             Assert.Empty(provider.SentMessages);
             Assert.Equal(0, gateway.Preparations);
             await CaptureAsync(surface, $"ChatNewSessionDefaults-{width}");
-            await ui.RunOnUIAsync(async () => Assert.True(await session.Controller.SendAsync()));
+            await ui.RunOnUIAsync(async () =>
+            {
+                Assert.Empty(session.ViewModel.Draft);
+                session.ViewModel.SetDraft(Draft);
+                Assert.True(await session.Controller.SendAsync());
+            });
             Assert.Equal(1, gateway.Preparations);
             Assert.Equal("local:gateway", gateway.Selection?.Environment.Id);
             Assert.Equal("/gateway/workspace", gateway.Selection?.Workspace.Path);
@@ -885,7 +890,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                     Assert.True(session.Placement!.State.Preparing);
                     Assert.Null(session.Placement.State.Error);
                     Assert.False(sending!.IsCompleted);
-                    Assert.Equal(Draft, FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                    Assert.Empty(FindControl<TextBox>(surface, "ChatComposerInput").Text);
                     Assert.Empty(provider.SentMessages);
                 });
                 await CaptureAsync(surface, $"MaterializationHistoryPending-{remainsEmpty}");
@@ -1124,7 +1129,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 Assert.Equal(recents[^1].Id, session.ViewModel.Inputs?.CurrentThread.Id);
                 Assert.Equal(recents[^1].Id, selectedByHost);
-                Assert.Equal(Draft, FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                Assert.Empty(FindControl<TextBox>(surface, "ChatComposerInput").Text);
                 Assert.Contains(FindDescendants<RichTextBlock>(host), text =>
                     CollectText(text) == $"History for {recents[^1].Title}");
                 Assert.Empty(provider.SentMessages);
@@ -1387,8 +1392,12 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 Assert.DoesNotContain(FindDescendants<TextBlock>(host), text => text.Text == visibleText);
                 Invoke(FindControl<Button>(host, "ChatQueuedMessageCancel_other-queue"));
                 Assert.Equal(("other", "other-queue"), provider.LastCanceledMessage);
-                Assert.Equal(Draft, FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                Assert.Empty(FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                Assert.True(session.Controller.TrySelectSession("proof"));
             });
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                () => FindControl<TextBox>(surface, "ChatComposerInput").Text == Draft,
+                "returning to the original conversation restores its draft"));
         });
     }
 
@@ -1689,10 +1698,10 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 sendTask = session.Controller.SendAsync();
             });
 
-            var renderRevisionAfterEdit = await ui.RunOnUIAsync(() =>
+            var draftRevisionAfterEdit = await ui.RunOnUIAsync(() =>
             {
                 session.ViewModel.SetDraft(edited);
-                return Task.FromResult(session.ViewModel.RenderRevision);
+                return Task.FromResult(session.ViewModel.DraftRevision);
             });
             try
             {
@@ -1709,7 +1718,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 Assert.Equal(new[] { ("proof", submitted) }, provider.SentMessages);
                 Assert.Equal(edited, session.ViewModel.Draft);
-                Assert.Equal(renderRevisionAfterEdit + 2, session.ViewModel.RenderRevision);
+                Assert.Equal(draftRevisionAfterEdit, session.ViewModel.DraftRevision);
                 Assert.Equal(edited, FindControl<TextBox>(surface, "ChatComposerInput").Text);
             });
             await CaptureAsync(surface, "Composer-inflight-edit-preserved");
@@ -1837,7 +1846,20 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 AssertComposerBounds(surface);
                 var attach = FindControl<Button>(surface, "ChatComposerAttach");
-                var attachGlyph = Assert.Single(FindDescendants<TextBlock>(attach));
+                var attachGlyphs = FindDescendants<TextBlock>(attach).ToArray();
+                if (attachGlyphs.Length != 1)
+                {
+                    var content = attach.Content as FrameworkElement;
+                    Console.Error.WriteLine(
+                        $"Attach glyph diagnostics: loaded={attach.IsLoaded}; enabled={attach.IsEnabled}; " +
+                        $"visibility={attach.Visibility}; size={attach.ActualWidth}x{attach.ActualHeight}; " +
+                        $"template={attach.Template?.GetType().FullName ?? "null"}; " +
+                        $"content={attach.Content?.GetType().FullName ?? "null"}; " +
+                        $"contentLoaded={content?.IsLoaded}; " +
+                        $"contentParent={(content is null ? "null" : VisualTreeHelper.GetParent(content)?.GetType().FullName ?? "null")}; " +
+                        $"visualDescendants={string.Join(", ", FindDescendants<DependencyObject>(attach).Select(element => element.GetType().FullName))}");
+                }
+                var attachGlyph = Assert.Single(attachGlyphs);
                 Assert.Equal(FluentIconCatalog.ChatAttach, attachGlyph.Text);
                 Assert.Equal(ChatVisuals.ComposerAttachGlyphSize, attachGlyph.FontSize);
                 var send = FindControl<Button>(surface, "ChatComposerPrimaryAction");
@@ -1885,11 +1907,11 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
 
                 var assistantText = FindDescendants<RichTextBlock>(host)
                     .First(text => CollectText(text).Contains("Start with one outcome", StringComparison.Ordinal));
-                Assert.False(assistantText.IsTextSelectionEnabled);
+                Assert.True(assistantText.IsTextSelectionEnabled);
                 Assert.Equal(14, assistantText.FontSize);
                 Assert.Equal("Segoe UI Variable Text", assistantText.FontFamily.Source);
                 Assert.Equal(TextWrapping.Wrap, assistantText.TextWrapping);
-                var assistantSurface = AssistantMessageSurface(assistantText);
+                var assistantSurface = Ancestors(assistantText).OfType<Border>().First();
                 Assert.Null(assistantSurface.Background);
                 Assert.Equal(new Thickness(0), assistantSurface.BorderThickness);
                 Assert.Equal(new Thickness(0), assistantSurface.Padding);
@@ -1918,7 +1940,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 var input = FindControl<TextBox>(surface, "ChatComposerInput");
                 var composer = FindControl<Border>(surface, "ChatWritingSurface");
                 var paragraph = FindDescendants<RichTextBlock>(host).First(text => CollectText(text).Contains("Start with one outcome", StringComparison.Ordinal));
-                AssertCentered(surface, composer, AssistantMessageSurface(paragraph));
+                AssertCentered(surface, composer, Ancestors(paragraph).OfType<Border>().First());
             });
 
             // Resize and rerender the same mounted tree. Do not recreate the footer
@@ -1936,7 +1958,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 AssertComposerBounds(surface);
                 var composer = FindControl<Border>(surface, "ChatWritingSurface");
                 var paragraph = FindDescendants<RichTextBlock>(host).First(text => CollectText(text).Contains("Start with one outcome", StringComparison.Ordinal));
-                AssertCentered(surface, composer, AssistantMessageSurface(paragraph));
+                AssertCentered(surface, composer, Ancestors(paragraph).OfType<Border>().First());
                 Assert.Same(originalInput, FindControl<TextBox>(surface, "ChatComposerInput"));
                 Assert.Contains("A second line.", originalInput.Text, StringComparison.Ordinal);
             });
@@ -2118,7 +2140,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 var input = FindControl<TextBox>(surface, "ChatComposerInput");
                 var composer = FindControl<Border>(surface, "ChatWritingSurface");
                 var paragraph = FindDescendants<RichTextBlock>(host).First(text => CollectText(text).Contains("Start with one outcome", StringComparison.Ordinal));
-                AssertCentered(surface, composer, AssistantMessageSurface(paragraph));
+                AssertCentered(surface, composer, Ancestors(paragraph).OfType<Border>().First());
             });
             await CaptureAsync(surface, $"ReleasedParity-{width}-viewport");
         }, "parity");
@@ -2161,17 +2183,10 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 // cannot land between them.
                 await ui.RunOnUIAsync(() =>
                 {
-                    var expected = success ? "Copied" : "Copy failed";
                     Assert.Equal("Copy code", idleLabel);
                     Assert.Same(codeCopy, Assert.Single(CodeCopyButtons(surface)));
-                    var observed = labels.Select(change => change.Label).ToArray();
-                    // The feedback is shown first; the only later change is its timed return to the idle label,
-                    // which the product timer cannot raise until the feedback has been shown for its interval.
-                    Assert.Equal(observed.Length == 1 ? new[] { expected } : new[] { expected, idleLabel! }, observed);
-                    if (observed.Length == 2)
-                        Assert.True(labels[1].Elapsed - labels[0].Elapsed >= ChatCopyButton.DefaultResetAfter - CopyFeedbackTimerTolerance,
-                            $"Feedback was shown for only {(labels[1].Elapsed - labels[0].Elapsed).TotalMilliseconds:0} ms.");
-                    Assert.Equal(observed[^1], AutomationProperties.GetName(codeCopy));
+                    AssertTimedCopyFeedback(labels, success ? "Copied" : "Copy failed", idleLabel!);
+                    Assert.Equal(labels[^1].Label, AutomationProperties.GetName(codeCopy));
                     Assert.Equal(2, copied.Count);
                     Assert.Contains(AssistantMessage, copied);
                 });
@@ -2196,20 +2211,35 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 Component<CodeCopiesProbe, CodeCopiesProbeProps>(new(
                     text => { writes.Add(text); return true; }, setter => update = setter))));
             await SettleAsync();
+            // The copy feedback is timed, so record every button's label changes with their times instead of
+            // sampling the label after a settle a loaded runner can stretch past the timer.
+            var labels = new List<(string Id, string Label, TimeSpan Elapsed)>();
+            var clock = new System.Diagnostics.Stopwatch();
+            var callbacks = new List<(Button Button, long Token)>();
             var ids = await ui.RunOnUIAsync(() =>
             {
                 var buttons = CodeCopyButtons(surface);
                 Assert.Equal(4, buttons.Length);
                 var values = buttons.Select(AutomationProperties.GetAutomationId).ToArray();
                 Assert.Equal(values.Length, values.Distinct(StringComparer.Ordinal).Count());
+                foreach (var button in buttons)
+                    callbacks.Add((button, button.RegisterPropertyChangedCallback(AutomationProperties.NameProperty, (sender, _) =>
+                        labels.Add((AutomationProperties.GetAutomationId(sender), AutomationProperties.GetName(sender), clock.Elapsed)))));
+                clock.Start();
                 Invoke(FindControl<Button>(surface, values[1]));
                 return Task.FromResult(values);
             });
-            await SettleAsync();
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() => labels.Count > 0, "code copy feedback label",
+                () => $"labels=[{string.Join(", ", CodeCopyButtons(surface).Select(AutomationProperties.GetName))}], writes={writes.Count}"));
             await ui.RunOnUIAsync(() =>
             {
+                // Stop recording and read the current labels in one UI turn so a timer tick cannot land between them.
+                foreach (var (button, token) in callbacks)
+                    button.UnregisterPropertyChangedCallback(AutomationProperties.NameProperty, token);
                 Assert.Equal(ids, CodeCopyButtons(surface).Select(AutomationProperties.GetAutomationId));
-                Assert.Equal("Copied", AutomationProperties.GetName(FindControl<Button>(surface, ids[1])));
+                Assert.All(labels, change => Assert.Equal(ids[1], change.Id));
+                AssertTimedCopyFeedback(labels.ConvertAll(change => (change.Label, change.Elapsed)), "Copied", "Copy code");
+                Assert.Equal(labels[^1].Label, AutomationProperties.GetName(FindControl<Button>(surface, ids[1])));
                 foreach (var id in new[] { ids[0], ids[2], ids[3] })
                     Assert.Equal("Copy code", AutomationProperties.GetName(FindControl<Button>(surface, id)));
                 update!("updated");
@@ -2229,6 +2259,16 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
 
     // DispatcherQueueTimer ticks are not early, but its clock and Stopwatch can differ by a timer quantum.
     private static readonly TimeSpan CopyFeedbackTimerTolerance = TimeSpan.FromMilliseconds(100);
+
+    // ChatCopyButton shows its feedback first; the only later change is its timed return to the idle label,
+    // which the product timer cannot raise until the feedback has been shown for its interval.
+    private static void AssertTimedCopyFeedback(IReadOnlyList<(string Label, TimeSpan Elapsed)> labels, string expected, string idle)
+    {
+        Assert.Equal(labels.Count == 1 ? new[] { expected } : new[] { expected, idle }, labels.Select(change => change.Label));
+        if (labels.Count == 2)
+            Assert.True(labels[1].Elapsed - labels[0].Elapsed >= ChatCopyButton.DefaultResetAfter - CopyFeedbackTimerTolerance,
+                $"Feedback was shown for only {(labels[1].Elapsed - labels[0].Elapsed).TotalMilliseconds:0} ms.");
+    }
 
     private static Button[] CodeCopyButtons(DependencyObject root) =>
         FindDescendants<Button>(root).Where(button =>
@@ -3265,7 +3305,13 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 var menu = ReasoningMenu(surface);
                 Assert.All(menu.Items, item => Assert.InRange(item.ActualHeight, 31.5, 40.5));
                 var presenter = Assert.Single(Ancestors(menu.Items[0]).OfType<MenuFlyoutPresenter>());
-                Assert.Same(Application.Current.Resources["DefaultMenuFlyoutPresenterStyle"], presenter.Style.BasedOn);
+                // The base is the stock presenter style. Another app dictionary merged ahead of ChatResources
+                // (TypographyResources) makes WinUI give it its own instance, so compare content, not identity.
+                var stock = (Style)Application.Current.Resources["DefaultMenuFlyoutPresenterStyle"];
+                var basedOn = presenter.Style.BasedOn;
+                Assert.Equal(stock.TargetType, basedOn.TargetType);
+                Assert.Null(basedOn.BasedOn);
+                Assert.Equal(StockSetters(stock), StockSetters(basedOn));
                 Assert.All(menu.Items, item => Assert.Null(item.Style));
                 Assert.True(menu.Items[3].Focus(FocusState.Keyboard));
             });
@@ -3552,7 +3598,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             string? previousLayout = null;
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
             {
-                // Selection wrappers add a layout layer; measure gaps only once block bounds stop moving.
+                // Measure gaps only once block bounds stop moving.
                 var matches = FindDescendants<StackPanel>(host).Where(panel =>
                     panel.Children.Count == 4 && panel.Spacing == ChatVisuals.MessageBlockGap).Take(2).ToArray();
                 stack = matches.Length == 1 ? matches[0] : null;
@@ -3838,7 +3884,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 session = new ChatComposerFactory(new WinUIDispatcher(ui.Dispatcher), settingsStore,
                     sandboxStatus ?? new SandboxStatusStore()).Create(
                     renderProvider ?? provider,
-                    new ChatComposerHostActions(null, () => { }, voiceRequest ?? ((_, _) => Task.FromResult<string?>(null)), _ => { },
+                    new ChatComposerHostActions(null, _ => { }, voiceRequest ?? ((_, _) => Task.FromResult<string?>(null)), _ => { },
                         SessionSelected: (key, _) => onSessionSelected?.Invoke(key),
                         SandboxSettingsNavigation: onSandboxSettings ?? (() => { })),
                     initialSpeakerMuted: false);
@@ -4221,17 +4267,6 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
         Assert.True(Bounds(input, surface).Bottom <= controls.Min(control => Bounds(control, surface).Top));
     }
 
-    private static Border AssistantMessageSurface(RichTextBlock paragraph)
-    {
-        // The unpadded styling Border around Reactor's blocks is the message's prose surface;
-        // it sits inside the message's Markdown selection host.
-        var surface = Ancestors(paragraph).OfType<Border>().First();
-        Assert.Contains(Ancestors(surface).OfType<Control>(), control =>
-            FrameworkElementAutomationPeer.CreatePeerForElement(control)
-                ?.GetPattern(PatternInterface.Text) is ITextProvider);
-        return surface;
-    }
-
     private static IEnumerable<DependencyObject> Ancestors(DependencyObject element)
     {
         while (VisualTreeHelper.GetParent(element) is { } parent)
@@ -4240,6 +4275,11 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             element = parent;
         }
     }
+
+    // Each setter's property, with its value when that is a plain value (brushes and templates are per instance).
+    private static (DependencyProperty Property, object? Value)[] StockSetters(Style style) =>
+        [.. style.Setters.OfType<Setter>().Select(setter =>
+            (setter.Property, setter.Value is ValueType or string ? setter.Value : null))];
 
     private static FrameworkElement? TryModelPopup(Border surface) =>
         VisualTreeHelper.GetOpenPopupsForXamlRoot(surface.XamlRoot)
@@ -4396,8 +4436,18 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
     private sealed class ProofProvider(string scenario = "standard", string? thinkingLevel = null,
         IChatPlacementGateway? placementGateway = null,
         Func<string, Task<ChatAgentIdentity?>>? identityLoader = null) :
-        IChatDataProvider, IChatAgentIdentitySource
+        IChatDataProvider, IChatAgentIdentitySource, IChatThroughputSource
     {
+        private readonly Dictionary<string, ChatThroughputStats> _throughput = new(StringComparer.Ordinal);
+        public event Action<string>? ThroughputChanged;
+        public ChatThroughputStats GetThroughput(string threadId) =>
+            _throughput.TryGetValue(threadId, out var stats) ? stats : ChatThroughputStats.Empty;
+        public void PublishThroughput(string threadId, ChatThroughputStats stats)
+        {
+            _throughput[threadId] = stats;
+            ThroughputChanged?.Invoke(threadId);
+        }
+
         public IChatPlacementGateway? PlacementGateway => placementGateway;
         private ChatDataSnapshot? _snapshot;
         private int _queuedMessageSequence;

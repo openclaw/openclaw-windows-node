@@ -10,6 +10,23 @@ internal static class ChatWelcomePresentation
 {
     internal const int RecentChatLimit = 5;
 
+    private static readonly (string Id, string ResourceKey)[] AllSuggestions =
+    [
+        ("whatCanYouDo", "Chat_Welcome_WhatCanYouDo"),
+        ("summarizeRecentSessions", "Chat_Welcome_SummarizeRecentSessions"),
+        ("configureChannel", "Chat_Welcome_ConfigureChannel"),
+        ("checkSystemHealth", "Chat_Welcome_CheckSystemHealth")
+    ];
+
+    /// <summary>
+    /// Empty-chat starter prompts. When the Gateway offers Ask OpenClaw, its tab is the place to check
+    /// system health, so the agent chat drops that starter instead of sending it to the agent.
+    /// </summary>
+    internal static IReadOnlyList<(string Id, string ResourceKey)> Suggestions(bool askOpenClawAvailable) =>
+        askOpenClawAvailable
+            ? AllSuggestions.Where(suggestion => suggestion.Id != "checkSystemHealth").ToArray()
+            : AllSuggestions;
+
     internal static string LastUsed(DateTimeOffset? updated, DateTimeOffset now)
     {
         if (updated is not { } value) return "";

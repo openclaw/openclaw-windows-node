@@ -30,8 +30,15 @@ public static class CronJsonReader
         var hasMore = Bool(payload, "hasMore") ?? nextOffset is not null;
         // Without a Gateway total, only the final page says how many jobs match.
         var total = Int(payload, "total") ?? (hasMore ? null : offset + jobs.Count);
-        return new CronListPage(jobs, total, offset, Int(payload, "limit") ?? jobs.Count, hasMore,
+        var page = new CronListPage(jobs, total, offset, Int(payload, "limit") ?? jobs.Count, hasMore,
             nextOffset ?? (hasMore ? offset + jobs.Count : null));
+        return page with
+        {
+            HasPagingMetadata = payload.ValueKind == JsonValueKind.Object
+                && (payload.TryGetProperty("total", out _)
+                    || payload.TryGetProperty("hasMore", out _)
+                    || payload.TryGetProperty("nextOffset", out _)),
+        };
     }
 
     public static CronJob? ParseJob(JsonElement item)

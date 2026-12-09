@@ -26,6 +26,7 @@ public sealed partial class SchemaConfigEditor : UserControl
 {
     private JsonElement _schema;
     private JsonElement _config;
+    private JsonElement _baseline;
     private bool _loading;
     private readonly Dictionary<string, object?> _changes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _validationErrors = new(StringComparer.Ordinal);
@@ -41,17 +42,21 @@ public sealed partial class SchemaConfigEditor : UserControl
 
     public event EventHandler<SchemaConfigChangedEventArgs>? ConfigChanged;
     public static object RemovePendingValue { get; } = new();
+    private const string RedactedPlaceholder = "__OPENCLAW_REDACTED__";
 
     public SchemaConfigEditor()
     {
         InitializeComponent();
     }
 
-    public void LoadSchema(JsonElement schema, JsonElement config)
+    /// <param name="baseline">The saved config the page will diff against. Defaults to
+    /// <paramref name="config"/>; pass it when <paramref name="config"/> already shows unsaved edits.</param>
+    public void LoadSchema(JsonElement schema, JsonElement config, JsonElement? baseline = null)
     {
         _loading = true;
         _schema = schema;
         _config = config;
+        _baseline = baseline ?? config;
         _changes.Clear();
         _validationErrors.Clear();
         _fields.Clear();
@@ -217,7 +222,9 @@ public sealed partial class SchemaConfigEditor : UserControl
 
         if (readOnly)
         {
-            control = RenderReadOnlyField(headerText, effectiveConfig);
+            control = isSensitive
+                ? RenderReadOnlySensitiveField(headerText, effectiveConfig)
+                : RenderReadOnlyField(headerText, effectiveConfig);
         }
         else if (schema.TryGetProperty("enum", out var enumEl)
             && enumEl.ValueKind == JsonValueKind.Array)
@@ -238,7 +245,8 @@ public sealed partial class SchemaConfigEditor : UserControl
         else if (type == "array" && schema.TryGetProperty("items", out var itemsSchema))
         {
             control = RenderArrayField(path, headerText, description, itemsSchema, effectiveConfig, errorBlock,
-                value => StageValue(path, value, schema, required, errorBlock));
+                value => StageValue(path, value, schema, required, errorBlock),
+                schema.TryGetProperty("default", out var arrayDefault) ? arrayDefault : default);
         }
         else if (type == "object")
         {
@@ -391,12 +399,28 @@ public sealed partial class SchemaConfigEditor : UserControl
     }
 
     private UIElement RenderArrayField(string path, string label, string? description,
-        JsonElement itemsSchema, JsonElement config, TextBlock errorBlock, Action<object?> onChanged)
+        JsonElement itemsSchema, JsonElement config, TextBlock errorBlock, Action<object?> onChanged,
+        JsonElement schemaDefault = default)
     {
         var itemType = ExtractSchemaType(itemsSchema) ?? "string";
         if (itemType is not ("string" or "integer" or "number" or "boolean"))
         {
             return RenderJsonArrayField(path, label, description, config, errorBlock, onChanged);
+        }
+
+        if (itemType == "string" && IsSensitive(path))
+        {
+            var savedConfig = BaselineAt(path);
+            // A list missing from the baseline shows the schema default, so only matching that default is a no-op.
+            if (savedConfig.ValueKind == JsonValueKind.Undefined)
+                savedConfig = schemaDefault;
+            object?[] originalValues = savedConfig.ValueKind == JsonValueKind.Array
+                ? savedConfig.EnumerateArray().Select(item => (object?)FormatScalar(item)).ToArray()
+                : [];
+            var stageValue = onChanged;
+            onChanged = value => stageValue(value is object?[] values && values.SequenceEqual(originalValues)
+                ? RemovePendingValue
+                : value);
         }
 
         var panel = new StackPanel { Spacing = 6 };
@@ -424,6 +448,7 @@ public sealed partial class SchemaConfigEditor : UserControl
             {
                 AddArrayItem(itemsPanel, path, itemType, FormatScalar(item), onChanged);
             }
+            UpdateRedactedRemoveButtons(itemsPanel);
         }
 
         panel.Children.Add(itemsPanel);
@@ -588,24 +613,37 @@ public sealed partial class SchemaConfigEditor : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var textBox = new TextBox
+        Control input;
+        if (itemType == "string" && IsSensitive(path))
         {
-            Text = value,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 34,
-            PlaceholderText = itemType switch
+            var passwordBox = (PasswordBox)RenderSensitiveField(path, "", JsonSerializer.SerializeToElement(value),
+                _ => UpdateArrayChanges(itemsPanel, path, itemType, onChanged));
+            // Retain the original only as backing data, never as the displayed password.
+            passwordBox.Tag = value;
+            input = passwordBox;
+        }
+        else
+        {
+            var textBox = new TextBox
             {
-                "boolean" => "true or false",
-                "integer" => "Integer value",
-                "number" => "Number value",
-                _ => "Value"
-            }
-        };
-        textBox.TextChanged += (s, e) =>
-        {
-            if (_loading) return;
-            UpdateArrayChanges(itemsPanel, path, itemType, onChanged);
-        };
+                Text = value,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Height = 34,
+                PlaceholderText = itemType switch
+                {
+                    "boolean" => "true or false",
+                    "integer" => "Integer value",
+                    "number" => "Number value",
+                    _ => "Value"
+                }
+            };
+            textBox.TextChanged += (s, e) =>
+            {
+                if (_loading) return;
+                UpdateArrayChanges(itemsPanel, path, itemType, onChanged);
+            };
+            input = textBox;
+        }
 
         var removeBtn = new Button
         {
@@ -620,13 +658,26 @@ public sealed partial class SchemaConfigEditor : UserControl
         removeBtn.Click += (s, e) =>
         {
             if (row.Parent is Border border)
+            {
+                var removedIndex = itemsPanel.Children.IndexOf(border);
                 itemsPanel.Children.Remove(border);
+                // A placeholder restores the stored entry at its index, so shifted rows can no longer keep it.
+                foreach (var shifted in itemsPanel.Children.Skip(removedIndex).OfType<Border>())
+                {
+                    if (shifted.Child is Grid { Children.Count: > 0 } shiftedRow
+                        && shiftedRow.Children[0] is PasswordBox { Tag: RedactedPlaceholder } shiftedBox)
+                    {
+                        shiftedBox.Tag = "";
+                        shiftedBox.PlaceholderText = "";
+                    }
+                }
+            }
             UpdateArrayChanges(itemsPanel, path, itemType, onChanged);
         };
 
-        Grid.SetColumn(textBox, 0);
+        Grid.SetColumn(input, 0);
         Grid.SetColumn(removeBtn, 1);
-        row.Children.Add(textBox);
+        row.Children.Add(input);
         row.Children.Add(removeBtn);
         itemsPanel.Children.Add(new Border
         {
@@ -644,13 +695,36 @@ public sealed partial class SchemaConfigEditor : UserControl
         var values = new List<object?>();
         foreach (var child in itemsPanel.Children)
         {
-            if (child is Border { Child: Grid row } && row.Children.Count > 0
-                && row.Children[0] is TextBox tb)
+            if (child is Border { Child: Grid row } && row.Children.Count > 0)
             {
-                values.Add(CoerceArrayItem(tb.Text, itemType));
+                if (row.Children[0] is PasswordBox passwordBox)
+                    values.Add(string.IsNullOrEmpty(passwordBox.Password) ? passwordBox.Tag : passwordBox.Password);
+                else if (row.Children[0] is TextBox tb)
+                    values.Add(CoerceArrayItem(tb.Text, itemType));
             }
         }
+        UpdateRedactedRemoveButtons(itemsPanel);
         onChanged(values.ToArray());
+    }
+
+    // The Gateway restores redacted array entries by index, so while any untouched redacted
+    // entry remains, only the last row may be removed; earlier rows unlock once all are re-entered.
+    private static void UpdateRedactedRemoveButtons(StackPanel itemsPanel)
+    {
+        var rows = itemsPanel.Children.OfType<Border>()
+            .Select(border => border.Child)
+            .OfType<Grid>()
+            .Where(row => row.Children.Count >= 2)
+            .ToArray();
+        // A typed marker is restored by position too, so it keeps the lock like an untouched entry.
+        var hasRedactedRow = rows.Any(row => row.Children[0] is PasswordBox passwordBox
+            && (passwordBox.Password == RedactedPlaceholder
+                || (string.IsNullOrEmpty(passwordBox.Password) && Equals(passwordBox.Tag, RedactedPlaceholder))));
+        for (var i = 0; i < rows.Length; i++)
+        {
+            if (rows[i].Children[1] is Button removeBtn)
+                removeBtn.IsEnabled = !hasRedactedRow || i == rows.Length - 1;
+        }
     }
 
     private static string GetLabel(string path, string name)
@@ -663,13 +737,18 @@ public sealed partial class SchemaConfigEditor : UserControl
         return result;
     }
 
-    private static bool IsSensitive(string path)
+    private JsonElement BaselineAt(string path)
     {
-        var normalizedPath = path.ToLowerInvariant();
-        return normalizedPath.Contains("token") || normalizedPath.Contains("secret")
-            || normalizedPath.Contains("password") || normalizedPath.Contains("apikey")
-            || normalizedPath.Contains("api_key");
+        var current = _baseline;
+        foreach (var segment in path.Split('.'))
+        {
+            if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(segment, out current))
+                return default;
+        }
+        return current;
     }
+
+    private static bool IsSensitive(string path) => ConfigPathSensitivity.IsSensitive(path);
 
     private static bool IsRequired(JsonElement parentSchema, string propName)
     {
@@ -873,6 +952,26 @@ public sealed partial class SchemaConfigEditor : UserControl
             IsReadOnly = true,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Foreground = SecondaryBrush
+        };
+    }
+
+    // Shows only whether a read-only sensitive value is set, never the value or its entries.
+    private static UIElement RenderReadOnlySensitiveField(string label, JsonElement config)
+    {
+        var hasValue = config.ValueKind switch
+        {
+            JsonValueKind.String => !string.IsNullOrEmpty(config.GetString()),
+            JsonValueKind.Array => config.GetArrayLength() > 0,
+            JsonValueKind.Undefined or JsonValueKind.Null => false,
+            _ => true
+        };
+        return new PasswordBox
+        {
+            Header = label,
+            Password = hasValue ? new string('*', 8) : "",
+            IsEnabled = false,
+            MaxWidth = 350,
+            HorizontalAlignment = HorizontalAlignment.Left
         };
     }
 

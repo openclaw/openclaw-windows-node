@@ -105,6 +105,10 @@ public record class SettingsData
     public bool ShowChatToolCalls { get; set; } = true;
     /// <summary>Show supplied assistant reasoning in the chat timeline (web <c>chatShowThinking</c>).</summary>
     public bool ShowChatThinking { get; set; } = true;
+    /// <summary>Open ordinary chat web links outside Companion instead of in its Gateway-scoped browser panel.</summary>
+    public bool OpenChatLinksExternally { get; set; }
+    /// <summary>Opt in to fetching passive previews for links hovered in chat.</summary>
+    public bool ShowChatLinkPreviews { get; set; }
     /// <summary>Play audio feedback chimes on listen start/stop.</summary>
     public bool VoiceAudioFeedback { get; set; } = true;
     public bool NodeTtsEnabled { get; set; } = false;
@@ -173,6 +177,11 @@ public record class SettingsData
     /// </summary>
     public Dictionary<string, List<string>>? PinnedPagesByGateway { get; set; }
     /// <summary>
+    /// Last Home tab the user selected, keyed like <see cref="PinnedPagesByGateway"/>. Values are tab tags
+    /// ("home" or "ask-openclaw"); a missing or unknown value opens the Home tab.
+    /// </summary>
+    public Dictionary<string, string>? HomeTabByGateway { get; set; }
+    /// <summary>
     /// Legacy flag (replaced by EnableMcpServer + the EnableNodeMode pair).
     /// Kept for one-time migration on Load; not written on Save.
     /// </summary>
@@ -198,6 +207,8 @@ public record class SettingsData
     /// </summary>
     public bool ShowCompletedSessions { get; set; } = false;
     public string AppTheme { get; set; } = "System";
+    /// <summary>Companion appearance choices; null keeps the Windows default look with Mica.</summary>
+    public Themes.AppearanceSettings? Appearance { get; set; }
     public bool? ShowDiagnostics { get; set; }
     /// <summary>
     /// Optional OTLP collector endpoint for diagnostic telemetry.

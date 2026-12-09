@@ -114,6 +114,16 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     public IOperatorGatewayClient? GatewayClient => _connectionManager?.OperatorClient;
     public GatewayRegistry? Registry => _gatewayRegistry;
     public GatewayConnectionManager? ConnectionManager => _connectionManager;
+    private readonly Theming.AppThemeApplicator _themeApplicator = new();
+    private Theming.GatewayThemeCatalog? _themeCatalog;
+    private Theming.GatewayThemeFollower? _themeFollower;
+    private Theming.GatewayBuiltinThemeResolver? _builtinThemes;
+    private OpenClaw.Shared.Themes.ServedBuiltinThemeCache? _builtinThemeCache;
+    // Built-in palettes until the resolver exists: the last Gateway's cached ones over the table.
+    private OpenClaw.Shared.Themes.IBuiltinThemeSource? _startupBuiltinThemes;
+    private SettingsWriteOrigin? _themeFollowerOrigin;
+    private global::Windows.UI.ViewManagement.UISettings? _themeColorSettings;
+    private bool _themeResourcesChanged;
     private ProfileAutoFillCoordinator? _profileAutoFill;
     internal ProfileAutoFillCoordinator ProfileAutoFill => _profileAutoFill ??= new(
         () => ProfileCompletionContext.Capture(_connectionManager, _gatewayRegistry),
@@ -130,6 +140,13 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     /// <summary>The active hub window, exposed so pages can obtain an HWND for file pickers.</summary>
     internal Microsoft.UI.Xaml.Window? ActiveHubWindow => _windowManager?.ActiveHubWindow;
+
+    internal void NotifySessionDeleted(string sessionKey)
+    {
+        if (_windowManager?.ActiveHubWindow is WorkspaceWindow workspace)
+            workspace.OnSessionDeleted(sessionKey);
+    }
+
     /// <summary>The current voice service instance (node or standalone).</summary>
     internal VoiceService? VoiceService => _nodeService?.VoiceService ?? _standaloneVoiceService;
     /// <summary>The full device ID of the local node service (if running).</summary>
@@ -231,6 +248,18 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     // Do not release during managed shutdown: a failed service disposal may leave state
     // writers running. Windows closes this handle only when the process terminates.
     private IDisposable? _innoMigrationLease;
+
+    // Shared, target-wide admission for the app-owned WSL setup target. The profile mutex does
+    // not identify the target, so this lease is what makes a setup run in another profile refuse
+    // to replace the distro this tray is using. Released while an in-process setup window or a
+    // child uninstall process owns the target exclusively.
+    private const int SetupTargetLeaseRetryAttempts = 60;
+    private static readonly TimeSpan SetupTargetLeaseRetryDelay = TimeSpan.FromSeconds(10);
+    private OpenClawTray.Services.SetupTargetLeaseLifetime? _setupTargetLeaseLifetime;
+    private IDisposable? _setupTargetLeaseSetupWindowSuspension;
+    private readonly object _setupTargetConsumersGate = new();
+    private bool _setupTargetConsumersStarted;
+    private Action? _startGatewayConsumers;
     private NativeRestartRecoveryStore? _nativeRestartRecovery;
     private Microsoft.UI.Dispatching.DispatcherQueue? _dispatcherQueue;
     private AppState? _appState;
@@ -371,6 +400,10 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+        // Dev builds write the measure/arrange chain of an imminent layout cycle to the native debugger
+        // (Sysinternals DebugView captures it). It records only when a cycle is detected.
+        if (AppIdentity.IsDev)
+            DebugSettings.LayoutCycleTracingLevel = LayoutCycleTracingLevel.High;
     }
 
     private static bool HasArg(string[] args, string name) =>
@@ -418,7 +451,34 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
         _crashLogger.Log("UnhandledException", e.Exception);
+        // E_LAYOUTCYCLE: CsWinRT maps it to LayoutCycleException; match the HRESULT too in case it arrives unmapped.
+        if (e.Exception is LayoutCycleException || e.Exception?.HResult == unchecked((int)0x802B0014))
+            LogLayoutCycleContext();
         e.Handled = true; // Try to prevent crash
+    }
+
+    // A layout cycle carries no managed stack; record what was on screen so a report can be traced.
+    private void LogLayoutCycleContext()
+    {
+        try
+        {
+            var theme = _themeApplicator.Current?.Id ?? "Windows default";
+            var focused = _windowManager?.DialogXamlRoot is { } root
+                ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) : null;
+            var popups = _windowManager?.DialogXamlRoot is { } popupRoot
+                ? string.Join(", ", Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(popupRoot)
+                    .Select(popup => popup.Child?.GetType().Name ?? "empty"))
+                : "";
+            Logger.Error($"[Layout] Layout cycle context: theme {theme}, focused {DescribeElement(focused)}, open popups [{popups}]");
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[Layout] Layout cycle context unavailable: {ex.GetType().Name}");
+        }
+
+        static string DescribeElement(object? element) => element is FrameworkElement framework
+            ? $"{framework.GetType().Name}#{Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(framework)}"
+            : element?.GetType().Name ?? "none";
     }
 
     /// <summary>
@@ -520,6 +580,20 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
 
         var dispatcher = new WinUIDispatcher(_dispatcherQueue);
+        _themeCatalog = new Theming.GatewayThemeCatalog(dispatcher);
+        // Built-in palettes come from the connected Gateway's own stylesheets, then the bundled table.
+        _builtinThemes = new Theming.GatewayBuiltinThemeResolver(
+            dispatcher,
+            _themeCatalog,
+            new Theming.WebViewBuiltinThemeProbe(dispatcher),
+            _builtinThemeCache ?? CreateBuiltinThemeCache());
+        _themeFollower = new Theming.GatewayThemeFollower(
+            _themeCatalog,
+            () => _settings?.Appearance,
+            PersistFollowedAppearance,
+            ApplyThemePreferenceToOpenWindows,
+            _builtinThemes);
+        _builtinThemes.Changed += (_, _) => ApplyThemePreferenceToOpenWindows();
         var context = new AppServiceContext(
             dispatcher,
             this,
@@ -533,6 +607,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         var services = new ServiceCollection();
         services.AddOpenClawTrayCore(context);
+        services.AddSingleton<Theming.IGatewayThemeCatalog>(_themeCatalog);
+        services.AddSingleton<Theming.IGatewayBuiltinThemes>(_builtinThemes);
 
         // WinUI-bound registrations are added here (not in the pure core) so the core
         // stays testable in a pure net10 project.
@@ -591,7 +667,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     Severity = AppNotificationSeverity.Error,
                     DedupeKey = "desktop-companion-failed",
                 });
-            });
+            },
+            EffectiveThemePreference);
         _desktopCompanion.SetMainWindowVisibility(_windowManager?.HasVisibleMainWindow == true);
         _desktopCompanion.Start();
     }
@@ -623,6 +700,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             return; // Environment.Exit called inside; defensive return
         }
 
+        // CLI headless setup: explicit dev/automation command; never shows tray or windows.
+        // Runs before the Store migration admission guard, which presents a window: CliSetupHandler
+        // refuses in packaged builds, where that guard applies, and checks Inno migration completion
+        // without UI. CliSetupHandler holds the single-instance mutex for the whole run, so a tray
+        // cannot start while setup changes app-owned state.
+        if (_startupArgs.Contains(CliSetupCommandLine.HeadlessSetupFlag, StringComparer.OrdinalIgnoreCase))
+        {
+            await CliSetupHandler.RunAsync(_startupArgs);
+            return; // Environment.Exit called inside; defensive return
+        }
+
         if (await StoreMigrationStartupGuard.ShouldStopLaunchAsync(DeepLinkPipeName))
         {
             Exit();
@@ -632,25 +720,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var activation = GetLaunchActivation();
         string? protocolUri = activation.ProtocolUri;
 
-        // Single instance check - keep mutex alive for app lifetime.
-        // When running with an isolated data dir (tests), suffix the mutex name so
-        // the test instance does not collide with the user's regular tray app.
-        // String.GetHashCode() is randomized per process since .NET Core 2.1, so
-        // two test runs against the same data dir would otherwise pick different
-        // mutex names — and `Math.Abs(int.MinValue)` overflows. Use a stable
-        // SHA-256 prefix instead.
+        // Single instance check - keep mutex alive for app lifetime. TrayInstanceLock
+        // owns the name and the isolation suffix; headless setup acquires the same
+        // mutex for its whole run.
         // NOTE: The build variant's bare mutex name is also referenced by
         // installer.iss `AppMutex=` for install/uninstall race coordination.
         // The suffixed test-isolation variant is
         // intentionally not covered by AppMutex — production installs only
         // ever use the unsuffixed name.
-        var mutexName = AppIdentity.MutexBaseName;
-        if (DataDirOverride is not null)
-        {
-            var hash = System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(DataDirOverride));
-            mutexName = $"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}";
-        }
+        var mutexName = TrayInstanceLock.GetMutexName(DataDirOverride);
         _mutex = new Mutex(true, mutexName, out bool createdNew);
         var ownsMutex = createdNew;
         _nativeRestartRecovery = new NativeRestartRecoveryStore(AppIdentity.ResolveRoamingDataDirectory());
@@ -730,7 +808,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 if (!await OpenClaw.SetupEngine.GatewayPackageCleanup.InitializeAsync(
                     new OpenClaw.SetupEngine.CommandRunner(cleanupLogger),
                     AppIdentity.ResolveRoamingDataDirectory(), AppIdentity.ResolveSetupLocalDataDirectory(),
-                    preserve: error => NativeRestartAdmission.PromptPreserveGateways(error, AppIdentity.DisplayName)))
+                    preserve: error => NativeRestartAdmission.PromptPreserveGateways(error, AppIdentity.DisplayName),
+                    warning: message => Logger.Warn(message)))
                 {
                     Exit();
                     return;
@@ -809,6 +888,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     AutoStartManager.ApplySetupPreferenceAsync, ct),
                 GetSettingsStore: () => SettingsStore,
                 MainWindowVisibilityChanged: visible => _desktopCompanion?.SetMainWindowVisibility(visible),
+                SuspendSetupTargetLease: SuspendSetupTargetLease,
+                ResumeSetupTargetLease: ResumeSetupTargetLease,
                 OpenSetupDashboard: async (completion, path, ct) =>
                 {
                     var launcher = CreateDashboardLauncher(() =>
@@ -912,6 +993,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // in the onboarding wizard. OnLaunched delegates through a guarded
         // async boundary so onboarding failures are logged instead of escaping
         // before the tray ever initializes.
+        // Apply the saved Gateway theme before any window is themed, then follow system color and
+        // contrast changes so an opaque (Mica-off) canvas switches to High Contrast colors too.
+        // The last Gateway's cached palettes resolve it, so its session-long control geometry matches them.
+        _builtinThemeCache = CreateBuiltinThemeCache();
+        _startupBuiltinThemes = Theming.GatewayBuiltinThemeResolver.LastCached(_builtinThemeCache);
+        ApplyGatewayTheme();
+        _themeColorSettings = new global::Windows.UI.ViewManagement.UISettings();
+        _themeColorSettings.ColorValuesChanged += (_, _) => OnUiThread(ApplyThemePreferenceToOpenWindows);
+
         InitializeTrayIcon();
         ShowSurfaceImprovementsTipIfNeeded();
 
@@ -928,10 +1018,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             // Model recovery also covers the local runtime's health check.
             new WslExeCommandRunner(localAiLogger, TimeSpan.FromSeconds(420)),
             new LocalAiGatewayDistroResolver(_gatewayRegistry),
-            localAiLogger);
+            localAiLogger,
+            LocalizationHelper.GetString);
         _localAiGatewayLifecycle = new LocalAiGatewayLifecycle(localAiPaths,
             SettingsManager.SettingsDirectoryPath, () => _gatewayRegistry, () => _connectionManager,
-            localAiEndpointLifecycle, localAiLogger);
+            localAiEndpointLifecycle, localAiLogger, LocalizationHelper.GetString);
         _localAiRuntime = new LlamaServerRuntimeService(
             new LlamaServerRuntimeOptions
             {
@@ -1023,8 +1114,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             }
         };
         // SshTunnelService implements ISshTunnelManager directly — no shim needed
-        var managedLocalPortProvenance = _managedLocalPortProvenance =
-            new ManagedLocalGatewayPortProvenanceService(appLogger);
+        var managedLocalPortProvenance = new ManagedLocalGatewayPortProvenanceService(appLogger);
+        _managedLocalPortProvenance = managedLocalPortProvenance;
         var nativeGatewayResolver = new OpenClaw.SetupEngine.UI.NativeGatewayPackageResolver();
         var nativeGatewayRuntime = OpenClaw.Connection.NativeGateway.NativeGatewayRuntimeRouter.Create(
             _gatewayRegistry, nativeGatewayResolver, appLogger);
@@ -1074,6 +1165,40 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             Logger.Error($"Onboarding failed during launch (tray remains available): {ex}");
         }
 
+        // A setup or uninstall run owns the shared WSL setup target exclusively while it replaces
+        // the distro or the gateway record. Only a gateway on that app-owned distro can be replaced
+        // by another profile's run, so only those consumers wait for admission: a remote or SSH
+        // gateway never uses the target and must not lose its connection over it.
+        // Deferred until after the first-run setup decision, because that in-process setup needs
+        // the same target exclusively.
+        EnsureSetupTargetLeaseLifetime();
+        _startGatewayConsumers = StartGatewayConsumers;
+
+        // Standalone local MCP (PR #239) serves Windows capabilities over authenticated local MCP
+        // with no Gateway credential and no app-owned WSL target. Target admission must not hold it
+        // back: a setup window open in another profile would otherwise keep the MCP server down for
+        // the whole retry window, and closing it later would never bind MCP. Only WSL-dependent
+        // consumers stay behind admission. InitializeGatewayClient repeats this start idempotently.
+        if (_settings is { EnableMcpServer: true, EnableNodeMode: false })
+        {
+            TryStartLocalMcpOnlyNode();
+        }
+
+        var startupGateway = _gatewayRegistry?.GetActive();
+        var requiresTargetAdmission =
+            startupGateway is not null &&
+            GatewayRecordEditing.ResolveManagedDistroName(startupGateway) is not null;
+
+        if (!requiresTargetAdmission || TryAdmitSetupTarget(out var setupTargetMessage))
+        {
+            StartGatewayConsumers();
+        }
+        else
+        {
+            Logger.Warn($"Gateway consumers deferred: the shared WSL setup target is in use ({setupTargetMessage})");
+            ObserveBackgroundFault(RetrySetupTargetAdmissionAsync(), "[App] Setup target admission retry failed");
+        }
+
         // Packaged builds must reconcile auto-start with Windows after settings load.
         // Nothing else does: SettingsChangeCoordinator.Apply only runs on a settings
         // *change*, so a preserved AutoStart=true would be shown as enabled while the
@@ -1104,66 +1229,80 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             _kokoroPrefetcher.Start();
         }
 
-        // Initialize connections — always create operator client for UI data,
-        // additionally create node service for gateway node mode or local MCP.
-        // Re-arm the WSL keepalive so the local gateway VM stays up across tray
-        // restarts and across the 20s WSL vmIdleTimeout window observed on some
-        // hosts. Fire-and-forget on a background task so a slow LxssManager at
-        // cold logon never delays InitializeGatewayClient. The keepalive itself
-        // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
-        var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry);
-        _ = Task.Run(wslKeepAlive.TryEnsureAsync);
+        void StartGatewayConsumers()
+        {
+            var gatewayRegistry = _gatewayRegistry
+                ?? throw new InvalidOperationException("The gateway registry is unavailable.");
 
-        // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
-        // gateway process goes down, probe it and (only if actually unreachable) restart the WSL
-        // distro, re-arm the keepalive, and reconnect — without user action. Strictly gated to
-        // setup-managed local WSL gateways; the reconnect is gateway-pinned + cancellable so a
-        // gateway switch or shutdown mid-repair cannot disrupt another gateway. Kill switch:
-        // Settings.EnableManagedLocalGatewayAutoRepair.
-        var managedLocalRestarter = new OpenClawTray.Services.WslManagedLocalGatewayRestarter(
-            new WslGatewayController(new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(30)), appLogger));
-        var managedLocalRepairCoordinator = new OpenClawTray.Services.ManagedLocalGatewayRepairCoordinator(
-            _gatewayRegistry,
-            managedLocalRestarter,
-            (url, ct) => OpenClawTray.Services.GatewayReachabilityProbe.IsReachableAsync(url, ct),
-            (gatewayId, ct) => _connectionManager?.ReconnectIfCurrentAsync(gatewayId, ct) ?? Task.FromResult(false),
-            () => _connectionManager?.CurrentSnapshot.OperatorState == RoleConnectionState.Connected,
-            _ => wslKeepAlive.TryEnsureAsync(),
-            diagnostics,
-            appLogger,
-            tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
-            isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
-                _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false,
-            repairPortConflictAsync: (record, ct) =>
-                OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
-                    _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
-                _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict
-                    ? managedLocalPortProvenance.RepairConflictAsync(
-                        record,
-                        ct,
-                        canContinue: () =>
-                            OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
-                                record,
-                                _gatewayRegistry?.GetActive()) &&
-                            (_connectionManager?.IsAutomaticReconnectAllowed(record.Id) ?? false))
-                    : Task.FromResult(new ManagedLocalPortConflictRepairResult(
-                        ManagedLocalPortConflictRepairOutcome.NotNeeded)),
-            isPortConflictCandidate: () =>
-                _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict);
-        _managedLocalAutoRepairMonitor = new OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor(
-            () => _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle,
-            _gatewayRegistry,
-            ct => managedLocalRepairCoordinator.TryRepairActiveGatewayAsync(ct),
-            id => managedLocalRepairCoordinator.ResetAttemptBudget(id),
-            () => (_settings?.EnableManagedLocalGatewayAutoRepair ?? true)
-                  && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
-            diagnostics,
-            appLogger,
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticReconnectAllowed(gatewayId) ?? false);
-        _managedLocalAutoRepairMonitor.Start();
+            lock (_setupTargetConsumersGate)
+            {
+                if (_setupTargetConsumersStarted)
+                    return;
 
-        InitializeGatewayClient();
+                _setupTargetConsumersStarted = true;
+            }
+
+            // Initialize connections — always create operator client for UI data,
+            // additionally create node service for gateway node mode or local MCP.
+            // Re-arm the WSL keepalive so the local gateway VM stays up across tray
+            // restarts and across the 20s WSL vmIdleTimeout window observed on some
+            // hosts. Fire-and-forget on a background task so a slow LxssManager at
+            // cold logon never delays InitializeGatewayClient. The keepalive itself
+            // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
+            var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry);
+            _ = Task.Run(wslKeepAlive.TryEnsureAsync);
+
+            // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
+            // gateway process goes down, probe it and (only if actually unreachable) restart the WSL
+            // distro, re-arm the keepalive, and reconnect — without user action. Strictly gated to
+            // setup-managed local WSL gateways; the reconnect is gateway-pinned + cancellable so a
+            // gateway switch or shutdown mid-repair cannot disrupt another gateway. Kill switch:
+            // Settings.EnableManagedLocalGatewayAutoRepair.
+            var managedLocalRestarter = new OpenClawTray.Services.WslManagedLocalGatewayRestarter(
+                new WslGatewayController(new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(30)), appLogger));
+            var managedLocalRepairCoordinator = new OpenClawTray.Services.ManagedLocalGatewayRepairCoordinator(
+                gatewayRegistry,
+                managedLocalRestarter,
+                (url, ct) => OpenClawTray.Services.GatewayReachabilityProbe.IsReachableAsync(url, ct),
+                (gatewayId, ct) => _connectionManager?.ReconnectIfCurrentAsync(gatewayId, ct) ?? Task.FromResult(false),
+                () => _connectionManager?.CurrentSnapshot.OperatorState == RoleConnectionState.Connected,
+                _ => wslKeepAlive.TryEnsureAsync(),
+                diagnostics,
+                appLogger,
+                tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
+                isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
+                    _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
+                isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
+                repairPortConflictAsync: (record, ct) =>
+                    OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
+                        _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
+                    _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict
+                        ? _managedLocalPortProvenance!.RepairConflictAsync(
+                            record,
+                            ct,
+                            canContinue: () =>
+                                OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
+                                    record,
+                                    _gatewayRegistry?.GetActive()) &&
+                                (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
+                        : Task.FromResult(new ManagedLocalPortConflictRepairResult(
+                            ManagedLocalPortConflictRepairOutcome.NotNeeded)),
+                isPortConflictCandidate: () =>
+                    _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict);
+            _managedLocalAutoRepairMonitor = new OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor(
+                () => _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle,
+                gatewayRegistry,
+                ct => managedLocalRepairCoordinator.TryRepairActiveGatewayAsync(ct),
+                id => managedLocalRepairCoordinator.ResetAttemptBudget(id),
+                () => (_settings?.EnableManagedLocalGatewayAutoRepair ?? true)
+                      && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
+                diagnostics,
+                appLogger,
+                isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
+            _managedLocalAutoRepairMonitor.Start();
+
+            InitializeGatewayClient();
+        }
 
         // Accept forwarded launches while the startup update dialog is open.
         await _activationRouter.StartForwardedActivationListenerAsync(this, CancellationToken.None);
@@ -1247,8 +1386,101 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     internal void ApplyThemePreferenceToOpenWindows()
     {
-        _windowManager?.ApplyThemeToOpenWindows();
-        _trayController?.ApplyTheme();
+        var themeChanged = ApplyGatewayTheme();
+        _themeResourcesChanged = themeChanged;
+        try
+        {
+            _windowManager?.ApplyThemeToOpenWindows();
+            _trayController?.ApplyTheme();
+        }
+        finally
+        {
+            _themeResourcesChanged = false;
+        }
+        // Chat restyles mounted Markdown so prose and code pick up the theme's fonts.
+        if (themeChanged)
+        {
+            Chat.ChatThemeChanges.Refresh();
+            _desktopCompanion?.RefreshTheme();
+        }
+    }
+
+    /// <summary>The window theme preference: a one-palette Gateway theme pins its mode over the App theme setting.</summary>
+    private string EffectiveThemePreference() => _themeApplicator.Current?.PinnedMode switch
+    {
+        OpenClaw.Shared.Themes.ThemeColorMode.Light => SettingsManager.AppThemeLight,
+        OpenClaw.Shared.Themes.ThemeColorMode.Dark => SettingsManager.AppThemeDark,
+        _ => _settings?.AppTheme ?? SettingsManager.AppThemeSystem,
+    };
+
+    private static OpenClaw.Shared.Themes.ServedBuiltinThemeCache CreateBuiltinThemeCache() =>
+        new(Path.Combine(AppIdentity.ResolveLocalDataDirectory(), "Themes", "gateway-builtin-themes.json"));
+
+    private bool ApplyGatewayTheme()
+    {
+        if (_settings is null)
+            return false;
+        var changed = true;
+        try
+        {
+            // Turning on "Follow Gateway theme" records the Gateway's current theme before it is resolved.
+            SyncFollowedGatewayTheme();
+            var theme = OpenClaw.Shared.Themes.AppearanceResolver.ResolveTheme(_settings.Appearance,
+                (OpenClaw.Shared.Themes.IBuiltinThemeSource?)_builtinThemes ?? _startupBuiltinThemes);
+            var mode = EffectiveColorMode();
+            // The first call runs at startup, before any window: controls keep that theme's corner radii all session.
+            _themeApplicator.DecideControlGeometry(theme, mode);
+            changed = _themeApplicator.Apply(theme, mode);
+        }
+        catch (Exception ex)
+        {
+            changed = false;
+            Logger.Error($"[Themes] Applying the theme failed: {ex}");
+        }
+        // Mica windows and dialogs follow the Mica setting (Windows default only), the theme and High Contrast.
+        Theming.BackdropPolicy.Configure(_settings.Appearance.UseMica, _themeApplicator.Current);
+        // Standalone dialogs resolve some brushes in code from the app's own (Windows) mode, so they stay in that mode
+        // unless a one-palette theme pins one: both modes then hold its only palette. They refresh after a theme change.
+        Theming.BackdropPolicy.ConfigureWindowTheme(
+            _themeApplicator.Current?.PinnedMode is null ? SettingsManager.AppThemeSystem : EffectiveThemePreference(), changed);
+        Chat.ChatBackgroundArtwork.Set(_themeApplicator.Current,
+            OpenClaw.Shared.Themes.AppearanceResolver.ActiveBackground(_settings.Appearance));
+        return changed;
+    }
+
+    /// <summary>The light/dark mode windows render in: the App theme setting, or Windows' app mode for System.</summary>
+    private OpenClaw.Shared.Themes.ThemeColorMode EffectiveColorMode() =>
+        SettingsManager.NormalizeAppTheme(_settings?.AppTheme) switch
+        {
+            SettingsManager.AppThemeLight => OpenClaw.Shared.Themes.ThemeColorMode.Light,
+            SettingsManager.AppThemeDark => OpenClaw.Shared.Themes.ThemeColorMode.Dark,
+            _ => ThemeHelper.IsDarkMode() ? OpenClaw.Shared.Themes.ThemeColorMode.Dark : OpenClaw.Shared.Themes.ThemeColorMode.Light,
+        };
+
+    // A failed save of the followed theme must not stop the theme from applying.
+    private void SyncFollowedGatewayTheme()
+    {
+        try
+        {
+            _themeFollower?.Sync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[Themes] Recording the followed Gateway theme failed: {ex.GetType().Name} {ex.Message}");
+        }
+    }
+
+    private void PersistFollowedAppearance(OpenClaw.Shared.Themes.AppearanceSettings appearance)
+    {
+        if (SettingsStore is { } store)
+        {
+            store.Update(GetOrCreateSettingsWriteOrigin(ref _themeFollowerOrigin, store), edit => edit.Appearance = appearance);
+            return;
+        }
+        if (_settings is null)
+            return;
+        _settings.Appearance = appearance;
+        _settings.Save();
     }
 
     private void ApplyThemePreference(Window? window)
@@ -1256,7 +1488,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         if (_settings is null)
             return;
 
-        ThemeHelper.ApplyTheme(window, _settings.AppTheme);
+        try
+        {
+            ThemeHelper.ApplyTheme(window, EffectiveThemePreference(), _themeResourcesChanged);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[Themes] Window theme update failed: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}");
+        }
+        Theming.BackdropPolicy.Apply(window, themedByApp: true);
     }
 
     private void ShowCanvasWindow()
@@ -1488,6 +1728,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     {
         var client = _connectionManager?.OperatorClient;
         if (client == null || string.IsNullOrWhiteSpace(sessionKey)) return;
+        var deleteOperation = action == "delete"
+            ? new WorkspaceSessionOperation(client, () => _connectionManager?.OperatorClient)
+            : null;
 
         try
         {
@@ -1546,11 +1789,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 }
             }
 
+            if (deleteOperation is not null)
+            {
+                await deleteOperation.DeleteAsync(sessionKey);
+                NotifySessionDeleted(sessionKey);
+                return;
+            }
+
             var sent = action switch
             {
                 "reset" => await client.ResetSessionAsync(sessionKey),
                 "compact" => await client.CompactSessionAsync(sessionKey, 400),
-                "delete" => await client.DeleteSessionAsync(sessionKey, deleteTranscript: true),
                 "thinking" => await client.PatchSessionAsync(sessionKey, thinkingLevel: value),
                 "verbose" => await client.PatchSessionAsync(sessionKey, verboseLevel: value),
                 _ => false
@@ -1621,13 +1870,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             dashboardPath: dashboardPath,
             sessionKey: sessionKey,
             nodeId: nodeId);
-    }
-
-    private List<string> GetRecentActivity(int maxItems)
-    {
-        return ActivityStreamService.GetItems(Math.Max(0, maxItems))
-            .Select(item => $"{item.Timestamp:HH:mm:ss} {item.Title}")
-            .ToList();
     }
 
     private void LocalDisconnectCleanup()
@@ -2411,6 +2653,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         _gatewayService?.AttachClient(e.NewClient, e.OldClient);
         _automationsOverview?.SetConnection(GatewayClient);
         SynchronizeUsageProviderConnection();
+        _themeCatalog?.SetConnection(GatewayClient, _connectionManager?.CurrentSnapshot.GatewayId);
+        _builtinThemes?.SetConnection(GatewayClient, _connectionManager?.CurrentSnapshot.GatewayId);
         _inboxGatewaySource?.AttachClient(e.NewClient);
 
         // Configure new client
@@ -2422,11 +2666,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             var concreteClient = client as OpenClawGatewayClient;
             if (concreteClient == null)
                 Logger.Warn("[ConnMgr] NewClient is not OpenClawGatewayClient — chat coordinator disabled");
-            _chatCoordinator?.SetOperatorClient(concreteClient);
+            _chatCoordinator?.SetOperatorClient(concreteClient, e.GatewayRecordId);
         }
         else
         {
-            _chatCoordinator?.SetOperatorClient(null);
+            _chatCoordinator?.SetOperatorClient(null, null);
             _pairingApprovalCoordinator?.Reset();
         }
 
@@ -2475,6 +2719,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             _automationsOverview?.SetConnection(GatewayClient);
             SynchronizeUsageProviderConnection();
+            _themeCatalog?.SetConnection(GatewayClient, snap.GatewayId);
+            _builtinThemes?.SetConnection(GatewayClient, snap.GatewayId);
             if (_appState != null) _appState.Status = mapped;
             _windowManager?.UpdateHubTitleBarStatus(snap, mapped);
             _trayController?.ApplyConnectionState(mapped, snap.OverallState);
@@ -3640,11 +3886,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         ShowHub("settings");
     }
 
-    private void OnSettingsCommandCenterRequested(object? sender, EventArgs e)
-    {
-        ShowStatusDetail();
-    }
-
     private void OpenChatSession(string? sessionKey = null)
     {
         if (_settings == null) return;
@@ -3851,19 +4092,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
     }
 
-    private async Task RefreshCommandCenterAsync()
-    {
-        await RunHealthCheckAsync(userInitiated: true);
-        var client = _connectionManager?.OperatorClient;
-        if (client != null)
-        {
-            await client.RequestSessionsAsync();
-            await client.RequestUsageAsync();
-            await client.RequestNodesAsync();
-        }
-        UpdateStatusDetailWindow();
-    }
-
     private void UpdateStatusDetailWindow()
     {
         // No-op — hub window observes AppState.PropertyChanged directly.
@@ -3910,6 +4138,65 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 ?? OpenClaw.Connection.RoleConnectionState.Idle,
             ActiveGatewaySshTunnel = activeGateway?.SshTunnel
         };
+    }
+
+    /// <summary>
+    /// Creates the process-wide owner of the shared lease on the app identity's WSL setup target.
+    /// A tray in any profile holds it so every setup and uninstall run refuses to replace the
+    /// distro it is using, because the per-profile mutex does not identify the shared WSL target.
+    /// </summary>
+    private OpenClawTray.Services.SetupTargetLeaseLifetime EnsureSetupTargetLeaseLifetime() =>
+        _setupTargetLeaseLifetime ??= new OpenClawTray.Services.SetupTargetLeaseLifetime(
+            AppIdentity.ResolveSetupLocalDataDirectory());
+
+    /// <summary>Takes the shared lease so the gateway consumers may run against the target.</summary>
+    private bool TryAdmitSetupTarget(out string? message) =>
+        EnsureSetupTargetLeaseLifetime().TryEnsureHeld(out message);
+
+    /// <summary>
+    /// Releases the shared lease for the duration of an operation that opens the target
+    /// exclusively, such as the child process that removes the local gateway. Dispose the handle
+    /// to retake the lease.
+    /// </summary>
+    internal IDisposable SuspendSetupTargetLeaseForExclusiveOperation() =>
+        EnsureSetupTargetLeaseLifetime().Suspend();
+
+    /// <summary>Releases the shared lease so this process can run setup against the same target.</summary>
+    private void SuspendSetupTargetLease() =>
+        // WindowManager pairs this with a Resume when the setup window closes.
+        _setupTargetLeaseSetupWindowSuspension ??= EnsureSetupTargetLeaseLifetime().Suspend();
+
+    private void ResumeSetupTargetLease() =>
+        Interlocked.Exchange(ref _setupTargetLeaseSetupWindowSuspension, null)?.Dispose();
+
+    /// <summary>
+    /// Waits out a setup or uninstall run that owns the shared target, then starts the gateway
+    /// consumers deferred at startup. Bounded: a tray that never wins the target does not connect.
+    /// </summary>
+    private async Task RetrySetupTargetAdmissionAsync()
+    {
+        for (var attempt = 0; attempt < SetupTargetLeaseRetryAttempts; attempt++)
+        {
+            await Task.Delay(SetupTargetLeaseRetryDelay);
+            if (!TryAdmitSetupTarget(out _))
+                continue;
+
+            var start = _startGatewayConsumers;
+            var dispatcher = _dispatcherQueue;
+            if (start is null || dispatcher is null || !dispatcher.TryEnqueue(() => start()))
+            {
+                Logger.Warn("Gateway consumers were admitted but could not be scheduled to start.");
+            }
+            else
+            {
+                Logger.Info("Shared WSL setup target admitted; starting deferred gateway consumers.");
+            }
+
+            return;
+        }
+
+        Logger.Warn(
+            $"Gateway consumers were not started: the shared WSL setup target stayed busy for {SetupTargetLeaseRetryAttempts} attempts.");
     }
 
     private async Task ShowOnboardingAsync()
