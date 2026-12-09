@@ -6524,6 +6524,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} nécessite {1} de mémoire GPU pour les poids du modèle, le cache KV et l'espace de travail d'exécution. OpenClaw a détecté {2}.</value></data>
   <data name="LocalAi_Reason_DriverTooOld" xml:space="preserve"><value>Le pilote NVIDIA {0} a été détecté. L'IA locale nécessite la version {1} ou ultérieure.</value></data>
   <data name="LocalAi_Reason_CudaCapabilityTooLow" xml:space="preserve"><value>Le pilote NVIDIA ne prend pas en charge CUDA 13. Un CUDA Toolkit séparé n'est pas requis.</value></data>
+  <data name="LocalAi_Reason_DriverCudaVersionTooOld" xml:space="preserve"><value>{0} nécessite un pilote NVIDIA prenant en charge CUDA {1}. Mettez à jour le pilote NVIDIA, puis réessayez.</value></data>
   <data name="LocalAi_Reason_Generic" xml:space="preserve"><value>OpenClaw n'a pas pu vérifier les exigences de l'IA locale sur ce système.</value></data>
   <data name="LocalAi_Reason_UnknownModelName" xml:space="preserve"><value>Le modèle sélectionné</value></data>
   <data name="LocalAi_Reason_UnknownDriverVersion" xml:space="preserve"><value>inconnu</value></data>

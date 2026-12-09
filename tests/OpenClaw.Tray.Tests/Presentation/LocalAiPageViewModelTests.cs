@@ -916,10 +916,11 @@ public sealed class LocalAiPageViewModelTests
     }
 
     /// <summary>
-    /// A 32 GB RTX Spark. The fixed SKU table gives this device no recommended default, which
+    /// A 32 GB RTX Spark. Its SKU default, Inkling 2 Mini, runs on a CUDA 13.5 runtime, so the
+    /// default driver here (CUDA 13.4) leaves the device without an installable default. That
     /// is a statement about fresh installs rather than about what the device can run.
     /// </summary>
-    private static HostHardwareInfo Create32GbSparkHardware() =>
+    private static HostHardwareInfo Create32GbSparkHardware(int cudaMinorVersion = 4) =>
         new(
             Architecture.Arm64,
             TotalPhysicalMemoryBytes: 128_000_000_000,
@@ -933,7 +934,8 @@ public sealed class LocalAiPageViewModelTests
                     FreeGpuVisibleMemoryBytes: 30L * 1024 * 1024 * 1024,
                     DriverVersion: "620.0",
                     CudaMajorVersion: 13,
-                    StableId: "GPU-spark32"),
+                    StableId: "GPU-spark32",
+                    CudaMinorVersion: cudaMinorVersion),
             ],
             VulkanAvailable: false);
 
@@ -991,8 +993,9 @@ public sealed class LocalAiPageViewModelTests
     }
 
     /// <summary>
-    /// The same 32 GB Spark with no managed installation still receives no default, so Local AI
-    /// stays unavailable for a fresh setup on that SKU.
+    /// The same 32 GB Spark with no managed installation cannot install its default until the
+    /// driver supports CUDA 13.5, so Local AI stays unavailable for a fresh setup. A driver
+    /// update happens outside the app, so Recheck stays available.
     /// </summary>
     [Fact]
     public async Task Spark32Gb_WithNoManagedReceipt_StaysUnavailable()
@@ -1017,19 +1020,51 @@ public sealed class LocalAiPageViewModelTests
             Assert.False(viewModel.IsSetupAvailable);
             Assert.False(viewModel.CanRetrySetup);
             Assert.False(viewModel.CanApplyModel);
-            // NotRecommendedForSku has no dedicated reason kind, so this currently surfaces the
-            // generic Unknown copy. Asserted so the behavior is recorded rather than assumed.
             Assert.Equal(
-                LocalInferenceUnavailableReasonKind.Unknown,
+                LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld,
                 viewModel.LocalAiUnavailableReason?.Kind);
+            Assert.Equal("13.5", viewModel.LocalAiUnavailableReason?.RequiredCudaVersion);
+            Assert.Equal(
+                LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId)!.DisplayName,
+                viewModel.LocalAiUnavailableReason?.ModelDisplayName);
+            Assert.True(viewModel.CanRecheckAvailability);
+        }
+    }
+
+    /// <summary>
+    /// With a driver that supports CUDA 13.5, a fresh 32 GB Spark lists its SKU default,
+    /// Inkling 2 Mini (UD-IQ3_XXS), as the only and recommended model.
+    /// </summary>
+    [Fact]
+    public async Task Spark32Gb_WithCuda135Driver_RecommendsInkling2MiniAsTheOnlyModel()
+    {
+        const long gib = 1024L * 1024 * 1024;
+        HostHardwareInfo hardware = Create32GbSparkHardware(cudaMinorVersion: 5) with
+        {
+            LocalAiDiskSpace = new(256 * gib, 256 * gib, true),
+        };
+        using var viewModel = CreateViewModel(
+            LocalAiRuntimeSnapshot.Initial(new Uri("http://127.0.0.1:18080"), DateTimeOffset.UtcNow),
+            hardware, out _, out PermissionsPageRuntimeSource source);
+        using (source)
+        {
+            await ActivateAndWaitForAvailabilityAsync(viewModel);
+
+            Assert.True(viewModel.IsLocalAiAvailable);
+            Assert.Null(viewModel.LocalAiUnavailableReason);
+            var option = Assert.Single(viewModel.ModelOptions);
+            Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, option.ModelId);
+            Assert.True(option.IsRecommended);
+            Assert.Equal(LocalModelCatalog.ReducedContextTokens, option.ContextTokens);
+            Assert.Equal(KvCachePrecision.Q8_0, option.KeyCachePrecision);
         }
     }
 
     /// <summary>
     /// The runtime refresh can publish the managed receipt after the availability probe has
     /// already read the earlier snapshot. Availability must be recomputed when that happens,
-    /// otherwise a first visit leaves a 32 GB Spark fixed at NotRecommendedForSku with Retry
-    /// Setup and Change Model disabled and Recheck unavailable, until the page is reopened.
+    /// otherwise a first visit leaves a 32 GB Spark fixed at its default's driver failure with
+    /// Retry Setup and Change Model disabled, until the page is reopened.
     /// </summary>
     [Fact]
     public async Task Spark32Gb_WhenReceiptArrivesAfterAvailability_RecomputesAndKeepsRetrySetupReachable()
@@ -1071,7 +1106,7 @@ public sealed class LocalAiPageViewModelTests
 
     /// <summary>
     /// A receipt naming a model this catalog no longer knows reports that model's own failure,
-    /// so the page explains what to fix instead of showing the SKU's generic message.
+    /// so the page explains what to fix instead of showing the SKU default's failure.
     /// </summary>
     [Fact]
     public async Task Spark32Gb_WithUnknownReceiptModel_ReportsThatModelsReason()

@@ -236,9 +236,40 @@ public sealed class LocalAiModelSwitcherTests
         Assert.NotEqual(fixture.Original.ExecutablePath, committed.ExecutablePath);
     }
 
-    private static HostHardwareInfo Hardware(long vram) =>
+    [Fact]
+    public async Task InklingCatalogTarget_PreparesOnACuda135DriverWithItsOwnRuntime()
+    {
+        using var fixture = await Fixture.CreateAsync();
+
+        LocalAiModelSwitchTarget target = await fixture.Switcher.PrepareCatalogAsync(
+            Hardware(24 * GiB, cudaMinorVersion: 5), LocalModelCatalog.Inkling2MiniQ4KXlModelId, default);
+
+        Assert.False(target.RequiresForce);
+        Assert.Equal("inkling-2-mini-ud-q4-k-xl", target.Plan.Model.Id);
+        Assert.Equal("inkling2-b12957-cuda13.5-x64", target.Plan.Runtime.Id);
+        Assert.Equal("ctx-131072-q8_0", target.Plan.Profile.Id);
+        Assert.Equal(0, fixture.Acquirer.Installs);
+        Assert.Empty(fixture.Runtime.Calls);
+    }
+
+    [Fact]
+    public async Task InklingCatalogTarget_AsksForADriverUpdateOnCuda134()
+    {
+        using var fixture = await Fixture.CreateAsync();
+
+        LocalAiModelSwitchException error = await Assert.ThrowsAsync<LocalAiModelSwitchException>(
+            () => fixture.Switcher.PrepareCatalogAsync(
+                Hardware(24 * GiB, cudaMinorVersion: 4), LocalModelCatalog.Inkling2MiniQ4KXlModelId, default));
+
+        Assert.Equal("Update the NVIDIA driver to use this model.", error.Message);
+        Assert.Equal(0, fixture.Acquirer.Installs);
+        Assert.Empty(fixture.Runtime.Calls);
+    }
+
+    private static HostHardwareInfo Hardware(long vram, int? cudaMinorVersion = null) =>
         new(System.Runtime.InteropServices.Architecture.X64, 64 * GiB, 48 * GiB,
-            [new GpuInfo(GpuVendor.Nvidia, "NVIDIA Test", vram, vram, DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-test")],
+            [new GpuInfo(GpuVendor.Nvidia, "NVIDIA Test", vram, vram, DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-test",
+                CudaMinorVersion: cudaMinorVersion)],
             false, new LocalAiDiskSpaceInfo(500 * GiB, 500 * GiB, true));
 
     private static LocalCustomModelRecipe Recipe(long size) =>

@@ -134,7 +134,10 @@ public sealed partial class LocalAiSetupControl : UserControl
             if (!availability.CanInstall || availability.Plan is null || availability.SelectedGpu is null)
             {
                 hardwareReason = DescribeLocalAiUnavailable(availability);
-                canRecheckHardware = availability.FailureCode == LocalInferenceEligibilityFailureCode.InsufficientDiskSpace;
+                // Freeing disk space or updating the NVIDIA driver happens outside setup.
+                canRecheckHardware = availability.FailureCode is
+                    LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or
+                    LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;
             }
             else
             {
@@ -387,6 +390,13 @@ public sealed partial class LocalAiSetupControl : UserControl
                     reason.MinimumDriverVersion),
             LocalInferenceUnavailableReasonKind.CudaCapabilityTooLow =>
                 SetupLocalization.GetString("LocalAi_Reason_CudaCapabilityTooLow"),
+            // Without the runtime's CUDA version the specific message cannot be stated
+            // accurately, so that case falls through to the generic reason.
+            LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld when reason.RequiredCudaVersion is { } cudaVersion =>
+                SetupLocalization.Format(
+                    "LocalAi_Reason_DriverCudaVersionTooOld",
+                    reason.ModelDisplayName ?? SetupLocalization.GetString("LocalAi_Reason_UnknownModelName"),
+                    cudaVersion),
             _ => SetupLocalization.GetString("LocalAi_Reason_Generic"),
         };
     }
