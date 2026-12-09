@@ -346,6 +346,15 @@ public sealed partial class GatewayFixtureUiTests
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))?.Current.Name ?? string.Empty;
     }
 
+    private static AutomationElement? NearestNamedGroup(AutomationElement element)
+    {
+        var walker = TreeWalker.ControlViewWalker;
+        for (var current = walker.GetParent(element); current is not null; current = walker.GetParent(current))
+            if (current.Current.ControlType == ControlType.Group && !string.IsNullOrEmpty(current.Current.Name))
+                return current;
+        return null;
+    }
+
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
     [Trait("Category", "Accessibility")]
@@ -412,6 +421,13 @@ public sealed partial class GatewayFixtureUiTests
             Assert.NotNull(FindById(run, "SettingsPageMarker"));
             Assert.Null(FindById(run, "SettingsNavNotificationPreferences"));
             Assert.NotNull(FindText(run, "Show notifications for:"));
+            var categories = FindById(run, "GeneralNotificationCategoriesCard");
+            Assert.NotNull(categories);
+            Assert.Equal(ControlType.Group, categories.Current.ControlType);
+            Assert.Equal("Show notifications for:", categories.Current.Name);
+            var soundGroup = NearestNamedGroup(FindById(run, "SettingsPageSound")!);
+            Assert.False(soundGroup is not null && Automation.Compare(soundGroup, categories),
+                "Sound is not a notification category.");
             foreach (var (id, name) in new[] {
                 ("Health", "Health alerts"), ("Urgent", "Urgent messages"), ("Reminder", "Reminders"),
                 ("Email", "Email summaries"), ("Calendar", "Calendar events"), ("Build", "Build notifications"),
@@ -422,11 +438,14 @@ public sealed partial class GatewayFixtureUiTests
                 Assert.Equal(ControlType.CheckBox, box.Current.ControlType);
                 Assert.Equal(name, box.Current.Name);
                 Assert.True(box.TryGetCurrentPattern(TogglePattern.Pattern, out _));
+                // Screen readers announce the nearest named group once as focus enters it (#1945).
+                var group = NearestNamedGroup(box);
+                Assert.True(group is not null && Automation.Compare(group, categories),
+                    $"{name} must be inside the named notification categories group, not [{group?.Current.Name}].");
             }
 
             var pageLeft = FindById(run, "SettingsPageMarker")!.Current.BoundingRectangle.Left;
             var master = FindById(run, "GeneralNotificationsCard")!;
-            var categories = FindById(run, "GeneralNotificationCategoriesCard")!;
             ((ScrollItemPattern)categories.GetCurrentPattern(ScrollItemPattern.Pattern)).ScrollIntoView();
             await WaitUiAsync(run, () => !master.Current.IsOffscreen && !categories.Current.IsOffscreen,
                 "General notification controls visible");

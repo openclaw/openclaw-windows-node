@@ -484,10 +484,20 @@ public sealed class DiagnosticsPageContractTests
             (string?)element.Attribute("AutomationProperties.AutomationId") == "GeneralNotificationsCard");
         Assert.Equal("SettingsExpander", notifications.Name.LocalName);
         Assert.Equal("False", (string?)notifications.Attribute("IsExpanded"));
-        var categoryRows = notifications.Descendants().Where(element =>
+        // The heading names one group around the eight category rows, so it is announced on entry (#1945).
+        var xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var categories = Assert.Single(notifications.Descendants(), element =>
+            (string?)element.Attribute("AutomationProperties.AutomationId") == "GeneralNotificationCategoriesCard");
+        Assert.Equal("{Binding ElementName=NotificationCategoriesLabel}",
+            (string?)categories.Attribute("AutomationProperties.LabeledBy"));
+        var categoriesLabel = Assert.Single(categories.Descendants(), element =>
+            (string?)element.Attribute(System.Xml.Linq.XName.Get("Name", xaml)) == "NotificationCategoriesLabel");
+        Assert.Equal("SettingsPage_TextBlock_52", (string?)categoriesLabel.Attribute(System.Xml.Linq.XName.Get("Uid", xaml)));
+        var categoryRows = categories.Descendants().Where(element =>
             element.Name.LocalName == "SettingsCard"
             && element.Descendants().Any(child => child.Name.LocalName == "CheckBox")).ToArray();
         Assert.Equal(8, categoryRows.Length);
+        Assert.Equal(8, notifications.Descendants().Count(element => element.Name.LocalName == "CheckBox"));
         Assert.All(categoryRows, row => Assert.Single(row.Descendants(),
             child => child.Name.LocalName == "CheckBox"));
         var diagnostics = Assert.Single(general.Descendants(), element =>

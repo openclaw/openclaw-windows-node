@@ -1867,7 +1867,9 @@ General notification preferences use the SettingsExpanderRow pattern. The
 Show notifications switch remains independently interactive in the header.
 Expanded content contains Sound, followed by Show notifications for and eight
 separate, full-width checkbox rows. Preserve existing localized category names,
-settings bindings and the 16px leading inset. Do not indent categories into a
+settings bindings and the 16px leading inset. The heading names one
+accessibility container around the eight rows, so screen readers announce it
+once when focus enters the categories. Do not indent categories into a
 second column or add a Send test notification action. The group starts collapsed.
 
 The Advanced expander's Enable Diagnostics row uses the same 16px leading
