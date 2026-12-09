@@ -90,10 +90,25 @@ public sealed class UpdateDownloadDeadlineTests
         var server = ServeAsync(listener, completeBody: false, released.Task);
         try
         {
-            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            using var cancel = new CancellationTokenSource();
             var updater = NewUpdater(assetName);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                updater.DownloadUpdateAsync(ReleaseWithAsset(assetName, $"http://127.0.0.1:{port}/stall.bin"), cancel.Token));
+            // Report every body chunk, so the partial body read is observable.
+            updater.DownloadProgressUpdateFrequencySeconds = 0;
+            var partialBodyRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            updater.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(UpdatumManager.DownloadedBytes) &&
+                    updater.DownloadedBytes >= StalledBodyBytes)
+                    partialBodyRead.TrySetResult();
+            };
+
+            var download = updater.DownloadUpdateAsync(
+                ReleaseWithAsset(assetName, $"http://127.0.0.1:{port}/stall.bin"), cancel.Token);
+            // Cancel only after every byte the server sent was read. Nothing is
+            // left to read, so the token itself has to end the stalled body read.
+            Assert.Same(partialBodyRead.Task, await Task.WhenAny(partialBodyRead.Task, download));
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
             Assert.False(File.Exists(tempFile));
         }
         finally
@@ -179,6 +194,9 @@ public sealed class UpdateDownloadDeadlineTests
             new[] { asset });
     }
 
+    // Body bytes the stalling server sends before it stops writing.
+    private const int StalledBodyBytes = 16;
+
     private static async Task ServeAsync(TcpListener listener, bool completeBody, Task release)
     {
         TcpClient? client = null;
@@ -196,7 +214,7 @@ public sealed class UpdateDownloadDeadlineTests
                 read += n;
             }
 
-            var payload = completeBody ? new byte[32] : new byte[16];
+            var payload = completeBody ? new byte[32] : new byte[StalledBodyBytes];
             var length = completeBody ? payload.Length : 1_000_000;
             var prefix = Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
