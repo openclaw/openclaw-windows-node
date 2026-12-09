@@ -20,6 +20,13 @@ pixels. Transcript prose is inset 16 pixels from the aligned composer edge.
 Outer gutters are 12 pixels below 640 pixels and 40 pixels above it. The native
 annotated rail overlays only the unused right gutter, leaving transcript and
 composer centered on the viewport, including while the rail is focused.
+The transcript and rail serve different keyboard tasks. Tab enters a message;
+Up and Down move native list focus between messages, and Tab continues to the
+focused message's actions. The message's accessible name includes the sender
+and full text, including code. A focused streaming reply keeps the text it had
+when focused, so speech does not restart with each token. Refocusing reads the
+latest text; completion exposes the final reply. The rail uses short previews
+for jumping.
 The rail represents displayed user and assistant messages, excluding tool,
 reasoning and loading rows. Ticks are visible without hover or focus.
 Their normal, visible-message and hover/pressed treatments follow the web
@@ -809,8 +816,11 @@ read, search and fetch rows add their dimmed directory or scope, capped at
 `ChatVisuals.ToolRowDetailMaxWidth`; long titles trim with an ellipsis. A patch
 whose text was cut for display shows its input preview instead of a partial file
 summary. Other calls show their input preview. Fields outside the persisted
-display arguments come from the redacted tool input. A row's accessible name is
-its displayed title and state. Card and group disclosures have independent
+display arguments come from the redacted tool input. A row's accessible name
+includes its displayed title and state. When a supplied title hides a distinct
+command, the name also includes the bounded, sanitized command. Grouped tool
+headers expose their position among sibling tool calls through UI Automation,
+so even identical commands can be distinguished. Card and group disclosures have independent
 expansion identities: a group starts collapsed even if its first card was open.
 Failed and interrupted steps stay
 inside their group, where the step row shows a muted inline `failed` instead of
