@@ -1809,13 +1809,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             nodeId: nodeId);
     }
 
-    private List<string> GetRecentActivity(int maxItems)
-    {
-        return ActivityStreamService.GetItems(Math.Max(0, maxItems))
-            .Select(item => $"{item.Timestamp:HH:mm:ss} {item.Title}")
-            .ToList();
-    }
-
     private void LocalDisconnectCleanup()
     {
         _appState?.ClearCachedData();
@@ -3830,11 +3823,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         ShowHub("settings");
     }
 
-    private void OnSettingsCommandCenterRequested(object? sender, EventArgs e)
-    {
-        ShowStatusDetail();
-    }
-
     private void OpenChatSession(string? sessionKey = null)
     {
         if (_settings == null) return;
@@ -4039,19 +4027,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 .AddText("SSH tunnel restart failed")
                 .AddText(ex.Message));
         }
-    }
-
-    private async Task RefreshCommandCenterAsync()
-    {
-        await RunHealthCheckAsync(userInitiated: true);
-        var client = _connectionManager?.OperatorClient;
-        if (client != null)
-        {
-            await client.RequestSessionsAsync();
-            await client.RequestUsageAsync();
-            await client.RequestNodesAsync();
-        }
-        UpdateStatusDetailWindow();
     }
 
     private void UpdateStatusDetailWindow()
