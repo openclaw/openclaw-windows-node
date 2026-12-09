@@ -12,14 +12,18 @@
 // - a new operator client starts with nothing shown: after a switch to another saved Gateway, the chats
 //   shown belong to the previous Gateway, which are never declared to the new one. The Workspace window
 //   shows its chat again once the chat page shows the new Gateway's conversation.
-// Like the web UI, focus alone sends nothing: a window that is visible but not focused still shows its
-// chat (the set also tells the Gateway not to notify about that chat), and the Gateway ignores a set
-// that did not change, so only showing a chat again after hiding it loads its model again.
+// A window that is visible but not focused still shows its chat (the set also tells the Gateway not to
+// notify about that chat), and the Gateway ignores a set that did not change. So a window activated with
+// its chat on screen also says the user focused that chat (sessions.viewers.focused), and the Gateway loads
+// its model again: once on the next dispatcher turn, after any change to the set, with no delay and no
+// retry; only when hello-ok advertises the method, and not again on a connection that answered "unknown
+// method". A focus report on its way ends with the client it was sent to.
 //
 // Usage:
 //   var viewers = new ChatSessionViewers(logger, dispatcherQueue.AsPost());
 //   viewers.SetClient(operatorClient);
 //   viewers.Show(workspace, new ViewedChat("agent:main:main", "main")); // the chat is on screen
+//   viewers.Focus(workspace);                                            // its window was activated
 //   viewers.Show(workspace, null);                                       // minimized, Settings or closed
 
 using OpenClaw.Shared;
@@ -61,6 +65,11 @@ public sealed class ChatSessionViewers : IDisposable
     private ITimer? _retryTimer;
     private object? _retryToken;
     private TimeSpan _nextRetryDelay;
+    // Owners whose window was activated since the last synchronization.
+    private readonly HashSet<object> _focused = new(ReferenceEqualityComparer.Instance);
+    private bool _focusUnsupported;
+    // Cancelled when the client changes or on Dispose: focus reports on their way to that client end with it.
+    private CancellationTokenSource _focusReports = new();
     private bool _scheduled;
     private bool _disposed;
 
@@ -92,6 +101,7 @@ public sealed class ChatSessionViewers : IDisposable
     public void SetClient(IOperatorGatewayClient? client)
     {
         CancellationTokenSource? retired;
+        CancellationTokenSource focusReports;
         lock (_gate)
         {
             if (_disposed || ReferenceEquals(client, _client)) return;
@@ -105,6 +115,8 @@ public sealed class ChatSessionViewers : IDisposable
             _shown.Clear();
             _epoch = null;
             retired = ForgetConnectionLocked();
+            focusReports = _focusReports;
+            _focusReports = new CancellationTokenSource();
             if (client is not null)
             {
                 client.StatusChanged += OnConnectionStatusChanged;
@@ -112,6 +124,7 @@ public sealed class ChatSessionViewers : IDisposable
             }
         }
         Retire(retired);
+        Retire(focusReports);
         Schedule();
     }
 
@@ -138,9 +151,26 @@ public sealed class ChatSessionViewers : IDisposable
         Schedule();
     }
 
+    /// <summary>
+    /// Says the window of <paramref name="owner"/> was activated: the user returned to the chat it shows, whose
+    /// model the Gateway loads again. Nothing is sent when the owner shows no chat.
+    /// </summary>
+    public void Focus(object owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        lock (_gate)
+        {
+            // Also after Dispose, which clears what the owners show.
+            if (!_shown.ContainsKey(owner)) return;
+            _focused.Add(owner);
+        }
+        Schedule();
+    }
+
     public void Dispose()
     {
         CancellationTokenSource? retired;
+        CancellationTokenSource focusReports;
         lock (_gate)
         {
             if (_disposed) return;
@@ -154,8 +184,10 @@ public sealed class ChatSessionViewers : IDisposable
             _shown.Clear();
             CancelRetryTimerLocked();
             retired = RetireAttemptLocked();
+            focusReports = _focusReports;
         }
         Retire(retired);
+        Retire(focusReports);
     }
 
     private void OnConnectionStatusChanged(object? sender, ConnectionStatus status) => Schedule();
@@ -181,6 +213,7 @@ public sealed class ChatSessionViewers : IDisposable
         IOperatorGatewayClient? client;
         Attempt? attempt = null;
         CancellationTokenSource? retired = null;
+        FocusReport? focus = null;
         lock (_gate)
         {
             _scheduled = false;
@@ -215,11 +248,59 @@ public sealed class ChatSessionViewers : IDisposable
                     _attempt = attempt;
                     _declared = desired;
                 }
+                focus = TakeFocusLocked(client, current);
             }
+            // A focus is a moment: one that cannot be reported on this turn is not reported later.
+            _focused.Clear();
         }
         Retire(retired);
         if (attempt is not null)
             _ = SendAsync(client!, attempt);
+        // After the set it belongs to: the Gateway ignores a focused key its connection does not show.
+        if (focus is not null)
+            _ = ReportFocusAsync(client!, focus);
+    }
+
+    private sealed record FocusReport(SessionViewerDeclaration Chats, long Epoch, CancellationToken Cancellation);
+
+    // The chats of the owners activated since the last synchronization that still show one; null for none.
+    private FocusReport? TakeFocusLocked(IOperatorGatewayClient client, long epoch)
+    {
+        if (_focusUnsupported || !SessionViewerFocus.IsAdvertised(client))
+            return null;
+        var chats = SessionViewerDeclaration.Create(
+            _focused.Where(_shown.ContainsKey).Select(owner => _shown[owner]), client.MainSessionKey);
+        return chats.IsEmpty ? null : new FocusReport(chats, epoch, _focusReports.Token);
+    }
+
+    private async Task ReportFocusAsync(IOperatorGatewayClient client, FocusReport focus)
+    {
+        try
+        {
+            await client.ReportSessionViewersFocusedAsync(focus.Chats, focus.Epoch, focus.Cancellation)
+                .ConfigureAwait(false);
+        }
+        catch (NotSupportedException)
+        {
+            bool first;
+            lock (_gate)
+            {
+                // As for declarations, a reply from an earlier connection or client stops nothing.
+                first = ReferenceEquals(client, _client) && focus.Epoch == _epoch && !_focusUnsupported;
+                if (first) _focusUnsupported = true;
+            }
+            if (first)
+                _logger.Info($"[ChatViewers] {SessionViewerFocus.Method}: not supported on this connection; not reporting focus again until it reconnects.");
+        }
+        catch (Exception) when (focus.Cancellation.IsCancellationRequested)
+        {
+            // The client changed or the viewers were disposed.
+        }
+        catch (Exception ex)
+        {
+            // Session keys can carry peer identifiers; log the count and outcome only. The model loads with the first message.
+            _logger.Debug($"[ChatViewers] {SessionViewerFocus.Method} ({focus.Chats.SessionKeys.Count} chats) failed ({ex.GetType().Name}); not retried.");
+        }
     }
 
     private async Task SendAsync(IOperatorGatewayClient client, Attempt attempt)
@@ -309,6 +390,7 @@ public sealed class ChatSessionViewers : IDisposable
     private CancellationTokenSource? ForgetConnectionLocked()
     {
         _declared = SessionViewerDeclaration.None;
+        _focusUnsupported = false;
         _unsupported = false;
         ResetRetryLocked();
         return RetireAttemptLocked();

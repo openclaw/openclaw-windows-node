@@ -12,7 +12,8 @@ namespace OpenClaw.Tray.Tests.Chat;
 /// it stays the same, again when its agent or model changes, again when it is shown after being hidden and
 /// on a new connection; nothing while hidden or disconnected, nothing to a Gateway that does not advertise
 /// the method, and no retry after a failure. A report still on its way is withdrawn as soon as its new chat
-/// is hidden or replaced, before the next dispatcher turn.
+/// is hidden or replaced, before the next dispatcher turn. Activating its window reports it again (the user
+/// returned to it), and a new chat on the Gateway's default agent names the default of the connection's hello-ok.
 /// </summary>
 public sealed class ChatNewChatSignalTests
 {
@@ -50,6 +51,44 @@ public sealed class ChatNewChatSignalTests
         harness.Drain();
 
         Assert.Equal(new[] { Main, MainOnQwen, WorkOnQwen }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void ActivatedWindow_ReportsItsNewChatAgain_OnTheSameConnection()
+    {
+        // The user returned to the new chat: the Gateway loads its model again if it was unloaded meanwhile.
+        using var harness = new Harness();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+
+        harness.Signal.Focus(harness.Window);
+        harness.Signal.Focus(harness.Window);
+        Assert.Equal(1, harness.PendingPosts);
+        harness.Drain();
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+
+        Assert.Equal(new[] { MainOnQwen, MainOnQwen }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void ActivatedWindowWithoutANewChat_ReportsNothing()
+    {
+        using var harness = new Harness();
+        // The new client's first synchronization; the activation below must not queue another.
+        harness.Drain();
+
+        harness.Signal.Focus(harness.Window);
+        Assert.Equal(0, harness.PendingPosts);
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, null);
+        harness.Drain();
+
+        harness.Signal.Focus(harness.Window);
+
+        Assert.Equal(0, harness.PendingPosts);
+        Assert.Equal(new[] { Main }, harness.Wire.Targets);
     }
 
     [Fact]
@@ -280,6 +319,41 @@ public sealed class ChatNewChatSignalTests
         harness.Wire.Reconnect(epoch: 2);
         harness.Drain();
         Assert.Equal(new[] { Main, Main }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void NewChatOnTheGatewaysDefaultAgent_IsReportedWithTheConnectionsDefault_Once()
+    {
+        using var harness = new Harness();
+        harness.Wire.DefaultAgentId = "main";
+
+        harness.Signal.Show(harness.Window, NewChatTarget.ForGatewayDefaultAgent("llama-cpp/qwen3"));
+        harness.Drain();
+        // The same chat on the same connection, also once the page names the agent the Gateway gave it.
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+
+        Assert.Equal(new[] { MainOnQwen }, harness.Wire.Targets);
+    }
+
+    [Fact]
+    public void NewChatOnTheGatewaysDefaultAgent_IsNotReported_UntilAConnectionNamesTheDefault()
+    {
+        // A Gateway that requires each new chat to name its agent (selectionRequired) gives no default to report.
+        using var harness = new Harness();
+        harness.Wire.DefaultAgentId = null;
+
+        harness.Signal.Show(harness.Window, NewChatTarget.ForGatewayDefaultAgent("llama-cpp/qwen3"));
+        harness.Drain();
+        Assert.Empty(harness.Wire.Calls);
+
+        harness.Wire.DefaultAgentId = "work";
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new[] { WorkOnQwen }, harness.Wire.Targets);
+        Assert.Equal(2, harness.Wire.Calls[0].Epoch);
     }
 
     [Fact]
@@ -624,6 +698,8 @@ public class NewChatGatewayProxy : DispatchProxy
 
     public bool Connected { get; set; } = true;
     public long Epoch { get; set; } = 1;
+    /// <summary>The default agent the current connection's hello-ok gives a chat created without one.</summary>
+    public string? DefaultAgentId { get; set; } = "main";
     public IReadOnlyList<string> Methods { get; set; } = [SessionViewerPresence.Method, NewChatShown.Method];
     public Func<NewChatCall, Task> Reply { get; set; } = _ => Task.CompletedTask;
     public List<NewChatCall> Calls { get; } = [];
@@ -661,6 +737,7 @@ public class NewChatGatewayProxy : DispatchProxy
         {
             case "get_IsConnectedToGateway": return Connected;
             case "get_SessionMutationConnectionEpoch": return Connected ? (long?)Epoch : null;
+            case "get_DefaultAgentId": return DefaultAgentId;
             case "get_AdvertisedServerMethods": return Methods;
             case "add_StatusChanged": _status += (EventHandler<ConnectionStatus>)args![0]!; return null;
             case "remove_StatusChanged": _status -= (EventHandler<ConnectionStatus>)args![0]!; return null;

@@ -1,7 +1,8 @@
 namespace OpenClaw.Tray.Tests.Chat;
 
 /// <summary>
-/// Source guard for the WinUI-only adapters that feed <c>ChatSessionViewers</c> and <c>ChatNewChatSignal</c>;
+/// Source guard for the WinUI-only adapters (the Workspace window, its chat page and the desktop companion's
+/// quick chat) that feed <c>ChatSessionViewers</c> and <c>ChatNewChatSignal</c>;
 /// their timing rules and <c>ChatVisibilityPolicy</c> are covered behaviorally by
 /// <see cref="ChatSessionViewersTests"/>, <see cref="ChatNewChatSignalTests"/> and <c>ChatVisibilityPolicyTests</c>.
 /// retirement_condition: replace with a native Workspace test that observes <c>sessions.viewers.set</c>
@@ -34,10 +35,15 @@ public sealed class ChatViewerWiringContractTests
         Assert.Contains("_chat.ViewedChatChanged += SyncChatViewers;", workspace);
         Assert.Contains("AppWindow.Changed += OnAppWindowChangedForChatViewers;", workspace);
         Assert.Contains("Activated += OnActivatedForChatViewers;", workspace);
-        // Activation only re-checks visibility: focus alone declares nothing, as in the web UI.
+        // Activation re-checks visibility first; then an activated (not deactivated) window reports that the user
+        // focused the chat it shows, which the signals send only for an owner that shows one.
         var activated = Body(workspace, "private void OnActivatedForChatViewers(");
-        Assert.Contains("SyncChatViewers();", activated);
-        Assert.DoesNotContain("ChatSessionViewers", activated);
+        var synced = activated.IndexOf("SyncChatViewers();", StringComparison.Ordinal);
+        var deactivated = activated.IndexOf(
+            "if (args.WindowActivationState == WindowActivationState.Deactivated) return;", StringComparison.Ordinal);
+        Assert.InRange(synced, 0, deactivated);
+        Assert.True(activated.IndexOf("CurrentApp.ChatSessionViewers?.Focus(this);", deactivated, StringComparison.Ordinal) > deactivated);
+        Assert.True(activated.IndexOf("CurrentApp.ChatNewChatSignal?.Focus(this);", deactivated, StringComparison.Ordinal) > deactivated);
 
         var closed = Body(workspace, "private void OnClosed(");
         var cleared = closed.IndexOf("SyncChatViewers();", StringComparison.Ordinal);
@@ -158,6 +164,40 @@ public sealed class ChatViewerWiringContractTests
         Assert.InRange(check, 0, restored.IndexOf("RenderDestination();", StringComparison.Ordinal));
         Assert.Contains("_shownConversation.Restored(sessionKey, listed, _reactorHost?.CurrentThreadId);",
             Body(Source("Pages", "ChatPage.xaml.cs"), "internal void RestoreSession("));
+    }
+
+    [Fact]
+    public void DesktopCompanionQuickChat_DeclaresItsShownConversation_UntilHiddenOrClosed_AndReportsItsFocus()
+    {
+        var host = Source("Windows", "DesktopCompanionChatHost.cs");
+
+        Assert.Contains(
+            "private void ReportShownChat() => _app?.ChatSessionViewers?.Show(this, _shownChat?.ViewedChat);", host);
+        var open = Body(host, "public async Task OpenAsync(");
+        Assert.Contains("onViewedChatChanged: _ => ReportShownChat(),", open);
+        Assert.Contains("onDeclarationChanged: ReportShownChat);", open);
+        // The first projection can run inside the mount, before the mount is shown, so showing it reports again.
+        var shown = open.IndexOf("_shownChat = mounted;", StringComparison.Ordinal);
+        Assert.True(shown > open.IndexOf("mounted.SetHostVisible(true);", StringComparison.Ordinal));
+        Assert.True(open.IndexOf("ReportShownChat();", shown, StringComparison.Ordinal) > shown);
+        // Hide clears it: a dismissed bubble, a hidden window, a provider change, and Dispose when the window closes.
+        var hide = Body(host, "public void Hide()");
+        var cleared = hide.IndexOf("_shownChat = null;", StringComparison.Ordinal);
+        Assert.True(cleared >= 0 && hide.IndexOf("ReportShownChat();", cleared, StringComparison.Ordinal) > cleared);
+        Assert.Contains("Hide();", Body(host, "private void OnProviderChanged("));
+        Assert.Contains("Hide();", Body(host, "public void Dispose()"));
+        var window = Source("Windows", "DesktopCompanionWindow.cs");
+        Assert.Contains("_chat.Dispose();", Body(window, "private void OnClosed("));
+        Assert.Contains("_chat.Hide();", Body(window, "void IDesktopCompanionView.Hide()"));
+
+        // Activating the companion window reports its quick chat as focused; ChatSessionViewers sends nothing
+        // while the bubble shows no chat.
+        Assert.Contains("public void ReportFocused() => _app?.ChatSessionViewers?.Focus(this);", host);
+        Assert.Contains("Activated += OnActivated;", window);
+        Assert.Contains("Activated -= OnActivated;", Body(window, "private void OnClosed("));
+        var activated = Body(window, "private void OnActivated(");
+        Assert.Contains("if (!_closed && args.WindowActivationState != WindowActivationState.Deactivated)", activated);
+        Assert.Contains("_chat.ReportFocused();", activated);
     }
 
     [Fact]

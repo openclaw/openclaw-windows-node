@@ -206,11 +206,10 @@ public sealed partial class WorkspaceWindow : WindowEx
     internal static string Text(string key) => LocalizationHelper.GetString($"WorkspaceShell_{key}");
 
     // Tells the Gateway which conversation is on screen (sessions.viewers.set), or which new chat before it
-    // exists (sessions.newChat.shown), so it can load that chat's model when the chat is opened or shown
-    // again. ChatSessionViewers and ChatNewChatSignal own the timing rules and ChatVisibilityPolicy picks
-    // the conversation; this window supplies its visibility, minimized state and page, and re-syncs when
-    // navigation commits a session. Like the web UI, focus alone sends nothing: activation only re-checks
-    // visibility.
+    // exists (sessions.newChat.shown), so it can load that chat's model when the chat is opened, focused or
+    // shown again. ChatSessionViewers and ChatNewChatSignal own the timing rules and ChatVisibilityPolicy picks
+    // the conversation; this window supplies its visibility, minimized state and page, re-syncs when
+    // navigation commits a session, and reports its activation.
     private void SyncChatViewers()
     {
         CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible
@@ -227,10 +226,15 @@ public sealed partial class WorkspaceWindow : WindowEx
         Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args) =>
         SyncChatViewers();
 
+    // Activation re-checks visibility. A window activated with its chat on screen also reports that the user
+    // returned to that chat (sessions.viewers.focused, or a new chat reported again), so its model loads again.
     private void OnActivatedForChatViewers(object sender, WindowActivatedEventArgs args)
     {
         if (IsClosed) return;
         SyncChatViewers();
+        if (args.WindowActivationState == WindowActivationState.Deactivated) return;
+        CurrentApp.ChatSessionViewers?.Focus(this);
+        CurrentApp.ChatNewChatSignal?.Focus(this);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

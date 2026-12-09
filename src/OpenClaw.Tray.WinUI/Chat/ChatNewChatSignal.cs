@@ -1,9 +1,9 @@
 // Tells the Gateway about a new chat on screen before it exists (sessions.newChat.shown) with the web
 // Control UI's rules (openclaw/openclaw ui/src/pages/new-session/new-chat-preload.ts), so a Gateway that
 // manages a local model can load it before the first message:
-// - a new chat is reported when it is shown (opened, or shown again after it was hidden) and again when
-//   its agent or model changes; the same target is not reported twice on one connection, and a new
-//   connection is told again;
+// - a new chat is reported when it is shown (opened, or shown again after it was hidden), when its window is
+//   activated (the user returned to it) and when its agent or model changes; otherwise the same target is not
+//   reported twice on one connection, and a new connection is told again;
 // - nothing is sent for a hidden window (the owner reports null), to a Gateway whose hello-ok does not
 //   advertise the method, or after an "unknown method" reply on that connection;
 // - one report per dispatcher turn and no retry: when a report fails, the model loads with the first
@@ -15,12 +15,14 @@
 //   owners showed belongs to the previous Gateway, which is never reported to the new one. The Workspace
 //   window shows its new chat again once the chat page shows the new Gateway's conversation.
 // Owners report null for a chat that would run on another machine or one already created; the second is
-// declared with sessions.viewers.set (ChatSessionViewers) instead.
+// declared with sessions.viewers.set (ChatSessionViewers) instead. A chat that leaves its agent to the Gateway
+// is reported with the default agent of the connection's hello-ok, and not at all when it names none to use.
 //
 // Usage:
 //   var signal = new ChatNewChatSignal(logger, dispatcherQueue.AsPost());
 //   signal.SetClient(operatorClient);
 //   signal.Show(workspace, NewChatTarget.Create("main", "llama-cpp/qwen3")); // a new chat is on screen
+//   signal.Focus(workspace);                                                  // its window was activated
 //   signal.Show(workspace, null);                                             // hidden, left or created
 
 using OpenClaw.Shared;
@@ -117,6 +119,23 @@ public sealed class ChatNewChatSignal : IDisposable
         Schedule();
     }
 
+    /// <summary>
+    /// Reports the new chat <paramref name="owner"/> shows again: its window was activated, the user returned to
+    /// it, and the Gateway loads its model again. Nothing is sent when the owner shows none.
+    /// </summary>
+    public void Focus(object owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        lock (_gate)
+        {
+            // Also after Dispose, which clears what the owners show.
+            if (!_shown.ContainsKey(owner)) return;
+            // What the owner reported is forgotten, so the next synchronization reports the same target again.
+            _reported.Remove(owner);
+        }
+        Schedule();
+    }
+
     public void Dispose()
     {
         CancellationTokenSource[] withdrawn;
@@ -182,8 +201,11 @@ public sealed class ChatNewChatSignal : IDisposable
             if (client is null || current is not { } connected || _unsupported || !NewChatShown.IsAdvertised(client))
                 return;
             epoch = connected;
-            foreach (var (owner, target) in _shown)
+            foreach (var (owner, shown) in _shown)
             {
+                // A chat on the Gateway's default agent names the one this connection's hello-ok gave, and is not
+                // reported when the Gateway gave none it would use.
+                if (shown.WithDefaultAgent(client.DefaultAgentId) is not { } target) continue;
                 if (_reported.TryGetValue(owner, out var reported) && reported == target) continue;
                 _reported[owner] = target;
                 // A report made on the previous connection gives way to this one.

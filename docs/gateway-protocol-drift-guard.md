@@ -29,7 +29,8 @@ The typed client implements the richer protocol surface -
 `commands.list`, the extended `sessions.patch` field set, `sessions.files.list`/
 `get`, `sessions.compaction.list`/`get`/`branch`/`restore`, the Usage page's
 unadvertised `sessions.usage` read, the `sessions.viewers.set` declaration of
-the chat on screen, and the `sessions.newChat.shown` report of a new chat on screen
+the chat on screen, the `sessions.viewers.focused` report that the user focused it,
+and the `sessions.newChat.shown` report of a new chat on screen
 before the Gateway creates it - across
 `OpenClawGatewayClient.Protocol.cs`, `OpenClawGatewayClient.Usage.cs`,
 `OpenClawGatewayClient.SessionViewers.cs` and the
@@ -49,11 +50,14 @@ property, the Gateway is older than any setup installs: the client reports
 `sessions.usage` as unsupported for the connection and the page asks for a
 Gateway update instead of showing partial figures.
 
-`sessions.newChat.shown` is the one pinned method that is not on upstream `main`
-yet: its entry was verified against the Gateway pull request that adds it (the
-commit is in its `notes`). Gateways without it do not advertise it in hello-ok,
-so the client never sends it to them. Re-verify the entry once that pull request
-merges.
+`sessions.newChat.shown` and `sessions.viewers.focused` are the pinned methods
+that are not on upstream `main` yet. The `sessions.newChat.shown` entry was
+verified against the Gateway pull request that adds it (the commit is in its
+`notes`). The `sessions.viewers.focused` entry pins the shape agreed for that
+same pull request, which does not contain the method yet, so it has not been
+checked against Gateway source.
+Gateways without either method do not advertise it in hello-ok, so the client
+never sends it to them. Re-verify both entries once those changes merge.
 
 Active and archived `sessions.list` requests set `includeDerivedTitles: true`
 so unlabeled conversations can use the Gateway's generated titles. Direct-peer

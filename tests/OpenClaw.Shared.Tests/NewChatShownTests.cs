@@ -33,6 +33,25 @@ public sealed class NewChatShownTests
     }
 
     [Fact]
+    public void GatewayDefaultTarget_NamesTheConnectionsDefaultAgent_OrNothing()
+    {
+        var onQwen = NewChatTarget.ForGatewayDefaultAgent(" llama-cpp/qwen3 ");
+        Assert.Null(onQwen.AgentId);
+        Assert.Equal("llama-cpp/qwen3", onQwen.Model);
+        Assert.Null(NewChatTarget.ForGatewayDefaultAgent("  ").Model);
+        Assert.NotEqual(NewChatTarget.ForGatewayDefaultAgent(), NewChatTarget.Create("main"));
+
+        Assert.Equal(NewChatTarget.Create("work", "llama-cpp/qwen3"), onQwen.WithDefaultAgent(" work "));
+        Assert.Equal(NewChatTarget.Create("work"), NewChatTarget.ForGatewayDefaultAgent().WithDefaultAgent("work"));
+        Assert.Null(onQwen.WithDefaultAgent(null));
+        Assert.Null(onQwen.WithDefaultAgent(" "));
+        // A target that names its agent keeps it.
+        var named = NewChatTarget.Create("main", "llama-cpp/qwen3")!;
+        Assert.Same(named, named.WithDefaultAgent("work"));
+        Assert.Same(named, named.WithDefaultAgent(null));
+    }
+
+    [Fact]
     public void Targets_CompareByAgentAndModel()
     {
         Assert.Equal(NewChatTarget.Create("main", "llama-cpp/qwen3"), NewChatTarget.Create(" main", "llama-cpp/qwen3 "));

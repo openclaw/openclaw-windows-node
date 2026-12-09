@@ -71,9 +71,10 @@ public sealed class ChatComposerSession : IDisposable
 
     /// <summary>
     /// The new-chat draft this composer shows while the Gateway has not created it, with the agent and the
-    /// picked model it would start (<c>sessions.newChat.shown</c>); null for a created conversation, for a
-    /// draft placed on another machine, whose model the Gateway host would not run (the web UI's rule), and
-    /// for a draft that leaves its agent to the Gateway's default, whose agent this app does not know.
+    /// picked model it would start (<c>sessions.newChat.shown</c>); null for a created conversation and for a
+    /// draft placed on another machine, whose model the Gateway host would not run (the web UI's rule). A draft
+    /// that leaves its agent to the Gateway names none here: <see cref="ChatNewChatSignal"/> reports the
+    /// default agent of the connection it reports on.
     /// </summary>
     internal ShownNewChat? NewChat { get; private set; }
 
@@ -117,14 +118,15 @@ public sealed class ChatComposerSession : IDisposable
         return true;
     }
 
-    // A draft the Gateway has not created, that names its agent and would run on this Gateway. A Gateway-default
-    // draft projects the displayed thread's agent, not the one the Gateway will pick.
+    // A draft the Gateway has not created that would run on this Gateway. A Gateway-default draft projects the
+    // displayed thread's agent, not the one the Gateway will pick, so its target names no agent.
     private bool UpdateNewChat(ChatComposerInputs inputs)
     {
         var newChat = inputs.PlacementDraft is { IsCompleted: false, GatewaySessionKey: null } draft &&
-            !draft.UsesGatewayDefaultAgent &&
             draft.PlacementSelection?.Environment.IsLocal != false &&
-            NewChatTarget.Create(inputs.CurrentThread.AgentId, inputs.CurrentThread.Model) is { } target
+            (draft.UsesGatewayDefaultAgent
+                ? NewChatTarget.ForGatewayDefaultAgent(inputs.CurrentThread.Model)
+                : NewChatTarget.Create(inputs.CurrentThread.AgentId, inputs.CurrentThread.Model)) is { } target
                 ? new ShownNewChat(draft.Key, target)
                 : null;
         if (newChat == NewChat) return false;

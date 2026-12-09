@@ -443,7 +443,9 @@ public sealed class ChatComposerSessionTests
 
         session.ApplyInputs(MakeInputs("agent:main:other") with { PlacementTargetIsNew = true });
         Assert.False(session.ShowsListedChat);
+        // A draft the Gateway created reports no new chat, so only its render re-syncs.
         var draft = ChatDraft.Create(null, useGatewayDefaultAgent: true);
+        draft.RememberGatewaySessionKey("agent:main:created");
         session.ApplyInputs(DraftInputs(draft.Key, "main", null, draft));
         Assert.True(session.ShowsListedChat);
         Assert.Equal(1, resyncs);
@@ -451,15 +453,18 @@ public sealed class ChatComposerSessionTests
     }
 
     [Fact]
-    public void DraftThatLeavesItsAgentToTheGateway_IsNotReportedAsANewChat()
+    public void DraftThatLeavesItsAgentToTheGateway_IsANewChatOnTheGatewaysDefaultAgent()
     {
-        // Its projected thread carries the displayed chat's agent ("main"), not the one the Gateway will pick.
+        // Its projected thread carries the displayed chat's agent ("work"), not the one the Gateway will pick, so
+        // the target names none: ChatNewChatSignal names the default agent of the connection it reports on.
         using var composer = new DraftComposer();
         var draft = ChatDraft.Create(null, useGatewayDefaultAgent: true);
 
-        composer.Session.ApplyInputs(DraftInputs(draft.Key, "main", null, draft));
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", null, draft));
+        Assert.Equal(new ShownNewChat(draft.Key, NewChatTarget.ForGatewayDefaultAgent()), composer.Session.NewChat);
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
 
-        Assert.Null(composer.Session.NewChat);
+        Assert.Equal(NewChatTarget.ForGatewayDefaultAgent("llama-cpp/qwen3"), composer.Session.NewChat?.Target);
         Assert.Null(composer.Session.ViewedChat);
     }
 

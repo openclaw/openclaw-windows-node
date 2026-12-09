@@ -3270,21 +3270,25 @@ public class OpenClawGatewayClientTests
 
     [Theory]
     [InlineData(SessionViewerPresence.Method)]
+    [InlineData(SessionViewerFocus.Method)]
     [InlineData(NewChatShown.Method)]
     public async Task ChatOpenSignals_StopWaitingForAnAdmittedWrite_WhenTheCallerCancels(string method)
     {
         var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
         using var _ = server; using var __ = identity; using var ___ = client;
-        helper.SetAdvertisedMethods([SessionViewerPresence.Method, NewChatShown.Method]);
+        helper.SetAdvertisedMethods([SessionViewerPresence.Method, SessionViewerFocus.Method, NewChatShown.Method]);
         using var caller = new CancellationTokenSource();
         var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.HoldAdmittedWrite = write.Task;
         var epoch = client.SessionMutationConnectionEpoch!.Value;
+        var chats = SessionViewerDeclaration.Create([new("agent:main:main", "main")]);
 
-        var send = method == SessionViewerPresence.Method
-            ? client.DeclareSessionViewersAsync(
-                SessionViewerDeclaration.Create([new("agent:main:main", "main")]), epoch, caller.Token)
-            : client.ReportNewChatShownAsync(NewChatTarget.Create("main")!, epoch, caller.Token);
+        var send = method switch
+        {
+            SessionViewerPresence.Method => client.DeclareSessionViewersAsync(chats, epoch, caller.Token),
+            SessionViewerFocus.Method => client.ReportSessionViewersFocusedAsync(chats, epoch, caller.Token),
+            _ => client.ReportNewChatShownAsync(NewChatTarget.Create("main")!, epoch, caller.Token),
+        };
         await client.AdmittedWriteStarted.Task.WaitAsync(StepTimeout);
         caller.Cancel();
 

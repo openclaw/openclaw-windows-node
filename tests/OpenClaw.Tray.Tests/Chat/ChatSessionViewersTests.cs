@@ -9,8 +9,8 @@ namespace OpenClaw.Tray.Tests.Chat;
 /// Timing of the <c>sessions.viewers.set</c> declaration. Expected behavior mirrors the web Control UI
 /// (openclaw/openclaw ui/src/lib/session-viewer-presence.test.ts at fe958cb7): declare changes once per
 /// turn, clear when nothing is shown, retry failures at 30 s doubling to 5 minutes, and declare again
-/// on a new connection. Focus alone declares nothing, as in the web UI: a window's activation only
-/// reports the chat it already shows.
+/// on a new connection. A window's activation declares nothing new for the chat it already shows; it
+/// reports that chat as focused (<c>sessions.viewers.focused</c>) once, after the set, without retry.
 /// </summary>
 public sealed class ChatSessionViewersTests
 {
@@ -83,11 +83,11 @@ public sealed class ChatSessionViewersTests
     }
 
     [Fact]
-    public void RestoreFromMinimized_DeclaresTheChatAgain_WhileActivationAloneSendsNothing()
+    public void RestoreFromMinimized_DeclaresTheChatAgain_WhileTheSameChatAgainDeclaresNothing()
     {
         // The Gateway loads a chat's model when its key is added to the set, and ignores an unchanged
-        // set, so showing the chat again after hiding it is what reaches the Gateway; activations of a
-        // window that keeps showing the same chat report that chat again and send nothing.
+        // set, so showing the chat again after hiding it is declared; a window that keeps showing the same
+        // chat reports it again and declares nothing (its activation is reported as a focus instead).
         using var harness = new Harness();
         harness.Viewers.Show(harness.Window, MainChat);
         harness.Drain();
@@ -599,6 +599,314 @@ public sealed class ChatSessionViewersTests
         Assert.Empty(harness.ScheduledRetries);
     }
 
+    private static readonly string[] FocusMethods = [SessionViewerPresence.Method, SessionViewerFocus.Method];
+
+    [Fact]
+    public void ActivatedWindow_ReportsItsChatAsFocused_ThoughTheSetDidNotChange()
+    {
+        // The Gateway ignores an unchanged set, so the user's return to the chat is a report of its own.
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Viewers.Focus(harness.Window);
+        Assert.Equal(1, harness.PendingPosts);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+
+        Assert.Equal(new[] { "agent:main:main" }, harness.Wire.DeclaredKeys);
+        Assert.Equal(new[] { "agent:main:main", "agent:main:main" }, harness.Wire.FocusedKeys);
+        Assert.All(harness.Wire.FocusCalls, call => Assert.Equal(1, call.Epoch));
+    }
+
+    [Fact]
+    public void RestoredAndActivatedWindow_DeclaresItsChatBeforeReportingItFocused()
+    {
+        // The Gateway ignores a focused key that its connection does not show.
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Viewers.Show(harness.Window, null);
+        harness.Drain();
+
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        Assert.Equal(
+            new[] { "set agent:main:main", "set ", "set agent:main:main", "focused agent:main:main" }, harness.Wire.Sent);
+    }
+
+    [Fact]
+    public void Focus_ReportsOnlyTheActivatedWindowsChat_AndNothingForAWindowShowingNone()
+    {
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        var bubble = new object();
+        // As in the set, a key without the agent: prefix goes with its agent, and the bare main alias is the
+        // hello-ok main session.
+        harness.Viewers.Show(harness.Window, new ViewedChat("global", "work"));
+        harness.Viewers.Show(bubble, new ViewedChat("main", "main"));
+        harness.Drain();
+
+        harness.Viewers.Focus(bubble);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        harness.Viewers.Focus(new object());
+        Assert.Equal(0, harness.PendingPosts);
+        harness.Viewers.Show(harness.Window, null);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        Assert.Equal(0, harness.PendingPosts);
+
+        Assert.Equal("work", harness.Wire.Calls[0].Declaration.AgentId);
+        Assert.Equal(new[] { "agent:main:main", "global" }, harness.Wire.FocusedKeys);
+        Assert.Equal(new string?[] { null, "work" }, harness.Wire.FocusCalls.Select(call => call.Declaration.AgentId));
+    }
+
+    [Fact]
+    public void WindowHiddenInTheTurnItWasActivated_OrChatWithoutAUsableKey_ReportsNoFocus()
+    {
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        harness.Viewers.Show(harness.Window, null);
+        harness.Drain();
+
+        // The Gateway rejects a key over the protocol's limit, so the set leaves it out too.
+        harness.Viewers.Show(harness.Window, new ViewedChat(new string('k', SessionViewerPresence.MaxSessionKeyLength + 1)));
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        Assert.Empty(harness.Wire.FocusCalls);
+    }
+
+    [Fact]
+    public void FocusWithoutAReadyConnection_IsNotReportedOnTheNextOne()
+    {
+        // A focus is a moment. The next connection is told the set again, which loads the shown chat's model.
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Wire.Disconnect();
+        harness.Drain();
+
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        Assert.Empty(harness.Wire.FocusCalls);
+        Assert.Equal(new[] { "agent:main:main", "agent:main:main" }, harness.Wire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void GatewayWithoutTheFocusMethod_NeverReceivesAFocusReport()
+    {
+        // Gateways that only know sessions.viewers.set, upstream main included, do not advertise it.
+        using var harness = new Harness();
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        Assert.Single(harness.Wire.Calls);
+        Assert.Empty(harness.Wire.FocusCalls);
+    }
+
+    [Fact]
+    public void FocusUnknownMethodReply_StopsFocusReportsUntilTheNextConnection_AndIsLoggedOnce()
+    {
+        var logger = new CapturingLogger();
+        using var harness = new Harness(logger: logger);
+        harness.Wire.Methods = FocusMethods;
+        harness.Wire.FocusReply = _ => Task.FromException(new NotSupportedException("unknown method"));
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        Assert.Single(harness.Wire.FocusCalls);
+        // Declarations go on.
+        harness.Viewers.Show(harness.Window, OtherChat);
+        harness.Drain();
+        Assert.Equal(2, harness.Wire.Calls.Count);
+
+        harness.Wire.FocusReply = _ => Task.CompletedTask;
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        Assert.Equal(new long[] { 1, 2 }, harness.Wire.FocusCalls.Select(call => call.Epoch));
+        var line = Assert.Single(logger.Infos);
+        Assert.Contains(SessionViewerFocus.Method, line, StringComparison.Ordinal);
+        Assert.Empty(logger.Debugs);
+    }
+
+    [Fact]
+    public async Task UnknownMethodRepliesToTwoFocusReports_AreLoggedOnce()
+    {
+        var logger = new CapturingLogger();
+        using var harness = new Harness(logger: logger);
+        harness.Wire.Methods = FocusMethods;
+        var replies = new List<TaskCompletionSource>();
+        harness.Wire.FocusReply = _ =>
+        {
+            var reply = new TaskCompletionSource();
+            replies.Add(reply);
+            return reply.Task;
+        };
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(() =>
+        {
+            foreach (var reply in replies)
+                reply.SetException(new NotSupportedException("unknown method"));
+        });
+
+        Assert.Equal(2, harness.Wire.FocusCalls.Count);
+        Assert.Single(logger.Infos);
+    }
+
+    [Fact]
+    public async Task LateUnknownMethodReplyToAFocusFromAnOldConnection_DoesNotStopTheNewOne()
+    {
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        var firstConnection = new TaskCompletionSource();
+        harness.Wire.FocusReply = call => call.Epoch == 1 ? firstConnection.Task : Task.CompletedTask;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(() => firstConnection.SetException(new NotSupportedException("unknown method")));
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        Assert.Equal(new long[] { 1, 2 }, harness.Wire.FocusCalls.Select(call => call.Epoch));
+    }
+
+    [Fact]
+    public async Task LateUnknownMethodReplyToAFocusFromAReplacedClient_DoesNotStopTheNewClient()
+    {
+        // Each client numbers its connections from the start, so the old client's reply carries the new epoch.
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        var oldReply = new TaskCompletionSource();
+        harness.Wire.FocusReply = _ => oldReply.Task;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        var (replacement, replacementWire) = ViewersGatewayProxy.Create();
+        replacementWire.Methods = FocusMethods;
+        harness.Viewers.SetClient(replacement);
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(() => oldReply.SetException(new NotSupportedException("unknown method")));
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        var focus = Assert.Single(replacementWire.FocusCalls);
+        Assert.Equal(harness.Wire.FocusCalls[0].Epoch, focus.Epoch);
+    }
+
+    [Fact]
+    public void FailedFocusReport_IsLoggedWithoutTheKeys_AndNotRetried()
+    {
+        var logger = new CapturingLogger();
+        using var harness = new Harness(logger: logger);
+        harness.Wire.Methods = FocusMethods;
+        harness.Wire.FocusReply = _ => Task.FromException(new InvalidOperationException("UNAVAILABLE"));
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        harness.Clock.Advance(TimeSpan.FromMinutes(10));
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+
+        Assert.Single(harness.Wire.FocusCalls);
+        Assert.Empty(harness.ScheduledRetries);
+        var line = Assert.Single(logger.Debugs);
+        Assert.Contains(nameof(InvalidOperationException), line, StringComparison.Ordinal);
+        Assert.DoesNotContain("agent:main", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ClientSwitchAndDispose_EndTheFocusReportsOnTheirWay()
+    {
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        harness.Wire.FocusReply = _ => new TaskCompletionSource().Task;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        var (replacement, replacementWire) = ViewersGatewayProxy.Create();
+        replacementWire.Methods = FocusMethods;
+        replacementWire.FocusReply = _ => new TaskCompletionSource().Task;
+
+        harness.Viewers.SetClient(replacement);
+        Assert.True(harness.Wire.FocusCalls[0].Cancellation.IsCancellationRequested);
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+        Assert.False(replacementWire.FocusCalls[0].Cancellation.IsCancellationRequested);
+
+        harness.Dispose();
+        Assert.True(replacementWire.FocusCalls[0].Cancellation.IsCancellationRequested);
+        harness.Viewers.Focus(harness.Window);
+        Assert.Equal(0, harness.PendingPosts);
+    }
+
+    [Fact]
+    public async Task FocusReportEndedByAClientSwitch_EndsWithoutALogLine()
+    {
+        var logger = new CapturingLogger();
+        using var harness = new Harness(logger: logger);
+        harness.Wire.Methods = FocusMethods;
+        harness.Wire.FocusReply = call =>
+        {
+            // The client ends a cancelled request as not sent, or as unknown once its frame was being written.
+            var reply = new TaskCompletionSource();
+            call.Cancellation.Register(() => reply.TrySetException(
+                new GatewayRequestNotSentException($"{SessionViewerFocus.Method} was cancelled before it could be sent.")));
+            return reply.Task;
+        };
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Viewers.Focus(harness.Window);
+        harness.Drain();
+
+        await CompleteOffTheTestThread(() => harness.Viewers.SetClient(null));
+
+        Assert.True(harness.Wire.FocusCalls[0].Cancellation.IsCancellationRequested);
+        Assert.Empty(logger.Debugs);
+        Assert.Empty(logger.Infos);
+    }
+
+    // Completes a pending reply on a thread-pool thread, where the report's continuation runs inline before this
+    // returns. On the test thread, the test framework's synchronization context makes .NET queue that continuation
+    // instead, so the assertions would race it.
+    private static Task CompleteOffTheTestThread(Action complete) => Task.Run(complete);
+
     [Theory]
     [InlineData(null, 30_000)]
     [InlineData("", 30_000)]
@@ -631,11 +939,11 @@ public sealed class ChatSessionViewersTests
         private readonly Queue<Action> _posted = new();
 
         // gateway-retry.ts GATEWAY_RETRY_INITIAL_DELAY_MS, passed explicitly so the environment cannot change it.
-        public Harness(TimeSpan? initialRetryDelay = null)
+        public Harness(TimeSpan? initialRetryDelay = null, IOpenClawLogger? logger = null)
         {
             Clock.TimerScheduled += ScheduledRetries.Add;
             (Client, Wire) = ViewersGatewayProxy.Create();
-            Viewers = new ChatSessionViewers(NullLogger.Instance, _posted.Enqueue, Clock,
+            Viewers = new ChatSessionViewers(logger ?? NullLogger.Instance, _posted.Enqueue, Clock,
                 initialRetryDelay ?? TimeSpan.FromSeconds(30));
             Viewers.SetClient(Client);
         }
@@ -656,6 +964,16 @@ public sealed class ChatSessionViewersTests
         }
 
         public void Dispose() => Viewers.Dispose();
+    }
+
+    private sealed class CapturingLogger : IOpenClawLogger
+    {
+        public List<string> Infos { get; } = [];
+        public List<string> Debugs { get; } = [];
+        public void Info(string message) => Infos.Add(message);
+        public void Debug(string message) => Debugs.Add(message);
+        public void Warn(string message) { }
+        public void Error(string message, Exception? ex = null) { }
     }
 
     /// <summary>A clock whose timer callbacks the test can run by hand, also after their timer was disposed.</summary>
@@ -688,6 +1006,11 @@ public class ViewersGatewayProxy : DispatchProxy
     public Func<ViewersCall, Task> Reply { get; set; } = _ => Task.CompletedTask;
     public List<ViewersCall> Calls { get; } = [];
     public IEnumerable<string> DeclaredKeys => Calls.Select(call => string.Join(",", call.Declaration.SessionKeys));
+    public Func<ViewersCall, Task> FocusReply { get; set; } = _ => Task.CompletedTask;
+    /// <summary><c>sessions.viewers.focused</c> reports; <see cref="Sent"/> orders them with the declarations.</summary>
+    public List<ViewersCall> FocusCalls { get; } = [];
+    public IEnumerable<string> FocusedKeys => FocusCalls.Select(call => string.Join(",", call.Declaration.SessionKeys));
+    public List<string> Sent { get; } = [];
     public int Subscribers => (_status?.GetInvocationList().Length ?? 0) + (_handshake?.GetInvocationList().Length ?? 0);
 
     public static (IOperatorGatewayClient Client, ViewersGatewayProxy Wire) Create()
@@ -729,7 +1052,13 @@ public class ViewersGatewayProxy : DispatchProxy
             case "DeclareSessionViewersAsync":
                 var call = new ViewersCall((SessionViewerDeclaration)args![0]!, (long)args[1]!, (CancellationToken)args[2]!);
                 Calls.Add(call);
+                Sent.Add($"set {string.Join(",", call.Declaration.SessionKeys)}");
                 return Reply(call);
+            case "ReportSessionViewersFocusedAsync":
+                var focus = new ViewersCall((SessionViewerDeclaration)args![0]!, (long)args[1]!, (CancellationToken)args[2]!);
+                FocusCalls.Add(focus);
+                Sent.Add($"focused {string.Join(",", focus.Declaration.SessionKeys)}");
+                return FocusReply(focus);
             default: throw new NotSupportedException(method.Name);
         }
     }

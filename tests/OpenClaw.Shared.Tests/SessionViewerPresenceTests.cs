@@ -106,6 +106,18 @@ public sealed class SessionViewerPresenceTests
     }
 
     [Theory]
+    [InlineData(new string[0], false)]
+    [InlineData(new[] { "sessions.viewers.set", "sessions.newChat.shown" }, false)]
+    [InlineData(new[] { "sessions.viewers.set", "sessions.viewers.focused" }, true)]
+    public void FocusIsAdvertised_RequiresItsOwnMethodInHelloOk(string[] methods, bool expected)
+    {
+        var client = DispatchProxy.Create<IOperatorGatewayClient, AdvertisedMethodsProxy>();
+        ((AdvertisedMethodsProxy)(object)client).Methods = methods;
+
+        Assert.Equal(expected, SessionViewerFocus.IsAdvertised(client));
+    }
+
+    [Theory]
     [InlineData(null, 30_000)]
     [InlineData("soon", 30_000)]
     [InlineData("5", 1_000)]
