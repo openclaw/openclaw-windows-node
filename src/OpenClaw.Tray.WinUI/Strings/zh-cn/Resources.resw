@@ -5241,7 +5241,7 @@
     <value>Gateway 无法验证存储数据的版本。它尚未尝试更改数据。</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
-    <value>Gateway 无法安全确定所需的数据操作。此结果不支持自动修复。</value>
+    <value>Gateway 无法安全确定所需的数据操作。此结果不支持自动修复。请运行 clawctl collect-logs 创建本地诊断归档。</value>
   </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
     <value>查看主机记录</value>

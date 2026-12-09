@@ -5218,7 +5218,7 @@ Abrir Canais no painel web.</value>
     <value>O Gateway não conseguiu verificar a versão dos dados armazenados. Ele não tentou alterar os dados.</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
-    <value>O Gateway não conseguiu identificar com segurança a ação necessária para os dados. Não há reparo automático disponível para este resultado.</value>
+    <value>O Gateway não conseguiu identificar com segurança a ação necessária para os dados. Não há reparo automático disponível para este resultado. Execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
   </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
     <value>Consultar registros do host</value>

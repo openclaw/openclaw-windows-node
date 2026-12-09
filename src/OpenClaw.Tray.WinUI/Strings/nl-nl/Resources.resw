@@ -5242,7 +5242,7 @@ Open Kanalen in het webdashboard.</value>
     <value>De Gateway kon de versie van de opgeslagen gegevens niet controleren. Er is niet geprobeerd de gegevens te wijzigen.</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
-    <value>De Gateway kon niet veilig bepalen welke gegevensactie nodig is. Voor dit resultaat is geen automatische reparatie beschikbaar.</value>
+    <value>De Gateway kon niet veilig bepalen welke gegevensactie nodig is. Voor dit resultaat is geen automatische reparatie beschikbaar. Voer clawctl collect-logs uit om een lokaal archief met diagnostische gegevens te maken.</value>
   </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
     <value>Hostgegevens bekijken</value>

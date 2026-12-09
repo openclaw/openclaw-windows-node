@@ -5241,7 +5241,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
     <value>Le Gateway n’a pas pu vérifier la version des données enregistrées. Aucune modification des données n’a été tentée.</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
-    <value>Le Gateway n’a pas pu déterminer en toute sécurité l’action nécessaire sur les données. Aucune réparation automatique n’est disponible pour ce résultat.</value>
+    <value>Le Gateway n’a pas pu déterminer en toute sécurité l’action nécessaire sur les données. Aucune réparation automatique n’est disponible pour ce résultat. Exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
   </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
     <value>Consulter les données de l’hôte</value>

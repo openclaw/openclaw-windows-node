@@ -5241,7 +5241,7 @@
     <value>Gateway 無法驗證儲存資料的版本。它尚未嘗試變更資料。</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
-    <value>Gateway 無法安全判斷所需的資料作業。此結果不支援自動修復。</value>
+    <value>Gateway 無法安全判斷所需的資料作業。此結果不支援自動修復。請執行 clawctl collect-logs 建立本機診斷封存檔。</value>
   </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
     <value>查看主機記錄</value>

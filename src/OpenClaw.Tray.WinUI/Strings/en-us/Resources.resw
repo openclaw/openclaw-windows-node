@@ -5249,7 +5249,7 @@ Open Channels in the web dashboard.</value>
     <value>The Gateway could not verify the stored data version. It has not attempted to change the data.</value>
   </data>
   <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
-    <value>The Gateway could not safely identify the required data action. No automatic repair is available for this result.</value>
+    <value>The Gateway could not safely identify the required data action. No automatic repair is available for this result. Run clawctl collect-logs to create a local diagnostics archive.</value>
   </data>
   <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
     <value>Check host records</value>
