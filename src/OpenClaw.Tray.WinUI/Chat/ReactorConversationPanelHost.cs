@@ -376,7 +376,12 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
                         ChatMotion.Host(Border(Props.Conversation)
                                 .AutomationId("ChatConversation")
                                 .IsVisible(conversationShown)
-                                .Set(control => focus.Current?.SetConversation(control)))
+                                .Set(control => focus.Current?.SetConversation(control))
+                                .OnMount(control => state.SetConversation(control))
+                                .OnUnmount(control =>
+                                {
+                                    if (ReferenceEquals(state.Conversation, control)) state.SetConversation(null);
+                                }))
                             .EnterWhenShown(conversationShown, System.Numerics.Vector3.Zero, ConversationRevealMilliseconds,
                                 animate: narrow))
                     .Set(control => Pin(control, conversationPin))

@@ -45,8 +45,15 @@ public interface IOperatorGatewayClient
     event EventHandler? SelfProfileChanged { add { } remove { } }
     /// <summary>The Gateway pushed <c>sessions.changed</c>; any Sessions page inventory may be stale.</summary>
     event EventHandler<SessionListChange>? SessionListChanged { add { } remove { } }
+    /// <summary>
+    /// The Gateway pushed <c>sessions.processes.changed</c> without <c>sessions.changed</c>. The event
+    /// may be dropped for slow clients, so <c>sessions.processes.list</c> remains authoritative.
+    /// </summary>
+    event EventHandler<SessionListChange>? SessionProcessesChanged { add { } remove { } }
     /// <summary>Raw <c>cron</c> Gateway event payload (job ran, changed, or was removed).</summary>
     event EventHandler<JsonElement>? CronEventReceived { add { } remove { } }
+    /// <summary>The Gateway scheduler inventory changed and session-bound cron lists may be stale.</summary>
+    event EventHandler? CronInventoryChanged { add { } remove { } }
     /// <summary>Machine inventory may have changed (presence, pairing, runner inventory or config).</summary>
     event EventHandler<string>? SystemsInventoryChanged { add { } remove { } }
     /// <summary>Gateway themes may have changed (<c>plugins.changed</c> or <c>users.prefs.changed</c>). Argument is the event name.</summary>
@@ -215,6 +222,28 @@ public interface IOperatorGatewayClient
     /// </summary>
     Task ReportNewChatShownAsync(NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default)
         => Task.FromException(new NotSupportedException("New-chat signals are not supported by this gateway client."));
+    /// <summary>Connection-bound request that also stops waiting when the caller cancels; the timeout still applies.</summary>
+    Task<JsonElement> SendWizardRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, int timeoutMs, CancellationToken cancellationToken)
+        => WaitForConnectionBoundRequestAsync(this, method, parameters, connectionEpoch, timeoutMs, cancellationToken);
+
+    private static async Task<JsonElement> WaitForConnectionBoundRequestAsync(
+        IOperatorGatewayClient client, string method, object? parameters, long connectionEpoch,
+        int timeoutMs, CancellationToken cancellationToken)
+    {
+        var request = client.SendWizardRequestOnConnectionAsync(method, parameters, connectionEpoch, timeoutMs);
+        try
+        {
+            return await request.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!request.IsCompleted)
+                _ = request.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+        }
+    }
 
     // ─── Gateway protocol APIs ───
     // These ship with default implementations so adding them does not source-break
@@ -263,6 +292,10 @@ public interface IOperatorGatewayClient
     Task<OpenClaw.Shared.Sessions.SessionListPage> ListSessionsPageAsync(
         OpenClaw.Shared.Sessions.SessionListQuery query, int timeoutMs = 15000)
         => Task.FromResult(new OpenClaw.Shared.Sessions.SessionListPage { IsSupported = false });
+    Task<OpenClaw.Shared.Sessions.SessionListPage> ListSessionsPageOnConnectionAsync(
+        OpenClaw.Shared.Sessions.SessionListQuery query, long connectionEpoch, int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new OpenClaw.Shared.Sessions.SessionListPage { IsSupported = false });
     Task<OpenClaw.Shared.Sessions.SessionSearchResult> SearchSessionTranscriptsAsync(
         string query, OpenClaw.Shared.Sessions.SessionListQuery scope, int limit = 25, int timeoutMs = 20000)
         => Task.FromResult(new OpenClaw.Shared.Sessions.SessionSearchResult { IsSupported = false });
@@ -298,6 +331,12 @@ public interface IOperatorGatewayClient
     /// <summary>Job page (<c>cron.list</c>); an omitted agent lists every agent.</summary>
     Task<Cron.CronListPage> ListCronJobsAsync(Cron.CronListQuery query, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
         => Cron.CronGatewayRequests.ListAsync(this, query, timeoutMs);
+    /// <summary>Session-scoped job page, bound to the captured authenticated connection.</summary>
+    Task<Cron.CronListPage> ListCronJobsOnConnectionAsync(
+        Cron.CronListQuery query, long connectionEpoch,
+        int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs,
+        CancellationToken cancellationToken = default)
+        => Cron.CronGatewayRequests.ListOnConnectionAsync(this, query, connectionEpoch, timeoutMs, cancellationToken);
     /// <summary>Scheduler status (<c>cron.status</c>).</summary>
     Task<Cron.CronSchedulerStatus> GetCronStatusAsync(int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
         => Cron.CronGatewayRequests.StatusAsync(this, timeoutMs);

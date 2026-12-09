@@ -278,7 +278,8 @@ public sealed class MountedReactorChat(
         host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
     }
 
-    internal string? CurrentThreadId => session.ViewModel.Inputs?.CurrentThread.Id;
+    internal ChatThread? CurrentThread => session.ViewModel.Inputs?.CurrentThread;
+    internal string? CurrentThreadId => CurrentThread?.Id;
     /// <summary>The conversation shown by this mount; null for an uncreated new-chat draft.</summary>
     internal ViewedChat? ViewedChat => session.ViewedChat;
     /// <summary>The uncreated new-chat draft shown by this mount when it would run on this Gateway; else null.</summary>
