@@ -62,6 +62,9 @@ public sealed record BoardProgressCard(
     string? Markdown,
     ImmutableArray<BoardProgressStep> Steps);
 
+/// <summary>Gateway acceptance receipt for <c>progressCard.refresh</c>.</summary>
+public sealed record BoardProgressRefreshReceipt(string RunId, int Revision);
+
 /// <summary>Progress card invalidation; a null revision still requires an authoritative reread.</summary>
 public sealed record BoardProgressChangedEvent(string SessionKey, int? Revision);
 
