@@ -355,6 +355,15 @@ public sealed partial class GatewayFixtureUiTests
         return null;
     }
 
+    private static bool IsInside(AutomationElement element, AutomationElement container)
+    {
+        var walker = TreeWalker.ControlViewWalker;
+        for (var current = walker.GetParent(element); current is not null; current = walker.GetParent(current))
+            if (Automation.Compare(current, container))
+                return true;
+        return false;
+    }
+
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
     [Trait("Category", "Accessibility")]
@@ -421,12 +430,13 @@ public sealed partial class GatewayFixtureUiTests
             Assert.NotNull(FindById(run, "SettingsPageMarker"));
             Assert.Null(FindById(run, "SettingsNavNotificationPreferences"));
             Assert.NotNull(FindText(run, "Show notifications for:"));
-            // LabeledBy names the group from the heading text, so wait for that name instead of reading it once.
-            AutomationElement? namedCategories = null;
-            await WaitUiAsync(run, () => (namedCategories = FindById(run, "GeneralNotificationCategoriesCard"))
-                is { Current.Name: "Show notifications for:" }, "notification categories group named by its heading");
-            var categories = namedCategories!;
+            var categories = await WaitForElementByIdAsync(run, "GeneralNotificationCategoriesCard",
+                "notification categories card");
             Assert.Equal(ControlType.Group, categories.Current.ControlType);
+            // LabeledBy is an ElementName binding, so the card's heading name can lag behind its rows.
+            var healthBox = await WaitForElementByIdAsync(run, "SettingsPageNotifyHealth", "Health alerts");
+            await WaitUiAsync(run, () => !IsInside(healthBox, categories) || categories.Current.Name.Length > 0,
+                "notification categories card around its rows has its heading name");
             var soundGroup = NearestNamedGroup(await WaitForElementByIdAsync(run, "SettingsPageSound", "notification sound"));
             Assert.False(soundGroup is not null && Automation.Compare(soundGroup, categories),
                 "Sound is not a notification category.");
@@ -446,6 +456,7 @@ public sealed partial class GatewayFixtureUiTests
                 Assert.True(Automation.Compare(group!, categories),
                     $"{name} must be inside the named notification categories group, not [{group!.Current.Name}].");
             }
+            Assert.Equal("Show notifications for:", categories.Current.Name);
 
             var pageLeft = FindById(run, "SettingsPageMarker")!.Current.BoundingRectangle.Left;
             var master = FindById(run, "GeneralNotificationsCard")!;
