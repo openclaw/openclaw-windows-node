@@ -402,7 +402,8 @@ public sealed class LocalAiModelSwitcher : ILocalAiModelSwitcher
     private static string Describe(LocalInferenceEligibilityResult eligibility) => eligibility.FailureCode switch
     {
         LocalInferenceEligibilityFailureCode.CatalogSelectionFailed => "Local AI needs a supported NVIDIA GPU and runtime on this PC.",
-        LocalInferenceEligibilityFailureCode.DriverTooOld => "Update the NVIDIA driver to use this model.",
+        LocalInferenceEligibilityFailureCode.DriverTooOld or
+            LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld => "Update the NVIDIA driver to use this model.",
         LocalInferenceEligibilityFailureCode.CudaCapabilityTooLow => "This GPU is too old for the Local AI runtime.",
         LocalInferenceEligibilityFailureCode.InsufficientGpuMemory => "This model needs more GPU memory than this PC has.",
         LocalInferenceEligibilityFailureCode.InsufficientSystemMemory => "This model needs more system memory than this PC has.",

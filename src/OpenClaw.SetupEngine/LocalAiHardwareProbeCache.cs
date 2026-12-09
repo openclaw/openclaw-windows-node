@@ -5,8 +5,9 @@ namespace OpenClaw.SetupEngine;
 
 /// <summary>
 /// Shares one CUDA hardware probe per setup window. Faulted, canceled, or fact-incomplete
-/// results and disk shortages are not reused: these facts can change, and caching them would keep
-/// Local AI "not verifiable" for the whole session.
+/// results, disk shortages and drivers that need an update for the runtime's CUDA version are
+/// not reused: these facts can change, and caching them would keep Local AI "not verifiable"
+/// for the whole session.
 /// </summary>
 internal sealed class LocalAiHardwareProbeCache
 {
@@ -38,5 +39,6 @@ internal sealed class LocalAiHardwareProbeCache
         probeTask.IsCompletedSuccessfully &&
         LocalInferenceEligibility.Evaluate(probeTask.Result).FailureCode is
             LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete or
-            LocalInferenceEligibilityFailureCode.InsufficientDiskSpace;
+            LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or
+            LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;
 }

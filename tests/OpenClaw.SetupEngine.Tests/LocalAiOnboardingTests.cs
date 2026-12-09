@@ -46,6 +46,7 @@ public sealed class LocalAiOnboardingTests
     [InlineData(LocalInferenceEligibilityFailureCode.CudaCapabilityTooLow, LocalInferenceSelectionFailureCode.None, false)]
     [InlineData(LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete, LocalInferenceSelectionFailureCode.None, true)]
     [InlineData(LocalInferenceEligibilityFailureCode.DriverTooOld, LocalInferenceSelectionFailureCode.None, true)]
+    [InlineData(LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld, LocalInferenceSelectionFailureCode.None, true)]
     [InlineData(LocalInferenceEligibilityFailureCode.CatalogSelectionFailed, LocalInferenceSelectionFailureCode.RuntimeUnavailable, true)]
     [InlineData(LocalInferenceEligibilityFailureCode.CatalogSelectionFailed, LocalInferenceSelectionFailureCode.UnknownModel, true)]
     [InlineData(LocalInferenceEligibilityFailureCode.CatalogSelectionFailed, LocalInferenceSelectionFailureCode.None, true)]
