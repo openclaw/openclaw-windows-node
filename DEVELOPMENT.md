@@ -5,6 +5,7 @@ A comprehensive guide for building, running, and contributing to the OpenClaw Wi
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
+- [WinApp CLI developer tools](#winapp-cli-developer-tools)
 - [Project Structure](#project-structure)
 - [Building](#building)
 - [Architecture Overview](#architecture-overview)
@@ -44,6 +45,38 @@ See [agent readiness](docs/AGENT_WORKFLOWS.md#check-host-and-tool-readiness).
   - Default gateway URL: `ws://localhost:18789`
   - You'll need a valid authentication token from your OpenClaw instance
 - **Local MCP Server** - Windows node capabilities can also be validated without a gateway by enabling Local MCP Server in the tray Settings UI and using `winnode`
+
+## WinApp CLI developer tools
+
+Windows developers and coding agents should have Microsoft's **WinApp CLI**
+available and use it actively for native UI inspection, crash diagnosis,
+performance measurement and disposable app testing. The researched baseline is
+0.8.0 (Public Preview), not a new product build dependency.
+
+```powershell
+Get-Command winapp -All
+winapp --version
+winapp --help
+```
+
+With installation authority, install using
+`winget install --id Microsoft.WinAppCli --exact --source winget`, or upgrade
+using `winget upgrade --id Microsoft.WinAppCli --exact --source winget`.
+`winapp update` changes project SDK dependencies, not the CLI.
+The setup/readiness scripts do not currently manage this tool.
+
+Read [WinApp CLI for developers and coding agents](docs/WINAPP_CLI.md) for the
+recommended fixture-first workflow, API and Reactor sample discovery, stowed
+exception diagnostics, DevTools, ETW performance analysis, Sandbox ownership,
+and opportunities grounded in our issue/PR history. Use `--help` and
+`--cli-schema` rather than guessing flags. WinApp complements `.\build.ps1`,
+the existing test suites and release packaging; it does not replace them.
+Our [sandbox-mcp](https://github.com/shanselman/sandbox-mcp) tooling is
+complementary: use its `sbx` CLI or `windows-sandbox` MCP tools for fresh
+dependency checks, offline runs and installer/uninstaller audits. Prefer WinApp
+Sandbox for runtime-prepared, package-aware development. Follow the
+[task-based choice and ownership rules](docs/WINAPP_CLI.md#choose-winapp-sandbox-or-sandbox-mcp);
+both tools use the same single Windows Sandbox slot.
 
 ## Project Structure
 
@@ -118,7 +151,7 @@ OpenClaw.*.Tests  ──test──▶  corresponding shared, connection, tray, s
 | **Connection Management** | `OpenClaw.Connection/` | Gateway registry, credential precedence, pairing, tunnels, and reconnect policy |
 | **Notification System** | `OpenClaw.Tray.WinUI/App.xaml.cs` | Event routing, toast notifications, classification |
 | **WebView2 Integration** | `OpenClaw.Tray.WinUI/Pages/ChatPage.xaml.cs`, `OpenClaw.Tray.WinUI/Helpers/GatewayChatHelper.cs` | Optional Workspace web-chat fallback with lifecycle and navigation guards |
-| **Tray Icon Management** | `OpenClaw.Tray.WinUI/Helpers/IconHelper.cs` | GDI handle management, dynamic icon generation |
+| **Tray Icon Management** | `OpenClaw.Tray.WinUI/Services/TrayController.cs`, `OpenClaw.Tray.WinUI/Helpers/StatusBadgeIconFactory.cs` | Tray icon lifetime, status-badged icon generation |
 | **Session Tracking** | `OpenClaw.Shared/OpenClawGatewayClient.cs` | Session state, activity tracking, polling |
 | **Settings & Logging** | `OpenClaw.Tray.WinUI/Services/` | JSON settings persistence, file rotation logging |
 
@@ -138,6 +171,19 @@ Legacy MXC payload cleanup uses the Windows PowerShell included with Windows and
 
 ### Build Individual Projects
 
+Before a direct WinUI build, restore, run, or the first Visual Studio restore,
+initialize the repository-local feed for the published Reactor packages:
+
+```powershell
+.\scripts\Initialize-ReactorPackages.ps1
+```
+
+`NuGet.Config` maps Reactor exclusively to this verified feed. `build.ps1` and
+`run-app-local.ps1` initialize it before building; `run-app-local.ps1 -NoBuild`
+does not acquire packages and requires existing output. Shared-only builds do
+not require Reactor. The initializer does not change the global NuGet cache or
+configuration.
+
 **Shared Library:**
 ```bash
 dotnet build src/OpenClaw.Shared
@@ -147,6 +193,33 @@ dotnet build src/OpenClaw.Shared
 ```bash
 dotnet build src/OpenClaw.Tray.WinUI -r win-x64
 ```
+
+### Validate a locally built Reactor package
+
+Both Reactor references use `OpenClawReactorVersion`, which defaults to the
+pinned published version. Set this MSBuild property only after the matching
+`Microsoft.UI.Reactor` and `Microsoft.UI.Reactor.Advanced` packages have been
+built and verified. A process-scoped environment variable applies the same
+version to `build.ps1` and test projects that reference Companion:
+
+```powershell
+$env:OpenClawReactorVersion = $verifiedPackageVersion
+$env:RestoreConfigFile = $localNuGetConfig
+try {
+    .\build.ps1
+} finally {
+    Remove-Item Env:\OpenClawReactorVersion -ErrorAction SilentlyContinue
+    Remove-Item Env:\RestoreConfigFile -ErrorAction SilentlyContinue
+}
+```
+
+Use an untracked NuGet configuration containing the verified local feed and
+nuget.org. Map `Microsoft.UI.Reactor` and `Microsoft.UI.Reactor.Advanced` to the
+local source, and all other packages to nuget.org. The repository's normal
+configuration maps every package to nuget.org, so adding a source without
+adjusting source mapping is insufficient. Keep the local feed path and package
+version out of the product's pinned defaults. After removing the override,
+restore again with the normal configuration before building published packages.
 
 ### Platform and Architecture Notes
 
@@ -508,8 +581,11 @@ Consequences to expect while both are installed:
   "Setup has detected that OpenClaw Companion is currently running". Quit the
   Store app before installing or uninstalling the Inno build.
 - Inno uninstall asks whether to also remove the local WSL gateway. **No** is the
-  default and keeps it. A silent uninstall (`/SILENT`, `/VERYSILENT`) always
-  removes the gateway.
+  default and keeps it. A silent uninstall (`/SILENT`, `/VERYSILENT`), which is what
+  `winget uninstall` runs by default, also keeps it unless `/RemoveLocalGateway=yes`
+  is passed. Uninstallers from earlier releases, including v2026.11.3 (which the
+  current WinGet package runs) and pre-releases up to v2026.11.12-alpha.1, still
+  remove it silently; uninstall those interactively and choose **No** to keep it.
 
 To make the Store build the one that runs, quit the Inno build and launch the
 Store entry, or uninstall the Inno build.
@@ -639,10 +715,12 @@ Reactor.WinUI                    Component · hooks · ReactorHostControl · Win
 
 **Lifecycle:**
 
-- One `OpenClawChatDataProvider` instance lives on `App` (`App.ChatProvider`),
-  created in `InitializeGatewayClient` and disposed inside
-  `UnsubscribeGatewayEvents`. Its lifetime is independent of Workspace, so
-  closing the window does not stop background Gateway/MCP operations.
+- `OpenClawChatCoordinator`, created once by `App`, owns the active
+  `OpenClawChatDataProvider` (`App.ChatProvider`). `SetOperatorClient`
+  replaces it when the operator client changes and disposes it when the client
+  is cleared; app shutdown disposes the coordinator. Its lifetime is independent
+  of Workspace, so closing the window does not stop background Gateway/MCP
+  operations.
 - `ReactorChatHostExtensions` mounts a dedicated `ReactorHostControl` in
   Workspace's `ChatPage` as the child of `<Border x:Name="ChatHost"/>`.
   `MountedReactorChat` owns the composer session and disposes it exactly once.
@@ -698,7 +776,7 @@ The gateway sends structured events over WebSocket. The client parses these into
 | `agent` (stream=tool) | `HandleToolEvent` | Tool execution (exec, read, write, etc.) | Activity with tool name + args |
 | `chat` | `HandleChatEvent` | Assistant chat messages | Toast notification for short messages |
 | `health` | `ParseChannelHealth` | Channel health status | Channel status in tray menu |
-| `session` | `HandleSessionEvent` | Session list updates | Session display refresh |
+| `session` | `ScheduleSessionRefresh` | Session list updates | Session display refresh |
 | `usage` | `ParseUsage` | Token usage, cost, requests | Usage info in status window |
 
 #### Notification Classification
@@ -742,44 +820,6 @@ The shared WebView2 profile and browser dependencies remain in use by chat and
 other app surfaces. Removing the retired popup does not delete profile data,
 conversation history, drafts, or Gateway credentials. Workspace close/reopen
 cleans up its mounted host without changing the app-owned provider lifetime.
-
-### GDI Handle Management
-
-The tray icon system uses GDI handles for icon creation. Proper management prevents handle leaks:
-
-**Icon Creation Pattern:**
-```csharp
-// Create bitmap
-using var bitmap = new Bitmap(16, 16);
-using var graphics = Graphics.FromImage(bitmap);
-graphics.DrawSomething(...);
-
-// Convert to icon (creates GDI handle)
-var hIcon = bitmap.GetHicon();
-var icon = Icon.FromHandle(hIcon);
-
-// Clone to own the data
-var result = (Icon)icon.Clone();
-
-// CRITICAL: Destroy the GDI handle
-DestroyIcon(hIcon);
-
-return result;
-```
-
-**Why This Matters:**
-- GDI handles are a limited system resource (10,000 per process on Windows)
-- Not calling `DestroyIcon()` causes handle leaks
-- Each tray icon update could leak a handle without proper cleanup
-- The pattern: Create → Clone → Destroy ensures we own the icon data and release the GDI handle
-
-**Caching:**
-Icons are cached to avoid repeated GDI operations:
-```csharp
-private static Icon? _connectedIcon;
-private static Icon? _disconnectedIcon;
-// ... etc
-```
 
 ### Session Tracking and Polling
 
@@ -892,14 +932,17 @@ computer-use, or MCP validation is also appropriate when explicitly requested or
 needed to unblock the work; agents should ask whether to run computer-use or
 provide manual UI proof steps, while still enforcing required automated tests.
 
-PRs should include `## Required proof pools`, `## Validation`, and
-`## Real behavior proof` sections. Select stable pool IDs from
+PRs should declare required proof pools under `## Evidence` and include
+`## Validation` and `## Real behavior proof` sections. Existing PRs and automated
+publishers may retain the legacy declaration location documented in the proof
+pool guide. Select stable pool IDs from
 [`docs/PROOF_POOLS.md`](docs/PROOF_POOLS.md), or declare `none` with a reason.
 Pool selection schedules capacity-dependent work but does not claim it ran.
 Paste concrete after-change output, visible UI evidence for visual changes,
 `winnode` output or raw MCP server JSON-RPC output for node commands, and
 gateway invoke output for gateway-mediated behavior when available. The default
-PR template includes these prompts.
+PR template provides the Evidence section; the proof pool guide supplies the
+Windows-specific declaration and proof requirements.
 
 ### Running Unit Tests
 
@@ -1207,10 +1250,8 @@ Historical counts and estimates in docs do not establish current CI status.
 
 ## Developing & Testing the Onboarding Wizard
 
-This section describes the legacy FunctionalUI onboarding implementation, not
-the current native setup or post-setup chat host. Use
-[docs/ONBOARDING_WIZARD.md](docs/ONBOARDING_WIZARD.md) for the current flow.
-Post-setup chat is hosted only by Workspace's ChatPage.
+Use [docs/ONBOARDING_WIZARD.md](docs/ONBOARDING_WIZARD.md) for the current
+flow. Post-setup chat is hosted only by Workspace's ChatPage.
 
 ### Building
 
@@ -1230,7 +1271,8 @@ Direct `dotnet build` without the script will fail with "WindowsAppSDKSelfContai
 | `OPENCLAW_SKIP_UPDATE_CHECK=1` | Skip the update dialog (useful during testing) |
 | `OPENCLAW_LANGUAGE=fr-fr` | Override UI language (validated: en-us, fr-fr, nl-nl, pt-br, zh-cn, zh-tw) |
 | `OPENCLAW_GATEWAY_PORT=19001` | Override default gateway port for local dev |
-| `OPENCLAW_NATIVE_GATEWAY_START_TIMEOUT=600` | Native Gateway startup budget in whole seconds (30-3600, default 180) |
+| `OPENCLAW_NATIVE_GATEWAY_START_TIMEOUT=600` | Native Gateway startup budget in whole seconds (30-3600, default 300) |
+| `OPENCLAW_NATIVE_GATEWAY_INSPECT_TIMEOUT=30` | Native Gateway ownership-inspection deadline in whole seconds (5-120, default 15) |
 | `OPENCLAW_VISUAL_TEST=1` | Enable automatic screenshot capture on page transitions |
 | `OPENCLAW_VISUAL_TEST_DIR=path` | Output directory for visual test screenshots |
 
@@ -1243,15 +1285,13 @@ Direct `dotnet build` without the script will fail with "WindowsAppSDKSelfContai
    $env:OPENCLAW_SKIP_UPDATE_CHECK = "1"
    ```
 3. Build and run: `./build.ps1 -Project WinUI` then launch the exe
-4. Navigate through all 6 screens to verify
+4. Navigate through each setup screen you changed to verify
 
 ### Architecture
 
-- **FunctionalUI**: `src/OpenClawTray.FunctionalUI/` - Minimal declarative WinUI helper layer used by onboarding
-- **Pages**: `src/OpenClaw.Tray.WinUI/Onboarding/Pages/` - Functional UI components for each wizard screen
-- **Services**: `src/OpenClaw.Tray.WinUI/Onboarding/Services/` - State management, setup code decoder, permission checker, health check, input validation
-- **Widgets**: `src/OpenClaw.Tray.WinUI/Onboarding/Widgets/` - Shared UI components (cards, step indicators, feature rows)
-- **Window**: `src/OpenClaw.Tray.WinUI/Onboarding/OnboardingWindow.cs` - Host window with WebView2 overlay for chat
+- **Setup UI**: `src/OpenClaw.SetupEngine.UI/` - `SetupWindow`, wizard `Pages/` and shared `Controls/`
+- **Setup engine**: `src/OpenClaw.SetupEngine/` - `SetupPipeline`, `SetupWizardRunner`, onboarding flow policies and setup steps
+- **FunctionalUI**: `src/OpenClawTray.FunctionalUI/` - Minimal declarative WinUI helper layer still used by some tray pages and chat rendering
 - **Helpers**: `src/OpenClaw.Tray.WinUI/Helpers/GatewayChatHelper.cs` - Current Workspace WebView2 initialization and gateway chat URL helper
 
 ---

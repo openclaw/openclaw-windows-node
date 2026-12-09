@@ -2,6 +2,7 @@ using System.Windows.Automation;
 using System.Diagnostics;
 using System.Text.Json;
 using OpenClaw.Connection;
+using OpenClaw.GatewayFixtureHost;
 using OpenClaw.SetupEngine;
 using OpenClaw.Shared;
 using OpenClaw.TestSupport.Gateway;
@@ -12,8 +13,6 @@ public sealed partial class GatewayFixtureUiTests
 {
     [GatewayFixtureUiTheory]
     [InlineData(null, false)]
-    [InlineData(SetupNativeDestination.Channels, false)]
-    [InlineData(SetupNativeDestination.Skills, false)]
     [InlineData(SetupNativeDestination.Chat, false)]
     [InlineData(SetupNativeDestination.Chat, true)]
     [Trait("Category", "GatewayFixture")]
@@ -29,9 +28,9 @@ public sealed partial class GatewayFixtureUiTests
             await WaitVerifiedChatAsync(run);
             if (destination == SetupNativeDestination.Chat)
                 await SelectSessionAsync(run, GatewayScenario.OtherSessionTitle, GatewayScenario.OtherSessionKey);
-            var window = FindHub(run);
+            var window = await WaitForHubAsync(run, "Workspace window with the chat composer");
             var hwnd = window.Current.NativeWindowHandle;
-            var composer = FindById(run, "ChatComposerInput")!;
+            var composer = await WaitForElementByIdAsync(run, "ChatComposerInput", "chat composer");
             var identity = composer.GetRuntimeId();
             const string draft = "Keep this draft behind the shared-root dialog";
             ((ValuePattern)composer.GetCurrentPattern(ValuePattern.Pattern)).SetValue(draft);
@@ -46,42 +45,37 @@ public sealed partial class GatewayFixtureUiTests
             if (settingsOrigin)
             {
                 await run.InvokeAsync("app.navigate", new { page = "sessions" });
-                await WaitUiAsync(run, () => FindText(run, GatewayScenario.MainTitle) is not null, "Sessions page");
-                var row = FindText(run, GatewayScenario.MainTitle)!;
-                for (var depth = 0; depth < 15 && row.Current.ControlType != ControlType.ListItem; depth++)
-                    row = TreeWalker.ControlViewWalker.GetParent(row)
-                        ?? throw new InvalidOperationException("Session title has no list-item ancestor.");
-                Invoke(row.FindFirst(TreeScope.Descendants, new AndCondition(
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                    new PropertyCondition(AutomationElement.NameProperty, "More actions"))));
-                var reset = new AndCondition(
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
-                    new PropertyCondition(AutomationElement.NameProperty, "Reset"));
-                await WaitUiAsync(run, () => FindInApp(run, reset) is not null, "session action menu");
-                Invoke(FindInApp(run, reset)!);
-                await WaitUiAsync(run, () => FindText(run, "Reset session?") is { Current.IsOffscreen: false },
-                    "Settings-origin ContentDialog");
+                await OpenSessionsResetDialogAsync(run, "Settings-origin ContentDialog");
             }
             else
             {
-                ((ExpandCollapsePattern)FindById(run, "WorkspaceAssistantSelector")!
-                    .GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
-                await WaitUiAsync(run, () => FindById(run, "WorkspaceNewAgent") is not null, "new assistant action");
-                Invoke(FindById(run, "WorkspaceNewAgent")!);
+                if (destination is null)
+                {
+                    var toggled = false;
+                    await WaitUiAsync(run, () =>
+                    {
+                        if (window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty,
+                            "WorkspaceReopenPane")) is { Current.IsOffscreen: false })
+                            return true;
+                        if (!toggled && window.FindFirst(TreeScope.Descendants, new PropertyCondition(
+                            AutomationElement.AutomationIdProperty, "WorkspaceTogglePane")) is { Current.IsOffscreen: false } toggle)
+                        {
+                            toggled = true;
+                            Invoke(toggle);
+                        }
+                        return false;
+                    }, "collapsed pane before assistant selection");
+                }
+                var selector = await WaitForModalAssistantSelectorAsync(run, window);
+                ((ExpandCollapsePattern)selector.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
+                Invoke(await WaitForElementByIdAsync(run, "WorkspaceNewAgent", "new assistant action"));
                 await WaitUiAsync(run, () => FindById(run, "AgentCreationDialog") is not null, "chat-origin ContentDialog");
             }
-            var dialogIdentity = FindButton(run, "Cancel")!.GetRuntimeId();
-            var route = destination switch
-            {
-                SetupNativeDestination.Channels => "channels",
-                SetupNativeDestination.Skills => "skills",
-                SetupNativeDestination.Chat => "chat",
-                _ => "settings"
-            };
+            // The dialog element can appear before its buttons join the UIA tree.
+            var dialogIdentity = (await WaitForButtonAsync(run, "Cancel", "dialog Cancel button")).GetRuntimeId();
+            var route = destination == SetupNativeDestination.Chat ? "chat" : "settings";
             var marker = destination switch
             {
-                SetupNativeDestination.Channels => "ChannelsPageMarker",
-                SetupNativeDestination.Skills => "SkillsPageMarker",
                 SetupNativeDestination.Chat => "ChatComposerInput",
                 _ => "SettingsPageMarker"
             };
@@ -107,14 +101,9 @@ public sealed partial class GatewayFixtureUiTests
                         await sender.WaitForExitAsync();
                     }
                 }
-                await run.WaitForAsync(async () =>
-                {
-                    var receiptPath = Path.Combine(run.Profile.DataDirectory, "setup-dashboard-handoff", "pending.json");
-                    if (!File.Exists(receiptPath)) return target == SetupNativeDestination.Chat;
-                    if (target == SetupNativeDestination.Chat) return false;
-                    using var receipt = JsonDocument.Parse(await File.ReadAllTextAsync(receiptPath));
-                    return receipt.RootElement.GetProperty("State").GetString() == "retry";
-                }, "native request settled after rejecting the unavailable destination");
+                var receiptPath = Path.Combine(run.Profile.DataDirectory, "setup-dashboard-handoff", "pending.json");
+                await run.WaitForAsync(() => Task.FromResult(!File.Exists(receiptPath)),
+                    description: "native request consumed", timeout: HandoffSettleTimeout);
                 Assert.Contains(run.Gateway.Requests,
                     request => request.Method == "openclaw.setup.verify" && request.Outcome == "ok");
                 var registry = new GatewayRegistry(run.Profile.DataDirectory);
@@ -128,47 +117,81 @@ public sealed partial class GatewayFixtureUiTests
             if (destination != SetupNativeDestination.Chat)
                 Assert.Null(FindById(run, marker));
             Assert.Null(FindById(run, "ConnectionPageMarker"));
-            Assert.Equal(dialogIdentity, FindButton(run, "Cancel")!.GetRuntimeId());
+            Assert.Equal(dialogIdentity, (await WaitForButtonAsync(run, "Cancel", "retained dialog Cancel button")).GetRuntimeId());
             if (settingsOrigin)
             {
-                Assert.False(FindById(run, "SessionsPageMarker")!.Current.IsOffscreen);
+                Assert.False((await WaitForElementByIdAsync(run, "SessionsPageMarker", "Sessions page behind the dialog")).Current.IsOffscreen);
                 Assert.True(FindById(run, "ChatComposerInput") is null or { Current.IsOffscreen: true });
             }
             else
             {
-                Assert.Equal(identity, FindById(run, "ChatComposerInput")!.GetRuntimeId());
-                Assert.Equal(draft, ((ValuePattern)FindById(run, "ChatComposerInput")!
-                    .GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+                var retainedComposer = await WaitForElementByIdAsync(run, "ChatComposerInput", "retained chat composer");
+                Assert.Equal(identity, retainedComposer.GetRuntimeId());
+                Assert.Equal(draft, ((ValuePattern)retainedComposer.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
                 if (destination == SetupNativeDestination.Chat)
-                    Assert.True(SessionSelected(run, GatewayScenario.OtherSessionTitle));
+                    await AssertSessionSelectedAsync(run, GatewayScenario.OtherSessionTitle);
             }
             Assert.Null(FindById(run, "ChatNativeSetupError"));
-            OwnedWindowCapture.Save(run, window, "shared-root-dialog-retains-origin.png", FindButton(run, "Cancel")!);
-            Invoke(FindButton(run, "Cancel")!);
+            var cancel = await WaitForButtonAsync(run, "Cancel", "dialog Cancel button before closing");
+            OwnedWindowCapture.Save(run, window, "shared-root-dialog-retains-origin.png", cancel);
+            Invoke(cancel);
             var afterDialogMarker = destination is null ? marker : "ConnectionPageMarker";
-            await WaitUiAsync(run, () => FindById(run, afterDialogMarker) is { Current.IsOffscreen: false },
+            var destinationWindow = await WaitForAppWindowAsync(run, candidate => candidate.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, afterDialogMarker)) is { Current.IsOffscreen: false },
                 "deferred ordinary Settings or native-failure recovery destination");
-            var destinationWindow = Assert.Single(AppWindows(run), candidate => candidate.FindFirst(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.AutomationIdProperty, afterDialogMarker)) is { Current.IsOffscreen: false });
             Assert.Equal(hwnd, destinationWindow.Current.NativeWindowHandle);
             await run.InvokeAsync("app.navigate", new { page = route });
             await WaitUiAsync(run, () => FindById(run, marker) is { Current.IsOffscreen: false }, "unbound ordinary destination");
             Assert.Null(FindText(run, "The verified Gateway or agent changed. Return to the original Gateway and reopen AI setup. No other account was opened."));
             Assert.Null(FindById(run, "ChatNativeSetupError"));
             await run.InvokeAsync("app.navigate", new { page = "chat" });
-            await WaitUiAsync(run, () => FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false }, "retained chat");
-            Assert.Equal(identity, FindById(run, "ChatComposerInput")!.GetRuntimeId());
-            Assert.Equal(draft, ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+            AutomationElement? retainedChat = null;
+            await WaitUiAsync(run, () => (retainedChat = FindById(run, "ChatComposerInput")) is { Current.IsOffscreen: false },
+                "retained chat");
+            Assert.Equal(identity, retainedChat!.GetRuntimeId());
+            var draftWatch = Stopwatch.StartNew();
+            await WaitUiAsync(run, () => FindById(run, "ChatComposerInput") is { } input
+                && ((ValuePattern)input.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == draft,
+                "retained chat draft after the Settings round trip");
+            output.WriteLine($"Retained draft observed after {draftWatch.ElapsedMilliseconds} ms.");
             if (destination == SetupNativeDestination.Chat)
-                Assert.True(SessionSelected(run, GatewayScenario.OtherSessionTitle));
+                await AssertSessionSelectedAsync(run, GatewayScenario.OtherSessionTitle);
             await run.InvokeAsync("app.navigate", new { page = route });
             await WaitUiAsync(run, () => FindById(run, marker) is { Current.IsOffscreen: false }, "later ordinary destination visit");
             Assert.Null(FindText(run, "The verified Gateway or agent changed. Return to the original Gateway and reopen AI setup. No other account was opened."));
             Assert.Null(FindById(run, "ChatNativeSetupError"));
-            OwnedWindowCapture.Save(run, destinationWindow, "shared-root-dialog-later-unbound-destination.png", FindById(run, marker)!);
+            OwnedWindowCapture.Save(run, destinationWindow, "shared-root-dialog-later-unbound-destination.png",
+                await WaitForElementByIdAsync(run, marker, "later ordinary destination marker"));
             Assert.DoesNotContain(run.Gateway.Requests, request => request.Method == "agents.create");
             Assert.DoesNotContain(run.Gateway.Requests, request => request.Method == "sessions.reset");
         }, scenario: scenario);
+    }
+
+    private static async Task<AutomationElement> WaitForModalAssistantSelectorAsync(
+        GatewayFixtureRun run, AutomationElement window)
+    {
+        var reopenInvoked = false;
+        AutomationElement? selector = null;
+        await WaitUiAsync(run, () =>
+        {
+            // A ready composer does not establish that its NavigationView pane is open.
+            var reopen = window.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "WorkspaceReopenPane"));
+            if (reopen is { Current.IsOffscreen: false })
+            {
+                if (!reopenInvoked && reopen.Current.IsEnabled)
+                {
+                    reopenInvoked = true;
+                    Invoke(reopen);
+                }
+                return false;
+            }
+
+            selector = window.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, SessionAgentSelectorId));
+            return selector is { Current.IsOffscreen: false, Current.IsEnabled: true };
+        }, "open pane and live assistant selector in the retained Workspace window");
+        return selector!;
     }
 
     [GatewayFixtureUiTheory]
@@ -184,32 +207,17 @@ public sealed partial class GatewayFixtureUiTests
             await run.InvokeAsync("app.navigate", new { page = "sessions" });
             await WaitUiAsync(run, () => FindText(run, GatewayScenario.MainTitle) is not null,
                 "populated Sessions page");
-            Assert.False(FindById(run, "NavSessions")!.Current.IsOffscreen);
-            var window = Assert.Single(AppWindows(run), candidate =>
+            Assert.False((await WaitForElementByIdAsync(run, "NavSessions", "Sessions navigation item")).Current.IsOffscreen);
+            var window = await WaitForAppWindowAsync(run, candidate =>
                 candidate.FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.AutomationIdProperty, "SessionsPageMarker")) is not null);
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "SessionsPageMarker")) is not null,
+                "Settings window with the Sessions page");
             var hwnd = window.Current.NativeWindowHandle;
-            var row = FindText(run, GatewayScenario.MainTitle)!;
-            for (var depth = 0; depth < 15 && row.Current.ControlType != ControlType.ListItem; depth++)
-                row = TreeWalker.ControlViewWalker.GetParent(row)
-                    ?? throw new InvalidOperationException("Session title has no list-item ancestor.");
-            var more = row.FindFirst(TreeScope.Descendants, new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                new PropertyCondition(AutomationElement.NameProperty, "More actions")));
-            Assert.NotNull(more);
-            Invoke(more);
-            await WaitUiAsync(run, () => FindInApp(run, new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
-                new PropertyCondition(AutomationElement.NameProperty, "Reset"))) is not null, "session action menu");
-            Invoke(FindInApp(run, new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
-                new PropertyCondition(AutomationElement.NameProperty, "Reset")))!);
-            await WaitUiAsync(run, () => FindText(run, "Reset session?") is { Current.IsOffscreen: false },
-                "real Settings ContentDialog");
-            var cancel = FindButton(run, "Cancel")!;
+            await OpenSessionsResetDialogAsync(run, "real Settings ContentDialog");
+            var cancel = await WaitForButtonAsync(run, "Cancel", "dialog Cancel button");
             var dialogIdentity = cancel.GetRuntimeId();
             OwnedWindowCapture.Save(run, window, "01-settings-dialog-before-disconnect.png",
-                FindText(run, "Reset session?")!, cancel);
+                await WaitForElementByIdAsync(run, SessionsDialogBodyId, "dialog body"), cancel);
 
             // Stop only this run's synthetic server so reconnect cannot hide the prune transition.
             await run.Gateway.DisposeAsync();
@@ -221,33 +229,93 @@ public sealed partial class GatewayFixtureUiTests
             if (queuedRoute is not null)
                 await run.InvokeAsync("app.navigate", new { page = queuedRoute });
 
-            Assert.NotNull(FindById(run, "SessionsPageMarker"));
+            await WaitForElementByIdAsync(run, "SessionsPageMarker", "retained Sessions page");
             Assert.Null(FindById(run, "ConnectionPageMarker"));
             Assert.Null(FindById(run, "PermissionsPageMarker"));
-            Assert.Equal(dialogIdentity, FindButton(run, "Cancel")!.GetRuntimeId());
+            cancel = await WaitForButtonAsync(run, "Cancel", "retained dialog Cancel button");
+            Assert.Equal(dialogIdentity, cancel.GetRuntimeId());
             OwnedWindowCapture.Save(run, window, "02-settings-dialog-retains-pruned-page.png",
-                FindText(run, "Reset session?")!, FindButton(run, "Cancel")!);
+                await WaitForElementByIdAsync(run, SessionsDialogBodyId, "retained dialog body"), cancel);
 
-            Invoke(FindButton(run, "Cancel")!);
+            Invoke(cancel);
             await WaitUiAsync(run, () => FindById(run, expectedMarker) is { Current.IsOffscreen: false },
                 "required fallback or latest intent after dialog closes");
-            Assert.Null(FindText(run, "Reset session?"));
+            Assert.Null(FindById(run, SessionsDialogBodyId));
             Assert.Null(FindById(run, "SessionsPageMarker"));
-            var destinationWindow = Assert.Single(AppWindows(run), candidate =>
+            var destinationWindow = await WaitForAppWindowAsync(run, candidate =>
                 !candidate.Current.IsOffscreen && candidate.FindFirst(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.AutomationIdProperty, expectedMarker))
-                    is { Current.IsOffscreen: false });
+                    is { Current.IsOffscreen: false }, "visible destination window");
             Assert.Equal(hwnd, destinationWindow.Current.NativeWindowHandle);
-            var mainWindow = Assert.Single(AppWindows(run), candidate =>
+            var mainWindow = await WaitForAppWindowAsync(run, candidate =>
                 !candidate.Current.IsOffscreen && candidate.FindFirst(TreeScope.Descendants,
                     new OrCondition(
                         new PropertyCondition(AutomationElement.AutomationIdProperty, "WorkspaceTitleBar"),
-                        new PropertyCondition(AutomationElement.AutomationIdProperty, "SettingsNavigationToolbar"))) is not null);
+                        new PropertyCondition(AutomationElement.AutomationIdProperty, "SettingsNavigationToolbar"))) is not null,
+                "visible main window");
             Assert.Equal(hwnd, mainWindow.Current.NativeWindowHandle);
             Assert.DoesNotContain(run.Gateway.Requests, request => request.Method == "sessions.reset");
-            OwnedWindowCapture.Save(run, destinationWindow, "03-settings-dialog-closed-destination.png",
-                destinationWindow.FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.AutomationIdProperty, expectedMarker)));
-        });
+            AutomationElement? destinationMarker = null;
+            await WaitUiAsync(run, () => (destinationMarker = destinationWindow.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, expectedMarker))) is not null, "destination marker");
+            OwnedWindowCapture.Save(run, destinationWindow, "03-settings-dialog-closed-destination.png", destinationMarker!);
+        }, allowSessionMutations: true);
+    }
+
+    /// <summary>Opens the Sessions page's Reset confirmation for the main session (admin scope required).</summary>
+    private static async Task OpenSessionsResetDialogAsync(GatewayFixtureRun run, string description)
+    {
+        await OpenSessionsRowMenuAsync(run, GatewayScenario.MainSessionKey);
+        var reset = new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
+            new PropertyCondition(AutomationElement.NameProperty, "Reset session…"));
+        AutomationElement? item = null;
+        await WaitUiAsync(run, () => (item = FindInApp(run, reset)) is { Current.IsEnabled: true }, "session action menu");
+        Invoke(item!);
+        await WaitUiAsync(run, () => FindById(run, SessionsDialogBodyId) is { Current.IsOffscreen: false }
+            && FindButton(run, "Cancel") is not null, description);
+    }
+
+    private static async Task OpenSessionsRowMenuAsync(GatewayFixtureRun run, string key)
+    {
+        var rowId = "SessionsHubRow:" + key;
+        await WaitUiAsync(run, () => FindById(run, rowId) is not null, "session row");
+        ScrollIntoView(run, rowId);
+        if (!(await WaitForElementByIdAsync(run, rowId, "session row in view")).TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand))
+            throw new InvalidOperationException("The session row has no ExpandCollapsePattern.");
+        ((ExpandCollapsePattern)expand).Expand();
+        await WaitUiAsync(run, () => FindById(run, "SessionsHubCommandMore") is { Current.IsEnabled: true },
+            "expanded session actions");
+        ScrollIntoView(run, "SessionsHubCommandMore");
+        Invoke(await WaitForElementByIdAsync(run, "SessionsHubCommandMore", "session actions button in view"));
+    }
+
+    // Keep the successful poll's element instead of racing a second tree lookup.
+    private static async Task<AutomationElement> WaitForButtonAsync(GatewayFixtureRun run, string name, string description)
+    {
+        AutomationElement? button = null;
+        await WaitUiAsync(run, () => (button = FindButton(run, name)) is not null, description);
+        return button!;
+    }
+
+    // Retries only an unreadable row; a readable row that is not selected fails at once.
+    private static async Task AssertSessionSelectedAsync(GatewayFixtureRun run, string title)
+    {
+        bool? selected = null;
+        await WaitUiAsync(run, () => FindInApp(run, new AndCondition(
+                new PropertyCondition(AutomationElement.NameProperty, title),
+                new PropertyCondition(AutomationElement.IsSelectionItemPatternAvailableProperty, true))) is { } item
+            && (selected = ((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected) is not null,
+            $"readable {title} session row");
+        Assert.True(selected, $"{title} lost its selection.");
+    }
+
+    // SingleOrDefault still fails at once when more than one window matches.
+    private static async Task<AutomationElement> WaitForAppWindowAsync(
+        GatewayFixtureRun run, Func<AutomationElement, bool> match, string description)
+    {
+        AutomationElement? window = null;
+        await WaitUiAsync(run, () => (window = AppWindows(run).SingleOrDefault(match)) is not null, description);
+        return window!;
     }
 }

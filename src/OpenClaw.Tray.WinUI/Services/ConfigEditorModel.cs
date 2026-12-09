@@ -15,6 +15,37 @@ internal sealed record ConfigEditorSnapshot(JsonElement Root, string? BaseHash)
 
 internal static class ConfigEditorModel
 {
+    internal static JsonElement? ResolveSchemaAtPath(JsonElement schema, string path)
+    {
+        var current = schema;
+        foreach (var segment in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (current.ValueKind != JsonValueKind.Object ||
+                !current.TryGetProperty("properties", out var properties) ||
+                properties.ValueKind != JsonValueKind.Object ||
+                !properties.TryGetProperty(segment, out current))
+                return null;
+        }
+        return current;
+    }
+
+    internal static string? ResolveSearchSection(JsonElement schema, string path)
+    {
+        if (ResolveSchemaAtPath(schema, path) is null) return null;
+        var section = path;
+        while (true)
+        {
+            var node = ResolveSchemaAtPath(schema, section);
+            if (node is { ValueKind: JsonValueKind.Object } value &&
+                value.TryGetProperty("properties", out var properties) &&
+                properties.ValueKind == JsonValueKind.Object)
+                return section;
+            if (section.Length == 0) return null;
+            var separator = section.LastIndexOf('.');
+            section = separator < 0 ? "" : section[..separator];
+        }
+    }
+
     public static ConfigEditorSnapshot CaptureSnapshot(JsonElement configResponse)
     {
         var root = ExtractConfigRoot(configResponse);
@@ -100,6 +131,49 @@ internal static class ConfigEditorModel
     {
         var relative = RelativeChangesFor(sectionPath, changes);
         return relative.Count == 0 ? section.Clone() : ApplyChanges(section, relative);
+    }
+
+    /// <summary>
+    /// Applies draft baselines to a section. A null baseline means the path was absent, so its key is
+    /// removed rather than written as JSON null, which would hide the schema default it showed.
+    /// </summary>
+    public static JsonElement ApplyRelativeBaselines(
+        JsonElement section,
+        string sectionPath,
+        IReadOnlyDictionary<string, object?> baselines)
+    {
+        var relative = RelativeChangesFor(sectionPath, baselines);
+        if (relative.Count == 0)
+            return section.Clone();
+
+        var node = JsonNode.Parse(section.GetRawText()) ?? new JsonObject();
+        foreach (var (path, value) in relative)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                continue;
+            if (value is null)
+                RemovePath(node, path);
+            else
+                SetPath(node, path, JsonSerializer.SerializeToNode(value));
+        }
+
+        using var document = JsonDocument.Parse(node.ToJsonString());
+        return document.RootElement.Clone();
+    }
+
+    private static void RemovePath(JsonNode node, string dotPath)
+    {
+        var segments = dotPath.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var current = node;
+        foreach (var segment in segments[..^1])
+        {
+            if (current is not JsonObject obj || obj[segment] is not { } child)
+                return;
+            current = child;
+        }
+
+        if (segments.Length > 0 && current is JsonObject target)
+            target.Remove(segments[^1]);
     }
 
     public static object? CoerceNumber(double value, string schemaType)

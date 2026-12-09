@@ -78,7 +78,7 @@ public sealed class ChatComposerSessionTests
         using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
         var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
         var provider = new FakeChatDataProviderForComposerTests();
-        var hostActions = new ChatComposerHostActions(null, () => { }, null, null);
+        var hostActions = new ChatComposerHostActions(null, _ => { }, null, null);
 
         var session = factory.Create(provider, hostActions, initialSpeakerMuted: false);
 
@@ -130,8 +130,46 @@ public sealed class ChatComposerSessionTests
     }
 
     [Fact]
+    public async Task CompactConversationHidesCaptureDespiteLaterVisibleProjection()
+    {
+        var capture = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanedUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken captureToken = default;
+        var calls = 0;
+        var dispatcher = new RecordingUiDispatcher();
+        using var temp = new TempDirectory();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        using var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+            new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, (token, _) =>
+            {
+                calls++;
+                captureToken = token;
+                return capture.Task;
+            }, null), initialSpeakerMuted: false);
+        session.ApplyInputs(MakeInputs("first"));
+        session.ViewModel.SetDraft("Keep my draft");
+        session.Controller.TestOnlyVoiceOperationCleanedUp = () => cleanedUp.TrySetResult();
+        session.Controller.StartVoiceRecording();
+        session.SetConversationVisible(false);
+        session.ApplyInputs(MakeInputs("first"));
+        session.SetHostVisible(true);
+
+        Assert.True(captureToken.IsCancellationRequested);
+        Assert.False(session.ViewModel.IsRecording);
+        session.Controller.StartVoiceRecording();
+        Assert.Equal(1, calls);
+        session.SetConversationVisible(true);
+        Assert.Equal(1, calls);
+        capture.SetResult("Late hidden transcript");
+        await cleanedUp.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Keep my draft", session.ViewModel.Draft);
+    }
+
+    [Fact]
     public async Task RetainedHostSuspension_OverridesVisibleProjectionAndFencesCaptureAfterResume()
     {
+        var speechTargets = new List<string>();
         var capture = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var cleanedUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken captureToken = default;
@@ -148,7 +186,7 @@ public sealed class ChatComposerSessionTests
                 captureToken = token;
                 recordingStarted = started;
                 return capture.Task;
-            }, null), initialSpeakerMuted: false);
+            }, null, SpeechTargetChanged: speechTargets.Add), initialSpeakerMuted: false);
         session.ApplyInputs(MakeInputs("first"));
         session.ViewModel.SetDraft("Retain this draft");
         var attachment = new ChatAttachment { FileName = "keep.png" };
@@ -159,8 +197,9 @@ public sealed class ChatComposerSessionTests
         session.ViewModel.SetVoiceAudioLevel(0.7f);
 
         session.SetHostVisible(false);
-        session.ApplyInputs(MakeInputs("first"));
+        session.ApplyInputs(MakeInputs("hidden-thread"));
         session.Controller.StartVoiceRecording();
+        Assert.Equal(new[] { "first", "hidden-thread" }, speechTargets);
         Assert.True(captureToken.IsCancellationRequested);
         Assert.Equal(1, calls);
         Assert.False(session.ViewModel.IsRecording);
@@ -173,10 +212,13 @@ public sealed class ChatComposerSessionTests
         await cleanedUp.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(session.ViewModel.IsRecording);
         Assert.Equal(1, calls);
+        Assert.Empty(session.ViewModel.Draft);
+        Assert.Empty(session.ViewModel.PendingAttachments);
+        session.ApplyInputs(MakeInputs("first"));
         Assert.Equal("Retain this draft", session.ViewModel.Draft);
         Assert.Same(attachment, Assert.Single(session.ViewModel.PendingAttachments));
 
-        session.ApplyInputs(MakeInputs("first") with { IsVisible = false });
+        session.ApplyInputs(MakeInputs("hidden-thread") with { IsVisible = false });
         session.SetHostVisible(false);
         session.SetHostVisible(true);
         session.Controller.StartVoiceRecording();
@@ -244,5 +286,24 @@ public sealed class ChatComposerSessionTests
         Assert.Equal(disposedRevision, first.ViewModel.RenderRevision);
         Assert.Equal(SandboxStatus.Disabled, first.ViewModel.SandboxStatus);
         Assert.Equal(SandboxStatus.Compatibility, second.ViewModel.SandboxStatus);
+    }
+
+    [Fact]
+    public void EffectiveThreadProjectionBindsInitialFallbackAndChangedSpeechTargetsWithoutRenderDuplicates()
+    {
+        var observed = new List<string>();
+        using var temp = new TempDirectory();
+        var dispatcher = new RecordingUiDispatcher();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
+        using var session = factory.Create(new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null, SpeechTargetChanged: observed.Add), false);
+        session.ApplyInputs(MakeInputs("initial-default"));
+        session.ApplyInputs(MakeInputs("initial-default"));
+        session.ApplyInputs(MakeInputs("fallback-thread"));
+        session.ApplyInputs(MakeInputs("selected-thread"));
+        session.Dispose();
+        session.ApplyInputs(MakeInputs("retired-thread"));
+        Assert.Equal(new[] { "initial-default", "fallback-thread", "selected-thread" }, observed);
     }
 }

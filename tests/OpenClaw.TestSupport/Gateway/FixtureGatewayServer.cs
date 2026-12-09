@@ -16,7 +16,10 @@ public sealed record GatewayFixtureRequest(
     string? ApprovalId = null,
     bool AdvertisesExecApprovals = false,
     string? ModelCatalogView = null,
-    bool? IncludeModelDetails = null);
+    bool? IncludeModelDetails = null,
+    string? AgentId = null,
+    bool IsUnscopedCronCatalogRead = false,
+    bool IsChildSessionList = false);
 
 public sealed record GatewayFixtureEvent(string Event, int DeliveredConnections);
 
@@ -26,9 +29,37 @@ public sealed record GatewayFixtureEvent(string Event, int DeliveredConnections)
 /// </summary>
 public sealed class FixtureGatewayServer : IAsyncDisposable
 {
+    /// <summary>
+    /// Request label for the one plain-HTTP route the fixture serves, the authenticated profile photo.
+    /// The colon is outside the WebSocket method alphabet, so it cannot collide with a Gateway method.
+    /// </summary>
+    public const string AvatarRequestMethod = "http:users.avatar";
+
+    /// <summary>
+    /// Request label for the Companion's reads of the Control UI's stylesheets (built-in theme resolution). The
+    /// fixture answers them 404, as a Gateway with its Control UI disabled does, so the bundled theme table applies.
+    /// </summary>
+    public const string ControlUiRequestMethod = "http:control-ui";
+
+    /// <summary>
+    /// Flat colour of the authenticated scenario profile's photo. It is neither a Windows accent nor the
+    /// initials fallback, so finding it in a rendered window proves the photo was decoded.
+    /// </summary>
+    public const int OwnerAvatarRgb = 0x2ECC40;
+
+    private const string AvatarRoutePrefix = "/api/users/";
+    private const string AvatarRouteSuffix = "/avatar";
+    private const int MaximumRequestHeadBytes = 16 * 1024;
+
+    // An 8x8 PNG of OwnerAvatarRgb. A constant keeps this library free of an image-encoding dependency.
+    private static readonly byte[] OwnerAvatarPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mPQO+OAFTEMLQkAqApOgZtsmosAAAAASUVORK5CYII=");
+
     private readonly GatewayScenario _scenario;
     private readonly byte[] _tokenHash;
     private readonly TcpListener _listener;
+    private readonly TcpListener? _sandboxListener;
+    private readonly Task _sandboxLoop = Task.CompletedTask;
     private readonly CancellationTokenSource _lifetime;
     private readonly object _sync = new();
     private readonly List<Task> _connections = [];
@@ -39,13 +70,22 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     private readonly HashSet<string> _issuedApprovalIds = new(StringComparer.Ordinal);
     private readonly Dictionary<int, ActiveConnection> _authenticatedConnections = [];
     private readonly Dictionary<string, TaskCompletionSource> _historyGates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource> _responseGates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<JsonElement>> _interceptedRequests = new(StringComparer.Ordinal);
     private TaskCompletionSource? _sessionMutationGate;
+    private TaskCompletionSource? _agentsListGate;
+    private JsonElement? _agentsRoster;
+    private bool _agentsListUnsupported;
+    private bool _systemsInventoryUnavailable;
     private TaskCompletionSource? _chatSendGate;
+    private TaskCompletionSource? _connectionHandshakeGate;
     private TaskCompletionSource<bool>? _chatAbortGate;
     private int _chatEventSequence;
     private TaskCompletionSource? _nextSessionListGate;
     private TaskCompletionSource? _heldSessionList;
     private TaskCompletionSource? _sessionListCaptured;
+    private readonly Dictionary<string, Func<JsonElement, object>> _readResponses = new(StringComparer.Ordinal);
+    private Func<JsonElement, object>? _sessionListRead;
     private readonly TaskCompletionSource _handshake = NewSignal();
     private readonly TaskCompletionSource _accepted = NewSignal();
     private TaskCompletionSource _requestChanged = NewSignal();
@@ -56,7 +96,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     private int _sharedCredentialConnects;
     private int _deviceTokenRejections;
     private static readonly JsonElement EmptyParameters = JsonSerializer.SerializeToElement(new { });
-    private sealed record ActiveConnection(WebSocket Socket, SemaphoreSlim SendLock, CancellationToken CancellationToken)
+    private sealed record ActiveConnection(WebSocket Socket, SemaphoreSlim SendLock, CancellationToken CancellationToken,
+        bool ChatOnlyAssistantText = false)
     {
         public int Borrowers { get; set; }
         public bool Retired { get; set; }
@@ -85,6 +126,12 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     /// rejection can be exercised through the production connect path.
     /// </summary>
     public Action? DeviceTokenRejected { get; set; }
+
+    /// <summary>Pre-authentication startup rejections before this fixture admits an operator.</summary>
+    public int StartupRejectionsRemaining { get; set; }
+    public int StartupRetryAfterMs { get; set; } = 100;
+    public Action? StartupRejected { get; set; }
+    public bool CloseAfterStartupRejection { get; set; } = true;
 
     /// <summary>Connect attempts that presented no device token, so the shared credential was judged.</summary>
     public int SharedCredentialConnects => Volatile.Read(ref _sharedCredentialConnects);
@@ -120,6 +167,14 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         Endpoint = new Uri($"ws://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/");
+        if (scenario.Boards is { } boards)
+        {
+            // The widget sandbox proxy needs its own origin, like the Gateway's sandbox listener.
+            _sandboxListener = new TcpListener(IPAddress.Loopback, 0);
+            _sandboxListener.Start();
+            boards.SandboxPort = ((IPEndPoint)_sandboxListener.LocalEndpoint).Port;
+            _sandboxLoop = SandboxLoopAsync(_sandboxListener);
+        }
         _acceptLoop = AcceptLoopAsync();
     }
 
@@ -137,9 +192,13 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     {
         ActiveConnection[] targets;
         lock (_sync) targets = _authenticatedConnections.Values.ToArray();
+        // The Gateway omits agent assistant text for clients that render chat frames only.
+        var assistantText = eventName == "agent" && IsAssistantTextEvent(JsonSerializer.SerializeToElement(payload));
         var delivered = 0;
         foreach (var target in targets)
         {
+            if (assistantText && target.ChatOnlyAssistantText)
+                continue;
             try
             {
                 using var send = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, target.CancellationToken);
@@ -156,6 +215,56 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         // authoritative for reconnect; never retain message or question content here.
         lock (_sync) _events.Add(new GatewayFixtureEvent(eventName, delivered));
     }
+
+    private const string ChatOnlyAssistantTextCapability = "chat-only-assistant-text";
+
+    private static bool HasCapability(JsonElement parameters, string capability) =>
+        parameters.ValueKind == JsonValueKind.Object &&
+        parameters.TryGetProperty("caps", out var caps) &&
+        caps.ValueKind == JsonValueKind.Array &&
+        caps.EnumerateArray().Any(cap => cap.ValueKind == JsonValueKind.String && cap.GetString() == capability);
+
+    private static bool IsAssistantTextEvent(JsonElement payload) =>
+        ReadString(payload, "stream") == "assistant" &&
+        payload.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object &&
+        (ReadString(data, "text") is not null || ReadString(data, "delta") is not null);
+
+    private bool _refuseConnections;
+
+    /// <summary>Simulates an unreachable Gateway: new sockets are dropped and open ones are closed.</summary>
+    public Task GoOfflineAsync(CancellationToken cancellationToken = default)
+    {
+        Volatile.Write(ref _refuseConnections, true);
+        return CloseConnectionsAsync(cancellationToken);
+    }
+
+    /// <summary>Accepts connections again after <see cref="GoOfflineAsync"/>.</summary>
+    public void GoOnline() => Volatile.Write(ref _refuseConnections, false);
+
+    /// <summary>Holds new handshakes so native reconnect UI can be observed without racing the server.</summary>
+    public void HoldConnectionHandshakes()
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (_connectionHandshakeGate is not null)
+                throw new InvalidOperationException("Connection handshakes are already held.");
+            _connectionHandshakeGate = NewSignal();
+        }
+    }
+
+    public void ReleaseConnectionHandshakes()
+    {
+        lock (_sync)
+        {
+            var gate = _connectionHandshakeGate ?? throw new InvalidOperationException("Connection handshakes are not held.");
+            _connectionHandshakeGate = null;
+            gate.TrySetResult();
+        }
+    }
+
+    public Task PublishUpdateRestartAsync(string runId) =>
+        BroadcastAsync("shutdown", new { reason = "gateway restarting", restartExpectedMs = 1500, updateRunId = runId });
 
     public async Task CloseConnectionsAsync(CancellationToken cancellationToken = default)
     {
@@ -295,22 +404,48 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     }
 
     public Task PublishChatRunEventAsync(string sessionKey, string runId, string stream, object data,
+        CancellationToken cancellationToken = default) =>
+        PublishChatRunEventAsync("agent", sessionKey, runId, stream, data, cancellationToken);
+
+    public Task PublishSessionToolEventAsync(string sessionKey, string runId, object data,
+        CancellationToken cancellationToken = default) =>
+        PublishChatRunEventAsync("session.tool", sessionKey, runId, "tool", data, cancellationToken);
+
+    private Task PublishChatRunEventAsync(string eventName, string sessionKey, string runId, string stream, object data,
         CancellationToken cancellationToken = default)
     {
         ValidateChatRun(sessionKey, runId);
-        if (stream is not ("lifecycle" or "assistant" or "tool"))
-            throw new ArgumentException("Expected a lifecycle, assistant or tool stream.", nameof(stream));
+        if (stream is not ("lifecycle" or "assistant" or "tool" or "item"))
+            throw new ArgumentException("Expected a lifecycle, assistant, tool or item stream.", nameof(stream));
         ArgumentNullException.ThrowIfNull(data);
-        return PublishEventAsync(new
+        var message = new
         {
-            type = "event", @event = "agent",
+            type = "event", @event = eventName,
             payload = new
             {
                 sessionKey, runId, stream, data,
                 seq = Interlocked.Increment(ref _chatEventSequence),
                 ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
             }
-        }, cancellationToken);
+        };
+        if (!IsAssistantTextEvent(JsonSerializer.SerializeToElement(message.payload)))
+            return PublishEventAsync(message, cancellationToken);
+        return PublishAssistantTextAsync(message, cancellationToken);
+    }
+
+    // Like the Gateway, agent assistant text is withheld from clients that render chat frames only.
+    private async Task PublishAssistantTextAsync(object message, CancellationToken cancellationToken)
+    {
+        var acquired = AcquireConnections(onlyOpen: true);
+        try
+        {
+            if (acquired.Length == 0)
+                throw new InvalidOperationException("No authenticated fixture connection is available.");
+            var targets = acquired.Where(target => !target.ChatOnlyAssistantText).ToArray();
+            if (targets.Length > 0)
+                await PublishEventAsync(targets, message, cancellationToken);
+        }
+        finally { ReleaseConnections(acquired); }
     }
 
     public Task PublishChatFinalAsync(string sessionKey, string runId, string text,
@@ -322,6 +457,72 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         {
             type = "event", @event = "chat",
             payload = new { sessionKey, runId, state = "final", message = new { role = "assistant", content = text } }
+        }, cancellationToken);
+    }
+
+    /// <summary>Publishes the producer's optional terminal content and authoritative display-tail override.</summary>
+    public Task PublishChatTerminalAsync(string sessionKey, string runId, string state,
+        string? text = null, IReadOnlyList<object>? displayContent = null, bool yielded = false,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateChatRun(sessionKey, runId);
+        if (state is not ("final" or "error" or "aborted"))
+            throw new ArgumentException("Expected a terminal chat state.", nameof(state));
+        var payload = new Dictionary<string, object?>
+        {
+            ["sessionKey"] = sessionKey, ["runId"] = runId, ["state"] = state,
+            ["seq"] = Interlocked.Increment(ref _chatEventSequence),
+        };
+        if (yielded)
+            payload["yielded"] = true;
+        if (text is not null)
+        {
+            var message = new Dictionary<string, object?> { ["role"] = "assistant",
+                ["content"] = new[] { new { type = "text", text } } };
+            if (displayContent is not null)
+                message["openclawDisplayContent"] = displayContent;
+            payload["message"] = message;
+        }
+        return PublishEventAsync(new { type = "event", @event = "chat", payload }, cancellationToken);
+    }
+
+    public Task PublishChatSnapshotAsync(string sessionKey, string runId, string text,
+        bool includeRunId, CancellationToken cancellationToken = default)
+    {
+        ValidateChatRun(sessionKey, runId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        return PublishEventAsync(new
+        {
+            type = "event", @event = "session.message",
+            payload = new
+            {
+                sessionKey, runId = includeRunId ? runId : null,
+                message = new { role = "assistant", content = text }
+            }
+        }, cancellationToken);
+    }
+
+    public Task PublishPersistedAssistantAsync(string sessionKey, string runId, string messageId,
+        int messageSequence, string text, CancellationToken cancellationToken = default)
+    {
+        ValidateChatRun(sessionKey, runId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        return PublishEventAsync(new
+        {
+            type = "event", @event = "session.message",
+            payload = new
+            {
+                sessionKey, runId, hasActiveRun = true, activeRunIds = new[] { runId },
+                messageId, messageSeq = messageSequence,
+                message = new
+                {
+                    role = "assistant", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    __openclaw = new { id = messageId, seq = messageSequence, runId },
+                    content = new[] { new { type = "text", text,
+                        textSignature = JsonSerializer.Serialize(new { v = 1, id = messageId, phase = "final_answer" }) } },
+                }
+            }
         }, cancellationToken);
     }
 
@@ -349,7 +550,94 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }, cancellationToken);
     }
 
-    /// <summary>Hold one listing snapshot while subsequent requests remain independent.</summary>
+    /// <summary>Hold replies for one method after the scenario has produced their payloads.</summary>
+    public void HoldResponses(string method)
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (!_responseGates.TryAdd(method, NewSignal()))
+                throw new InvalidOperationException($"Responses for {method} are already held.");
+        }
+    }
+
+    public void ReleaseResponses(string method)
+    {
+        lock (_sync)
+        {
+            if (!_responseGates.Remove(method, out var gate))
+                throw new InvalidOperationException($"Responses for {method} are not held.");
+            gate.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Takes the next request for one method before the scenario applies it and never replies.
+    /// The test decides when the Gateway applies it, for example after a disconnect loses the reply.
+    /// </summary>
+    public Task<JsonElement> InterceptNextRequest(string method)
+    {
+        var intercepted = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (!_interceptedRequests.TryAdd(method, intercepted))
+                throw new InvalidOperationException($"A {method} request is already intercepted.");
+        }
+        return intercepted.Task;
+    }
+
+    /// <summary>Replaces only the synthetic agents.list response; authentication remains unchanged.</summary>
+    public void SetAgentsRoster(JsonElement roster)
+    {
+        if (roster.ValueKind != JsonValueKind.Object ||
+            !roster.TryGetProperty("agents", out var agents) || agents.ValueKind != JsonValueKind.Array)
+            throw new ArgumentException("An agents roster object is required.", nameof(roster));
+        lock (_sync)
+            _agentsRoster = roster.Clone();
+    }
+
+    public void RejectAgentsListAsUnsupported()
+    {
+        lock (_sync)
+            _agentsListUnsupported = true;
+    }
+
+    /// <summary>Injects a real inventory-read failure for isolated Systems recovery proof.</summary>
+    public void SetSystemsInventoryUnavailable(bool unavailable)
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            _systemsInventoryUnavailable = unavailable;
+        }
+    }
+
+    public void HoldAgentsList()
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposal is not null, this);
+            if (_agentsListGate is not null)
+                throw new InvalidOperationException("An agents listing is already held.");
+            _agentsListGate = NewSignal();
+        }
+    }
+
+    public void ReleaseAgentsList()
+    {
+        lock (_sync)
+        {
+            var gate = _agentsListGate ?? throw new InvalidOperationException("No agents listing is held.");
+            _agentsListGate = null;
+            gate.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Hold one listing snapshot while subsequent requests remain independent.
+    /// This hold skips child listings scoped by <c>spawnedBy</c>, which complete normally.
+    /// </summary>
     public Task HoldNextSessionList()
     {
         lock (_sync)
@@ -372,6 +660,87 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             _sessionListCaptured = null;
             held.TrySetResult();
         }
+    }
+
+    public void OverrideSearchRead(string method, Func<JsonElement, object> response)
+    {
+        if (method is not ("skills.status" or "sessions.search" or "sessions.list"))
+            throw new ArgumentException("Only search reads may be overridden.", nameof(method));
+        lock (_sync) _readResponses[method] = response;
+    }
+
+    /// <summary>Supplies raw history or a bounded saved-message response without changing production projection.</summary>
+    public void OverrideChatRead(string method, Func<JsonElement, object> response)
+    {
+        if (method is not ("chat.history" or "chat.message.get"))
+            throw new ArgumentException("Only transcript reads may be overridden.", nameof(method));
+        lock (_sync) _readResponses[method] = response;
+    }
+
+    /// <summary>Inject a producer FORBIDDEN reply without exposing test-internal exception types.</summary>
+    public void ForbidProfileRead() => OverrideProfileRead(_ =>
+        throw new FixtureRequestException("FORBIDDEN", "Synthetic profile access failure."));
+
+    public void OverrideSessionListRead(Func<JsonElement, object> response)
+    {
+        lock (_sync) _sessionListRead = response;
+    }
+
+    public Task PublishTranscriptEventAsync(string eventName, object payload)
+    {
+        if (eventName is not ("session.message" or "sessions.changed"))
+            throw new ArgumentException("Only transcript events are supported.", nameof(eventName));
+        return BroadcastAsync(eventName, payload);
+    }
+
+    public void OverrideProfileRead(Func<JsonElement, object> response)
+    {
+        lock (_sync) _readResponses["users.self"] = response;
+    }
+
+    public void OverridePluginUiDescriptors(Func<JsonElement, object> response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        if (!_scenario.ReadMethods.Contains("plugins.uiDescriptors", StringComparer.Ordinal))
+            throw new InvalidOperationException("The fixture scenario does not advertise plugins.uiDescriptors.");
+        lock (_sync) _readResponses["plugins.uiDescriptors"] = response;
+    }
+
+    public Task NotifyPluginsChangedAsync(long generation, CancellationToken cancellationToken = default) =>
+        PublishEventAsync(new
+        {
+            type = "event",
+            @event = "plugins.changed",
+            payload = new { generation },
+        }, cancellationToken);
+
+    public Task NotifyPluginControlUiChangedAsync(string revision, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(revision);
+        return PublishEventAsync(new
+        {
+            type = "event",
+            @event = "plugins.controlUi.changed",
+            payload = new { revision },
+        }, cancellationToken);
+    }
+
+    public Task PublishSelfProfileChangedAsync() =>
+        BroadcastAsync("sessions.changed", new { reason = "profile-identity" });
+
+    /// <summary>Publishes synthetic channel health and presence through the real Gateway event path.</summary>
+    public Task PublishHealthAsync(object payload)
+    {
+        lock (_sync) _readResponses["health"] = _ => payload;
+        return BroadcastAsync("health", payload);
+    }
+
+    public void FailSearchRead(string method) => OverrideSearchRead(method, _ =>
+        throw new FixtureRequestException("FIXTURE_SEARCH_FAILURE", "Synthetic read failure."));
+
+    public void ClearSearchReadOverride(string method)
+    {
+        lock (_sync) _readResponses.Remove(method);
     }
 
     /// <summary>Releases the gate immediately. Await response/UI readiness separately after releasing.</summary>
@@ -409,7 +778,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         string method,
         string? sessionKey = null,
         int occurrence = 1,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<GatewayFixtureRequest, bool>? match = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(occurrence);
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
@@ -421,6 +791,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                 var request = _requests
                     .Where(request => request.Method == method
                         && (sessionKey is null || request.SessionKey == sessionKey)
+                        && (match is null || match(request))
                         && request.Outcome != "pending")
                     .Skip(occurrence - 1)
                     .FirstOrDefault();
@@ -431,6 +802,91 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             await changed.WaitAsync(wait.Token);
         }
     }
+
+    /// <summary>One canonical top-level exec request for the read-only Inbox scenario.
+    /// The authenticated transport is unchanged. This never issues a resolvable approval ID.</summary>
+    public async Task PublishInboxFeedApprovalAsync(CancellationToken cancellationToken = default)
+    {
+        var targets = AcquireConnections(onlyOpen: true);
+        try
+        {
+            if (targets.Length == 0)
+                throw new InvalidOperationException("No authenticated fixture connection is available.");
+            var payload = _scenario.CreateInboxLiveApproval();
+            await PublishEventAsync(targets, new { type = "event", @event = "exec.approval.requested", payload }, cancellationToken);
+            // PublishEventAsync returns after the first successful send, not a broadcast.
+            lock (_sync) _events.Add(new GatewayFixtureEvent("exec.approval.requested", 1));
+        }
+        finally { ReleaseConnections(targets); }
+    }
+
+    /// <summary>Invalidates synthetic scheduler reads through the real top-level cron event.</summary>
+    public Task PublishCronChangedAsync()
+    {
+        if (!_scenario.ReadMethods.Contains("cron.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no scheduler inventory.");
+        return BroadcastAsync("cron", new { action = "updated" });
+    }
+
+    /// <summary>Announces a plugin inventory change, which invalidates plugin themes, through the real event.</summary>
+    public Task PublishPluginsChangedAsync()
+    {
+        if (_scenario.Themes is null)
+            throw new InvalidOperationException("The scenario has no theme catalog.");
+        return BroadcastAsync("plugins.changed", new { reason = "fixture" });
+    }
+
+    /// <summary>Announces a profile preference change, which invalidates imported themes, through the real event.</summary>
+    public Task PublishUserPrefsChangedAsync()
+    {
+        if (_scenario.Themes is null)
+            throw new InvalidOperationException("The scenario has no theme catalog.");
+        return BroadcastAsync("users.prefs.changed", new { profileId = _scenario.AuthenticatedProfileId });
+    }
+
+    public Task PublishCronChangedAsync(string jobId, string sessionKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        if (!_scenario.ReadMethods.Contains("cron.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no scheduler inventory.");
+        return BroadcastAsync("cron", new { action = "updated", jobId, sessionKey });
+    }
+
+    public Task PublishCronChangedAsync(string jobId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
+        if (!_scenario.ReadMethods.Contains("cron.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no scheduler inventory.");
+        return BroadcastAsync("cron", new { action = "updated", jobId });
+    }
+
+    public Task PublishCronInventoryChangedAsync()
+    {
+        if (!_scenario.ReadMethods.Contains("cron.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no scheduler inventory.");
+        return BroadcastAsync("cron.inventory.changed", new { });
+    }
+
+    public Task PublishSessionProcessesChangedAsync(string sessionKey, string? agentId = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        if (!_scenario.ReadMethods.Contains("sessions.processes.list", StringComparer.Ordinal))
+            throw new InvalidOperationException("The scenario has no session process inventory.");
+        return BroadcastAsync("sessions.processes.changed", new { sessionKey, agentId });
+    }
+
+    public Task NotifySessionChangedAsync(
+        string? reason,
+        string? sessionKey,
+        string? agentId,
+        CancellationToken cancellationToken = default) =>
+        PublishEventAsync(new
+        {
+            type = "event",
+            @event = "sessions.changed",
+            payload = new { reason, sessionKey, agentId },
+        }, cancellationToken);
 
     public async Task PublishAgentEventAsync(
         string sessionKey,
@@ -477,6 +933,14 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
+    /// <summary>Definite synthetic resolution for task-card/question-row layout proof.</summary>
+    public Task PublishTaskProofQuestionResolvedAsync(string id)
+    {
+        if (_scenario.TaskSuggestions is null) throw new InvalidOperationException("Task layout fixture required.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        return BroadcastAsync("question.resolved", new { id, status = "answered" });
+    }
+
     public Task NotifySessionsChangedAsync(CancellationToken cancellationToken = default) =>
         PublishEventAsync(new { type = "event", @event = "sessions.changed", payload = new { } }, cancellationToken);
 
@@ -486,6 +950,34 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     public Task NotifyChatMetadataChangedAsync(CancellationToken cancellationToken = default) =>
         PublishEventAsync(new { type = "event", @event = "chat.metadata.changed",
             payload = new { modelCatalogChanged = false, authChanged = false } }, cancellationToken);
+
+    public Task NotifyProgressCardChangedAsync(string sessionKey, int revision, CancellationToken cancellationToken = default)
+    {
+        var boards = _scenario.Boards
+            ?? throw new InvalidOperationException("The fixture server has no dashboard scenario.");
+        boards.SetProgressCard(sessionKey, revision, $"Fixture progress revision {revision}.");
+        return PublishEventAsync(new
+        {
+            type = "event",
+            @event = "progressCard.changed",
+            payload = new { sessionKey, revision },
+        }, cancellationToken);
+    }
+
+    public async Task CompleteProgressRefreshAsync(
+        string sessionKey,
+        CancellationToken cancellationToken = default)
+    {
+        var boards = _scenario.Boards
+            ?? throw new InvalidOperationException("The fixture server has no dashboard scenario.");
+        var completed = boards.CompleteProgressRefresh(sessionKey);
+        await PublishEventAsync(new
+        {
+            type = "event",
+            @event = "progressCard.changed",
+            payload = new { sessionKey = completed.SessionKey, revision = completed.Revision },
+        }, cancellationToken);
+    }
 
     private async Task PublishEventAsync(object message, CancellationToken cancellationToken)
     {
@@ -527,6 +1019,11 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             while (true)
             {
                 var tcp = await _listener.AcceptTcpClientAsync(_lifetime.Token);
+                if (Volatile.Read(ref _refuseConnections))
+                {
+                    tcp.Dispose();
+                    continue;
+                }
                 var id = Interlocked.Increment(ref _connectionCount);
                 lock (_sync)
                     _connections.Add(ServeConnectionAsync(tcp, id));
@@ -543,6 +1040,43 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
+    private async Task SandboxLoopAsync(TcpListener listener)
+    {
+        try
+        {
+            while (true)
+            {
+                var tcp = await listener.AcceptTcpClientAsync(_lifetime.Token);
+                _ = ServeSandboxAsync(tcp);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (SocketException) when (_lifetime.IsCancellationRequested) { }
+        finally { listener.Stop(); }
+    }
+
+    private async Task ServeSandboxAsync(TcpClient tcp)
+    {
+        using (tcp)
+        {
+            try
+            {
+                var stream = tcp.GetStream();
+                var path = RequestPath(await ReadRequestHeadAsync(stream, _lifetime.Token));
+                if (path?.Split('?', 2)[0] == FixtureBoards.SandboxPath)
+                {
+                    if (_scenario.Boards!.BeforeSandboxResponse is { } beforeResponse)
+                        await beforeResponse(_lifetime.Token);
+                    await WriteHttpAsync(stream, 200, "text/html; charset=utf-8", FixtureBoards.SandboxDocument(),
+                        FixtureBoards.SandboxContentSecurityPolicy(), _lifetime.Token);
+                }
+                else
+                    await WriteHttpAsync(stream, 404, "text/plain", "Not Found", null, _lifetime.Token);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException or SocketException) { }
+        }
+    }
+
     private async Task ServeConnectionAsync(TcpClient tcp, int connectionId)
     {
         using (tcp)
@@ -555,7 +1089,21 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             ActiveConnection? activeConnection = null;
             try
             {
-                socket = await UpgradeAsync(tcp.GetStream(), connection.Token);
+                var stream = tcp.GetStream();
+                var head = await ReadRequestHeadAsync(stream, connection.Token);
+                if (_scenario.Boards is { } boards && RequestPath(head) is { } path &&
+                    path.StartsWith(FixtureBoards.BoardPathPrefix, StringComparison.Ordinal))
+                {
+                    // Ticketed widget documents share the Gateway origin, like the real board HTTP route.
+                    var (status, body) = boards.ServeWidget(path);
+                    await WriteHttpAsync(stream, status, "text/html; charset=utf-8", body, null, connection.Token);
+                    return;
+                }
+                if (await TryServeAvatarAsync(stream, head, connection.Token))
+                    return;
+                if (await TryRefuseControlUiAsync(stream, head, connection.Token))
+                    return;
+                socket = await UpgradeAsync(stream, head, connection.Token);
                 var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
                 await SendAsync(socket, sendLock, new
                 {
@@ -604,23 +1152,23 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                     var parameters = root.TryGetProperty("params", out var p) ? p : EmptyParameters;
                     var key = ReadString(parameters, "sessionKey") ?? ReadString(parameters, "key")
                         ?? ReadString(parameters, "parentSessionKey");
+                    var childList = IsChildSessionList(method!, parameters);
                     var requestIndex = Record(
                         method!,
                         (_scenario.ContainsSession(key ?? "") || Interactive?.ContainsSession(key ?? "") == true) ? key : key is null ? null : "<unknown>",
                         SafeApprovalDecision(method!, parameters),
                         SafeApprovalId(method!, parameters),
-                        method == "connect" &&
-                        parameters.ValueKind == JsonValueKind.Object &&
-                        parameters.TryGetProperty("caps", out var caps) &&
-                        caps.ValueKind == JsonValueKind.Array &&
-                        caps.EnumerateArray().Any(cap =>
-                            cap.ValueKind == JsonValueKind.String && cap.GetString() == "exec-approvals"),
+                        method == "connect" && HasCapability(parameters, "exec-approvals"),
                         method == "models.list" && ReadString(parameters, "view") is "default" or "configured" or "all"
                             ? ReadString(parameters, "view") : null,
                         method == "models.list" && parameters.ValueKind == JsonValueKind.Object
                             && parameters.TryGetProperty("includeDetails", out var details)
                             && details.ValueKind is JsonValueKind.True or JsonValueKind.False
-                                ? details.GetBoolean() : null);
+                                ? details.GetBoolean() : null,
+                        // Agent scope is a synthetic fixture identifier, recorded to prove request scoping.
+                        method!.StartsWith("cron.", StringComparison.Ordinal) ? ReadString(parameters, "agentId") : null,
+                        method == "cron.list" && IsUnscopedCronCatalog(parameters),
+                        childList);
                     if (!authenticated || method == "connect")
                     {
                         try
@@ -629,6 +1177,30 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                                 throw new FixtureRequestException("INVALID_REQUEST", "Operator is already connected.");
                             if (method != "connect")
                                 throw new FixtureRequestException("AUTH_REQUIRED", "Operator connect is required before reading fixture data.");
+                            Task? handshakeGate;
+                            lock (_sync) handshakeGate = _connectionHandshakeGate?.Task;
+                            if (handshakeGate is not null) await handshakeGate.WaitAsync(connection.Token);
+                            if (StartupRejectionsRemaining > 0)
+                            {
+                                StartupRejectionsRemaining--;
+                                await SendAsync(socket, sendLock, new
+                                {
+                                    type = "res", id, ok = false,
+                                    error = new
+                                    {
+                                        code = "UNAVAILABLE", message = "Gateway starting", retryable = true,
+                                        retryAfterMs = StartupRetryAfterMs, details = new { reason = "startup-sidecars" }
+                                    }
+                                }, connection.Token);
+                                Complete(requestIndex, "error:UNAVAILABLE");
+                                StartupRejected?.Invoke();
+                                if (CloseAfterStartupRejection)
+                                {
+                                    await socket.CloseOutputAsync((WebSocketCloseStatus)1013, "gateway starting", connection.Token);
+                                    return;
+                                }
+                                continue;
+                            }
                             var role = Authenticate(parameters, nonce);
                             await SendAsync(socket, sendLock, new
                             {
@@ -638,13 +1210,14 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                             authenticated = true;
                             lock (_sync)
                                 _authenticatedConnections[connectionId] =
-                                    activeConnection = new ActiveConnection(socket, sendLock, connection.Token);
+                                    activeConnection = new ActiveConnection(socket, sendLock, connection.Token,
+                                        HasCapability(parameters, ChatOnlyAssistantTextCapability));
                             Complete(requestIndex, "ok");
                             _handshake.TrySetResult();
                         }
                         catch (FixtureRequestException ex)
                         {
-                            await SendErrorAsync(socket, sendLock, id, ex.Code, ex.Message, connection.Token);
+                            await SendErrorAsync(socket, sendLock, id, ex.Code, ex.Message, connection.Token, ex.DetailCode);
                             Complete(requestIndex, $"error:{ex.Code}");
                         }
                         continue;
@@ -652,21 +1225,38 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
 
                     Task? gate;
                     Task<bool>? abortOutcome;
+                    TaskCompletionSource<JsonElement>? intercepted = null;
                     lock (_sync)
                     {
                         gate = method is "sessions.patch" or "sessions.delete" or "sessions.create"
                             ? _sessionMutationGate?.Task
+                            : method == "agents.list" ? _agentsListGate?.Task
                             : method == "chat.send"
                                 ? _chatSendGate?.Task
-                            : method == "sessions.list" ? _nextSessionListGate?.Task
+                            : method == "sessions.list" && !childList ? _nextSessionListGate?.Task
                             : method == "chat.history" && key is not null && _historyGates.TryGetValue(key, out var held)
                                 ? held.Task : null;
                         abortOutcome = method == "chat.abort" ? _chatAbortGate?.Task : null;
-                        if (method == "sessions.list") _nextSessionListGate = null;
+                        if (method == "sessions.list" && !childList) _nextSessionListGate = null;
+                        if (_responseGates.TryGetValue(method!, out var responseGate))
+                        {
+                            if (gate is not null)
+                                throw GateConflict(requestIndex, $"A response gate already applies to {method}.");
+                            gate = responseGate.Task;
+                        }
+                        // An interception never replies, so it would silently skip a held response.
+                        // Taking it under this lock keeps a concurrent registration from bypassing the check.
+                        if (_interceptedRequests.ContainsKey(method!))
+                        {
+                            if (gate is not null || abortOutcome is not null)
+                                throw GateConflict(requestIndex, $"Intercepting {method} would bypass its response gate.");
+                            if (parameters.ValueKind == JsonValueKind.Object)
+                                _interceptedRequests.Remove(method!, out intercepted);
+                        }
                     }
                     pending.RemoveAll(task => task.IsCompletedSuccessfully);
                     pending.Add(RespondAsync(socket, sendLock, id!, method!, parameters, requestIndex, connectionId,
-                        gate, abortOutcome, connection.Token));
+                        gate, abortOutcome, intercepted, connection.Token));
                 }
             }
             catch (OperationCanceledException) when (connection.IsCancellationRequested ||
@@ -716,7 +1306,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
 
     private async Task RespondAsync(
         WebSocket socket, SemaphoreSlim sendLock, string id, string method, JsonElement parameters,
-        int requestIndex, int connectionId, Task? gate, Task<bool>? abortOutcome, CancellationToken cancellationToken)
+        int requestIndex, int connectionId, Task? gate, Task<bool>? abortOutcome,
+        TaskCompletionSource<JsonElement>? intercepted, CancellationToken cancellationToken)
     {
         try
         {
@@ -725,6 +1316,12 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             {
                 if (parameters.ValueKind != JsonValueKind.Object)
                     throw new FixtureRequestException("INVALID_PARAMS", "params must be an object.");
+                if (intercepted is not null)
+                {
+                    Complete(requestIndex, "intercepted");
+                    intercepted.TrySetResult(parameters.Clone());
+                    return;
+                }
                 if (method == "exec.approval.resolve" && Interactive is null)
                 {
                     var approvalId = ReadString(parameters, "id");
@@ -736,7 +1333,30 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                                 "Approval ID was not issued by the fixture.");
                     }
                 }
-                payload = Interactive is not null && InteractiveGatewayRuntime.Methods.Contains(method, StringComparer.Ordinal)
+                Func<JsonElement, object>? readResponse;
+                lock (_sync)
+                {
+                    if (method == "sessions.list" && !id.StartsWith("search:", StringComparison.Ordinal))
+                        readResponse = _sessionListRead;
+                    else
+                        _readResponses.TryGetValue(method, out readResponse);
+                }
+                JsonElement? agentsRoster;
+                bool agentsListUnsupported;
+                bool systemsInventoryUnavailable;
+                lock (_sync)
+                {
+                    agentsRoster = method == "agents.list" ? _agentsRoster : null;
+                    agentsListUnsupported = method == "agents.list" && _agentsListUnsupported;
+                    systemsInventoryUnavailable = method == "environments.list" && _systemsInventoryUnavailable;
+                }
+                if (agentsListUnsupported)
+                    throw new FixtureRequestException("INVALID_REQUEST", "unknown method: agents.list");
+                if (systemsInventoryUnavailable)
+                    throw new FixtureRequestException("UNAVAILABLE", "Fixture Systems inventory is temporarily unavailable.");
+                payload = readResponse is not null ? readResponse(parameters)
+                    : agentsRoster is { } roster ? roster
+                    : Interactive is not null && InteractiveGatewayRuntime.Methods.Contains(method, StringComparer.Ordinal)
                     ? await Interactive.RespondAsync(method, parameters, cancellationToken)
                     : _scenario.Respond(method, parameters,
                         Interactive is null ? null : Interactive.ContainsSession);
@@ -757,7 +1377,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                 if (gate is not null)
                     await gate.WaitAsync(cancellationToken);
                 Complete(requestIndex, $"error:{ex.Code}", ex.Unexpected);
-                await SendErrorAsync(socket, sendLock, id, ex.Code, ex.Message, cancellationToken);
+                await SendErrorAsync(socket, sendLock, id, ex.Code, ex.Message, cancellationToken, ex.DetailCode);
                 return;
             }
             catch (InvalidOperationException) when (Interactive is not null
@@ -770,7 +1390,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             }
             if (method == "sessions.subscribe")
                 lock (_sync) _subscriptions.Add(connectionId);
-            if (method == "sessions.list" && gate is not null)
+            if (method == "sessions.list" && gate is not null && !IsChildSessionList(method, parameters))
                 lock (_sync) _sessionListCaptured?.TrySetResult();
             if (gate is not null)
                 await gate.WaitAsync(cancellationToken);
@@ -846,6 +1466,16 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         return role;
     }
 
+    // Only the shared paged-catalog wire shape. Missing agentId alone is NOT enough:
+    // typed page/global-overview queries retain their filters/sort and remain independently scoped.
+    // Record one safe boolean, never arbitrary parameters or a claimed caller identity.
+    private static bool IsUnscopedCronCatalog(JsonElement parameters) =>
+        parameters.ValueKind == JsonValueKind.Object
+        && parameters.EnumerateObject().Count() == 3
+        && parameters.TryGetProperty("includeDisabled", out var disabled) && disabled.ValueKind == JsonValueKind.True
+        && parameters.TryGetProperty("offset", out var offset) && offset.ValueKind == JsonValueKind.Number && offset.TryGetInt32(out var start) && start >= 0
+        && parameters.TryGetProperty("limit", out var limit) && limit.ValueKind == JsonValueKind.Number && limit.TryGetInt32(out var count) && count > 0 && count <= 200;
+
     private int Record(
         string method,
         string? key,
@@ -853,16 +1483,27 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         string? approvalId = null,
         bool advertisesExecApprovals = false,
         string? modelCatalogView = null,
-        bool? includeModelDetails = null)
+        bool? includeModelDetails = null,
+        string? agentId = null,
+        bool isUnscopedCronCatalogRead = false,
+        bool isChildSessionList = false)
     {
         lock (_sync)
         {
             var index = _requests.Count;
             _requests.Add(new GatewayFixtureRequest(method, key, "pending", decision, approvalId,
-                advertisesExecApprovals, modelCatalogView, includeModelDetails));
+                advertisesExecApprovals, modelCatalogView, includeModelDetails, agentId, isUnscopedCronCatalogRead,
+                isChildSessionList));
             SignalRequestChanged();
             return index;
         }
+    }
+
+    // A conflicting gate setup faults the connection. Record the request so it is not left pending.
+    private InvalidOperationException GateConflict(int requestIndex, string message)
+    {
+        Complete(requestIndex, "error:GATE_CONFLICT", unexpected: true);
+        return new InvalidOperationException(message);
     }
 
     private void Complete(int index, string outcome, bool unexpected = false)
@@ -904,6 +1545,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             : "<unknown>";
     }
 
+    private static bool IsChildSessionList(string method, JsonElement parameters) =>
+        method == "sessions.list" && !string.IsNullOrWhiteSpace(ReadString(parameters, "spawnedBy"));
     private static string? ReadString(JsonElement p, string name) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null;
@@ -911,11 +1554,11 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         && method.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
     private static Task SendErrorAsync(
-        WebSocket socket, SemaphoreSlim sendLock, string? id, string code, string message, CancellationToken ct) =>
+        WebSocket socket, SemaphoreSlim sendLock, string? id, string code, string message, CancellationToken ct, string? detailCode = null) =>
         SendAsync(socket, sendLock, new
         {
             type = "res", id, ok = false,
-            error = new { code, message, details = new { code } }
+            error = new { code, message, details = new { code = detailCode ?? code } }
         }, ct);
 
     private static async Task SendAsync(WebSocket socket, SemaphoreSlim sendLock, object value, CancellationToken ct)
@@ -943,24 +1586,158 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
-    private static async Task<WebSocket> UpgradeAsync(NetworkStream stream, CancellationToken ct)
+    /// <summary>
+    /// Reads one HTTP request head, exactly through CRLFCRLF so a coalesced first WebSocket frame is not consumed.
+    /// Same bounded leaf as Shared.Tests LoopbackWebSocketServer.
+    /// </summary>
+    private static async Task<string[]> ReadRequestHeadAsync(NetworkStream stream, CancellationToken ct)
     {
-        // Same bounded HTTP upgrade leaf as Shared.Tests LoopbackWebSocketServer.
-        // Read exactly through CRLFCRLF so a coalesced first WebSocket frame is not consumed.
         var headers = new List<byte>();
         var next = new byte[1];
-        while (headers.Count < 16 * 1024)
+        while (headers.Count < MaximumRequestHeadBytes)
         {
             if (await stream.ReadAsync(next.AsMemory(), ct) == 0)
-                throw new EndOfStreamException("Connection ended during the fixture WebSocket upgrade.");
+                throw new EndOfStreamException("Connection ended during the fixture HTTP request head.");
             headers.Add(next[0]);
             if (headers.Count >= 4 && headers[^4] == '\r' && headers[^3] == '\n'
                 && headers[^2] == '\r' && headers[^1] == '\n')
                 break;
         }
-        if (headers.Count == 16 * 1024)
-            throw new InvalidDataException("Fixture WebSocket headers exceeded 16 KiB.");
-        var lines = Encoding.ASCII.GetString(headers.ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        if (headers.Count == MaximumRequestHeadBytes)
+            throw new InvalidDataException("Fixture HTTP request head exceeded 16 KiB.");
+        return Encoding.ASCII.GetString(headers.ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private static string? RequestPath(string[] lines)
+    {
+        var parts = lines.Length == 0 ? [] : lines[0].Split(' ');
+        return parts.Length == 3 && parts[0] == "GET" && parts[2] == "HTTP/1.1" ? parts[1] : null;
+    }
+
+    private static async Task WriteHttpAsync(
+        NetworkStream stream, int status, string contentType, string body, string? csp, CancellationToken ct)
+    {
+        var bytes = Encoding.UTF8.GetBytes(body);
+        var reason = status switch { 200 => "OK", 401 => "Unauthorized", 404 => "Not Found", _ => "Error" };
+        var head = $"HTTP/1.1 {status} {reason}\r\nContent-Type: {contentType}\r\nContent-Length: {bytes.Length}\r\n" +
+            "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n" +
+            (csp is null ? "" : $"Content-Security-Policy: {csp}\r\n") + "\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(head), ct);
+        await stream.WriteAsync(bytes, ct);
+        await stream.FlushAsync(ct);
+    }
+
+    /// <summary>
+    /// Answers the Companion's Control UI reads (index.html as text/html, linked or theme stylesheets as text/css)
+    /// with 404, like a Gateway whose Control UI is disabled. Anything else, including a bare <c>GET /</c>, is left
+    /// for the upgrade check, which rejects and records it.
+    /// </summary>
+    private async Task<bool> TryRefuseControlUiAsync(NetworkStream stream, string[] head, CancellationToken ct)
+    {
+        if (RequestPath(head) is not { } target ||
+            head.Any(line => line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var accept = head.FirstOrDefault(line => line.StartsWith("Accept:", StringComparison.OrdinalIgnoreCase))
+            ?.Split(':', 2)[1].Trim();
+        var path = target.Split('?', 2)[0];
+        var isControlUiRead = accept == "text/html" ? path == "/"
+            : accept == "text/css" && (path.StartsWith("/assets/", StringComparison.Ordinal) ||
+                path.StartsWith("/themes/", StringComparison.Ordinal)) && path.EndsWith(".css", StringComparison.Ordinal);
+        if (!isControlUiRead)
+            return false;
+        var index = Record(ControlUiRequestMethod, null);
+        var recorded = "not-served";
+        try
+        {
+            await WriteHttpAsync(stream, 404, "text/plain", "Not Found", null, ct);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            recorded = "disconnected";
+        }
+        finally
+        {
+            Complete(index, recorded);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Serves the one plain-HTTP route the Companion window needs besides the WebSocket: the authenticated
+    /// scenario profile photo. Any other HTTP request is left for the upgrade check, which rejects and records it.
+    /// </summary>
+    private async Task<bool> TryServeAvatarAsync(NetworkStream stream, string[] head, CancellationToken ct)
+    {
+        if (!TryReadAvatarProfileId(head, out var profileId))
+            return false;
+
+        // Credentials are judged before the profile, so an unauthenticated caller learns nothing about which ids exist.
+        var (outcome, response) =
+            !HasAcceptedBearer(head) ? ("error:UNAUTHORIZED", AvatarResponse("401 Unauthorized", null))
+            : profileId != _scenario.AuthenticatedProfileId ? ("error:NOT_FOUND", AvatarResponse("404 Not Found", null))
+            : ("ok", AvatarResponse("200 OK", OwnerAvatarPng));
+        var index = Record(AvatarRequestMethod, null);
+        var recorded = "cancelled";
+        try
+        {
+            await stream.WriteAsync(response, ct);
+            recorded = outcome;
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        {
+            // A caller that abandons a superseded fetch is not fixture drift and must not read as a rejected upgrade.
+            recorded = "disconnected";
+        }
+        finally
+        {
+            Complete(index, recorded, unexpected: recorded.StartsWith("error:", StringComparison.Ordinal));
+        }
+        return true;
+    }
+
+    private static bool TryReadAvatarProfileId(string[] head, out string profileId)
+    {
+        profileId = "";
+        if (head.FirstOrDefault()?.Split(' ') is not ["GET", var target, "HTTP/1.1"])
+            return false;
+        // The query carries an opaque revision. It never selects the response and is never recorded.
+        var path = target.Split('?', 2)[0];
+        var idLength = path.Length - AvatarRoutePrefix.Length - AvatarRouteSuffix.Length;
+        if (idLength <= 0 || !path.StartsWith(AvatarRoutePrefix, StringComparison.Ordinal)
+            || !path.EndsWith(AvatarRouteSuffix, StringComparison.Ordinal))
+            return false;
+        var escapedId = path.Substring(AvatarRoutePrefix.Length, idLength);
+        if (escapedId.Contains('/'))
+            return false;
+        profileId = Uri.UnescapeDataString(escapedId);
+        return true;
+    }
+
+    private bool HasAcceptedBearer(string[] head)
+    {
+        const string scheme = "Bearer ";
+        var header = head.FirstOrDefault(line => line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
+            ?.Split(':', 2)[1].Trim();
+        if (header is null || !header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase))
+            return false;
+        var presented = SHA256.HashData(Encoding.UTF8.GetBytes(header[scheme.Length..].Trim()));
+        // One bearer is either the shared token or, once a device is paired, the accepted device token.
+        return CryptographicOperations.FixedTimeEquals(_tokenHash, presented)
+            || AcceptedDeviceToken is { } deviceToken && CryptographicOperations.FixedTimeEquals(
+                SHA256.HashData(Encoding.UTF8.GetBytes(deviceToken)), presented);
+    }
+
+    private static byte[] AvatarResponse(string status, byte[]? image)
+    {
+        var body = image ?? [];
+        var contentType = image is null ? "" : "Content-Type: image/png\r\n";
+        var head = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {status}\r\n{contentType}Content-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+        return [.. head, .. body];
+    }
+
+    private static async Task<WebSocket> UpgradeAsync(NetworkStream stream, string[] lines, CancellationToken ct)
+    {
         var key = lines.FirstOrDefault(line => line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))?.Split(':', 2)[1].Trim();
         if (lines.Length == 0 || !lines[0].StartsWith("GET / HTTP/1.1", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(key))
             throw new InvalidDataException("Expected a loopback WebSocket upgrade.");
@@ -984,14 +1761,20 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             foreach (var gate in _historyGates.Values)
                 gate.TrySetCanceled(_lifetime.Token);
             _historyGates.Clear();
+            foreach (var intercepted in _interceptedRequests.Values)
+                intercepted.TrySetCanceled(_lifetime.Token);
+            _interceptedRequests.Clear();
             _sessionMutationGate?.TrySetCanceled();
             _sessionMutationGate = null;
             _chatSendGate?.TrySetCanceled();
             _chatSendGate = null;
+            _connectionHandshakeGate?.TrySetCanceled();
+            _connectionHandshakeGate = null;
             _chatAbortGate?.TrySetCanceled();
             _chatAbortGate = null;
         }
         await _acceptLoop;
+        await _sandboxLoop;
         Task[] connections;
         lock (_sync) connections = _connections.ToArray();
         try { await Task.WhenAll(connections); }

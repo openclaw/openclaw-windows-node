@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using CommunityToolkit.WinUI.Controls;
@@ -28,20 +29,64 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     private const string Family = "OpenClaw.Gateway_123456789abcd";
 
     [Theory]
-    [InlineData(SetupNativeDestination.Chat, ElementTheme.Light, false)]
-    [InlineData(SetupNativeDestination.Channels, ElementTheme.Light, false)]
-    [InlineData(SetupNativeDestination.Skills, ElementTheme.Light, false)]
-    [InlineData(SetupNativeDestination.Chat, ElementTheme.Dark, false)]
-    [InlineData(SetupNativeDestination.Channels, ElementTheme.Dark, false)]
-    [InlineData(SetupNativeDestination.Skills, ElementTheme.Dark, false)]
-    [InlineData(SetupNativeDestination.Chat, ElementTheme.Light, true)]
-    [InlineData(SetupNativeDestination.Channels, ElementTheme.Light, true)]
-    [InlineData(SetupNativeDestination.Skills, ElementTheme.Light, true)]
-    [InlineData(SetupNativeDestination.Chat, ElementTheme.Dark, true)]
-    [InlineData(SetupNativeDestination.Channels, ElementTheme.Dark, true)]
-    [InlineData(SetupNativeDestination.Skills, ElementTheme.Dark, true)]
-    public async Task NativeInstall_UsesSharedAiVerificationAndAllThreeDestinations(
-        SetupNativeDestination destination, ElementTheme theme, bool isolated)
+    [InlineData("Native", ElementTheme.Dark)]
+    [InlineData("Native", ElementTheme.Light)]
+    [InlineData("Wsl", ElementTheme.Dark)]
+    [InlineData("Wsl", ElementTheme.Light)]
+    [InlineData("LocalExisting", ElementTheme.Dark)]
+    [InlineData("LocalExisting", ElementTheme.Light)]
+    [InlineData("Remote", ElementTheme.Dark)]
+    [InlineData("Remote", ElementTheme.Light)]
+    [InlineData("Unknown", ElementTheme.Dark)]
+    public async Task Ready_GatewayRowAndStepsFollowHowTheGatewayWasReached(string kind, ElementTheme theme)
+    {
+        await WithNativeAsync(async (window, frame, registry, _, server, completed) =>
+        {
+            var page = Assert.IsType<AiSetupPage>(frame.Content);
+            await WaitAsync(() => Find<ItemsControl>(page, "CandidateChoices").IsEnabled &&
+                TestSupport.FindDescendants<SettingsCard>(Find<ItemsControl>(page, "CandidateChoices")).Any(),
+                "native candidates");
+            TestSupport.InvokeSettingsCardAction(page,
+                Assert.Single(TestSupport.FindDescendants<SettingsCard>(Find<ItemsControl>(page, "CandidateChoices"))),
+                "ChoiceAction_Click");
+            await WaitAsync(() => completed.Count == 1, "native preparation publication before Ready");
+            GatewayRecord? Describe(string id) => kind switch
+            {
+                "Native" => registry.GetById(id),
+                "Wsl" => new GatewayRecord { Id = id, Url = "ws://127.0.0.1:18789", SetupManagedDistroName = "OpenClawGateway" },
+                "LocalExisting" => new GatewayRecord { Id = id, Url = "ws://127.0.0.1:18789" },
+                "Remote" => new GatewayRecord { Id = id, Url = "wss://gateway.example.test", FriendlyName = "Home lab" },
+                _ => null,
+            };
+            var (title, summary, setUp) = kind switch
+            {
+                "Native" => ("Native Gateway running", "Hosted on this PC", OnboardingDesignStepState.Done),
+                "Wsl" => ("WSL Gateway running", "Hosted on this PC in WSL", OnboardingDesignStepState.Done),
+                "LocalExisting" => ("Gateway connected", "Running on this PC", OnboardingDesignStepState.Skipped),
+                "Remote" => ("Remote Gateway connected", "Home lab", OnboardingDesignStepState.Skipped),
+                _ => ("Gateway connected", "Verified for this setup", OnboardingDesignStepState.Done),
+            };
+            await WithPublishedReadyAsync(window, registry, server, Assert.Single(completed), theme,
+                async (readyWindow, ready, _, _) =>
+                {
+                    Assert.Equal(title, Find<TextBlock>(ready, "GatewayTitle").Text);
+                    Assert.Equal(summary, Find<TextBlock>(ready, "GatewaySummary").Text);
+                    Assert.Equal(new[]
+                    {
+                        OnboardingDesignStepState.Done, setUp,
+                        OnboardingDesignStepState.Done, OnboardingDesignStepState.Current,
+                    }, (await OnboardingNativeProof.CompanionAsync(ready)).Steps.States!);
+                    await SaveViewportsAsync(readyWindow, ready, $"ready-gateway-{kind}-{theme}");
+                }, findGateway: Describe);
+        });
+    }
+
+    [Theory]
+    [InlineData(ElementTheme.Light, false)]
+    [InlineData(ElementTheme.Dark, false)]
+    [InlineData(ElementTheme.Light, true)]
+    [InlineData(ElementTheme.Dark, true)]
+    public async Task NativeInstall_UsesSharedAiVerificationAndOnlyOffersChat(ElementTheme theme, bool isolated)
     {
         await WithNativeAsync(async (window, frame, registry, runtime, server, completed) =>
         {
@@ -54,12 +99,15 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
             Assert.Equal(Visibility.Collapsed, Find<Expander>(page, "NativeRecovery").Visibility);
             Assert.Empty(Find<TextBlock>(page, "NativeOutput").Text);
             Assert.Equal(Visibility.Collapsed, Find<Button>(page, "LegacyButton").Visibility);
-            var progress = Find<OpenClaw.SetupEngine.UI.Controls.SetupProgressIndicator>(page, "FlowProgress");
-            Assert.Equal(6, progress.Children.Count);
-            Assert.Equal(20, Assert.IsType<Border>(progress.Children[4]).Width);
+            var steps = (await OnboardingNativeProof.CompanionAsync(page)).Steps;
+            Assert.Equal(new[]
+            {
+                OnboardingDesignStepState.Done, OnboardingDesignStepState.Done,
+                OnboardingDesignStepState.Current, OnboardingDesignStepState.Upcoming,
+            }, steps.States!);
             page.UpdateLayout();
             await ui.YieldToRenderAsync();
-            await SaveViewportsAsync(window, page, $"native-shared-ai-{destination}-{theme}");
+            await SaveViewportsAsync(window, page, $"native-shared-ai-Chat-{theme}");
             var card = Assert.Single(TestSupport.FindDescendants<SettingsCard>(Find<ItemsControl>(page, "CandidateChoices")));
             TestSupport.InvokeSettingsCardAction(page, card, "ChoiceAction_Click");
             await WaitAsync(() => completed.Count == 1, "native preparation publication before Ready");
@@ -78,9 +126,8 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
             await WithPublishedReadyAsync(window, registry, server, Assert.Single(completed), theme,
                 async (readyWindow, ready, navigated, normalRuntime) =>
                 {
-                    var choices = Find<StackPanel>(ready, "Choices");
-                    Assert.Equal(["Chat", "Channels", "Skills"],
-                        choices.Children.Cast<FrameworkElement>().Select(element => element.Tag));
+                    var choices = Find<SetupFooterPanel>(ready, "ChatActionPanel");
+                    Assert.Single(choices.Children);
                     AssertNoCompletionFooterActions(ready);
                     Assert.Null(ready.FindName("SkipButton"));
                     Assert.Null(ready.FindName("FinishButton"));
@@ -90,12 +137,11 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                     Assert.Null(ready.FindName("NativeSummary"));
                     Assert.Null(ready.FindName("NativeGatewaySummary"));
                     Assert.Null(ready.FindName("NativeCapabilitiesSummary"));
-                    await SaveViewportsAsync(readyWindow, ready, $"native-shared-ready-{destination}-{theme}");
+                    await SaveViewportsAsync(readyWindow, ready, $"native-shared-ready-Chat-{theme}");
                     var probes = server.Requests.Count(request => request.Method == "openclaw.setup.verify");
                     var starts = normalRuntime.Starts;
                     var stops = normalRuntime.Stops;
-                    var target = Assert.Single(choices.Children.Cast<SettingsCard>(),
-                        choice => (string)choice.Tag == destination.ToString());
+                    var target = Assert.IsType<Button>(ready.FindName("ChatAction"));
                     var handle = WinRT.Interop.WindowNative.GetWindowHandle(readyWindow);
                     var automationId = target.Name;
                     await Task.Run(() =>
@@ -109,7 +155,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                             System.Windows.Automation.InvokePattern.Pattern)).Invoke();
                     });
                     await WaitAsync(() => navigated.Count == 1, "native destination navigation");
-                    Assert.Equal(destination, Assert.Single(navigated).Target.Destination);
+                    Assert.Equal(SetupNativeDestination.Chat, Assert.Single(navigated).Target.Destination);
                     Assert.Single(completed);
                     Assert.Equal(probes, server.Requests.Count(request => request.Method == "openclaw.setup.verify"));
                     Assert.Equal(starts, normalRuntime.Starts);
@@ -136,15 +182,15 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
             await WithPublishedReadyAsync(window, registry, server, Assert.Single(completed), ElementTheme.Light,
                 async (readyWindow, _, navigated, runtime) =>
                 {
-                    var before = server.Requests.Count;
+                    var before = await WaitForRequestQuiescenceAsync(server);
                     var starts = runtime.Starts;
                     var stops = runtime.Stops;
                     await server.NotifyConfigurationChangedAsync();
-                    var readyFrame = Assert.IsType<Frame>(readyWindow.Content);
+                    var readyFrame = Assert.IsType<SetupShellLayout>(readyWindow.Content).Frame;
                     await WaitAsync(() => readyFrame.Content is AiCompletionPage recovery &&
                         Find<InfoBar>(recovery, "ErrorBar").IsOpen, "configuration event withdraws Ready");
                     Assert.Empty(navigated);
-                    Assert.Equal(before, server.Requests.Count);
+                    await AssertOnlyConfigurationRefreshAsync(server, before);
                     Assert.Equal(starts, runtime.Starts);
                     Assert.Equal(stops, runtime.Stops);
                 }, invalidateDuringMount: duringMount, exerciseUnrelatedMetadata: true);
@@ -152,8 +198,9 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     }
 
     [Fact]
-    public async Task FailedReturnFromFinishingStillOffersCloseWithoutRetryingSetup()
+    public async Task FailedReturnFromFinishingKeepsDiagnosticsWithoutRestoringNavigation()
     {
+        var collections = new List<FrameworkElement>();
         await WithNativeAsync(async (window, frame, _, runtime, _, completed) =>
         {
             await Assert.IsType<AiSetupPage>(frame.Content).CloseAsync();
@@ -168,29 +215,47 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
             typeof(SetupWindow).GetField("_completionPreparation", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .SetValue(window, owner);
             frame.Navigate(typeof(AiCompletionPage));
-            runtime.DisposeFailure = new IOException("Synthetic native release failure");
-            await Assert.IsAssignableFrom<Task>(typeof(SetupWindow)
-                .GetMethod("ReturnFromFinishingAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(window, [owner]));
+            typeof(SetupWindow).GetMethod("RefreshCompletionRecovery", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(window, null);
             var recovery = Assert.IsType<AiCompletionPage>(frame.Content);
+            var back = Find<Button>(recovery, "BackButton");
+            await WaitAsync(() => back.IsLoaded, "finishing Back action loaded");
+            runtime.DisposeFailure = new IOException("Synthetic native release failure");
+            Invoke(back);
+            await Assert.IsAssignableFrom<Task>(typeof(SetupWindow)
+                .GetField("_preparationTask", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .GetValue(window));
+            Assert.Same(recovery, frame.Content);
             Assert.True(Find<InfoBar>(recovery, "ErrorBar").IsOpen);
             Assert.Equal(Visibility.Collapsed, Find<Button>(recovery, "RetryButton").Visibility);
-            Assert.Equal(Visibility.Collapsed, Find<Button>(recovery, "BackButton").Visibility);
-            var close = Find<Button>(recovery, "CloseButton");
-            Assert.Equal(Visibility.Visible, close.Visibility);
-            Assert.True(close.IsEnabled);
-            await WaitAsync(() => close.IsLoaded, "failed cleanup Close action loaded");
+            Assert.Equal(Visibility.Collapsed, back.Visibility);
+            var collect = Find<Button>(recovery, "CollectLogsButton");
+            Assert.Equal(Visibility.Visible, collect.Visibility);
+            Assert.True(collect.IsEnabled);
+            Invoke(collect);
+            await WaitAsync(() => collections.Count == 1, "failed cleanup diagnostics callback");
+            Assert.Same(recovery, Assert.Single(collections));
+            foreach (var handler in new[] { "Retry_Click", "Back_Click" })
+                typeof(AiCompletionPage).GetMethod(handler, BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(recovery, [recovery, new RoutedEventArgs()]);
+            Assert.Same(recovery, frame.Content);
+            Assert.Equal(Visibility.Collapsed, back.Visibility);
+            Assert.Null(recovery.FindName("CloseButton"));
             if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCLAW_UI_PROOF_DIR")))
             {
                 window.AppWindow.Move(new(120, 120));
                 OnboardingNativeProof.ActivateOwned(window);
-                using (await OnboardingNativeProof.CaptureAsync(window, "finishing-cleanup-failed-close", output,
-                    ["Finishing setup", "Close"], requiredContent: recovery)) { }
+                using (await OnboardingNativeProof.CaptureAsync(window, "finishing-cleanup-failed-diagnostics", output,
+                    ["Finishing setup", "Collect logs"], requiredContent: recovery)) { }
             }
-            Invoke(close);
-            await WaitAsync(() => window.IsClosed, "failed cleanup can close setup");
+            window.Close();
+            await WaitAsync(() => window.IsClosed, "failed cleanup can close setup from the title bar");
             Assert.Empty(completed);
-        }, isolated: true);
+        }, isolated: true, collectLogs: source =>
+        {
+            collections.Add(source);
+            return Task.CompletedTask;
+        });
     }
 
     [Fact]
@@ -209,13 +274,15 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     private static void AssertNoCompletionFooterActions(AiReadyPage page)
     {
         var root = Assert.IsType<Grid>(page.Content);
-        var progress = Find<SetupProgressIndicator>(page, "FlowProgress");
-        var footerContent = root.Children.OfType<FrameworkElement>()
-            .Where(element => Grid.GetRow(element) == Grid.GetRow(progress)).ToArray();
-        Assert.Empty(footerContent.OfType<Button>());
-        Assert.Empty(footerContent.SelectMany(element => TestSupport.FindDescendants<Button>(element)));
-        Assert.Empty(footerContent.OfType<SettingsCard>());
-        Assert.Empty(footerContent.SelectMany(element => TestSupport.FindDescendants<SettingsCard>(element)));
+        var children = root.Children.OfType<FrameworkElement>().ToArray();
+        // The footer row holds only the single Open chat action; no Return, Skip or Finish buttons.
+        var footer = Assert.Single(children, element => Grid.GetRow(element) > 1);
+        Assert.Same(page.FindName("ChatActionPanel"), footer);
+        Assert.Same(page.FindName("ChatAction"), Assert.Single(TestSupport.FindDescendants<Button>(footer)));
+        var header = children.Where(element => Grid.GetRow(element) == 0).ToArray();
+        Assert.Empty(header.OfType<Button>());
+        Assert.Empty(header.SelectMany(element => TestSupport.FindDescendants<Button>(element)));
+        Assert.Empty(header.SelectMany(element => TestSupport.FindDescendants<SettingsCard>(element)));
     }
 
     [Theory]
@@ -326,7 +393,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     [Theory]
     [InlineData(ElementTheme.Light)]
     [InlineData(ElementTheme.Dark)]
-    public async Task MinimumWindow_SharedAiAndVerifiedChoicesRemainReachable(ElementTheme theme)
+    public async Task MinimumWindow_SharedAiAndVerifiedChatRemainsReachable(ElementTheme theme)
     {
         await WithNativeAsync(async (window, frame, registry, _, server, completed) =>
         {
@@ -353,9 +420,8 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                     ready.UpdateLayout();
                     await OnboardingNativeProof.NextCompositionAsync(TimeSpan.FromMilliseconds(400));
                     var readyRoot = Assert.IsAssignableFrom<FrameworkElement>(readyWindow.Content);
-                    Assert.Equal(3, Find<StackPanel>(ready, "Choices").Children.Count);
-                    OnboardingNativeProof.AssertFullyVisible(
-                        Find<OpenClaw.SetupEngine.UI.Controls.SetupProgressIndicator>(ready, "FlowProgress"), readyRoot);
+                    Assert.Single(Find<SetupFooterPanel>(ready, "ChatActionPanel").Children);
+                    OnboardingNativeProof.AssertFullyVisible((await OnboardingNativeProof.CompanionAsync(ready)).Steps, readyRoot);
                     await SetupWindowMinimumSizeTests.SaveViewportsAsync(
                         readyWindow, ready, ui, output, $"setup-minimum-ready-{theme}");
                     Assert.Empty(navigated);
@@ -439,7 +505,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
             await SetupWindowMinimumSizeTests.SaveViewportsAsync(window, page, ui, output, $"native-error-recovery-{theme}");
             Invoke(Find<Button>(page, "RefreshButton"));
             await WaitAsync(() => Find<ItemsControl>(page, "CandidateChoices").IsEnabled &&
-                !Find<InfoBar>(page, "ErrorBar").IsOpen, "healthy native choices restored");
+                !Find<InfoBar>(page, "ErrorBar").IsOpen, "healthy native setup restored");
             Assert.Equal(Visibility.Collapsed, recovery.Visibility);
             Assert.False(recovery.IsExpanded);
             Assert.Empty(Find<TextBlock>(page, "NativeOutput").Text);
@@ -459,7 +525,8 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         Func<string, JsonElement, object>? wizardReply = null, bool isolated = false,
         Func<JsonElement, object>? logReply = null, bool startupRegistrationAllowed = false,
         Func<bool, CancellationToken, Task>? applyStartup = null,
-        Func<SetupWindow, Frame, Task>? beforeAi = null)
+        Func<SetupWindow, Frame, Task>? beforeAi = null,
+        Func<FrameworkElement, Task>? collectLogs = null)
     {
         OnboardingNativeProof.AssertIsolatedRoots();
         var detectionAttempts = 0;
@@ -530,6 +597,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                     startupRegistrationAllowed: startupRegistrationAllowed,
                     applyNativeStartup: applyStartup ??
                         ((_, _) => throw new InvalidOperationException("No OS startup changes in this fixture.")),
+                    collectLogs: collectLogs,
                     publishNativePreparation: (preparation, _) =>
                     {
                         Assert.Equal(native.Record.Id, registry.ActiveGatewayId);
@@ -581,7 +649,8 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     private async Task WithPublishedReadyAsync(SetupWindow setupWindow, GatewayRegistry registry,
         FixtureGatewayServer server, SetupNativePreparation preparation, ElementTheme theme,
         Func<SetupReadyWindow, AiReadyPage, List<SetupNativeCompletion>, Runtime, Task> assertion,
-        bool invalidateDuringMount = false, bool exerciseUnrelatedMetadata = false)
+        bool invalidateDuringMount = false, bool exerciseUnrelatedMetadata = false,
+        Func<string, GatewayRecord?>? findGateway = null)
     {
         var data = Assert.IsType<string>(typeof(SetupWindow).GetProperty("DataDir",
             BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(setupWindow));
@@ -592,9 +661,10 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var startupOccurrence = server.Requests.Count(request => request.Method == "agents.list") + 1;
         await manager.ConnectAsync(preparation.Verification.GatewayId, deadline.Token);
-        // The handshake precedes the normal client's initial reads. Drain them before
-        // asserting that Ready observation and invalidation issue no new requests.
-        await server.WaitForRequestAsync("agents.list", null, startupOccurrence, deadline.Token);
+        // Connect completes before the client's initial background reads. Drain their final request
+        // before asserting that Ready invalidation and navigation issue no new requests.
+        await server.WaitForCompletedRequestAsync("agents.list", occurrence: startupOccurrence,
+            cancellationToken: deadline.Token);
         Task<SetupVerifiedNativeRoute> VerifyAsync(CancellationToken ct) =>
             SetupNativeCompletionVerifier.VerifyAsync(data, preparation.Verification, ct, manager, captureReadiness: true);
         var store = new SetupDashboardHandoffStore(data);
@@ -610,15 +680,16 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                 binding => observation = new SetupReadyObservation(manager, registry, null, binding,
                     () => readyWindow!.DispatcherQueue.TryEnqueue(() => readyWindow.Invalidate())),
                 () => Assert.IsType<SetupReadyObservation>(observation).RequireCurrent(),
-                () => throw new InvalidOperationException("No Connection navigation expected.")));
+                () => throw new InvalidOperationException("No Connection navigation expected."),
+                findGateway));
             SetupWindowMinimumSizeTests.AssertInitialWindowSize(readyWindow, output);
             readyWindow.Activate();
             readyWindow.AppWindow.Move(new(-32000, -32000));
-            var readyFrame = Assert.IsType<Frame>(readyWindow.Content);
+            var readyFrame = Assert.IsType<SetupShellLayout>(readyWindow.Content).Frame;
             async Task AssertUnrelatedMetadataPreservesReadyAsync()
             {
                 var page = Assert.IsType<AiReadyPage>(readyFrame.Content);
-                var requests = server.Requests.Count;
+                var requests = await WaitForRequestQuiescenceAsync(server);
                 var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var client = Assert.IsType<OpenClawGatewayClient>(manager.OperatorClient);
                 EventHandler observer = (_, _) => received.TrySetResult();
@@ -629,7 +700,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                     await received.Task.WaitAsync(deadline.Token);
                     await ui.YieldToRenderAsync();
                     Assert.Same(page, readyFrame.Content);
-                    Assert.Equal(requests, server.Requests.Count);
+                    AssertNoNewRequests(server, requests);
                     Assert.Empty(navigated);
                 }
                 finally { client.ModelCatalogInvalidated -= observer; }
@@ -644,18 +715,18 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                 {
                     await readyWindow.ShowReadyAsync(route, ct);
                     var pending = Assert.IsType<AiReadyPage>(readyFrame.Content);
-                    Assert.NotEqual("Your AI is ready", Find<TextBlock>(pending, "Heading").Text);
-                    Assert.Equal(Visibility.Collapsed, Find<StackPanel>(pending, "Choices").Visibility);
+                    Assert.NotEqual("All set!", Find<TextBlock>(pending, "Heading").Text);
+                    Assert.Equal(Visibility.Collapsed, Find<SetupFooterPanel>(pending, "ChatActionPanel").Visibility);
                     Assert.Empty(navigated);
                     if (exerciseUnrelatedMetadata)
                         await AssertUnrelatedMetadataPreservesReadyAsync();
                     if (invalidateDuringMount)
                     {
-                        var requests = server.Requests.Count;
+                        var requests = await WaitForRequestQuiescenceAsync(server);
                         await server.NotifyConfigurationChangedAsync();
                         await WaitAsync(() => readyFrame.Content is AiCompletionPage,
                             "configuration event invalidates pending mount");
-                        Assert.Equal(requests, server.Requests.Count);
+                        await AssertOnlyConfigurationRefreshAsync(server, requests);
                     }
                 },
                 readyConsumed: readyWindow.CommitPresentation);
@@ -672,13 +743,14 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
             Assert.Empty(failures);
             Assert.Equal(SetupHandoffAcquisitionStatus.Invalid, store.Acquire(handle).Status);
             var ready = Assert.IsType<AiReadyPage>(readyFrame.Content);
-            Assert.Equal("Your AI is ready", Find<TextBlock>(ready, "Heading").Text);
+            Assert.Equal("All set!", Find<TextBlock>(ready, "Heading").Text);
             if (exerciseUnrelatedMetadata)
             {
                 await AssertUnrelatedMetadataPreservesReadyAsync();
-                Assert.Equal(Visibility.Visible, Find<StackPanel>(ready, "Choices").Visibility);
+                Assert.Equal(Visibility.Visible, Find<SetupFooterPanel>(ready, "ChatActionPanel").Visibility);
             }
-            await OnboardingNativeProof.ApplyThemeSurfaceAsync(Assert.IsType<Grid>(ready.Content), theme);
+            await OnboardingNativeProof.ApplyThemeSurfaceAsync(
+                Assert.IsType<Grid>(Assert.IsType<SetupShellLayout>(readyWindow.Content).Content), theme);
             await ui.YieldToRenderAsync();
             await assertion(readyWindow, ready, navigated, normalRuntime);
         }
@@ -695,6 +767,57 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
 
     private static T Find<T>(FrameworkElement owner, string name) where T : FrameworkElement => Assert.IsType<T>(owner.FindName(name));
     private static Task WaitAsync(Func<bool> condition, string label) => TestSupport.WaitForRenderedConditionAsync(condition, label);
+
+    private const string RequestQuietWindowVariable = "OPENCLAW_UI_REQUEST_QUIET_MS";
+    private const string RequestQuietTimeoutVariable = "OPENCLAW_UI_REQUEST_QUIET_TIMEOUT_SECONDS";
+    // Longer than the client's 500 ms delayed post-hello batch.
+    private static readonly TimeSpan RequestQuietWindow =
+        int.TryParse(Environment.GetEnvironmentVariable(RequestQuietWindowVariable), out var ms) && ms > 0
+            ? TimeSpan.FromMilliseconds(ms) : TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan RequestQuietTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(RequestQuietTimeoutVariable), out var s) && s > 0
+            ? TimeSpan.FromSeconds(s) : TimeSpan.FromSeconds(15);
+
+    private static async Task<int> WaitForRequestQuiescenceAsync(FixtureGatewayServer server)
+    {
+        var total = Stopwatch.StartNew();
+        var quiet = Stopwatch.StartNew();
+        var count = server.Requests.Count;
+        while (quiet.Elapsed < RequestQuietWindow)
+        {
+            if (total.Elapsed > RequestQuietTimeout)
+                Assert.Fail($"Fixture Gateway requests did not go quiet within {RequestQuietTimeout}. Latest: " +
+                    string.Join(", ", server.Requests.Skip(Math.Max(0, count - 10)).Select(request => request.Method)));
+            await Task.Delay(50);
+            var now = server.Requests.Count;
+            if (now != count) { count = now; quiet.Restart(); }
+        }
+        return count;
+    }
+
+    private static void AssertNoNewRequests(FixtureGatewayServer server, int before) =>
+        Assert.True(server.Requests.Count == before,
+            $"Expected no new Gateway requests; got: {string.Join(", ", server.Requests.Skip(before).Select(request => request.Method))}");
+
+    private static async Task AssertOnlyConfigurationRefreshAsync(FixtureGatewayServer server, int before)
+    {
+        // config.changed refreshes the normal client's roster independently of Ready invalidation.
+        var occurrence = server.Requests.Take(before).Count(request => request.Method == "agents.list") + 1;
+        using var deadline = new CancellationTokenSource(RequestQuietTimeout);
+        try
+        {
+            await server.WaitForCompletedRequestAsync("agents.list", occurrence: occurrence,
+                cancellationToken: deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            // The handoff launcher handles cancellation as recovery; a test timeout must escape it.
+            Assert.Fail("Timed out waiting for the configuration roster refresh. Requests: " +
+                string.Join(", ", server.Requests.Skip(before).Select(request => request.Method)));
+        }
+        Assert.Equal(["agents.list"], server.Requests.Skip(before).Select(request => request.Method));
+    }
+
     private static void Invoke(Button button) =>
         Assert.IsAssignableFrom<IInvokeProvider>(
             FrameworkElementAutomationPeer.CreatePeerForElement(button).GetPattern(PatternInterface.Invoke)).Invoke();
@@ -717,6 +840,49 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         sessionId, done = false, status = "running",
         step = new { id = "native-question", type = "note", title = "Native fallback question", message = "Synthetic local fixture." },
     };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeFallback_FinalSigtermStaysAnError(bool isolated)
+    {
+        const string terminalError = "Error: TUI exited from signal SIGTERM";
+        var nextRequests = 0;
+        await WithNativeAsync(async (window, frame, registry, _, server, completed) =>
+        {
+            var wizard = await EnterFallbackAsync(frame);
+            Invoke(Find<Button>(wizard, "PrimaryButton"));
+            await WaitAsync(() =>
+                Find<TextBlock>(wizard, "TitleText").Text == "done" &&
+                Find<Button>(wizard, "PrimaryButton").IsEnabled, "native final acknowledgement");
+            Invoke(Find<Button>(wizard, "PrimaryButton"));
+            await WaitAsync(() =>
+                ReferenceEquals(frame.Content, wizard) &&
+                Find<TextBlock>(wizard, "ErrorText").Text == terminalError &&
+                Equals(Find<Button>(wizard, "PrimaryButton").Content, "Start wizard again"),
+                "native final SIGTERM stays an error");
+            Assert.Equal(Visibility.Visible, Find<TextBlock>(wizard, "ErrorText").Visibility);
+            Assert.Equal("Wizard needs attention", Find<TextBlock>(wizard, "StatusText").Text);
+            Assert.NotNull(window.NativeSetupSession);
+            Assert.False(window.NativeSetupSession.IsPublished);
+            Assert.Empty(registry.GetAll());
+            Assert.Empty(completed);
+            Assert.Equal(2, nextRequests);
+            Assert.Equal(2, server.Requests.Count(request => request.Method == "wizard.next"));
+        }, supported: false, isolated: isolated, wizardReply: (method, _) => method switch
+        {
+            "wizard.start" => FallbackQuestion(),
+            "wizard.next" when ++nextRequests == 1 => new
+            {
+                sessionId = "native-fallback", done = false, status = "running",
+                stepIndex = 1, totalSteps = 2,
+                step = new { id = "done", type = "note", title = "done", message = "Finish setup." },
+            },
+            "wizard.next" => new { sessionId = "native-fallback", done = true, status = "done", error = terminalError },
+            "wizard.cancel" => new { status = "cancelled" },
+            _ => throw new InvalidOperationException("Unexpected wizard request."),
+        });
+    }
 
     [Theory]
     [InlineData(false)]
@@ -766,6 +932,84 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         Assert.Equal(1, Assert.IsType<Runtime>(ownedRuntime).Disposals);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WizardMore_BuildAndResetBeforeMountKeepOneExpansionButton(bool gatewayMore)
+    {
+        await ui.ResetContainerAsync();
+        await ui.RunOnUIAsync(async () =>
+        {
+            var resources = OnboardingWindowsFlowTests.LoadProgressResources(Environment.GetEnvironmentVariable("OPENCLAW_REPO_ROOT")!);
+            Application.Current.Resources.MergedDictionaries.Add(resources);
+            WizardPage? wizard = null;
+            try
+            {
+                wizard = new WizardPage();
+                var select = Find<ListView>(wizard, "SelectOptions");
+                var panel = Assert.IsType<StackPanel>(Find<Border>(wizard, "StepCard").Child);
+                var originalChildren = panel.Children.ToArray();
+                Assert.False(wizard.IsLoaded);
+                Assert.Null(wizard.XamlRoot);
+                Assert.Null(select.Parent);
+
+                const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                typeof(WizardPage).GetField("_stepType", flags)!.SetValue(wizard, "select");
+                var build = typeof(WizardPage).GetMethod("BuildOptions", flags)!;
+                var reset = typeof(WizardPage).GetMethod("ResetInputs", flags)!;
+                var moreField = typeof(WizardPage).GetField("_moreOptionsButton", flags)!;
+                var options = gatewayMore
+                    ? new[] { new { value = "skip", label = "Skip for now" }, new { value = "__more", label = "More" } }
+                    : new[] { new { value = "skip", label = "Skip for now" } }
+                        .Concat(Enumerable.Range(1, 6).Select(i => new { value = $"provider-{i}", label = $"Provider {i}" })).ToArray();
+                var step = JsonSerializer.SerializeToElement(new { options });
+                string[] expectedVisible = gatewayMore
+                    ? ["skip"]
+                    : ["skip", "provider-1", "provider-2", "provider-3", "provider-4", "provider-5"];
+
+                Button Build()
+                {
+                    Assert.True(Assert.IsType<bool>(build.Invoke(wizard, [step, default(JsonElement)])));
+                    Assert.Equal(expectedVisible, select.Items.Cast<ListViewItem>()
+                        .Select(item => Assert.IsType<WizardOptionValue>(item.Tag).Value));
+                    var builtMore = Assert.Single(panel.Children.OfType<Button>());
+                    Assert.Same(builtMore, moreField.GetValue(wizard));
+                    Assert.Same(builtMore, panel.Children[panel.Children.IndexOf(select) + 1]);
+                    return builtMore;
+                }
+
+                var previousMore = Build();
+                reset.Invoke(wizard, null);
+                Assert.Null(moreField.GetValue(wizard));
+                Assert.Empty(select.Items);
+                Assert.Equal(originalChildren, panel.Children.ToArray());
+                var more = Build();
+                Assert.NotSame(previousMore, more);
+                Assert.False(wizard.IsLoaded);
+                ui.Container.Children.Add(wizard);
+                await WaitAsync(() => wizard.IsLoaded && more.IsLoaded, "pre-mount More button loaded");
+                if (!gatewayMore)
+                {
+                    Invoke(more);
+                    Assert.Null(moreField.GetValue(wizard));
+                    Assert.DoesNotContain(more, panel.Children);
+                    Assert.Equal(["skip", "provider-1", "provider-2", "provider-3", "provider-4", "provider-5", "provider-6"],
+                        select.Items.Cast<ListViewItem>().Select(item => Assert.IsType<WizardOptionValue>(item.Tag).Value));
+                }
+            }
+            finally
+            {
+                if (wizard is not null)
+                {
+                    ui.Container.Children.Remove(wizard);
+                    await Assert.IsAssignableFrom<Task>(typeof(WizardPage)
+                        .GetMethod("CancelAndWaitAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(wizard, null));
+                }
+                Application.Current.Resources.MergedDictionaries.Remove(resources);
+            }
+        });
+    }
+
     [Fact]
     public async Task NativeFallback_GatewayMoreRejectsAnOverlappingContinue()
     {
@@ -779,8 +1023,10 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                 var moreField = typeof(WizardPage)
                     .GetField("_moreOptionsButton", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 Button? more = null;
-                await WaitAsync(() => (more = moreField.GetValue(wizard) as Button) is { IsLoaded: true },
-                    "Gateway More button loaded");
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => (more = moreField.GetValue(wizard) as Button) is { IsLoaded: true },
+                    "Gateway More button loaded",
+                    () => $"field={(moreField.GetValue(wizard) is Button b ? $"Button(Parent={b.Parent?.GetType().Name ?? "null"}, IsLoaded={b.IsLoaded}, XamlRoot={(b.XamlRoot is null ? "null" : "set")})" : "null")}, page.IsLoaded={wizard.IsLoaded}");
                 var continueButton = Find<Button>(wizard, "PrimaryButton");
 
                 Invoke(more!);
@@ -863,12 +1109,12 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
             await Assert.IsAssignableFrom<Task>(typeof(WizardPage).GetMethod("StartOverAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(wizard, null));
             Assert.NotSame(connection, typeof(WizardPage).GetField("_connection", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(wizard));
             Assert.Equal(2, server.Requests.Count(request => request.Method == "wizard.start"));
-            var before = server.Requests.Count;
+            var before = await WaitForRequestQuiescenceAsync(server);
             var request = Assert.IsAssignableFrom<Task>(typeof(WizardPage).GetMethod("SendWizardRequestAsync",
                 BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(wizard,
                     [connection, generation, "wizard.next", new { sessionId = "native-fallback-1" }, 1000]));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
-            Assert.Equal(before, server.Requests.Count);
+            AssertNoNewRequests(server, before);
         }, supported: false, wizardReply: (method, _) => method == "wizard.cancel"
             ? new { status = "cancelled" }
             : FallbackQuestion("native-fallback-" + Interlocked.Increment(ref starts)));
@@ -884,6 +1130,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         {
             nativeRuntime = runtime;
             var wizard = await EnterFallbackAsync(frame);
+            await WaitForRequestQuiescenceAsync(server);
             Invoke(Find<Button>(wizard, "PrimaryButton"));
             await WaitAsync(() => loseAfterCancel
                 ? Find<TextBlock>(wizard, "ErrorText").Visibility == Visibility.Visible

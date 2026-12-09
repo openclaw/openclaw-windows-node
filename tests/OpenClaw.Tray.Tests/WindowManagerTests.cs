@@ -10,11 +10,11 @@ public sealed class WindowManagerTests
         var manager = ReadManager();
         AssertInOrder(
             manager,
-            "WorkspaceNavigation.Dispatch(navigateTo, destination =>",
+            "WorkspaceNavigation.DispatchAsync(navigateTo, destination =>",
             "if (_callbacks.RequiresSetup())",
             "AsyncEventHandlerGuard.Run(",
             "ShowOnboardingAsync,",
-            "return;",
+            "return Task.FromResult(false);",
             "ShowWorkspace(destination, activate, preserveCurrent:");
         AssertInOrder(
             manager,
@@ -81,6 +81,27 @@ public sealed class WindowManagerTests
             "await ShowOnboardingAsync();",
             "if (resolution.Route == LocalAiSetupRoute.Blocked",
             "await ShowLocalAiSetupRecoveryAsync(");
+    }
+
+    [Fact]
+    public void LocalAiSetup_ExplainsUnmanagedActiveGatewayInsteadOfOpeningOnboarding()
+    {
+        var manager = ReadManager();
+        var start = manager.IndexOf("public async Task ShowLocalAiSetupAsync()", StringComparison.Ordinal);
+        var end = manager.IndexOf("private async Task<LocalAiSetupResolution>", start, StringComparison.Ordinal);
+        AssertInOrder(manager[start..end],
+            "await ResolveLocalAiSetupRouteAsync()",
+            "resolution.Route == LocalAiSetupRoute.Provision &&",
+            "_callbacks.GetGatewayRegistry()?.GetActive() is not null",
+            "_callbacks.GetAppNotificationService()?.Show(new AppNotification",
+            "LocalizationHelper.GetString(\"LocalAiPage_UnmanagedGateway_Title\")",
+            "LocalizationHelper.GetString(\"LocalAiPage_UnmanagedGateway_Message\")",
+            "Severity = AppNotificationSeverity.Warning",
+            "ActionRoute = \"connection\"",
+            "ShowHub(\"connection\");",
+            "return;",
+            "if (resolution.Route == LocalAiSetupRoute.Provision)",
+            "await ShowOnboardingAsync();");
     }
 
     [Fact]

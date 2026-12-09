@@ -23,6 +23,9 @@ public sealed class ChatComposerSession : IDisposable
     private long _inputRevision;
     private bool _hostVisible = true;
     private bool _composerVisible = true;
+    private bool _conversationVisible = true;
+    internal event Action? InputFocusRequested;
+    internal bool IsInputFocusPending { get; private set; }
     private readonly ISettingsStore _settingsStore;
     private readonly SandboxStatusStore _sandboxStatus;
 
@@ -63,25 +66,53 @@ public sealed class ChatComposerSession : IDisposable
     /// session-monotonic revision that survives composer view remounts.</summary>
     internal void ApplyInputs(ChatComposerInputs inputs)
     {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        var previousInputs = ViewModel.Inputs;
+        var previousThread = previousInputs?.CurrentThread.Id;
         _composerVisible = inputs.IsVisible;
-        Controller.SetComposerVisible(_hostVisible && _composerVisible);
+        ApplyVisibility();
         ViewModel.ApplyInputs(inputs with
         {
             Revision = Interlocked.Increment(ref _inputRevision),
         });
+        if (!inputs.PlacementTargetIsNew &&
+            (previousInputs is null || previousInputs.PlacementTargetIsNew ||
+             !string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal)))
+            Controller.AdmitMaterializedSession(inputs.CurrentThread.Id);
         Placement?.ApplyInputs(inputs);
+        if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
+            HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
     }
 
     internal void SetHostVisible(bool visible)
     {
         _hostVisible = visible;
-        Controller.SetComposerVisible(_hostVisible && _composerVisible);
+        ApplyVisibility();
         if (!visible)
         {
+            IsInputFocusPending = false;
             ViewModel.SetVoiceTranscript(null);
             ViewModel.SetVoiceAudioLevel(0);
         }
     }
+
+    internal void RequestInputFocus()
+    {
+        if (Volatile.Read(ref _disposed) != 0 || !_hostVisible) return;
+        IsInputFocusPending = true;
+        InputFocusRequested?.Invoke();
+    }
+
+    internal void CompleteInputFocus() => IsInputFocusPending = false;
+
+    internal void SetConversationVisible(bool visible)
+    {
+        _conversationVisible = visible;
+        ApplyVisibility();
+    }
+
+    private void ApplyVisibility() =>
+        Controller.SetComposerVisible(_hostVisible && _composerVisible && _conversationVisible);
 
     /// <summary>Disposes the controller then the view model exactly once. Safe to
     /// call multiple times; repeated calls are a no-op.</summary>
@@ -91,6 +122,8 @@ public sealed class ChatComposerSession : IDisposable
             return;
 
         _settingsStore.Changed -= OnSettingsChanged;
+        IsInputFocusPending = false;
+        InputFocusRequested = null;
         _sandboxStatus.Changed -= OnSandboxStatusChanged;
         Controller.Dispose();
         Placement?.Dispose();

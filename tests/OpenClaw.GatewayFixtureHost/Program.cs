@@ -14,7 +14,7 @@ internal static class Program
             return await ListenForControlAsync(int.Parse(args[1]), args[2]);
         if (args.Length == 0 || args.Contains("--help"))
         {
-            Console.WriteLine("Usage: dotnet OpenClaw.GatewayFixtureHost.dll --app <built-app.exe> [--scenario multi-session-browse|chat-interactive|context-usage-snapshots] [--interaction <name>] [--artifacts <directory>] [--duration-seconds <1..86400>] [--browser-proxy] [--browser-proxy-foreign]");
+            Console.WriteLine("Usage: dotnet OpenClaw.GatewayFixtureHost.dll --app <built-app.exe> [--scenario multi-session-browse|sessions-hub|sessions-hub-readonly|chat-interactive|automations|session-details|context-usage-snapshots|dashboards|usage-analytics|systems-inventory|systems-empty|gateway-themes|ask-openclaw] [--interaction <name>] [--usage-mode populated|empty|partial|legacy|released] [--artifacts <directory>] [--duration-seconds <1..86400>] [--theme Light|Dark] [--browser-proxy] [--browser-proxy-foreign]");
             Console.WriteLine("Starts a synthetic Gateway and an isolated real app. Ctrl+C stops only this run.");
             return args.Length == 0 ? 2 : 0;
         }
@@ -23,6 +23,8 @@ internal static class Program
         int? durationSeconds = null;
         var scenarioName = GatewayScenario.BrowseName;
         string? interaction = null;
+        UsageAnalyticsMode? usageMode = null;
+        var theme = "Light";
         var enableNodeBrowserProxy = false;
         var foreignBrowserControl = false;
         for (var index = 0; index < args.Length; index++)
@@ -38,7 +40,7 @@ internal static class Program
                 foreignBrowserControl = true;
                 continue;
             }
-            if (index + 1 >= args.Length || args[index] is not ("--app" or "--artifacts" or "--duration-seconds" or "--scenario" or "--interaction"))
+            if (index + 1 >= args.Length || args[index] is not ("--app" or "--artifacts" or "--duration-seconds" or "--scenario" or "--interaction" or "--usage-mode" or "--theme"))
             {
                 Console.Error.WriteLine($"Unknown or incomplete option: {args[index]}");
                 return 2;
@@ -47,6 +49,16 @@ internal static class Program
             else if (args[index] == "--artifacts") artifacts = args[++index];
             else if (args[index] == "--scenario") scenarioName = args[++index];
             else if (args[index] == "--interaction") interaction = args[++index];
+            else if (args[index] == "--usage-mode")
+            {
+                if (!Enum.TryParse<UsageAnalyticsMode>(args[++index], ignoreCase: true, out var mode) || !Enum.IsDefined(mode))
+                {
+                    Console.Error.WriteLine("--usage-mode must be populated, empty, partial, legacy or released.");
+                    return 2;
+                }
+                usageMode = mode;
+            }
+            else if (args[index] == "--theme") theme = args[++index];
             else if (int.TryParse(args[++index], out var duration) && duration is >= 1 and <= 86400)
                 durationSeconds = duration;
             else
@@ -60,9 +72,18 @@ internal static class Program
             Console.Error.WriteLine("--app is required. The installed app is never selected implicitly.");
             return 2;
         }
-        if (scenarioName is not (GatewayScenario.BrowseName or GatewayScenario.InteractiveName or ContextUsageFixture.Name))
+        if (scenarioName is not (GatewayScenario.BrowseName or GatewayScenario.InteractiveName or GatewayScenario.AutomationsName
+            or GatewayScenario.SessionDetailsName or GatewayScenario.DashboardsName or ContextUsageFixture.Name
+            or UsageAnalyticsFixture.Name or SystemsFixture.InventoryName or SystemsFixture.EmptyName
+            or GatewayScenario.SessionsHubName or GatewayScenario.SessionsHubReadOnlyName or ThemesFixture.ScenarioName
+            or SystemAgentFixture.Name))
         {
             Console.Error.WriteLine("Unknown fixture scenario.");
+            return 2;
+        }
+        if (theme is not ("Light" or "Dark"))
+        {
+            Console.Error.WriteLine("--theme must be Light or Dark.");
             return 2;
         }
         using var stop = new CancellationTokenSource();
@@ -74,13 +95,20 @@ internal static class Program
             var scenario = usage is null ? GatewayScenario.LoadBuiltin(scenarioName) : GatewayScenario.CreateContextUsage(usage);
             if (interaction is not null && (!scenario.IsInteractive || !FixturePlayback.Scenarios.Contains(interaction)))
                 throw new ArgumentException("--interaction requires chat-interactive and a supported interaction name.");
+            if (usageMode is { } initialMode)
+            {
+                if (scenario.Name != UsageAnalyticsFixture.Name)
+                    throw new ArgumentException("--usage-mode requires usage-analytics.");
+                scenario.UsageAnalytics.Mode = initialMode;
+            }
             await using var run = await GatewayFixtureRun.StartAsync(
                 appPath, artifacts, stop.Token,
                 enableNodeBrowserProxy: enableNodeBrowserProxy,
                 foreignBrowserControl: foreignBrowserControl,
-                scenario: scenario);
+                scenario: scenario,
+                appTheme: theme);
             if (interaction is not null) run.Gateway.Interactive!.Playback.Select(interaction);
-            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await run.InvokeAsync("app.navigate", new { page = scenario.Boards is null ? "chat" : "dashboards" });
             Console.WriteLine($"Fixture ready. App PID: {run.AppProcessId}");
             Console.WriteLine($"Gateway: {run.Gateway.Endpoint}");
             if (run.BrowserControlPort is { } controlPort)
@@ -92,6 +120,10 @@ internal static class Program
             Console.WriteLine($"Artifacts: {run.ArtifactsDirectory}");
             Console.WriteLine(scenario.IsInteractive
                 ? "Synthetic interactive Gateway. No provider or host command executes. Type help for fixture controls."
+                : scenario.Name == GatewayScenario.AutomationsName
+                    ? "Synthetic Automations Gateway. Jobs live in memory and never execute; Run now only records a synthetic run."
+                : scenario.Name == GatewayScenario.SessionDetailsName
+                    ? "Synthetic Session details Gateway. Select Fixture Main, then use the title-bar Session details toggle. Nothing executes."
                 : usage is null
                     ? "Synthetic read-only Gateway. Use Chat, Sessions, Settings and Configuration. Ctrl+C stops this run."
                 : $"Synthetic usage scenario. Select '{ContextUsageFixture.Title(ContextUsageListing.Initial)}' under Fixture Main.");
@@ -102,6 +134,18 @@ internal static class Program
                 Console.WriteLine($"Send exactly '{ContextUsageFixture.FirstPrompt}', then '{ContextUsageFixture.SecondPrompt}' in the app.");
                 Console.WriteLine("After those replies, enter host console commands: missing-total, lower800, lower600, delayed1200. 'stop' ends this run.");
                 controls = Task.Run(() => ReadUsageControlsAsync(run, usage, stop));
+            }
+            else if (scenario.Name == UsageAnalyticsFixture.Name)
+            {
+                await run.InvokeAsync("app.navigate", new { page = "usage" });
+                Console.WriteLine("Synthetic usage analytics. Enter populated, empty, partial, legacy or released to switch replies. 'stop' ends this run.");
+                controls = Task.Run(() => ReadUsageAnalyticsControlsAsync(scenario.UsageAnalytics, stop));
+            }
+            else if (scenario.Themes is { } themes)
+            {
+                await run.InvokeAsync("app.navigate", new { page = "settings" });
+                Console.WriteLine("Synthetic theme catalog. Enter 'select <id>', 'accent <#hex|theme|none>' or 'background <faded|full-bleed|none|clear> [strength]' to change the dashboard choice, or 'reveal' to add a plugin theme. 'stop' ends this run.");
+                controls = Task.Run(() => ReadThemeControlsAsync(run, themes, stop));
             }
             if (durationSeconds is { } seconds)
                 stop.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -199,6 +243,100 @@ internal static class Program
         {
             Console.Error.WriteLine($"Fixture control rejected: {ex.Message}");
         }
+    }
+
+    private static async Task ReadThemeControlsAsync(GatewayFixtureRun run, ThemesFixture themes, CancellationTokenSource stop)
+    {
+        try
+        {
+            while (!stop.IsCancellationRequested &&
+                await Console.In.ReadLineAsync(stop.Token) is { } command)
+            {
+                if (command == "stop") { stop.Cancel(); return; }
+                if (command.StartsWith("select ", StringComparison.Ordinal) && command[7..].Trim() is { Length: > 0 } id)
+                {
+                    themes.SelectTheme(id);
+                    await run.Gateway.PublishUserPrefsChangedAsync();
+                    Console.WriteLine($"Selected {id} and published users.prefs.changed.");
+                    continue;
+                }
+                if (command.StartsWith("accent ", StringComparison.Ordinal) && command[7..].Trim() is { Length: > 0 } accent)
+                {
+                    themes.SetAccent(accent == "none" ? null : accent);
+                    await run.Gateway.PublishUserPrefsChangedAsync();
+                    Console.WriteLine($"Set the dashboard accent to {accent} and published users.prefs.changed.");
+                    continue;
+                }
+                if (command.StartsWith("background ", StringComparison.Ordinal) && BackgroundJson(command[11..]) is var (valid, json) && valid)
+                {
+                    themes.SetBackground(json);
+                    await run.Gateway.PublishUserPrefsChangedAsync();
+                    Console.WriteLine($"Set the dashboard background to {json ?? "none saved"} and published users.prefs.changed.");
+                    continue;
+                }
+                if (command != "reveal")
+                {
+                    Console.WriteLine("Unknown fixture control. No state changed.");
+                    continue;
+                }
+                themes.RevealPluginTheme();
+                await run.Gateway.PublishPluginsChangedAsync();
+                Console.WriteLine($"Revealed {ThemesFixture.RevealedThemeId} and published plugins.changed.");
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    // 'faded 0.8', 'full-bleed', 'none' or 'clear' as the Control UI's ui.background value; clear means none saved.
+    private static (bool Valid, string? Json) BackgroundJson(string arguments)
+    {
+        var parts = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is 0 or > 2)
+            return (false, null);
+        if (parts[0] == "clear")
+            return (parts.Length == 1, null);
+        var strength = 0.5;
+        if (parts.Length == 2 && !double.TryParse(parts[1], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out strength) || !double.IsFinite(strength) || strength is < 0 or > 1)
+            return (false, null);
+        var (kind, presentation) = parts[0] switch
+        {
+            "none" => ("none", "faded"),
+            "faded" => ("theme", "faded"),
+            "full-bleed" => ("theme", "full-bleed"),
+            _ => (null, null),
+        };
+        return kind is null ? (false, null) : (true, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            source = new { kind },
+            presentation,
+            showOnNewSession = true,
+            showInSessions = true,
+            visibility = strength,
+        }));
+    }
+
+    private static async Task ReadUsageAnalyticsControlsAsync(UsageAnalyticsFixture usage, CancellationTokenSource stop)
+    {
+        try
+        {
+            while (!stop.IsCancellationRequested &&
+                await Console.In.ReadLineAsync(stop.Token) is { } command)
+            {
+                if (command == "stop") { stop.Cancel(); return; }
+                if (!Enum.TryParse<UsageAnalyticsMode>(command, ignoreCase: true, out var mode) || !Enum.IsDefined(mode))
+                {
+                    Console.WriteLine("Unknown fixture control. No state changed.");
+                    continue;
+                }
+                var leavingLegacy = usage.Mode == UsageAnalyticsMode.Legacy && mode != UsageAnalyticsMode.Legacy;
+                usage.Mode = mode;
+                Console.WriteLine(leavingLegacy
+                    ? $"Usage fixture mode: {mode}. The app caches unknown methods per connection: reconnect from Connection settings, then refresh Usage."
+                    : $"Usage fixture mode: {mode}. Select Refresh on the Usage page.");
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     private static async Task ReadUsageControlsAsync(GatewayFixtureRun run, ContextUsageFixture usage,

@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Globalization;
-using System.Text;
 using OpenClaw.Chat;
+using OpenClaw.Shared;
 
 namespace OpenClawTray.Chat;
 
@@ -14,17 +14,18 @@ public enum ChatToolActivityCategory
     Search,
     Fetch,
     Generic,
+    Subagent,
 }
 
 public sealed record ChatToolActivityCount(
     ChatToolActivityCategory Category,
-    int Count,
-    IReadOnlyList<string>? ToolNames = null);
+    int Count);
 
 public sealed record ChatToolActivitySummary(
     IReadOnlyList<ChatToolActivityCount> Counts,
     int ToolCount,
-    ChatTimelineItem? NewestRunningTool)
+    ChatTimelineItem? NewestRunningTool,
+    int FailedCount = 0, int BlockedCount = 0, int SkippedCount = 0, int UnknownCount = 0)
 {
     public bool IsRunning => NewestRunningTool is not null;
 }
@@ -33,31 +34,265 @@ public sealed record ChatToolActivityRow(
     string Key,
     ChatTimelineItem? Entry,
     IReadOnlyList<ChatTimelineItem> Tools,
-    ChatToolActivitySummary? Summary)
+    ChatToolActivitySummary? Summary,
+    IReadOnlyList<ChatTimelineItem>? Work = null,
+    double? DurationMs = null)
 {
-    public bool IsActivityGroup => Tools.Count >= 2;
+    public bool IsActivityGroup => Tools.Count > 0 || Work is not null;
+    public bool IsCompletedWork => Work is not null;
 }
+
+/// <summary>A tool call and the calls the Gateway recorded as nested under it.</summary>
+public sealed record ChatToolCallNode(
+    ChatTimelineItem Tool,
+    IReadOnlyList<ChatToolCallNode> Children);
 
 /// <summary>
 /// WinUI-free chronological projection and summary policy for production chat tool activity.
 /// </summary>
 public static class ChatToolActivityPresentation
 {
-    private static readonly string[] s_pathPropertyNames =
-    [
-        "path", "file_path", "filePath", "filepath", "filename", "file", "notebook_path", "paths", "files",
-    ];
-
     public static IReadOnlyList<ChatToolActivityRow> Project(
         IReadOnlyList<ChatTimelineItem> entries,
         string? sessionId,
         long timelineGeneration,
-        bool showToolCalls = true)
+        bool showToolCalls = true,
+        IReadOnlyDictionary<string, ChatEntryMetadata>? metadata = null,
+        bool runWorking = false,
+        bool bubbleMode = false,
+        ChatThread? session = null)
+    {
+        var scope = sessionId?.Trim().ToLowerInvariant().Split(':');
+        if (scope is not ["agent", { Length: > 0 }, "dashboard", { Length: > 0 }] ||
+            bubbleMode)
+            return CoalesceActivity(
+                ProjectActivity(entries, sessionId, timelineGeneration, showToolCalls), sessionId, timelineGeneration);
+
+        ChatMessagePresentation? Facts(ChatTimelineItem entry) =>
+            entry.Presentation ?? metadata?.GetValueOrDefault(entry.Id)?.Presentation;
+        string? Run(ChatTimelineItem entry) => entry.ToolRunId ?? Facts(entry)?.RunId;
+        bool Independent(ChatTimelineItem entry) => Facts(entry)?.IsIndependent == true || entry.IsBackgroundFinal;
+        bool Media(ChatTimelineItem entry) =>
+            metadata?.GetValueOrDefault(entry.Id)?.AssistantContent?.Media.Count > 0;
+        bool Output(ChatTimelineItem entry) =>
+            entry.Kind is ChatTimelineItemKind.Assistant or ChatTimelineItemKind.ToolCall or ChatTimelineItemKind.Reasoning &&
+            !Independent(entry) && Facts(entry)?.SenderSession is null && Facts(entry)?.SenderAgentId is null;
+        bool Failed(ChatTimelineItem entry) =>
+            entry.ToolResult is ChatToolCallStatus.Error or ChatToolCallStatus.Interrupted ||
+            entry.ToolReviews is { Count: > 0 } ||
+            entry.ToolInputPreparing ||
+            Facts(entry)?.EndsInFailure == true;
+        string? Phase(ChatTimelineItem entry)
+        {
+            var facts = Facts(entry);
+            if (facts?.StreamItemId is not null)
+                return "commentary";
+            return facts?.Phase ??
+                (facts is { MirrorOrigin: "codex-app-server", RunTerminal: true, StopReason: "stop", Interrupted: false }
+                    ? "final_answer" : null);
+        }
+        bool Reply(ChatTimelineItem entry) =>
+            entry.Kind == ChatTimelineItemKind.Assistant && !entry.IsStreaming && !Independent(entry) &&
+            Facts(entry)?.VoiceTranscript != true && !Failed(entry) &&
+            Facts(entry)?.StopReason != "toolUse" &&
+            (Facts(entry)?.MirrorOrigin != "codex-app-server" || Facts(entry)?.RunTerminal == true) &&
+            Phase(entry) != "commentary" && (!string.IsNullOrWhiteSpace(entry.Text) || Media(entry));
+        bool Work(ChatTimelineItem entry) =>
+            Output(entry) && !entry.IsStreaming && !Media(entry) &&
+            Facts(entry)?.VoiceTranscript != true && Phase(entry) != "final_answer";
+
+        var turns = new List<List<ChatTimelineItem>>();
+        foreach (var entry in entries)
+        {
+            if (turns.Count == 0 || entry.Kind == ChatTimelineItemKind.User ||
+                entry.Kind == ChatTimelineItemKind.Status && ChatNoticePresentation.StartsTurn(Facts(entry)) ||
+                Facts(entry)?.TurnBoundary == true || Independent(entry) ||
+                Facts(entry)?.SenderSession is not null || Facts(entry)?.SenderAgentId is not null)
+                turns.Add([]);
+            turns[^1].Add(entry);
+        }
+        var liveTurn = runWorking ? turns.Count - 1 : -1;
+        var steerTarget = runWorking && turns.Count > 0
+            ? turns[^1].Where(entry => entry.Kind == ChatTimelineItemKind.User)
+                .Select(entry => Facts(entry)?.SteerTargetRunId).LastOrDefault(id => id is not null)
+            : null;
+        if (steerTarget is not null)
+        {
+            var target = turns.FindIndex(turn => turn.Any(entry =>
+                entry.Kind == ChatTimelineItemKind.User && Run(entry) == steerTarget));
+            if (target >= 0)
+                liveTurn = target;
+        }
+
+        var result = new List<ChatToolActivityRow>();
+        void Append(IEnumerable<ChatTimelineItem> items) =>
+            result.AddRange(ProjectActivity(items.ToArray(), sessionId, timelineGeneration, showToolCalls));
+        for (var turnIndex = 0; turnIndex < turns.Count; turnIndex++)
+        {
+            var turn = turns[turnIndex];
+            var final = turn.FindLastIndex(entry => Reply(entry));
+            if (turn.Any(entry => entry.ConfirmedHandoff is not null))
+            {
+                var trailing = turn.Skip(final + 1).ToArray();
+                var answerLast = final >= 0 && Run(turn[final]) is { } replyRun &&
+                    trailing.Length > 0 && trailing.All(entry => Work(entry) &&
+                        entry.ConfirmedHandoff is null && Run(entry) == replyRun && !Failed(entry));
+                Append(answerLast
+                    ? turn.Take(final).Concat(trailing).Append(turn[final])
+                    : turn);
+                continue;
+            }
+            if (turnIndex == liveTurn || turn.Any(entry =>
+                    entry.IsStreaming || entry.ToolResult == ChatToolCallStatus.InProgress) || final < 0)
+            {
+                Append(turn);
+                continue;
+            }
+            var start = final;
+            while (start > 0 && Output(turn[start - 1]))
+                start--;
+            var replyRuns = turn.Where(entry => Run(entry) is not null &&
+                (Media(entry) || entry.Kind == ChatTimelineItemKind.Assistant && !string.IsNullOrWhiteSpace(entry.Text)))
+                .Select(Run).ToHashSet(StringComparer.Ordinal);
+            var end = final;
+            while (end + 1 < turn.Count && Output(turn[end + 1]) &&
+                (Run(turn[end + 1]) is null || replyRuns.Contains(Run(turn[end + 1]))))
+                end++;
+
+            var preserved = new HashSet<string>(StringComparer.Ordinal) { turn[final].Id };
+            if (Run(turn[final]) is { } finalRun)
+            {
+                var answered = new HashSet<string>(StringComparer.Ordinal) { finalRun };
+                for (var index = final - 1; index >= start; index--)
+                {
+                    if (Run(turn[index]) is not { } run || answered.Contains(run))
+                        continue;
+                    if (Failed(turn[index]))
+                        answered.Add(run);
+                    else if (Reply(turn[index]))
+                    {
+                        answered.Add(run);
+                        preserved.Add(turn[index].Id);
+                    }
+                }
+            }
+            var work = new List<ChatTimelineItem>();
+            var answers = new List<ChatTimelineItem>();
+            for (var index = start; index <= end; index++)
+            {
+                var entry = turn[index];
+                if (!preserved.Contains(entry.Id) && Work(entry) && (index < final || !Failed(entry)))
+                {
+                    if (showToolCalls || entry.Kind != ChatTimelineItemKind.ToolCall)
+                        work.Add(entry);
+                }
+                else
+                    answers.Add(entry);
+            }
+            if (work.Count == 0)
+            {
+                Append(turn);
+                continue;
+            }
+            Append(turn.Take(start));
+            var tools = work.Where(entry => entry.Kind == ChatTimelineItemKind.ToolCall).ToArray();
+            var ownerRun = Run(turn[final]);
+            if (preserved.Count > 1)
+            {
+                var workRuns = new HashSet<string?>(StringComparer.Ordinal);
+                for (var index = start; index <= end; index++)
+                {
+                    if (!work.Contains(turn[index]))
+                        continue;
+                    var run = Run(turn[index]);
+                    for (var next = index + 1; run is null && next <= end; next++)
+                        run = Run(turn[next]);
+                    workRuns.Add(run);
+                }
+                var firstAnswerRun = answers.Count > 0 ? Run(answers[0]) : null;
+                ownerRun = workRuns.Count == 1 && workRuns.Contains(firstAnswerRun) ? firstAnswerRun : null;
+            }
+            var duration = session is not null && session.Id == sessionId && ownerRun is not null &&
+                session.LastRunId == ownerRun && session.RunStatus is "done" or "failed" or "timeout" or "killed" &&
+                session.RuntimeMs is { } ms && double.IsFinite(ms) && ms >= 0
+                    ? session.RuntimeMs : null;
+            result.Add(new(
+                $"thread:{sessionId}|generation:{timelineGeneration}|work:{turn[final].Id}",
+                null, tools, Summarize(tools) with { NewestRunningTool = null }, work, duration));
+            Append(answers);
+            Append(turn.Skip(end + 1));
+        }
+        return CoalesceActivity(result, sessionId, timelineGeneration);
+    }
+
+    /// <summary>
+    /// Port of the web <c>coalesceActivityRuns</c>: tool rows and tool groups that nothing visible
+    /// separates read as one log, even across runs, so a burst of heartbeat calls is one group.
+    /// The merged group keeps the first call's key, which a single row already used.
+    /// </summary>
+    private static List<ChatToolActivityRow> CoalesceActivity(
+        IReadOnlyList<ChatToolActivityRow> rows, string? sessionId, long timelineGeneration)
+    {
+        var result = new List<ChatToolActivityRow>(rows.Count);
+        var pending = new List<ChatToolActivityRow>();
+        void Flush()
+        {
+            if (pending.Count == 1)
+                result.Add(pending[0]);
+            else if (pending.Count > 1)
+            {
+                var tools = pending.SelectMany(row =>
+                    row.Entry is { } single ? new[] { single } : (IEnumerable<ChatTimelineItem>)row.Tools).ToArray();
+                result.Add(new(ActivityKey(sessionId, timelineGeneration, tools[0].Id), null, tools, Summarize(tools)));
+            }
+            pending.Clear();
+        }
+        foreach (var row in rows)
+        {
+            var joins = row.IsActivityGroup && !row.IsCompletedWork ||
+                row.Entry is { Kind: ChatTimelineItemKind.ToolCall, ConfirmedHandoff: null, ToolInputPreparing: false } entry &&
+                entry.ToolReviews is not { Count: > 0 };
+            if (!joins)
+            {
+                Flush();
+                result.Add(row);
+                continue;
+            }
+            pending.Add(row);
+        }
+        Flush();
+        return result;
+    }
+
+    private static IReadOnlyList<ChatToolActivityRow> ProjectActivity(
+        IReadOnlyList<ChatTimelineItem> entries,
+        string? sessionId,
+        long timelineGeneration,
+        bool showToolCalls)
     {
         var rows = new List<ChatToolActivityRow>(entries.Count);
         for (var index = 0; index < entries.Count;)
         {
             var entry = entries[index];
+            if (entry.ConfirmedHandoff is { } handoff)
+            {
+                if (handoff.ToolName == "sessions_yield")
+                {
+                    if (!string.IsNullOrWhiteSpace(handoff.Acknowledgment))
+                        rows.Add(Standalone(entry with
+                        {
+                            Id = $"{entry.Id}:handoff",
+                            Kind = ChatTimelineItemKind.Assistant,
+                            Text = handoff.Acknowledgment,
+                            ToolName = null, ToolArgs = null, ToolOutput = null, ToolResult = null,
+                            Presentation = entry.Presentation ?? new(RunId: entry.ToolRunId),
+                        }, sessionId, timelineGeneration));
+                }
+                else if (showToolCalls)
+                    rows.Add(Standalone(entry, sessionId, timelineGeneration));
+                index++;
+                continue;
+            }
             if (entry.Kind != ChatTimelineItemKind.ToolCall)
             {
                 rows.Add(Standalone(entry, sessionId, timelineGeneration));
@@ -65,7 +300,9 @@ public static class ChatToolActivityPresentation
                 continue;
             }
 
-            if (entry.ToolResult == ChatToolCallStatus.Error)
+            // Failed steps join the group with an inline outcome, as on the web.
+            // Reviews and input preparation keep their standalone disclosure.
+            if (entry.ToolReviews is { Count: > 0 } || entry.ToolInputPreparing)
             {
                 if (showToolCalls)
                     rows.Add(Standalone(entry, sessionId, timelineGeneration));
@@ -76,7 +313,11 @@ public static class ChatToolActivityPresentation
             var end = index + 1;
             while (end < entries.Count
                 && entries[end].Kind == ChatTimelineItemKind.ToolCall
-                && entries[end].ToolResult != ChatToolCallStatus.Error)
+                && entries[end].ConfirmedHandoff is null
+                && entries[end].ToolReviews is not { Count: > 0 }
+                && !entries[end].ToolInputPreparing
+                && string.Equals(entries[end].ToolRunId, entry.ToolRunId, StringComparison.Ordinal)
+                && entries[end].ToolLegacyTurn == entry.ToolLegacyTurn)
             {
                 end++;
             }
@@ -87,20 +328,16 @@ public static class ChatToolActivityPresentation
                 continue;
             }
 
-            var count = end - index;
-            if (count == 1)
-            {
-                rows.Add(Standalone(entry, sessionId, timelineGeneration));
-            }
-            else
-            {
-                var tools = entries.Skip(index).Take(count).ToArray();
-                rows.Add(new ChatToolActivityRow(
+            // As on the web, only two or more operations form a counted group; a lone call
+            // keeps its own row so its verb, target or subagent stays visible. Both share a key.
+            var tools = entries.Skip(index).Take(end - index).ToArray();
+            rows.Add(tools.Length == 1
+                ? Standalone(tools[0], sessionId, timelineGeneration)
+                : new ChatToolActivityRow(
                     ActivityKey(sessionId, timelineGeneration, tools[0].Id),
                     null,
                     tools,
                     Summarize(tools)));
-            }
 
             index = end;
         }
@@ -111,92 +348,188 @@ public static class ChatToolActivityPresentation
     public static string ActivityKey(string? sessionId, long timelineGeneration, string firstToolEntryId) =>
         $"thread:{sessionId ?? "none"}|generation:{timelineGeneration}|activity:{firstToolEntryId}";
 
+    /// <summary>Expansion key of one tool row, distinct from the group that starts with it.</summary>
+    public static string ToolRowKey(string? sessionId, long timelineGeneration, string toolEntryId) =>
+        $"thread:{sessionId ?? "none"}|generation:{timelineGeneration}|tool:{toolEntryId}";
+
+    /// <summary>Groups the completed-work narration into the same rows as the transcript.</summary>
+    public static IReadOnlyList<ChatToolActivityRow> ProjectWork(
+        IReadOnlyList<ChatTimelineItem> work,
+        string? sessionId,
+        long timelineGeneration) =>
+        ProjectActivity(work, sessionId, timelineGeneration, showToolCalls: true);
+
+    /// <summary>
+    /// Port of the web <c>groupToolCalls</c>: nests a call under its recorded
+    /// <c>parentToolCallId</c> within the same run only. Relationships are never guessed from
+    /// names or order; ambiguous identities stay unlinked and cycle members become roots.
+    /// </summary>
+    public static IReadOnlyList<ChatToolCallNode> GroupNested(IReadOnlyList<ChatTimelineItem> tools)
+    {
+        var identities = new Dictionary<(string Run, string Call), int>();
+        var ambiguous = new HashSet<(string Run, string Call)>();
+        for (var index = 0; index < tools.Count; index++)
+        {
+            if (tools[index] is { ToolRunId: { Length: > 0 } run, ToolCallId: { Length: > 0 } call } &&
+                !identities.TryAdd((run, call), index))
+                ambiguous.Add((run, call));
+        }
+        int? Resolve(string run, string call) =>
+            !ambiguous.Contains((run, call)) && identities.TryGetValue((run, call), out var index) ? index : null;
+
+        var parents = new int?[tools.Count];
+        for (var index = 0; index < tools.Count; index++)
+        {
+            var tool = tools[index];
+            if (tool.ToolRunId is not { Length: > 0 } run ||
+                tool.ToolParentCallId is not { Length: > 0 } parent ||
+                parent == tool.ToolCallId ||
+                tool.ToolCallId is { Length: > 0 } call && Resolve(run, call) != index)
+                continue;
+            parents[index] = Resolve(run, parent);
+        }
+
+        var visited = new bool[tools.Count];
+        for (var index = 0; index < tools.Count; index++)
+        {
+            var path = new List<int>();
+            int? current = index;
+            while (current is { } node && !visited[node])
+            {
+                visited[node] = true;
+                path.Add(node);
+                current = parents[node];
+            }
+            var cycleStart = current is { } repeated ? path.IndexOf(repeated) : -1;
+            if (cycleStart >= 0)
+            {
+                foreach (var member in path.Skip(cycleStart))
+                    parents[member] = null;
+            }
+        }
+
+        var children = tools.Select(static _ => new List<ChatToolCallNode>()).ToArray();
+        var nodes = tools.Select((tool, index) => new ChatToolCallNode(tool, children[index])).ToArray();
+        var roots = new List<ChatToolCallNode>();
+        for (var index = 0; index < tools.Count; index++)
+            (parents[index] is { } parent ? children[parent] : roots).Add(nodes[index]);
+        return roots;
+    }
+
+    /// <summary>
+    /// Counts operations per category, not distinct files, matching the web summary. A completed
+    /// call that wraps counted nested calls is not counted itself; its nested calls are. Routine
+    /// bookkeeping is left out unless nothing else remains, and only launches that started a
+    /// subagent count as subagents.
+    /// </summary>
     public static ChatToolActivitySummary Summarize(IReadOnlyList<ChatTimelineItem> tools)
     {
-        var categoryCounts = new Dictionary<ChatToolActivityCategory, int>();
-        var genericCount = 0;
-        var genericNames = new List<string>();
-        var genericNameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var knownPaths = new Dictionary<ChatToolActivityCategory, HashSet<string>>();
-        var pathCategoryCalls = new Dictionary<ChatToolActivityCategory, int>();
+        var summary = Summarize(tools, skipRoutine: true);
+        return summary.ToolCount > 0 || tools.Any(tool => tool.ToolActivityFacts?.IsCanonical == true)
+            ? summary : Summarize(tools, skipRoutine: false);
+    }
 
+    private static ChatToolActivitySummary Summarize(IReadOnlyList<ChatTimelineItem> tools, bool skipRoutine)
+    {
+        // Port of the web resolveCompletedActivityWrappers: a completed wrapper is replaced only
+        // by a nested call that stays counted, so a wrapper over routine calls still counts.
+        var authoritative = tools.Any(tool => tool.ToolActivityFacts?.IsCanonical == true);
+        var wrappers = new HashSet<ChatTimelineItem>(ReferenceEqualityComparer.Instance);
+        bool Shown(ChatToolCallNode node)
+        {
+            var childShown = false;
+            foreach (var child in node.Children)
+                childShown |= Shown(child);
+            var facts = node.Tool.ToolActivityFacts;
+            var visible = facts is not { HideFromChannelProgress: true } and not { SuppressChannelProgress: true } &&
+                (facts?.IsCanonical == true || !(skipRoutine && ChatToolRowPresentation.IsRoutine(node.Tool)));
+            if (childShown && node.Tool.ToolResult == ChatToolCallStatus.Success)
+                wrappers.Add(node.Tool);
+            return childShown || visible;
+        }
+        foreach (var root in GroupNested(tools))
+            Shown(root);
+
+        var categoryCounts = new Dictionary<ChatToolActivityCategory, int>();
+        var counted = 0;
+        var failed = 0;
+        var blocked = 0;
+        var skipped = 0;
+        var unknown = 0;
+        // Presentation-only dedup over the combined group. Reducer run/call identities stay distinct.
+        var canonical = tools.Where(tool => tool.ToolActivityFacts?.IsCanonical == true && tool.ToolActivityFacts.SuppressChannelProgress != true)
+            .GroupBy(tool => tool.ToolCallId ?? tool.Id, StringComparer.Ordinal)
+            .Select(group => group.Last()).ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var tool in tools)
         {
-            var category = Classify(tool.ToolName, tool.ToolArgs);
-            if (category is ChatToolActivityCategory.Read
-                or ChatToolActivityCategory.Edit
-                or ChatToolActivityCategory.Write)
-            {
-                pathCategoryCalls[category] = pathCategoryCalls.GetValueOrDefault(category) + 1;
-                var paths = ExtractPaths(tool.ToolArgs, tool.ToolName);
-                if (paths.Count > 0)
-                {
-                    if (!knownPaths.TryGetValue(category, out var categoryPaths))
-                    {
-                        categoryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        knownPaths[category] = categoryPaths;
-                    }
-
-                    categoryPaths.UnionWith(paths);
-                }
-            }
-            else if (category == ChatToolActivityCategory.Generic)
-            {
-                genericCount++;
-                var name = DisplayToolName(tool.ToolName);
-                if (!string.IsNullOrWhiteSpace(name) && genericNameSet.Add(name))
-                    genericNames.Add(name);
-            }
-            else
-            {
-                categoryCounts[category] = categoryCounts.GetValueOrDefault(category) + 1;
-            }
+            var facts = tool.ToolActivityFacts;
+            if (facts is { HideFromChannelProgress: true } or { SuppressChannelProgress: true } ||
+                (facts?.IsCanonical == true ? !canonical.Contains(tool)
+                    : authoritative || wrappers.Contains(tool) || skipRoutine && ChatToolRowPresentation.IsRoutine(tool)))
+                continue;
+            var category = facts?.CommandBearing == true ? ChatToolActivityCategory.Command
+                : facts?.IsCanonical == true ? ClassifyActivity(tool.ToolName)
+                : tool.ToolInputDetails?.Command is not null ? ChatToolActivityCategory.Command
+                    : Classify(tool.ToolName, tool.ToolArgs);
+            var outcome = Outcome(tool);
+            if (category == ChatToolActivityCategory.Subagent &&
+                (!ChatToolRowPresentation.IsSubagentLaunch(tool) || outcome is "failed" or "blocked" or "skipped"))
+                category = ChatToolActivityCategory.Generic;
+            categoryCounts[category] = categoryCounts.GetValueOrDefault(category) + 1;
+            counted++;
+            if (outcome == "failed") failed++;
+            else if (outcome == "blocked") blocked++;
+            else if (outcome == "skipped") skipped++;
+            else if (facts is { IsCanonical: true, AuthoritativeAbsence: false } && facts.UnpairedCall != true && outcome is null) unknown++;
         }
 
-        foreach (var category in new[]
-                 {
-                     ChatToolActivityCategory.Read,
-                     ChatToolActivityCategory.Edit,
-                     ChatToolActivityCategory.Write,
-                 })
-        {
-            var calls = pathCategoryCalls.GetValueOrDefault(category);
-            var count = knownPaths.TryGetValue(category, out var paths) && paths.Count > 0
-                ? paths.Count
-                : calls;
-            if (count > 0)
-                categoryCounts[category] = count;
-        }
-
-        var counts = new List<ChatToolActivityCount>();
-        foreach (var category in Enum.GetValues<ChatToolActivityCategory>())
-        {
-            if (category != ChatToolActivityCategory.Generic
-                && categoryCounts.TryGetValue(category, out var count))
-            {
-                counts.Add(new ChatToolActivityCount(category, count));
-            }
-        }
-
-        if (genericCount > 0)
-        {
-            counts.Add(new ChatToolActivityCount(
-                ChatToolActivityCategory.Generic,
-                genericCount,
-                genericNames.ToArray()));
-        }
-
+        var counts = Enum.GetValues<ChatToolActivityCategory>()
+            .Where(categoryCounts.ContainsKey)
+            .Select(category => new ChatToolActivityCount(category, categoryCounts[category]))
+            .ToArray();
         var newestRunning = tools.LastOrDefault(
-            static tool => tool.ToolResult is null or ChatToolCallStatus.InProgress);
-        return new ChatToolActivitySummary(
-            counts,
-            tools.Count,
-            newestRunning);
+            tool => (!authoritative || tool.ToolActivityFacts?.IsCanonical == true) && Outcome(tool) == "running" &&
+                tool.ToolActivityFacts is not { HideFromChannelProgress: true } &&
+                tool.ToolActivityFacts is not { SuppressChannelProgress: true });
+        return new ChatToolActivitySummary(counts, counted, newestRunning, failed, blocked, skipped, unknown);
     }
+
+    /// <summary>Display outcome facts do not change the reducer's execution outcome or admission.</summary>
+    internal static string? Outcome(ChatTimelineItem tool) => tool.ToolActivityFacts is { AuthoritativeAbsence: false } facts &&
+        (facts.IsCanonical || facts.Status is not null)
+        ? !facts.IsCanonical && tool.ToolResult == ChatToolCallStatus.Error
+            ? facts.Status == "blocked" ? "blocked" : "failed"
+            : !facts.IsCanonical && tool.ToolResult == ChatToolCallStatus.Interrupted ? null
+            : facts.Status == "running" && tool.ToolResult is ChatToolCallStatus.Success or ChatToolCallStatus.Error
+                ? tool.ToolResult == ChatToolCallStatus.Error ? "failed" : "completed" : facts.Status
+        : tool.ToolResult switch
+        {
+            null or ChatToolCallStatus.InProgress => "running",
+            ChatToolCallStatus.Success => "completed",
+            ChatToolCallStatus.Error => "failed",
+            _ => null,
+        };
+
+    // Canonical Gateway activity uses the same narrow category map as the web. Legacy tool rows
+    // retain their broader native aliases only when the producer supplied no activity facts.
+    private static ChatToolActivityCategory ClassifyActivity(string? toolName) => NormalizeToolName(toolName) switch
+    {
+        "sessions_spawn" => ChatToolActivityCategory.Subagent,
+        "exec" or "bash" or "shell" or "run_command" or "run_terminal_cmd" => ChatToolActivityCategory.Command,
+        "read" or "read_file" or "readfile" or "notebookread" or "notebook_read" => ChatToolActivityCategory.Read,
+        "edit" or "apply_patch" or "applypatch" or "patch" or "edit_file" or "multiedit" or "multi_edit" or
+            "notebookedit" or "notebook_edit" => ChatToolActivityCategory.Edit,
+        "write" or "write_file" or "create_file" => ChatToolActivityCategory.Write,
+        "grep" or "glob" or "find" or "ls" or "list" or "codebase_search" or "web_search" => ChatToolActivityCategory.Search,
+        "web_fetch" or "webfetch" or "fetch" => ChatToolActivityCategory.Fetch,
+        _ => ChatToolActivityCategory.Generic,
+    };
 
     public static ChatToolActivityCategory Classify(string? toolName, JsonObject? args = null)
     {
         var name = NormalizeToolName(toolName);
+        if (name == "sessions_spawn")
+            return ChatToolActivityCategory.Subagent;
         if (Matches(name, "str_replace_editor", "str_replace_based_edit_tool"))
         {
             var command = ReadString(args, "command")?.Trim().ToLowerInvariant();
@@ -229,32 +562,6 @@ public static class ChatToolActivityPresentation
         return ChatToolActivityCategory.Generic;
     }
 
-    public static IReadOnlyList<string> ExtractPaths(JsonObject? args, string? toolName = null)
-    {
-        if (args is null)
-            return [];
-
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (Matches(NormalizeToolName(toolName), "apply_patch", "applypatch", "patch"))
-        {
-            AddStructuredChangePaths(args, paths);
-            var patchText = ReadString(args, "patch")
-                ?? ReadString(args, "input")
-                ?? ReadString(args, "diff");
-            if (patchText is not null)
-                AddPatchTextPaths(patchText, paths);
-        }
-
-        foreach (var propertyName in s_pathPropertyNames)
-        {
-            if (!args.TryGetPropertyValue(propertyName, out var node) || node is null)
-                continue;
-            AddPathValues(node, paths);
-        }
-
-        return paths.ToArray();
-    }
-
     private static ChatToolActivityRow Standalone(
         ChatTimelineItem entry,
         string? sessionId,
@@ -267,273 +574,27 @@ public static class ChatToolActivityPresentation
             [],
             null);
 
-    private static void AddPathValues(JsonNode node, ISet<string> paths)
-    {
-        if (node is JsonArray array)
-        {
-            foreach (var child in array)
-            {
-                if (child is not null)
-                    AddPathValues(child, paths);
-            }
-            return;
-        }
-
-        if (node is JsonValue value
-            && value.TryGetValue<string>(out var path)
-            && !string.IsNullOrWhiteSpace(path))
-        {
-            paths.Add(path.Trim());
-        }
-    }
-
-    private static void AddStructuredChangePaths(JsonObject args, ISet<string> paths)
-    {
-        if (!args.TryGetPropertyValue("changes", out var changesNode)
-            || changesNode is not JsonArray changes)
-            return;
-
-        foreach (var changeNode in changes)
-        {
-            if (changeNode is not JsonObject change)
-                continue;
-
-            var target = change["kind"] is JsonObject kind
-                ? ReadString(kind, "move_path") ?? ReadString(kind, "movePath")
-                : null;
-            target ??= ReadString(change, "path");
-            AddNormalizedPath(target, paths);
-        }
-    }
-
-    private static void AddPatchTextPaths(string patchText, ISet<string> paths)
-    {
-        const int maxPatchCharacters = 2_000_000;
-        var bounded = patchText.Length <= maxPatchCharacters
-            ? patchText
-            : patchText[..maxPatchCharacters];
-        var lines = bounded.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-
-        AddCodexPatchPaths(lines, paths);
-        AddUnifiedDiffPaths(lines, paths);
-    }
-
-    private static void AddCodexPatchPaths(IReadOnlyList<string> lines, ISet<string> paths)
-    {
-        var insidePatch = false;
-        string? pendingUpdate = null;
-
-        void FlushUpdate()
-        {
-            AddNormalizedPath(pendingUpdate, paths);
-            pendingUpdate = null;
-        }
-
-        foreach (var line in lines)
-        {
-            if (line == "*** Begin Patch")
-            {
-                insidePatch = true;
-                continue;
-            }
-            if (!insidePatch)
-                continue;
-            if (line == "*** End Patch")
-            {
-                FlushUpdate();
-                break;
-            }
-            if (line.StartsWith("*** Update File: ", StringComparison.Ordinal))
-            {
-                FlushUpdate();
-                pendingUpdate = line["*** Update File: ".Length..];
-            }
-            else if (line.StartsWith("*** Move to: ", StringComparison.Ordinal)
-                     && pendingUpdate is not null)
-            {
-                pendingUpdate = line["*** Move to: ".Length..];
-            }
-            else if (line.StartsWith("*** Add File: ", StringComparison.Ordinal))
-            {
-                FlushUpdate();
-                AddNormalizedPath(line["*** Add File: ".Length..], paths);
-            }
-            else if (line.StartsWith("*** Delete File: ", StringComparison.Ordinal))
-            {
-                FlushUpdate();
-                AddNormalizedPath(line["*** Delete File: ".Length..], paths);
-            }
-        }
-
-        FlushUpdate();
-    }
-
-    private static void AddUnifiedDiffPaths(IReadOnlyList<string> lines, ISet<string> paths)
-    {
-        string? blockOld = null;
-        string? blockNew = null;
-        string? headerOld = null;
-        string? headerNew = null;
-
-        void FlushBlock()
-        {
-            AddNormalizedPath(
-                string.Equals(headerNew, "/dev/null", StringComparison.Ordinal)
-                    ? headerOld ?? blockOld
-                    : headerNew ?? blockNew,
-                paths);
-            blockOld = blockNew = headerOld = headerNew = null;
-        }
-
-        for (var index = 0; index < lines.Count; index++)
-        {
-            var line = lines[index];
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                FlushBlock();
-                var (oldPath, newPath) = ParseGitDiffPathPair(line["diff --git ".Length..]);
-                if (oldPath is not null && newPath is not null)
-                {
-                    blockOld = StripDiffPrefix(oldPath);
-                    blockNew = StripDiffPrefix(newPath);
-                }
-                continue;
-            }
-
-            if (line.StartsWith("rename to ", StringComparison.Ordinal))
-            {
-                blockNew = ParseGitMetadataPath(line["rename to ".Length..]);
-                continue;
-            }
-
-            if (line.StartsWith("copy to ", StringComparison.Ordinal))
-            {
-                blockNew = ParseGitMetadataPath(line["copy to ".Length..]);
-                continue;
-            }
-
-            if (line.StartsWith("--- ", StringComparison.Ordinal)
-                && index + 1 < lines.Count
-                && lines[index + 1].StartsWith("+++ ", StringComparison.Ordinal))
-            {
-                var oldPath = ParseUnifiedHeaderPath(line[4..]);
-                var newPath = ParseUnifiedHeaderPath(lines[++index][4..]);
-                if (blockOld is not null || blockNew is not null)
-                {
-                    headerOld = oldPath;
-                    headerNew = newPath;
-                }
-                else
-                {
-                    AddNormalizedPath(
-                        string.Equals(newPath, "/dev/null", StringComparison.Ordinal)
-                            ? oldPath
-                            : newPath,
-                        paths);
-                }
-            }
-        }
-
-        FlushBlock();
-    }
-
-    private static string? ParseUnifiedHeaderPath(string value)
-    {
-        var path = ParseGitMetadataPath(value.Split('\t', 2)[0]);
-        if (path.Length == 0)
-            return null;
-        return string.Equals(path, "/dev/null", StringComparison.Ordinal)
-            ? path
-            : StripDiffPrefix(path);
-    }
-
-    private static (string? OldPath, string? NewPath) ParseGitDiffPathPair(string value)
-    {
-        var offset = 0;
-
-        string? ReadPath()
-        {
-            while (offset < value.Length && value[offset] == ' ')
-                offset++;
-            if (offset >= value.Length)
-                return null;
-
-            if (value[offset] != '"')
-            {
-                var start = offset;
-                while (offset < value.Length && value[offset] != ' ')
-                    offset++;
-                return value[start..offset];
-            }
-
-            var path = new StringBuilder();
-            offset++;
-            var escaped = false;
-            while (offset < value.Length)
-            {
-                var character = value[offset++];
-                if (!escaped && character == '"')
-                    return path.ToString();
-                if (!escaped && character == '\\')
-                {
-                    escaped = true;
-                    path.Append(character);
-                    continue;
-                }
-                escaped = false;
-                path.Append(character);
-            }
-            return null;
-        }
-
-        return (ReadPath(), ReadPath());
-    }
-
-    private static string ParseGitMetadataPath(string value)
-    {
-        var path = value.Trim();
-        return path.Length >= 2 && path[0] == '"' && path[^1] == '"'
-            ? path[1..^1]
-            : path;
-    }
-
-    private static string StripDiffPrefix(string path) =>
-        path.StartsWith("a/", StringComparison.Ordinal) || path.StartsWith("b/", StringComparison.Ordinal)
-            ? path[2..]
-            : path;
-
-    private static void AddNormalizedPath(string? path, ISet<string> paths)
-    {
-        if (string.IsNullOrWhiteSpace(path)
-            || string.Equals(path.Trim(), "/dev/null", StringComparison.Ordinal))
-            return;
-        paths.Add(path.Trim());
-    }
-
     private static string NormalizeToolName(string? toolName)
     {
         var name = (toolName ?? string.Empty).Trim().ToLowerInvariant();
-        foreach (var prefix in new[] { "functions.", "tools.", "mcp." })
+        ReadOnlySpan<string> prefixes = ["functions.", "tools.", "mcp."];
+        foreach (var prefix in prefixes)
         {
             if (name.StartsWith(prefix, StringComparison.Ordinal))
                 name = name[prefix.Length..];
         }
-        return name.Replace('-', '_');
+        return name.Replace('-', '_').Replace(' ', '_');
     }
 
-    private static bool Matches(string name, params string[] aliases) =>
-        aliases.Any(alias =>
-            string.Equals(name, alias, StringComparison.Ordinal)
-            || name.EndsWith($".{alias}", StringComparison.Ordinal)
-            || name.EndsWith($"_{alias}", StringComparison.Ordinal));
-
-    private static string? DisplayToolName(string? toolName)
+    private static bool Matches(string name, params ReadOnlySpan<string> aliases)
     {
-        var name = (toolName ?? string.Empty).Trim();
-        if (name.Length == 0)
-            return null;
-        var separator = Math.Max(name.LastIndexOf('.'), name.LastIndexOf('/'));
-        return separator >= 0 && separator + 1 < name.Length ? name[(separator + 1)..] : name;
+        foreach (var alias in aliases)
+        {
+            if (name.EndsWith(alias, StringComparison.Ordinal)
+                && (name.Length == alias.Length || name[name.Length - alias.Length - 1] is '.' or '_'))
+                return true;
+        }
+        return false;
     }
 
     private static string? ReadString(JsonObject? args, string propertyName) =>
@@ -560,10 +621,13 @@ public sealed record ChatToolActivityFormatTemplates(
     string FetchMany,
     string GenericOne,
     string GenericMany,
-    string GenericNamed,
-    string GenericNamedRepeated,
     string Running,
-    string ToolFallback);
+    string ToolFallback,
+    string SubagentOne = "{0} subagent",
+    string SubagentMany = "{0} subagents",
+    string FailedCount = "{0} failed",
+    string RawDetails = "Raw details",
+    string BlockedCount = "{0} blocked", string SkippedCount = "{0} skipped", string UnknownCount = "{0} unknown");
 
 /// <summary>Pure localized-template formatter matching the web tool-group summary policy.</summary>
 public static class ChatToolActivityFormatter
@@ -572,43 +636,20 @@ public static class ChatToolActivityFormatter
         ChatToolActivitySummary summary,
         ChatToolActivityFormatTemplates templates)
     {
-        if (summary.NewestRunningTool is { } running)
-        {
-            return string.Format(
-                CultureInfo.CurrentCulture,
-                templates.Running,
-                string.IsNullOrWhiteSpace(running.ToolName)
-                    ? templates.ToolFallback
-                    : running.ToolName);
-        }
-
-        var segments = summary.Counts.Select(count => FormatCount(count, templates)).ToArray();
-        var label = string.Join(", ", segments);
-        if (label.Length == 0)
-            return string.Empty;
-
-        return char.ToUpper(label[0], CultureInfo.CurrentCulture) + label[1..];
+        // Like the web group summary, failures follow the counts as their own outcome.
+        var parts = summary.Counts.Select(count => FormatCount(count, templates)).ToList();
+        if (summary.FailedCount > 0)
+            parts.Add(string.Format(CultureInfo.CurrentCulture, templates.FailedCount, summary.FailedCount));
+        if (summary.BlockedCount > 0) parts.Add(string.Format(CultureInfo.CurrentCulture, templates.BlockedCount, summary.BlockedCount));
+        if (summary.SkippedCount > 0) parts.Add(string.Format(CultureInfo.CurrentCulture, templates.SkippedCount, summary.SkippedCount));
+        if (summary.UnknownCount > 0) parts.Add(string.Format(CultureInfo.CurrentCulture, templates.UnknownCount, summary.UnknownCount));
+        return parts.Count > 0 ? string.Join(" · ", parts) : templates.RawDetails;
     }
 
     private static string FormatCount(
         ChatToolActivityCount count,
         ChatToolActivityFormatTemplates templates)
     {
-        if (count.Category == ChatToolActivityCategory.Generic)
-        {
-            var names = count.ToolNames ?? [];
-            if (names.Count is > 0 and <= 2)
-            {
-                return string.Format(
-                    CultureInfo.CurrentCulture,
-                    count.Count > names.Count
-                        ? templates.GenericNamedRepeated
-                        : templates.GenericNamed,
-                    count.Count,
-                    string.Join(", ", names));
-            }
-        }
-
         var template = (count.Category, count.Count == 1) switch
         {
             (ChatToolActivityCategory.Command, true) => templates.CommandOne,
@@ -623,6 +664,8 @@ public static class ChatToolActivityFormatter
             (ChatToolActivityCategory.Search, false) => templates.SearchMany,
             (ChatToolActivityCategory.Fetch, true) => templates.FetchOne,
             (ChatToolActivityCategory.Fetch, false) => templates.FetchMany,
+            (ChatToolActivityCategory.Subagent, true) => templates.SubagentOne,
+            (ChatToolActivityCategory.Subagent, false) => templates.SubagentMany,
             (_, true) => templates.GenericOne,
             _ => templates.GenericMany,
         };
@@ -639,6 +682,9 @@ public sealed class ChatToolActivityExpansionState
     private int _collapseVersion;
 
     public bool IsExpanded(string key, ChatToolActivitySummary summary, int collapseVersion)
+        => IsExpanded(key, collapseVersion);
+
+    public bool IsExpanded(string key, int collapseVersion)
     {
         ResetIfNeeded(collapseVersion);
         return _overrides.TryGetValue(key, out var value) && value;
@@ -650,11 +696,127 @@ public sealed class ChatToolActivityExpansionState
         _overrides[key] = isExpanded;
     }
 
+    /// <summary>
+    /// True once the user has opened or closed this row since the last collapse-all, so content
+    /// built on first open is kept (and reused) when the row is closed and reopened.
+    /// </summary>
+    public bool HasChoice(string key, int collapseVersion)
+    {
+        ResetIfNeeded(collapseVersion);
+        return _overrides.ContainsKey(key);
+    }
+
     private void ResetIfNeeded(int collapseVersion)
     {
         if (_collapseVersion == collapseVersion)
             return;
         _collapseVersion = collapseVersion;
         _overrides.Clear();
+    }
+}
+
+/// <summary>Admits completed-work entrances once, excluding initial and replacement history.</summary>
+public sealed class ChatToolActivityMotionState
+{
+    private (string? Session, long Generation, long HistoryRevision)? _scope;
+    private HashSet<string> _keys = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Returns the keys, in display order, that arrived at the conversation's tail since the
+    /// previous update. Rows above the newest already shown row (an older page) never enter.
+    /// A history refresh of the same thread keeps entrances for rows it appends after rows that
+    /// stayed, such as a recovered final reply; a refresh that keeps none replaced the history.
+    /// </summary>
+    /// <param name="admitInitial">
+    /// The first ready update follows an authoritatively empty conversation (for example the
+    /// welcome screen's first send), so its rows are new rather than loaded history.
+    /// </param>
+    public IReadOnlySet<string> Update(
+        IEnumerable<string> orderedKeys,
+        string? sessionId,
+        long generation,
+        long historyRevision,
+        bool historyReady = true,
+        bool admitInitial = false,
+        IEnumerable<string>? eligibleKeys = null)
+    {
+        var entering = new HashSet<string>(StringComparer.Ordinal);
+        if (!historyReady)
+        {
+            _scope = null;
+            _keys.Clear();
+            return entering;
+        }
+        var scope = (sessionId, generation, historyRevision);
+        var ordered = orderedKeys.Distinct(StringComparer.Ordinal).ToList();
+        var eligible = eligibleKeys?.ToHashSet(StringComparer.Ordinal);
+        var lastKnown = ordered.FindLastIndex(_keys.Contains);
+        var sameThread = _scope is { } previous &&
+            previous.Session == sessionId && previous.Generation == generation;
+        if (_scope == scope || sameThread && lastKnown >= 0 || _scope is null && admitInitial)
+        {
+            for (var index = lastKnown + 1; index < ordered.Count; index++)
+            {
+                if (eligible is null || eligible.Contains(ordered[index]))
+                    entering.Add(ordered[index]);
+            }
+        }
+        _scope = scope;
+        _keys = ordered.ToHashSet(StringComparer.Ordinal);
+        return entering;
+    }
+}
+
+/// <summary>Tracks independently timed close holds for each tool-detail disclosure.</summary>
+internal sealed class ChatToolDetailsCloseState
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, int> _versions = new(StringComparer.Ordinal);
+    private HashSet<string> _closingKeys = new(StringComparer.Ordinal);
+    private int _revision;
+
+    internal int Revision
+    {
+        get
+        {
+            lock (_gate)
+                return _revision;
+        }
+    }
+
+    internal int SetClosing(string key, bool closing)
+    {
+        lock (_gate)
+        {
+            var version = ++_revision;
+            _versions[key] = version;
+            var next = new HashSet<string>(_closingKeys, StringComparer.Ordinal);
+            if (closing)
+                next.Add(key);
+            else
+                next.Remove(key);
+            _closingKeys = next;
+            return version;
+        }
+    }
+
+    internal IReadOnlySet<string> Snapshot()
+    {
+        lock (_gate)
+            return new HashSet<string>(_closingKeys, StringComparer.Ordinal);
+    }
+
+    internal bool CompleteClose(string key, int version)
+    {
+        lock (_gate)
+        {
+            if (!_versions.TryGetValue(key, out var current) || current != version || !_closingKeys.Contains(key))
+                return false;
+            var next = new HashSet<string>(_closingKeys, StringComparer.Ordinal);
+            next.Remove(key);
+            _closingKeys = next;
+            _revision++;
+            return true;
+        }
     }
 }

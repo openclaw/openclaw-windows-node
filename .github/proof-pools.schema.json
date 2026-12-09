@@ -55,7 +55,7 @@
       ],
       "properties": {
         "prBodySection": {
-          "const": "Required proof pools"
+          "const": "Evidence"
         },
         "noneValue": {
           "const": "none"

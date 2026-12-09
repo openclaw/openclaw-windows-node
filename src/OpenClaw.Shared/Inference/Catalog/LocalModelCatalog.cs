@@ -1,3 +1,12 @@
+// <summary>
+// Owns the immutable, pinned model recipes and launch profiles offered by Local AI. Fresh selection
+// uses current entries only, while receipt validation may resolve legacy pins without re-offering them.
+// Usage:
+//   LocalModelInfo? model = LocalModelCatalog.Find(modelId);
+//   var profiles = LocalModelCatalog.GetProfiles(model!);
+//   long bytes = LocalModelCatalog.TotalDownloadSizeBytes(model!);
+// </summary>
+
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 
@@ -126,6 +135,9 @@ public sealed record LocalModelRunRecipe
     public PinnedArtifact? VisionProjector { get; }
 }
 
+/// <summary>The reasoning effort vocabulary verified for a managed model template.</summary>
+public enum LocalModelReasoningProfile { Unspecified, Qwen38, QwenOnOff }
+
 /// <summary>A downloadable GGUF model and its deterministic llama-server recipe.</summary>
 public sealed record LocalModelInfo(
     string Id,
@@ -140,7 +152,9 @@ public sealed record LocalModelInfo(
     int RecommendationPriority = 0,
     string RuntimeFamily = "llama.cpp",
     long MinimumSystemMemoryBytes = 0,
-    long MinimumFreeDiskBytes = 0);
+    long MinimumFreeDiskBytes = 0,
+    LocalCustomModelRecipe? CustomRecipe = null,
+    LocalModelReasoningProfile ReasoningProfile = LocalModelReasoningProfile.Unspecified);
 
 /// <summary>The capacity-sensitive settings selected for one model launch.</summary>
 public sealed record LocalInferenceRunProfile
@@ -178,7 +192,9 @@ public sealed record LocalInferenceRunProfile
     public long RuntimeWorkspaceBytes { get; }
 }
 
-/// <summary>Immutable Hugging Face model pins offered by the Windows local inference flow.</summary>
+/// <summary>
+/// Provides pinned Local AI models, profiles, and receipt-aware lookup helpers.
+/// </summary>
 public static partial class LocalModelCatalog
 {
     public const string Bonsai2ModelId = "bonsai-2-27b-ptq1-0";
@@ -258,7 +274,8 @@ public static partial class LocalModelCatalog
                 IsDefault: true,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
-                RecommendationPriority: 400),
+                RecommendationPriority: 400,
+                ReasoningProfile: LocalModelReasoningProfile.Qwen38),
             new LocalModelInfo(
                 Qwen35BModelId,
                 "Qwen3.6 35B-A3B (UD-Q4_K_M)",
@@ -278,7 +295,8 @@ public static partial class LocalModelCatalog
                 IsDefault: false,
                 IsExplicitAlternative: true,
                 SupportsVision: false,
-                RecommendationPriority: 300),
+                RecommendationPriority: 300,
+                ReasoningProfile: LocalModelReasoningProfile.QwenOnOff),
             new LocalModelInfo(
                 Qwen27BModelId,
                 "Qwen3.6 27B (Q4_K_M)",
@@ -297,7 +315,8 @@ public static partial class LocalModelCatalog
                 IsDefault: false,
                 IsExplicitAlternative: true,
                 SupportsVision: false,
-                RecommendationPriority: 200),
+                RecommendationPriority: 200,
+                ReasoningProfile: LocalModelReasoningProfile.QwenOnOff),
             // RTX Spark SKU recipes below, offered by RtxSparkInferenceSelector
             // keyed off the detected Spark unified-memory SKU. RecommendationPriority: 0
             // alone does not exclude a model from the generic dGPU default pick --
@@ -325,7 +344,8 @@ public static partial class LocalModelCatalog
                 IsDefault: false,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
-                RecommendationPriority: 0),
+                RecommendationPriority: 0,
+                ReasoningProfile: LocalModelReasoningProfile.QwenOnOff),
             new LocalModelInfo(
                 Qwen38_27B_DFlashModelId,
                 "Qwen3.8 27B (UD-Q4_K_M, DFlash)",
@@ -354,7 +374,8 @@ public static partial class LocalModelCatalog
                 IsDefault: false,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
-                RecommendationPriority: 0),
+                RecommendationPriority: 0,
+                ReasoningProfile: LocalModelReasoningProfile.Qwen38),
             new LocalModelInfo(
                 Bonsai2ModelId,
                 "Bonsai 2 27B (PTQ1_0, experimental)",
@@ -410,7 +431,8 @@ public static partial class LocalModelCatalog
                 IsDefault: false,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
-                RecommendationPriority: 0),
+                RecommendationPriority: 0,
+                ReasoningProfile: LocalModelReasoningProfile.QwenOnOff),
             new LocalModelInfo(
                 Qwen35B_IQ4XSModelId,
                 "Qwen3.6 35B-A3B (UD-IQ4_XS)",
@@ -430,7 +452,8 @@ public static partial class LocalModelCatalog
                 IsDefault: false,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
-                RecommendationPriority: 0),
+                RecommendationPriority: 0,
+                ReasoningProfile: LocalModelReasoningProfile.QwenOnOff),
         });
 
     private static readonly IReadOnlyDictionary<string, ReadOnlyCollection<LocalInferenceRunProfile>>
@@ -467,20 +490,33 @@ public static partial class LocalModelCatalog
 
     public static IReadOnlyList<LocalModelInfo> ExplicitAlternatives => s_explicitAlternatives;
 
+    /// <summary>Returns the supported profiles for a catalog or receipt-backed custom model.</summary>
     public static IReadOnlyList<LocalInferenceRunProfile> GetProfiles(LocalModelInfo model)
     {
         ArgumentNullException.ThrowIfNull(model);
+        if (model.CustomRecipe is { } custom)
+            return LocalCustomModel.GetProfiles(custom);
         return s_profilesByModel.TryGetValue(model.Id, out ReadOnlyCollection<LocalInferenceRunProfile>? profiles)
             ? profiles
             : throw new ArgumentException("The model is not part of the local inference catalog.", nameof(model));
     }
 
+    /// <summary>
+    /// True when an installed receipt must be re-evaluated against its recorded plan
+    /// rather than re-selected from the catalog (Bolt's fixed tiers, custom models).
+    /// </summary>
+    public static bool RequiresRecordedProfile(string? id) =>
+        string.Equals(id, NemotronBoltModelId, StringComparison.OrdinalIgnoreCase) ||
+        LocalCustomModel.IsCustomId(id);
+
+    /// <summary>Finds a profile by its stable receipt identifier.</summary>
     public static LocalInferenceRunProfile? FindProfile(LocalModelInfo model, string? profileId) =>
         string.IsNullOrWhiteSpace(profileId)
             ? null
             : GetProfiles(model).SingleOrDefault(profile =>
                 string.Equals(profile.Id, profileId, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Finds a profile by its persisted capacity and cache-precision settings.</summary>
     public static LocalInferenceRunProfile? FindProfile(
         LocalModelInfo model,
         int contextTokens,
@@ -495,6 +531,7 @@ public static partial class LocalModelCatalog
             profile.DraftKeyCachePrecision == draftKeyCachePrecision &&
             profile.DraftValueCachePrecision == draftValueCachePrecision);
 
+    /// <summary>Converts a cache precision to the llama-server command-line value.</summary>
     public static string ToLlamaServerCacheType(KvCachePrecision precision) => precision switch
     {
         KvCachePrecision.F16 => "f16",
@@ -502,6 +539,7 @@ public static partial class LocalModelCatalog
         _ => throw new ArgumentOutOfRangeException(nameof(precision)),
     };
 
+    /// <summary>Converts a cache precision to its user-facing display value.</summary>
     public static string ToDisplayCacheType(KvCachePrecision precision) => precision switch
     {
         KvCachePrecision.F16 => "F16",
@@ -509,6 +547,7 @@ public static partial class LocalModelCatalog
         _ => throw new ArgumentOutOfRangeException(nameof(precision)),
     };
 
+    /// <summary>Finds a model currently offered for fresh Local AI selection.</summary>
     public static LocalModelInfo? Find(string? id) =>
         string.IsNullOrWhiteSpace(id)
             ? null

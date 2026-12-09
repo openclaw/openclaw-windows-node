@@ -8,6 +8,19 @@ namespace OpenClaw.Connection.Tests;
 
 public class OperatorScopeHelperTests
 {
+    [Theory]
+    [InlineData("operator.read")]
+    [InlineData("operator.write")]
+    [InlineData("operator.admin")]
+    public void SatisfiesRead_UsesGatewayScopeImplications(string grantedScope) =>
+        Assert.True(OperatorScopeHelper.Satisfies([grantedScope], "operator.read"));
+
+    [Theory]
+    [InlineData("operator.pairing")]
+    [InlineData("node.invoke")]
+    public void SatisfiesRead_RejectsUnrelatedScopes(string grantedScope) =>
+        Assert.False(OperatorScopeHelper.Satisfies([grantedScope], "operator.read"));
+
     // ─── CanApproveDevices ───
 
     [Fact]
@@ -384,7 +397,7 @@ public class ChatNavigationReadinessTests
         public Task ConnectAsync(string? gatewayId = null) => Task.CompletedTask;
         public Task ConnectNodeOnlyAsync(string? gatewayId = null) => Task.CompletedTask;
         public Task DisconnectAsync() => Task.CompletedTask;
-        public Task DisconnectByUserAsync() => Task.CompletedTask;
+        public Task DisconnectByUserAsync(string? gatewayId = null) => Task.CompletedTask;
         public Task ReconnectAsync() => Task.CompletedTask;
         public Task<bool> ReconnectIfCurrentAsync(string gatewayId, CancellationToken cancellationToken = default) =>
             Task.FromResult(true);

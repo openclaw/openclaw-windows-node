@@ -17,7 +17,8 @@ public sealed class NativeGatewaySetupSession(
     NativeGatewayPackage package,
     IReadOnlyDictionary<string, string> environment,
     INativeGatewaySetupHost host,
-    INativeGatewayRuntime runtime) : IAsyncDisposable
+    INativeGatewayRuntime runtime,
+    TimeProvider? timeProvider = null) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -26,8 +27,40 @@ public sealed class NativeGatewaySetupSession(
     private bool _optionalSetupDeferred;
     private bool _disposed;
     private bool _published;
+    private bool _finalizationAdmitted;
     private string? _identityBinding;
     private IDisposable? _terminal;
+    // A logger can span replacement sessions after Retry.
+    private static long s_connectionAttempt;
+    private long? _admissionStartedAt;
+    internal TimeProvider AdmissionTimeProvider { get; } = timeProvider ?? TimeProvider.System;
+
+    internal TimeSpan BeginAdmission()
+    {
+        _admissionStartedAt ??= AdmissionTimeProvider.GetTimestamp();
+        return GetAdmissionRemaining()!.Value;
+    }
+
+    internal TimeSpan? GetAdmissionRemaining()
+    {
+        if (_admissionStartedAt is not { } startedAt)
+            return null;
+
+        var remaining = IsolatedGatewayRuntime.AdmissionTimeout -
+            AdmissionTimeProvider.GetElapsedTime(startedAt);
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+    }
+
+    internal void EndAdmission() => _admissionStartedAt = null;
+
+    internal long NextConnectionAttempt() => Interlocked.Increment(ref s_connectionAttempt);
+
+    internal void ReportHandshakeObservation(long connectionAttempt, GatewayHandshakeObservation observation)
+    {
+        if (!_disposed && !_lifetime.IsCancellationRequested)
+            host.ReportHandshakeObservation(connectionAttempt, observation);
+    }
+
     public GatewayRecord Record { get; private set; } = record;
     public bool IsIsolated => draft.Contract == NativeGatewayContract.IsolatedSessionV1;
     public bool IsPublished => _published;
@@ -64,18 +97,81 @@ public sealed class NativeGatewaySetupSession(
         await AuthorizeAsync(cancellationToken);
     }
 
-    internal async Task PrepareAsync(CancellationToken cancellationToken)
+    internal async Task PrepareConnectionForAdmissionAsync(CancellationToken cancellationToken)
     {
-        await _gate.WaitAsync(cancellationToken);
+        if (_published || IsIsolated || File.Exists(ReloadBackupPath))
+            return;
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        await _gate.WaitAsync(linked.Token);
         try
         {
-            if (!IsIsolated)
-                SuspendReload();
-            await host.ValidateConfigurationAsync(package, environment, cancellationToken);
-            await AuthorizeCoreAsync(cancellationToken);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await PrepareRestartCoreAsync(linked.Token);
         }
         finally { _gate.Release(); }
     }
+
+    internal async Task PrepareAsync(CancellationToken cancellationToken)
+    {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        await _gate.WaitAsync(operation.Token);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!IsIsolated)
+                SuspendReload();
+            await ValidateConfigurationAsync(operation.Token);
+            await AuthorizeWithinAdmissionBudgetAsync(operation.Token);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ValidateConfigurationAsync(CancellationToken cancellationToken)
+    {
+        using var deadline = new CancellationTokenSource(
+            NativeGatewaySetupService.ConfigurationValidationTimeout, AdmissionTimeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        try
+        {
+            await host.ValidateConfigurationAsync(package, environment, linked.Token);
+            linked.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException error) when (
+            deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested &&
+            !_lifetime.IsCancellationRequested)
+        {
+            int seconds = (int)NativeGatewaySetupService.ConfigurationValidationTimeout.TotalSeconds;
+            throw new TimeoutException(
+                $"Native Gateway configuration validation exceeded its {seconds}-second budget.", error);
+        }
+    }
+
+    private async Task AuthorizeWithinAdmissionBudgetAsync(CancellationToken cancellationToken)
+    {
+        var remaining = BeginAdmission();
+        if (remaining == TimeSpan.Zero)
+            throw CreateAdmissionTimeout();
+
+        using var deadline = new CancellationTokenSource(remaining, AdmissionTimeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _lifetime.Token, deadline.Token);
+        try
+        {
+            await AuthorizeCoreAsync(linked.Token);
+        }
+        catch (OperationCanceledException error) when (
+            deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested &&
+            !_lifetime.IsCancellationRequested)
+        {
+            throw CreateAdmissionTimeout(error);
+        }
+    }
+
+    private static TimeoutException CreateAdmissionTimeout(Exception? innerException = null) =>
+        new($"The native Gateway admission budget of " +
+            $"{IsolatedGatewayRuntime.AdmissionTimeout.TotalSeconds:0} seconds expired after configuration validation.",
+            innerException);
 
     public async Task AuthorizeAsync(CancellationToken cancellationToken)
     {
@@ -191,8 +287,12 @@ public sealed class NativeGatewaySetupSession(
         await runtime.EnsureRunningAsync(Record, cancellationToken);
         host.ReportProgress(NativeGatewaySetupStage.VerifyingEndpoint);
         var provenance = await runtime.InspectAsync(Record, cancellationToken);
+        if (NativeGatewayEndpointSecurity.IsInspectionUnavailable(provenance))
+            throw new NativeGatewayListenerException(provenance);
         if (provenance.Kind != GatewayEndpointProvenanceKind.ExpectedManagedGateway)
-            throw new InvalidOperationException("Native gateway ownership could not be verified. No credential was sent.");
+            throw new InvalidOperationException(provenance.Detail is { Length: > 0 } detail
+                ? $"Native gateway ownership could not be verified. No credential was sent. {detail}"
+                : "Native gateway ownership could not be verified. No credential was sent.");
         cancellationToken.ThrowIfCancellationRequested();
     }
 
@@ -252,7 +352,7 @@ public sealed class NativeGatewaySetupSession(
         return await VerifyConnectionAsync(connection, expected, ct, progress);
     }
 
-    private static async Task<SetupVerifiedNativeRoute> VerifyConnectionAsync(
+    private async Task<SetupVerifiedNativeRoute> VerifyConnectionAsync(
         NativeGatewaySetupConnection connection, GatewayAiSetupCompletion expected, CancellationToken ct,
         IProgress<SetupLoadingStep>? progress = null)
     {
@@ -260,7 +360,7 @@ public sealed class NativeGatewaySetupSession(
         var client = new GatewayAiSetupClient(connection, expected.ModelRef, expected.Intent, expected.RequiresManagedLocalAi);
         progress?.Report(SetupLoadingStep.VerifyModel);
         var result = new SetupVerifiedNativeRoute(
-            await SetupNativeCompletionVerifier.VerifyModelAsync(client, expected.ModelRef, ct),
+            await SetupNativeCompletionVerifier.VerifyModelAsync(client, expected.ModelRef, ct, AdmissionTimeProvider),
             connection.Route.SessionKey ?? "");
         SetupNativeVerification.RequireSame(expected, result);
         return result;
@@ -272,23 +372,28 @@ public sealed class NativeGatewaySetupSession(
         await _gate.WaitAsync(linked.Token);
         try
         {
-            BeginWizard();
-            _terminal?.Dispose();
-            _terminal = null;
-            if (!IsIsolated)
-                await runtime.StopAsync(linked.Token);
-            // Upstream may have changed configuration before an error. Validate before restart.
-            if (!IsIsolated)
-            {
-                Record = NativeGatewaySetupService.ReadConfiguredRecord(draft, File.ReadAllText(ConfigPath));
-                SuspendReload();
-            }
-            await host.ValidateConfigurationAsync(package, environment, linked.Token);
+            await PrepareRestartCoreAsync(linked.Token);
             if (IsIsolated)
                 await runtime.RestartAsync(Record, linked.Token);
             await AuthorizeCoreAsync(linked.Token);
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task PrepareRestartCoreAsync(CancellationToken cancellationToken)
+    {
+        BeginWizard();
+        _terminal?.Dispose();
+        _terminal = null;
+        if (!IsIsolated)
+            await runtime.StopAsync(cancellationToken);
+        // Upstream may have changed configuration before an error. Validate before restart.
+        if (!IsIsolated)
+        {
+            Record = NativeGatewaySetupService.ReadConfiguredRecord(draft, File.ReadAllText(ConfigPath));
+            SuspendReload();
+        }
+        await ValidateConfigurationAsync(cancellationToken);
     }
 
     public void MarkWizardCompleted() => _wizardCompleted = true;
@@ -315,6 +420,67 @@ public sealed class NativeGatewaySetupSession(
         return CompleteCoreAsync(cancellationToken, capabilities, proof, afterVerification, progress);
     }
 
+    private async Task<(NativeGatewaySetupConnection Connection, long Generation)> ConnectHealthyForFinalizationAsync(
+        GatewayAiSetupCompletion proof, CancellationToken ct, IProgress<SetupLoadingStep>? progress)
+    {
+        var remaining = BeginAdmission();
+        var startedAt = AdmissionTimeProvider.GetTimestamp();
+        using var deadline = new CancellationTokenSource(remaining, AdmissionTimeProvider);
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        NativeGatewaySetupConnection? connection = null;
+        try
+        {
+            if (remaining == TimeSpan.Zero)
+                throw CreateAdmissionTimeout();
+            progress?.Report(SetupLoadingStep.ConnectGateway);
+            await AuthorizeCoreAsync(bounded.Token);
+            connection = await NativeGatewaySetupConnection.ConnectForFinalizationAsync(
+                this, AuthorizeCoreAsync, bounded.Token, progress);
+            SetupNativeVerification.RequireRoute(proof, connection.Route);
+            var generation = connection.Generation;
+            progress?.Report(SetupLoadingStep.CheckHealth);
+            bounded.Token.ThrowIfCancellationRequested();
+            var healthBudget = remaining - AdmissionTimeProvider.GetElapsedTime(startedAt);
+            if (healthBudget <= TimeSpan.Zero)
+                throw CreateAdmissionTimeout();
+            var timeoutMs = (int)Math.Min(
+                NativeGatewayCliTimeout.ResolveTimeout().TotalMilliseconds, healthBudget.TotalMilliseconds);
+            // Match gateway health --json: authenticated health without an active probe.
+            await connection.RequestAsync("health", new { }, Math.Max(1, timeoutMs), bounded.Token);
+            bounded.Token.ThrowIfCancellationRequested();
+            if (AdmissionTimeProvider.GetElapsedTime(startedAt) >= remaining)
+                throw CreateAdmissionTimeout();
+            RequireFinalizationGeneration(connection, generation);
+            return (connection, generation);
+        }
+        catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            if (connection is not null)
+                await connection.DisposeAsync();
+            if (error is NativeGatewaySetupConnection.NativeAdmissionCanceledException pending)
+                throw new GatewayStartupUnavailableException(pending.Startup);
+            throw CreateAdmissionTimeout(error);
+        }
+        catch
+        {
+            if (connection is not null)
+                await connection.DisposeAsync();
+            throw;
+        }
+        finally
+        {
+            // Explicit Local AI withdrawal has its own admission. Finalization replay
+            // remains blocked independently of this operation's connection budget.
+            EndAdmission();
+        }
+    }
+
+    private static void RequireFinalizationGeneration(NativeGatewaySetupConnection connection, long generation)
+    {
+        if (!connection.IsConnected || connection.Generation != generation)
+            throw new SetupNativeOwnershipException();
+    }
+
     private async Task<GatewayRecord> CompleteCoreAsync(
         CancellationToken cancellationToken, CapabilitiesConfig? capabilities, GatewayAiSetupCompletion? proof,
         Func<IGatewayAiSetupTransport, CancellationToken, Task>? afterVerification = null,
@@ -322,12 +488,18 @@ public sealed class NativeGatewaySetupSession(
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         await _gate.WaitAsync(linked.Token);
+        var stopRuntime = false;
         try
         {
             if (proof is null && !_wizardCompleted && !_optionalSetupDeferred)
                 throw new InvalidOperationException("Finish the Gateway wizard before completing native setup.");
             if (_published)
                 return Record;
+            if (_finalizationAdmitted)
+                throw new InvalidOperationException(
+                    "Native setup finalization was already admitted. Close setup before starting again; its mutations cannot be replayed.");
+            _finalizationAdmitted = proof is not null;
+            stopRuntime = true;
 
             // Focused setup has drained its operator. Keep isolated stop ownership
             // through RestartAsync; StopAsync would discard that lifecycle attribution.
@@ -364,28 +536,35 @@ public sealed class NativeGatewaySetupSession(
                 Record = NativeGatewaySetupService.ReadConfiguredRecord(draft, File.ReadAllText(ConfigPath));
             }
             progress?.Report(SetupLoadingStep.CheckConfiguration);
-            await host.ValidateConfigurationAsync(package, environment, linked.Token);
-            if (IsIsolated && proof is not null)
-            {
-                progress?.Report(SetupLoadingStep.RestartGateway);
-                await runtime.RestartAsync(Record, linked.Token);
-            }
-            progress?.Report(SetupLoadingStep.ConnectGateway);
-            await AuthorizeCoreAsync(linked.Token);
-            progress?.Report(SetupLoadingStep.CheckHealth);
-            await host.VerifyHealthAsync(package, environment, linked.Token);
+            await ValidateConfigurationAsync(linked.Token);
             if (proof is not null)
             {
                 RequireCompletion(proof);
+                if (IsIsolated)
+                {
+                    progress?.Report(SetupLoadingStep.RestartGateway);
+                    await runtime.RestartAsync(Record, linked.Token);
+                }
                 // The owner gate stays held while a fresh connection verifies the restarted runtime.
-                await using var connection = await NativeGatewaySetupConnection.ConnectForFinalizationAsync(
-                    this, AuthorizeCoreAsync, linked.Token, progress);
+                var healthy = await ConnectHealthyForFinalizationAsync(proof, linked.Token, progress);
+                await using var connection = healthy.Connection;
+                RequireFinalizationGeneration(connection, healthy.Generation);
                 await VerifyConnectionAsync(connection, proof, linked.Token, progress);
+                RequireFinalizationGeneration(connection, healthy.Generation);
                 if (afterVerification is not null)
                 {
                     progress?.Report(SetupLoadingStep.ReconcileLocalAi);
                     await afterVerification(connection, linked.Token);
+                    RequireFinalizationGeneration(connection, healthy.Generation);
                 }
+                RequireCompletion(proof);
+            }
+            else
+            {
+                progress?.Report(SetupLoadingStep.ConnectGateway);
+                await AuthorizeCoreAsync(linked.Token);
+                progress?.Report(SetupLoadingStep.CheckHealth);
+                await host.VerifyHealthAsync(package, environment, linked.Token);
             }
             // A verified isolated Gateway stays up through publication so the restarted
             // Companion adopts it instead of waiting through another cold start.
@@ -406,18 +585,33 @@ public sealed class NativeGatewaySetupSession(
             registry.Save(beforePublication);
             _published = true;
             if (handOff)
+            {
                 await runtime.ReleaseAsync(CancellationToken.None);
+                stopRuntime = false;
+            }
             // Keep the credential-free draft descriptor. CreateDraftAsync recognizes
             // the published ID and replaces it instead of taking over an active gateway.
             return Record;
         }
+        catch (Exception error) when (IsIsolated && proof is not null &&
+            (error is TimeoutException or OperationCanceledException ||
+             error is NativeGatewayListenerException listener &&
+                NativeGatewayEndpointSecurity.IsInspectionUnavailable(listener.Provenance)))
+        {
+            // A missed readiness observation is not rollback authority. Retain the runtime
+            // until explicit session disposal; a second finalization cannot replay mutations.
+            stopRuntime = false;
+            throw;
+        }
         finally
         {
-            // A failed health/config check is retryable, but must not leak a running gateway.
             try
             {
-                progress?.Report(SetupLoadingStep.StopGateway);
-                await runtime.StopAsync(CancellationToken.None);
+                if (stopRuntime)
+                {
+                    progress?.Report(SetupLoadingStep.StopGateway);
+                    await runtime.StopAsync(CancellationToken.None);
+                }
             }
             finally { _gate.Release(); }
         }

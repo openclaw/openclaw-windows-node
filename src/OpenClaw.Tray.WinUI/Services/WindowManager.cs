@@ -1,5 +1,14 @@
+// <summary>
+// Owns the application's WinUI window lifetimes, workspace navigation and setup-window presentation.
+// It marshals UI work through its dispatcher and must never activate or expose windows after shutdown begins.
+// Usage:
+//   IWindowManager windows = new WindowManager(dispatcherQueue, callbacks);
+//   windows.ShowHub("settings");
+//   await windows.ShowLocalAiSetupAsync();
+// </summary>
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OpenClaw.Connection;
@@ -38,16 +47,25 @@ internal sealed record WindowManagerCallbacks(
     Func<bool, CancellationToken, Task>? ApplyNativeStartup = null,
     Func<ISettingsStore?>? GetSettingsStore = null,
     Func<LocalAiGatewayLifecycle?>? GetLocalAiGatewayLifecycle = null,
-    Func<SetupNativePreparation, CancellationToken, Task>? PublishNativePreparation = null);
+    Func<SetupNativePreparation, CancellationToken, Task>? PublishNativePreparation = null,
+    Func<SetupNativeCompletion, string, CancellationToken, Task<bool>>? OpenSetupDashboard = null,
+    Action<bool>? MainWindowVisibilityChanged = null);
 
+/// <summary>
+/// Coordinates every application-owned window and transitions between workspace, onboarding and setup UI.
+/// Callers interact through <see cref="IWindowManager"/> so this class retains lifetime ownership.
+/// </summary>
 internal sealed class WindowManager : IWindowManager
 {
+    private const string ShuttingDownMessage = "The application is shutting down.";
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr window);
 
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly WindowManagerCallbacks _callbacks;
+    private readonly HashSet<Window> _mainWindows = [];
     private Window? _keepAliveWindow;
     private WorkspaceWindow? _workspaceWindow;
     private Window? _lastActiveMainWindow;
@@ -81,6 +99,34 @@ internal sealed class WindowManager : IWindowManager
             _workspaceWindow is { IsClosed: false } ? _workspaceWindow : null;
 
     public bool IsHubOpen => !_isShuttingDown && _workspaceWindow is { IsClosed: false };
+
+    public bool HasVisibleMainWindow => !_isShuttingDown && _mainWindows.Any(window =>
+        window.AppWindow.IsVisible &&
+        window.AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized });
+
+    private void ObserveMainWindowVisibility(Window window)
+    {
+        _mainWindows.Add(window);
+        window.AppWindow.Changed += OnMainWindowChanged;
+        window.Closed += OnObservedMainWindowClosed;
+        _callbacks.MainWindowVisibilityChanged?.Invoke(HasVisibleMainWindow);
+    }
+
+    private void OnMainWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!_isShuttingDown)
+            _callbacks.MainWindowVisibilityChanged?.Invoke(HasVisibleMainWindow);
+    }
+
+    private void OnObservedMainWindowClosed(object sender, WindowEventArgs args)
+    {
+        if (sender is not Window window) return;
+        window.AppWindow.Changed -= OnMainWindowChanged;
+        window.Closed -= OnObservedMainWindowClosed;
+        _mainWindows.Remove(window);
+        if (!_isShuttingDown)
+            _callbacks.MainWindowVisibilityChanged?.Invoke(HasVisibleMainWindow);
+    }
 
     public bool IsChatVisible => ChatVisibilityPolicy.IsChatVisible(
         _isShuttingDown,
@@ -180,15 +226,26 @@ internal sealed class WindowManager : IWindowManager
         }
     }
 
+    /// <summary>Shows the workspace and optionally navigates it before activation.</summary>
     public void ShowHub(string? navigateTo = null, bool activate = true)
-        => ShowHubCore(navigateTo, activate);
+    {
+        var admission = ShowHubCoreAsync(navigateTo, activate);
+        AsyncEventHandlerGuard.Run(async () => await admission,
+            new AppLogger(), nameof(ShowHub));
+    }
 
+    public Task<bool> TryShowHubAsync(string navigateTo, string? chatSessionKey = null) =>
+        ShowHubCoreAsync(navigateTo, activate: true, chatSessionKey, usePendingChatSession: false);
+
+    /// <summary>Shows the native setup completion experience until it is closed or committed.</summary>
     public async Task ShowNativeSetupAsync(SetupNativeCompletion completion, CancellationToken ct)
     {
         var request = new SetupNativeNavigationRequest(completion);
         while (true)
         {
             ct.ThrowIfCancellationRequested();
+            if (_isShuttingDown)
+                throw new InvalidOperationException(ShuttingDownMessage);
             var active = _callbacks.GetGatewayRegistry()?.GetActive();
             if (active is null || active.Id != completion.Verification.GatewayId ||
                 GatewayDashboardBinding.Capture(active) != completion.Verification.EndpointBinding)
@@ -205,13 +262,18 @@ internal sealed class WindowManager : IWindowManager
         }
         ct.ThrowIfCancellationRequested();
         if (_isShuttingDown)
-            throw new InvalidOperationException("The application is shutting down.");
+            throw new InvalidOperationException(ShuttingDownMessage);
+        if (HubPageRegistry.GetNativeSetupDashboardPath(completion.Target.Destination) is { } dashboardPath)
+        {
+            var openDashboard = _callbacks.OpenSetupDashboard
+                ?? throw new InvalidOperationException("The Gateway dashboard launcher is unavailable.");
+            if (!await openDashboard(completion, dashboardPath, ct))
+                throw new InvalidOperationException("The Gateway dashboard could not be opened.");
+            return;
+        }
         Window window;
         if (request.WorkspaceDestination is { } destination)
             ShowWorkspace(destination, activate: false, preserveCurrent: false, nativeRequest: request);
-        else
-            ShowWorkspace(WorkspaceDestination.Settings("settings"), activate: false, preserveCurrent: false, nativeRequest: request,
-                settingsTag: request.PageTag);
         if (_workspaceWindow is not { } workspace)
             throw new InvalidOperationException("The native window is unavailable.");
         await workspace.WaitForNativeSetupAsync(request, ct);
@@ -291,6 +353,7 @@ internal sealed class WindowManager : IWindowManager
         {
             var passive = new OpenClaw.SetupEngine.UI.SetupLoadingWindow();
             _restartProgressWindow = passive;
+            ObserveMainWindowVisibility(passive);
             passive.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_restartProgressWindow, passive)) _restartProgressWindow = null;
@@ -334,8 +397,11 @@ internal sealed class WindowManager : IWindowManager
             {
                 _readyWindow?.Close();
                 ShowHub("connection");
-            });
+            },
+            gatewayId => _callbacks.GetGatewayRegistry()?.GetById(gatewayId),
+            collectLogs: ShowSetupDiagnosticsAsync);
         _readyWindow = ready;
+        ObserveMainWindowVisibility(ready);
         ready.Closed += (_, _) =>
         {
             if (!ReferenceEquals(_readyWindow, ready)) return;
@@ -431,14 +497,15 @@ internal sealed class WindowManager : IWindowManager
             retry?.Invoke();
     }
 
-    private void ShowHubCore(string? navigateTo, bool activate)
+    private Task<bool> ShowHubCoreAsync(
+        string? navigateTo, bool activate, string? chatSessionKey = null, bool usePendingChatSession = true)
     {
         if (_isShuttingDown)
         {
-            return;
+            return Task.FromResult(false);
         }
 
-        WorkspaceNavigation.Dispatch(navigateTo, destination =>
+        return WorkspaceNavigation.DispatchAsync(navigateTo, destination =>
         {
             if (_callbacks.RequiresSetup())
             {
@@ -446,16 +513,20 @@ internal sealed class WindowManager : IWindowManager
                     ShowOnboardingAsync,
                     new AppLogger(),
                     nameof(ShowOnboardingAsync));
-                return;
+                return Task.FromResult(false);
             }
 
-            ShowWorkspace(destination, activate, preserveCurrent: navigateTo is null or "hub");
-        }, tag => ShowWorkspace(WorkspaceDestination.Settings("settings"), activate, preserveCurrent: false, settingsTag: tag));
+            return Task.FromResult(ShowWorkspace(destination, activate, preserveCurrent: navigateTo is null or "hub",
+                chatSessionKey: chatSessionKey, usePendingChatSession: usePendingChatSession));
+        }, tag => Task.FromResult(ShowWorkspace(
+            WorkspaceDestination.Settings("settings"), activate, preserveCurrent: false, settingsTag: tag)),
+            path => ((IAppCommands)Application.Current).TryOpenDashboardAsync(path));
     }
 
-    private void ShowWorkspace(
+    private bool ShowWorkspace(
         WorkspaceDestination destination, bool activate, bool preserveCurrent,
-        SetupNativeNavigationRequest? nativeRequest = null, string? settingsTag = null)
+        SetupNativeNavigationRequest? nativeRequest = null, string? settingsTag = null,
+        string? chatSessionKey = null, bool usePendingChatSession = true)
     {
         if (_workspaceWindow is null || _workspaceWindow.IsClosed)
         {
@@ -463,32 +534,36 @@ internal sealed class WindowManager : IWindowManager
                 _callbacks.GetAppNotificationService() is not { } notifications)
             {
                 Logger.Warn("[WindowManager] Workspace cannot open before application services are ready.");
-                return;
+                return false;
             }
 
             _workspaceWindow = new WorkspaceWindow(state, notifications, ShowConnectionStatus);
+            ObserveMainWindowVisibility(_workspaceWindow);
             _callbacks.ApplyTheme(_workspaceWindow);
             _workspaceWindow.SettingsSaved += OnWorkspaceSettingsSaved;
             _workspaceWindow.Closed += OnWorkspaceClosed;
             _workspaceWindow.Activated += OnMainWindowActivated;
         }
 
+        var admitted = false;
         if (nativeRequest is not null)
         {
-            if (settingsTag is null) nativeRequest.RequireWorkspaceDestination(destination);
+            nativeRequest.RequireWorkspaceDestination(destination);
             _workspaceWindow.NavigateNativeSetup(nativeRequest);
         }
         else if (settingsTag is not null)
         {
-            _workspaceWindow.OpenSettings(settingsTag);
+            admitted = _workspaceWindow.TryOpenSettings(settingsTag);
         }
         else if (!preserveCurrent)
         {
-            if (destination.Page == WorkspacePageId.Home &&
-                _callbacks.GetPendingChatSessionKey() is { Length: > 0 } sessionKey)
-                _workspaceWindow.SelectSession(sessionKey);
-            else
-                _workspaceWindow.Navigate(destination);
+            if (destination.Page == WorkspacePageId.Home)
+            {
+                var sessionKey = chatSessionKey ?? (usePendingChatSession ? _callbacks.GetPendingChatSessionKey() : null);
+                if (sessionKey is { Length: > 0 })
+                    destination = destination with { SessionKey = sessionKey };
+            }
+            admitted = _workspaceWindow.TryNavigate(destination);
         }
         if (_workspaceWindow.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter &&
             presenter.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
@@ -502,6 +577,7 @@ internal sealed class WindowManager : IWindowManager
         }
         else
             _workspaceWindow.AppWindow.Show(activateWindow: false);
+        return admitted;
     }
 
     private void OnWorkspaceSettingsSaved(object? sender, EventArgs e) => _callbacks.SettingsSaved(sender, e);
@@ -599,6 +675,7 @@ internal sealed class WindowManager : IWindowManager
         }
     }
 
+    /// <summary>Shows onboarding and starts at its initial Gateway setup milestone.</summary>
     public async Task ShowOnboardingAsync()
     {
         await EnsureSetupWindowAsync(
@@ -606,12 +683,7 @@ internal sealed class WindowManager : IWindowManager
             localAiRecoveryTarget: null);
     }
 
-    public Task ShowLocalAiModelSetupAsync() =>
-        _callbacks.GetGatewayRegistry()?.GetActive() is
-            { NativePackageFamilyName: not null,
-              NativeRuntimeContract: OpenClaw.Connection.NativeGateway.NativeGatewayPackageClient.IsolatedContract }
-                ? ShowLocalAiSetupAsync() : ShowOnboardingAsync();
-
+    /// <summary>Shows Local AI setup for the active Gateway selection.</summary>
     public async Task ShowLocalAiSetupAsync()
     {
         if (_callbacks.GetGatewayRegistry()?.GetActive() is
@@ -642,6 +714,28 @@ internal sealed class WindowManager : IWindowManager
             return;
         }
         var resolution = await ResolveLocalAiSetupRouteAsync();
+        if (resolution.Route == LocalAiSetupRoute.Provision &&
+            _callbacks.GetGatewayRegistry()?.GetActive() is not null)
+        {
+            // Provision means no app-managed Gateway exists, so the active Gateway (remote or
+            // user-managed) cannot host Local AI. Explain instead of silently opening onboarding.
+            Logger.Info("Local AI setup requires an app-managed gateway; the active gateway is not one");
+            _callbacks.GetAppNotificationService()?.Show(new AppNotification
+            {
+                Id = $"local-ai-unmanaged-gateway-{Guid.NewGuid():N}",
+                Title = LocalizationHelper.GetString("LocalAiPage_UnmanagedGateway_Title"),
+                Message = LocalizationHelper.GetString("LocalAiPage_UnmanagedGateway_Message"),
+                // Only Warning/Error render as a banner; Informational would be invisible here.
+                Severity = AppNotificationSeverity.Warning,
+                Source = "local-ai",
+                ActionLabel = LocalizationHelper.GetString("HubWindow_NavigationViewItem_88.Content"),
+                ActionRoute = "connection",
+                DedupeKey = "local-ai-unmanaged-gateway",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            ShowHub("connection");
+            return;
+        }
         if (resolution.Route == LocalAiSetupRoute.Provision)
         {
             Logger.Info("Local AI recovery requires an existing app-managed gateway; opening full setup");
@@ -690,7 +784,8 @@ internal sealed class WindowManager : IWindowManager
         LocalAiInstallationObservation.InspectAsync,
         ct => Task.Run(() => new OpenClaw.Shared.Inference.CudaHostHardwareProbe().Probe(), ct).WaitAsync(ct),
         () => new LocalAiGatewayProviderCoordinator(new WslExeCommandRunner(new AppLogger()),
-            new LocalAiGatewayDistroResolver(_callbacks.GetGatewayRegistry()), new AppLogger()),
+            new LocalAiGatewayDistroResolver(_callbacks.GetGatewayRegistry()), new AppLogger(),
+            LocalizationHelper.GetString),
           ReconcileSetupConnectionAsync, NotifySetupRegistryRecovery,
           _callbacks.GetLocalAiGatewayLifecycle?.Invoke());
 
@@ -743,6 +838,7 @@ internal sealed class WindowManager : IWindowManager
         }
     }
 
+    /// <summary>Shows onboarding at the Gateway-installed milestone.</summary>
     public async Task ShowGatewayWizardAsync()
     {
         var (setupWindow, created) = await EnsureSetupWindowAsync(
@@ -858,6 +954,7 @@ internal sealed class WindowManager : IWindowManager
                     _callbacks.GetGatewayRegistry() is { } registry
                     ? new SetupNativeConnectionHost(directConnect, registry, new AppLogger(), NotifyIncompleteNativeConnection)
                     : null,
+                collectLogs: ShowSetupDiagnosticsAsync,
                 commandLineArgs: SetupWindowArgumentProjection.Project(
                     _callbacks.GetStartupArgs(),
                     _callbacks.IsDeepLinkArg,
@@ -866,6 +963,7 @@ internal sealed class WindowManager : IWindowManager
                 Title = AppIdentity.DecorateWindowTitle("OpenClaw Setup"),
             };
             _setupWindow = setupWindow;
+            ObserveMainWindowVisibility(setupWindow);
             _callbacks.ApplyTheme(setupWindow);
             setupWindow.AdvancedSetupRequested += _callbacks.AdvancedSetupRequested;
             setupWindow.SetupCompleted += _callbacks.SetupCompleted;
@@ -912,6 +1010,38 @@ internal sealed class WindowManager : IWindowManager
         }
     }
 
+    private async Task ShowSetupDiagnosticsAsync(FrameworkElement page)
+    {
+        if (_isShuttingDown || page.XamlRoot is not { } root)
+            throw new InvalidOperationException("The setup diagnostics window is unavailable.");
+        var app = (App)Application.Current;
+        var state = app.BuildCommandCenterState();
+        var events = app.GetConnectionDiagnosticEvents().ToArray();
+        var bundle = await Task.Run(() => DiagnosticsBundleBuilder.Build(state, events));
+        if (_isShuttingDown || !page.IsLoaded || !ReferenceEquals(page.XamlRoot, root))
+            throw new InvalidOperationException("The setup diagnostics window has closed.");
+        var dialog = new DiagnosticsBundleDialog
+        {
+            XamlRoot = root,
+            Title = LocalizationHelper.GetString("DiagnosticsBundleDialog_DiagnosticsBundle.Title"),
+        };
+        dialog.Configure(bundle,
+            LocalizationHelper.GetString("DiagnosticsBundleDialog_ReviewBeforeSharingMessage.Text"),
+            $"openclaw-setup-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
+            ResolveWindowHandle);
+        await dialog.ShowAsync();
+
+        IntPtr ResolveWindowHandle()
+        {
+            if (!page.IsLoaded || _isShuttingDown) return IntPtr.Zero;
+            if (_setupWindow is { IsClosed: false } setup && ReferenceEquals((setup.Content as FrameworkElement)?.XamlRoot, root))
+                return WinRT.Interop.WindowNative.GetWindowHandle(setup);
+            if (_readyWindow is { IsClosed: false } ready && ReferenceEquals((ready.Content as FrameworkElement)?.XamlRoot, root))
+                return WinRT.Interop.WindowNative.GetWindowHandle(ready);
+            return IntPtr.Zero;
+        }
+    }
+
     private void OnSetupClosed(object sender, WindowEventArgs args)
     {
         if (sender is not SetupWindow setupWindow)
@@ -935,6 +1065,29 @@ internal sealed class WindowManager : IWindowManager
         {
             _setupWindow = null;
         }
+
+        var registry = _callbacks.GetGatewayRegistry();
+        if (registry is null)
+            return;
+        var before = registry.GetActive();
+        // The file lease can wait up to its own bound. Keep that wait off the UI thread.
+        // Registry change handlers marshal themselves back to the dispatcher.
+        var adoption = await Task.Run(() => registry.TryAdoptExternalSnapshot());
+        if (adoption == ExternalSnapshotAdoption.UnsavedEdits)
+        {
+            Logger.Warn("Gateway list was not refreshed after setup closed because this session has unsaved Gateway edits.");
+            NotifySetupRegistryRecovery();
+            return;
+        }
+
+        if (adoption != ExternalSnapshotAdoption.Adopted)
+        {
+            Logger.Warn("Gateway list was not refreshed after setup closed because the saved list could not be read.");
+            return;
+        }
+
+        Logger.Info("Gateway list refreshed after setup closed.");
+        await ReconcileSetupConnectionAsync(before, registry.GetActive());
     }
 
     public void CloseSetup()
@@ -1005,6 +1158,7 @@ internal sealed class WindowManager : IWindowManager
             ? WinRT.Interop.WindowNative.GetWindowHandle(_setupWindow)
             : IntPtr.Zero;
 
+    /// <summary>Begins shutdown and closes every window owned by this manager.</summary>
     public Task CloseForShutdownAsync()
     {
         BeginShutdown();

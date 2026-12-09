@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,11 +7,19 @@ using System.Text.Json;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Audio;
 using OpenClaw.Shared.Capabilities;
+using OpenClaw.Shared.Mxc;
+using OpenClawTray.Presentation;
 
 namespace OpenClawTray.Services;
 
 internal sealed class SettingsPersistenceConflictException()
     : InvalidOperationException("Settings changed in another writer. Reload before saving.");
+
+/// <summary>Immutable presentation values and version captured by a successful settings commit.</summary>
+public sealed class SettingsSavedEventArgs(SettingsSnapshot snapshot) : EventArgs
+{
+    public SettingsSnapshot Snapshot { get; } = snapshot;
+}
 
 /// <summary>
 /// Manages application settings with JSON persistence.
@@ -35,14 +44,16 @@ public class SettingsManager
     public string SettingsDirectory => _settingsDirectory;
 
     /// <summary>Raised after settings are persisted to disk.</summary>
-    public event EventHandler? Saved;
+    public event EventHandler<SettingsSavedEventArgs>? Saved;
 
     internal event EventHandler? PersistenceStateChanged;
     internal bool HasPersistenceConflict => _hasPersistenceConflict;
     private volatile bool _hasPersistenceConflict;
 
     private readonly object _saveLock = new();
+    private long _saveVersion;
     private SettingsData _data = CreateDefaultData();
+    public NodeSandboxPolicyStore SandboxPolicies { get; } = new(CreateDefaultData());
     private volatile bool _persistedSystemRunEnabled;
     private string? _preservedElevenLabsCipher;
     private string? _preservedMiniMaxCipher;
@@ -98,6 +109,13 @@ public class SettingsManager
 
     // Notifications
     public bool ShowNotifications { get => _data.ShowNotifications; set => _data = _data with { ShowNotifications = value }; }
+    public bool ShowDesktopCompanion { get => _data.ShowDesktopCompanion; set => _data = _data with { ShowDesktopCompanion = value }; }
+    public bool DesktopCompanionOnlyWhenMinimized { get => _data.DesktopCompanionOnlyWhenMinimized; set => _data = _data with { DesktopCompanionOnlyWhenMinimized = value }; }
+    public int DesktopCompanionScalePercent
+    {
+        get => _data.DesktopCompanionScalePercent;
+        set => _data = _data with { DesktopCompanionScalePercent = NormalizeDesktopCompanionScale(value) };
+    }
     public string NotificationSound { get => _data.NotificationSound ?? "Default"; set => _data = _data with { NotificationSound = value }; }
     
     // Notification filters
@@ -128,6 +146,12 @@ public class SettingsManager
     public bool UseLegacyWebChat { get => _data.UseLegacyWebChat; set => _data = _data with { UseLegacyWebChat = value }; }
     public bool ShowCompletedSessions { get => _data.ShowCompletedSessions; set => _data = _data with { ShowCompletedSessions = value }; }
     public string AppTheme { get => NormalizeAppTheme(_data.AppTheme); set => _data = _data with { AppTheme = NormalizeAppTheme(value) }; }
+    /// <summary>Gateway theme and backdrop; the default value is persisted as absent so legacy files stay unchanged.</summary>
+    public OpenClaw.Shared.Themes.AppearanceSettings Appearance
+    {
+        get => _data.Appearance ?? OpenClaw.Shared.Themes.AppearanceSettings.Default;
+        set => _data = _data with { Appearance = value is null || value == OpenClaw.Shared.Themes.AppearanceSettings.Default ? null : value };
+    }
     public bool? ShowDiagnosticsOverride { get => _data.ShowDiagnostics; set => _data = _data with { ShowDiagnostics = value }; }
     public bool ShowDiagnosticsEffective => _data.ShowDiagnostics ?? OpenClawTray.Helpers.DiagnosticsGate.BuildDefault;
     public string OpenTelemetryEndpoint { get => _data.OpenTelemetryEndpoint ?? ""; set => _data = _data with { OpenTelemetryEndpoint = NormalizeOptionalString(value) }; }
@@ -168,6 +192,12 @@ public class SettingsManager
     public bool VoiceTtsEnabled { get => _data.VoiceTtsEnabled; set => _data = _data with { VoiceTtsEnabled = value }; }
     /// <summary>Show tool-call and usage chips inline in the chat timeline.</summary>
     public bool ShowChatToolCalls { get => _data.ShowChatToolCalls; set => _data = _data with { ShowChatToolCalls = value }; }
+    /// <summary>Show supplied assistant reasoning in the chat timeline.</summary>
+    public bool ShowChatThinking { get => _data.ShowChatThinking; set => _data = _data with { ShowChatThinking = value }; }
+    /// <summary>Open chat web links outside Companion instead of in the Gateway-scoped browser panel.</summary>
+    public bool OpenChatLinksExternally { get => _data.OpenChatLinksExternally; set => _data = _data with { OpenChatLinksExternally = value }; }
+    /// <summary>Opt in to fetching passive previews for links hovered in chat.</summary>
+    public bool ShowChatLinkPreviews { get => _data.ShowChatLinkPreviews; set => _data = _data with { ShowChatLinkPreviews = value }; }
     /// <summary>Play audio feedback chimes on listen start/stop.</summary>
     public bool VoiceAudioFeedback { get => _data.VoiceAudioFeedback; set => _data = _data with { VoiceAudioFeedback = value }; }
     public bool NodeTtsEnabled { get => _data.NodeTtsEnabled; set => _data = _data with { NodeTtsEnabled = value }; }
@@ -178,6 +208,7 @@ public class SettingsManager
     /// from, and does not change, the app-managed Local AI gateway provider.
     /// </summary>
     public bool NodeOllamaInferenceEnabled { get => _data.NodeOllamaInferenceEnabled; set => _data = _data with { NodeOllamaInferenceEnabled = value }; }
+    public bool UseGatewayVoice { get => _data.UseGatewayVoice; set => _data = _data with { UseGatewayVoice = value }; }
     public string TtsProvider { get => string.IsNullOrWhiteSpace(_data.TtsProvider) ? TtsCapability.KokoroProvider : _data.TtsProvider; set => _data = _data with { TtsProvider = value }; }
     public string TtsElevenLabsApiKey
     {
@@ -219,6 +250,74 @@ public class SettingsManager
         set => _data = _data with { A2UIImageHosts = value ?? new() };
     }
     public bool HasSeenActivityStreamTip { get => _data.HasSeenActivityStreamTip; set => _data = _data with { HasSeenActivityStreamTip = value }; }
+    /// <summary>Detached copy of the local per-Gateway page pins; edits never alias persisted state.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, System.Collections.Immutable.ImmutableArray<string>> PinnedPagesByGateway =>
+        ClonePinnedPages(_data.PinnedPagesByGateway)
+            .ToImmutableDictionary(entry => entry.Key, entry => entry.Value.ToImmutableArray(), StringComparer.Ordinal);
+    public System.Collections.Immutable.ImmutableArray<string> GetPinnedPages(string scopeKey) =>
+        PinnedPagesByGateway.TryGetValue(OpenClawTray.Presentation.PinnedPages.ScopeKey(scopeKey), out var pins)
+            ? pins : OpenClawTray.Presentation.PinnedPages.DefaultPins;
+    public void TogglePinnedPage(string scopeKey, string tag, bool pinned)
+    {
+        if (OpenClawTray.Presentation.PinnedPages.Find(tag) is null)
+            return;
+        var key = OpenClawTray.Presentation.PinnedPages.ScopeKey(scopeKey);
+        var all = ClonePinnedPages(_data.PinnedPagesByGateway);
+        IEnumerable<string> current = all.TryGetValue(key, out var stored)
+            ? stored : OpenClawTray.Presentation.PinnedPages.DefaultPins;
+        var next = OpenClawTray.Presentation.PinnedPages.Toggle(current, tag, pinned);
+        all[key] = [.. next];
+        _data = _data with { PinnedPagesByGateway = all.Count == 0 ? null : all };
+    }
+    public void SetPinnedPages(string scopeKey, IEnumerable<string>? tags)
+    {
+        var key = OpenClawTray.Presentation.PinnedPages.ScopeKey(scopeKey);
+        var all = ClonePinnedPages(_data.PinnedPagesByGateway);
+        var normalized = OpenClawTray.Presentation.PinnedPages.Normalize(tags);
+        all[key] = [.. normalized];
+        _data = _data with { PinnedPagesByGateway = all.Count == 0 ? null : all };
+    }
+    private static Dictionary<string, List<string>>? NullIfEmpty(Dictionary<string, List<string>> pins) =>
+        pins.Count == 0 ? null : pins;
+
+    public void SetHomeTab(string? scopeKey, string tag)
+    {
+        var all = CloneHomeTabs(_data.HomeTabByGateway);
+        all[OpenClawTray.Presentation.PinnedPages.ScopeKey(scopeKey)] =
+            OpenClawTray.Presentation.WorkspaceHomeTabs.Tag(OpenClawTray.Presentation.WorkspaceHomeTabs.Parse(tag));
+        _data = _data with { HomeTabByGateway = all };
+    }
+
+    private static Dictionary<string, string>? CloneHomeTabs(Dictionary<string, string>? source, bool nullIfEmpty)
+    {
+        var clone = CloneHomeTabs(source);
+        return nullIfEmpty && clone.Count == 0 ? null : clone;
+    }
+
+    private static Dictionary<string, string> CloneHomeTabs(Dictionary<string, string>? source)
+    {
+        var clone = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (source is null) return clone;
+        foreach (var (key, tag) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(tag)) continue;
+            clone[key.Trim()] = tag.Trim();
+        }
+        return clone;
+    }
+
+    private static Dictionary<string, List<string>> ClonePinnedPages(Dictionary<string, List<string>>? source)
+    {
+        var clone = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (source is null) return clone;
+        foreach (var (key, tags) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            var normalized = OpenClawTray.Presentation.PinnedPages.Normalize(tags);
+            clone[key.Trim()] = [.. normalized];
+        }
+        return clone;
+    }
     public string SkippedUpdateTag { get => _data.SkippedUpdateTag ?? ""; set => _data = _data with { SkippedUpdateTag = value }; }
     public string? PreferredGatewayId { get => _data.PreferredGatewayId; set => _data = _data with { PreferredGatewayId = value }; }
 
@@ -246,6 +345,8 @@ public class SettingsManager
     }
     public int SandboxTimeoutMs { get => _data.SandboxTimeoutMs > 0 ? _data.SandboxTimeoutMs : 30_000; set => _data = _data with { SandboxTimeoutMs = value }; }
     public long SandboxMaxOutputBytes { get => _data.SandboxMaxOutputBytes > 0 ? _data.SandboxMaxOutputBytes : 4 * 1024 * 1024; set => _data = _data with { SandboxMaxOutputBytes = value }; }
+    public string? SandboxUploadStagingPath { get => _data.SandboxUploadStagingPath; set => _data = _data with { SandboxUploadStagingPath = value }; }
+    public long SandboxMaxTransferBytes { get => _data.SandboxMaxTransferBytes; set => _data = _data with { SandboxMaxTransferBytes = value }; }
 
     public SettingsManager() : this(GetDefaultSettingsDirectory())
     {
@@ -296,6 +397,7 @@ public class SettingsManager
                 }
             }
             _persistedSystemRunEnabled = _data.NodeSystemRunEnabled;
+            SandboxPolicies.Persist(_data, () => { });
             loadSucceeded = true;
         }
         catch (Exception ex)
@@ -380,6 +482,8 @@ public class SettingsManager
         TtsKokoroAutoDownload = true,
         EnableMcpServer = false,
         A2UIImageHosts = new(),
+        PinnedPagesByGateway = null,
+        HomeTabByGateway = null,
         HasSeenActivityStreamTip = false,
         SkippedUpdateTag = "",
         PreferredGatewayId = null,
@@ -414,6 +518,7 @@ public class SettingsManager
             SshTunnelRemotePort = loaded.SshTunnelRemotePort <= 0 ? defaults.SshTunnelRemotePort : loaded.SshTunnelRemotePort,
             SshTunnelLocalPort = loaded.SshTunnelLocalPort <= 0 ? defaults.SshTunnelLocalPort : loaded.SshTunnelLocalPort,
             NotificationSound = loaded.NotificationSound ?? defaults.NotificationSound,
+            DesktopCompanionScalePercent = NormalizeDesktopCompanionScale(loaded.DesktopCompanionScalePercent),
             SttLanguage = string.IsNullOrWhiteSpace(loaded.SttLanguage) ? defaults.SttLanguage : loaded.SttLanguage,
             SttModelName = string.IsNullOrWhiteSpace(loaded.SttModelName) ? defaults.SttModelName : loaded.SttModelName,
             SttSilenceTimeout = loaded.SttSilenceTimeout > 0 ? loaded.SttSilenceTimeout : defaults.SttSilenceTimeout,
@@ -429,6 +534,8 @@ public class SettingsManager
             TtsPiperVoiceId = string.IsNullOrWhiteSpace(loaded.TtsPiperVoiceId) ? defaults.TtsPiperVoiceId : loaded.TtsPiperVoiceId,
             TtsKokoroVoiceId = string.IsNullOrWhiteSpace(loaded.TtsKokoroVoiceId) ? defaults.TtsKokoroVoiceId : loaded.TtsKokoroVoiceId,
             A2UIImageHosts = loaded.A2UIImageHosts is { Count: > 0 } hosts ? new List<string>(hosts) : new(),
+            PinnedPagesByGateway = NullIfEmpty(ClonePinnedPages(loaded.PinnedPagesByGateway)),
+            HomeTabByGateway = CloneHomeTabs(loaded.HomeTabByGateway, nullIfEmpty: true),
             SkippedUpdateTag = loaded.SkippedUpdateTag ?? defaults.SkippedUpdateTag,
             PreferredGatewayId = loaded.PreferredGatewayId ?? defaults.PreferredGatewayId,
             AppTheme = NormalizeAppTheme(loaded.AppTheme),
@@ -442,6 +549,8 @@ public class SettingsManager
                     ? OpenClaw.Shared.SystemRunFilesystemScope.SelectedFolders : null,
             SandboxTimeoutMs = loaded.SandboxTimeoutMs > 0 ? loaded.SandboxTimeoutMs : defaults.SandboxTimeoutMs,
             SandboxMaxOutputBytes = loaded.SandboxMaxOutputBytes > 0 ? loaded.SandboxMaxOutputBytes : defaults.SandboxMaxOutputBytes,
+            SandboxMaxTransferBytes = loaded.SandboxMaxTransferBytes is > 0 and <= OpenClaw.Shared.FileTransfer.FileLimits.MaximumTransferBytes
+                ? loaded.SandboxMaxTransferBytes : defaults.SandboxMaxTransferBytes,
             McpOnlyMode = null
         };
 
@@ -592,14 +701,26 @@ public class SettingsManager
         OpenTelemetryEndpoint = NormalizeOptionalString(OpenTelemetryEndpoint),
         OpenTelemetryProtocol = OpenTelemetryEndpointProtocol.Normalize(OpenTelemetryProtocol),
         A2UIImageHosts = A2UIImageHosts.Count == 0 ? null : new List<string>(A2UIImageHosts),
+        PinnedPagesByGateway = NullIfEmpty(ClonePinnedPages(_data.PinnedPagesByGateway)),
+        HomeTabByGateway = CloneHomeTabs(_data.HomeTabByGateway, nullIfEmpty: true),
         SkippedUpdateTag = string.IsNullOrWhiteSpace(SkippedUpdateTag) ? null : SkippedUpdateTag,
         PreferredGatewayId = string.IsNullOrWhiteSpace(PreferredGatewayId) ? null : PreferredGatewayId,
         UserRules = new List<UserNotificationRule>(UserRules),
         SandboxCustomFolders = SandboxCustomFolders.Count == 0 ? null : CloneSandboxCustomFolders(SandboxCustomFolders),
         SandboxTimeoutMs = SandboxTimeoutMs,
         SandboxMaxOutputBytes = SandboxMaxOutputBytes,
+        SandboxUploadStagingPath = SandboxUploadStagingPath,
+        SandboxMaxTransferBytes = SandboxMaxTransferBytes,
         McpOnlyMode = null
     };
+
+    private static int NormalizeDesktopCompanionScale(int value)
+    {
+        var normalized = DesktopCompanionScale.Normalize(value);
+        if (value != normalized)
+            Logger.Warn($"Desktop lobster scale {value}% was adjusted to the supported size {normalized}%.");
+        return normalized;
+    }
 
     public static string NormalizeAppTheme(string? value)
     {
@@ -627,29 +748,55 @@ public class SettingsManager
 
     internal void SaveOrThrow()
     {
-        lock (_saveLock)
-        {
-            try
-            {
-                SaveCore();
-                SetPersistenceConflict(false);
-            }
-            catch (SettingsPersistenceConflictException)
-            {
-                SetPersistenceConflict(true);
-                throw;
-            }
-        }
+        PersistAndNotify(null);
     }
 
-    private void SetPersistenceConflict(bool conflict)
+    internal SettingsSnapshot CapturePresentationSnapshot()
     {
         lock (_saveLock)
+            return SettingsSnapshot.FromData(ToSettingsData(), _saveVersion);
+    }
+
+    private void PersistAndNotify(Action? edit)
+    {
+        Exception? failure = null;
+        SettingsSavedEventArgs? notification = null;
+        var notifyConflict = false;
+        lock (_saveLock)
         {
-            if (!conflict && !_hasPersistenceConflict) return;
-            _hasPersistenceConflict = conflict;
+            var before = edit is null ? null : ToSettingsData();
+            var hadPersistedGatewayUrl = HasPersistedGatewayUrl;
+            try
+            {
+                edit?.Invoke();
+                notification = new SettingsSavedEventArgs(SaveCore());
+                notifyConflict = _hasPersistenceConflict;
+                _hasPersistenceConflict = false;
+            }
+            catch (Exception ex)
+            {
+                if (before is not null)
+                {
+                    _data = before;
+                    HasPersistedGatewayUrl = hadPersistedGatewayUrl && !string.IsNullOrWhiteSpace(before.GatewayUrl);
+                }
+                if (ex is SettingsPersistenceConflictException)
+                {
+                    _hasPersistenceConflict = true;
+                    notifyConflict = true;
+                }
+                failure = ex;
+            }
         }
-        NotifyPersistenceStateChanged();
+        // Persistence and policy publication precede every external notification.
+        if (notifyConflict) NotifyPersistenceStateChanged();
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        Logger.Info("Settings saved");
+        try { Saved?.Invoke(this, notification!); }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Settings saved, but a notification subscriber failed: {ex.Message}");
+        }
     }
 
     private void NotifyPersistenceStateChanged()
@@ -661,7 +808,7 @@ public class SettingsManager
         }
     }
 
-    private void SaveCore()
+    private SettingsSnapshot SaveCore()
     {
         lock (_saveLock)
         {
@@ -678,6 +825,8 @@ public class SettingsManager
             OpenClaw.Shared.Mcp.McpAuthToken.TryRestrictDataDirectoryAcl(_settingsDirectory);
 
             var data = ToSettingsData();
+            var sandboxSnapshot = MxcRequestBuilder.Snapshot(data);
+            var notificationSnapshot = SettingsSnapshot.FromData(data, _saveVersion + 1);
             // Apply DPAPI protection to the API key for on-disk storage only.
             // A failed decrypt keeps the original ciphertext so this save cannot
             // replace it with null.
@@ -714,51 +863,28 @@ public class SettingsManager
             try
             {
                 File.WriteAllText(temp, json);
-                File.Move(temp, _settingsFilePath, overwrite: true);
-                _persistedJson = json;
-                _persistedSystemRunEnabled = data.NodeSystemRunEnabled;
+                SandboxPolicies.Persist(sandboxSnapshot, () =>
+                {
+                    File.Move(temp, _settingsFilePath, overwrite: true);
+                    _persistedJson = json;
+                    _persistedSystemRunEnabled = data.NodeSystemRunEnabled;
+                    _saveVersion = notificationSnapshot.Version;
+                });
             }
             finally
             {
                 if (File.Exists(temp)) File.Delete(temp);
             }
+            return notificationSnapshot;
             }
 
-            Logger.Info("Settings saved");
-            try
-            {
-                Saved?.Invoke(this, EventArgs.Empty);
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn($"Settings saved, but a notification subscriber failed: {ex.Message}");
-            }
         }
 
     }
 
     internal void UpdateAndSave(Action edit)
     {
-        lock (_saveLock)
-        {
-            var before = ToSettingsData();
-            var hadPersistedGatewayUrl = HasPersistedGatewayUrl;
-            try
-            {
-                edit();
-                SaveOrThrow();
-            }
-            catch
-            {
-                // The GatewayUrl setter stores explicit-target provenance beside
-                // SettingsData. Restoring the record alone leaves that flag set,
-                // and the getter then presents the setup default as a saved gateway.
-                _data = before;
-                HasPersistedGatewayUrl = hadPersistedGatewayUrl &&
-                    !string.IsNullOrWhiteSpace(before.GatewayUrl);
-                throw;
-            }
-        }
+        PersistAndNotify(edit);
     }
 
     private readonly record struct LoadedSettingSecret(string? Plaintext, string? Preserved);

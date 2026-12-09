@@ -23,7 +23,7 @@ separate and does not claim or restore Companion management.
 
 After setup restarts Companion, destination handoff waits for native connection
 startup and any already-admitted Local AI recovery before fresh model verification.
-New preparation receipts start one execution window when issued, 27 minutes at
+New preparation receipts start one execution window when issued, 31 minutes at
 the default startup budget and longer with `OPENCLAW_NATIVE_GATEWAY_START_TIMEOUT`,
 before restarting Companion. This includes old-process Local AI teardown, whose
 guarded WSL Gateway restart may exceed five minutes. First acquisition and retry
@@ -34,6 +34,19 @@ deadlines from earlier versions also remain unchanged. A restart with a differen
 startup override retains the stored deadline within supported bounds: 27 to 141
 minutes for new preparations, and 13.5 to 141 minutes for destination and legacy
 receipts.
+Before that restart, `SetupCompletionPreparation` bounds the production finishing
+operation, including finalization and restart publication, with one execution
+window using the same startup-derived budget described above. Failed
+attempts and explicit retries share its original monotonic deadline. Deadline or
+window cancellation ends the presentation wait, not ownership of an admitted
+write or restart. Delegates receive cooperative cancellation, but cleanup still
+joins the actual work and prior page drain.
+Completion retries and Back are unavailable while that work remains pending, and expiry cannot
+admit another attempt. An uncertain finalization cannot replay unless the existing
+owner confirms that only committed finalization remains to resume. A late restart
+publication, including a committed-publication failure, never authorizes a second
+launch. This in-process budget is separate from the persisted post-restart
+handoff deadline described above.
 A failed attempt remains available for explicit Retry,
 but automatic reactivation does not show the same failure dialog again. Successful
 runtime checks alone do not prove that a full, potentially longer chat turn has finished.
@@ -41,9 +54,22 @@ runtime checks alone do not prove that a full, potentially longer chat turn has 
 Readiness is withdrawn when the live Gateway reports configuration changes,
 without replaying setup or model activation. Unrelated chat usage and metadata
 updates do not withdraw readiness. Finishing failures retain
-localized timeout-phase guidance. If safe retry or Back is unavailable, Close
-remains available. Once a restart process has launched, failed shutdown scheduling
+localized timeout-phase guidance. If safe retry or Back is unavailable, the
+window's title-bar close action remains available. Once a restart process has launched, failed shutdown scheduling
 cannot launch another restart through Retry.
+
+On a finishing failure, **Back** and **Check readiness again** share the bottom
+footer row. **Check readiness again** first updates recovery availability, then
+retries completion only when the existing owner permits it. Pending, expired or
+uncertain work is not replayed. There is no separate Refresh or Close button.
+**Collect logs** stays left-aligned below the failure message and opens the same sanitized diagnostics preview used in
+Settings, including this Companion profile's latest setup logs. Review the
+preview before copying or saving it. Collection failures stay visible on the
+page and can be retried. Native pre-restart completion failures also record the
+failed stage and sanitized exception in the setup log.
+If returning with **Back** fails during cleanup, readiness and navigation remain
+unavailable. **Collect logs** remains visible, and the title-bar close action can
+close the window. A readiness refresh cannot bypass the failed cleanup.
 
 WSL Local AI withdrawal confirms a Gateway restart even when the saved provider
 is already absent. A previous Companion process may have removed the saved route
@@ -52,9 +78,13 @@ prove that uncertainty cleared across Companion restarts. A completed managed
 startup that remains stopped or uninstalled fails
 readiness promptly instead of waiting for the full recovery deadline.
 
-Native installation keeps Back at the left and Cancel setup (or Retry setup) at
-the right, using the same content-sized, 100 px minimum buttons as earlier setup
-screens. Progress stays centered on its own row and action labels can wrap.
+Native installation keeps its actions right-aligned in the footer: Back, then
+Cancel setup (or Retry setup). Both share the setup footer minimum width
+(`SetupFooterButtonMinWidth`, 180 DIPs) and their labels can wrap. Installation
+progress is shown in the page body and in the companion's step timeline, not on
+a separate footer row. Other setup pages use `SetupFooterPanel`, which keeps
+actions in one right-aligned row and stacks them one per row when the page
+column is too narrow, including longer localized finishing-failure labels.
 
 The Gateway chooser shows Local AI availability in a subtle, transparent status row
 below all three choices and above "Remote, local MCP or set up later", not inside
@@ -93,9 +123,22 @@ reload through its existing completion/cleanup wrapper. A user's Cancel remains
 an abort, not this validated handoff.
 
 Defaults match audited English prompt kinds, labels and raw option values, never
-random step IDs or option positions. Unknown/localized prompts and missing skip
-options stay visible (or require a headless answer) rather than receiving guessed
-answers. Configured channels/search are deferred, not intentionally disabled.
+random step IDs or option positions. The Optional apps checkpoint is the exception:
+its non-sensitive `note` titles are matched exactly in all three Gateway 2026.12.2
+wizard locales (English, Simplified Chinese and Traditional Chinese), regardless
+of the Companion language. This is a compatibility fallback because the
+[published step producer](https://github.com/openclaw/openclaw/blob/8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7/src/wizard/session.ts)
+assigns random IDs and supplies no semantic note key. The titles come from
+`wizard.finalize.optionalApps` in that revision's
+[wizard translations](https://github.com/openclaw/openclaw/tree/8c9b2cb02e839b61a73c9ed0c605fb02f49f51c7/src/wizard/i18n/locales).
+New or changed translations, other unknown/localized prompts and missing skip
+options still stay visible (or require a headless answer) rather than receiving
+guessed answers. Setup mode is also identified by its stable option values
+(`keep-model`, `quickstart`, `advanced`, `import`) in every locale and answered
+like the English prompt. A visible localized prompt would let a user choose
+`import`, whose migration promotion is acknowledged only after
+`finalizeSetupWizard` returns, so the Optional apps handoff would cancel it
+midway. Configured channels/search are deferred, not intentionally disabled.
 
 #### Headless answers and Companion-managed steps
 
@@ -202,7 +245,7 @@ remain removed; the general security notice and provider/onboarding consent
 remain explicit. With an isolated-session Gateway package, the package provisions
 and runs the agent account; the known legacy proof package retains its original
 same-user runtime. The UI capability gate alone never proves isolation.
-Native and WSL use the **same focused `AiSetupPage` and three-choice `AiReadyPage`**,
+Native and WSL use the **same focused `AiSetupPage` and two-choice `AiReadyPage`**,
 not separate normal provider/model wizards. The classic `WizardPage` is an explicit
 compatibility option only when the required setup methods are unavailable.
 WSL is always visible. It is first when native is unavailable and second after a
@@ -261,6 +304,9 @@ Installation and verification share a cancellable 30-minute deadline by default.
 Set `OPENCLAW_SETUP_PACKAGE_ACQUISITION_TIMEOUT` to override it in seconds
 (1 through 2147483). Invalid values warn and keep the default.
 Cancellation stops the WinGet request, but Windows may still finish an in-progress deployment.
+Each packaged `openclaw` CLI call during native setup (configuration validation, node
+capabilities, health, pairing) has a 4-minute deadline that includes packaged CLI startup. Set
+`OPENCLAW_SETUP_NATIVE_CLI_TIMEOUT` to override it in seconds (1 through 2147483).
 If WinGet reports stale Microsoft Store certificate pins (`0x8A15005E`), Companion
 runs one current-user `Repair-WinGetPackageManager -Force -Latest` bootstrap and retries once.
 The repair installs Microsoft's WinGet client module; it never bypasses certificate validation.
@@ -271,7 +317,7 @@ Retry checks registration again before invoking WinGet. Companion does not downl
 change certificate trust, or uninstall packages on cancellation.
 
 Progress reuses the WSL spinner/checkmark rows. Normal completion uses the same
-verified-model heading and three destination choices as WSL, without a native-only
+verified-model heading and single Chat action as WSL, without a native-only
 Gateway/capabilities summary. Gateway details and Windows permissions remain in
 their existing Connection and Permissions settings. AI readiness does not imply
 that a Windows node is paired or that command approvals have been granted.
@@ -310,18 +356,27 @@ The native path:
    Native console output and scoped terminal/restart/cancel recovery appear only
    for errors, skipped/unavailable console output or uncertain outcomes in the
    shared page/provider dialog. Healthy provider selection has no extra native controls.
-4. The verified chooser offers **Talk to my agent**, **Connect channels**, and
-   **Explore skills**. Choosing a destination rechecks the same Gateway, package
+4. The verified ready screen offers **Open chat**.
+   Choosing a destination rechecks the same Gateway, package
    family and runtime contract, signing identity, agent, session and primary model.
    After draining the operator, setup retains isolated stop ownership through
    the explicit package restart. The legacy path first stops its own runtime
    and restores its reload setting. Both check the selected
-   local/loopback/token configuration, runs `config validate --json`, restarts
-   with owned-listener proof and runs authenticated `gateway health --json`.
-   It also verifies the exact primary model on the restarted runtime. A failed
-   gate remains retryable and does not publish the staged record.
-5. Stops the setup-owned runtime before reloading and updating the registry.
-   The isolated runtime leaves a pre-existing service running on detach.
+   local/loopback/token configuration, run `config validate --json`, and restart
+   with owned-listener proof. Focused finalization then uses one authenticated
+   operator connection for `health` (without an active probe) and exact primary
+   model verification. Post-restart authorization, typed startup retries and
+   health consume the existing admission window; restart and model verification
+   retain their own existing bounds and the outer completion deadline.
+   Neither automatic pairing nor credential recovery is allowed during finalization.
+   A failed gate does not publish the staged record or permit mutation replay.
+5. Keeps the verified isolated Gateway running, publishes the staged registry
+   record, then releases runtime ownership to the normal connection manager.
+   The legacy path stops its setup-owned runtime before publication.
+   An isolated finalization timeout or cancellation retains runtime ownership
+   until explicit setup disposal instead of stopping ongoing startup in a
+   `finally` block. Disposal still cleans up owned starts and preserves a
+   pre-existing service.
    The selected destination uses the same protected restart receipt as WSL.
    The normal connection manager owns the native runtime after restart and
    supplies the authorized connection for another fresh verification before
@@ -442,50 +497,130 @@ the [artwork section](#artwork-and-motion) covers motion and asset packaging.
 ### Verified native completion
 
 `AiReadyPage` is mounted only through the setup window's current verified
-completion coordinator. Its celebrating mascot and "Your AI is ready" heading
-follow real primary-model verification, not discovery or browser sign-in.
-Showing the page creates no pending handoff and performs no finalization.
+completion coordinator. Its "All set!" heading, graduation-cap celebration and
+summary rows follow real primary-model verification, not discovery or browser
+sign-in. Showing the page creates no pending handoff and performs no finalization.
 
-The final screen has exactly three choices: **Talk to my agent**, with a visible
-Recommended badge, opens Chat; **Connect channels** opens Channels (WhatsApp,
-Telegram, and more); **Explore skills** opens Skills for the verified agent.
-There are no bottom Return or Skip buttons; the progress dots remain. Selecting
-a card is the final action, with no extra Finish button. These are navigation
-choices, never automatic sign-in, channel configuration, or skill installation.
-Legacy WhatsApp/Telegram receipt destinations retain their numeric mappings and
-channel focus behavior, but are not separate choices on this screen.
+The final screen mirrors `CompletePage`'s success layout: rows with success
+checks for the local Gateway, device pairing, the applied capability profile and
+**AI ready** (the verified primary model), and one footer action, **Open chat**,
+which opens Chat for the verified agent. There is no recommendation badge or
+prompt implying multiple destinations, and no Return, Skip or Finish button.
+Open chat is the final action. This removes the new
+Channels and Skills setup destinations; ordinary Dashboard access from
+Connection settings and the tray remains unchanged. The Chat action does not
+sign in to channels, change channel configuration, or install skills.
+Already-issued WhatsApp, Telegram, and Channels receipts remain accepted until
+expiry and open the Gateway Dashboard's `channels` path. Retired Skills receipts
+are rejected; legacy receipts do not add options to this screen.
 
-Each explicit choice drains the prior AI page, rechecks the same Gateway,
-endpoint, agent, model and main session through bounded verification,
-then finalizes Windows choices once. The prior page drain has its own 30-second
-deadline. Fresh proof has a separate six-minute ceiling, allowing the
-native owner's 210-second reconnect budget, the existing 120-second exact-model
-RPC budget and authority-check overhead. Neither deadline runs across finalization
-or destination publication: those retain caller cancellation and their underlying
-operation budgets, without abandoning or automatically replaying mutations.
-Verification does not publish provider configuration or finalize setup, but its
-authorization may start the selected owned Gateway and roll that start back.
-Failures stay on the chooser with retry or
-return-to-AI guidance. **Back to AI setup** is available only inside the error
-message, so changed verification has an actionable recovery without a permanent
-footer escape. Returning invalidates its admission and requires another
-verification. MCP-only/deferred routes do not claim verified AI.
+Before restart, `SetupWindow`'s `SetupCompletionPreparation` drains the AI page,
+verifies the same Gateway, endpoint, agent, model, and main session, finalizes
+Windows choices once, and publishes a restart preparation. After restart,
+`SetupNativeHandoffLauncher` re-verifies that preparation and mounts the Ready
+window. Choosing Chat then rechecks the captured Gateway, agent, and session
+binding before opening native Chat; it does not repeat setup finalization.
+
+The prior-page drain has its own 30-second deadline. Pre-restart verification
+has a separate deadline of one native connection budget plus model verification,
+eight minutes at the default 330-second connection and 150-second verification
+budgets. Finalization and restart publication use their owning operation and
+once-only protections, not those verification deadlines. Post-restart
+verification may start the selected owned Gateway and roll back that start on
+failure.
+
+Preparation failures remain on the completion page with retry or return-to-AI
+guidance. **Back to AI setup** is available only inside the error message;
+returning invalidates the preparation and requires verification again.
+Post-restart connection failures retain the receipt only for explicit retry,
+while changed ownership consumes it. MCP-only/deferred routes do not claim
+verified AI.
 
 ### Native startup and completion deadlines
 
-A reported slow native cold start took about 136 seconds. Conditional on a
-successful package acknowledgement, Companion uses a three-minute startup
-budget, with ten seconds for confirmation after a late acknowledgement, subject
-to the caller deadline (at most 190 seconds for start/status), then still requires fresh selected-port and process-sequence ownership
-proof. It never treats an `unhealthy`/`starting` observation as ready, waits for
-an unrelated pre-existing start, or retries the start command while polling.
-If a listener appears between a pending status and the host snapshot, one immediate
+A reported slow native cold start took about 136 seconds. Later reports on slow
+ARM64 and x64 hosts reached a verified listener after about 165 to 210 seconds
+([#1969](https://github.com/openclaw/openclaw-windows-node/issues/1969)), so the
+former three-minute budget rolled back starts that were still progressing.
+Companion uses a five-minute absolute startup budget from before the package start
+request, with ten seconds for confirmation after a late acknowledgement, subject to
+the caller deadline (at most 310 seconds for start/status), then still requires
+fresh selected-port and process-sequence ownership proof. It never treats an
+`unhealthy`/`starting` observation as ready, or retries the start command while
+polling. A pre-existing `starting` service (for example after
+`clawctl gateway-service restart`) is observed within the same startup budget
+without taking start, stop or rollback ownership; it receives credentials only
+after a fresh `running` attestation and the full listener checks. A listener that
+appears before that attestation keeps the wait going but is not trusted, and a
+momentarily unreadable (`unknown`) state is reported as unavailable inspection.
+If the startup budget expires while the service is still starting, later reconnect
+attempts read status once per backoff step instead of waiting another full budget,
+until the state changes. Configuration is never repaired while the service is
+`starting`. A pre-existing `unhealthy` service is not waited on; reconnect
+observes it again after its normal capped backoff.
+For a start Companion requested (or still owns), if a listener appears between a
+pending status and the host snapshot, one immediate
 status recheck may admit only a fresh `running` attestation. The full selected-port,
 listener and process-sequence checks still run; another pending status or failed
-attribution rejects the start.
-The startup budget defaults to three minutes. Set `OPENCLAW_NATIVE_GATEWAY_START_TIMEOUT`
+attribution rejects that start.
+The startup budget defaults to five minutes. Set `OPENCLAW_NATIVE_GATEWAY_START_TIMEOUT`
 to whole seconds (30 to 3600) before starting Companion to change it; the published
-connection phase and credential handoff budgets grow with a longer value.
+connection phase and credential handoff budgets follow it. Only the published connection
+phase keeps a 210-second floor for shorter values.
+
+Staged native setup shares the existing 330-second default admission allowance
+after successful native configuration validation through the first authenticated
+operator hello. Configuration validation uses the native CLI timeout (four
+minutes by default, overridable with `OPENCLAW_SETUP_NATIVE_CLI_TIMEOUT`) and
+requires a confirmed zero-exit result; it does not consume the startup or
+admission budget.
+Start-command time, listener verification, challenge authorization, startup-sidecar
+retry hints and pairing all consume that same remaining time. No reconnect or
+credential recovery grants a fresh window. A current typed startup rejection
+reports startup still pending at expiry; terminal authentication, protocol and
+ownership failures do not retry. Caller cancellation remains cancellation.
+An exhausted session needs new setup preparation rather than another connection retry.
+This does not require the Gateway's broad `/startupz` sidecar readiness to finish
+before an operator connection is attempted.
+
+Focused finalization starts its admission budget after configuration validation
+and the runtime-owned restart, preserving the existing startup allowance. It
+shares the remainder through operator admission and authenticated health.
+The health RPC also retains the configured native CLI
+timeout as an upper bound; it does not receive a fresh startup window.
+Health and exact-model verification must remain on the same authenticated
+connection generation. The classic compatibility wizard retains its separate
+`gateway health --json --timeout` check.
+
+Failed focused finalization ends that admission operation, but cannot replay
+its mutations. An explicit Back/Close Local AI withdrawal can establish its
+own bounded connection instead of inheriting an exhausted finishing budget.
+An unavailable ownership inspection still blocks credentials and publication;
+it retains runtime ownership just like a readiness timeout, rather than being
+treated as proof of a foreign listener.
+
+The health/startup contract was checked directly in Store package
+`2026.11.100.0` ARM64 on 2026-11-13. Its bundled OpenClaw `2026.11.1`
+`dist/build-info.json` identifies commit
+`4ffdd2047d192dd65554de3c8c46c0e0197c6e2a`. The shipped CLI dispatches `health`
+without probe parameters, honors the explicit RPC timeout, and the server emits
+typed retryable `UNAVAILABLE` with reason `startup-sidecars`. This is installed
+source evidence, not live delayed-start proof or a minimum-version claim.
+
+The current package status contract does not expose attempt-bound startup-phase
+progress. Repeated unchanged status snapshots and unverified Gateway log lines
+do not extend a deadline. Progress-aware waiting needs a validated package signal
+associated with the owned launch attempt; until then the absolute startup ceiling
+and listener ownership checks remain authoritative.
+
+On newer packages advertising `integration.gatewayLaunch={version:1}`, Companion
+also correlates its launch before dispatch and conditionally stops only that
+attempt, including after a lost start acknowledgement. An adopted launch grants
+no cleanup ownership. A refused conditional stop never retries unconditionally.
+Shipping isolated-session-v1 packages without that optional advertisement retain
+their existing lifecycle behavior; malformed advertised support is an error,
+not a legacy fallback. Listener/process-sequence proof is required independently
+on both paths. See the [native lifecycle contract](ARCHITECTURE.md#isolated-listener-proof-and-legacy-process-ownership).
 
 When native setup fails after the package is installed, the setup page keeps the
 failed step, shows the typed failure (for a startup timeout: the phase, budget and
@@ -500,24 +635,26 @@ last package status) and offers recovery actions:
 
 The timeout guidance names the override variable. **Retry setup** reruns the full flow.
 
-The published native connection borrow gets up to 210 seconds for startup,
+The published native connection borrow gets up to 330 seconds at the default
+startup budget for startup,
 authenticated handshake and authorization before exact-model verification.
 Preflight and final inspection also consume that outer budget; the confirmation
 allowance never extends it. Slow surrounding work can therefore cancel confirmation.
-Native credential reauthorization also has a bounded 210-second allowance instead
+Native credential reauthorization also has a bounded 330-second allowance instead
 of the unrelated five-second SSH/listener-check budget. Non-native authorization
 keeps its existing deadline. Caller cancellation, superseded attempts, record drift
 and connection error states still reject admission.
 Page drain, selection
 verification, runtime startup and published-owner handoff are distinct lifetimes.
 
-`SetupNativeCompletionTiming` defines the published path's enforced phase ceilings:
-210 seconds for the first borrow, 1,020 seconds to join already-admitted Local AI
-recovery, 210 seconds for a fresh post-recovery borrow, 150 seconds for exact-model
+`SetupNativeCompletionTiming` defines the published path's enforced phase ceilings
+at the default startup budget:
+330 seconds for the first borrow, 1,020 seconds to join already-admitted Local AI
+recovery, 330 seconds for a fresh post-recovery borrow, 150 seconds for exact-model
 verification (including the existing 120-second RPC and authorization), and
-30 seconds for navigation. Their 1,620-second total bounds the execution window.
+30 seconds for navigation. Their 1,860-second total bounds the execution window.
 New preparation receipts also charge old-process teardown against this same
-window, so acquisition receives only the remaining time, not a fresh 27 minutes.
+window, so acquisition receives only the remaining time, not a fresh 31 minutes.
 A phase can fail earlier due to its underlying owner or caller cancellation;
 unused phase time is not a guarantee that a different phase may overrun its ceiling.
 Recovery waits never initiate or replay a provider mutation.
@@ -585,11 +722,6 @@ their independent connection-generation counters need not match. Missing
 authority fields in earlier development receipts fail closed and require new
 verification. The persisted endpoint binding includes the effective SSH local
 forwarding endpoint, which is checked before a fresh connection is attempted.
-
-The Skills handoff ignores unscoped cached status, loads a response-bound
-`skills.status` for the verified agent, and rechecks the same connected client
-before presentation. Its agent filter stays bound to that agent. An unavailable
-or changed Gateway does not consume the receipt as a successful page launch.
 
 Native setup offers the existing **Launch OpenClaw at sign-in** choice on
 **PC capabilities**, before package installation. Managed WSL keeps that choice
@@ -671,12 +803,13 @@ An invalid regular `restart.json` is rechecked and removed under its writer leas
 before reporting the error once. A newer valid handle, other handoff files and
 reparse paths are never removed by this recovery cleanup.
 
-After restart, native launch re-verifies ownership before mounting Chat,
-Channels or Skills. Legacy targeted Channels uses a fresh response from the bound Gateway,
-never generic fallback rows as evidence of support. Missing authoritative
-metadata produces an unconfirmed/retry state; an offered-channel list that
-omits the target produces an unavailable state. Native Chat selects the verified
-session without changing the user's persistent chat-surface preference.
+After restart, native launch re-verifies ownership before mounting Chat for new
+completion handoffs. Already-issued WhatsApp, Telegram, and Channels receipts
+remain supported until expiry and open the Gateway dashboard without starting
+authentication or changing channel configuration. Retired Skills receipts are
+rejected. Failed browser launches retain the handoff for explicit retry.
+Native Chat selects the verified session without changing the user's persistent
+chat-surface preference.
 
 On first launch, the wizard appears only when there is no usable saved gateway connection. Users with existing gateways manage connections from the tray app's Connections tab. The local WSL setup affordance in Connections is shown only when setup has not already created an app-owned WSL gateway on this device.
 
@@ -686,8 +819,8 @@ The setup flow walks users through:
 2. **Gateway** - Capability-gated native Gateway recommendation (with WSL fallback), existing, remote, local MCP only, or deferred setup
 3. **PC capabilities** - Strict, Balanced (Recommended), Open, and inline Fine-tune; Node mode, local MCP and Ollama sharing stay independent. No Gateway-installation disclosure, Windows-access advisory panel, or probe runs here.
 4. **Gateway setup** - Managed WSL reviews installation and replacement consent; native Gateway checks its package and prepares a dedicated profile without WSL or Local AI installation.
-5. **AI setup** - Native Gateway, WSL and existing/remote gateways use focused AI setup and live model verification, followed by the same three destination choices. Native uses its setup-owned runtime until finalization; WSL workspace integration remains WSL-only.
-6. **Completion** - Both verified focused AI flows open Chat, Channels or Skills. Only the explicit classic compatibility fallback retains its setup-complete and connection handoff.
+5. **AI setup** - Native Gateway, WSL and existing/remote gateways use focused AI setup and live model verification, followed by the same Chat-only completion. Native uses its setup-owned runtime until finalization; WSL workspace integration remains WSL-only.
+6. **Completion** - Both verified focused AI flows open native Chat. Already-issued WhatsApp, Telegram, and Channels receipts remain accepted until expiry and open the Gateway Dashboard's `channels` path; retired Skills receipts are rejected. Only the explicit classic compatibility fallback retains its setup-complete and connection handoff.
 
 `SetupWindow` owns one `SetupAccessDraft` over the same `SetupConfig` for the
 entire flow. The native connection contract separates verify-only **Check** from
@@ -1250,12 +1383,12 @@ Gateway-driven onboarding does not show a Back action. There is no dedicated `wi
 
 Exact Gateway 2026.7.1 has a terminal compatibility path for an app-managed local WSL gateway. When the final `model-check` answer produces WebSocket close 1012 before the gateway can return `done`, setup retries the temporary `NoListener` state and the typed snapshot-changed race that can occur while the listener is restarting. Other unknown or conflicting endpoint ownership fails immediately, and no credential is sent until the managed endpoint is verified again. A retryable startup close 1013 remains inside the existing reconnect timeout. Setup completes only after a fresh authenticated `hello-ok` handshake. Other versions and steps keep the normal managed-local wizard replay behavior with the same bounded ownership wait; remote gateways and other disconnects do not enter this recovery path.
 
-The headless setup engine also treats one terminal wizard payload as completion instead of failure. When the answers applied by the wizard restart the gateway, the gateway can tear down its own hosted wizard TUI and return a terminal payload whose error is exactly `Error: TUI exited from signal SIGTERM`. Setup accepts that result only when the payload is terminal and the request it just sent answered the authoritative final step, so the wizard is not cancelled after it already finished. The final step must be a plain acknowledgement note with no options whose id or title normalizes to `done`, and when the gateway supplies step position metadata it must also be the last step. An earlier `SIGTERM`, a progress poll, a replayed wizard session, any answerable step, any other step id or title, a non-terminal payload, and any other message (different signal, extra text, or different casing) all keep the wizard failure. Only surrounding whitespace is tolerated in the message. Reload-mode restoration, the one-shot managed restart, health verification, and provenance checks are unchanged and still fail closed.
+The headless setup engine and the legacy (non-native) WinUI wizard also treat one terminal wizard payload as completion instead of failure. When the answers applied by the wizard restart the gateway, the gateway can tear down its own hosted wizard TUI and return a terminal payload whose error is exactly `Error: TUI exited from signal SIGTERM`. Setup accepts that result only when the payload is terminal and the request it just sent answered the authoritative final step, so the wizard is not cancelled after it already finished. The final step must be a plain acknowledgement note with no options whose id or title normalizes to `done`, and when the gateway supplies step position metadata it must also be the last step. Starting a fresh or replayed session clears final-step eligibility; that session must answer its own authoritative final step before this exception can apply. An earlier `SIGTERM`, a progress poll, any answerable step, any other step id or title, a non-terminal payload, and any other message (different signal, extra text, or different casing) all keep the wizard failure. Only surrounding whitespace is tolerated in the message. Native MSIX setup does not use this exception: its terminal payload still goes through `GetNativeTerminalError`, and this `SIGTERM` remains a failure there. Reload-mode restoration, the one-shot managed restart, health verification, and provenance checks are unchanged and still fail closed.
 
 When the gateway config wizard surfaces an error and the active gateway is an app-managed WSL distro, the error state also offers **Open terminal** and **Restart gateway**. The wizard does not parse or classify the gateway's error text; it leaves the message visible and selectable so the user can copy any command the gateway reports. The buttons reuse the shared `GatewayTerminalLauncher` and `WslGatewayController` (in `OpenClaw.Connection`, also used by the Connections tab). Restart re-enters the gateway config wizard (the provider/model onboarding step - not the whole V2 onboarding, and without re-installing the WSL distro) so fixes such as newly-installed tools are picked up on `PATH`. Because the gateway restart clears its wizard session, this resumes at the first config question rather than the exact step that failed. Detection is gated on `GatewayRecord.SetupManagedDistroName`, so it never appears for remote/SSH gateways.
 
 ### Completion and recovery
-Focused setup finishes through the three-choice native page. Startup is reviewed
+Focused setup finishes through the two-choice native page. Startup is reviewed
 before completion and defaults on for a fresh, non-isolated setup. Recovery
 preserves that preference; isolated hosts keep it off. The classic completion
 page retains its summary and Open chat action. Errors retain diagnostics and
@@ -1263,13 +1396,51 @@ recovery instead of showing success.
 
 ### Artwork and motion
 
-Onboarding uses the native vector `OnboardingMascot` control, adapted from
-OpenClaw's Mac character at upstream commit
-`9afae26e080602bf1e330bfd88fcbd39a2bf22c0`. Idle, curious, thinking, working,
-happy, sad and celebrating poses reflect the current task. Working includes the
-hard hat and hammer animation. Windows animation preferences select static
-poses, and hidden/unloaded controls stop ticking. Navigation also respects the
-Windows animation setting. Motion never adds a completion delay.
+Setup and the desktop lobster share `OnboardingMascot`. Its vector artwork is
+adapted from OpenClaw's Mac character at upstream commit
+`0fd603a6fece58d60c010e565df9e26c6601db8b`; the attribution remains in
+`Assets/Setup/Mascot-NOTICE.txt`. WinUI's `AnimatedVisualPlayer` supplies progress
+to handwritten Windows Composition expressions rather than updating XAML
+shapes on a UI-thread frame timer.
+Idle, curious, thinking, working, happy, sad, celebrating, sleepy and attentive
+moods retain their task meaning. Working keeps its hard hat and hammer action;
+tap reactions, idle sleep, drag wake-up and caller-selected headwear remain.
+
+[`OnboardingMascotMotion`](../src/OpenClaw.SetupEngine/OnboardingMascotMotion.cs)
+owns the compact mood/gesture formulas and static expressions.
+[`OnboardingMascotVisual`](../src/OpenClaw.SetupEngine.UI/Controls/OnboardingMascotVisual.cs)
+owns the canonical vector geometry, brushes, particle shapes and bindings.
+Body, eyes, mouth and headwear share the native player's progress clock.
+The compositor receives only clip-local time. At each clip change, elapsed
+active time is reduced separately for each motion period in double precision
+before constructing scalar expressions. This preserves each cycle's phase
+without losing frame resolution during long uptime or introducing a shared
+clock-reset jump. Eye glints retain their additional gaze-relative movement
+inside the moving eye group.
+Clip changes rebind motion on the retained tree; theme changes update its
+gradient stops and brushes in place. Pointer gaze and headwear entrances use
+event-driven native animations, not another frame loop.
+Behavioral scheduling runs at clip completion rather than reproducing the
+former frame scheduler exactly. Hidden time does not count toward idle sleep or tap bursts.
+Disabling Windows animations stops playback immediately and selects the
+current mood's static expressions. High contrast binds the user's system colors and
+removes the silhouette glow. Unloading releases the player's source.
+
+There is no animation JSON, code generation or additional animation runtime.
+Win2D supplies the vector-path types; normal repository builds compile the
+handwritten source. The same geometry handles light, dark and high contrast.
+
+Surrounding setup effects remain native WinUI Storyboards: bubble fades, the
+milestone hop, connector pours/fades, node pops and measured detail expansion.
+Page navigation keeps WinUI's navigation transitions. Only the character's
+own animation uses `AnimatedVisualPlayer`; setup does not add player clocks
+to these existing XAML transitions.
+
+Use the SetupEngine mascot tests for clip/state contracts and the
+`OnboardingArtworkRenderingTests` native lane for player lifetime and composed
+pixels. `RenderTargetBitmap` excludes these Composition child visuals and is
+not mascot pixel proof. Navigation still respects the Windows animation
+setting, and motion never adds a setup-completion delay.
 
 Provider artwork is bundled under `Assets/Setup/ProviderIcons` with its upstream
 notices. Keep asset identity separate from the gateway-provided provider catalog.
@@ -1381,7 +1552,7 @@ clean directory and checks every setup asset, including nested SVGs and notices.
 | `src/OpenClaw.SetupEngine/GatewayAiSetupClient.cs` | Typed route-bound discovery, explicit selection, activation and reconciliation |
 | `src/OpenClaw.SetupEngine/GatewayAiSetupController.cs` | Bounded gateway-executed wizard progress polling |
 | `src/OpenClaw.SetupEngine/SetupGatewaySession.cs` | Shared temporary setup operator session with registry identity and endpoint provenance |
-| `src/OpenClaw.SetupEngine.UI/Controls/OnboardingMascot.cs` | Native vector control, animation preferences, theme updates and unload lifetime |
+| `src/OpenClaw.SetupEngine.UI/Controls/OnboardingMascot.cs` | Native player, animation preferences, theme updates and unload lifetime |
 | `src/OpenClaw.SetupEngine/GatewayWizardRestartRecoveryPolicy.cs` | Exact terminal-restart classification and bounded restart provenance/reconnect retry policy |
 | `src/OpenClaw.SetupEngine.UI/Pages/CompletePage.xaml(.cs)` | Success, failure, log/help, and startup preference summary |
 | `src/OpenClaw.Connection/GatewayRegistry.cs` | Persistent gateway records and migration target |
@@ -1392,7 +1563,7 @@ clean directory and checks every setup asset, including nested SVGs and notices.
 
 Run the repository-required build, Shared and Tray suites, plus
 `OpenClaw.SetupEngine.Tests` for the flow and AI protocol contracts.
-`AiReadyPageRenderingTests` covers the three destinations and isolated startup.
+`AiReadyPageRenderingTests` covers the Chat-only action and isolated startup.
 `ApprovedMock_FivePagesAndProviderPopup_LightAndDark` provides an opt-in native
 comparison without installation. Building fixtures alone is not rendered proof;
 high contrast and Windows text scaling need authorized visible validation.

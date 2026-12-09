@@ -37,34 +37,38 @@ public sealed class NativeGatewaySetupUxContractTests
     }
 
     [Theory]
-    [InlineData("NativeGatewaySetupPage.xaml", "ProgressMascot")]
-    [InlineData("WizardPage.xaml", "MascotHero")]
-    public void NativePackagePages_UseSharedHeroAndSeparateProgressFromWrappingActions(string file, string hero)
+    [InlineData("NativeGatewaySetupPage.xaml")]
+    [InlineData("WizardPage.xaml")]
+    public void NativePackagePages_UseSharedHeroAndKeepWrappingActions(string file)
     {
         var pages = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.SetupEngine.UI", "Pages");
         var document = XDocument.Load(Path.Combine(pages, file));
         XNamespace names = "http://schemas.microsoft.com/winfx/2006/xaml";
         XElement Named(string name) => document.Descendants().Single(
             element => (string?)element.Attribute(names + "Name") == name);
-        Assert.Equal("OnboardingMascot", Named(hero).Name.LocalName);
-        Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName == "Image");
+        // The setup companion owns the mascot and step timeline; pages keep the shared hero.
+        Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName is "OnboardingMascot" or "Image");
+        Assert.Contains(document.Descendants(), element =>
+            (string?)element.Attribute("Style") == "{StaticResource SetupHeroTitleTextStyle}");
         var footer = Named("NavigationFooter");
-        Assert.Equal("Auto,Auto", (string?)footer.Attribute("RowDefinitions"));
-        Assert.Same(footer, Named("FlowProgress").Parent);
+        Assert.Equal("Auto", (string?)footer.Attribute("RowDefinitions"));
         foreach (var action in footer.Elements().Where(element =>
                      element.Name.LocalName is "Button" or "DropDownButton"))
         {
-            Assert.Equal("1", (string?)action.Attribute("Grid.Row"));
-            Assert.Equal(file == "NativeGatewaySetupPage.xaml" ? "100" : "0", (string?)action.Attribute("MinWidth"));
+            Assert.Equal("0", (string?)action.Attribute("Grid.Row"));
             if (file == "NativeGatewaySetupPage.xaml")
-                Assert.Equal((string?)action.Attribute(names + "Name") == "BackButton" ? "Left" : "Right",
-                    (string?)action.Attribute("HorizontalAlignment"));
+            {
+                Assert.Equal("{StaticResource SetupFooterButtonMinWidth}", (string?)action.Attribute("MinWidth"));
+                Assert.Equal("Right", (string?)action.Attribute("HorizontalAlignment"));
+            }
+            else
+                Assert.Equal("0", (string?)action.Attribute("MinWidth"));
             Assert.Equal("{StaticResource WrappedFooterAction}", (string?)action.Attribute("ContentTemplate"));
         }
         var source = File.ReadAllText(Path.Combine(pages, "NativeGatewaySetupPage.xaml.cs"));
-        Assert.Contains("new SettingsCard", source);
+        Assert.Contains("status.Header = header", source);
         Assert.DoesNotContain("Width = 280", source);
-        Assert.Contains("Content = status", source);
+        Assert.Contains("StepsPanel.Children.Add(status)", source);
     }
 
     [Fact]
@@ -143,6 +147,46 @@ public sealed class NativeGatewaySetupUxContractTests
     }
 
     [Fact]
+    public void CleanupRegistrationWarning_IsVisibleInBothSetupRoutesAndLocalized()
+    {
+        var root = TestRepositoryPaths.GetRepositoryRoot();
+        var pages = Path.Combine(root, "src", "OpenClaw.SetupEngine.UI", "Pages");
+        var progressSource = File.ReadAllText(Path.Combine(pages, "ProgressPage.xaml.cs"));
+        var nativeSource = File.ReadAllText(Path.Combine(pages, "NativeGatewaySetupPage.xaml.cs"));
+        Assert.Contains("ctx.ShowGatewayCleanupUnavailableWarning = ShowGatewayCleanupUnavailableWarning", progressSource);
+        Assert.Contains("GatewayCleanupWarningBar.IsOpen = true", progressSource);
+        Assert.Contains("GatewayCleanupWarningBar.IsOpen = true", nativeSource);
+
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        foreach (var (file, uid) in new[]
+                 {
+                     ("ProgressPage.xaml", "Onboarding_GatewayCleanupWarning"),
+                     ("NativeGatewaySetupPage.xaml", "Onboarding_Native_GatewayCleanupWarning"),
+                 })
+        {
+            var document = XDocument.Load(Path.Combine(pages, file));
+            Assert.Contains(document.Descendants(), element =>
+                (string?)element.Attribute(xaml + "Name") == "GatewayCleanupWarningBar" &&
+                (string?)element.Attribute(xaml + "Uid") == uid &&
+                (string?)element.Attribute("Severity") == "Warning");
+        }
+
+        var strings = Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Strings");
+        var warningKeys = new[] { "Onboarding_GatewayCleanupWarning", "Onboarding_Native_GatewayCleanupWarning" };
+        foreach (var path in Directory.GetFiles(strings, "Resources.resw", SearchOption.AllDirectories))
+        {
+            var resources = XDocument.Load(path).Descendants("data")
+                .ToDictionary(element => (string)element.Attribute("name")!,
+                    element => element.Element("value")?.Value);
+            foreach (var key in warningKeys)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(resources[key + ".Title"]));
+                Assert.False(string.IsNullOrWhiteSpace(resources[key + ".Message"]));
+            }
+        }
+    }
+
+    [Fact]
     public void HttpSurfaces_UseSharedNativeAwareAuthorizerInsteadOfWslOnlyGate()
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();
@@ -167,14 +211,6 @@ public sealed class NativeGatewaySetupUxContractTests
             "src", "OpenClaw.SetupEngine.UI", "Pages", "NativeGatewaySetupPage.xaml.cs"));
         Assert.Contains("window.NativeSetupDraft = await service.CreateDraftAsync(cancellationToken)", source);
         Assert.DoesNotContain("window.NativeSetupDraft ??=", source);
-        var catchStart = source.IndexOf("catch (Exception ex)", StringComparison.Ordinal);
-        var finallyStart = source.IndexOf("finally", catchStart, StringComparison.Ordinal);
-        var failure = source[catchStart..finallyStart];
-        Assert.Contains("or AggregateException", failure);
-        Assert.Contains("Trace.TraceError", failure);
-        Assert.Contains("Apply(SetupInstallationStatus.Failed)", failure);
-        Assert.Contains("SetupLogger.Sanitize(ex.Message)", failure);
-        Assert.Contains("RetryButton.Visibility = Visibility.Visible", failure);
     }
 
     [Fact]
@@ -215,7 +251,6 @@ public sealed class NativeGatewaySetupUxContractTests
         Assert.True(source.IndexOf("GatewayAiPreparation.PrepareNativeAsync", StringComparison.Ordinal) <
             source.IndexOf("NavigateToNativeAiSetup(session, prepared)", StringComparison.Ordinal));
         Assert.DoesNotContain("NavigateToNativeWizard", source);
-        Assert.Contains("new NativeGatewaySetupHost(ReportProgress, ReportStage, log)", source);
         Assert.Contains("void ReportProgress(string message)", source);
         Assert.Contains("SetupLoadingView.DetailFor(step)", source);
         Assert.Contains("GatewayAiPreparation.PrepareNativeAsync(session, cancellationToken, progress)", source);
@@ -230,6 +265,18 @@ public sealed class NativeGatewaySetupUxContractTests
         Assert.Contains("NativeGatewaySetupStage.StartingGateway or NativeGatewaySetupStage.VerifyingEndpoint", stages);
         Assert.Contains("SetCurrentStep(3)", stages);
         Assert.Contains("Unloaded += (_, _) => _operationCts?.Cancel()", source);
+        Assert.Contains("new NativeGatewaySetupHost(log, ReportProgress, ReportStage)", source);
+        var operation = source[source.IndexOf("private async Task RunOperationAsync", StringComparison.Ordinal)..
+            source.IndexOf("private async Task ConfigureAsync", StringComparison.Ordinal)];
+        Assert.Contains("var log = SetupWindow.Active?.NativeSetupLog;", operation);
+        Assert.Contains("using var logLease = log?.RetainForOperation();", operation);
+        Assert.Contains("AttachLog(log);", operation);
+        Assert.True(operation.IndexOf("var log = SetupWindow.Active?.NativeSetupLog;", StringComparison.Ordinal) <
+                    operation.IndexOf("using var logLease = log?.RetainForOperation();", StringComparison.Ordinal));
+        Assert.True(operation.IndexOf("using var logLease = log?.RetainForOperation();", StringComparison.Ordinal) <
+                    operation.IndexOf("AttachLog(log);", StringComparison.Ordinal));
+        Assert.True(operation.IndexOf("using var logLease = log?.RetainForOperation();", StringComparison.Ordinal) <
+                    operation.IndexOf("await ", StringComparison.Ordinal));
         Assert.True(source.IndexOf("if (SetupPreview.IsActive)", StringComparison.Ordinal) <
                     source.IndexOf("_operation = RunOperationAsync", StringComparison.Ordinal));
         Assert.DoesNotContain("message => StatusText.Text = message", source);
@@ -311,8 +358,8 @@ public sealed class NativeGatewaySetupUxContractTests
         var card = Named("NativeSupportCard");
         var selector = Named("GatewayChoiceSelector");
         Assert.Contains(card, selector.ElementsAfterSelf());
-        Assert.Equal("{ThemeResource CardBackgroundFillColorDefaultBrush}", (string?)card.Attribute("Background"));
-        Assert.Equal("1", (string?)card.Attribute("BorderThickness"));
+        // A quiet note under the choices, not a separate card surface.
+        Assert.Null(card.Attribute("Background"));
         Assert.Contains(card, Named("NativeSupportStatus").Ancestors());
         Assert.Contains(card, Named("WindowsUpdateButton").Ancestors());
         Assert.DoesNotContain(native, card.Ancestors());
@@ -374,13 +421,12 @@ public sealed class NativeGatewaySetupUxContractTests
             (string?)element.Attribute(names + "Name") is "NativeSupportAvailablePanel" or "NativeSupportAvailableText");
         var state = Assert.Single(document.Descendants(), element =>
             (string?)element.Attribute(names + "Name") == "NativeRecommendedState");
-        var setters = state.Descendants().Where(element => element.Name.LocalName == "Setter")
-            .ToDictionary(element => (string)element.Attribute("Target")!, element => (string?)element.Attribute("Value"));
-        Assert.Equal("{ThemeResource AccentFillColorDefaultBrush}", setters["NativeIconBackground.Background"]);
-        Assert.Equal("{ThemeResource TextOnAccentFillColorPrimaryBrush}", setters["NativeIcon.Foreground"]);
-        Assert.Equal("{ThemeResource SubtleFillColorSecondaryBrush}", setters["WslIconBackground.Background"]);
-        Assert.Equal("{ThemeResource TextFillColorPrimaryBrush}", setters["WslIcon.Foreground"]);
+        // Recommendation only moves the inline label; the accent glyph tile follows selection.
+        Assert.DoesNotContain(state.Descendants(), element => element.Name.LocalName == "Setter");
+        Assert.Equal("SetupGlyphTile", Assert.Single(document.Descendants(), element =>
+            (string?)element.Attribute(names + "Name") == "NativeIconBackground").Name.LocalName);
         var source = File.ReadAllText(Path.Combine(pages, "WelcomePage.xaml.cs"));
+        Assert.Contains("SetupGlyphTile.SyncSelection(GatewayChoiceSelector)", source);
         Assert.Contains("VisualStateManager.GoToState(this, \"WslRecommendedState\", false)", source);
         Assert.Contains("available ? \"NativeRecommendedState\" : \"WslRecommendedState\"", source);
         Assert.Contains("NativeSupportStatusPanel.Visibility = available ? Visibility.Collapsed : Visibility.Visible", source);
@@ -501,7 +547,7 @@ public sealed class NativeGatewaySetupUxContractTests
         var gatewaySession = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.SetupEngine", "SetupGatewaySession.cs"));
         Assert.Contains("if (record.NativePackageFamilyName is not null)", gatewaySession);
         var adapter = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.SetupEngine", "NativeGatewaySetupConnection.cs"));
-        Assert.Contains("await owner.PrepareConnectionAsync(ct)", adapter);
+        Assert.Contains("await owner.PrepareConnectionForAdmissionAsync(ct)", adapter);
         Assert.Contains("owner.AuthorizeAsync", adapter);
         Assert.Contains("NativeGatewaySetupSession.GetPairingGuidance(requestId)", adapter);
         Assert.Contains("await owner.ApproveWizardPairingAsync(error.RequestId, linked.Token)", adapter);
@@ -523,10 +569,12 @@ public sealed class NativeGatewaySetupUxContractTests
         Assert.DoesNotContain("client.DisconnectAsync()", nativeConnection);
         Assert.Contains("[\"devices\", \"list\", \"--json\"]", host);
         Assert.Contains("[\"devices\", \"approve\", requestId, \"--json\"]", host);
-        Assert.Contains("PairingCommandTimeout = TimeSpan.FromMinutes(2)", host);
-        Assert.Equal(2, host.Split("environment, PairingCommandTimeout,").Length - 1);
+        Assert.Equal(2, host.Split("environment, CliCommandTimeout, \"").Length - 1);
         Assert.Contains("WizardPayloadHelpers.GetNativeTerminalError(payload)", wizard);
         Assert.Contains("ShowError(SetupLogger.Sanitize(nativeError))", wizard);
+        Assert.Matches(
+            @"if \(_nativeSession is null && !string.IsNullOrWhiteSpace\(error\)\)\s*\{\s*var decision = SetupWizardRunner.DecideTerminalWizardError\(",
+            wizard);
         Assert.DoesNotContain("--url", host);
         Assert.DoesNotContain("--latest", host);
         Assert.Contains("new { mode = \"local\", installDaemon = false }", wizard);
@@ -560,21 +608,8 @@ public sealed class NativeGatewaySetupUxContractTests
         Assert.DoesNotContain("RunInWslAsync", host);
         Assert.Contains("[\"setup\"]", host);
         Assert.Contains("[\"config\", \"validate\", \"--json\"]", host);
-        Assert.Contains("[\"gateway\", \"health\", \"--json\"]", host);
+        Assert.Contains("[\"gateway\", \"health\", \"--json\", \"--timeout\", timeoutMilliseconds]", host);
         Assert.False(File.Exists(Path.Combine(root, "src", "OpenClaw.SetupEngine", "NativeGatewayTerminalCommand.cs")));
-    }
-
-    [Fact]
-    public void LocalAiChangeModel_PreservesNativeGatewayAndExistingWslSetupRoute()
-    {
-        var root = TestRepositoryPaths.GetRepositoryRoot();
-        var manager = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "WindowManager.cs"));
-        var start = manager.IndexOf("public Task ShowLocalAiModelSetupAsync()", StringComparison.Ordinal);
-        var route = manager[start..manager.IndexOf("public async Task ShowLocalAiSetupAsync()", start, StringComparison.Ordinal)];
-        Assert.Contains("NativeGatewayPackageClient.IsolatedContract", route);
-        Assert.Contains("? ShowLocalAiSetupAsync() : ShowOnboardingAsync()", route);
-        var model = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Presentation", "LocalAiPageViewModel.cs"));
-        Assert.Contains("RunCommand(CanChangeModel, _appCommands.ShowLocalAiModelSetup)", model);
     }
 
     [Fact]

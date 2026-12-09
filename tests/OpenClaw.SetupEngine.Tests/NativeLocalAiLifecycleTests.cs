@@ -922,6 +922,39 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.False(fixture.Store.Load()!.Pending);
     }
 
+    [Fact]
+    public async Task EndpointRecoveryMigratesExactLegacyProviderOnceAfterVerification()
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        fixture.Rpc.LoseReply = true;
+        Assert.False((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        fixture.Rpc.LoseReply = false;
+        // The unconfirmed route is the exact shape an earlier release published.
+        var provider = fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!.AsObject();
+        RemoveEffortMetadata(provider);
+        fixture.Rpc.Revision++;
+        string credential = fixture.Lifecycle.GetApiKey()!;
+        Assert.False(LocalAiGatewayProviderDefinition.MatchesProviderJson(provider.ToJsonString(), fixture.Install, credential));
+        var recovered = fixture.CreateLifecycle();
+        recovered.Register(Record, fixture.Rpc);
+        await recovered.PrepareAsync(fixture.Install, default);
+        var stages = new List<LocalAiRuntimeStartStage>();
+
+        var result = await recovered.CompleteStartAsync(fixture.Install, default,
+            new SynchronousProgress<LocalAiRuntimeStartStage>(stages.Add));
+
+        Assert.True(result.Success, result.Detail);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        int verifying = stages.IndexOf(LocalAiRuntimeStartStage.VerifyingEndpoint);
+        Assert.InRange(verifying, 0, stages.IndexOf(LocalAiRuntimeStartStage.PublishingProvider) - 1);
+        Assert.Equal(2, fixture.Rpc.Writes);
+        Assert.False(fixture.Store.Load()!.Pending);
+        var migrated = fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!;
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesProviderJson(migrated.ToJsonString(), fixture.Install, credential));
+        Assert.Equal(credential, migrated["apiKey"]!.GetValue<string>());
+    }
+
     [Theory]
     [InlineData("none")]
     [InlineData("gateway")]
@@ -1376,6 +1409,231 @@ public sealed class NativeLocalAiLifecycleTests
     }
 
     [Fact]
+    public async Task RebindModel_MovesOwnershipOnlyAfterConfirmedWithdrawal()
+    {
+        using var fixture = new Fixture();
+        LocalAiResolvedInstall next = LocalAiOnboardingTests.Install(OpenClaw.Shared.Inference.Catalog.LocalModelCatalog.Qwen27BModelId);
+        int commits = 0;
+        Task Commit() { commits++; return Task.CompletedTask; }
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        await fixture.Lifecycle.SetAutomaticRecoveryEnabledAsync(false);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Lifecycle.CommitModelRebindAsync(fixture.Install, next, Commit, default));
+        Assert.Equal(0, commits);
+        Assert.Equal(fixture.Model, fixture.Store.Load()!.ModelRef);
+
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        await fixture.Lifecycle.CommitModelRebindAsync(fixture.Install, next, Commit, default);
+
+        Assert.Equal(1, commits);
+        Assert.Equal(LocalAiGatewayProviderDefinition.BuildPrimaryModel(next), fixture.Store.Load()!.ModelRef);
+        Assert.Null(fixture.Store.Load()!.RebindFrom);
+        Assert.True((await fixture.Lifecycle.PublishAsync(next)).Success);
+        Assert.Equal(LocalAiGatewayProviderDefinition.BuildPrimaryModel(next),
+            fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RebindModel_InterruptedCommitSettlesToTheCommittedManifest(bool manifestCommitted)
+    {
+        using var fixture = new Fixture();
+        var (next, original) = await QuiesceForSwitchAsync(fixture);
+        await LeaveInterruptedJournalAsync(fixture, next);
+
+        // The process stopped mid-commit: the journal names the previous model and a second
+        // rebind is refused until a manifest load settles it.
+        Assert.NotNull(fixture.Store.Load()!.RebindFrom);
+        bool committedAgain = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Lifecycle.CommitModelRebindAsync(
+            fixture.Install, next, () => { committedAgain = true; return Task.CompletedTask; }, default));
+        Assert.False(committedAgain);
+
+        LocalAiResolvedInstall committed = manifestCommitted ? next : fixture.Install;
+        await fixture.Lifecycle.SettleModelRebindAsync(_ => Task.FromResult<LocalAiResolvedInstall?>(committed), default);
+
+        LocalAiNativeBinding settled = fixture.Store.Load()!;
+        Assert.Null(settled.RebindFrom);
+        Assert.Equal(LocalAiGatewayProviderDefinition.BuildPrimaryModel(committed), settled.ModelRef);
+        if (!manifestCommitted)
+            Assert.Equal(original.AddedAllowlistEntry, settled.AddedAllowlistEntry);
+        Assert.True((await fixture.Lifecycle.PublishAsync(committed)).Success);
+    }
+
+    [Fact]
+    public async Task RebindModel_FailedManifestCommitRestoresThePreviousModel()
+    {
+        using var fixture = new Fixture();
+        var (next, original) = await QuiesceForSwitchAsync(fixture);
+
+        await Assert.ThrowsAsync<IOException>(() => fixture.Lifecycle.CommitModelRebindAsync(
+            fixture.Install, next, () => throw new IOException("disk full"), default));
+
+        LocalAiNativeBinding restored = fixture.Store.Load()!;
+        Assert.Equal(fixture.Model, restored.ModelRef);
+        Assert.Null(restored.RebindFrom);
+        Assert.Equal(original.AddedAllowlistEntry, restored.AddedAllowlistEntry);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+    }
+
+    [Fact]
+    public async Task OwnershipObservationDuringModelSwitchCommitLeavesTheJournalToTheCommit()
+    {
+        using var fixture = new Fixture();
+        var (next, _) = await QuiesceForSwitchAsync(fixture);
+        NativeLocalAiOwnershipState? observed = null;
+        int writes = fixture.Rpc.Writes;
+
+        await fixture.Lifecycle.CommitModelRebindAsync(fixture.Install, next, async () =>
+        {
+            // Setup readiness observes with the installation it loaded before the switch began.
+            byte[] mid = File.ReadAllBytes(fixture.BindingPath);
+            observed = await fixture.CreateLifecycle().ObserveOwnershipAsync(Record, fixture.Rpc, fixture.Install, default);
+            Assert.Equal(mid, File.ReadAllBytes(fixture.BindingPath));
+        }, default);
+
+        Assert.Equal(NativeLocalAiOwnershipState.Unavailable, observed);
+        Assert.Equal(writes, fixture.Rpc.Writes);
+        LocalAiNativeBinding committed = fixture.Store.Load()!;
+        Assert.Equal(LocalAiGatewayProviderDefinition.BuildPrimaryModel(next), committed.ModelRef);
+        Assert.Null(committed.RebindFrom);
+        Assert.True((await fixture.Lifecycle.PublishAsync(next)).Success);
+    }
+
+    [Fact]
+    public async Task OwnershipObservationLeavesAnInterruptedSwitchJournalUnsettled()
+    {
+        using var fixture = new Fixture();
+        var (next, _) = await QuiesceForSwitchAsync(fixture);
+        byte[] journal = await LeaveInterruptedJournalAsync(fixture, next);
+        int writes = fixture.Rpc.Writes;
+
+        var observed = await fixture.Lifecycle.ObserveOwnershipAsync(Record, fixture.Rpc, fixture.Install, default);
+
+        Assert.Equal(NativeLocalAiOwnershipState.Unavailable, observed);
+        Assert.Equal(journal, File.ReadAllBytes(fixture.BindingPath));
+        Assert.Equal(writes, fixture.Rpc.Writes);
+        Assert.Equal(0, fixture.Rpc.Verifications);
+    }
+
+    private static async Task<(LocalAiResolvedInstall Next, LocalAiNativeBinding Original)> QuiesceForSwitchAsync(Fixture fixture)
+    {
+        LocalAiResolvedInstall next = LocalAiOnboardingTests.Install(OpenClaw.Shared.Inference.Catalog.LocalModelCatalog.Qwen27BModelId);
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        await fixture.Lifecycle.SetAutomaticRecoveryEnabledAsync(false);
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        return (next, fixture.Store.Load()!);
+    }
+
+    /// <summary>Restores the binding captured mid-commit, as a process that stopped inside the commit leaves it.</summary>
+    private static async Task<byte[]> LeaveInterruptedJournalAsync(Fixture fixture, LocalAiResolvedInstall next)
+    {
+        byte[]? journal = null;
+        await fixture.Lifecycle.CommitModelRebindAsync(fixture.Install, next,
+            () => { journal = File.ReadAllBytes(fixture.BindingPath); return Task.CompletedTask; }, default);
+        File.WriteAllBytes(fixture.BindingPath, journal!);
+        return journal!;
+    }
+
+    [Fact]
+    public async Task SetFallbackModel_RefusesPendingBindingAndUpdatesClearOne()
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        fixture.Store.Save(fixture.Store.Load()! with { Pending = true });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Lifecycle.SetFallbackModelAsync("openai/gpt-6", default));
+
+        fixture.Store.Save(fixture.Store.Load()! with { Pending = false });
+        await fixture.Lifecycle.SetFallbackModelAsync("openai/gpt-6", default);
+        Assert.Equal("openai/gpt-6", fixture.Store.Load()!.PreviousPrimary);
+    }
+
+    [Fact]
+    public async Task SetPrimaryAndFallbackModel_RefusesPendingBindingBeforeWriting()
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        fixture.Store.Save(fixture.Store.Load()! with { PreviousPrimary = "openai/gpt-5", Pending = true });
+        int writes = 0;
+        Func<CancellationToken, Task> write = _ => { writes++; return Task.CompletedTask; };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Lifecycle.SetPrimaryAndFallbackModelAsync("openai/gpt-6", write, default));
+        // Writing the saved fallback would still strand a published provider, so it is refused too.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Lifecycle.SetPrimaryAndFallbackModelAsync("openai/gpt-5", write, default));
+        Assert.Equal(0, writes);
+
+        fixture.Store.Save(fixture.Store.Load()! with { Pending = false });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Lifecycle.SetPrimaryAndFallbackModelAsync(
+            "openai/gpt-6", _ => throw new InvalidOperationException("boom"), default));
+        Assert.Equal("openai/gpt-5", fixture.Store.Load()!.PreviousPrimary);
+
+        await fixture.Lifecycle.SetPrimaryAndFallbackModelAsync("openai/gpt-6", write, default);
+        Assert.Equal(1, writes);
+        Assert.Equal("openai/gpt-6", fixture.Store.Load()!.PreviousPrimary);
+    }
+
+    private static Func<CancellationToken, Task> LandThenLoseReply(Fixture fixture, string model) => _ =>
+    {
+        fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"] = model;
+        fixture.Rpc.Revision++;
+        throw new TimeoutException("Simulated lost reply after the Gateway applied the primary.");
+    };
+
+    [Theory]
+    [InlineData("landed")]
+    [InlineData("not-sent")]
+    public async Task InterruptedCloudPrimaryWrite_StartAdoptsTheLandedPrimary(string outcome)
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Func<CancellationToken, Task> write = outcome == "landed"
+            ? LandThenLoseReply(fixture, "openai/gpt-6")
+            : _ => throw new InvalidOperationException("Refused before dispatch.");
+
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            fixture.Lifecycle.SetPrimaryAndFallbackModelAsync("openai/gpt-6", write, default));
+        Assert.Equal("cloud/model", fixture.Store.Load()!.PreviousPrimary);
+        Assert.Equal("openai/gpt-6", fixture.Store.Load()!.UnconfirmedPrimary);
+
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        Assert.Equal(outcome == "landed" ? "openai/gpt-6" : "cloud/model", fixture.Store.Load()!.PreviousPrimary);
+        Assert.Null(fixture.Store.Load()!.UnconfirmedPrimary);
+    }
+
+    [Fact]
+    public async Task InterruptedCloudPrimaryWrite_ReleaseConfirmsWithdrawal()
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        await Assert.ThrowsAnyAsync<Exception>(() => fixture.Lifecycle.SetPrimaryAndFallbackModelAsync(
+            "openai/gpt-6", LandThenLoseReply(fixture, "openai/gpt-6"), default));
+
+        await fixture.Lifecycle.ForgetWithdrawnAsync(Record.Id, default);
+        Assert.False(fixture.Store.Exists);
+    }
+
+    [Fact]
+    public async Task SecondCloudPrimaryWrite_SettlesTheEarlierUnconfirmedWriteFirst()
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        await Assert.ThrowsAnyAsync<Exception>(() => fixture.Lifecycle.SetPrimaryAndFallbackModelAsync(
+            "openai/gpt-6", LandThenLoseReply(fixture, "openai/gpt-6"), default));
+        await Assert.ThrowsAnyAsync<Exception>(() => fixture.Lifecycle.SetPrimaryAndFallbackModelAsync(
+            "openai/gpt-7", _ => throw new InvalidOperationException("Refused before dispatch."), default));
+
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        Assert.Equal("openai/gpt-6", fixture.Store.Load()!.PreviousPrimary);
+        Assert.Null(fixture.Store.Load()!.UnconfirmedPrimary);
+    }
+
+    [Fact]
     public async Task SetupRegistrationExcludesExplicitRelease()
     {
         using var fixture = new Fixture();
@@ -1721,6 +1979,126 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal(0, fixture.Rpc.Writes);
     }
 
+    [Fact]
+    public async Task NativeRecoveryMigratesExactLegacyQwenProviderAfterInference()
+    {
+        using var fixture = new Fixture();
+        await SeedLegacyPublishedProviderAsync(fixture);
+        string credential = fixture.Lifecycle.GetApiKey()!;
+
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        Assert.Equal(fixture.Install.Endpoint!.Port, fixture.Lifecycle.GetRecoveryPort(fixture.Install));
+        var published = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.True(published.Success, published.Detail);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Equal(1, fixture.Rpc.Writes);
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesProviderJson(
+            fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!.ToJsonString(),
+            fixture.Install, credential));
+        Assert.Equal(credential,
+            fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!["apiKey"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task NativeTeardownAcceptsExactLegacyQwenProvider()
+    {
+        using var fixture = new Fixture();
+        await SeedLegacyPublishedProviderAsync(fixture);
+
+        var result = await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.Teardown);
+
+        Assert.True(result.Success, result.Detail);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeRecoveryPreservesRouteForReconciliationAfterSchemaOrReadbackFailure(bool failReadback)
+    {
+        using var fixture = new Fixture();
+        await SeedLegacyPublishedProviderAsync(fixture);
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        fixture.Rpc.FailSchema = !failReadback;
+        if (failReadback)
+        {
+            fixture.Rpc.ReadConfig = _ =>
+            {
+                if (fixture.Rpc.Writes > 0)
+                {
+                    fixture.Rpc.ReadConfig = null;
+                    throw new IOException("Readback connection interrupted.");
+                }
+                return Task.FromResult(JsonSerializer.SerializeToElement(new
+                { hash = fixture.Rpc.Revision.ToString(), config = fixture.Rpc.Config, valid = true }));
+            };
+        }
+
+        var failed = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(failed.Success);
+        Assert.True(failed.PreserveEndpoint);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Equal(failReadback ? 1 : 0, fixture.Rpc.Writes);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+        string provider = fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!.ToJsonString();
+        Assert.Equal(failReadback, LocalAiGatewayProviderDefinition.MatchesProviderJson(
+            provider, fixture.Install, fixture.Lifecycle.GetApiKey()));
+        Assert.Equal(fixture.Model,
+            fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+
+        fixture.Rpc.FailSchema = false;
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.Equal(1, fixture.Rpc.Writes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeMigrationUnconfirmedWriteRetainsRouteAndReceipt(bool persisted)
+    {
+        using var fixture = new Fixture();
+        await SeedLegacyPublishedProviderAsync(fixture);
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        fixture.Rpc.RejectMutationBeforeDispatch = !persisted;
+        fixture.Rpc.LoseReply = persisted;
+
+        var failed = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(failed.Success);
+        Assert.True(failed.PreserveEndpoint);
+        Assert.Equal(persisted ? 1 : 0, fixture.Rpc.Writes);
+        Assert.Equal(persisted, fixture.Store.Load()!.Pending);
+        Assert.NotNull(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.Equal(fixture.Model,
+            fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+    }
+
+    private static async Task SeedLegacyPublishedProviderAsync(Fixture fixture)
+    {
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        var provider = JsonNode.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(
+            fixture.Install, fixture.Lifecycle.GetApiKey()!))!.AsObject();
+        RemoveEffortMetadata(provider);
+        fixture.Rpc.Config["models"]!["providers"]!["llamacpp"] = provider;
+        fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"] = fixture.Model;
+        fixture.Rpc.Config["agents"]!["defaults"]!["models"]![fixture.Model] = new JsonObject();
+        fixture.Rpc.Revision++;
+    }
+
+    private static void RemoveEffortMetadata(JsonObject provider)
+    {
+        var model = ((JsonArray)provider["models"]!)[0]!.AsObject();
+        var compat = model["compat"]!.AsObject();
+        compat.Remove("supportsReasoningEffort");
+        compat.Remove("supportedReasoningEfforts");
+        compat.Remove("reasoningEffortMap");
+        model.Remove("thinkingLevelMap");
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly TempDirectory _directory = new();
@@ -1788,9 +2166,12 @@ public sealed class NativeLocalAiLifecycleTests
         public long Generation => 1;
         public bool IsConnected { get; set; } = true;
         public bool OfferDetectedModel { get; set; }
+        public bool FailSchema { get; set; }
         public IReadOnlyCollection<string> Methods => OfferDetectedModel
             ? ["config.get", "config.patch", "openclaw.setup.verify", "openclaw.setup.detect", "openclaw.setup.activate"]
-            : ["config.get", "config.patch", "openclaw.setup.verify"];
+            : FailSchema
+                ? ["config.get", "config.patch", "openclaw.setup.verify", "config.schema"]
+                : ["config.get", "config.patch", "openclaw.setup.verify"];
         public IReadOnlyCollection<string> OperatorScopes => ["operator.admin"];
         public JsonObject Config { get; } = JsonNode.Parse("""
             {"models":{"providers":{}},"agents":{"defaults":{"model":{"primary":"cloud/model"},"models":{"cloud/model":{"alias":"keep"}}}}}
@@ -1823,6 +2204,8 @@ public sealed class NativeLocalAiLifecycleTests
         public Task<JsonElement> RequestAsync(string method, object parameters, int timeoutMs, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (method == "config.schema")
+                throw new IOException("Schema connection interrupted.");
             if (method == "config.get" && ReadConfig is { } readConfig) return readConfig(ct);
             if (method == "openclaw.setup.detect" && OfferDetectedModel)
                 return Task.FromResult(JsonSerializer.SerializeToElement(new
