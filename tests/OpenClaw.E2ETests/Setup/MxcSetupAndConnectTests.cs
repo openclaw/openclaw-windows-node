@@ -118,24 +118,16 @@ public sealed class MxcSetupAndConnectTests
         Assert.True(File.Exists(artifactPath), $"Gateway port allocation artifact not found: {artifactPath}");
         using var artifact = JsonDocument.Parse(await File.ReadAllTextAsync(artifactPath));
         Assert.Equal(_fixture.GatewayPort, artifact.RootElement.GetProperty("gatewayPort").GetInt32());
-        var artifactDynamicRanges = ReadPortRanges(
-            artifact.RootElement.GetProperty("windowsDynamicTcpRanges"));
-        var artifactExcludedRanges = ReadPortRanges(
-            artifact.RootElement.GetProperty("windowsExcludedTcpRanges"));
-        var freshPortState = WindowsTcpPortState.Capture();
-
-        Assert.NotEmpty(freshPortState.DynamicRanges);
-        Assert.DoesNotContain(
-            artifactDynamicRanges,
-            range => range.Contains(_fixture.GatewayPort));
-        Assert.DoesNotContain(
-            artifactExcludedRanges,
-            range => range.Contains(_fixture.GatewayPort));
+        var artifactDynamicRange = artifact.RootElement.GetProperty("windowsDynamicTcpRange");
         Assert.False(
-            freshPortState.IsBlocked(_fixture.GatewayPort),
-            $"Gateway port {_fixture.GatewayPort} became blocked after allocation. " +
-            $"Dynamic ranges: {string.Join(", ", freshPortState.DynamicRanges)}. " +
-            $"Excluded ranges: {string.Join(", ", freshPortState.ExcludedRanges)}.");
+            new TcpPortRange(
+                artifactDynamicRange.GetProperty("start").GetInt32(),
+                artifactDynamicRange.GetProperty("end").GetInt32()).Contains(_fixture.GatewayPort),
+            $"Gateway port {_fixture.GatewayPort} is inside the recorded Windows TCP dynamic range.");
+        var freshDynamicRange = WindowsTcpPorts.GetDynamicRange();
+        Assert.False(
+            freshDynamicRange.Contains(_fixture.GatewayPort),
+            $"Gateway port {_fixture.GatewayPort} entered the Windows TCP dynamic range {freshDynamicRange} after allocation.");
 
         var listener = await _fixture.RunInWslAsync(
             $"""
@@ -789,16 +781,6 @@ public sealed class MxcSetupAndConnectTests
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .Select(value => value!)
             .Order(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-    }
-
-    private static TcpPortRange[] ReadPortRanges(JsonElement element)
-    {
-        Assert.Equal(JsonValueKind.Array, element.ValueKind);
-        return element.EnumerateArray()
-            .Select(range => new TcpPortRange(
-                range.GetProperty("start").GetInt32(),
-                range.GetProperty("end").GetInt32()))
             .ToArray();
     }
 

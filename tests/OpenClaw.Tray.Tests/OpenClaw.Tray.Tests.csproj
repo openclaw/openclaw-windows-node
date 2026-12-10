@@ -41,7 +41,7 @@
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\LogFileLauncher.cs" Link="Setup\LogFileLauncher.cs" />
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\NativeGatewayDataPathMapper.cs" Link="Setup\NativeGatewayDataPathMapper.cs" />
     <Using Include="System.Text.Json.Nodes" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
     <PackageReference Include="System.Drawing.Common" Version="11.0.0" />
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
     <PackageReference Include="Zeroconf" Version="3.6.11" />
@@ -56,6 +56,7 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatQuestionDraft.cs" Link="Chat\ChatQuestionDraft.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatRunProgressPresentation.cs" Link="Chat\ChatRunProgressPresentation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatReasoningPresentation.cs" Link="Chat\ChatReasoningPresentation.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSessionDetailsPresentation.cs" Link="Chat\ChatSessionDetailsPresentation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatNoticePresentation.cs" Link="Chat\ChatNoticePresentation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSkillUndoTracker.cs" Link="Chat\ChatSkillUndoTracker.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatToolOutputRecovery.cs" Link="Chat\ChatToolOutputRecovery.cs" />
@@ -78,6 +79,9 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatUsageFormatter.cs" Link="Chat\ChatUsageFormatter.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatThroughputTracker.cs" Link="Chat\ChatThroughputTracker.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatMarkdownSanitizer.cs" Link="Chat\ChatMarkdownSanitizer.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatMarkdownLinkActionCallbacks.cs" Link="Chat\ChatMarkdownLinkActionCallbacks.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatMarkdownPreviewExitPolicy.cs" Link="Chat\ChatMarkdownPreviewExitPolicy.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatMarkdownPreviewRetryGuard.cs" Link="Chat\ChatMarkdownPreviewRetryGuard.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatCodeSyntax.cs" Link="Chat\ChatCodeSyntax.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatMarkdownDisclosures.cs" Link="Chat\ChatMarkdownDisclosures.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatTelemetryTracker.cs" Link="Chat\ChatTelemetryTracker.cs" />
@@ -92,6 +96,13 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatTimelineAssistantRuns.cs" Link="Chat\ChatTimelineAssistantRuns.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatToolDetailRequest.cs" Link="Chat\ChatToolDetailRequest.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatConversationPanelState.cs" Link="Chat\ChatConversationPanelState.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSessionDetailsState.cs" Link="Chat\ChatSessionDetailsState.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSessionDetailsReader.cs" Link="Chat\ChatSessionDetailsReader.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatLinkReaderResponseParser.cs" Link="Chat\ChatLinkReaderResponseParser.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserNavigationPolicy.cs" Link="Chat\ChatBrowserNavigationPolicy.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatLinkReaderPolicy.cs" Link="Chat\ChatLinkReaderPolicy.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserProfileIdentity.cs" Link="Chat\ChatBrowserProfileIdentity.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatBrowserProfileDirectoryPruner.cs" Link="Chat\ChatBrowserProfileDirectoryPruner.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSessionFilesState.cs" Link="Chat\ChatSessionFilesState.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatSubagentPresentation.cs" Link="Chat\ChatSubagentPresentation.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatToolDiffStats.cs" Link="Chat\ChatToolDiffStats.cs" />
@@ -283,6 +294,10 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Pages\WorkspaceFilesModel.cs" Link="Imported\WorkspaceFilesModel.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\ConnectionManagerWindowsNodeConnector.cs" Link="Services\ConnectionManagerWindowsNodeConnector.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\SetupWindowArgumentProjection.cs" Link="Services\SetupWindowArgumentProjection.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\CliSetupCommandLine.cs" Link="Services\CliSetupCommandLine.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\TrayInstanceLock.cs" Link="Services\TrayInstanceLock.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\SetupTargetLeaseLifetime.cs" Link="Services\SetupTargetLeaseLifetime.cs" />
+    <Compile Include="..\..\src\OpenClaw.SetupEngine\SetupTargetLease.cs" Link="Services\SetupTargetLease.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\WindowSurfaceRequests.cs" Link="Services\WindowSurfaceRequests.cs" />
     <!-- Pulled in for console-log tail tests. Pure logic, no WinUI deps. -->
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\WizardConsoleTail.cs" Link="WizardConsoleTail.cs" />
