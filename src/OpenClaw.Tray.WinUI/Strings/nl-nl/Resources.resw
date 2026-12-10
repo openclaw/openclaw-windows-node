@@ -5691,6 +5691,30 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>verouderde configuratiehash</value>
   </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Verborgen lijstwaarden</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Deze lijsten bevatten verborgen waarden die naar een andere positie zouden verschuiven of niet van elkaar te onderscheiden zijn: {0}. De gateway herstelt verborgen waarden op basis van hun positie, dus opslaan kan een opgeslagen geheim aan het verkeerde item koppelen. Uw bewerkingen blijven behouden. Verwijder alle verborgen waarden uit die lijsten en voer de waarden die u wilt behouden opnieuw in, of verwijder uw wijzigingen.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Deze gatewayversie kan geen items uit deze lijsten verwijderen. Uw bewerkingen blijven behouden. Werk de gateway bij en sla daarna opnieuw op.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Deze lijsten zijn op de gateway gewijzigd nadat u ze bewerkte, of bevatten verborgen waarden die niet kunnen worden vergeleken: {0}. Uw bewerkingen blijven behouden, maar als u ze nu opslaat, kunnen elders toegevoegde items worden verwijderd. Open de sectie waarin u de bewerking hebt gemaakt, selecteer Sectie resetten en bewerk die lijsten daarna opnieuw. Uw bewerkingen in andere secties blijven behouden.</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Sla deze lijstwijzigingen afzonderlijk op: {0}. Als u een item uit een van deze lijsten verwijdert, wordt die lijst in elk item vervangen, waardoor wijzigingen die in de andere zijn samengevoegd ongedaan worden gemaakt. Uw bewerkingen blijven behouden. Verwijder de andere wijzigingen in deze lijsten, sla de verwijdering op en breng ze daarna opnieuw aan.</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Herstel dubbele id&apos;s voordat u opslaat: {0}. Als u een item verwijdert, wordt deze hele lijst vervangen, en een vervangen lijst wordt niet gecontroleerd op items met dezelfde id. Uw wijzigingen blijven bewaard. Geef elk item een unieke id en sla opnieuw op.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>Deze lijsten kunnen niet vanaf deze pagina worden opgeslagen: {0}. De gateway kan deze lijstpaden anders lezen (bijvoorbeeld een instellingsnaam met een punt, een haakje of een spatie aan de rand), waardoor de gateway de verkeerde lijst of geen lijst kan vervangen. Uw bewerkingen blijven behouden. Maak het verwijderen uit deze lijsten ongedaan en sla opnieuw op.</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Deze niet-opgeslagen wijzigingen zijn gemaakt voor een andere gateway dan de gateway die nu is verbonden, dus ze zijn niet opgeslagen. Uw wijzigingen blijven bewaard. Maak opnieuw verbinding met die gateway om ze op te slaan, of verwijder ze.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Opslaan mislukt</value>
   </data>
