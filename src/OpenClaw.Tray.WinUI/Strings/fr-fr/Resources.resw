@@ -5369,9 +5369,6 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>Jeton : {0}</value>
   </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>Appuyez sur Lancer l’analyse pour rechercher des passerelles sur votre réseau.</value>
-  </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>Analyse de votre réseau…</value>
   </data>
@@ -5392,9 +5389,6 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>Ajouter</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>Choisissez une passerelle découverte ci-dessus pour vous connecter.</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>Supprimer la passerelle ?</value>

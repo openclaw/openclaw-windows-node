@@ -5370,9 +5370,6 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>Toegangstoken: {0}</value>
   </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>Druk op Scan starten om gateways op uw netwerk te zoeken.</value>
-  </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>Uw netwerk scannen…</value>
   </data>
@@ -5393,9 +5390,6 @@ Open Kanalen in het webdashboard.</value>
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>Toevoegen</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>Kies een gevonden gateway hierboven om te verbinden.</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>Gateway verwijderen?</value>

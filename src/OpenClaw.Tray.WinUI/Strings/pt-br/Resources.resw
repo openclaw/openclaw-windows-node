@@ -5346,9 +5346,6 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>Token atual: {0}</value>
   </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>Pressione Iniciar busca para procurar Gateways na sua rede.</value>
-  </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>Vasculhando sua rede…</value>
   </data>
@@ -5369,9 +5366,6 @@ Abrir Canais no painel web.</value>
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>Adicionar</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>Escolha acima um Gateway encontrado para conectar.</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>Remover Gateway?</value>

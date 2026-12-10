@@ -5377,9 +5377,6 @@ Open Channels in the web dashboard.</value>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>Token: {0}</value>
   </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>Press Start scan to look for gateways on your network.</value>
-  </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>Scanning your network…</value>
   </data>
@@ -5400,9 +5397,6 @@ Open Channels in the web dashboard.</value>
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>Add</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>Pick a discovered gateway above to connect.</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>Remove gateway?</value>

@@ -5369,9 +5369,6 @@
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>權杖：{0}</value>
   </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>按下開始掃描以在您的網路上尋找閘道。</value>
-  </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>正在掃描您的網路…</value>
   </data>
@@ -5392,9 +5389,6 @@
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>新增</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>選擇上方發現的閘道進行連線。</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>移除閘道？</value>

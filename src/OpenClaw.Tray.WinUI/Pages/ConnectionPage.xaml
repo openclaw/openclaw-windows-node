@@ -1134,16 +1134,6 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Scan pane removed — scan now lives in the Gateways
-                         section header (and inline in Welcome). Discovered
-                         gateways pre-fill the Direct pane via [Add]. -->
-                    <StackPanel x:Name="AddScanPane" Spacing="8" Visibility="Collapsed">
-                        <TextBlock x:Name="AddScanStatusText" Visibility="Collapsed"/>
-                        <Button x:Name="AddScanStartButton" Visibility="Collapsed"/>
-                        <ProgressBar x:Name="AddScanProgressBar" Visibility="Collapsed"/>
-                        <StackPanel x:Name="AddScanResultsPanel" Visibility="Collapsed"/>
-                    </StackPanel>
-
                     <!-- Local WSL pane — third method. Hands off to the V2
                          setup flow via OpenSetupAction. No URL/token form
                          needed: the install wizard creates the gateway,
