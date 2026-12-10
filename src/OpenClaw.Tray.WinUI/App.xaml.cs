@@ -3476,14 +3476,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             LocalizationHelper.GetString("AppNotification_ExecApprovalPending_OpenChatAction"));
         if (notification.IsChat && string.IsNullOrWhiteSpace(appNotification.Message)) return;
 
-        // Store in history
-        NotificationHistoryService.AddNotification(new Services.GatewayNotification
-        {
-            Title = appNotification.Title,
-            Message = appNotification.Message,
-            Category = notification.Type
-        });
-
         // Show toast
         try
         {
