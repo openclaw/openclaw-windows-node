@@ -2939,6 +2939,9 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         }
         public ConnectionStatus CurrentStatus { get; set; }
         public string? MainSessionKey { get; set; }
+        public string DefaultAgentId { get; set; } = "main";
+        public string? CanonicalMainSessionKey =>
+            MainSessionKey is { Length: > 0 } main && !main.Contains(':') ? $"agent:{DefaultAgentId}:{main}" : MainSessionKey;
         public bool HasHandshakeSnapshot { get; set; }
         public List<string> SentMessages { get; } = new();
         public List<string?> SentSessionKeys { get; } = new();
@@ -11205,6 +11208,26 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var request = Assert.Single(bridge.CreateSessionRequests);
         Assert.Equal("agent:main:main", request.ParentSessionKey);
         Assert.True(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_LegacyMainAlias_DoesNotUseStaleIsMainRowWithDifferentKey()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.DefaultAgentId = "ops";
+        bridge.MainSessionKey = "main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var snap = await provider.LoadAsync();
+        Assert.Equal("main", snap.ComposeTarget.SessionKey);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
     }
 
     [Fact]

@@ -1218,15 +1218,23 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
     /// <summary>
     /// The listed session quick chat may run <c>/new</c> from. Legacy handshakes advertise the
-    /// <c>main</c> alias while the roster lists the canonical main row, so the alias resolves to it.
+    /// <c>main</c> alias while the roster lists the canonical main key, so the alias matches
+    /// <see cref="IChatGatewayBridge.CanonicalMainSessionKey"/> exactly when listed.
     /// </summary>
-    private static string? StoredQuickChatParent(IReadOnlyList<SessionInfo> listed, string? targetKey)
+    private string? StoredQuickChatParent(IReadOnlyList<SessionInfo> listed, string? targetKey)
     {
         if (string.IsNullOrWhiteSpace(targetKey))
             return null;
         if (listed.Any(s => string.Equals(s.Key, targetKey, StringComparison.Ordinal)))
             return targetKey;
-        return targetKey.Contains(':') ? null : listed.FirstOrDefault(s => s.IsMain)?.Key;
+        if (targetKey.Contains(':') ||
+            !string.Equals(targetKey, _bridge.MainSessionKey, StringComparison.Ordinal))
+            return null;
+        var canonicalMain = _bridge.CanonicalMainSessionKey;
+        return !string.IsNullOrWhiteSpace(canonicalMain) &&
+               listed.Any(s => string.Equals(s.Key, canonicalMain, StringComparison.Ordinal))
+            ? canonicalMain
+            : null;
     }
 
     private async Task RefreshQuickChatSessionsAsync()
