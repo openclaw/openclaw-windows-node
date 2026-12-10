@@ -45,10 +45,19 @@ public interface IOperatorGatewayClient
     event EventHandler? SelfProfileChanged { add { } remove { } }
     /// <summary>The Gateway pushed <c>sessions.changed</c>; any Sessions page inventory may be stale.</summary>
     event EventHandler<SessionListChange>? SessionListChanged { add { } remove { } }
+    /// <summary>
+    /// The Gateway pushed <c>sessions.processes.changed</c> without <c>sessions.changed</c>. The event
+    /// may be dropped for slow clients, so <c>sessions.processes.list</c> remains authoritative.
+    /// </summary>
+    event EventHandler<SessionListChange>? SessionProcessesChanged { add { } remove { } }
     /// <summary>Raw <c>cron</c> Gateway event payload (job ran, changed, or was removed).</summary>
     event EventHandler<JsonElement>? CronEventReceived { add { } remove { } }
+    /// <summary>The Gateway scheduler inventory changed and session-bound cron lists may be stale.</summary>
+    event EventHandler? CronInventoryChanged { add { } remove { } }
     /// <summary>Machine inventory may have changed (presence, pairing, runner inventory or config).</summary>
     event EventHandler<string>? SystemsInventoryChanged { add { } remove { } }
+    /// <summary>Gateway themes may have changed (<c>plugins.changed</c> or <c>users.prefs.changed</c>). Argument is the event name.</summary>
+    event EventHandler<string>? ThemeCatalogInvalidated { add { } remove { } }
     /// <summary>A node published new host statistics.</summary>
     event EventHandler<Systems.NodeHostStatsEvent>? NodeHostStatsReceived { add { } remove { } }
     event EventHandler<JsonElement>? AgentsListUpdated;
@@ -63,6 +72,8 @@ public interface IOperatorGatewayClient
 
     /// <summary>Advertised authenticated RPCs, not local node/MCP capabilities.</summary>
     IReadOnlyList<string> AdvertisedServerMethods => Array.Empty<string>();
+    /// <summary>Optional behaviors the Gateway advertised in hello-ok <c>features.capabilities</c>.</summary>
+    IReadOnlyList<string> AdvertisedServerCapabilities => Array.Empty<string>();
     /// <summary>Requests synthesized speech on the captured authenticated connection.</summary>
     Task<GatewaySpeechAudio> SynthesizeSpeechAsync(string text, long connectionEpoch, CancellationToken cancellationToken = default)
         => Task.FromException<GatewaySpeechAudio>(new GatewaySpeechException(GatewaySpeechFailure.Unsupported));
@@ -163,7 +174,9 @@ public interface IOperatorGatewayClient
     /// <summary>Applies a full configuration document against an optional Gateway base hash.</summary>
     Task<bool> PatchConfigAsync(JsonElement fullConfig, string? baseHash);
     /// <summary>Response-aware variant of <see cref="PatchConfigAsync"/>: awaits the gateway's reply and returns the real error on failure.</summary>
-    Task<ConfigPatchResult> PatchConfigDetailedAsync(JsonElement fullConfig, string? baseHash, int timeoutMs = 15000);
+    /// <param name="replacePaths">Exact array paths whose entry removal or replacement is intentional; sent only when non-empty.</param>
+    /// <param name="requireReplacePaths">Fail instead of retrying without replacePaths when the Gateway does not accept them.</param>
+    Task<ConfigPatchResult> PatchConfigDetailedAsync(JsonElement fullConfig, string? baseHash, int timeoutMs = 15000, IReadOnlyList<string>? replacePaths = null, bool requireReplacePaths = false);
     /// <summary>
     /// <see cref="PatchConfigDetailedAsync"/> on the captured authenticated connection. A changed epoch
     /// throws <see cref="InvalidOperationException"/> before transmission instead of returning a failed result.
@@ -192,6 +205,35 @@ public interface IOperatorGatewayClient
     /// <summary>Sends only on the captured authenticated connection; refuses before transmission when the epoch changed.</summary>
     Task<JsonElement> SendWizardRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, int timeoutMs = 30000)
         => Task.FromException<JsonElement>(new NotSupportedException("Connection-bound requests are not supported by this gateway client."));
+    /// <summary>
+    /// Sends on the captured connection under one budget for queueing and the reply. Throws
+    /// <see cref="GatewayRequestNotSentException"/> when the frame was never written and
+    /// <see cref="GatewayRequestOutcomeUnknownException"/> when it may have been; never resends.
+    /// </summary>
+    Task<JsonElement> SendBoundedRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, TimeSpan budget, CancellationToken cancellationToken = default)
+        => Task.FromException<JsonElement>(new NotSupportedException("Bounded connection-bound requests are not supported by this gateway client."));
+    /// <summary>Connection-bound request that also stops waiting when the caller cancels; the timeout still applies.</summary>
+    Task<JsonElement> SendWizardRequestOnConnectionAsync(
+        string method, object? parameters, long connectionEpoch, int timeoutMs, CancellationToken cancellationToken)
+        => WaitForConnectionBoundRequestAsync(this, method, parameters, connectionEpoch, timeoutMs, cancellationToken);
+
+    private static async Task<JsonElement> WaitForConnectionBoundRequestAsync(
+        IOperatorGatewayClient client, string method, object? parameters, long connectionEpoch,
+        int timeoutMs, CancellationToken cancellationToken)
+    {
+        var request = client.SendWizardRequestOnConnectionAsync(method, parameters, connectionEpoch, timeoutMs);
+        try
+        {
+            return await request.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!request.IsCompleted)
+                _ = request.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+        }
+    }
 
     // ─── Gateway protocol APIs ───
     // These ship with default implementations so adding them does not source-break
@@ -240,6 +282,10 @@ public interface IOperatorGatewayClient
     Task<OpenClaw.Shared.Sessions.SessionListPage> ListSessionsPageAsync(
         OpenClaw.Shared.Sessions.SessionListQuery query, int timeoutMs = 15000)
         => Task.FromResult(new OpenClaw.Shared.Sessions.SessionListPage { IsSupported = false });
+    Task<OpenClaw.Shared.Sessions.SessionListPage> ListSessionsPageOnConnectionAsync(
+        OpenClaw.Shared.Sessions.SessionListQuery query, long connectionEpoch, int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new OpenClaw.Shared.Sessions.SessionListPage { IsSupported = false });
     Task<OpenClaw.Shared.Sessions.SessionSearchResult> SearchSessionTranscriptsAsync(
         string query, OpenClaw.Shared.Sessions.SessionListQuery scope, int limit = 25, int timeoutMs = 20000)
         => Task.FromResult(new OpenClaw.Shared.Sessions.SessionSearchResult { IsSupported = false });
@@ -275,6 +321,12 @@ public interface IOperatorGatewayClient
     /// <summary>Job page (<c>cron.list</c>); an omitted agent lists every agent.</summary>
     Task<Cron.CronListPage> ListCronJobsAsync(Cron.CronListQuery query, int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
         => Cron.CronGatewayRequests.ListAsync(this, query, timeoutMs);
+    /// <summary>Session-scoped job page, bound to the captured authenticated connection.</summary>
+    Task<Cron.CronListPage> ListCronJobsOnConnectionAsync(
+        Cron.CronListQuery query, long connectionEpoch,
+        int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs,
+        CancellationToken cancellationToken = default)
+        => Cron.CronGatewayRequests.ListOnConnectionAsync(this, query, connectionEpoch, timeoutMs, cancellationToken);
     /// <summary>Scheduler status (<c>cron.status</c>).</summary>
     Task<Cron.CronSchedulerStatus> GetCronStatusAsync(int timeoutMs = Cron.CronGatewayRequests.DefaultTimeoutMs)
         => Cron.CronGatewayRequests.StatusAsync(this, timeoutMs);
@@ -307,6 +359,12 @@ public interface IOperatorGatewayClient
     /// <summary>Fetches the authenticated user's avatar from the Gateway route. Older clients report Unsupported.</summary>
     Task<UserAvatarResult> ResolveUserAvatarAsync(string profileId, string? revision, CancellationToken cancellationToken = default)
         => Task.FromResult(UserAvatarResult.Of(UserAvatarStatus.Unsupported));
+    /// <summary>
+    /// Reads one text file from the connected Gateway's static Control UI (see <see cref="Themes.ControlUiTextReader"/>),
+    /// same-origin and under the Control UI root only. Null when unavailable; clients without HTTP access return null.
+    /// </summary>
+    Task<string?> ReadControlUiTextAsync(string path, string mediaType, int maxBytes, CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
 }
 
 public sealed record CronRunRequestResult(

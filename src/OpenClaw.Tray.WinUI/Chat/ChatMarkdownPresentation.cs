@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using OpenClawTray.Helpers;
+using FunctionalTheme = OpenClawTray.FunctionalUI.Core.Theme;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace OpenClawTray.Chat;
@@ -44,8 +45,7 @@ internal static class ChatMarkdownPresentation
             });
 
     internal static Element Disclosures(
-        IReadOnlyList<ChatMarkdownPart> parts, Func<string, Element> renderMarkdown,
-        MarkdownTextSelectionOptions selectionOptions)
+        IReadOnlyList<ChatMarkdownPart> parts, Func<string, Element> renderMarkdown)
     {
         if (parts is [ChatMarkdownText markdown])
             return renderMarkdown(markdown.Text);
@@ -54,7 +54,7 @@ internal static class ChatMarkdownPresentation
             ChatMarkdownText text => renderMarkdown(text.Text),
             ChatMarkdownDisclosure disclosure =>
                 Component<ChatMarkdownDisclosureView, ChatMarkdownDisclosureProps>(
-                    new(disclosure, renderMarkdown, selectionOptions)).WithKey($"disclosure:{index}"),
+                    new(disclosure, renderMarkdown)).WithKey($"disclosure:{index}"),
             _ => throw new InvalidOperationException("Unknown chat Markdown part."),
         }).ToArray());
     }
@@ -107,10 +107,13 @@ internal static class ChatMarkdownPresentation
         quoted |= root is FrameworkElement element && s_quotes.TryGetValue(element, out _);
         if (root is RichTextBlock rich)
         {
-            // Fenced code owns its syntax highlighters; see ApplyCodeSyntax.
+            // Fenced code owns its syntax highlighters; see ApplyCodeSyntax. Only its font follows the theme here.
             if (IsCodeText(rich))
+            {
+                ChatVisuals.ApplyCodeFont(rich);
                 return;
-            rich.FontFamily = new FontFamily(ChatVisuals.BodyFontFamily);
+            }
+            ChatVisuals.ApplyBodyFont(rich);
             // Tight list items and table cells bypass the Paragraph hook; give them the prose tone.
             if (!compactSecondaryReading && rich.Style is null)
             {
@@ -142,6 +145,14 @@ internal static class ChatMarkdownPresentation
             StyleRichText(rich, compactSecondaryReading, muted);
             return;
         }
+        // Code labels carry the code font, and list markers, disclosure headers and inert labels the body font,
+        // locally; both follow theme switches.
+        // A body font is still required locally, so a pooled TextBlock reused for an icon glyph keeps its icon font.
+        if (root is TextBlock codeText && IsCodeText(codeText))
+            ChatVisuals.ApplyCodeFont(codeText);
+        else if (root is TextBlock bodyText &&
+            ChatVisuals.IsBodyFont(bodyText.ReadLocalValue(Microsoft.UI.Xaml.Controls.TextBlock.FontFamilyProperty) as FontFamily))
+            ChatVisuals.ApplyBodyFont(bodyText);
         if (root is TextBlock text && compactSecondaryReading && !IsCodeText(text))
         {
             ChatVisuals.StyleSecondaryText(text);
@@ -153,13 +164,21 @@ internal static class ChatMarkdownPresentation
             StyleInlines(VisualTreeHelper.GetChild(root, index), compactSecondaryReading, quoted);
     }
 
-    private static bool IsCodeText(FrameworkElement element) =>
-        element switch
+    // Text given the code or body font here keeps that role, because a plugin or imported theme may use one font
+    // stack for both. Other text falls back to its local font (prose may inherit a monospace theme font, so only the
+    // local value counts), and a font that served as both is prose.
+    private static bool IsCodeText(FrameworkElement element)
+    {
+        if (ChatVisuals.HasCodeRole(element) is { } code)
+            return code;
+        var local = element switch
         {
-            TextBlock text => text.FontFamily?.Source.Equals(ChatVisuals.CodeFontFamily, StringComparison.OrdinalIgnoreCase) == true,
-            RichTextBlock rich => rich.FontFamily?.Source.Equals(ChatVisuals.CodeFontFamily, StringComparison.OrdinalIgnoreCase) == true,
-            _ => false,
-        };
+            TextBlock text => text.ReadLocalValue(Microsoft.UI.Xaml.Controls.TextBlock.FontFamilyProperty),
+            RichTextBlock rich => rich.ReadLocalValue(Microsoft.UI.Xaml.Controls.RichTextBlock.FontFamilyProperty),
+            _ => null,
+        } as FontFamily;
+        return ChatVisuals.IsCodeFont(local) && !ChatVisuals.IsBodyFont(local);
+    }
 
     private static void StyleRichText(RichTextBlock rich, bool compactSecondaryReading, Brush? quoteText)
     {
@@ -199,8 +218,11 @@ internal static class ChatMarkdownPresentation
                         // Only Reactor's inline-code runs set the code font locally;
                         // fenced code blocks inherit it from their own text block.
                         if (length > 0 &&
-                            run.ReadLocalValue(Microsoft.UI.Xaml.Documents.TextElement.FontFamilyProperty) is FontFamily { Source: ChatVisuals.CodeFontFamily })
+                            ChatVisuals.IsCodeFont(run.ReadLocalValue(Microsoft.UI.Xaml.Documents.TextElement.FontFamilyProperty) as FontFamily))
+                        {
+                            ChatVisuals.ApplyCodeFont(run);
                             (strongRun ? strongCodeRanges : codeRanges).Add(new() { StartIndex = offset, Length = length });
+                        }
                         else if (length > 0 && strongRun && !link && !compactSecondaryReading)
                             strongRanges.Add(new() { StartIndex = offset, Length = length });
                         offset += length;
@@ -216,10 +238,9 @@ internal static class ChatMarkdownPresentation
         if (codeRanges.Count + strongCodeRanges.Count + strongRanges.Count == 0 || IsHighContrast())
             return;
         // Prose and strong text share the primary tone (strong keeps its weight); inline
-        // code keeps its surrounding tone on a subtle chip.
+        // code keeps its surrounding tone on a subtle chip, which a Gateway theme paints with its InlineCode color.
         var isDark = rich.ActualTheme == ElementTheme.Dark;
-        if (ThemeRef.Resolve("ControlFillColorSecondaryBrush", isDark) is not Brush chip ||
-            ThemeRef.Resolve("SubtleFillColorTransparentBrush", isDark) is not Brush clear ||
+        if (ThemeRef.Resolve("SubtleFillColorTransparentBrush", isDark) is not Brush clear ||
             ThemeRef.Resolve("TextFillColorPrimaryBrush", isDark) is not Brush strongText ||
             ThemeRef.Resolve("TextFillColorPrimaryBrush", isDark) is not Brush proseText)
             return;
@@ -231,6 +252,14 @@ internal static class ChatMarkdownPresentation
             strongRanges.Clear();
         }
         AddHighlighter(strongRanges, clear, strongText);
+        if (codeRanges.Count == 0 && strongCodeRanges.Count == 0)
+            return;
+
+        // A Gateway theme's InlineCode color wins; otherwise resolve the Fluent chip for the mounted chat's own mode,
+        // because the application brush can carry the opposite palette.
+        var chip = new SolidColorBrush(ChatVisuals.ThemeInlineCode(isDark) is { } themed
+            ? themed
+            : FunctionalTheme.ResolveColor("ControlFillColorSecondary", rich.ActualTheme));
         AddHighlighter(codeRanges, chip, proseText);
         AddHighlighter(strongCodeRanges, chip, strongText);
 
@@ -250,31 +279,63 @@ internal static class ChatMarkdownPresentation
     }
 
     /// <summary>Only direct message blocks share rhythm; list and quote interiors remain untouched.</summary>
-    internal static Element MessageBlocks(Element element, bool compactSecondaryReading = false) =>
+    internal static Element MessageBlocks(Element element, bool compactSecondaryReading = false,
+        ChatMarkdownLinkActions? links = null) =>
         element is StackElement stack
             ? stack with
             {
                 // Compact thinking text keeps its tighter pre-web rhythm.
                 Spacing = compactSecondaryReading ? ChatVisuals.BlockGap : ChatVisuals.MessageBlockGap,
                 Children = stack.Children
-                    .Select((child, index) => ResetBlockEdges(child, index == 0 || compactSecondaryReading))
+                    .Select((child, index) => ResetBlockEdges(StyleBlock(child, links),
+                        index != 0 && !compactSecondaryReading && s_headings.TryGetValue(child, out _)))
                     .ToArray(),
             }
-            : element;
+            : StyleBlock(element, links);
 
-    // The first and last blocks add no outer gap; only later headings keep their extra lead-in.
-    private static Element ResetBlockEdges(Element element, bool dropTop)
+    private static Element StyleBlock(Element element, ChatMarkdownLinkActions? links)
     {
-        var margin = element.Modifiers?.Margin ?? new Thickness(0);
-        var top = !dropTop && IsHeading(element) ? margin.Top : 0;
-        return element.Margin(margin.Left, top, margin.Right, 0);
+        switch (element)
+        {
+            case RichTextBlockElement rich when links is not null &&
+                rich.Paragraphs?.Any(p => p.Inlines.Any(i => i is RichTextHyperlink)) == true:
+                return rich.Set(links.Bind);
+            case StackElement stack:
+                var stackChildren = StyleChildren(stack.Children, links);
+                return stackChildren is null ? stack : stack with { Children = stackChildren };
+            case GridElement grid:
+                var gridChildren = StyleChildren(grid.Children, links);
+                return Table(gridChildren is null ? grid : grid with { Children = gridChildren });
+            case BorderElement { Child: { } child } border:
+                var styledChild = StyleBlock(child, links);
+                return ReferenceEquals(child, styledChild) ? border : border with { Child = styledChild };
+            default:
+                return element;
+        }
     }
 
-    // Text selection wraps each block after its hook and keeps only layout values on the wrapper,
-    // so headings also carry a neutral layout marker: MaxHeight at its native default.
-    private static bool IsHeading(Element element) =>
-        s_headings.TryGetValue(element, out _) ||
-        element.Modifiers?.Layout?.MaxHeight is double.PositiveInfinity;
+    private static Element[]? StyleChildren(IReadOnlyList<Element> children, ChatMarkdownLinkActions? links)
+    {
+        Element[]? styledChildren = null;
+        for (var index = 0; index < children.Count; index++)
+        {
+            var child = children[index];
+            var styledChild = StyleBlock(child, links);
+            if (ReferenceEquals(child, styledChild))
+                continue;
+            styledChildren ??= children.ToArray();
+            styledChildren[index] = styledChild;
+        }
+        return styledChildren;
+    }
+
+    // The first and last blocks add no outer gap; only later headings keep their extra lead-in.
+    private static Element ResetBlockEdges(Element element, bool keepHeadingInset)
+    {
+        var margin = element.Modifiers?.Margin ?? new Thickness(0);
+        var top = keepHeadingInset ? margin.Top : 0;
+        return element.Margin(margin.Left, top, margin.Right, 0);
+    }
 
     private static readonly ConditionalWeakTable<Element, object> s_headings = new();
 
@@ -282,8 +343,7 @@ internal static class ChatMarkdownPresentation
 
     internal static Element Heading(int level, Element element)
     {
-        var heading = Format(element, level switch { 1 => 24, 2 => 20, _ => 16 }, true)
-            .MaxHeight(double.PositiveInfinity);
+        var heading = Format(element, level switch { 1 => 24, 2 => 20, _ => 16 }, true);
         s_headings.AddOrUpdate(heading, s_headings);
         return heading;
     }
@@ -298,30 +358,14 @@ internal static class ChatMarkdownPresentation
     /// </summary>
     internal static Element ListItem(Element row, bool compactSecondaryReading = false)
     {
-        if (row is not GridElement { Children: [var markerElement, var content] } grid)
+        if (row is not GridElement { Children: [TextBlockElement marker, var content] } grid)
             return row;
-        if (markerElement is not TextBlockElement marker)
-        {
-            // Text selection wraps the marker and content before this hook. Size the wrapper's
-            // column here and style the mounted marker before it first renders. In-place updates
-            // (streamed item text, a changed marker) do not reload the row, so every render also
-            // queues a restyle after its children reconcile.
-            return (grid with { Children = [markerElement.MinWidth(ChatVisuals.ListMarkerColumn), content] })
-                .Set(control => QueueListRowStyling(control, compactSecondaryReading))
-                .OnMountAdd(control => ((FrameworkElement)control).Loaded +=
-                    compactSecondaryReading ? OnCompactListRowLoaded : OnListRowLoaded)
-                .OnUnmountAdd(control =>
-                {
-                    ((FrameworkElement)control).Loaded -= OnCompactListRowLoaded;
-                    ((FrameworkElement)control).Loaded -= OnListRowLoaded;
-                    s_listRowStyling.Remove((Microsoft.UI.Xaml.Controls.Grid)control);
-                });
-        }
         var column = (marker with { TextAlignment = TextAlignment.Right })
             .FontFamily(ChatVisuals.BodyFontFamily)
             .MinWidth(ChatVisuals.ListMarkerColumn)
-            .Set(text => StyleListMarker(text, compactSecondaryReading));
-        if (!compactSecondaryReading && content is RichTextBlockElement rich && !IsHeading(content))
+            .Set(text => StyleListMarker(text, compactSecondaryReading))
+            .OnUnmountAdd(ChatVisuals.ClearFontRole);
+        if (!compactSecondaryReading && content is RichTextBlockElement rich && !s_headings.TryGetValue(content, out _))
         {
             var prose = (Style)Application.Current.Resources["ChatProseRichTextStyle"];
             content = rich.Set(text => text.Style = prose);
@@ -329,53 +373,10 @@ internal static class ChatMarkdownPresentation
         return grid with { Children = [column, content] };
     }
 
-    private static void OnListRowLoaded(object sender, RoutedEventArgs args) =>
-        StyleListRow((Microsoft.UI.Xaml.Controls.Grid)sender, false);
-
-    private static void OnCompactListRowLoaded(object sender, RoutedEventArgs args) =>
-        StyleListRow((Microsoft.UI.Xaml.Controls.Grid)sender, true);
-
-    // A fresh token per render; a queued pass from an older render, or for a row Reactor has
-    // since unmounted and pooled, no-ops.
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.Grid, object> s_listRowStyling = new();
-
-    private static void QueueListRowStyling(Microsoft.UI.Xaml.Controls.Grid row, bool compactSecondaryReading)
-    {
-        var token = new object();
-        s_listRowStyling.AddOrUpdate(row, token);
-        row.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
-        {
-            if (s_listRowStyling.TryGetValue(row, out var current) && ReferenceEquals(current, token))
-                StyleListRow(row, compactSecondaryReading);
-        });
-    }
-
-    private static void StyleListRow(Microsoft.UI.Xaml.Controls.Grid row, bool compactSecondaryReading)
-    {
-        foreach (var child in row.Children.OfType<FrameworkElement>())
-        {
-            if (Microsoft.UI.Xaml.Controls.Grid.GetColumn(child) == 0)
-            {
-                if (FirstDescendant<TextBlock>(child) is { } marker)
-                {
-                    marker.TextAlignment = TextAlignment.Right;
-                    marker.MinWidth = ChatVisuals.ListMarkerColumn;
-                    marker.FontFamily = new FontFamily(ChatVisuals.BodyFontFamily);
-                    StyleListMarker(marker, compactSecondaryReading);
-                }
-            }
-            else if (!compactSecondaryReading && FirstDescendant<RichTextBlock>(child) is { Style: null } text && !IsCodeText(text))
-            {
-                // Tight-list text bypasses the Paragraph hook; give it the prose tone before first render.
-                text.Style = (Style)Application.Current.Resources["ChatProseRichTextStyle"];
-                text.ClearValue(Microsoft.UI.Xaml.Controls.RichTextBlock.ForegroundProperty);
-            }
-        }
-    }
-
     private static void StyleListMarker(TextBlock text, bool compactSecondaryReading)
     {
         var marker = text.Text ?? string.Empty;
+        ChatVisuals.ApplyBodyFont(text);
         var style = compactSecondaryReading || !marker.StartsWith('\u2022')
             ? "ChatSecondaryTextStyle"
             : "ChatMutedTextStyle";
@@ -385,19 +386,6 @@ internal static class ChatMarkdownPresentation
         // as a color emoji. Segoe UI Symbol keeps both states monochrome and the same size.
         if (marker.StartsWith('\u2610') || marker.StartsWith('\u2611'))
             text.FontFamily = new FontFamily(ChatVisuals.TaskMarkerFontFamily);
-    }
-
-    private static T? FirstDescendant<T>(DependencyObject root) where T : DependencyObject
-    {
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-        {
-            var child = VisualTreeHelper.GetChild(root, index);
-            if (child is T match)
-                return match;
-            if (FirstDescendant<T>(child) is { } nested)
-                return nested;
-        }
-        return null;
     }
 
     internal static Element ThematicBreak() =>
@@ -438,48 +426,43 @@ internal static class ChatMarkdownPresentation
     }
 
     /// <summary>
-    /// Web-parity table: Reactor's per-row selection grids are flattened into one grid, so columns
-    /// stay aligned and copy order is unchanged, inside a rounded frame with 1px cell rules and a
-    /// tinted header row. Columns stay star-sized so long cells keep wrapping at narrow widths.
+    /// Web-parity table: Reactor's message-level table grid (Auto rows, Star columns, so long cells
+    /// keep wrapping at narrow widths) gets a rounded frame, 1px cell rules and a tinted header row.
+    /// Reactor's Table hook only receives rows with TextSelection enabled, so the built grid is
+    /// restyled instead; the recursive element pass applies this to tables nested in lists or quotes.
     /// </summary>
-    internal static Element Table(Element[] rows, MarkdownAlign[] alignments)
+    private static Element Table(Element block)
     {
-        var cellRows = rows.Select(row => (row as GridElement)?.Children.ToArray()).ToArray();
-        if (cellRows.Length == 0 || cellRows.Any(cells => cells is null))
-            return VStack(0, rows);
-        var columns = Math.Max(alignments.Length, cellRows.Max(cells => cells!.Length));
-        if (columns == 0)
-            return VStack(0, rows);
+        if (block is not GridElement { Definition: { Rows.Length: > 0 } definition } grid ||
+            definition.Columns.Any(column => column.Type != GridUnitType.Star))
+            return block;
+        var columns = definition.Columns.Length;
+        var rows = definition.Rows.Length;
         var stroke = Theme.Ref("ChatStrokeBrush");
-        var inner = ChatVisuals.TableRadius - 1;
-        var children = new List<Element>
-        {
-            // GFM tables always start with exactly one header row.
-            Border(Empty())
-                .Background(Theme.Ref("SubtleFillColorSecondaryBrush"))
-                .CornerRadius(inner, inner, 0, 0)
-                .AccessibilityView(Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw)
-                .Grid(row: 0, column: 0, columnSpan: columns),
-        };
-        for (var row = 0; row < cellRows.Length; row++)
-        {
-            var cells = cellRows[row]!;
-            for (var column = 0; column < cells.Length; column++)
+        // GFM tables always start with exactly one header row.
+        Element header = Border(Empty())
+            .Background(Theme.Ref("SubtleFillColorSecondaryBrush"))
+            .ThemedCorner(() =>
             {
-                children.Add(Border(cells[column])
-                    .BorderBrush(stroke)
-                    .BorderThickness(0, 0, column == columns - 1 ? 0 : 1, row == cellRows.Length - 1 ? 0 : 1)
-                    .Grid(row: row, column: column));
-            }
-        }
-        return Border(Grid(
-                Enumerable.Repeat(GridSize.Star(), columns).ToArray(),
-                Enumerable.Repeat(GridSize.Auto, cellRows.Length).ToArray(),
-                children.ToArray()))
-            .CornerRadius(ChatVisuals.TableRadius)
+                var inner = Math.Max(0, ChatVisuals.TableRadius - 1);
+                return new CornerRadius(inner, inner, 0, 0);
+            })
+            .AccessibilityView(Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw)
+            .Grid(row: 0, column: 0, columnSpan: columns);
+        var cells = grid.Children.Select(cell =>
+        {
+            var at = cell.Attached?.GetValueOrDefault(typeof(GridAttached)) as GridAttached ?? new GridAttached();
+            return (Element)Border(cell)
+                .BorderBrush(stroke)
+                .BorderThickness(0, 0, at.Column == columns - 1 ? 0 : 1, at.Row == rows - 1 ? 0 : 1)
+                .Grid(row: at.Row, column: at.Column);
+        });
+        var frame = (BorderElement)Border(grid with { Children = [header, .. cells] })
+            .ThemedCorner(() => ChatVisuals.TableRadius)
             .BorderThickness(1)
             .BorderBrush(stroke)
             .Background(Theme.Ref("ChatCardBrush"));
+        return frame with { Attached = grid.Attached };
     }
 
     private static Element Format(Element element, double size, bool heading)
@@ -494,28 +477,34 @@ internal static class ChatMarkdownPresentation
                 LineHeight = heading ? size * 1.4 : ChatVisuals.BodyLineHeight,
                 LineStackingStrategy = LineStackingStrategy.MaxHeight,
             })
-                .Set(text => text.Style = (Style)Application.Current.Resources[
-                    heading ? "ChatRichTextStyle" : "ChatProseRichTextStyle"])
+                .Set(text =>
+                {
+                    text.Style = (Style)Application.Current.Resources[heading ? "ChatRichTextStyle" : "ChatProseRichTextStyle"];
+                    ChatVisuals.ApplyBodyFont(text);
+                })
+                .OnUnmountAdd(ChatVisuals.ClearFontRole)
                 .Margin(0, heading ? ChatVisuals.HeadingTopInset : 0, 0, 0);
         }
         return element.Margin(0, 0, 0, 0);
     }
 
-    internal static Element CodeBlock(string code, string? language, Func<string, bool>? tryCopy = null,
-        MarkdownTextSelectionOptions? selectionOptions = null)
+    internal static Element CodeBlock(string code, string? language, Func<string, bool>? tryCopy = null)
     {
         var copyLabel = Localized("Chat_Code_Copy", "Copy code");
         var label = string.IsNullOrWhiteSpace(language)
             ? Localized("Chat_Code_LanguageFallback", "code")
             : language.ToLowerInvariant();
-        Element codeBody = (RichTextBlock(code) with { FontSize = ChatVisuals.CodeSize })
+        // Declare selection on the record: Reactor writes this non-nullable flag on
+        // every mount before setters run, and its pool keeps a returned RichTextBlock
+        // selectable, so a setter-only true flipped a recycled control off and back
+        // on and WinUI faulted releasing stale selection grippers mid-flip.
+        var codeBody = (RichTextBlock(code) with { FontSize = ChatVisuals.CodeSize, IsTextSelectionEnabled = true })
             .Set(text =>
             {
                 text.Style = (Style)Application.Current.Resources["ChatCodeTextStyle"];
-                text.FontFamily = new FontFamily(ChatVisuals.CodeFontFamily);
+                ChatVisuals.ApplyCodeFont(text);
                 text.LineHeight = ChatVisuals.CodeLineHeight;
                 text.LineStackingStrategy = LineStackingStrategy.MaxHeight;
-                text.IsTextSelectionEnabled = selectionOptions is null;
                 text.TextWrapping = TextWrapping.NoWrap;
                 ApplyCodeSyntax(text, code, language);
             })
@@ -531,10 +520,9 @@ internal static class ChatMarkdownPresentation
                 control.ActualThemeChanged -= OnCodeThemeChanged;
                 UnwatchContrast(control);
                 ClearCodeSyntax((RichTextBlock)control);
+                ChatVisuals.ClearFontRole(control);
             })
             .Margin(ChatVisuals.CodeInset - 6, 0, ChatVisuals.CodeInset - 6, ChatVisuals.CodeInset - 6);
-        if (selectionOptions is not null)
-            codeBody = MarkdownTextSelection.Surface(code, codeBody);
         return Border(VStack(
                 0,
                 Grid(
@@ -543,6 +531,8 @@ internal static class ChatMarkdownPresentation
                     TextBlock(label)
                         .FontSize(ChatVisuals.CodeLabelSize)
                         .FontFamily(ChatVisuals.CodeFontFamily)
+                        .Set(text => ChatVisuals.ApplyCodeFont(text))
+                        .OnUnmountAdd(ChatVisuals.ClearFontRole)
                         .Foreground(Theme.Ref("ChatSecondaryTextBrush"))
                         .TextTrimming(TextTrimming.CharacterEllipsis)
                         .VAlign(VerticalAlignment.Center)
@@ -562,7 +552,7 @@ internal static class ChatMarkdownPresentation
                         scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
                         scroll.HorizontalContentAlignment = HorizontalAlignment.Left;
                     })))
-            .CornerRadius(ChatVisuals.CodeRadius)
+            .ThemedCorner(() => ChatVisuals.CodeRadius)
             .BorderThickness(1)
             .BorderBrush(Theme.Ref("ChatStrokeBrush"))
             .Background(Theme.Ref("ChatCardBrush"))
@@ -674,9 +664,26 @@ internal static class ChatMarkdownPresentation
     }
 }
 
+internal sealed record ChatMarkdownProps(
+    string? Text, Func<string, bool>? TryCopyCode, bool CompactSecondaryReading,
+    Func<Uri, bool>? OnOpenInlineLink = null, Func<bool>? OpenChatLinksExternally = null,
+    Func<Uri, CancellationToken, Task<ChatMarkdownPreviewResult?>>? LoadLinkPreview = null,
+    Func<Uri, bool>? CanLoadLinkPreview = null,
+    ChatMarkdownLinkActionCallbacks? PreviewCallbacks = null);
+
+/// <summary>Mount through ReactorChatTimeline.BuildSafeMarkdown.</summary>
+internal sealed class ChatMarkdownView : Component<ChatMarkdownProps>
+{
+    public override Element Render() =>
+        ReactorChatTimeline.RenderSafeMarkdown(Props.Text, Props.TryCopyCode, Props.CompactSecondaryReading,
+            new ChatMarkdownLinkActions(Props.TryCopyCode,
+                uri => global::Windows.System.Launcher.LaunchUriAsync(uri).AsTask(),
+                Props.OnOpenInlineLink, Props.OpenChatLinksExternally,
+                Props.LoadLinkPreview, Props.CanLoadLinkPreview, Props.PreviewCallbacks));
+}
+
 internal sealed record ChatMarkdownDisclosureProps(
-    ChatMarkdownDisclosure Disclosure, Func<string, Element> RenderMarkdown,
-    MarkdownTextSelectionOptions SelectionOptions);
+    ChatMarkdownDisclosure Disclosure, Func<string, Element> RenderMarkdown);
 
 internal sealed class ChatMarkdownDisclosureView : Component<ChatMarkdownDisclosureProps>
 {
@@ -686,16 +693,20 @@ internal sealed class ChatMarkdownDisclosureView : Component<ChatMarkdownDisclos
         var (expanded, setExpanded) = UseState(disclosure.InitiallyExpanded);
         return (Expander(
                 disclosure.Summary,
-                MarkdownTextSelection.Visibility(expanded,
-                    ChatMarkdownPresentation.Disclosures(
-                        disclosure.Body, Props.RenderMarkdown, Props.SelectionOptions)),
+                ChatMarkdownPresentation.Disclosures(disclosure.Body, Props.RenderMarkdown)
+                    .Margin(ChatVisuals.ToolRowTitleInset, 4, 0, 8),
                 expanded,
                 setExpanded) with
             {
-                HeaderContent = MarkdownTextSelection.Surface(disclosure.Summary,
+                HeaderContent = ToolCallCardRenderer.BuildDisclosureHeader(expanded,
                     TextBlock(disclosure.Summary).TextWrapping(TextWrapping.Wrap)
                         .FontFamily(ChatVisuals.BodyFontFamily)),
             })
+            .Padding(0)
+            .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
+            .BorderBrush(Theme.Ref("SubtleFillColorTransparentBrush"))
+            .Resources(ChatVisuals.ToolRowExpanderResources)
+            .Set(ChatVisuals.FlushToolRowExpander)
             .HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .HAlign(HorizontalAlignment.Stretch)
             .AutomationName(disclosure.Summary);

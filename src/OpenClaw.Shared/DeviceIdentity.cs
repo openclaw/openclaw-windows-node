@@ -563,6 +563,31 @@ public class DeviceIdentity
         }
     }
 
+    /// <summary>
+    /// Loads an existing identity while holding the identity writer mutex, without waiting for a writer.
+    /// Returns false when another operation owns the mutex.
+    /// </summary>
+    public bool TryLoadExistingUnderWriterLock()
+    {
+        using var mutex = new Mutex(initiallyOwned: false, GetIdentityMutexName(_keyPath));
+        var acquired = false;
+        try
+        {
+            try { acquired = mutex.WaitOne(TimeSpan.Zero); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired)
+                return false;
+
+            LoadExisting();
+            return true;
+        }
+        finally
+        {
+            if (acquired)
+                mutex.ReleaseMutex();
+        }
+    }
+
     private static IdentityMaterial ValidateAndReconstruct(DeviceKeyData data)
     {
         if (string.IsNullOrWhiteSpace(data.PrivateKeyBase64))
@@ -1094,12 +1119,7 @@ public class DeviceIdentity
         var localLock = s_identityFileLocks.GetOrAdd(normalizedPath, static _ => new object());
         lock (localLock)
         {
-            var mutexHash = Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(normalizedPath.ToUpperInvariant())));
-            var mutexName = OperatingSystem.IsWindows()
-                ? $@"Local\OpenClaw.DeviceIdentity.{mutexHash}"
-                : $"OpenClaw.DeviceIdentity.{mutexHash}";
-            using var mutex = new Mutex(initiallyOwned: false, mutexName);
+            using var mutex = new Mutex(initiallyOwned: false, GetIdentityMutexName(normalizedPath));
             var acquired = false;
             try
             {
@@ -1115,6 +1135,16 @@ public class DeviceIdentity
                     mutex.ReleaseMutex();
             }
         }
+    }
+
+    private static string GetIdentityMutexName(string path)
+    {
+        var normalizedPath = Path.GetFullPath(path);
+        var hash = Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes(normalizedPath.ToUpperInvariant())));
+        return OperatingSystem.IsWindows()
+            ? $@"Local\OpenClaw.DeviceIdentity.{hash}"
+            : $"OpenClaw.DeviceIdentity.{hash}";
     }
 
     private static string ComputeContentHash(string content) =>

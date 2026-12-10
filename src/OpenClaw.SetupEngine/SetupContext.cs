@@ -37,9 +37,21 @@ public sealed class SetupConfig
     public int RollbackTimeoutSeconds { get; set; } = 60;
     public bool CleanBeforeRun { get; set; }
     public bool DryRun { get; set; }
+    /// <summary>
+    /// Set only by --confirm-destructive. Grants consent to remove WSL state that is not proven
+    /// app-owned and to run a live uninstall. Runtime-only, so a config file cannot grant it.
+    /// </summary>
+    [JsonIgnore]
     public bool ConfirmDestructive { get; set; }
     [JsonIgnore]
     public string? ConfirmedDestructiveDistroName { get; set; }
+    /// <summary>
+    /// Set by --preserve-existing when the caller has not authorized replacement. Setup refuses
+    /// to start, or to remove a WSL distro or its data, if existing state is present, even when
+    /// that state is app-owned. Wins over ConfirmDestructive and ConfirmedDestructiveDistroName.
+    /// </summary>
+    [JsonIgnore]
+    public bool PreserveExisting { get; set; }
     public string LogLevel { get; set; } = "trace";
     public string? LogPath { get; set; }
     public string? GatewayUrl { get; set; }
@@ -605,6 +617,8 @@ public sealed class SetupContext
     public GatewayRegistrySnapshot? ExpectedGatewayRegistry { get; set; }
     [JsonIgnore]
     public Action<TraySettingsConfig>? PersistTraySettings { get; set; }
+    [JsonIgnore]
+    public Action? ShowGatewayCleanupUnavailableWarning { get; set; }
 
     /// <summary>Checks the prior operation-owned state before a pipeline registry mutation.</summary>
     public GatewayRegistry LoadSetupRegistry()

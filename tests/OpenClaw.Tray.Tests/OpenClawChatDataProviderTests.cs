@@ -8,6 +8,7 @@ using OpenClawTray.Services;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Runtime.ExceptionServices;
@@ -19,7 +20,1334 @@ namespace OpenClaw.Tray.Tests;
 public class OpenClawChatDataProviderTests(ITestOutputHelper output)
 {
     [Fact]
-    public async Task PreambleBeforeAcknowledgment_FollowsItsUserAndCannotReopenACompletedRun()
+    public async Task AcceptedSendResultAfterReconnect_IsNotAbortedWhenConversationWasNotReset()
+    {
+        var sendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, _, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-after-reconnect",
+            Status = "started"
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var send = provider.SendMessageReportingAcceptanceAsync(
+            "main", "accepted message", gatewayIdempotencyKey: "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            bridge.RaiseStatus(ConnectionStatus.Disconnected);
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            releaseSend.TrySetResult();
+
+            Assert.True(await send);
+            Assert.Empty(bridge.AbortedRunIds);
+            Assert.Equal("draft-send-id", Assert.Single(bridge.SentIdempotencyKeys));
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            await send;
+        }
+    }
+
+    [Fact]
+    public async Task DraftSendWhileResponseActive_IsDeferredWithoutLocalQueueAdmission()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "active-run"));
+
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "draft text",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Deferred, outcome);
+        Assert.Empty(bridge.SentIdempotencyKeys);
+        Assert.Empty(GetQueuedMessages(snapshots[^1], "main"));
+        Assert.DoesNotContain(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Text == "draft text");
+    }
+
+    [Fact]
+    public async Task DraftSendWithTerminalRunResult_IsAcceptedAsGatewayAdmission()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "failed-run",
+            Status = "failed",
+            Error = "The run failed after admission."
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Accepted, outcome);
+        Assert.Equal("draft-send-id", Assert.Single(bridge.SentIdempotencyKeys));
+        Assert.Contains(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.Status &&
+                     entry.Text.Contains("The run failed after admission.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DraftSendWithUnknownStatus_IsIndeterminate()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "unknown-run",
+            Status = "queued_v2"
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, outcome);
+        Assert.Equal("draft-send-id", Assert.Single(bridge.SentIdempotencyKeys));
+        Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User && entry.Text == "accepted draft");
+    }
+
+    [Fact]
+    public async Task DraftSendWithStaleCapturedSessionId_IsDeferredWithoutDispatch()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = "current-session",
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "draft text",
+            "key-from-old-session",
+            CancellationToken.None,
+            attachments: null,
+            expectedSessionId: "old-session");
+
+        Assert.Equal(ChatSendOutcome.Deferred, outcome);
+        Assert.Empty(bridge.SentIdempotencyKeys);
+        Assert.DoesNotContain(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User &&
+                     entry.Text == "draft text");
+    }
+
+    [Fact]
+    public async Task DraftSendCapturedBeforeSessionIdentityArrives_IsDispatched()
+    {
+        var (bridge, provider, _, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "first-run", Status = "started" });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        var capturedSessionId = provider.GetSessionId("main");
+        Assert.Null(capturedSessionId);
+        // A just-materialized session gets its id from a sessions.list that can land
+        // between the composer's capture and admission.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "main", IsMain = true, DisplayName = "Main session", Status = "active",
+            SessionId = "materialized-session",
+        }]);
+
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "draft text",
+            "draft-send-id",
+            CancellationToken.None,
+            attachments: null,
+            expectedSessionId: capturedSessionId);
+
+        Assert.Equal(ChatSendOutcome.Accepted, outcome);
+        Assert.Equal("draft-send-id", Assert.Single(bridge.SentIdempotencyKeys));
+        Assert.Equal("materialized-session", Assert.Single(bridge.SentSessionIds));
+    }
+
+    [Fact]
+    public async Task DraftRetryCachedRejection_IsDefinitiveAndRemovesUnconfirmedBubble()
+    {
+        var (bridge, provider, snapshots, notifications) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = (_, _, _) =>
+            Interlocked.Increment(ref sendCount) == 1
+                ? Task.FromException(new TimeoutException("No chat.send response arrived."))
+                : Task.CompletedTask;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await LoadKnownSessionAsync(bridge, provider);
+        var port = new ChatComposerRuntimePort(provider);
+
+        var firstOutcome = await port.SendMessageAsync(
+            "main",
+            "rejected draft",
+            [],
+            CancellationToken.None,
+            "draft-send-id",
+            expectedSessionId: "session-1");
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            Status = "failed",
+            Error = "Gateway rejected the retry.",
+            Cached = true,
+        });
+
+        var retryOutcome = await port.SendMessageAsync(
+            "main",
+            "rejected draft",
+            [],
+            CancellationToken.None,
+            "draft-send-id",
+            expectedSessionId: "session-1");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.Equal(ChatSendOutcome.DefinitivelyRejected, retryOutcome);
+        Assert.Equal(new[] { "draft-send-id", "draft-send-id" }, bridge.SentIdempotencyKeys);
+        Assert.DoesNotContain(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User &&
+                     entry.Text == "rejected draft");
+        Assert.Contains(
+            notifications,
+            notification => notification.Kind == ChatProviderNotificationKind.Error &&
+                            notification.Message?.Contains(
+                                "Gateway rejected the retry.",
+                                StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task DraftRetryAfterIndeterminateAdmission_ReusesTheRequestAndIdempotencyKey()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "pending-run",
+            Status = "in_flight"
+        });
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-run",
+            Status = "in_flight",
+            Cached = true
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await LoadKnownSessionAsync(bridge, provider);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        var afterFirstOutcome = snapshots[^1].Timelines["main"];
+        var changedPayloadOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "edited draft",
+            "different-draft-send-id");
+        var secondOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.True(afterFirstOutcome.TurnActive);
+        Assert.Equal(ChatSendOutcome.Deferred, changedPayloadOutcome);
+        Assert.Equal(ChatSendOutcome.Accepted, secondOutcome);
+        Assert.Equal(new[] { "draft-send-id", "draft-send-id" }, bridge.SentIdempotencyKeys);
+        Assert.Single(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User && entry.Text == "accepted draft");
+    }
+
+    [Fact]
+    public async Task DraftSendTimeout_RetryIsBlockedWhenInitialSessionIdentityWasUnknown()
+    {
+        var (bridge, provider, _, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sentSessionIds = new List<string?>();
+        var sendCount = 0;
+        bridge.SendBehavior = (_, _, sessionId) =>
+        {
+            sentSessionIds.Add(sessionId);
+            return Interlocked.Increment(ref sendCount) == 1
+                ? Task.FromException(new TimeoutException("No chat.send response arrived."))
+                : Task.CompletedTask;
+        };
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = "learned-session-id",
+        });
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+        var retryOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.Equal(ChatSendOutcome.Indeterminate, retryOutcome);
+        Assert.Equal(new[] { "draft-send-id" }, bridge.SentIdempotencyKeys);
+        Assert.Equal(new string?[] { null }, sentSessionIds);
+    }
+
+    [Fact]
+    public async Task DraftSendTimeout_EndsPlaceholderTurnSoNonDraftSendIsNotDropped()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = (_, _, _) =>
+            Interlocked.Increment(ref sendCount) == 1
+                ? Task.FromException(new TimeoutException("No chat.send response arrived."))
+                : Task.CompletedTask;
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "follow-up-run",
+            Status = "started"
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        var afterTimeout = snapshots[^1].Timelines["main"];
+        var followUpAccepted = await provider.SendMessageReportingAcceptanceAsync(
+            "main",
+            "non-draft follow-up");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.False(afterTimeout.TurnActive);
+        Assert.True(followUpAccepted);
+        Assert.Equal(2, bridge.SentIdempotencyKeys.Count);
+        Assert.Equal("draft-send-id", bridge.SentIdempotencyKeys[0]);
+        Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User && entry.Text == "accepted draft");
+        Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User && entry.Text == "non-draft follow-up");
+    }
+
+    [Fact]
+    public async Task ForeignSameTextEcho_DoesNotDiscardUncertainRequestOrBlockDistinctDraft()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = (_, _, _) =>
+            Interlocked.Increment(ref sendCount) == 1
+                ? Task.FromException(new TimeoutException("No chat.send response arrived."))
+                : Task.CompletedTask;
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "next-run",
+            Status = "ok",
+            Cached = true,
+        });
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-run",
+            Status = "ok",
+            Cached = true,
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await LoadKnownSessionAsync(bridge, provider);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        var afterTimeout = snapshots[^1].Timelines["main"];
+        Assert.False(afterTimeout.TurnActive);
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main",
+            Role = "user",
+            State = "final",
+            Text = "accepted draft",
+            RunId = "foreign-run",
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            OpenClawId = "foreign-user-message",
+        });
+        var nextOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "next draft",
+            "next-draft-send-id");
+        var retryOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.Equal(ChatSendOutcome.Accepted, nextOutcome);
+        Assert.Equal(ChatSendOutcome.Accepted, retryOutcome);
+        Assert.Equal(
+            new[] { "draft-send-id", "next-draft-send-id", "draft-send-id" },
+            bridge.SentIdempotencyKeys);
+        var users = snapshots[^1].Timelines["main"].Entries
+            .Where(entry => entry.Kind == ChatTimelineItemKind.User)
+            .ToArray();
+        Assert.Single(users, entry => entry.Text == "accepted draft");
+        Assert.Single(users, entry => entry.Text == "next draft");
+    }
+
+    [Fact]
+    public async Task UncertainDraftFallbackEchoAndHistoryReload_PreserveSameKeyRetryIdentity()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = (_, _, _) =>
+            Interlocked.Increment(ref sendCount) == 1
+                ? Task.FromException(new TimeoutException("No chat.send response arrived."))
+                : Task.CompletedTask;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await LoadKnownSessionAsync(bridge, provider);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        bridge.RaiseStatus(ConnectionStatus.Disconnected);
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main",
+            Role = "user",
+            State = "final",
+            Text = "accepted draft",
+            Ts = timestamp,
+            OpenClawId = "confirmed-user-message",
+        });
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            Messages =
+            [
+                new ChatMessageInfo
+                {
+                    SessionKey = "main",
+                    Role = "user",
+                    State = "final",
+                    Text = "accepted draft",
+                    Ts = timestamp,
+                    OpenClawId = "confirmed-user-message",
+                },
+            ],
+        });
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-run",
+            Status = "ok",
+            Cached = true,
+        });
+
+        var retryOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.Equal(ChatSendOutcome.Accepted, retryOutcome);
+        Assert.Equal(new[] { "draft-send-id", "draft-send-id" }, bridge.SentIdempotencyKeys);
+        Assert.Single(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User && entry.Text == "accepted draft");
+    }
+
+    [Fact]
+    public async Task DraftRetryAfterSessionIdentityChanges_DropsTheStaleUncertainFence()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sessionId = "session-before-reset";
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = sessionId,
+        });
+        var sentSessionIds = new List<string?>();
+        bridge.SendBehavior = (_, _, sentSessionId) =>
+        {
+            sentSessionIds.Add(sentSessionId);
+            return Task.CompletedTask;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "old-session-run",
+            Status = "in_flight",
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        sessionId = "session-after-reset";
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-run",
+            Status = "started",
+        });
+        const string replacementKey = "draft-send-after-reset";
+
+        var retryOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            replacementKey);
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.Equal(ChatSendOutcome.Accepted, retryOutcome);
+        Assert.Equal(new string?[] { "session-before-reset", "session-after-reset" }, sentSessionIds);
+        Assert.Equal(
+            new[] { "draft-send-id", replacementKey },
+            bridge.SentIdempotencyKeys);
+        Assert.Single(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User &&
+                     entry.Text == "accepted draft");
+    }
+
+    [Fact]
+    public async Task DraftRetryAfterReconnect_ReconcilesLateEchoToExistingBubble()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = (_, _, _) =>
+            Interlocked.Increment(ref sendCount) == 1
+                ? Task.FromException(new TimeoutException("No chat.send response arrived."))
+                : Task.CompletedTask;
+        bridge.HistoryBehavior = sessionKey => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = "session-1",
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        var original = Assert.Single(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User &&
+                     entry.Text == "accepted draft");
+        var originalMeta = provider.GetEntryMetadata("main")[original.Id];
+
+        bridge.RaiseStatus(ConnectionStatus.Disconnected);
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.HistoryBehavior = sessionKey => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = "session-1",
+            Messages = [],
+        });
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-run",
+            Status = "started",
+        });
+
+        var retryOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main",
+            Role = "user",
+            State = "final",
+            Text = "accepted draft",
+            Ts = originalMeta.Timestamp!.Value.AddMinutes(1).ToUnixTimeMilliseconds(),
+            OpenClawId = "late-user-message",
+        });
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.Equal(ChatSendOutcome.Accepted, retryOutcome);
+        Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+        var user = Assert.Single(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User &&
+                     entry.Text == "accepted draft");
+        var metadata = provider.GetEntryMetadata("main")[user.Id];
+        Assert.Equal("late-user-message", metadata.GatewayMessageId);
+        Assert.False(metadata.IsLocalQueuedSend);
+    }
+
+    [Fact]
+    public async Task DraftRetryAcknowledgedAfterAnotherReconnect_RestoresEchoCorrelation()
+    {
+        var retryStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRetry = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            if (Interlocked.Increment(ref sendCount) == 1)
+                throw new TimeoutException("No chat.send response arrived.");
+            retryStarted.TrySetResult();
+            await releaseRetry.Task;
+        };
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = "session-1",
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        var original = Assert.Single(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.User &&
+                     entry.Text == "accepted draft");
+        var originalMeta = provider.GetEntryMetadata("main")[original.Id];
+
+        bridge.RaiseStatus(ConnectionStatus.Disconnected);
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = "session-1",
+            Messages = [],
+        });
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-run",
+            Status = "started",
+        });
+
+        var retry = provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => retryStarted.Task.IsCompleted);
+            bridge.RaiseStatus(ConnectionStatus.Disconnected);
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+            releaseRetry.TrySetResult();
+            var retryOutcome = await retry;
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                State = "final",
+                Text = "accepted draft",
+                Ts = originalMeta.Timestamp!.Value.AddMinutes(1).ToUnixTimeMilliseconds(),
+                OpenClawId = "late-user-message",
+            });
+
+            Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+            Assert.Equal(ChatSendOutcome.Accepted, retryOutcome);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+            var user = Assert.Single(
+                snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Kind == ChatTimelineItemKind.User &&
+                         entry.Text == "accepted draft");
+            var metadata = provider.GetEntryMetadata("main")[user.Id];
+            Assert.Equal("late-user-message", metadata.GatewayMessageId);
+            Assert.False(metadata.IsLocalQueuedSend);
+        }
+        finally
+        {
+            releaseRetry.TrySetResult();
+            await retry;
+        }
+    }
+
+    [Fact]
+    public async Task DraftRetry_RestoresLocalTurnAndQueuesFollowUp()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = (_, _, _) =>
+            Interlocked.Increment(ref sendCount) == 1
+                ? Task.FromException(new TimeoutException("No chat.send response arrived."))
+                : Task.CompletedTask;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await LoadKnownSessionAsync(bridge, provider);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "retry-run",
+            Status = "started",
+        });
+        var retryOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        _ = await provider.SendMessageReportingAcceptanceAsync("main", "follow-up");
+
+        Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+        Assert.Equal(ChatSendOutcome.Accepted, retryOutcome);
+        Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+        Assert.Equal(new[] { "accepted draft", "accepted draft" }, bridge.SentMessages);
+        Assert.Single(GetQueuedMessages(snapshots[^1], "main"),
+            message => message.Text == "follow-up");
+    }
+
+    [Theory]
+    [InlineData("ok", null)]
+    [InlineData("failed", "The retried run failed.")]
+    public async Task DraftRetryTerminalAcknowledgement_ClosesItsOwnRun(
+        string status,
+        string? error)
+    {
+        var retryStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRetry = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            if (Interlocked.Increment(ref sendCount) == 1)
+                throw new TimeoutException("No chat.send response arrived.");
+            retryStarted.TrySetResult();
+            await releaseRetry.Task;
+        };
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await LoadKnownSessionAsync(bridge, provider);
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "retry-run",
+            Status = status,
+            Error = error,
+            Cached = true,
+        });
+
+        var retry = provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => retryStarted.Task.IsCompleted);
+            bridge.RaiseAgent(MakeAgentEvent(
+                "lifecycle",
+                """{"phase":"start"}""",
+                runId: "retry-run"));
+            releaseRetry.TrySetResult();
+            var retryOutcome = await retry;
+
+            Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+            Assert.Equal(ChatSendOutcome.Accepted, retryOutcome);
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+            Assert.Single(
+                snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Kind == ChatTimelineItemKind.User &&
+                         entry.Text == "accepted draft");
+        }
+        finally
+        {
+            releaseRetry.TrySetResult();
+            await retry;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReconnectLateAcknowledgement_DoesNotSuppressResumedRun(
+        bool resumeBeforeAcknowledgement)
+    {
+        var sendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "resumed-run",
+            Status = "started",
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var send = provider.SendMessageReportingAcceptanceAsync(
+            "main",
+            "accepted message",
+            gatewayIdempotencyKey: "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            bridge.RaiseStatus(ConnectionStatus.Disconnected);
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            if (resumeBeforeAcknowledgement)
+            {
+                bridge.RaiseAgent(MakeAgentEvent(
+                    "lifecycle",
+                    """{"phase":"start"}""",
+                    runId: "resumed-run"));
+            }
+
+            releaseSend.TrySetResult();
+            Assert.True(await send);
+
+            if (!resumeBeforeAcknowledgement)
+            {
+                bridge.RaiseAgent(MakeAgentEvent(
+                    "lifecycle",
+                    """{"phase":"start"}""",
+                    runId: "resumed-run"));
+            }
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+            bridge.RaiseAgent(MakeAgentEvent(
+                "lifecycle",
+                """{"phase":"end"}""",
+                runId: "resumed-run"));
+
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            await send;
+        }
+    }
+
+    [Fact]
+    public async Task RetryTerminalFailure_DoesNotEndNewerRemoteTurn()
+    {
+        var retryStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRetry = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        var sendCount = 0;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            if (Interlocked.Increment(ref sendCount) == 1)
+                throw new TimeoutException("No chat.send response arrived.");
+            retryStarted.TrySetResult();
+            await releaseRetry.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "failed-retry",
+            Status = "failed",
+            Error = "The retried run failed."
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await LoadKnownSessionAsync(bridge, provider);
+
+        var firstOutcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main",
+            Role = "user",
+            Text = "newer remote prompt",
+        });
+        var retry = provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => retryStarted.Task.IsCompleted);
+            releaseRetry.TrySetResult();
+
+            Assert.Equal(ChatSendOutcome.Indeterminate, firstOutcome);
+            Assert.Equal(ChatSendOutcome.Accepted, await retry);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+            Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Kind == ChatTimelineItemKind.User &&
+                         entry.Text == "newer remote prompt");
+            Assert.Equal(new[] { "draft-send-id", "draft-send-id" }, bridge.SentIdempotencyKeys);
+        }
+        finally
+        {
+            releaseRetry.TrySetResult();
+            await retry;
+        }
+    }
+
+    [Fact]
+    public async Task DraftSendWithAcceptedRunIdAndNoStatus_IsAccepted()
+    {
+        var (bridge, provider, _, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "accepted-run" });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Accepted, outcome);
+        Assert.Equal("draft-send-id", Assert.Single(bridge.SentIdempotencyKeys));
+    }
+
+    [Fact]
+    public async Task DraftSendWithCachedInFlight_IsAccepted()
+    {
+        var (bridge, provider, _, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "accepted-run",
+            Status = "in_flight",
+            Cached = true
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Accepted, outcome);
+        Assert.Equal("draft-send-id", Assert.Single(bridge.SentIdempotencyKeys));
+    }
+
+    [Fact]
+    public async Task DraftSendWithCachedSuccess_EndsLocalTurn()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "cached-run",
+            Status = "ok",
+            Cached = true
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var snapshotCountBeforeSend = snapshots.Count;
+        var outcome = await provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+
+        Assert.Equal(ChatSendOutcome.Accepted, outcome);
+        Assert.True(snapshots.Count >= snapshotCountBeforeSend + 2);
+        Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+        Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Text == "accepted draft");
+    }
+
+    [Fact]
+    public async Task CachedSuccessDoesNotEndNewerUserTurnBeforeLifecycleStart()
+    {
+        var sendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "cached-run",
+            Status = "ok",
+            Cached = true
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var send = provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "newer remote prompt"
+            });
+            await WaitForConditionAsync(() => snapshots[^1].Timelines["main"].Entries.Any(
+                entry => entry.Kind == ChatTimelineItemKind.User &&
+                         entry.Text == "newer remote prompt"));
+            releaseSend.TrySetResult();
+
+            Assert.Equal(ChatSendOutcome.Accepted, await send);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+            Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Text == "newer remote prompt");
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            await send;
+        }
+    }
+
+    [Fact]
+    public async Task DraftInFlightWithoutCacheAfterDisconnect_RemainsIndeterminate()
+    {
+        var sendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "pending-run",
+            Status = "in_flight"
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var send = provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            bridge.RaiseStatus(ConnectionStatus.Disconnected);
+            releaseSend.TrySetResult();
+
+            Assert.Equal(ChatSendOutcome.Indeterminate, await send);
+            Assert.Equal("draft-send-id", Assert.Single(bridge.SentIdempotencyKeys));
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+            Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Kind == ChatTimelineItemKind.User &&
+                         entry.Text == "accepted draft");
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            await send;
+        }
+    }
+
+    [Fact]
+    public async Task TerminalFailureDoesNotEndNewerUserTurnBeforeLifecycleStart()
+    {
+        var sendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "failed-run",
+            Status = "failed",
+            Error = "The run failed after admission."
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var send = provider.SendDraftMessageReportingOutcomeAsync(
+            "main",
+            "accepted draft",
+            "draft-send-id");
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "newer remote prompt"
+            });
+            await WaitForConditionAsync(() => snapshots[^1].Timelines["main"].Entries.Any(
+                entry => entry.Kind == ChatTimelineItemKind.User &&
+                         entry.Text == "newer remote prompt"));
+            releaseSend.TrySetResult();
+
+            Assert.Equal(ChatSendOutcome.Accepted, await send);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+            Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Text == "newer remote prompt");
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            await send;
+        }
+    }
+
+    [Fact]
+    public async Task ResetInvalidatedAcceptedSend_IsNotReportedAsAccepted()
+    {
+        var sendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, _, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "pre-reset-run",
+            Status = "started"
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var send = provider.SendMessageReportingAcceptanceAsync("main", "before reset");
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main"
+            });
+            releaseSend.TrySetResult();
+
+            Assert.False(await send);
+            Assert.Contains("pre-reset-run", bridge.AbortedRunIds);
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            await send;
+        }
+    }
+
+    [Fact]
+    public async Task StaleAcceptedSendResult_DoesNotMutateNewConnectionTimeline()
+    {
+        var staleSendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStaleSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (message, _, _) =>
+        {
+            if (message == "stale accepted")
+            {
+                staleSendStarted.TrySetResult();
+                await releaseStaleSend.Task;
+            }
+            bridge.SendResults.Enqueue(new ChatSendResult
+            {
+                RunId = message == "stale accepted" ? "old-run" : "new-run",
+                Status = "started"
+            });
+        };
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        var staleSend = provider.SendMessageReportingAcceptanceAsync("main", "stale accepted");
+        try
+        {
+            await WaitForConditionAsync(() => staleSendStarted.Task.IsCompleted);
+            bridge.RaiseStatus(ConnectionStatus.Disconnected);
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+
+            await provider.SendMessageAsync("main", "current turn");
+            var beforeStaleAcknowledgment = snapshots[^1].Timelines["main"];
+            Assert.True(beforeStaleAcknowledgment.TurnActive);
+
+            releaseStaleSend.TrySetResult();
+            Assert.True(await staleSend);
+
+            Assert.Equal(beforeStaleAcknowledgment, snapshots[^1].Timelines["main"]);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+
+            bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "new-run"));
+            bridge.RaiseChat(AssistantDelta("Current response", "new-run"));
+            Assert.Contains(snapshots[^1].Timelines["main"].Entries,
+                entry => entry.Text == "Current response");
+        }
+        finally
+        {
+            releaseStaleSend.TrySetResult();
+            await staleSend;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DefinitelyNotSentResultRemainsNotAcceptedAcrossReconnect(
+        bool reconnectBeforeResult)
+    {
+        var sendStarted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (message, _, _) =>
+        {
+            if (message != "queued not sent")
+                return;
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+            if (reconnectBeforeResult)
+            {
+                bridge.RaiseStatus(ConnectionStatus.Disconnected);
+                bridge.RaiseStatus(ConnectionStatus.Connected);
+            }
+            throw new GatewayRequestNotSentException(
+                "Gateway connection changed before chat.send could be sent.");
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "prior-run",
+            Status = "started"
+        });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+
+        await provider.SendMessageAsync("main", "prior");
+        bridge.RaiseAgent(MakeAgentEvent(
+            "lifecycle",
+            """{"phase":"start"}""",
+            runId: "prior-run"));
+        await provider.SendMessageAsync("main", "queued not sent");
+        Assert.Equal(
+            ChatQueuedMessageSendState.Queued,
+            Assert.Single(GetQueuedMessages(snapshots[^1], "main")).SendState);
+
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main",
+            RunId = "prior-run",
+            Role = "assistant",
+            State = "final",
+            Text = "prior response",
+        });
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            releaseSend.TrySetResult();
+            await WaitForConditionAsync(() =>
+                GetQueuedMessages(snapshots[^1], "main").SingleOrDefault() is
+                {
+                    SendState: ChatQueuedMessageSendState.Failed,
+                    ErrorText: "Gateway connection changed before chat.send could be sent."
+                });
+            if (!reconnectBeforeResult)
+            {
+                bridge.RaiseStatus(ConnectionStatus.Disconnected);
+                bridge.RaiseStatus(ConnectionStatus.Connected);
+            }
+
+            var failed = Assert.Single(GetQueuedMessages(snapshots[^1], "main"));
+            Assert.Equal(ChatQueuedMessageSendState.Failed, failed.SendState);
+            Assert.Equal(
+                "Gateway connection changed before chat.send could be sent.",
+                failed.ErrorText);
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PreambleBeforeAcknowledgment_FollowsItsUserAndCannotReopenACompletedRun(
+        bool useDraftIdempotencyKey)
     {
         var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
         await using var lifetime = provider;
@@ -27,7 +1355,10 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.RaiseStatus(ConnectionStatus.Connected);
         var acknowledgment = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bridge.SendBehavior = (_, _, _) => acknowledgment.Task;
-        var send = provider.SendMessageAsync("main", "Check the digits");
+        var send = provider.SendMessageReportingAcceptanceAsync(
+            "main",
+            "Check the digits",
+            gatewayIdempotencyKey: useDraftIdempotencyKey ? "draft-send-id" : null);
         var run = Assert.Single(bridge.SentIdempotencyKeys)!;
         AgentEventInfo Progress(string runId) => MakeAgentEvent("item",
             """{"kind":"preamble","phase":"end","itemId":"p","progressText":"Checking the equation."}""", runId: runId);
@@ -94,8 +1425,201 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal(!confirmsTerminal, snapshots[^1].Timelines["main"].TurnActive);
     }
 
-    [Fact]
-    public async Task MessageLessTerminalBeforeAcknowledgment_MustMatchThePendingSend()
+    public enum ExternalDmCompletion
+    {
+        Ordinary,
+        AssistantAlreadyIdle,
+        HistoryArrivesBeforeAssistant,
+        HistoryReplyHasNoRunId,
+        RetainedCancelledInput,
+    }
+
+    [Theory]
+    [InlineData(ExternalDmCompletion.Ordinary)]
+    [InlineData(ExternalDmCompletion.AssistantAlreadyIdle)]
+    [InlineData(ExternalDmCompletion.HistoryArrivesBeforeAssistant)]
+    [InlineData(ExternalDmCompletion.HistoryReplyHasNoRunId)]
+    [InlineData(ExternalDmCompletion.RetainedCancelledInput)]
+    public async Task ExternalDmSavedReply_SettlesFromIdleHistoryWithoutDuplicatingReply(ExternalDmCompletion scenario)
+    {
+        await using var replay = new ExternalDmReplay();
+        await replay.ConnectAsync();
+        replay.EmitFirstPrompt();
+        var omitHistoryRunId = scenario == ExternalDmCompletion.HistoryReplyHasNoRunId;
+        if (scenario == ExternalDmCompletion.HistoryArrivesBeforeAssistant || omitHistoryRunId)
+        {
+            replay.RespondWithHistory(running: true, omitHistoryReplyRunId: omitHistoryRunId);
+            await replay.Provider.LoadHistoryAsync("main", force: true);
+            Assert.Single(replay.Timeline.Entries, row => row.Kind == ChatTimelineItemKind.Assistant);
+        }
+        replay.EmitReply(alreadyIdle: scenario == ExternalDmCompletion.AssistantAlreadyIdle);
+        Assert.True(replay.Timeline.TurnActive);
+
+        replay.RespondWithHistory(
+            pendingState: scenario == ExternalDmCompletion.RetainedCancelledInput ? "cancelled" : null,
+            omitHistoryReplyRunId: omitHistoryRunId);
+        var reads = replay.HistoryReads;
+        replay.ReportIdle();
+
+        Assert.Equal(reads + 1, replay.HistoryReads);
+        Assert.Null(ChatRunProgressProjection.Project(replay.Timeline));
+        Assert.Equal(["External prompt", "Delivered reply"], replay.Timeline.Entries.Select(row => row.Text));
+    }
+
+    public enum ExternalDmRecoveryGuard
+    {
+        StillRunning,
+        WrongPhysicalSession,
+        WrongRun,
+        NewerPromptDuringRead,
+        QueuedInput,
+        PartialPendingPage,
+    }
+
+    [Theory]
+    [InlineData(ExternalDmRecoveryGuard.StillRunning)]
+    [InlineData(ExternalDmRecoveryGuard.WrongPhysicalSession)]
+    [InlineData(ExternalDmRecoveryGuard.WrongRun)]
+    [InlineData(ExternalDmRecoveryGuard.NewerPromptDuringRead)]
+    [InlineData(ExternalDmRecoveryGuard.QueuedInput)]
+    [InlineData(ExternalDmRecoveryGuard.PartialPendingPage)]
+    public async Task ExternalDmSavedReply_KeepsUnconfirmedOrNewWorkActive(ExternalDmRecoveryGuard guard)
+    {
+        var queued = guard == ExternalDmRecoveryGuard.QueuedInput;
+        await using var replay = new ExternalDmReplay(queued);
+        await replay.ConnectAsync();
+        replay.EmitFirstPrompt();
+        if (queued)
+            replay.EmitNextPrompt();
+        replay.EmitReply();
+        if (queued)
+            Assert.Equal("Responding", ChatRunProgressProjection.Project(replay.Timeline)?.Label);
+
+        replay.RespondWithHistory(
+            running: guard == ExternalDmRecoveryGuard.StillRunning,
+            historySessionId: guard == ExternalDmRecoveryGuard.WrongPhysicalSession ? "other-session" : "physical-session",
+            historyRunId: guard == ExternalDmRecoveryGuard.WrongRun ? "other-run" : "external-run",
+            pendingState: queued ? "queued" : guard == ExternalDmRecoveryGuard.PartialPendingPage ? "cancelled" : null,
+            pendingTotal: guard == ExternalDmRecoveryGuard.PartialPendingPage ? 2 : null,
+            beforeResponse: guard == ExternalDmRecoveryGuard.NewerPromptDuringRead ? replay.EmitNextPrompt : null);
+        replay.ReportIdle();
+
+        Assert.Equal(1, replay.HistoryReads);
+        if (guard == ExternalDmRecoveryGuard.WrongPhysicalSession)
+            Assert.Equal("physical-session", replay.Provider.GetSessionId("main"));
+        Assert.True(replay.Timeline.TurnActive);
+        if (queued)
+            Assert.Equal("Working", ChatRunProgressProjection.Project(replay.Timeline)?.Label);
+        string[] transcript = guard switch
+        {
+            ExternalDmRecoveryGuard.QueuedInput => ["External prompt", "New external prompt", "Delivered reply"],
+            ExternalDmRecoveryGuard.NewerPromptDuringRead => ["External prompt", "Delivered reply", "New external prompt"],
+            _ => ["External prompt", "Delivered reply"],
+        };
+        Assert.Equal(transcript, replay.Timeline.Entries.Select(row => row.Text));
+    }
+
+    private sealed class ExternalDmReplay : IAsyncDisposable
+    {
+        private readonly OpenClaw.TestSupport.TempDirectory _identity = new();
+        private readonly OpenClawGatewayClient _client;
+        private readonly FakeBridge _bridge;
+        private readonly SessionInfo _session = new() { Key = "main", IsMain = true, SessionId = "physical-session" };
+        private readonly List<ChatDataSnapshot> _snapshots;
+        private readonly object _prompt = Message("user", "External prompt", "prompt", 1);
+        private readonly object _nextPrompt;
+        private readonly object _reply;
+        private readonly bool _promptBeforeReply;
+
+        internal ExternalDmReplay(bool promptBeforeReply = false)
+        {
+            _promptBeforeReply = promptBeforeReply;
+            _nextPrompt = Message("user", "New external prompt", "prompt-2", promptBeforeReply ? 2 : 3);
+            _reply = Message("assistant", "Delivered reply", "reply", promptBeforeReply ? 3 : 2, "external-run");
+            (_bridge, Provider, _snapshots, _) = CreateProvider([_session]);
+            _client = new OpenClawGatewayClient("ws://127.0.0.1:1", "test-token", identityPath: _identity.Path);
+            _client.ChatMessageReceived += (_, message) => _bridge.RaiseChat(message);
+        }
+
+        internal OpenClawChatDataProvider Provider { get; }
+        internal ChatTimelineState Timeline => _snapshots[^1].Timelines["main"];
+        internal int HistoryReads { get; private set; }
+
+        internal async Task ConnectAsync()
+        {
+            await Provider.LoadAsync();
+            _bridge.IsConnected = true;
+            _bridge.RaiseStatus(ConnectionStatus.Connected);
+            _bridge.RaiseSessions([_session]);
+        }
+
+        internal void EmitFirstPrompt()
+        {
+            EmitTranscript(_prompt, "queued");
+            EmitTranscript(_prompt, "running");
+        }
+
+        internal void EmitNextPrompt() => EmitTranscript(_nextPrompt, "queued");
+
+        internal void EmitReply(bool alreadyIdle = false) =>
+            EmitTranscript(_reply, alreadyIdle ? "done" : "running", "external-run");
+
+        internal void RespondWithHistory(bool running = false, string historySessionId = "physical-session",
+            string historyRunId = "external-run", string? pendingState = null, int? pendingTotal = null,
+            bool omitHistoryReplyRunId = false, Action? beforeResponse = null)
+        {
+            _bridge.HistoryBehavior = _ =>
+            {
+                HistoryReads++;
+                beforeResponse?.Invoke();
+                object[] pending = pendingState is null ? [] : [new { id = "input-2", runId = "next-run", state = pendingState }];
+                var queuedCount = pendingState == "queued" ? 1 : 0;
+                object pendingInputs = pendingTotal is { } legacyTotal
+                    ? new { total = legacyTotal, queuedCount, items = pending }
+                    : new { total = pending.Length, queuedCount, items = pending, hasQueuedInput = queuedCount > 0 };
+                var reply = omitHistoryReplyRunId ? Message("assistant", "Delivered reply", "reply", 2) : _reply;
+                return Task.FromResult(ParseHistoryPayload(JsonSerializer.SerializeToElement(new
+                {
+                    sessionId = historySessionId,
+                    messages = _promptBeforeReply ? new[] { _prompt, _nextPrompt, reply } : new[] { _prompt, reply },
+                    pendingInputs,
+                    sessionInfo = new { sessionId = historySessionId, lastRunId = historyRunId,
+                        hasActiveRun = running, status = running ? "running" : "done" },
+                })));
+            };
+        }
+
+        internal void ReportIdle() => _bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "main", SessionId = "physical-session", Status = "done", HasActiveRun = false, LastRunId = "external-run",
+        }]);
+
+        private void EmitTranscript(object message, string status, string? runId = null)
+        {
+            var process = typeof(OpenClawGatewayClient).GetMethod(
+                "ProcessMessage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            process.Invoke(_client, [JsonSerializer.Serialize(new { type = "event", @event = "session.message", payload = new
+            {
+                sessionKey = "main", sessionId = "physical-session", status, hasActiveRun = status != "done", runId, message,
+            } })]);
+        }
+
+        private static object Message(string role, string content, string id, int seq, string? runId = null) =>
+            new { role, content, timestamp = 1714600000000L + seq * 5000L, __openclaw = new { id, seq, runId } };
+
+        public async ValueTask DisposeAsync()
+        {
+            await Provider.DisposeAsync();
+            _client.Dispose();
+            _identity.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MessageLessTerminalBeforeAcknowledgment_MustMatchThePendingSend(
+        bool useDraftIdempotencyKey)
     {
         var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
         await using var lifetime = provider;
@@ -103,7 +1627,10 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.RaiseStatus(ConnectionStatus.Connected);
         var acknowledgment = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bridge.SendBehavior = (_, _, _) => acknowledgment.Task;
-        var send = provider.SendMessageAsync("main", "Pending question");
+        var send = provider.SendMessageReportingAcceptanceAsync(
+            "main",
+            "Pending question",
+            gatewayIdempotencyKey: useDraftIdempotencyKey ? "draft-send-id" : null);
         try
         {
             var run = Assert.Single(bridge.SentIdempotencyKeys)!;
@@ -185,6 +1712,333 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "announcement"));
         bridge.RaiseChat(AssistantDelta("Children finished", "announcement"));
         Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task HandoffWait_UsesProducerOrPersistedHistoryStartTimestamp(
+        bool fromHistory, bool hasStartTimestamp)
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var yielded = ended.AddMinutes(-1).ToUnixTimeMilliseconds();
+        var preparation = yielded - 30_000;
+        var parent = new SessionInfo
+        {
+            Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = true,
+            Status = "done", StartedAt = ended.AddMinutes(-3).UtcDateTime,
+            EndedAt = ended.ToUnixTimeMilliseconds(),
+        };
+        var child = new SessionInfo
+        {
+            Key = "agent:main:subagent:proof", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Prove the change", HasActiveRun = true, Status = "running",
+            StartedAt = ended.AddMinutes(-2).UtcDateTime,
+            CreatedAt = ended.AddMinutes(-5).ToUnixTimeMilliseconds(),
+        };
+        var finishedBeforeStart = new SessionInfo
+        {
+            Key = "agent:main:subagent:early", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Finished during tool preparation", Status = "done",
+            EndedAt = yielded - 1,
+        };
+        var finishedAfterStart = new SessionInfo
+        {
+            Key = "agent:main:subagent:current", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Finished after the handoff started", Status = "done",
+            StartedAt = ended.AddMinutes(-1).UtcDateTime, EndedAt = yielded + 1,
+            CreatedAt = ended.AddMinutes(-6).ToUnixTimeMilliseconds(),
+        };
+        var paused = new SessionInfo
+        {
+            Key = "agent:main:subagent:paused", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Paused", Status = "done", SubagentRunState = "paused",
+            StartedAt = ended.AddMinutes(-8).UtcDateTime, EndedAt = ended.AddMinutes(-7).ToUnixTimeMilliseconds(),
+        };
+        var background = new SessionInfo
+        {
+            Key = "agent:main:subagent:background", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Background", Status = "done", SubagentRunState = "paused", BackgroundProcessCount = 1,
+            StartedAt = ended.AddMinutes(-8).UtcDateTime, EndedAt = ended.AddMinutes(-7).ToUnixTimeMilliseconds(),
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            [parent, child, finishedBeforeStart, finishedAfterStart, paused, background]);
+        await using var lifetime = provider;
+        if (fromHistory)
+        {
+            var historyTimestamp = hasStartTimestamp ? $"\"timestamp\":{yielded}," : string.Empty;
+            using var json = JsonDocument.Parse($$$"""
+                {"messages":[
+                  {"role":"assistant",{{{historyTimestamp}}}"__openclaw":{"runId":"parent"},"content":[
+                    {"type":"toolCall","id":"yield","name":"sessions_yield","arguments":{}}
+                  ]},
+                  {"role":"toolResult","toolCallId":"yield","toolName":"sessions_yield",
+                    "timestamp":{{{yielded + 1}}},"__openclaw":{"runId":"parent"},
+                    "details":{"status":"yielded","acknowledgment":"Waiting for proof"}}
+                ]}
+                """);
+            var history = ParseHistoryPayload(json.RootElement);
+            bridge.HistoryBehavior = _ => Task.FromResult(history);
+            await provider.LoadAsync();
+            await provider.LoadHistoryAsync("main");
+        }
+        else
+        {
+            await provider.LoadAsync();
+            void Emit(string stream, string data, long timestamp)
+            {
+                var message = MakeAgentEvent(stream, data, runId: "parent");
+                message.Ts = timestamp;
+                bridge.RaiseAgent(message);
+            }
+            Emit("lifecycle", """{"phase":"start"}""", ended.AddMinutes(-3).ToUnixTimeMilliseconds());
+            Emit("tool", """{"phase":"input_delta","name":"sessions_yield","toolCallId":"yield","args":{}}""", preparation);
+            Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""",
+                hasStartTimestamp ? yielded : 0);
+            Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""",
+                hasStartTimestamp ? yielded + 500 : 0);
+            Emit("tool", """
+                {"phase":"result","name":"sessions_yield","toolCallId":"yield",
+                 "result":{"details":{"status":"yielded","acknowledgment":"Waiting for proof"}}}
+                """, yielded + 1);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
+                Ts = ended.ToUnixTimeMilliseconds(),
+                ContentParts = hasStartTimestamp
+                    ? [
+                        new()
+                        {
+                            Kind = ChatMessageContentPartKind.Tool,
+                            Tool = new ChatToolContentInfo
+                            {
+                                Kind = ChatToolContentKind.Call,
+                                CallId = "yield",
+                                ToolName = "sessions_yield",
+                            },
+                        },
+                    ]
+                    : [],
+            });
+            bridge.RaiseSessions([parent, child, finishedBeforeStart, finishedAfterStart, paused, background]);
+        }
+
+        var snapshot = snapshots[^1];
+        var timeline = snapshot.Timelines["main"];
+        var projectedWait = ChatSubagentPresentation.ProjectWait(
+            snapshot.Threads.Single(thread => thread.Id == "main"), timeline, snapshot.Threads,
+            provider.GetEntryMetadata("main"));
+        if (!hasStartTimestamp)
+        {
+            Assert.Null(projectedWait);
+            var startFacts = Assert.Single(provider.GetEntryMetadata("main").Values);
+            Assert.Null(startFacts.HandoffStartTimestampMs);
+            Assert.False(startFacts.HandoffStartFromProducer);
+        }
+        else
+        {
+            var wait = Assert.IsType<ChatSubagentWaitPresentation>(projectedWait);
+            Assert.Equal(yielded, wait.HandoffStartTimestampMs);
+            Assert.Equal(ended, wait.WaitStartedAt);
+            Assert.Equal("parent", wait.RunId);
+            Assert.Equal("Paused", ChatSubagentPresentation.ClassifyHandoffChild(
+                wait.Sessions.Single(session => session.Id == paused.Key)).ToString());
+            Assert.Equal("Background", ChatSubagentPresentation.ClassifyHandoffChild(
+                wait.Sessions.Single(session => session.Id == background.Key)).ToString());
+            Assert.Contains(wait.Sessions, session => session.Id == "agent:main:subagent:current");
+            Assert.Contains(wait.Sessions, session => session.Id == "agent:main:subagent:proof");
+            var startFacts = Assert.Single(provider.GetEntryMetadata("main").Values,
+                facts => facts.HandoffStartTimestampMs == yielded);
+            Assert.Equal(!fromHistory, startFacts.HandoffStartFromProducer);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(fromHistory ? yielded : preparation).ToLocalTime(),
+                startFacts.Timestamp);
+            Assert.Equal(ended.AddMinutes(-6).ToUnixTimeMilliseconds(),
+                snapshot.Threads.Single(thread => thread.Id == "agent:main:subagent:current").SessionCreatedAtMs);
+        }
+
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "resumed"));
+        Assert.Null(ChatSubagentPresentation.ProjectWait(snapshot.Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshot.Threads, provider.GetEntryMetadata("main")));
+    }
+
+    [Fact]
+    public async Task HandoffWait_TranscriptTimingOverridesLiveChatToolTimestamp()
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var transcriptYield = ended.AddMinutes(-2).ToUnixTimeMilliseconds();
+        var liveChatYield = ended.AddSeconds(-50).ToUnixTimeMilliseconds();
+        var parent = new SessionInfo
+        {
+            Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = true,
+            Status = "done", StartedAt = ended.AddMinutes(-3).UtcDateTime,
+            EndedAt = ended.ToUnixTimeMilliseconds(), LastRunId = "parent",
+        };
+        var child = new SessionInfo
+        {
+            Key = "agent:main:subagent:proof", ParentSessionKey = "main", Classification = "subagent",
+            DisplayName = "Prove the change", HasActiveRun = true, Status = "running",
+            StartedAt = ended.AddMinutes(-2).UtcDateTime,
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider([parent, child]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+
+        void Emit(string stream, string data, long timestamp = 0)
+        {
+            var message = MakeAgentEvent(stream, data, runId: "parent");
+            message.Ts = timestamp;
+            bridge.RaiseAgent(message);
+        }
+
+        Emit("lifecycle", """{"phase":"start"}""", ended.AddMinutes(-3).ToUnixTimeMilliseconds());
+        Emit("tool", """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""");
+        Emit("tool", """
+            {"phase":"result","name":"sessions_yield","toolCallId":"yield",
+             "result":{"details":{"status":"yielded","acknowledgment":"Waiting for proof"}}}
+            """);
+
+        Assert.Null(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartTimestampMs);
+
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
+            Ts = liveChatYield, IsTranscriptSnapshot = false,
+            ContentParts =
+            [
+                new()
+                {
+                    Kind = ChatMessageContentPartKind.Tool,
+                    Tool = new ChatToolContentInfo
+                    {
+                        Kind = ChatToolContentKind.Call,
+                        CallId = "yield",
+                        ToolName = "sessions_yield",
+                    },
+                },
+            ],
+        });
+
+        var before = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            snapshots[^1].Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshots[^1].Threads, provider.GetEntryMetadata("main")));
+        Assert.Equal(liveChatYield, before.HandoffStartTimestampMs);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+        Assert.False(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", RunId = "parent", Role = "assistant", State = "final", Yielded = true,
+            Ts = transcriptYield, IsTranscriptSnapshot = true,
+            ContentParts =
+            [
+                new()
+                {
+                    Kind = ChatMessageContentPartKind.Tool,
+                    Tool = new ChatToolContentInfo
+                    {
+                        Kind = ChatToolContentKind.Call,
+                        CallId = "yield",
+                        ToolName = "sessions_yield",
+                    },
+                },
+            ],
+        });
+
+        var sessionMessageSnapshot = snapshots[^1];
+        var sessionMessageWait = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            sessionMessageSnapshot.Threads.Single(thread => thread.Id == "main"),
+            sessionMessageSnapshot.Timelines["main"], sessionMessageSnapshot.Threads,
+            provider.GetEntryMetadata("main")));
+        Assert.Equal(transcriptYield, sessionMessageWait.HandoffStartTimestampMs);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+
+        using var json = JsonDocument.Parse($$$"""
+            {"messages":[
+              {"role":"assistant","timestamp":{{{transcriptYield}}},"__openclaw":{"runId":"parent"},"content":[
+                {"type":"toolCall","id":"yield","name":"sessions_yield","arguments":{}}
+              ]},
+              {"role":"toolResult","toolCallId":"yield","toolName":"sessions_yield",
+                "timestamp":{{{transcriptYield + 1}}},"__openclaw":{"runId":"parent"},
+                "details":{"status":"yielded","acknowledgment":"Waiting for proof"}}
+            ]}
+            """);
+        var history = ParseHistoryPayload(json.RootElement);
+        bridge.HistoryBehavior = _ => Task.FromResult(history);
+        await provider.LoadHistoryAsync("main", force: true, authoritative: true);
+
+        var afterSnapshot = snapshots[^1];
+        var after = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            afterSnapshot.Threads.Single(thread => thread.Id == "main"),
+            afterSnapshot.Timelines["main"], afterSnapshot.Threads, provider.GetEntryMetadata("main")));
+        Assert.Equal(transcriptYield, after.HandoffStartTimestampMs);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
+        Assert.Equal(before.WaitStartedAt, after.WaitStartedAt);
+        Assert.Equal(before.Sessions.Select(session => session.Id), after.Sessions.Select(session => session.Id));
+    }
+
+    [Fact]
+    public async Task HandoffWait_TranscriptTimingKeepsChildrenCompletedDuringToolPreparationVisible()
+    {
+        var ended = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var historyYield = ended.AddMinutes(-2).ToUnixTimeMilliseconds();
+        var liveYield = ended.AddMinutes(-1).ToUnixTimeMilliseconds();
+        var parent = new SessionInfo
+        {
+            Key = "main", IsMain = true, HasActiveRun = false, HasActiveSubagentRun = true,
+            Status = "done", StartedAt = ended.AddMinutes(-3).UtcDateTime,
+            EndedAt = ended.ToUnixTimeMilliseconds(), LastRunId = "parent",
+        };
+        var completedDuringPreparation = new SessionInfo
+        {
+            Key = "agent:main:subagent:early", ParentSessionKey = "main", Classification = "subagent",
+            Status = "done", StartedAt = ended.AddMinutes(-2).UtcDateTime,
+            EndedAt = ended.AddSeconds(-90).ToUnixTimeMilliseconds(),
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider([parent, completedDuringPreparation]);
+        await using var lifetime = provider;
+        using var json = JsonDocument.Parse($$$"""
+            {"messages":[
+              {"role":"assistant","timestamp":{{{historyYield}}},"__openclaw":{"runId":"parent"},"content":[
+                {"type":"toolCall","id":"yield","name":"sessions_yield","arguments":{}}
+              ]},
+              {"role":"toolResult","toolCallId":"yield","toolName":"sessions_yield",
+                "timestamp":{{{historyYield + 1}}},"__openclaw":{"runId":"parent"},
+                "details":{"status":"yielded","acknowledgment":"Waiting"}}
+            ]}
+            """);
+        var history = ParseHistoryPayload(json.RootElement);
+        bridge.HistoryBehavior = _ => Task.FromResult(history);
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync("main");
+
+        var before = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            snapshots[^1].Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshots[^1].Threads, provider.GetEntryMetadata("main")));
+        Assert.Contains(before.Sessions, child => child.Id == completedDuringPreparation.Key);
+        Assert.False(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+
+        void EmitStart(long timestamp)
+        {
+            var message = MakeAgentEvent("tool",
+                """{"phase":"start","name":"sessions_yield","toolCallId":"yield","args":{}}""",
+                runId: "parent");
+            message.Ts = timestamp;
+            bridge.RaiseAgent(message);
+        }
+
+        EmitStart(liveYield);
+        EmitStart(liveYield + 500);
+
+        var after = Assert.IsType<ChatSubagentWaitPresentation>(ChatSubagentPresentation.ProjectWait(
+            snapshots[^1].Threads.Single(thread => thread.Id == "main"),
+            snapshots[^1].Timelines["main"], snapshots[^1].Threads, provider.GetEntryMetadata("main")));
+        Assert.Equal(historyYield, after.HandoffStartTimestampMs);
+        Assert.Contains(after.Sessions, child => child.Id == completedDuringPreparation.Key);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromProducer);
+        Assert.True(Assert.Single(provider.GetEntryMetadata("main").Values).HandoffStartFromTranscript);
     }
 
     [Theory]
@@ -635,6 +2489,249 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task TypedNotices_BecomeDimStatusRowsAndHiddenNoticesDisappear()
+    {
+        const string skillNotice =
+            """{"role":"assistant","content":[],"openclawDeliveryMirror":{"kind":"plugin-notice","pluginId":"skill-workshop","type":"skills-changed","data":{"agentId":"main","runId":"review-1","skills":[{"name":"pdf","action":"created"}]}}}""";
+        using var json = JsonDocument.Parse("""
+            {"messages":[
+              {"role":"user","content":"[System] Gateway restarted","provenance":{"kind":"internal_system","sourceTool":"restart"}},
+              {"role":"user","content":"[System] Workspace rules","provenance":{"kind":"internal_system","sourceTool":"cli_harness_context"}},
+            """ + skillNotice + """
+            ,
+              {"role":"user","content":"Hi"}
+            ]}
+            """);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using (provider)
+        {
+            bridge.HistoryBehavior = _ => Task.FromResult(ParseHistoryPayload(json.RootElement));
+            bridge.IsConnected = true;
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            await provider.LoadHistoryAsync("main", force: true);
+            var history = (await provider.LoadAsync()).Timelines["main"].Entries;
+            Assert.Collection(history,
+                entry => Assert.Equal((ChatTimelineItemKind.Status, ChatTone.Dim, "Workspace rules"), (entry.Kind, entry.Tone, entry.Text)),
+                entry => Assert.Equal((ChatTimelineItemKind.Status, ChatTone.Dim, "pdf"), (entry.Kind, entry.Tone, entry.Text)),
+                entry => Assert.Equal(ChatTimelineItemKind.User, entry.Kind));
+
+            // A replayed live copy of the same review notice adds nothing; a new one adds one row.
+            ChatMessageInfo Live(string runId)
+            {
+                using var message = JsonDocument.Parse(skillNotice.Replace("review-1", runId, StringComparison.Ordinal));
+                return new ChatMessageInfo
+                {
+                    SessionKey = "main", Role = "assistant", Text = "", IsTranscriptSnapshot = true,
+                    Presentation = OpenClawGatewayClient.ReadChatPresentation(message.RootElement),
+                };
+            }
+            var published = snapshots.Count;
+            bridge.RaiseChat(Live("review-1"));
+            Assert.Equal(published, snapshots.Count);
+            var fresh = Live("review-2");
+            bridge.RaiseChat(fresh);
+            Assert.True(fresh.IsNotificationSuppressed);
+            var live = snapshots[^1].Timelines["main"].Entries;
+            Assert.Equal(4, live.Count);
+            Assert.Equal("review-2", provider.GetEntryMetadata("main")[live[^1].Id].Presentation?.SkillChanges?.RunId);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "cron", "Routine completed successfully.", "Routine completed successfully.")]
+    [InlineData(true, "cron", "Routine completed successfully.", "Routine completed successfully.")]
+    [InlineData(false, "cron", "Routine completed successfully. Additional details.", "Routine completed successfully. Additional details.")]
+    [InlineData(true, "cron", "Routine completed successfully. Additional details.", "Routine completed successfully. Additional details.")]
+    [InlineData(false, "cli_harness_context", "Routine completed successfully. Additional details.", " Additional details.")]
+    [InlineData(true, "cli_harness_context", "Routine completed successfully. Additional details.", " Additional details.")]
+    [InlineData(false, "plugin:focus", "Routine completed successfully. Additional details.", " Additional details.")]
+    [InlineData(true, "plugin:focus", "Routine completed successfully. Additional details.", " Additional details.")]
+    public async Task TypedSystemNotices_PreserveTurnBoundariesInHistoryAndLive(
+        bool live, string sourceTool, string secondReply, string expectedSecondReply)
+    {
+        using var json = JsonDocument.Parse($$$"""
+            {"messages":[
+              {"role":"assistant","content":"Routine completed successfully."},
+              {"role":"user","content":"[System] Run routine again",
+               "provenance":{"kind":"internal_system","sourceTool":"{{{sourceTool}}}"}},
+              {"role":"assistant","content":"{{{secondReply}}}"}
+            ]}
+            """);
+        var history = ParseHistoryPayload(json.RootElement);
+        var (bridge, provider, _, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        if (live)
+        {
+            await provider.LoadAsync();
+            foreach (var message in history.Messages)
+            {
+                message.IsTranscriptSnapshot = true;
+                bridge.RaiseChat(message);
+            }
+        }
+        else
+        {
+            bridge.HistoryBehavior = _ => Task.FromResult(history);
+            bridge.IsConnected = true;
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            await provider.LoadHistoryAsync("main", force: true);
+        }
+
+        var entries = (await provider.LoadAsync()).Timelines["main"].Entries;
+        Assert.Equal(["Routine completed successfully.", expectedSecondReply],
+            entries.Where(entry => entry.Kind == ChatTimelineItemKind.Assistant).Select(entry => entry.Text));
+        Assert.Equal("Run routine again", Assert.Single(entries, entry => entry.Kind == ChatTimelineItemKind.Status).Text);
+        Assert.DoesNotContain(entries, entry => entry.Kind == ChatTimelineItemKind.User);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunFailureNotice_ReplacesOnlyItsTerminalErrorInEitherArrivalOrder(bool noticeFirst)
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "failed-run"));
+        var notice = new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", IsTranscriptSnapshot = true,
+            Presentation = new(RunFailure: new("failed-run", "Detailed failure")),
+        };
+        var terminal = new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", RunId = "failed-run",
+            State = "error", ErrorMessage = "Raw terminal error",
+        };
+
+        bridge.RaiseChat(noticeFirst ? notice : terminal);
+        bridge.RaiseChat(noticeFirst ? terminal : notice);
+        bridge.RaiseChat(terminal);
+        bridge.RaiseChat(notice);
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        Assert.DoesNotContain(timeline.Entries, entry => entry.Text == "Raw terminal error");
+        var row = Assert.Single(timeline.Entries, entry => entry.Text == "Detailed failure");
+        Assert.Equal("failed-run", provider.GetEntryMetadata("main")[row.Id].Presentation?.RunFailure?.RunId);
+    }
+
+    [Theory]
+    [InlineData("lifecycle", "phase")]
+    [InlineData("job", "state")]
+    public async Task GatewayFailureReason_AppearsOnceWhenTerminalChatFrameRepeatsIt(string stream, string stateField)
+    {
+        const string reason = "Couldn't connect to the AI service. Check your connection, then try again.";
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "failed-run"));
+
+        bridge.RaiseAgent(MakeAgentEvent(
+            stream,
+            JsonSerializer.Serialize(new Dictionary<string, string> { [stateField] = "error", ["error"] = reason }),
+            runId: "failed-run"));
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", RunId = "failed-run",
+            State = "error", ErrorMessage = reason,
+        });
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        Assert.Single(timeline.Entries, entry => entry.Kind == ChatTimelineItemKind.Status && entry.Text == reason);
+        Assert.DoesNotContain(timeline.Entries, entry => entry.Text == "Agent error");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GatewayFailureReason_WithRedactedUrlAppearsOnceInEitherArrivalOrder(bool chatFrameFirst)
+    {
+        const string reason = "Request to https://provider.example/v1/chat?api_key=querysecretvalue failed";
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "failed-run"));
+        var lifecycle = MakeAgentEvent(
+            "lifecycle",
+            JsonSerializer.Serialize(new Dictionary<string, string> { ["phase"] = "error", ["error"] = reason }),
+            runId: "failed-run");
+        var terminal = new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", RunId = "failed-run",
+            State = "error", ErrorMessage = reason,
+        };
+
+        if (chatFrameFirst)
+            bridge.RaiseChat(terminal);
+        bridge.RaiseAgent(lifecycle);
+        if (!chatFrameFirst)
+            bridge.RaiseChat(terminal);
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        var row = Assert.Single(timeline.Entries, entry =>
+            entry.Kind == ChatTimelineItemKind.Status && entry.Tone == ChatTone.Error);
+        Assert.StartsWith("Request to https://", row.Text);
+        Assert.DoesNotContain("querysecretvalue", row.Text);
+    }
+
+    [Fact]
+    public async Task GatewayFailureReason_KeepsADifferentTerminalChatError()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "failed-run"));
+
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"error","error":"model unreachable"}""", runId: "failed-run"));
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", RunId = "failed-run",
+            State = "error", ErrorMessage = "provider returned 503",
+        });
+
+        var entries = snapshots[^1].Timelines["main"].Entries;
+        Assert.Single(entries, entry => entry.Text == "model unreachable");
+        Assert.Single(entries, entry => entry.Text == "provider returned 503");
+    }
+
+    [Fact]
+    public async Task RunFailureNotice_DoesNotRemoveAnotherRunsError()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        foreach (var run in new[] { "first", "second" })
+        {
+            bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: run));
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main", Role = "assistant", RunId = run,
+                State = "error", ErrorMessage = run + " failed",
+            });
+        }
+        Assert.Contains(snapshots[^1].Timelines["main"].Entries, entry => entry.Text == "second failed");
+
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", IsTranscriptSnapshot = true,
+            Presentation = new(RunFailure: new("first", "First run details")),
+        });
+
+        var entries = snapshots[^1].Timelines["main"].Entries;
+        Assert.Contains(entries, entry => entry.Text == "second failed");
+        Assert.DoesNotContain(entries, entry => entry.Text == "first failed");
+        Assert.Single(entries, entry => entry.Text == "First run details");
+    }
+
+    [Fact]
     public void ToolDiffFacts_MergeKeepsTheCopyThatCarriedResultDetails()
     {
         var bare = new ChatTimelineItem("h", ChatTimelineItemKind.ToolCall, "", ToolName: "write",
@@ -926,6 +3023,9 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         }
         public ConnectionStatus CurrentStatus { get; set; }
         public string? MainSessionKey { get; set; }
+        public string DefaultAgentId { get; set; } = "main";
+        public string? CanonicalMainSessionKey =>
+            MainSessionKey is { Length: > 0 } main && !main.Contains(':') ? $"agent:{DefaultAgentId}:{main}" : MainSessionKey;
         public bool HasHandshakeSnapshot { get; set; }
         public List<string> SentMessages { get; } = new();
         public List<string?> SentSessionKeys { get; } = new();
@@ -1023,8 +3123,15 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public Task<SessionCreateResult> CreateSessionAsync(SessionCreateRequest request)
         {
             CreateSessionRequests.Add(request);
-            return Task.FromResult(CreateSessionResult);
+            if (PendingCreateSession is { } pending)
+            {
+                PendingCreateSession = null;
+                return pending.Task;
+            }
+            return Task.FromResult(CreateSessionResultQueue.TryDequeue(out var queued) ? queued : CreateSessionResult);
         }
+        public Queue<SessionCreateResult> CreateSessionResultQueue { get; } = new();
+        public TaskCompletionSource<SessionCreateResult>? PendingCreateSession { get; set; }
 
         public Task<bool> ResetSessionAsync(string sessionKey)
         {
@@ -1147,13 +3254,17 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public event EventHandler<AgentEventInfo>? AgentEventReceived;
         public event EventHandler<ModelsListInfo>? ModelsListUpdated;
         public event EventHandler? ModelCatalogInvalidated;
+        public event EventHandler? PluginCapabilitiesUpdated;
         public bool IsDisposed { get; private set; }
         public int DisposeCount { get; private set; }
 
         public EventHandler<ConnectionStatus>? CaptureStatusChangedHandlers() => StatusChanged;
         public void RaiseStatus(ConnectionStatus s) { CurrentStatus = s; StatusChanged?.Invoke(this, s); }
-        public void RaiseSessions(SessionInfo[] s, bool hasAuthoritativeUsage = true, long? timestamp = null, bool hasTimestamp = true)
+        public void RaiseSessions(SessionInfo[] s, bool hasAuthoritativeUsage = true, long? timestamp = null, bool hasTimestamp = true, bool fromRoster = true)
         {
+            if (fromRoster)
+                foreach (var session in s)
+                    session.IsGatewayListed = true;
             Sessions = s;
             SessionsUpdated?.Invoke(this, s);
             if (hasAuthoritativeUsage)
@@ -1164,11 +3275,29 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public void RaiseAgent(AgentEventInfo a) => AgentEventReceived?.Invoke(this, a);
         public void RaiseModels(ModelsListInfo m) { CurrentModels = m; ModelsListUpdated?.Invoke(this, m); }
         public void RaiseModelCatalogInvalidated() => ModelCatalogInvalidated?.Invoke(this, EventArgs.Empty);
+        public void RaisePluginCapabilitiesUpdated() => PluginCapabilitiesUpdated?.Invoke(this, EventArgs.Empty);
         public void Dispose()
         {
             IsDisposed = true;
             DisposeCount++;
         }
+    }
+
+    private static async Task LoadKnownSessionAsync(
+        FakeBridge bridge,
+        OpenClawChatDataProvider provider,
+        string sessionId = "session-1")
+    {
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            SessionId = sessionId,
+            Messages = [],
+        });
+        await provider.LoadHistoryAsync(
+            "main",
+            force: true,
+            authoritative: true);
     }
 
     private static (FakeBridge bridge, OpenClawChatDataProvider provider, List<ChatDataSnapshot> snapshots, List<ChatProviderNotification> notifications)
@@ -1283,29 +3412,22 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal(expected, command.ToString());
     }
 
-    [Fact]
-    public void CompactionPresenter_WithTokenCounts_FormatsSavings()
-    {
-        var presentation = ChatCompactionPresenter.Create(42000, 12000);
-
-        Assert.Equal("Context compacted", presentation.Title);
-        Assert.Contains("42", presentation.Detail);
-        Assert.Contains("12", presentation.Detail);
-        Assert.Contains("30", presentation.Detail);
-        Assert.Contains("saved", presentation.Detail);
-    }
-
-    [Fact]
-    public void CompactionPresenter_WithoutTokenCounts_ExplainsCheckpoint()
-    {
-        var presentation = ChatCompactionPresenter.Create(null, null);
-
-        Assert.Contains("checkpoint", presentation.Detail);
-        Assert.Contains(presentation.Title, presentation.AutomationName);
-    }
-
-    [Fact]
-    public void CompactionPresenter_CreatesPresentationForStructuredStatusEntry()
+    [Theory]
+    [InlineData(182340L, 24110L, "saved 158.2k tokens (86.8%)")]
+    [InlineData(80000L, 20000L, "saved 60k tokens (75%)")]
+    [InlineData(1000L, 1L, "saved 999 tokens (99.9%)")]
+    [InlineData(2000000L, 500000L, "saved 1.5M tokens (75%)")]
+    [InlineData(2000000000L, 500000000L, "saved 1.5B tokens (75%)")]
+    [InlineData(100L, 0L, "saved 100 tokens (100%)")]
+    [InlineData(100L, 100L, "saved 0 tokens (0%)")]
+    [InlineData(null, 10L, null)]
+    [InlineData(100L, null, null)]
+    [InlineData(0L, 0L, null)]
+    [InlineData(-1L, 0L, null)]
+    [InlineData(100L, -1L, null)]
+    [InlineData(10L, 100L, null)]
+    public void CompactionPresenter_StructuredStatusShowsOnlyMeasuredSavings(
+        long? before, long? after, string? expectedDetail)
     {
         var entry = new ChatTimelineItem("compaction-1", ChatTimelineItemKind.Status, "Compacted");
         var metadata = new Dictionary<string, ChatEntryMetadata>
@@ -1314,21 +3436,43 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
                 Timestamp: null,
                 Model: null,
                 OpenClawKind: "compaction",
-                CompactionTokensBefore: 42000,
-                CompactionTokensAfter: 12000),
+                CompactionTokensBefore: before,
+                CompactionTokensAfter: after),
         };
 
-        var presentation = ChatCompactionPresenter.TryCreateForEntry(entry, metadata);
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            var presentation = ChatCompactionPresenter.TryCreateForEntry(entry, metadata);
+            Assert.NotNull(presentation);
+            Assert.Equal("Context compacted", presentation.Title);
+            Assert.Equal(expectedDetail, presentation.Detail);
+            Assert.Equal(expectedDetail is null ? "Context compacted" : $"Context compacted, {expectedDetail}",
+                presentation.AutomationName);
+        }
+        finally { CultureInfo.CurrentCulture = previousCulture; }
+    }
 
-        Assert.NotNull(presentation);
-        Assert.Equal("COMPACTED HISTORY", presentation.Title);
-        Assert.Equal(
-            "The compacted transcript is preserved as a checkpoint. " +
-            "Open session checkpoints to branch or restore from that compacted view.",
-            presentation.Detail);
-        Assert.Equal("Open checkpoints", presentation.ActionLabel);
-        Assert.DoesNotContain("42", presentation.Detail);
-        Assert.DoesNotContain(presentation.ActionLabel, presentation.AutomationName);
+    [Fact]
+    public void CompactionPresenter_LocalizesSavingsAndDecimalSeparator()
+    {
+        var entry = new ChatTimelineItem("compaction-1", ChatTimelineItemKind.Status, "Compacted");
+        var metadata = new Dictionary<string, ChatEntryMetadata>
+        {
+            [entry.Id] = new(null, null, OpenClawKind: "compaction",
+                CompactionTokensBefore: 182340, CompactionTokensAfter: 24110),
+        };
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            var presentation = ChatCompactionPresenter.TryCreateForEntry(
+                entry, metadata, "Contexte compacté", "{0} jetons économisés ({1} %)");
+            Assert.NotNull(presentation);
+            Assert.Equal("Contexte compacté, 158,2k jetons économisés (86,8 %)", presentation.AutomationName);
+        }
+        finally { CultureInfo.CurrentCulture = previousCulture; }
     }
 
     [Theory]
@@ -1757,6 +3901,36 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal("agent:main:main", request.ParentSessionKey);
         Assert.True(request.EmitCommandHooks);
         Assert.Equal(false, request.SucceedsParent);
+    }
+
+    [Fact]
+    public async Task CreateDefaultDraftSession_DoesNotRequireUnsupportedAgentRoster()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using (provider)
+        {
+            var result = await provider.CreateDefaultDraftSessionAsync(CancellationToken.None);
+
+            Assert.True(result.Ok);
+            var request = Assert.Single(bridge.CreateSessionRequests);
+            Assert.Null(request.AgentId);
+            Assert.False(request.EmitCommandHooks);
+        }
+    }
+
+    [Fact]
+    public async Task CreateDraftSession_PreservesSelectedAgentWithoutPlacementCatalog()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using (provider)
+        {
+            var result = await provider.CreateDraftSessionAsync("research", CancellationToken.None);
+
+            Assert.True(result.Ok);
+            var request = Assert.Single(bridge.CreateSessionRequests);
+            Assert.Equal("research", request.AgentId);
+            Assert.False(request.EmitCommandHooks);
+        }
     }
 
     [Fact]
@@ -2764,7 +4938,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     {
         using var activities = new ChatActivityCollector();
         var (bridge, provider, _, _) = CreateProvider(new[] { MainSession() });
-        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "run", Status = "future_status" });
+        bridge.SendResults.Enqueue(new ChatSendResult { Status = "future_status" });
 
         await provider.SendMessageAsync("main", "prompt");
 
@@ -3749,7 +5923,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         snapshots.Clear();
         notifications.Clear();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<ChatSendRejectedException>(() =>
             provider.SendMessageAsync("main", "Hi"));
 
         var timeline = snapshots[^1].Timelines["main"];
@@ -3779,7 +5953,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var firstSend = provider.SendMessageAsync("main", "a");
         var secondSend = provider.SendMessageAsync("main", "b");
         firstGate.SetResult();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => firstSend);
+        await Assert.ThrowsAsync<ChatSendRejectedException>(() => firstSend);
 
         for (var i = 0; i < 20 && bridge.SentMessages.Count < 2; i++)
             await Task.Delay(10);
@@ -3962,7 +6136,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ConnectionLostDuringActiveSend_KeepsQueuedMessageUnsentWhicheverNotificationArrivesFirst(
+    public async Task ConnectionLostDuringActiveSend_RetainsUncertainMessageAndQueuedMessageAsNotAccepted(
         bool statusBeforeCancellation)
     {
         // The client cancels a dispatched chat.send when its connection drops and then reports the
@@ -3989,12 +6163,18 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             entry => entry.Text.Contains("Request canceled", StringComparison.Ordinal));
         bridge.RaiseStatus(ConnectionStatus.Connected);
 
-        var queued = Assert.Single(GetQueuedMessages(snapshots[^1], "main"));
-        Assert.Equal("queued across drop", queued.Text);
-        Assert.Equal(ChatQueuedMessageSendState.Failed, queued.SendState);
+        var queued = GetQueuedMessages(snapshots[^1], "main");
+        var notSent = Assert.Single(queued, message => message.Text == "queued across drop");
+        Assert.Equal(ChatQueuedMessageSendState.Failed, notSent.SendState);
         Assert.Equal(
             "The connection dropped before the gateway accepted this message.",
-            queued.ErrorText);
+            notSent.ErrorText);
+        Assert.Contains(
+            snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.Status &&
+                     entry.Text.Contains(
+                         "Chat_Notification_ConnectionInterrupted",
+                         StringComparison.Ordinal));
         Assert.Equal(["active across drop"], bridge.SentMessages);
         Assert.DoesNotContain(notifications, n => n.Kind == ChatProviderNotificationKind.Error);
     }
@@ -8940,6 +11120,297 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task CreateQuickChatSession_ZeroSessions_CreatesRootSessionWithoutUnstoredParent()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        var snap = await provider.LoadAsync();
+        Assert.True(snap.ComposeTarget.IsReady);
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.Null(request.AgentId);
+        Assert.True(bridge.RequestSessionsCallCount > 0);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_UnstoredMainWithPendingTimeline_CreatesRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "agent:main:main",
+            Role = "assistant",
+            State = "final",
+            Text = "pending reply",
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            OpenClawId = "pending-main-message",
+        });
+        var snap = await provider.LoadAsync();
+        Assert.Contains(snap.Threads, t => t.Id == "agent:main:main");
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_StoredComposeSession_KeepsNewCommandParentAndHooks()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", SessionId = "stored-main",
+            IsGatewayListed = true,
+        }]);
+        var snap = await provider.LoadAsync();
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Equal("agent:main:main", request.ParentSessionKey);
+        Assert.True(request.EmitCommandHooks);
+        Assert.False(request.SucceedsParent);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_UnknownParentRejection_RetriesOnceAsRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, Error = "INVALID_REQUEST unknown parent session: agent:main:main",
+        });
+        var snap = await provider.LoadAsync();
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        Assert.Collection(bridge.CreateSessionRequests,
+            parented => Assert.Equal("agent:main:main", parented.ParentSessionKey),
+            root =>
+            {
+                Assert.Null(root.ParentSessionKey);
+                Assert.Null(root.AgentId);
+                Assert.False(root.EmitCommandHooks);
+            });
+        Assert.DoesNotContain(
+            (await provider.LoadAsync()).Timelines["agent:main:main"].Entries,
+            entry => entry.Text?.Contains("unknown parent", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Theory]
+    [InlineData("The gateway did not respond before session creation timed out.", true)]
+    [InlineData("The Gateway did not confirm session creation before the request was interrupted.", true)]
+    [InlineData("INVALID_REQUEST session limit reached", false)]
+    [InlineData("INVALID_REQUEST unknown parent session: agent:main:main", true)]
+    public async Task CreateQuickChatSession_OtherParentedFailure_DoesNotRetry(string error, bool uncertain)
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, OutcomeUncertain = uncertain, Error = error,
+        });
+        var snap = await provider.LoadAsync();
+        var refreshesBefore = bridge.RequestSessionsCallCount;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
+
+        Assert.Equal("agent:main:main", Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+        Assert.Equal(uncertain, bridge.RequestSessionsCallCount > refreshesBefore);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_RootOutcomeUncertain_RefreshesSessionsAndThrows()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false,
+            OutcomeUncertain = true,
+            Error = "The gateway did not respond before session creation timed out.",
+        });
+        var snap = await provider.LoadAsync();
+        var refreshesBefore = bridge.RequestSessionsCallCount;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
+
+        Assert.Null(Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+        Assert.True(bridge.RequestSessionsCallCount > refreshesBefore);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_LegacyMainAlias_RunsNewFromListedCanonicalMain()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var snap = await provider.LoadAsync();
+        Assert.Equal("main", snap.ComposeTarget.SessionKey);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Equal("agent:main:main", request.ParentSessionKey);
+        Assert.True(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_LegacyMainAlias_DoesNotUseStaleIsMainRowWithDifferentKey()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.DefaultAgentId = "ops";
+        bridge.MainSessionKey = "main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var snap = await provider.LoadAsync();
+        Assert.Equal("main", snap.ComposeTarget.SessionKey);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task QuickChat_CloseAndReopenWhileParentedCreatePending_JoinsTheSameCreate()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var parented = new TaskCompletionSource<SessionCreateResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bridge.PendingCreateSession = parented;
+        var snap = await provider.LoadAsync();
+        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
+        // Mirrors DesktopCompanionChatHost: the window token cancels only the caller's wait.
+        Task<string> Open(CancellationToken ct) => sessions.GetOrCreateAsync("gateway",
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), ct);
+
+        using var closing = new CancellationTokenSource();
+        var first = Open(closing.Token);
+        closing.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        var reopened = Open(default);
+        parented.SetResult(new SessionCreateResult
+        {
+            Ok = false, Error = "INVALID_REQUEST unknown parent session: agent:main:main",
+        });
+
+        Assert.Equal("agent:main:new-session", await reopened);
+        Assert.Collection(bridge.CreateSessionRequests,
+            request => Assert.Equal("agent:main:main", request.ParentSessionKey),
+            request => Assert.Null(request.ParentSessionKey));
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_MainTrackedOnlyFromJobEvent_CreatesRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        // A job or tool event tracks the key client-side before any roster has stored it.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", CurrentActivity = "Job: running",
+        }], fromRoster: false);
+        var snap = await provider.LoadAsync();
+        Assert.True(snap.ComposeTarget.IsReady);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task LoadAsync_JobEventAddsUnlistedRowAfterRoster_KeepsComposeReady()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        var main = new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" };
+        bridge.RaiseSessions([main]);
+        bridge.RaiseSessions([main, new SessionInfo { Key = "agent:main:job", Status = "active" }], fromRoster: false);
+
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
+    }
+
+    [Fact]
+    public async Task LoadAsync_ReconnectJobEventWithoutRoster_KeepsQuickChatLocked()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
+
+        bridge.RaiseStatus(ConnectionStatus.Connecting);
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        // The client clears listed flags on reconnect; a job event republishes the cached row.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", CurrentActivity = "Job: running",
+        }], fromRoster: false);
+        Assert.False((await provider.LoadAsync()).ComposeTarget.IsReady);
+
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
+    }
+
+    [Fact]
     public async Task LoadAsync_HandshakeComplete_NoSessionKey_SignalsIncompatibleGateway()
     {
         // When the gateway completes the handshake but does not advertise
@@ -9431,7 +11902,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         snapshots.Clear();
 
         bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "run-1"));
-        var evt = MakeAgentEvent("lifecycle", """{"phase":"error","message":"model unreachable"}""", runId: "run-1");
+        var evt = MakeAgentEvent("lifecycle", """{"phase":"error","error":"model unreachable"}""", runId: "run-1");
         bridge.RaiseAgent(evt);
 
         var timeline = snapshots[^1].Timelines["main"];
@@ -10022,6 +12493,70 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task QueuedSend_NotSentRetryAfterInFlight_RemainsUnknownAndPreservesCurrentTurn()
+    {
+        var drains = new ControlledQueueDrains();
+        var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retryEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRetry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sendCount = 0;
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            new[] { MainSession() }, queueDrainScheduler: drains.Schedule);
+        await using var providerLifetime = provider;
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "run-1", Status = "started" });
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "run-2", Status = "in_flight" });
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            switch (Interlocked.Increment(ref sendCount))
+            {
+                case 2:
+                    secondEntered.TrySetResult();
+                    await releaseSecond.Task;
+                    break;
+                case 3:
+                    retryEntered.TrySetResult();
+                    await releaseRetry.Task;
+                    throw new GatewayRequestNotSentException(
+                        "Gateway connection changed before chat.send could be sent.");
+            }
+        };
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        await provider.SendMessageAsync("main", "first");
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "run-1"));
+        await provider.SendMessageAsync("main", "Hello");
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main",
+            Role = "assistant",
+            Text = "first response",
+            State = "final",
+        });
+
+        var firstDrain = drains.RunNextAsync();
+        await secondEntered.Task.WaitAsync(QueuedSendProbeDeadline);
+        releaseSecond.TrySetResult();
+        await firstDrain.WaitAsync(QueuedSendProbeDeadline);
+        var requeued = Assert.Single(GetQueuedMessages(snapshots[^1], "main"));
+        Assert.Equal(ChatQueuedMessageSendState.Queued, requeued.SendState);
+
+        var retryDrain = await drains.RunUntilAdmissionAsync(
+            retryEntered.Task,
+            QueuedSendProbeDeadline);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "new-current-run"));
+        releaseRetry.TrySetResult();
+        await retryDrain.WaitAsync(QueuedSendProbeDeadline);
+
+        var failedRetry = Assert.Single(GetQueuedMessages(snapshots[^1], "main"));
+        Assert.Equal(ChatQueuedMessageSendState.Failed, failedRetry.SendState);
+        Assert.Equal(ChatQueueState.SendOutcomeUnknownError, failedRetry.ErrorText);
+        Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+        Assert.Equal(3, bridge.SentMessages.Count);
+        Assert.Equal(bridge.SentIdempotencyKeys[1], bridge.SentIdempotencyKeys[2]);
+    }
+
+    [Fact]
     public async Task QueuedSend_RetryDriver_FollowsCapturedRearmAndReturnsHeldAdmission()
     {
         var drains = new ControlledQueueDrains();
@@ -10567,27 +13102,27 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task DirectSend_TimeoutAckWithRunId_FailsInsteadOfPromoting()
+    public async Task DirectSend_TimeoutAckWithRunId_PromotesAndEndsTheFailedRun()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
         bridge.SendResults.Enqueue(new ChatSendResult { RunId = "run-timeout", Status = "timeout" });
         await provider.LoadAsync();
         bridge.RaiseStatus(ConnectionStatus.Connected);
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            provider.SendMessageAsync("main", "direct timeout"));
-
-        Assert.Contains("timeout", ex.Message, StringComparison.Ordinal);
+        Assert.True(await provider.SendMessageReportingAcceptanceAsync("main", "direct timeout"));
         var snapshot = snapshots[^1];
         Assert.False(snapshot.Timelines["main"].TurnActive);
         Assert.Empty(GetQueuedMessages(snapshot, "main"));
+        Assert.Contains(snapshot.Timelines["main"].Entries, entry =>
+            entry.Kind == ChatTimelineItemKind.User &&
+            entry.Text == "direct timeout");
         Assert.Contains(snapshot.Timelines["main"].Entries, entry =>
             entry.Kind == ChatTimelineItemKind.Status &&
             entry.Text.Contains("timeout", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task QueuedSend_TimeoutAckWithRunId_KeepsFailedQueuedMessage()
+    public async Task QueuedSend_TimeoutAckWithRunId_PromotesAndEndsTheFailedRun()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
         bridge.SendResults.Enqueue(new ChatSendResult { RunId = "run-1", Status = "started" });
@@ -10606,16 +13141,19 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             Text = "first response",
             State = "final",
         });
-        await WaitForConditionAsync(() => HasFailedQueuedMessage(snapshots[^1], "main", "queued timeout"));
+        await WaitForConditionAsync(() => snapshots[^1].Timelines["main"].Entries.Any(entry =>
+            entry.Kind == ChatTimelineItemKind.User && entry.Text == "queued timeout"));
 
-        var failed = Assert.Single(GetQueuedMessages(snapshots[^1], "main"));
-        Assert.Equal("queued timeout", failed.Text);
-        Assert.Equal(ChatQueuedMessageSendState.Failed, failed.SendState);
-        Assert.Contains("timeout", failed.ErrorText, StringComparison.Ordinal);
-        Assert.Equal(new[] { "first", "queued timeout" }, bridge.SentMessages);
-        Assert.DoesNotContain(snapshots[^1].Timelines["main"].Entries, entry =>
+        var snapshot = snapshots[^1];
+        Assert.Empty(GetQueuedMessages(snapshot, "main"));
+        Assert.False(snapshot.Timelines["main"].TurnActive);
+        Assert.Contains(snapshot.Timelines["main"].Entries, entry =>
             entry.Kind == ChatTimelineItemKind.User &&
             entry.Text == "queued timeout");
+        Assert.Contains(snapshot.Timelines["main"].Entries, entry =>
+            entry.Kind == ChatTimelineItemKind.Status &&
+            entry.Text.Contains("timeout", StringComparison.Ordinal));
+        Assert.Equal(new[] { "first", "queued timeout" }, bridge.SentMessages);
     }
 
     [Fact]
@@ -14260,6 +16798,19 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task PluginCapabilityUpdate_RefreshesProviderSnapshotForLiveReaderDescriptors()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        snapshots.Clear();
+
+        bridge.RaisePluginCapabilitiesUpdated();
+
+        Assert.Single(snapshots);
+    }
+
+    [Fact]
     public async Task ModelsListUpdated_KeepsExplicitlyUnconfiguredModelsDisabled()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
@@ -14865,6 +17416,10 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
 
         await WaitForConditionAsync(() => bridge.SentMessages.Count == 1);
         Assert.Equal(new[] { "fresh after reconnect" }, bridge.SentMessages);
+        var staleMessage = Assert.Single(GetQueuedMessages(snapshots[^1], "main"));
+        Assert.Equal("stale after reconnect", staleMessage.Text);
+        Assert.Equal(ChatQueuedMessageSendState.Failed, staleMessage.SendState);
+        Assert.Equal(ChatQueueState.ConnectionDroppedBeforeAcceptError, staleMessage.ErrorText);
     }
 
     [Fact]
@@ -14904,14 +17459,20 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         var releaseSend = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var sendCount = 0;
-        var (bridge, provider, _, _) = CreateProvider(new[] { MainSession() });
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        bridge.SendResults.Enqueue(new ChatSendResult
+        {
+            RunId = "fresh-run",
+            Status = "started"
+        });
         bridge.SendBehavior = async (_, _, _) =>
         {
             if (Interlocked.Increment(ref sendCount) != 1)
                 return;
             sendStarted.TrySetResult();
             await releaseSend.Task;
-            throw new InvalidOperationException("stale failure");
+            throw new GatewayRequestNotSentException(
+                "Gateway connection changed before chat.send could be sent.");
         };
         await provider.LoadAsync();
 
@@ -14926,6 +17487,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal(
             new[] { "failing in flight", "fresh after stale failure" },
             bridge.SentMessages);
+        Assert.True(snapshots[^1].Timelines["main"].TurnActive);
     }
 
     [Theory]
@@ -18661,6 +21223,28 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             }
             """;
         return MakeAgentEvent("approval", json, sessionKey: sessionKey);
+    }
+
+    [Fact]
+    public async Task ApprovalRequestedForDirectChildPublishesItsOwnPendingTimeline()
+    {
+        const string childKey = "agent:main:subagent:approval";
+        var child = new SessionInfo
+        {
+            Key = childKey,
+            AgentId = "worker",
+            ParentSessionKey = "main",
+            Classification = "subagent",
+            Status = "done",
+            SubagentRunState = "paused",
+        };
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession(), child]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+
+        bridge.RaiseAgent(MakeApprovalRequestedEvent("appr-child-1", childKey));
+
+        Assert.NotNull(snapshots[^1].Timelines[childKey].PendingPermission);
     }
 
     [Fact]

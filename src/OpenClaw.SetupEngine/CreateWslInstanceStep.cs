@@ -34,6 +34,7 @@ public sealed class CreateWslInstanceStep : SetupStep
     }
 
     private readonly IWslRegistrationInspector _registrationInspector;
+    private readonly Func<ICommandRunner, string, string, CancellationToken, Task<bool>> _registerCleanup;
     private bool _createdRegistrationThisAttempt;
     private bool _preserveRegistrationOnRollback;
 
@@ -42,13 +43,19 @@ public sealed class CreateWslInstanceStep : SetupStep
     public override bool CanRetry => false;
 
     public CreateWslInstanceStep()
-        : this(new WindowsWslRegistrationInspector())
+        : this(new WindowsWslRegistrationInspector(),
+            (commands, distro, installPath, ct) =>
+                GatewayPackageCleanup.RegisterAsync(commands, distro, installPath, ct: ct))
     {
     }
 
-    internal CreateWslInstanceStep(IWslRegistrationInspector registrationInspector)
+    internal CreateWslInstanceStep(
+        IWslRegistrationInspector registrationInspector,
+        Func<ICommandRunner, string, string, CancellationToken, Task<bool>>? registerCleanup = null)
     {
         _registrationInspector = registrationInspector ?? throw new ArgumentNullException(nameof(registrationInspector));
+        _registerCleanup = registerCleanup ?? ((commands, distro, installPath, ct) =>
+            GatewayPackageCleanup.RegisterAsync(commands, distro, installPath, ct: ct));
     }
 
     public override async Task<StepResult> ExecuteAsync(SetupContext ctx, CancellationToken ct)
@@ -77,7 +84,7 @@ public sealed class CreateWslInstanceStep : SetupStep
         if (WslInstallSupport.ContainsDistro(existing.Stdout, distro))
             return StepResult.Fail($"Target WSL distro '{distro}' still exists after cleanup; refusing to create a new gateway over unknown state.");
 
-        var pathCheck = EnsureInstallPathReady(installPath);
+        var pathCheck = EnsureInstallPathReady(ctx, distro, installPath);
         if (!pathCheck.IsSuccess)
             return pathCheck;
 
@@ -117,7 +124,11 @@ public sealed class CreateWslInstanceStep : SetupStep
                 $"Fresh WSL install failed for '{distro}' from '{baseDistro}' (exit {install.ExitCode}): {FirstNonEmpty(install.Stderr, install.Stdout)}{cleanupError}");
         }
 
-        await GatewayPackageCleanup.RegisterAsync(ctx.Commands, distro, installPath, ct: ct);
+        if (!await _registerCleanup(ctx.Commands, distro, installPath, ct))
+        {
+            ctx.Logger.Warn(GatewayPackageCleanup.CleanupUnavailableWarning);
+            ctx.ShowGatewayCleanupUnavailableWarning?.Invoke();
+        }
 
         var verify = await VerifyFreshDistro(ctx, distro, installPath, ct);
         if (!verify.Result.IsSuccess)
@@ -135,13 +146,26 @@ public sealed class CreateWslInstanceStep : SetupStep
         return verify.Result;
     }
 
-    private static StepResult EnsureInstallPathReady(string installPath)
+    private static StepResult EnsureInstallPathReady(SetupContext ctx, string distro, string installPath)
     {
         if (File.Exists(installPath))
         {
             if (File.GetAttributes(installPath).HasFlag(FileAttributes.ReparsePoint))
                 return StepResult.Fail($"App-owned WSL install path '{installPath}' is a reparse point; remove it manually and retry setup.");
 
+            // The distro cleanup step only inspects directories, so a plain file at the managed
+            // install path carries no ownership proof. PreserveExisting wins over destructive
+            // consent, so a caller that asked setup to leave existing state alone keeps the file
+            // even when consent was also supplied.
+            if (ctx.Config.PreserveExisting)
+                return BuildUnownedInstallPathFailure(ctx, installPath);
+
+            // Removing unproven state needs the same explicit consent as unregistering an
+            // unowned distro or deleting an unowned data directory.
+            if (!CleanupStaleDistroStep.HasExplicitDestructiveConsent(ctx, distro))
+                return BuildUnownedInstallPathFailure(ctx, installPath);
+
+            ctx.Logger.Info($"Removing non-directory entry at app-managed WSL install path: {installPath}");
             File.Delete(installPath);
             return StepResult.Ok();
         }
@@ -160,6 +184,18 @@ public sealed class CreateWslInstanceStep : SetupStep
 
         Directory.Delete(installPath);
         return StepResult.Ok();
+    }
+
+    private static StepResult BuildUnownedInstallPathFailure(SetupContext ctx, string installPath)
+    {
+        ctx.Logger.Decision(
+            $"File at app-managed WSL install path '{installPath}' is not proven OpenClaw-owned",
+            "preserve existing data");
+        var recovery = ctx.Config.Headless
+            ? "Move or remove it, then rerun headless setup."
+            : "Remove it manually, or return to the start of OpenClaw setup and confirm its permanent replacement.";
+        return StepResult.Terminal(
+            $"A file that OpenClaw does not own occupies the app-managed WSL install path '{installPath}' and was preserved. {recovery}");
     }
 
     private static async Task<FreshDistroVerification> VerifyFreshDistro(SetupContext ctx, string distro, string installPath, CancellationToken ct)

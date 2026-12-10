@@ -339,6 +339,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         EnsureStartedAsync(cancellationToken, null);
 
     private StartProgress? _explicitStartProgress;
+    private bool _preserveEndpointOnPublicationFailure;
 
     private sealed class StartProgress(IProgress<LocalAiRuntimeStartStage> target, CancellationToken cancellationToken)
         : IProgress<LocalAiRuntimeStartStage>, IDisposable
@@ -518,6 +519,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     public async Task<LocalAiRuntimeSnapshot> RestartAsync(CancellationToken cancellationToken = default)
     {
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        _preserveEndpointOnPublicationFailure = false;
         bool admitted = false;
         bool completedSuccessfully = false;
         try
@@ -544,7 +546,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                 LocalAiRuntimeSnapshot restarted = await EnsureStartedCoreAsync(cancellationToken)
                     .ConfigureAwait(false);
                 if (restarted.State is LocalAiRuntimeState.Failed or LocalAiRuntimeState.NotInstalled &&
-                    restartInstall is not null)
+                    restartInstall is not null && !_preserveEndpointOnPublicationFailure)
                 {
                     LocalAiResolvedInstall cleanupInstall = _install ?? restartInstall;
                     bool withdrawn = await WithdrawRouteAsync(
@@ -581,14 +583,14 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 LocalAiResolvedInstall? interruptedInstall = restartInstall ?? _install;
-                if (interruptedInstall is not null)
+                if (interruptedInstall is not null && !_preserveEndpointOnPublicationFailure)
                     await CompleteInterruptedRestartAsync(interruptedInstall, "interrupted").ConfigureAwait(false);
                 throw;
             }
             catch (OperationCanceledException)
             {
                 LocalAiResolvedInstall? canceledInstall = restartInstall ?? _install;
-                if (canceledInstall is not null)
+                if (canceledInstall is not null && !_preserveEndpointOnPublicationFailure)
                     await CompleteInterruptedRestartAsync(canceledInstall, "canceled").ConfigureAwait(false);
                 throw;
             }
@@ -603,6 +605,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
 
     private async Task<LocalAiRuntimeSnapshot> EnsureStartedCoreAsync(CancellationToken cancellationToken)
     {
+        _preserveEndpointOnPublicationFailure = false;
         if (!await TryLoadInstallAsync(cancellationToken).ConfigureAwait(false))
             return Snapshot;
 
@@ -811,10 +814,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                             .ConfigureAwait(false);
                         if (!published.Success)
                         {
-                            return await FailStartupAsync(
-                                    LocalAiRuntimeState.Failed,
-                                    published.Detail ?? "The Local AI gateway provider could not be safely published.",
-                                    _install)
+                            return await FailPublicationAsync(
+                                    published, _install,
+                                    "The Local AI gateway provider could not be safely published.")
                                 .ConfigureAwait(false);
                         }
 
@@ -1046,10 +1048,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                         }
                         else
                         {
-                            await FailStartupAsync(
-                                    LocalAiRuntimeState.Failed,
-                                    recovered.Detail ?? "The canceled Local AI endpoint refresh could not restore gateway routing.",
-                                    install)
+                            await FailPublicationAsync(
+                                    recovered, install,
+                                    "The canceled Local AI endpoint refresh could not restore gateway routing.")
                                 .ConfigureAwait(false);
                         }
                     }
@@ -1074,10 +1075,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                 }
                 if (!published.Success)
                 {
-                    return await FailStartupAsync(
-                            LocalAiRuntimeState.Failed,
-                            published.Detail ?? "The verified Local AI endpoint could not be republished.",
-                            _install ?? install)
+                    return await FailPublicationAsync(
+                            published, _install ?? install,
+                            "The verified Local AI endpoint could not be republished.")
                         .ConfigureAwait(false);
                 }
             }
@@ -1483,6 +1483,17 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         }
     }
 
+    private Task<LocalAiRuntimeSnapshot> FailPublicationAsync(
+        LocalAiEndpointLifecycleResult result, LocalAiResolvedInstall install, string fallbackDetail)
+    {
+        string detail = result.Detail ?? fallbackDetail;
+        if (!result.PreserveEndpoint)
+            return FailStartupAsync(LocalAiRuntimeState.Failed, detail, install);
+        _preserveEndpointOnPublicationFailure = true;
+        _gatewayRouteRequiresResolution = true;
+        return Task.FromResult(PublishManagedFailure(detail));
+    }
+
     private async Task<LocalAiRuntimeSnapshot> FailStartupAsync(
         LocalAiRuntimeState state,
         string detail,
@@ -1590,6 +1601,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         LocalAiResolvedInstall install,
         CancellationToken cancellationToken)
     {
+        _preserveEndpointOnPublicationFailure = false;
         LocalAiEndpointLifecycleResult result = await _options.EndpointLifecycle
             .PublishAsync(install, cancellationToken, _explicitStartProgress)
             .ConfigureAwait(false);

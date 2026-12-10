@@ -117,7 +117,10 @@ regressions use the same budget for their hang guards. The settings-coordinator 
 regressions follow the same rule (`OPENCLAW_TRAY_TEST_CONCURRENCY_TIMEOUT_SECONDS`,
 default 15 s). Each Windows PowerShell 5.1 uninstall-helper run is bounded by
 `OPENCLAW_UNINSTALL_SCRIPT_TEST_TIMEOUT_SECONDS` (default 120 s) because a
-cold 5.1 start on a loaded runner can exceed 30 s. The isolated wizard
+cold 5.1 start on a loaded runner can exceed 30 s. Each Kokoro download-ownership
+harness run starts a cold `pwsh` that compiles the extracted production methods with
+`Add-Type`, so it is bounded by `OPENCLAW_TEST_KOKORO_HARNESS_TIMEOUT_SECONDS`
+(default 120 s); on a loaded runner the first run exceeded the former 45 s limit. The isolated wizard
 console-tail regressions wait through the tail's real poll interval and retry
 backoff, so each step is bounded by `OPENCLAW_TRAY_TEST_WIZARD_TAIL_TIMEOUT_SECONDS`
 (default 30 s). The chat-readiness loopback regressions bound each exchange with
@@ -566,6 +569,12 @@ channel selection, source/Store overrides, exact pins, archive integrity and
 provenance without network access or changing installed packages.
 `scripts\test-gateway-packaged-release.ps1` covers release/tag resolution, embedded
 payload identity, asset digest, extraction safety and inventory-verified cache reuse.
+`scripts\test-gateway-theme-upstream.ps1` covers how the daily `gateway-theme-sync.yml`
+workflow selects the Gateway commit in the digest-matched x64 package. Local source fixtures
+also exercise the headless Edge generator's corner geometry and its pinned inventory/branding check.
+`scripts\test-gateway-theme-sync-publish.ps1` mocks Git and GitHub to cover leased branch updates,
+declines at the closed PR's head, and recovery without overwriting human commits or PR descriptions.
+Neither test publishes or needs credentials. Live publication requires a separately configured GitHub App.
 
 The `change-classification` job emits explicit booleans for `core_tests`,
 `tray_tests`, `ui_tests`, `setup_e2e`, `revocation_e2e`, `network_e2e`,
@@ -895,7 +904,7 @@ fixture tests.
 
 | Rule | Do | Don't |
 |---|---|---|
-| Wait for an observable condition | `TestSupport.WaitForRenderedConditionAsync` for in-process WinUI (checks every frame and every 50 ms, bounded by `OPENCLAW_UI_RENDER_WAIT_TIMEOUT_SECONDS`), `WaitUiAsync` for Gateway fixture UI Automation, or a `TaskCompletionSource` that the owner completes | Use `Task.Delay`, `Thread.Sleep`, or a fixed number of `SettleAsync` dispatcher cycles as readiness |
+| Wait for an observable condition | `TestSupport.WaitForRenderedConditionAsync` for in-process WinUI (checks every frame and every 50 ms, bounded by `OPENCLAW_UI_RENDER_WAIT_TIMEOUT_SECONDS`; at the deadline it drains queued UI work, bounded by one more budget, and checks once more, so a UI thread stalled past the deadline cannot fail a result it was producing), `WaitUiAsync` for Gateway fixture UI Automation, or a `TaskCompletionSource` that the owner completes | Use `Task.Delay`, `Thread.Sleep`, or a fixed number of `SettleAsync` dispatcher cycles as readiness |
 | Acquire the element inside the wait | Capture the element in the passing poll and use that capture: `WaitForElementByIdAsync`, `InvokeWhenEnabledAsync`, or `(target = FindById(run, id)) is { Current.IsEnabled: true }` | Call `FindById(...)!`, `FindFirst(...)!`, or a throwing `Find(root, id)` once, or reuse an element across a re-render (UIA "Pattern not found") |
 | Settle geometry before asserting it | Require consecutive identical bounds, scroll the target into view, then assert with an explicit tolerance. See `WaitForStablePageGeometryAsync` and the Sessions toast settle in `GatewayFixtureUiTests`; `onProbeError` resets the sample when an element disappears | Assert position, visibility, or scroll offset while layout, scrolling, or an animation is still moving |
 | Keep ownership tri-state while polling | Keep polling while ownership is unproven (element missing, a windowless XAML zero process ID, a parent not yet attached). Fail fast only on positive foreign evidence, such as another process or window. Use `NativeUiOwnership.IsOwnedDescendant` as the final proof | Put `Assert.True(IsOwnedDescendant(...))` inside a polling predicate, which turns a transient state into a hard failure |
@@ -941,6 +950,22 @@ Two checks enforce the riskiest patterns:
   `scripts\test-ci-workflow-contract.ps1` rejects a value that differs from the
   step's `timeout-minutes`, and requires a multi-command runner step to be listed
   as an explicit exception. A step stopped by its timeout cannot report.
+- Before a native UI lane, `Invoke-CiTest.ps1` starts the WinUI test fixture once
+  in its own testhost (`scripts\CiUiWarmup.ps1`, test `UIStartupWarmupTests`).
+  The job's first load of the Windows App Runtime, WinUI and the test assemblies
+  reads those files cold. Under contended storage, that load can outlast the
+  fixture's 90 s startup budget. The warm-up moves that cost outside the measured
+  run, which keeps the 90 s budget.
+  The warm-up never fails the lane: the runner prints a start line with its UTC
+  time and one `CI UI warm-up: exit=... seconds=...` line, plus its last output
+  lines when it did not pass. It runs inside the lane's native desktop
+  ownership, and the new-test soak warms a UI project once after building it.
+  With a step budget it takes at most 40% of the step, hang grace included, and
+  is skipped below a 30 s fixture budget. A passed warm-up marks the job under
+  `RUNNER_TEMP`, so later lanes with the same configuration and runtime skip it.
+  `OPENCLAW_CI_UI_WARMUP=0` turns it off, and
+  `OPENCLAW_CI_UI_WARMUP_TIMEOUT_SECONDS` sets its own fixture budget
+  (300 by default, 1 to 1800). `scripts\test-ci-ui-warmup.ps1` covers these.
 - `Invoke-CiE2e.ps1` therefore tries to end a WSL E2E shard before its step
   limit, so a hang fails the step with its TRX and console log, and the
   `always()` upload runs within the 30-minute job limit. With a step budget,

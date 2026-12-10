@@ -63,6 +63,7 @@ public sealed partial class SettingsPage : Page
         {
             _viewModel.SavedIndicated += OnViewModelSavedIndicated;
             _viewModel.ExternalChanged += OnViewModelExternalChanged;
+            _viewModel.DefaultThemeLabel = LocalizationHelper.GetString("SettingsPage_GatewayTheme_Default");
         }
     }
 
@@ -193,6 +194,7 @@ public sealed partial class SettingsPage : Page
         _uninstallCts = new CancellationTokenSource();
         Process? proc = null;
         string? jsonOutput = null;
+        IDisposable? setupTargetLeaseHandoff = null;
         try
         {
             var exePath = ResolveCurrentExecutablePath()
@@ -210,6 +212,11 @@ public sealed partial class SettingsPage : Page
             psi.ArgumentList.Add("--json-output");
             psi.ArgumentList.Add(jsonOutput);
 
+            // The tray holds the shared WSL setup-target lease for its lifetime, and the uninstall
+            // child opens that same target exclusively before it starts. Release the lease for the
+            // child's run and retake it when the child exits, so removal does not deadlock on the
+            // parent's own admission.
+            setupTargetLeaseHandoff = CurrentApp.SuspendSetupTargetLeaseForExclusiveOperation();
             proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start OpenClaw uninstall process.");
             await proc.WaitForExitAsync(_uninstallCts.Token);
 
@@ -279,6 +286,9 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
+            // The child has exited (or was killed); retake the shared lease the tray holds while
+            // it normally runs.
+            setupTargetLeaseHandoff?.Dispose();
             proc?.Dispose();
             try { if (jsonOutput is not null && File.Exists(jsonOutput)) File.Delete(jsonOutput); }
             catch (Exception ex) { Logger.Warn($"SettingsPage: Failed to delete uninstall result file '{jsonOutput}': {ex.Message}"); }

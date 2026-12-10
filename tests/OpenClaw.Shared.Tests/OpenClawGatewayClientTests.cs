@@ -14,6 +14,66 @@ namespace OpenClaw.Shared.Tests;
 
 public class OpenClawGatewayClientTests
 {
+    [Fact]
+    public void ReviewRegression_UnpairedActivitySurvivesHistoryParsingAndRecordReplacement()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+            {"messages":[{"role":"assistant","content":[{"type":"toolCall","id":"call","name":"read","arguments":{}}],
+             "activity":[{"itemId":"item","toolCallId":"call","kind":"tool","phase":"end","title":"Read file","unpairedCall":true}]}]}
+            """);
+        var facts = Assert.Single(Assert.Single(history.Messages).ToolContent).ActivityFacts!;
+        using var persisted = JsonDocument.Parse(JsonSerializer.Serialize(facts));
+        Assert.True(persisted.RootElement.GetProperty("UnpairedCall").GetBoolean());
+        using var replacement = JsonDocument.Parse("""{"itemId":"item","kind":"tool","phase":"end","title":"Read file","status":"completed"}""");
+        var merged = ChatToolActivityFacts.Merge(facts, ChatToolActivityFacts.Read(replacement.RootElement))!;
+        using var replaced = JsonDocument.Parse(JsonSerializer.Serialize(merged));
+        Assert.NotEqual(JsonValueKind.True, replaced.RootElement.GetProperty("UnpairedCall").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("title")]
+    [InlineData("meta")]
+    [InlineData("summary")]
+    public void ReviewRegression_ActivityHeadlineTextIsSingleLineWithoutWeakeningRedaction(string field)
+    {
+        var json = "{\"itemId\":\"item\",\"kind\":\"tool\",\"phase\":\"start\",\"title\":\"Step\",\"" + field + "\":\"Inspect\\nfile\\tlist\"}";
+        using var doc = JsonDocument.Parse(json);
+        var facts = ChatToolActivityFacts.Read(doc.RootElement, requireCanonical: true)!;
+        var value = field switch { "title" => facts.Title, "meta" => facts.Meta, _ => facts.Summary };
+        Assert.Equal("Inspect file list", value);
+        using var secret = JsonDocument.Parse("""{"itemId":"item","kind":"tool","phase":"start","title":"OPENAI_API_KEY=sk-synthetic-private-value\\nInspect"}""");
+        Assert.DoesNotContain("sk-synthetic-private-value", ChatToolActivityFacts.Read(secret.RootElement)!.Title);
+    }
+
+    [Fact]
+    public void AuthoritativeAbsentActivity_ReplacesPreviouslyVisibleCanonicalFacts()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+            {"messages":[{"role":"assistant","content":[{"type":"toolCall","id":"call","name":"exec","arguments":{}}],"activity":[]}]}
+            """);
+        var absent = Assert.Single(Assert.Single(history.Messages).ToolContent).ActivityFacts;
+        var live = ChatToolActivityFacts.Read(JsonDocument.Parse("""
+            {"itemId":"live","kind":"tool","phase":"end","title":"Inspect","status":"completed"}
+            """).RootElement);
+        Assert.True(ChatToolActivityFacts.Merge(live, absent)!.HideFromChannelProgress);
+    }
+
+    [Fact]
+    public void ActivityFacts_PersistSelectedAndRetainedCanonicalRecordsWithoutRecursivePayloads()
+    {
+        var first = ChatToolActivityFacts.Read(JsonDocument.Parse("""{"itemId":"first","kind":"tool","phase":"start","title":"Inspect"}""").RootElement)!;
+        var second = ChatToolActivityFacts.Read(JsonDocument.Parse("""{"itemId":"second","kind":"tool","phase":"end","title":"Internal","suppressChannelProgress":true}""").RootElement)!;
+        var selected = ChatToolActivityFacts.Merge(first, second)!;
+        var json = JsonSerializer.Serialize(selected);
+        var restored = JsonSerializer.Deserialize<ChatToolActivityFacts>(json)!;
+        Assert.Equal("Inspect", restored.Title);
+        Assert.Equal(2, restored.Records.Length);
+        Assert.All(restored.Records, record => Assert.True(record.Records.IsDefaultOrEmpty));
+        Assert.NotEmpty(JsonSerializer.Serialize(new ChatToolActivityFacts()));
+    }
+
     [Theory]
     [InlineData("""{"hasActiveRun":false,"lastRunId":"r","status":"done"}""", "final")]
     [InlineData("""{"hasActiveRun":false,"lastRunId":"r","status":"timeout"}""", "error")]
@@ -33,6 +93,74 @@ public class OpenClawGatewayClientTests
         Assert.Equal(expected, history.TerminalRun?.State);
         Assert.Null(helper.ParseChatHistoryPayload(
             """{"messages":[],"sessionInfo":""" + sessionInfo + "}").TerminalRun);
+    }
+
+    [Theory]
+    [InlineData(",\"hasQueuedInput\":true", false, false)]
+    [InlineData(",\"hasQueuedInput\":\"false\"", false, false)]
+    [InlineData(",\"hasQueuedInput\":false", true, false)]
+    [InlineData("", false, true)]
+    [InlineData(",\"nextBefore\":7", false, false)]
+    public void HistoryTerminalObservation_DistinguishesLegacyHintFromNegotiatedProof(
+        string observation, bool authoritativeEmpty, bool legacyHint)
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        var history = helper.ParseChatHistoryPayload($$"""
+            {"sessionId":"session","messages":[],
+             "sessionInfo":{"hasActiveRun":false,"lastRunId":"r","status":"done"},
+             "pendingInputs":{"items":[{"id":"old","state":"cancelled"}],"total":1,
+                              "queuedCount":0{{observation}} } }
+            """);
+        var terminal = Assert.IsType<ChatHistoryTerminalRun>(history.TerminalRun);
+        Assert.Equal("r", terminal.RunId);
+        Assert.Equal(authoritativeEmpty, terminal.HasNoQueuedInputs);
+        Assert.Equal(legacyHint, terminal.LegacyQueueAppearsEmpty);
+    }
+
+    [Fact]
+    public void ParseChatHistoryPayload_ToolActivityFactsUseCanonicalCallIdentityAndTypedFlags()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+        {"messages":[{"role":"assistant","content":[
+          {"type":"toolCall","id":"command","name":"custom.calendar","arguments":{}},
+          {"type":"toolCall","id":"hidden","name":"exec","arguments":{}},
+          {"type":"toolCall","id":"legacy","name":"read","arguments":{}}],
+          "__openclaw":{"id":"message"},"activity":[
+            {"kind":"tool","phase":"end","title":"Step","itemId":"unrelated","commandBearing":true},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"item-1","toolCallId":"command","commandBearing":true},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"hidden","hideFromChannelProgress":true,"suppressChannelProgress":false},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"legacy","commandBearing":"true"}]}]}
+        """);
+        var calls = Assert.Single(history.Messages).ToolContent;
+        Assert.Equal(true, calls[0].ActivityFacts!.CommandBearing);
+        Assert.Equal(true, calls[1].ActivityFacts!.HideFromChannelProgress);
+        Assert.Equal(false, calls[1].ActivityFacts!.SuppressChannelProgress);
+        Assert.Null(calls[2].ActivityFacts!.CommandBearing);
+    }
+
+    [Fact]
+    public void ParseChatHistoryPayload_ActivitySidecarUsesMessageIdentityAndFiltersSuppressionBeforeDeduplication()
+    {
+        var helper = new GatewayClientTestHelper();
+        var history = helper.ParseChatHistoryPayload("""
+        {"messages":[
+          {"role":"assistant","__openclaw":{"id":"first"},"content":[
+            {"type":"toolCall","id":"reused","name":"custom.calendar","arguments":{}}]},
+          {"role":"assistant","messageId":"second","__openclaw":{"id":"other"},"content":[
+            {"type":"toolCall","id":"reused","name":"exec","arguments":{}}]}],
+         "activity":[
+          {"messageId":"unrelated","items":[{"kind":"tool","phase":"end","title":"Step","itemId":"reused","hideFromChannelProgress":true}]},
+          {"messageId":"first","items":[
+            {"kind":"tool","phase":"end","title":"Step","itemId":"a","toolCallId":"reused","commandBearing":true},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"b","toolCallId":"reused","suppressChannelProgress":true}]},
+          {"messageId":"second","items":[
+            {"kind":"tool","phase":"end","title":"Step","itemId":"reused","hideFromChannelProgress":false},
+            {"kind":"tool","phase":"end","title":"Step","itemId":"reused","hideFromChannelProgress":true}]}]}
+        """);
+        Assert.Equal(true, history.Messages[0].ToolContent[0].ActivityFacts!.CommandBearing);
+        Assert.Equal(true, history.Messages[1].ToolContent[0].ActivityFacts!.HideFromChannelProgress);
     }
 
     [Fact]
@@ -443,7 +571,10 @@ public class OpenClawGatewayClientTests
     {
         public TaskCompletionSource SendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        protected override async Task<bool> SendRawAsync(string message, long generation, CancellationToken cancellationToken)
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
         {
             if (message.Contains("\"sessions.files.get\"", StringComparison.Ordinal))
             {
@@ -451,7 +582,45 @@ public class OpenClawGatewayClientTests
                 // A send stuck behind the shared socket: only the caller's deadline can end the wait.
                 await Task.Delay(Timeout.Infinite, cancellationToken);
             }
-            return await base.SendRawAsync(message, generation, cancellationToken);
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
+    private sealed class BlockedLinkReaderSendClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        public TaskCompletionSource SendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
+        {
+            if (message.Contains("\"controlUi.linkPreview\"", StringComparison.Ordinal))
+            {
+                SendStarted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
+    private sealed class BlockedPluginUiDescriptorsSendClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        public TaskCompletionSource SendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
+        {
+            if (message.Contains("\"plugins.uiDescriptors\"", StringComparison.Ordinal))
+            {
+                SendStarted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
         }
     }
 
@@ -469,6 +638,70 @@ public class OpenClawGatewayClientTests
         var read = client.ReadSessionFileAsync("main", "a.txt", client.SessionMutationConnectionEpoch!.Value);
         await client.SendStarted.Task.WaitAsync(StepTimeout);
         await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task LinkReaderDeadlineCoversABlockedSend()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("link-reader-");
+        await server.StartAsync();
+        using var client = new BlockedLinkReaderSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendLinkReaderRequestOnConnectionAsync(
+            "controlUi.linkPreview", new { url = "https://example.com" },
+            client.SessionMutationConnectionEpoch!.Value, 200, CancellationToken.None);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task PluginUiDescriptorsDeadlineCoversABlockedSend()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("plugin-ui-descriptors-");
+        await server.StartAsync();
+        using var client = new BlockedPluginUiDescriptorsSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendPluginUiDescriptorsRequestOnConnectionAsync(
+            client.SessionMutationConnectionEpoch!.Value, 200);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        await Assert.ThrowsAsync<TimeoutException>(() => read.WaitAsync(StepTimeout));
+
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Fact]
+    public async Task LinkReaderCancellationStopsABlockedSendWithoutBecomingATimeout()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("link-reader-");
+        using var cancellation = new CancellationTokenSource();
+        await server.StartAsync();
+        using var client = new BlockedLinkReaderSendClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var read = client.SendLinkReaderRequestOnConnectionAsync(
+            "controlUi.linkPreview", new { url = "https://example.com" },
+            client.SessionMutationConnectionEpoch!.Value, 10000, cancellation.Token);
+
+        await client.SendStarted.Task.WaitAsync(StepTimeout);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(StepTimeout));
+
         Assert.Equal(0, helper.GetPendingRequestCount());
         await AssertChatMessageReadConnectionUsable(client, server);
     }
@@ -540,9 +773,86 @@ public class OpenClawGatewayClientTests
         var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
         using var client = helper.Client;
         await client.ConnectAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ReadSessionFileAsync(
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => client.ReadSessionFileAsync(
             "main", "a.txt", client.SessionMutationConnectionEpoch ?? 0));
         Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SkillWorkshopUndo_WithoutAdvertisedMethodOrAdminScopeSendsNothing(bool advertised, bool admin)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("skill-undo-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        helper.SetAdvertisedMethods(advertised ? ["skills.workshop.undo", "chat.message.get"] : ["chat.message.get"]);
+        helper.SetGrantedScopes(admin ? ["operator.read", "operator.admin"] : ["operator.read", "operator.write"]);
+
+        Assert.False(client.CanUndoSkillWorkshopReview);
+        Assert.Equal(SkillWorkshopUndoStatus.Unsupported, await client.UndoSkillWorkshopReviewAsync(
+            "main", "review-1", client.SessionMutationConnectionEpoch!.Value).WaitAsync(StepTimeout));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
+    }
+
+    [Theory]
+    [InlineData("\"ok\":true,\"payload\":{\"status\":\"undone\"}", SkillWorkshopUndoStatus.Undone)]
+    [InlineData("\"ok\":true,\"payload\":{\"status\":\"already-undone\"}", SkillWorkshopUndoStatus.Undone)]
+    [InlineData("\"ok\":false,\"error\":{\"message\":\"unknown method: skills.workshop.undo\"}", SkillWorkshopUndoStatus.Unsupported)]
+    [InlineData("\"ok\":true,\"payload\":{\"status\":\"pending\"}", null)]
+    [InlineData("\"ok\":true,\"payload\":{}", null)]
+    public async Task SkillWorkshopUndo_AcceptsOnlyConfirmedUndoReplies(string reply, SkillWorkshopUndoStatus? expected)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("skill-undo-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        helper.SetAdvertisedMethods(["skills.workshop.undo"]);
+        helper.SetGrantedScopes(["operator.admin"]);
+
+        var undo = client.UndoSkillWorkshopReviewAsync("main", "review-1", client.SessionMutationConnectionEpoch!.Value);
+        var frame = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var request = JsonDocument.Parse(frame))
+        {
+            Assert.Equal("skills.workshop.undo", request.RootElement.GetProperty("method").GetString());
+            var parameters = request.RootElement.GetProperty("params");
+            Assert.Equal("main", parameters.GetProperty("agentId").GetString());
+            Assert.Equal("review-1", parameters.GetProperty("runId").GetString());
+        }
+        await server.SendTextAsync("{\"type\":\"res\",\"id\":\"" + ReadRequestId(frame) + "\"," + reply + "}");
+
+        if (expected is { } status)
+            Assert.Equal(status, await undo.WaitAsync(StepTimeout));
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() => undo.WaitAsync(StepTimeout));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task SkillWorkshopUndo_StaleConnectionEpochSendsNothing()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("skill-undo-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        helper.SetAdvertisedMethods(["skills.workshop.undo"]);
+        helper.SetGrantedScopes(["operator.admin"]);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.UndoSkillWorkshopReviewAsync(
+            "main", "review-1", client.SessionMutationConnectionEpoch!.Value - 1));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        await AssertChatMessageReadConnectionUsable(client, server);
     }
 
     [Fact]
@@ -588,6 +898,164 @@ public class OpenClawGatewayClientTests
         var facts = OpenClawGatewayClient.ReadChatPresentation(json.RootElement);
         Assert.Equal(imported, facts.IsImported);
         Assert.Equal("assistant", facts.SourceRole);
+    }
+
+    private const string SkillNoticeMirror =
+        """{"kind":"plugin-notice","pluginId":"skill-workshop","type":"skills-changed","data":{"agentId":"main","runId":"review-1","skills":[%SKILLS%]}}""";
+
+    [Theory]
+    [InlineData("""{"name":"pdf","action":"created","summary":"Extract tables"},{"name":"git","action":"archived","summary":""}""", true)]
+    [InlineData("""{"name":"pdf","action":"created"},{"name":"git","action":"deleted"}""", false)]
+    [InlineData("""{"name":"pdf","action":"Created"}""", false)]
+    [InlineData("""{"name":"","action":"created"}""", false)]
+    [InlineData("""{"name":"pdf","action":"created"},"git" """, false)]
+    [InlineData("", false)]
+    public void StructuredNotice_SkillChangesRejectWholeNoticeForAnyMalformedSkill(string skills, bool valid)
+    {
+        using var json = JsonDocument.Parse(
+            """{"role":"assistant","content":"Learned pdf","openclawDeliveryMirror":""" +
+            SkillNoticeMirror.Replace("%SKILLS%", skills, StringComparison.Ordinal) + "}");
+
+        var facts = OpenClawGatewayClient.ReadChatPresentation(json.RootElement);
+
+        Assert.Equal(valid, facts.HasStructuredNotice);
+        if (!valid)
+        {
+            Assert.Null(facts.SkillChanges);
+            return;
+        }
+        Assert.Equal(new ChatSkillChangeNotice("main", "review-1",
+        [
+            new ChatSkillChange("pdf", ChatSkillChangeAction.Created, "Extract tables"),
+            new ChatSkillChange("git", ChatSkillChangeAction.Archived),
+        ]), facts.SkillChanges);
+        Assert.False(facts.LegacySkillNotice);
+    }
+
+    [Theory]
+    [InlineData("assistant", "openclaw", "delivery-mirror", "skill-workshop-notice:review-1", true)]
+    [InlineData("assistant", "openclaw", "delivery-mirror", "skill-workshop-notice:", false)]
+    [InlineData("assistant", "openclaw", "gateway-injected", "skill-workshop-notice:review-1", false)]
+    [InlineData("user", "openclaw", "delivery-mirror", "skill-workshop-notice:review-1", false)]
+    public void StructuredNotice_LegacySkillNoticeRequiresDeliveryMirrorAndWorkshopKey(
+        string role, string provider, string model, string key, bool expected)
+    {
+        using var json = JsonDocument.Parse(
+            "{\"role\":\"" + role + "\",\"provider\":\"" + provider + "\",\"model\":\"" + model +
+            "\",\"content\":\"Learned pdf\",\"__openclaw\":{\"idempotencyKey\":\"" + key + "\"}}");
+
+        var facts = OpenClawGatewayClient.ReadChatPresentation(json.RootElement);
+
+        Assert.Equal(expected, facts.LegacySkillNotice);
+        Assert.Null(facts.SkillChanges);
+    }
+
+    [Theory]
+    [InlineData("assistant", """{"kind":"model-fallback","runId":"r","fromModel":"a/x","toModel":"b/y","reason":"rate_limit"}""", "rate_limit", false)]
+    [InlineData("assistant", """{"kind":"model-fallback","phase":"restored","runId":"r","fromModel":"b/y","toModel":"a/x","reason":""}""", null, true)]
+    [InlineData("assistant", """{"kind":"model-fallback","phase":"started","runId":"r","fromModel":"a","toModel":"b"}""", null, null)]
+    [InlineData("assistant", """{"kind":"model-fallback","runId":"r","fromModel":"a","toModel":"b","reason":7}""", null, null)]
+    [InlineData("assistant", """{"kind":"model-fallback","runId":"","fromModel":"a","toModel":"b"}""", null, null)]
+    [InlineData("user", """{"kind":"model-fallback","runId":"r","fromModel":"a","toModel":"b"}""", null, null)]
+    public void StructuredNotice_ModelFallbackKeepsOnlyBoundedAssistantMarkers(
+        string role, string marker, string? reason, bool? restored)
+    {
+        using var json = JsonDocument.Parse(
+            "{\"role\":\"" + role + "\",\"content\":\"\",\"openclawDeliveryMirror\":" + marker + "}");
+
+        var fallback = OpenClawGatewayClient.ReadChatPresentation(json.RootElement).ModelFallback;
+
+        if (restored is null)
+        {
+            Assert.Null(fallback);
+            return;
+        }
+        Assert.NotNull(fallback);
+        Assert.Equal("r", fallback.RunId);
+        Assert.Equal(reason, fallback.Reason);
+        Assert.Equal(restored, fallback.Restored);
+    }
+
+    [Fact]
+    public void StructuredNotice_ModelFallbackRejectsOversizedModelIdentifiers()
+    {
+        var model = new string('m', 513);
+        using var json = JsonDocument.Parse(
+            """{"role":"assistant","openclawDeliveryMirror":{"kind":"model-fallback","runId":"r","fromModel":""" +
+            "\"" + model + "\"" + ""","toModel":"b"}}""");
+
+        Assert.Null(OpenClawGatewayClient.ReadChatPresentation(json.RootElement).ModelFallback);
+    }
+
+    [Theory]
+    [InlineData("""{"runId":"r","summary":"Gateway summary","desktopSummary":"Desktop summary","cause":{"provider":" anthropic ","failoverReason":"auth"}}""",
+        "Desktop summary", "anthropic", "auth")]
+    [InlineData("""{"runId":"r","summary":"Gateway summary","desktopSummary":"  ","cause":{"failoverReason":"billing"}}""",
+        "Gateway summary", null, null)]
+    [InlineData("""{"runId":"r","summary":"Gateway summary","cause":{"provider":"   ","failoverReason":"auth"}}""",
+        "Gateway summary", null, null)]
+    [InlineData("""{"runId":"  ","summary":"Gateway summary"}""", null, null, null)]
+    [InlineData("""{"runId":"r","summary":" "}""", null, null, null)]
+    public void StructuredNotice_RunFailurePrefersDesktopSummaryAndBoundsCause(
+        string notice, string? summary, string? provider, string? reason)
+    {
+        using var json = JsonDocument.Parse(
+            """{"role":"custom","customType":"run-failed-before-reply","content":"Gateway summary","openclawRunError":""" + notice + "}");
+
+        var failure = OpenClawGatewayClient.ReadChatPresentation(json.RootElement).RunFailure;
+
+        if (summary is null)
+        {
+            Assert.Null(failure);
+            return;
+        }
+        Assert.Equal(new ChatRunFailureNotice("r", summary, provider, reason), failure);
+    }
+
+    [Fact]
+    public void StructuredNotice_RunFailureDropsOverlongCauseIdentifiers()
+    {
+        var provider = new string('p', 121);
+        using var json = JsonDocument.Parse(
+            """{"role":"custom","openclawRunError":{"runId":"r","summary":"s","cause":{"provider":""" +
+            "\"" + provider + "\"}}}");
+
+        Assert.Equal(new ChatRunFailureNotice("r", "s"),
+            OpenClawGatewayClient.ReadChatPresentation(json.RootElement).RunFailure);
+    }
+
+    [Theory]
+    [InlineData("""{"pluginName":"Focus Coach","pluginId":"focus"}""", "Focus Coach")]
+    [InlineData("""{"pluginName":"  ","pluginId":"focus"}""", "focus")]
+    [InlineData("{}", null)]
+    public void StructuredNotice_PluginSteeringNamePrefersDisplayName(string steering, string? expected)
+    {
+        using var json = JsonDocument.Parse(
+            """{"role":"user","provenance":{"kind":"internal_system","sourceTool":"plugin:focus"},"__openclaw":{"pluginSteering":""" +
+            steering + "}}");
+
+        Assert.Equal(expected, OpenClawGatewayClient.ReadChatPresentation(json.RootElement).PluginSteeringName);
+    }
+
+    [Fact]
+    public void StructuredNotice_EmptyTextRowsSurviveHistoryAndLiveTranscriptEvents()
+    {
+        var mirror = SkillNoticeMirror.Replace("%SKILLS%", """{"name":"pdf","action":"created"}""", StringComparison.Ordinal);
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        var history = helper.ParseChatHistoryPayload(
+            """{"messages":[{"role":"assistant","content":[],"openclawDeliveryMirror":""" + mirror + "}]}");
+        ChatMessageInfo? received = null;
+        client.ChatMessageReceived += (_, message) => received = message;
+
+        helper.ProcessRawMessage(
+            """{"type":"event","event":"session.message","payload":{"sessionKey":"main","message":{"role":"assistant","content":[],"openclawDeliveryMirror":""" +
+            mirror + "}}}");
+
+        Assert.NotNull(Assert.Single(history.Messages).Presentation.SkillChanges);
+        Assert.NotNull(received);
+        Assert.Equal("", received.Text);
+        Assert.NotNull(received.Presentation.SkillChanges);
     }
 
     [Fact]
@@ -639,6 +1107,39 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void SessionSubagentRunState_SparseUpdatesPreserveAndFullListOmissionClears()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        var session = new SessionInfo();
+        var populate = typeof(OpenClawGatewayClient).GetMethod("PopulateSessionFromObject",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        void Apply(string json, bool fullList = false)
+        {
+            using var document = JsonDocument.Parse(json);
+            populate.Invoke(client, [session, document.RootElement, fullList]);
+        }
+
+        Apply("""{"subagentRunState":"paused","backgroundProcessCount":2}""");
+        Apply("""{"status":"done"}""");
+        Assert.Equal("paused", session.SubagentRunState);
+        Assert.Equal(2, session.BackgroundProcessCount);
+
+        Apply("""{"subagentRunState":"interrupted","backgroundProcessCount":1}""");
+        Assert.Equal("interrupted", session.SubagentRunState);
+        Assert.Equal(1, session.BackgroundProcessCount);
+
+        Apply("""{"backgroundProcessCount":0,"subagentRunState":null}""");
+        Assert.Null(session.SubagentRunState);
+        Assert.Null(session.BackgroundProcessCount);
+
+        Apply("""{"subagentRunState":"paused","backgroundProcessCount":2}""");
+        Apply("""{"status":"done"}""", fullList: true);
+        Assert.Null(session.SubagentRunState);
+        Assert.Null(session.BackgroundProcessCount);
+    }
+
+    [Fact]
     public void HandoffHistory_ExtractsTypedReceiptBeforeOutputTruncationAndDropsPrivateInput()
     {
         var helper = new GatewayClientTestHelper();
@@ -681,6 +1182,28 @@ public class OpenClawGatewayClientTests
         Assert.Null(session.LastRunId);
         Assert.Null(session.RuntimeMs);
         Assert.Null(session.EndedAt);
+    }
+
+    [Fact]
+    public async Task TrackedSessionFromJobEvent_IsGatewayListedOnlyAfterSessionRosterOnCurrentConnection()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        helper.ProcessRawMessage("""
+            {"type":"event","event":"agent","payload":{"sessionKey":"agent:main:main","stream":"job","data":{"state":"running"}}}
+            """);
+        Assert.False(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+
+        helper.ParseSessionsPayload("""{"sessions":[{"key":"agent:main:main"}]}""");
+
+        Assert.True(Assert.Single(helper.GetSessionList()).IsGatewayListed);
+
+        await helper.OnConnectedAsync();
+        helper.ProcessRawMessage("""
+            {"type":"event","event":"agent","payload":{"sessionKey":"agent:main:main","stream":"job","data":{"state":"running"}}}
+            """);
+
+        Assert.False(Assert.Single(helper.GetSessionList()).IsGatewayListed);
     }
 
     private static readonly TimeSpan CloseHandshakeTimeout = TimeSpan.FromSeconds(3);
@@ -1242,6 +1765,11 @@ public class OpenClawGatewayClientTests
 
         public void SetGrantedScopes(string[] scopes) => SetPrivateField("_grantedOperatorScopes", scopes);
         public void SetAdvertisedMethods(string[] methods) => SetPrivateField("_advertisedServerMethods", methods);
+        public void SetAgentRosterRefreshGuards(bool agentsListUnsupported, bool operatorReadScopeUnavailable)
+        {
+            SetPrivateField("_agentsListUnsupported", agentsListUnsupported);
+            SetPrivateField("_operatorReadScopeUnavailable", operatorReadScopeUnavailable);
+        }
 
         public void SetOperatorDeviceId(string? id) => SetPrivateField("_operatorDeviceId", id);
 
@@ -1544,6 +2072,174 @@ public class OpenClawGatewayClientTests
         Assert.False(fresh.RootElement.GetProperty("params").TryGetProperty("agentId", out _));
     }
 
+    [Fact]
+    public async Task SessionsListError_RetriesOncePerConnection()
+    {
+        using var refreshWindow = new EnvironmentScope("OPENCLAW_SESSION_REFRESH_WINDOW_MS", null);
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-list-retry-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        const string failure = """{"type":"res","id":"roster","ok":false,"error":{"message":"temporarily unavailable"}}""";
+
+        async Task<JsonElement> NextFrameAsync()
+        {
+            using var frame = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+            return frame.RootElement.Clone();
+        }
+
+        helper.TrackPendingRequest("roster", "sessions.list");
+        helper.ProcessRawMessage(failure);
+        Assert.Equal("sessions.list", (await NextFrameAsync()).GetProperty("method").GetString());
+
+        helper.TrackPendingRequest("roster", "sessions.list");
+        helper.ProcessRawMessage(failure);
+        // test-timing-exception: negative probe that a second failure on this connection is not retried.
+        await Task.Delay(SessionRefreshQuietInterval);
+        await client.RequestSessionsAsync("barrier");
+        Assert.Equal("barrier", (await NextFrameAsync()).GetProperty("params").GetProperty("agentId").GetString());
+
+        helper.OnDisconnected();
+        await helper.OnConnectedAsync();
+        helper.MarkHandshakeReady();
+        helper.TrackPendingRequest("roster", "sessions.list");
+        helper.ProcessRawMessage(failure);
+        var retried = await NextFrameAsync();
+        Assert.Equal("sessions.list", retried.GetProperty("method").GetString());
+        Assert.False(retried.GetProperty("params").TryGetProperty("agentId", out _));
+    }
+
+    [Fact]
+    public async Task AgentIdentityAndConfigEvents_CoalesceIntoOneRosterRefresh()
+    {
+        using var refreshWindow = new EnvironmentScope("OPENCLAW_SESSION_REFRESH_WINDOW_MS", null);
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("agent-roster-refresh-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        for (var i = 0; i < 20; i++)
+            helper.ProcessRawMessage(i % 2 == 0
+                ? """{"type":"event","event":"agent.identity.changed","payload":{"agentId":"main"}}"""
+                : """{"type":"event","event":"config.changed","payload":{}}""");
+
+        using var refresh = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("agents.list", refresh.RootElement.GetProperty("method").GetString());
+
+        // test-timing-exception: negative probe that no second agents.list follows the coalesced one.
+        await Task.Delay(SessionRefreshQuietInterval);
+        await client.RequestSessionsAsync("barrier");
+        using var barrier = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("barrier", barrier.RootElement.GetProperty("params").GetProperty("agentId").GetString());
+    }
+
+    [Fact]
+    public async Task AgentRosterRefresh_DisconnectCancelsPendingWindow()
+    {
+        using var refreshWindow = new EnvironmentScope("OPENCLAW_SESSION_REFRESH_WINDOW_MS", null);
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("agent-roster-refresh-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        helper.ProcessRawMessage("""{"type":"event","event":"agent.identity.changed","payload":{"agentId":"main"}}""");
+        helper.OnDisconnected();
+        await helper.OnConnectedAsync();
+        helper.MarkHandshakeReady();
+
+        // test-timing-exception: negative probe that the cancelled window never sends agents.list.
+        await Task.Delay(SessionRefreshQuietInterval);
+        await client.RequestSessionsAsync("after-disconnect");
+        using var explicitFrame = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("after-disconnect", explicitFrame.RootElement.GetProperty("params").GetProperty("agentId").GetString());
+    }
+
+    [Fact]
+    public async Task AgentRosterRefresh_InFlightInvalidationSchedulesOneTrailingRefresh()
+    {
+        using var refreshWindow = new EnvironmentScope("OPENCLAW_SESSION_REFRESH_WINDOW_MS", null);
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("agent-roster-refresh-");
+        await server.StartAsync();
+        using var client = new DelayedAgentRosterRefreshClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        helper.ProcessRawMessage("""{"type":"event","event":"agent.identity.changed","payload":{"agentId":"main"}}""");
+        await client.FirstSendStarted.Task.WaitAsync(StepTimeout);
+        helper.ProcessRawMessage("""{"type":"event","event":"agent.identity.changed","payload":{"agentId":"main"}}""");
+
+        client.ReleaseFirstSend.TrySetResult();
+        using var first = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("agents.list", first.RootElement.GetProperty("method").GetString());
+        using var trailing = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("agents.list", trailing.RootElement.GetProperty("method").GetString());
+        Assert.Equal(2, Volatile.Read(ref client.AutomaticSends));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AgentRosterRefresh_RechecksGuardsBeforeDispatch(
+        bool agentsListUnsupported,
+        bool operatorReadScopeUnavailable)
+    {
+        using var refreshWindow = new EnvironmentScope("OPENCLAW_SESSION_REFRESH_WINDOW_MS", null);
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("agent-roster-refresh-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        helper.ProcessRawMessage("""{"type":"event","event":"agent.identity.changed","payload":{"agentId":"main"}}""");
+        helper.SetAgentRosterRefreshGuards(agentsListUnsupported, operatorReadScopeUnavailable);
+
+        // test-timing-exception: wait past the debounce window to prove the guarded refresh is suppressed.
+        await Task.Delay(SessionRefreshQuietInterval);
+        var barrierTask = client.SendWizardRequestAsync("health", new { }, 5000);
+        using var barrier = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("health", barrier.RootElement.GetProperty("method").GetString());
+        helper.ProcessRawMessage(JsonSerializer.Serialize(new
+        {
+            type = "res",
+            id = ReadRequestId(barrier.RootElement.GetRawText()),
+            ok = true,
+            payload = new { }
+        }));
+        await barrierTask.WaitAsync(StepTimeout);
+    }
+
+    private sealed class DelayedAgentRosterRefreshClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", identityPath: identityPath)
+    {
+        public TaskCompletionSource FirstSendStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFirstSend { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int AutomaticSends;
+
+        protected override async Task<bool> SendRawAsync(string message, long generation, CancellationToken cancellationToken)
+        {
+            using var frame = JsonDocument.Parse(message);
+            if (frame.RootElement.GetProperty("method").GetString() == "agents.list"
+                && Interlocked.Increment(ref AutomaticSends) == 1)
+            {
+                FirstSendStarted.TrySetResult();
+                await ReleaseFirstSend.Task.WaitAsync(cancellationToken);
+            }
+            return await base.SendRawAsync(message, generation, cancellationToken);
+        }
+    }
+
     private sealed class DelayedRefreshClient(string url, string identityPath, IOpenClawLogger logger)
         : OpenClawGatewayClient(url, "test-token", logger, identityPath: identityPath)
     {
@@ -1685,6 +2381,7 @@ public class OpenClawGatewayClientTests
     [Theory]
     [InlineData("delete")]
     [InlineData("wizard")]
+    [InlineData("bounded")]
     [InlineData("config.patch")]
     public async Task ConfirmedMutation_RefusesCapturedEpochAfterConnectionChanged(string request)
     {
@@ -1701,9 +2398,13 @@ public class OpenClawGatewayClientTests
         {
             "delete" => client.DeleteSessionConfirmedAsync("agent:test:session", stale),
             "wizard" => client.SendWizardRequestOnConnectionAsync("config.get", new { }, stale),
+            "bounded" => client.SendBoundedRequestOnConnectionAsync("openclaw.chat", new { }, stale, TimeSpan.FromSeconds(5)),
             _ => client.PatchConfigOnConnectionAsync(emptyConfig.RootElement, "h1", stale),
         };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => send);
+        if (request is "delete" or "wizard" or "bounded")
+            await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => send);
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => send);
         Assert.Equal(0, helper.GetPendingRequestCount());
     }
 
@@ -1997,6 +2698,27 @@ public class OpenClawGatewayClientTests
         Assert.DoesNotContain("synthetic-cred", logs);
     }
 
+    [Theory]
+    [InlineData("INVALID_REQUEST", "config changed since last load; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "included config changed since last load; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "included config target changed since last load; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "config changed while preparing include write; re-run config.get and retry", true)]
+    [InlineData("INVALID_REQUEST", "included config changed while preparing write; re-run config.get and retry", true)]
+    [InlineData(null, "config changed since last load; re-run config.get and retry", false)]
+    [InlineData("UNAVAILABLE", "config changed since last load; re-run config.get and retry", false)]
+    // Near miss with the same code: without the retry advice the Gateway reports a conflict a refresh cannot resolve.
+    [InlineData("INVALID_REQUEST", "config changed since last load", false)]
+    public async Task PatchConfigDetailedAsync_GatewayConfigChangedSinceLoad_IsStaleBaseHash(string? code, string message, bool expected)
+    {
+        // A secret that equals the message redacts the sanitized text, so only the raw text can match.
+        var config = JsonSerializer.SerializeToElement(new { a = new { apiKey = message } });
+
+        var (result, _) = await RejectConfigPatchAsync(config, message, code: code);
+
+        Assert.False(result.Ok);
+        Assert.Equal(expected, result.LooksLikeStaleBaseHash);
+        Assert.Null(result.Error);
+    }
     [Fact]
     public async Task PatchConfigDetailedAsync_RejectedSave_UsesSubmittedSnapshotAfterCallerDisposesConfig()
     {
@@ -2009,6 +2731,204 @@ public class OpenClawGatewayClientTests
         Assert.False(result.LooksLikeStaleBaseHash);
         Assert.Null(result.Error);
         Assert.Null(result.RawResponse);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PatchConfigDetailedAsync_SendsReplacePathsOnlyWhenProvided(bool withReplacePaths)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var config = JsonSerializer.SerializeToElement(new { tools = new { allow = new[] { "read" } } });
+
+        var responseTask = client.PatchConfigDetailedAsync(
+            config, "original-hash", replacePaths: withReplacePaths ? ["tools.allow"] : []);
+        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using var requestDocument = JsonDocument.Parse(request);
+        var parameters = requestDocument.RootElement.GetProperty("params");
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(request), ok = true, payload = new { ok = true }
+        }));
+
+        Assert.True((await responseTask.WaitAsync(StepTimeout)).Ok);
+        Assert.Equal("original-hash", parameters.GetProperty("baseHash").GetString());
+        if (withReplacePaths)
+            Assert.Equal(["tools.allow"], parameters.GetProperty("replacePaths").EnumerateArray().Select(p => p.GetString()));
+        else
+            Assert.False(parameters.TryGetProperty("replacePaths", out _));
+    }
+
+    [Theory]
+    [InlineData("INVALID_REQUEST", "invalid config.patch params: at root: unexpected property 'replacePaths'", true)]
+    [InlineData("INVALID_REQUEST", "config.patch would remove entries from array path(s): tools.allow. Pass replacePaths with the exact path(s) to confirm.", false)]
+    // Only the Gateway's exact pre-write params rejection proves nothing was written.
+    [InlineData("UNAVAILABLE", "invalid config.patch params: at root: unexpected property 'replacePaths'", false)]
+    [InlineData("INVALID_REQUEST", "config write failed after validation: unexpected property 'replacePaths'", false)]
+    [InlineData("INVALID_REQUEST", "invalid config.patch params: at root: unexpected property 'replacePaths'; at root: unexpected property 'note'", false)]
+    public async Task PatchConfigDetailedAsync_RetriesWithoutReplacePathsOnlyWhenGatewayRejectsTheProperty(
+        string code, string rejection, bool retries)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        // The page disposes its config document once the save is underway, so the retry must not reuse it.
+        var configDocument = JsonDocument.Parse("""{"tools":{"allow":["read"]}}""");
+
+        var responseTask = client.PatchConfigDetailedAsync(
+            configDocument.RootElement, "original-hash", replacePaths: ["tools.allow"]);
+        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        configDocument.Dispose();
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(first), ok = false, error = new { code, message = rejection }
+        }));
+
+        if (retries)
+        {
+            var second = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+            using var secondDocument = JsonDocument.Parse(second);
+            var parameters = secondDocument.RootElement.GetProperty("params");
+            Assert.False(parameters.TryGetProperty("replacePaths", out _));
+            Assert.Equal("original-hash", parameters.GetProperty("baseHash").GetString());
+            Assert.Equal("""{"tools":{"allow":["read"]}}""", parameters.GetProperty("raw").GetString());
+            await server.SendTextAsync(JsonSerializer.Serialize(new
+            {
+                type = "res", id = ReadRequestId(second), ok = true, payload = new { ok = true }
+            }));
+        }
+
+        Assert.Equal(retries, (await responseTask.WaitAsync(StepTimeout)).Ok);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task PatchConfigDetailedAsync_DoesNotRetryOnANewerConnection()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        using var config = JsonDocument.Parse("""{"tools":{"allow":["read"]}}""");
+
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+        void SetGeneration(long generation)
+        {
+            const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(WebSocketClientBase).GetField("_connectionGeneration", Private)!.SetValue(client, generation);
+            typeof(OpenClawGatewayClient).GetField("_handshakeConnectionGeneration", Private)!.SetValue(client, generation);
+            Assert.Equal(generation, client.SessionMutationConnectionEpoch);
+        }
+        // Model a reconnect that finished its handshake (on the same test socket) before the legacy retry.
+        client.BeforeLegacyConfigPatchRetry = () => SetGeneration(epoch + 1);
+        var responseTask = client.PatchConfigDetailedAsync(config.RootElement, "original-hash", replacePaths: ["tools.allow"]);
+        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(first), ok = false,
+            error = new { code = "INVALID_REQUEST", message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
+        }));
+
+        Assert.False((await responseTask.WaitAsync(StepTimeout)).Ok);
+        // Restore the receive loop's generation so the fence reply is delivered.
+        SetGeneration(epoch);
+        // The next frame is a fence, so the legacy retry never reached the newer connection.
+        var fence = client.SendWizardRequestAsync("health", timeoutMs: 10_000);
+        using var next = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("health", next.RootElement.GetProperty("method").GetString());
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = next.RootElement.GetProperty("id").GetString(), ok = true, payload = new { }
+        }));
+        await fence.WaitAsync(StepTimeout);
+    }
+
+    [Fact]
+    public async Task PatchConfigDetailedAsync_DoesNotSendBeforeAConnectionIsReady()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        using var config = JsonDocument.Parse("""{"tools":{"allow":["read"]}}""");
+
+        // Without a ready connection there is no epoch to pin a legacy retry to, so nothing is sent.
+        Assert.Null(client.SessionMutationConnectionEpoch);
+        var result = await client.PatchConfigDetailedAsync(config.RootElement, "original-hash", replacePaths: ["tools.allow"])
+            .WaitAsync(StepTimeout);
+        Assert.False(result.Ok);
+
+        helper.MarkHandshakeReady();
+        var fence = client.SendWizardRequestAsync("health", timeoutMs: 10_000);
+        using var next = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        Assert.Equal("health", next.RootElement.GetProperty("method").GetString());
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = next.RootElement.GetProperty("id").GetString(), ok = true, payload = new { }
+        }));
+        await fence.WaitAsync(StepTimeout);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PatchConfigDetailedAsync_FailsWithoutRetryWhenTheSaveRequiresReplacePaths(bool hasReplacePath)
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("config-patch-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(new TestLogger(), server.WebSocketUrl, identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        using var config = JsonDocument.Parse("""{"agents":{"list":[{"id":"a"}]}}""");
+
+        // Older Gateways merge id-keyed arrays, so a plain retry would report success and keep agent b.
+        // A draft with duplicate ids has no replace path, but must still fail on older Gateways.
+        string[] replacePaths = hasReplacePath ? ["agents.list"] : [];
+        var responseTask = client.PatchConfigDetailedAsync(
+            config.RootElement, "original-hash", replacePaths: replacePaths, requireReplacePaths: true);
+        var first = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var firstDocument = JsonDocument.Parse(first))
+        {
+            Assert.Equal(replacePaths, firstDocument.RootElement.GetProperty("params").GetProperty("replacePaths")
+                .EnumerateArray().Select(p => p.GetString()));
+        }
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(first), ok = false,
+            error = new { code = "INVALID_REQUEST", message = "invalid config.patch params: at root: unexpected property 'replacePaths'" }
+        }));
+
+        var result = await responseTask.WaitAsync(StepTimeout);
+        Assert.False(result.Ok);
+        Assert.True(result.ReplacePathsUnsupported);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        // A fenced follow-up request proves no plain config.patch was sent after the rejection.
+        var fence = client.SendWizardRequestAsync("health", timeoutMs: 10_000);
+        var next = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using var nextDocument = JsonDocument.Parse(next);
+        Assert.Equal("health", nextDocument.RootElement.GetProperty("method").GetString());
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id = ReadRequestId(next), ok = true, payload = new { ok = true }
+        }));
+        await fence.WaitAsync(StepTimeout);
     }
 
     [Fact]
@@ -2028,7 +2948,7 @@ public class OpenClawGatewayClientTests
     }
 
     private static async Task<(ConfigPatchResult Result, string Logs)> RejectConfigPatchAsync(
-        JsonElement config, string rejection, bool afterTimeout = false, Action? afterRequest = null)
+        JsonElement config, string rejection, bool afterTimeout = false, Action? afterRequest = null, string? code = null)
     {
         using var server = new LoopbackWebSocketServer();
         using var identity = new TempDirectory("config-patch-");
@@ -2054,7 +2974,7 @@ public class OpenClawGatewayClientTests
             type = "res",
             id = ReadRequestId(request),
             ok = false,
-            error = new { message = rejection }
+            error = code is null ? (object)new { message = rejection } : new { code, message = rejection }
         }));
 
         var result = await responseTask.WaitAsync(StepTimeout);
@@ -2191,6 +3111,309 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public async Task CreateSessionAsync_TransportDisconnectAfterSend_ReturnsUncertainOutcome()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-create-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(
+            gatewayUrl: server.WebSocketUrl,
+            identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        var createTask = client.CreateSessionAsync(new SessionCreateRequest());
+        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var document = JsonDocument.Parse(request))
+            Assert.Equal("sessions.create", document.RootElement.GetProperty("method").GetString());
+
+        await server.CloseSocketAsync(0);
+
+        var result = await createTask.WaitAsync(StepTimeout);
+
+        Assert.False(result.Ok);
+        Assert.True(result.OutcomeUncertain);
+        Assert.Contains("Check the session list", result.Error);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task CreateSessionAsync_PlainPendingRequestCancellation_ReturnsUncertainOutcome()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-create-canceled-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(
+            gatewayUrl: server.WebSocketUrl,
+            identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        var createTask = client.CreateSessionAsync(new SessionCreateRequest());
+        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var document = JsonDocument.Parse(request))
+            Assert.Equal("sessions.create", document.RootElement.GetProperty("method").GetString());
+
+        helper.ClearPendingRequests();
+        var result = await createTask.WaitAsync(StepTimeout);
+
+        Assert.False(result.Ok);
+        Assert.True(result.OutcomeUncertain);
+        Assert.Contains("Check the session list", result.Error);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    private sealed class PostWriteDisconnectGatewayClient(
+        string url,
+        string identityPath,
+        string targetMethod = "sessions.create")
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
+        {
+            var outcome = await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+            using var frame = JsonDocument.Parse(message);
+            if (frame.RootElement.GetProperty("method").GetString() == targetMethod &&
+                outcome == GenerationBoundSendOutcome.Sent)
+            {
+                AbortCurrentWebSocket(generation);
+                return GenerationBoundSendOutcome.Unconfirmed;
+            }
+
+            return outcome;
+        }
+    }
+
+    private sealed class NotSentGatewayClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        protected override Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(GenerationBoundSendOutcome.NotSent);
+    }
+
+    [Fact]
+    public async Task NotSentTransportOutcome_IsReportedAsDefiniteForMutationRequests()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("not-sent-request-");
+        await server.StartAsync();
+        using var client = new NotSentGatewayClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        var createResult = await client.CreateSessionAsync(new SessionCreateRequest())
+            .WaitAsync(StepTimeout);
+        var sendException = await Assert.ThrowsAsync<GatewayRequestNotSentException>(
+            () => client.SendChatMessageForRunAsync("message", sessionKey: "main"));
+
+        Assert.False(createResult.Ok);
+        Assert.False(createResult.OutcomeUncertain);
+        Assert.Contains("could be sent", createResult.Error);
+        Assert.Contains("could be sent", sendException.Message);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    private sealed class BoundedProbeGatewayClient(string url, string identityPath)
+        : OpenClawGatewayClient(url, "test-token", new TestLogger(), identityPath: identityPath)
+    {
+        private int _chatFrames;
+        public int ChatFrames => Volatile.Read(ref _chatFrames);
+        // When set, the write is held until the request token fires and is then reported as not started.
+        public Func<CancellationToken, Task>? HoldBeforeWrite { get; set; }
+
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message, long generation, CancellationToken cancellationToken)
+        {
+            if (HoldBeforeWrite is { } hold)
+            {
+                await hold(cancellationToken);
+                return GenerationBoundSendOutcome.NotSent;
+            }
+            using (var frame = JsonDocument.Parse(message))
+            {
+                if (frame.RootElement.TryGetProperty("method", out var method) && method.GetString() == "openclaw.chat")
+                    Interlocked.Increment(ref _chatFrames);
+            }
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+        }
+    }
+
+    private static async Task<(LoopbackWebSocketServer Server, TempDirectory Identity, BoundedProbeGatewayClient Client, GatewayClientTestHelper Helper)> ConnectBoundedProbeAsync()
+    {
+        var server = new LoopbackWebSocketServer();
+        var identity = new TempDirectory("bounded-request-");
+        await server.StartAsync();
+        var client = new BoundedProbeGatewayClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        return (server, identity, client, helper);
+    }
+
+    [Fact]
+    public async Task BoundedRequest_DeadlineAfterWrite_ReportsUnknownOutcomeWithoutResending()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        var clock = new ManualTimeProvider();
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(190), clock, CancellationToken.None);
+        await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        clock.Advance(TimeSpan.FromSeconds(189));
+        Assert.False(send.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(GatewayRequestOutcomeUnknownReason.DeadlineExpired, unknown.Reason);
+        Assert.Equal(1, client.ChatFrames);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_DeadlineWhileQueuedBeforeWrite_ReportsNotSent()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        var clock = new ManualTimeProvider();
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HoldBeforeWrite = async token =>
+        {
+            queued.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            catch (OperationCanceledException) { }
+        };
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(5), clock, CancellationToken.None);
+        await queued.Task.WaitAsync(StepTimeout);
+        clock.Advance(TimeSpan.FromSeconds(5));
+
+        var notSent = await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => send.WaitAsync(StepTimeout));
+        Assert.Contains("deadline", notSent.Message);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_ClosedAfterReadinessCheck_ReportsNotSent()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        helper.ClearPendingRequests();
+
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(() => client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, client.ChatFrames);
+    }
+
+    [Theory]
+    [InlineData(GatewayRequestOutcomeUnknownReason.Cancelled)]
+    [InlineData(GatewayRequestOutcomeUnknownReason.ConnectionLost)]
+    public async Task BoundedRequest_InterruptedAfterWrite_ReportsUnknownOutcome(GatewayRequestOutcomeUnknownReason reason)
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        using var caller = new CancellationTokenSource();
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromMinutes(5), TimeProvider.System, caller.Token);
+        await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        if (reason == GatewayRequestOutcomeUnknownReason.Cancelled)
+            caller.Cancel();
+        else
+            await server.CloseSocketAsync(0);
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(reason, unknown.Reason);
+        Assert.Equal(1, client.ChatFrames);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_GatewayRejection_KeepsSystemAgentDetailCode()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromMinutes(5));
+        var id = ReadRequestId(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        await server.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "res", id, ok = false,
+            error = new { code = "UNAVAILABLE", message = "No model", details = new { code = "system_agent_inference_unavailable" } },
+        }));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => send.WaitAsync(StepTimeout));
+        Assert.True(GatewayRequestErrors.TryGetCodes(error, out var code, out var detail));
+        Assert.Equal("UNAVAILABLE", code);
+        Assert.Equal(GatewayRequestErrors.SystemAgentInferenceUnavailable, detail);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task CreateSessionAsync_ConnectionChangesAfterFrameWrite_ReturnsUncertainOutcome()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("session-create-post-write-");
+        await server.StartAsync();
+        using var client = new PostWriteDisconnectGatewayClient(server.WebSocketUrl, identity.Path);
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        var createTask = client.CreateSessionAsync(new SessionCreateRequest());
+        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var document = JsonDocument.Parse(request))
+            Assert.Equal("sessions.create", document.RootElement.GetProperty("method").GetString());
+
+        var result = await createTask.WaitAsync(StepTimeout);
+
+        Assert.False(result.Ok);
+        Assert.True(result.OutcomeUncertain);
+        Assert.Contains("Check the session list", result.Error);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task SendChatMessageForRunAsync_ConnectionChangesAfterFrameWrite_ReportsUnknownOutcome()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("chat-send-post-write-");
+        await server.StartAsync();
+        using var client = new PostWriteDisconnectGatewayClient(
+            server.WebSocketUrl,
+            identity.Path,
+            "chat.send");
+        var helper = new GatewayClientTestHelper(client);
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+
+        var sendTask = client.SendChatMessageForRunAsync("message", sessionKey: "main");
+        var request = await server.ReceiveTextAsync().WaitAsync(StepTimeout);
+        using (var document = JsonDocument.Parse(request))
+            Assert.Equal("chat.send", document.RootElement.GetProperty("method").GetString());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => sendTask.WaitAsync(StepTimeout));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
     public async Task SendWizardRequestAsync_ServiceRestartClose_PreservesCloseStatus()
     {
         using var server = new LoopbackWebSocketServer(useManagedWebSocket: true);
@@ -2318,7 +3541,10 @@ public class OpenClawGatewayClientTests
 
         public void AbortTransport() => AbortCurrentWebSocket(CurrentConnectionGeneration);
 
-        protected override async Task<bool> SendRawAsync(string message, long generation, CancellationToken cancellationToken)
+        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+            string message,
+            long generation,
+            CancellationToken cancellationToken)
         {
             if (DelayHealthSend && Interlocked.Increment(ref _healthSends) == 1)
             {
@@ -2326,7 +3552,7 @@ public class OpenClawGatewayClientTests
                 await ReleaseHealthSend.Task.WaitAsync(cancellationToken);
                 throw new IOException("synthetic delayed health send failure");
             }
-            return await base.SendRawAsync(message, generation, cancellationToken);
+            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
         }
     }
 
@@ -2405,7 +3631,7 @@ public class OpenClawGatewayClientTests
         await client.ConnectAsync();
         Assert.False(client.IsConnectedToGateway);
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+        var exception = await Assert.ThrowsAsync<GatewayRequestNotSentException>(
             () => client.SendWizardRequestAsync("wizard.start", timeoutMs: 1_000));
 
         // Distinct from the closed-socket message: the transport is healthy,
@@ -2917,6 +4143,41 @@ public class OpenClawGatewayClientTests
                 System.Reflection.BindingFlags.NonPublic)!
             .GetValue(client)!;
         Assert.True(isConnected);
+    }
+
+    [Theory]
+    [InlineData("""{"defaultAgentId":"ops","mainKey":"main"}""", "main", "agent:ops:main")]
+    [InlineData("""{"mainKey":"main"}""", "main", "agent:main:main")]
+    [InlineData("""{"defaultAgentId":"ops","mainKey":"main","mainSessionKey":"agent:ops:main"}""", "agent:ops:main", "agent:ops:main")]
+    public async Task CanonicalMainSessionKey_ExpandsLegacyAliasWithAdvertisedDefaultAgent(
+        string sessionDefaults, string expectedMain, string expectedCanonical)
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "synthetic",
+            new TestLogger(), identityPath: CreateTempIdentityPath());
+        var handshake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HandshakeSucceeded += (_, _) => handshake.TrySetResult();
+        await client.ConnectAsync();
+        await server.WaitForAcceptedCountAsync(1, StepTimeout);
+        await server.SendTextAsync("""{"type":"event","event":"connect.challenge","payload":{"nonce":"alias-fixture","ts":1785824000000}}""");
+        using var connect = JsonDocument.Parse(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        var payload = System.Text.Json.Nodes.JsonNode.Parse($$$"""
+            {"type":"hello-ok","protocol":4,"server":{"version":"2026.9.25","connId":"fixture"},
+             "features":{"methods":[],"events":[]},"snapshot":{"presence":[],"health":{},
+             "stateVersion":{"presence":0,"health":0},"uptimeMs":0,"sessionDefaults":{{{sessionDefaults}}}},
+             "auth":{"deviceToken":"authenticated-token","role":"operator","scopes":["operator.admin"]},
+             "policy":{"maxPayload":1048576,"maxBufferedBytes":1048576,"tickIntervalMs":30000}}
+            """)!;
+        await server.SendTextAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "res", ["id"] = connect.RootElement.GetProperty("id").GetString(),
+            ["ok"] = true, ["payload"] = payload,
+        }.ToJsonString());
+        await handshake.Task.WaitAsync(StepTimeout);
+
+        Assert.Equal(expectedMain, client.MainSessionKey);
+        Assert.Equal(expectedCanonical, client.CanonicalMainSessionKey);
     }
 
     [Theory]
@@ -4250,6 +5511,69 @@ public class OpenClawGatewayClientTests
         Assert.Equal("artifact_managed_media_dbedbff5-b83b-4da5-abaf-c479f4f40bb0", media.ArtifactId);
     }
 
+    private const string OnePixelPngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    private static ChatMediaContentInfo ParseSingleAssistantMediaBlock(string blockJson)
+    {
+        var block = blockJson.Replace("__PNG__", OnePixelPngBase64, StringComparison.Ordinal);
+        var history = new GatewayClientTestHelper().ParseChatHistoryPayload(
+            $$"""{"messages":[{"role":"assistant","content":[{{block}}],"timestamp":1}]}""");
+        var media = Assert.Single(Assert.Single(history.Messages).ContentParts).Media;
+        Assert.NotNull(media);
+        return media;
+    }
+
+    [Theory]
+    [InlineData("""{"type":"input_image","image_url":"data:image/png;base64,__PNG__"}""")]
+    [InlineData("""{"type":"image_url","image_url":{"url":"data:image/png;base64,__PNG__"}}""")]
+    [InlineData("""{"type":"image","data":"__PNG__","mimeType":"image/png"}""")]
+    [InlineData("""{"type":"image","source":{"type":"base64","media_type":"image/png","data":"__PNG__"}}""")]
+    public void ParseChatHistoryPayload_InlineImageBlock_KeepsDataUrlOffUrl(string blockJson)
+    {
+        var media = ParseSingleAssistantMediaBlock(blockJson);
+
+        Assert.Equal(ChatMediaContentKind.Image, media.Kind);
+        Assert.Equal($"data:image/png;base64,{OnePixelPngBase64}", media.InlineDataUrl);
+        Assert.Equal("image/png", media.MimeType);
+        Assert.Null(media.Url);
+        Assert.Null(media.ArtifactId);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"input_image","image_url":"data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="}""")]
+    [InlineData("""{"type":"input_image","image_url":"data:image/png,not-base64"}""")]
+    public void ParseChatHistoryPayload_UnsupportedInlineImage_KeepsUnavailableImagePart(string blockJson)
+    {
+        var media = ParseSingleAssistantMediaBlock(blockJson);
+
+        Assert.Equal(ChatMediaContentKind.Image, media.Kind);
+        Assert.Null(media.InlineDataUrl);
+        Assert.Null(media.Url);
+        Assert.Null(media.ArtifactId);
+    }
+
+    [Theory]
+    [InlineData(
+        """{"type":"input_image","image_url":"/api/chat/media/outgoing/agent%3Amain%3Amain/dbedbff5-b83b-4da5-abaf-c479f4f40bb0/full"}""",
+        "artifact_managed_image_dbedbff5-b83b-4da5-abaf-c479f4f40bb0")]
+    [InlineData(
+        """{"type":"image","data":"__PNG__","mimeType":"image/png","artifactId":"artifact_transcript_image_1"}""",
+        "artifact_transcript_image_1")]
+    [InlineData(
+        """{"type":"image","url":"/api/chat/media/outgoing/agent%3Amain%3Amain/dbedbff5-b83b-4da5-abaf-c479f4f40bb0/full","image_url":"data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="}""",
+        "artifact_managed_image_dbedbff5-b83b-4da5-abaf-c479f4f40bb0")]
+    public void ParseChatHistoryPayload_ImageBlockWithGatewayArtifact_PrefersArtifact(
+        string blockJson,
+        string expectedArtifactId)
+    {
+        var media = ParseSingleAssistantMediaBlock(blockJson);
+
+        Assert.Equal(ChatMediaContentKind.Image, media.Kind);
+        Assert.Equal(expectedArtifactId, media.ArtifactId);
+        Assert.Null(media.InlineDataUrl);
+    }
+
     [Fact]
     public void ParseChatHistoryPayload_LegacyMediaOnly_PreservesMessageAndRedactsPath()
     {
@@ -5021,6 +6345,29 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void ParseChatSendResponse_ReadsCachedInFlightAdmission()
+    {
+        var helper = new GatewayClientTestHelper();
+
+        var result = helper.ParseChatSendResponse("""
+        {
+            "type": "res",
+            "id": "chat-1",
+            "ok": true,
+            "payload": {
+                "runId": "run-1",
+                "status": "in_flight"
+            },
+            "meta": { "cached": true }
+        }
+        """);
+
+        Assert.Equal("run-1", result.RunId);
+        Assert.Equal("in_flight", result.Status);
+        Assert.True(result.Cached);
+    }
+
+    [Fact]
     public void ParseChatSendResponse_ReadsTerminalFailureStatus()
     {
         var helper = new GatewayClientTestHelper();
@@ -5059,6 +6406,36 @@ public class OpenClawGatewayClientTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await task);
         Assert.Contains("operator.write", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task PendingChatSend_PreservesTerminalFailurePayloadWithAcceptedRunId()
+    {
+        var helper = new GatewayClientTestHelper();
+        var task = helper.RegisterPendingChatSend("chat-terminal-failure");
+
+        helper.ProcessRawMessage("""
+            {
+                "type": "res",
+                "id": "chat-terminal-failure",
+                "ok": false,
+                "payload": {
+                    "runId": "accepted-run",
+                    "status": "error",
+                    "summary": "The run failed after admission."
+                },
+                "error": {
+                    "code": "UNAVAILABLE",
+                    "message": "chat.send returned after admission"
+                }
+            }
+            """);
+
+        var result = await task;
+        Assert.Equal("accepted-run", result.RunId);
+        Assert.Equal("error", result.Status);
+        Assert.Equal("The run failed after admission.", result.Error);
+        Assert.True(result.IsTerminalFailure);
     }
 
     [Fact]
@@ -6982,6 +8359,33 @@ public class OpenClawGatewayClientTests
         helper.ProcessRawMessage(response);
         Assert.Single(startups);
         Assert.Equal(500, client.StartupUnavailable?.RetryAfterMs);
+    }
+
+    [Fact]
+    public void StartupUnavailable_DeferredReconnectAuthorizationRestoresNormalBackoff()
+    {
+        using var identity = new TempDirectory("startup-deferred-");
+        var helper = new GatewayClientTestHelper(identityPath: identity.Path);
+        using var client = helper.Client;
+        var failures = helper.CaptureConnectionFailures();
+        helper.TrackPendingRequest("startup", "connect");
+        helper.ProcessRawMessage("""
+            {"type":"res","id":"startup","ok":false,"error":{"code":"UNAVAILABLE","retryable":true,"details":{"reason":"startup-sidecars"}}}
+            """);
+        const System.Reflection.BindingFlags Instance =
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var owner = typeof(WebSocketClientBase).GetMethod("CaptureConnection", Instance)!.Invoke(client, null)!;
+        var generation = (long)owner.GetType().GetField("Item2")!.GetValue(owner)!;
+        int? ReconnectDelay() => (int?)typeof(OpenClawGatewayClient)
+            .GetMethod("GetReconnectDelayMs", Instance)!.Invoke(client, [generation]);
+        Assert.Equal(500, ReconnectDelay());
+
+        typeof(OpenClawGatewayClient).GetMethod("OnReconnectAuthorizationDeferred", Instance)!.Invoke(client,
+            [new ReconnectAuthorizationResult(false, GatewayErrorKind.Network, "restarting", Retryable: true)]);
+
+        Assert.Null(ReconnectDelay());
+        Assert.Null(client.StartupUnavailable);
+        Assert.Contains(GatewayErrorKind.Network, failures);
     }
 
     [Theory]

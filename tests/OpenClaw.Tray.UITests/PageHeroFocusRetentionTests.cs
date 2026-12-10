@@ -87,6 +87,9 @@ public sealed class PageHeroFocusRetentionTests(UIThreadFixture ui)
                 await ui.YieldToRenderAsync();
                 await ui.RunOnUIAsync(() =>
                 {
+                    // The placement commit only invalidates layout. WinUI lays out on the next frame tick,
+                    // which a Low-priority yield can precede, so the host may still hold its previous slot.
+                    ui.Container.UpdateLayout();
                     Assert.Same(originalAction, Find(surface!, "FocusAdd"));
                     Assert.Same(originalParent, VisualTreeHelper.GetParent(originalAction!));
                     var host = Assert.IsType<Grid>(originalParent);

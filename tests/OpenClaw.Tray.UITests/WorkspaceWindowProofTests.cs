@@ -905,23 +905,31 @@ public sealed class WorkspaceWindowProofTests
         var workspace = app.HubWindowHandle;
         var root = AutomationElement.FromHandle(workspace);
         var composerIdentity = Find(root, "ChatComposerInput").GetRuntimeId();
-        foreach (var key in new[] { "agent:main:fork", "agent:main:main", "agent:main:fork" })
+        async Task SelectSessionAsync(string key)
         {
             var id = key == "agent:main:main" ? "WorkspaceNavHome" : $"WorkspaceSession:{key}";
             var item = Find(root, id);
             Assert.False(item.Current.IsOffscreen);
             ((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
             await WaitUntilAsync(() => SelectionState(root, id) == true);
+            var title = key == "agent:main:main" ? "OpenClaw Windows Tray" : "OpenClaw Windows Tray (2)";
+            await WaitUntilAsync(() => FindOrNull(root, "WorkspaceSessionTitle") is { Current.IsOffscreen: false } heading
+                && heading.Current.Name == title);
             await WaitUntilAsync(() => root.FindAll(TreeScope.Descendants,
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))
                 .Cast<AutomationElement>().Any(text => text.Current.Name.Contains($"Session: {key}.", StringComparison.Ordinal)));
-            Assert.Equal(composerIdentity, Find(root, "ChatComposerInput").GetRuntimeId());
             await WaitUntilAsync(() => SelectionState(root, "WorkspaceNavHome") == (key == "agent:main:main"));
+        }
+        foreach (var key in new[] { "agent:main:fork", "agent:main:main", "agent:main:fork" })
+        {
+            await SelectSessionAsync(key);
+            Assert.Equal(composerIdentity, Find(root, "ChatComposerInput").GetRuntimeId());
         }
         var input = Find(root, "ChatComposerInput");
         const string draft = "Keep the selected session draft while opening Settings";
         ((ValuePattern)input.GetCurrentPattern(ValuePattern.Pattern)).SetValue(draft);
         await app.NavigateAsync("settings", "SettingsPage", "SettingsPageMarker");
+        Assert.False(IsVisible(root, "WorkspaceSessionTitle"));
         Assert.Equal(workspace, app.HubWindowHandle);
         Invoke(Find(root, "SettingsBack"));
         await WaitUntilAsync(() => IsVisible(root, "ChatComposerInput"));
@@ -982,8 +990,9 @@ public sealed class WorkspaceWindowProofTests
         // NavigationView transition has temporarily closed the pane. Restore it before querying
         // pane-owned controls so UI Automation does not race the NavigationView subtree.
         await EnsureWorkspacePaneOpenAsync(root);
-        ((SelectionItemPattern)Find(root, "WorkspaceNavHome").GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
-        await WaitUntilAsync(() => SelectionState(root, "WorkspaceNavHome") == true);
+        await SelectSessionAsync("agent:main:main");
+        Assert.Empty(((ValuePattern)Find(root, "ChatComposerInput").GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+        await SelectSessionAsync("agent:main:fork");
         Assert.Equal(draft, ((ValuePattern)Find(root, "ChatComposerInput").GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
     }
 

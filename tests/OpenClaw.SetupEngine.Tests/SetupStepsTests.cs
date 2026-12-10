@@ -757,6 +757,73 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
+    public void CleanupStaleDistro_ConfigFileCannotGrantDestructiveConsent()
+    {
+        var path = Path.Combine(_tempDir, "setup-config.json");
+        File.WriteAllText(path, """{"DistroName": "OpenClawGateway", "confirmDestructive": true}""");
+
+        Assert.True(SetupConfig.TryLoadFromFile(path, out var config, out var error), error);
+        Assert.False(config.ConfirmDestructive);
+
+        var ctx = CreateContext(config);
+        var expectedInstallPath = Path.Combine(_localTempDir, "wsl", "OpenClawGateway");
+        var registered = new CleanupStaleDistroStep(
+            new FakeWslRegistrationInspector(
+                new WslRegistrationInspection(WslRegistrationInspectionStatus.Unavailable)))
+            .EnsureRegisteredDistroCleanupAllowed(ctx, "OpenClawGateway", expectedInstallPath);
+        var orphan = CleanupStaleDistroStep.EnsureOrphanDirectoryCleanupAllowed(ctx, "OpenClawGateway");
+
+        Assert.Equal(StepOutcome.FailedTerminal, registered!.Outcome);
+        Assert.Equal(StepOutcome.FailedTerminal, orphan!.Outcome);
+    }
+
+    [Fact]
+    public void SetupConfig_SavedConsentFromAnOlderReleaseIsDroppedAndOtherOptionsSurvive()
+    {
+        // Saved setup files written before destructive consent became runtime-only carry the
+        // consent fields. Loading one must keep the user's options and withhold only the consent.
+        var path = Path.Combine(_tempDir, "saved-setup-2026.12.1.json");
+        File.WriteAllText(path, """
+            {
+              "DistroName": "OpenClawGateway-Custom",
+              "GatewayPort": 18791,
+              "BaseDistro": "Ubuntu-22.04",
+              "Headless": true,
+              "RollbackTimeoutSeconds": 90,
+              "ConfirmDestructive": true,
+              "ConfirmedDestructiveDistroName": "OpenClawGateway"
+            }
+            """);
+
+        Assert.True(SetupConfig.TryLoadFromFile(path, out var config, out var error), error);
+        Assert.Equal("OpenClawGateway-Custom", config.DistroName);
+        Assert.Equal(18791, config.GatewayPort);
+        Assert.Equal("Ubuntu-22.04", config.BaseDistro);
+        Assert.True(config.Headless);
+        Assert.Equal(90, config.RollbackTimeoutSeconds);
+        Assert.False(config.ConfirmDestructive);
+        Assert.Null(config.ConfirmedDestructiveDistroName);
+
+        var ctx = CreateContext(config);
+        var expectedInstallPath = Path.Combine(_localTempDir, "wsl", config.DistroName);
+        var step = new CleanupStaleDistroStep(
+            new FakeWslRegistrationInspector(
+                new WslRegistrationInspection(WslRegistrationInspectionStatus.Unavailable)));
+
+        // Saved consent is withheld, so the existing state is preserved.
+        Assert.Equal(
+            StepOutcome.FailedTerminal,
+            step.EnsureRegisteredDistroCleanupAllowed(ctx, config.DistroName, expectedInstallPath)!.Outcome);
+
+        // Runtime consent still grants the same operation after the file's consent was dropped.
+        config.ConfirmDestructive = true;
+        Assert.Null(step.EnsureRegisteredDistroCleanupAllowed(
+            ctx,
+            config.DistroName,
+            expectedInstallPath));
+    }
+
+    [Fact]
     public void CleanupStaleDistro_HeadlessFailureExplainsCliOverride()
     {
         var ctx = CreateContext(new SetupConfig
@@ -779,7 +846,8 @@ public class SetupStepsTests : IDisposable
             expectedInstallPath);
 
         Assert.NotNull(result);
-        Assert.Contains("--confirm-destructive", result!.Message);
+        Assert.Contains("Remove it yourself", result!.Message);
+        Assert.DoesNotContain("--confirm-destructive", result.Message);
     }
 
     [Fact]
@@ -1176,6 +1244,77 @@ public class SetupStepsTests : IDisposable
 
         Assert.False(deleted);
         Assert.True(File.Exists(markerPath));
+    }
+
+    [Fact]
+    public async Task CleanupStaleDistro_PreserveExistingRefusesAppOwnedRegisteredDistro()
+    {
+        var installPath = Path.Combine(
+            _localTempDir,
+            "wsl",
+            "OpenClawGateway");
+        Directory.CreateDirectory(installPath);
+        var sentinel = Path.Combine(installPath, "keep.txt");
+        File.WriteAllText(sentinel, "keep");
+        await ManagedDistroOwnership.WriteMarkerAsync(
+            _localTempDir,
+            "OpenClawGateway",
+            installPath,
+            CancellationToken.None);
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("OpenClawGateway\n")
+                : Fail($"unexpected destructive call: {string.Join(' ', args)}"));
+        var step = new CleanupStaleDistroStep(
+            FakeWslRegistrationInspector.Found(@"\\?\" + installPath));
+        var ctx = CreateContext(
+            new SetupConfig { CleanBeforeRun = true, PreserveExisting = true },
+            commands);
+
+        var result = await step.ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("appeared after setup was admitted", result.Message);
+        Assert.True(File.Exists(sentinel));
+        Assert.Collection(
+            commands.Calls,
+            call => Assert.Equal(["--list", "--quiet"], call.Arguments));
+    }
+
+    [Fact]
+    public async Task CleanupStaleDistro_PreserveExistingRefusesOwnedOrphanDirectory()
+    {
+        var installPath = Path.Combine(
+            _localTempDir,
+            "wsl",
+            "OpenClawGateway");
+        Directory.CreateDirectory(installPath);
+        var vhdx = Path.Combine(installPath, "ext4.vhdx");
+        File.WriteAllText(vhdx, "stale");
+        await ManagedDistroOwnership.WriteMarkerAsync(
+            _localTempDir,
+            "OpenClawGateway",
+            installPath,
+            CancellationToken.None);
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("")
+                : Fail($"unexpected args: {string.Join(' ', args)}"));
+        var ctx = CreateContext(
+            new SetupConfig { CleanBeforeRun = true, PreserveExisting = true },
+            commands);
+
+        var result = await new CleanupStaleDistroStep().ExecuteAsync(
+            ctx,
+            CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("appeared after setup was admitted", result.Message);
+        Assert.True(File.Exists(vhdx));
+        Assert.True(ManagedDistroOwnership.HasEvidence(
+            _tempDir,
+            _localTempDir,
+            "OpenClawGateway"));
     }
 
     [Fact]
@@ -3471,6 +3610,7 @@ public class SetupStepsTests : IDisposable
     public async Task CreateWslInstance_UsesDirectFreshInstallAndDoesNotExportBaseDistro()
     {
         var installed = false;
+        var cleanupRegistrationCalls = 0;
         var commands = new FakeCommandRunner(args =>
         {
             if (args.SequenceEqual(["--list", "--quiet"]))
@@ -3488,10 +3628,21 @@ public class SetupStepsTests : IDisposable
             return Fail($"unexpected args: {string.Join(' ', args)}");
         });
         var ctx = CreateContext(commands: commands);
+        var cleanupWarningShown = false;
+        ctx.ShowGatewayCleanupUnavailableWarning = () => cleanupWarningShown = true;
 
-        var result = await new CreateWslInstanceStep().ExecuteAsync(ctx, CancellationToken.None);
+        var step = new CreateWslInstanceStep(
+            FakeWslRegistrationInspector.Found(Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway")),
+            (_, _, _, _) =>
+            {
+                cleanupRegistrationCalls++;
+                return Task.FromResult(false);
+            });
+        var result = await step.ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.True(result.IsSuccess, result.Message);
+        Assert.Equal(1, cleanupRegistrationCalls);
+        Assert.True(cleanupWarningShown);
         Assert.DoesNotContain(commands.Calls, c => c.Arguments.Contains("--export"));
         Assert.DoesNotContain(commands.Calls, c =>
             c.Arguments is ["--terminate", "Ubuntu-24.04"] or ["--unregister", "Ubuntu-24.04"]);
@@ -3508,6 +3659,42 @@ public class SetupStepsTests : IDisposable
             _tempDir,
             _localTempDir,
             "OpenClawGateway"));
+    }
+
+    [Fact]
+    public async Task CreateWslInstance_CleanupRegistrationFailureFailsSetupWithoutWarning()
+    {
+        var installed = false;
+        var commands = new FakeCommandRunner(args =>
+        {
+            if (args.SequenceEqual(["--list", "--quiet"]))
+                return Ok(installed ? "OpenClawGateway\n" : "");
+            if (args.Contains("--install"))
+            {
+                installed = true;
+                return Ok("Installing Ubuntu-24.04\n");
+            }
+            if (args.SequenceEqual(["--list", "--verbose"]))
+                return Ok("  NAME              STATE           VERSION\n* OpenClawGateway   Stopped         2\n");
+            if (args.SequenceEqual(["-d", "OpenClawGateway", "-u", "root", "--", "sh", "-lc", "id -u && test -d / && echo OPENCLAW_FRESH_WSL_READY"]))
+                return Ok("0\nOPENCLAW_FRESH_WSL_READY\n");
+
+            return Fail($"unexpected args: {string.Join(' ', args)}");
+        });
+        var ctx = CreateContext(commands: commands);
+        var cleanupWarningShown = false;
+        ctx.ShowGatewayCleanupUnavailableWarning = () => cleanupWarningShown = true;
+        var step = new CreateWslInstanceStep(
+            FakeWslRegistrationInspector.Found(Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway")),
+            (_, _, _, _) => Task.FromException<bool>(
+                new InvalidOperationException("Cleanup ownership could not be verified.")));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            step.ExecuteAsync(ctx, CancellationToken.None));
+
+        Assert.Contains("ownership could not be verified", error.Message);
+        Assert.False(cleanupWarningShown);
+        Assert.DoesNotContain(commands.Calls, call => call.Arguments.SequenceEqual(["--list", "--verbose"]));
     }
 
     [Fact]
@@ -4443,7 +4630,7 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
-    public async Task CreateWslInstance_RemovesStaleFileAtInstallPathBeforeInstalling()
+    public async Task CreateWslInstance_RemovesStaleFileAtInstallPathWhenConsentGiven()
     {
         var installed = false;
         var commands = new FakeCommandRunner(args =>
@@ -4462,7 +4649,7 @@ public class SetupStepsTests : IDisposable
 
             return Fail($"unexpected args: {string.Join(' ', args)}");
         });
-        var ctx = CreateContext(commands: commands);
+        var ctx = CreateContext(new SetupConfig { ConfirmDestructive = true }, commands);
         var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
         Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
         File.WriteAllText(installPath, "stale");
@@ -4472,6 +4659,61 @@ public class SetupStepsTests : IDisposable
         Assert.True(result.IsSuccess, result.Message);
         Assert.False(File.Exists(installPath));
         Assert.Contains(commands.Calls, c => c.Arguments.Contains("--install"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateWslInstance_PreservesUnownedFileAtInstallPathWithoutConsent(bool headless)
+    {
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("")
+                : Fail($"unexpected args: {string.Join(' ', args)}"));
+        var ctx = CreateContext(new SetupConfig { Headless = headless }, commands);
+        var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
+        Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
+        File.WriteAllText(installPath, "someone else's file");
+
+        var result = await new CreateWslInstanceStep().ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("does not own", result.Message);
+        Assert.Equal("someone else's file", await File.ReadAllTextAsync(installPath));
+        Assert.DoesNotContain(commands.Calls, c => c.Arguments.Contains("--install"));
+        if (headless)
+        {
+            // The shipped entry point rejects --confirm-destructive, so the guidance must name
+            // an action headless users can actually take.
+            Assert.Contains("Move or remove it, then rerun headless setup.", result.Message);
+            Assert.DoesNotContain("--confirm-destructive", result.Message);
+        }
+        else
+        {
+            Assert.Contains("Remove it manually", result.Message);
+        }
+    }
+
+    [Fact]
+    public async Task CreateWslInstance_PreserveExistingWinsOverDestructiveConsent()
+    {
+        var commands = new FakeCommandRunner(args =>
+            args.SequenceEqual(["--list", "--quiet"])
+                ? Ok("")
+                : Fail($"unexpected args: {string.Join(' ', args)}"));
+        var ctx = CreateContext(
+            new SetupConfig { PreserveExisting = true, ConfirmDestructive = true },
+            commands);
+        var installPath = Path.Combine(ctx.LocalDataDir, "wsl", "OpenClawGateway");
+        Directory.CreateDirectory(Path.GetDirectoryName(installPath)!);
+        File.WriteAllText(installPath, "someone else's file");
+
+        var result = await new CreateWslInstanceStep().ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("does not own", result.Message);
+        Assert.Equal("someone else's file", await File.ReadAllTextAsync(installPath));
+        Assert.DoesNotContain(commands.Calls, c => c.Arguments.Contains("--install"));
     }
 
     [Fact]

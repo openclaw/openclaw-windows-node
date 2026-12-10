@@ -8,6 +8,7 @@
 // </summary>
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using OpenClaw.Connection;
@@ -47,7 +48,10 @@ internal sealed record WindowManagerCallbacks(
     Func<ISettingsStore?>? GetSettingsStore = null,
     Func<LocalAiGatewayLifecycle?>? GetLocalAiGatewayLifecycle = null,
     Func<SetupNativePreparation, CancellationToken, Task>? PublishNativePreparation = null,
-    Func<SetupNativeCompletion, string, CancellationToken, Task<bool>>? OpenSetupDashboard = null);
+    Func<SetupNativeCompletion, string, CancellationToken, Task<bool>>? OpenSetupDashboard = null,
+    Action<bool>? MainWindowVisibilityChanged = null,
+    Action? SuspendSetupTargetLease = null,
+    Action? ResumeSetupTargetLease = null);
 
 /// <summary>
 /// Coordinates every application-owned window and transitions between workspace, onboarding and setup UI.
@@ -57,12 +61,16 @@ internal sealed class WindowManager : IWindowManager
 {
     private const string ShuttingDownMessage = "The application is shutting down.";
 
+    // True while an in-process setup window holds the app's shared setup-target lease released.
+    private bool _setupTargetLeaseSuspended;
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr window);
 
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly WindowManagerCallbacks _callbacks;
+    private readonly HashSet<Window> _mainWindows = [];
     private Window? _keepAliveWindow;
     private WorkspaceWindow? _workspaceWindow;
     private Window? _lastActiveMainWindow;
@@ -96,6 +104,34 @@ internal sealed class WindowManager : IWindowManager
             _workspaceWindow is { IsClosed: false } ? _workspaceWindow : null;
 
     public bool IsHubOpen => !_isShuttingDown && _workspaceWindow is { IsClosed: false };
+
+    public bool HasVisibleMainWindow => !_isShuttingDown && _mainWindows.Any(window =>
+        window.AppWindow.IsVisible &&
+        window.AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized });
+
+    private void ObserveMainWindowVisibility(Window window)
+    {
+        _mainWindows.Add(window);
+        window.AppWindow.Changed += OnMainWindowChanged;
+        window.Closed += OnObservedMainWindowClosed;
+        _callbacks.MainWindowVisibilityChanged?.Invoke(HasVisibleMainWindow);
+    }
+
+    private void OnMainWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!_isShuttingDown)
+            _callbacks.MainWindowVisibilityChanged?.Invoke(HasVisibleMainWindow);
+    }
+
+    private void OnObservedMainWindowClosed(object sender, WindowEventArgs args)
+    {
+        if (sender is not Window window) return;
+        window.AppWindow.Changed -= OnMainWindowChanged;
+        window.Closed -= OnObservedMainWindowClosed;
+        _mainWindows.Remove(window);
+        if (!_isShuttingDown)
+            _callbacks.MainWindowVisibilityChanged?.Invoke(HasVisibleMainWindow);
+    }
 
     public bool IsChatVisible => ChatVisibilityPolicy.IsChatVisible(
         _isShuttingDown,
@@ -322,6 +358,7 @@ internal sealed class WindowManager : IWindowManager
         {
             var passive = new OpenClaw.SetupEngine.UI.SetupLoadingWindow();
             _restartProgressWindow = passive;
+            ObserveMainWindowVisibility(passive);
             passive.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_restartProgressWindow, passive)) _restartProgressWindow = null;
@@ -369,6 +406,7 @@ internal sealed class WindowManager : IWindowManager
             gatewayId => _callbacks.GetGatewayRegistry()?.GetById(gatewayId),
             collectLogs: ShowSetupDiagnosticsAsync);
         _readyWindow = ready;
+        ObserveMainWindowVisibility(ready);
         ready.Closed += (_, _) =>
         {
             if (!ReferenceEquals(_readyWindow, ready)) return;
@@ -505,6 +543,7 @@ internal sealed class WindowManager : IWindowManager
             }
 
             _workspaceWindow = new WorkspaceWindow(state, notifications, ShowConnectionStatus);
+            ObserveMainWindowVisibility(_workspaceWindow);
             _callbacks.ApplyTheme(_workspaceWindow);
             _workspaceWindow.SettingsSaved += OnWorkspaceSettingsSaved;
             _workspaceWindow.Closed += OnWorkspaceClosed;
@@ -680,6 +719,28 @@ internal sealed class WindowManager : IWindowManager
             return;
         }
         var resolution = await ResolveLocalAiSetupRouteAsync();
+        if (resolution.Route == LocalAiSetupRoute.Provision &&
+            _callbacks.GetGatewayRegistry()?.GetActive() is not null)
+        {
+            // Provision means no app-managed Gateway exists, so the active Gateway (remote or
+            // user-managed) cannot host Local AI. Explain instead of silently opening onboarding.
+            Logger.Info("Local AI setup requires an app-managed gateway; the active gateway is not one");
+            _callbacks.GetAppNotificationService()?.Show(new AppNotification
+            {
+                Id = $"local-ai-unmanaged-gateway-{Guid.NewGuid():N}",
+                Title = LocalizationHelper.GetString("LocalAiPage_UnmanagedGateway_Title"),
+                Message = LocalizationHelper.GetString("LocalAiPage_UnmanagedGateway_Message"),
+                // Only Warning/Error render as a banner; Informational would be invisible here.
+                Severity = AppNotificationSeverity.Warning,
+                Source = "local-ai",
+                ActionLabel = LocalizationHelper.GetString("HubWindow_NavigationViewItem_88.Content"),
+                ActionRoute = "connection",
+                DedupeKey = "local-ai-unmanaged-gateway",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            ShowHub("connection");
+            return;
+        }
         if (resolution.Route == LocalAiSetupRoute.Provision)
         {
             Logger.Info("Local AI recovery requires an existing app-managed gateway; opening full setup");
@@ -728,7 +789,8 @@ internal sealed class WindowManager : IWindowManager
         LocalAiInstallationObservation.InspectAsync,
         ct => Task.Run(() => new OpenClaw.Shared.Inference.CudaHostHardwareProbe().Probe(), ct).WaitAsync(ct),
         () => new LocalAiGatewayProviderCoordinator(new WslExeCommandRunner(new AppLogger()),
-            new LocalAiGatewayDistroResolver(_callbacks.GetGatewayRegistry()), new AppLogger()),
+            new LocalAiGatewayDistroResolver(_callbacks.GetGatewayRegistry()), new AppLogger(),
+            LocalizationHelper.GetString),
           ReconcileSetupConnectionAsync, NotifySetupRegistryRecovery,
           _callbacks.GetLocalAiGatewayLifecycle?.Invoke());
 
@@ -819,6 +881,27 @@ internal sealed class WindowManager : IWindowManager
             Logger.Error("Native setup connection needs attention, but its notification could not be dispatched.");
     }
 
+    /// <summary>
+    /// The app holds a shared lease on the WSL setup target while it runs normally. Any
+    /// in-process setup window takes that target exclusively, so the lease is released for as
+    /// long as a setup window exists and reacquired when it closes.
+    /// </summary>
+    private void SuspendSetupTargetLease()
+    {
+        if (_setupTargetLeaseSuspended)
+            return;
+        _setupTargetLeaseSuspended = true;
+        _callbacks.SuspendSetupTargetLease?.Invoke();
+    }
+
+    private void ResumeSetupTargetLease()
+    {
+        if (!_setupTargetLeaseSuspended)
+            return;
+        _setupTargetLeaseSuspended = false;
+        _callbacks.ResumeSetupTargetLease?.Invoke();
+    }
+
     private async Task<(SetupWindow? Window, bool Created)> EnsureSetupWindowAsync(
         bool startAtGatewayInstalledMilestone,
         LocalAiRecoveryTarget? localAiRecoveryTarget)
@@ -863,6 +946,9 @@ internal sealed class WindowManager : IWindowManager
             return (null, false);
         }
 
+        // Setup takes the shared target exclusively for its run, so this process must not keep
+        // the shared lease while a setup window exists.
+        SuspendSetupTargetLease();
         SetupWindow? setupWindow = null;
         try
         {
@@ -906,6 +992,7 @@ internal sealed class WindowManager : IWindowManager
                 Title = AppIdentity.DecorateWindowTitle("OpenClaw Setup"),
             };
             _setupWindow = setupWindow;
+            ObserveMainWindowVisibility(setupWindow);
             _callbacks.ApplyTheme(setupWindow);
             setupWindow.AdvancedSetupRequested += _callbacks.AdvancedSetupRequested;
             setupWindow.SetupCompleted += _callbacks.SetupCompleted;
@@ -947,6 +1034,7 @@ internal sealed class WindowManager : IWindowManager
                 }
             }
 
+            ResumeSetupTargetLease();
             Logger.Error($"Failed to open setup window: {ex}");
             return (null, false);
         }
@@ -1006,6 +1094,13 @@ internal sealed class WindowManager : IWindowManager
         if (ReferenceEquals(_setupWindow, setupWindow))
         {
             _setupWindow = null;
+        }
+
+        if (_setupWindow is null)
+        {
+            // The setup window released the exclusive target lock with its own cleanup, so the
+            // app can hold the shared lease again.
+            ResumeSetupTargetLease();
         }
 
         var registry = _callbacks.GetGatewayRegistry();

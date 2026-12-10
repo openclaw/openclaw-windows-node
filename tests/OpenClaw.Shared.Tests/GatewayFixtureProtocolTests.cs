@@ -84,6 +84,304 @@ public sealed partial class GatewayFixtureProtocolTests
     }
 
     [Theory]
+    [InlineData("operator.read")]
+    [InlineData("operator.write")]
+    [InlineData("operator.admin")]
+    public async Task PluginChangeEvents_RefreshAdvertisedMethodsAndControlUiReadersOnCurrentConnection(
+        string grantedScope)
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreatePluginLinkReaderRefresh([grantedScope]), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        Assert.Equal([grantedScope], connected.Client.GrantedOperatorScopes);
+        var readersRefreshed = Signal<bool>();
+        var controlUiRefreshed = Signal<bool>();
+        var updateCount = 0;
+        connected.Client.PluginCapabilitiesUpdated += (_, _) =>
+        {
+            switch (Interlocked.Increment(ref updateCount))
+            {
+                case 1:
+                    readersRefreshed.TrySetResult(true);
+                    break;
+                case 2:
+                    controlUiRefreshed.TrySetResult(true);
+                    break;
+            }
+        };
+        var response = JsonSerializer.SerializeToElement(new
+        {
+            ok = true,
+            descriptors = Array.Empty<object>(),
+            generation = 1,
+            methods = new[] { "plugins.uiDescriptors", "controlUi.githubDetail" },
+            controlUiLinkReaders = new[]
+            {
+                new
+                {
+                    pluginId = "github",
+                    id = "pull-request",
+                    label = "Pull request",
+                    linkReader = new
+                    {
+                        hosts = new[] { "github.com" },
+                        pathPattern = "^/owner/repo/pull/[0-9]+$",
+                        detailMethod = "controlUi.githubDetail",
+                        sessionScoped = true,
+                        progressive = true,
+                    },
+                },
+            },
+        });
+        server.OverridePluginUiDescriptors(_ => response);
+
+        await server.NotifyPluginsChangedAsync(1);
+        await readersRefreshed.Task.WaitAsync(Deadline);
+
+        var reader = Assert.Single(connected.Client.AdvertisedControlUiLinkReaders);
+        Assert.Equal("github", reader.PluginId);
+        Assert.Equal("controlUi.githubDetail", reader.DetailMethod);
+        Assert.Contains("controlUi.githubDetail", connected.Client.AdvertisedServerMethods);
+        server.OverridePluginUiDescriptors(_ => JsonSerializer.SerializeToElement(new
+        {
+            ok = true,
+            descriptors = Array.Empty<object>(),
+            generation = 1,
+            controlUiLinkReaders = response.GetProperty("controlUiLinkReaders"),
+        }));
+        await server.NotifyPluginControlUiChangedAsync("fixture-revision-2");
+        await controlUiRefreshed.Task.WaitAsync(Deadline);
+        Assert.Equal(2, updateCount);
+        Assert.Contains(server.Requests, request =>
+            request.Method == "plugins.uiDescriptors" && request.Outcome == "ok");
+        Assert.Equal(2, server.Requests.Count(request =>
+            request.Method == "plugins.uiDescriptors" && request.Outcome == "ok"));
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
+    [Fact]
+    public async Task PluginChangeEvents_DoNotRefreshPluginCapabilitiesWithoutReadScope()
+    {
+        const string grantedScope = "operator.pairing";
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreatePluginLinkReaderRefresh([grantedScope]), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        Assert.Equal([grantedScope], connected.Client.GrantedOperatorScopes);
+        var updateCount = 0;
+        connected.Client.PluginCapabilitiesUpdated += (_, _) => Interlocked.Increment(ref updateCount);
+
+        await server.NotifyPluginsChangedAsync(1);
+        // The response confirms the preceding event was consumed by the client's read loop.
+        await connected.Client.SendWizardRequestAsync("health").WaitAsync(Deadline);
+
+        using var noRefreshDeadline = new CancellationTokenSource(Deadline);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            server.WaitForRequestAsync("plugins.uiDescriptors", cancellationToken: noRefreshDeadline.Token));
+
+        Assert.Equal(0, Volatile.Read(ref updateCount));
+        Assert.DoesNotContain(server.Requests, request => request.Method == "plugins.uiDescriptors");
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
+    [Fact]
+    public async Task PluginChangeEvents_RetryTimedOutDescriptorRefreshOnTheSameConnection()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreatePluginLinkReaderRefresh(["operator.read"]), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        var refreshed = Signal<bool>();
+        connected.Client.PluginCapabilitiesUpdated += (_, _) => refreshed.TrySetResult(true);
+
+        server.HoldResponses("plugins.uiDescriptors");
+        await server.NotifyPluginsChangedAsync(1);
+        using var deadline = new CancellationTokenSource(Deadline);
+        await server.WaitForRequestAsync(
+            "plugins.uiDescriptors", occurrence: 2, cancellationToken: deadline.Token);
+
+        server.ReleaseResponses("plugins.uiDescriptors");
+        await refreshed.Task.WaitAsync(Deadline);
+
+        Assert.Equal(2, server.Requests.Count(request => request.Method == "plugins.uiDescriptors"));
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
+    [Fact]
+    public async Task PluginChangeEvents_ClearReaderCatalogAfterAnInvalidCurrentRefresh()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreatePluginLinkReaderRefresh(["operator.read"]), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        var loaded = Signal<bool>();
+        var cleared = Signal<bool>();
+        connected.Client.PluginCapabilitiesUpdated += (_, _) =>
+        {
+            if (connected.Client.AdvertisedControlUiLinkReaders.Count == 0)
+                cleared.TrySetResult(true);
+            else
+                loaded.TrySetResult(true);
+        };
+        server.OverridePluginUiDescriptors(_ => JsonSerializer.SerializeToElement(new
+        {
+            ok = true,
+            descriptors = Array.Empty<object>(),
+            generation = 1,
+            methods = new[] { "plugins.uiDescriptors", "controlUi.githubDetail" },
+            controlUiLinkReaders = new[]
+            {
+                new
+                {
+                    pluginId = "github",
+                    id = "pull-request",
+                    label = "Pull request",
+                    linkReader = new
+                    {
+                        hosts = new[] { "github.com" },
+                        pathPattern = "^/owner/repo/pull/[0-9]+$",
+                        detailMethod = "controlUi.githubDetail",
+                    },
+                },
+            },
+        }));
+
+        await server.NotifyPluginsChangedAsync(1);
+        await loaded.Task.WaitAsync(Deadline);
+        Assert.Single(connected.Client.AdvertisedControlUiLinkReaders);
+
+        server.OverridePluginUiDescriptors(_ => JsonSerializer.SerializeToElement(new
+        {
+            ok = true,
+            descriptors = Array.Empty<object>(),
+            generation = 2,
+            methods = "invalid",
+        }));
+        await server.NotifyPluginsChangedAsync(2);
+        await cleared.Task.WaitAsync(Deadline);
+
+        Assert.Empty(connected.Client.AdvertisedControlUiLinkReaders);
+        Assert.Contains("controlUi.githubDetail", connected.Client.AdvertisedServerMethods);
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
+    [Fact]
+    public async Task PluginChangeEvents_RetryStaleDescriptorGenerationBeforeApplyingReaders()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreatePluginLinkReaderRefresh(["operator.read"]), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        var refreshed = Signal<bool>();
+        connected.Client.PluginCapabilitiesUpdated += (_, _) => refreshed.TrySetResult(true);
+        var responseCount = 0;
+        server.OverridePluginUiDescriptors(_ =>
+        {
+            var generation = Interlocked.Increment(ref responseCount);
+            return JsonSerializer.SerializeToElement(new
+            {
+                ok = true,
+                descriptors = Array.Empty<object>(),
+                generation,
+                methods = new[] { "plugins.uiDescriptors", $"controlUi.reader{generation}" },
+                controlUiLinkReaders = new[]
+                {
+                    new
+                    {
+                        pluginId = "fixture",
+                        id = $"reader-{generation}",
+                        label = "Fixture reader",
+                        linkReader = new
+                        {
+                            hosts = new[] { "example.com" },
+                            pathPattern = "^/item/[0-9]+$",
+                            detailMethod = $"controlUi.reader{generation}",
+                        },
+                    },
+                },
+            });
+        });
+
+        await server.NotifyPluginsChangedAsync(2);
+        await refreshed.Task.WaitAsync(Deadline);
+
+        Assert.Equal(2, responseCount);
+        Assert.Equal("reader-2", Assert.Single(connected.Client.AdvertisedControlUiLinkReaders).Id);
+        Assert.Contains("controlUi.reader2", connected.Client.AdvertisedServerMethods);
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
+    [Fact]
+    public async Task PluginChangeEvents_KeepReaderCatalogWhenRefreshRemainsStaleAfterRetry()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreatePluginLinkReaderRefresh(["operator.read"]), token);
+        var staleRefreshCompleted = Signal<bool>();
+        var logger = new CallbackLogger(message =>
+        {
+            if (message.Contains("remained stale after retry", StringComparison.Ordinal))
+                staleRefreshCompleted.TrySetResult(true);
+        });
+        await using var connected = await ConnectedClient.OpenAsync(server, token, logger: logger);
+        var loaded = Signal<bool>();
+        var cleared = Signal<bool>();
+        connected.Client.PluginCapabilitiesUpdated += (_, _) =>
+        {
+            if (connected.Client.AdvertisedControlUiLinkReaders.Count == 0)
+                cleared.TrySetResult(true);
+            else
+                loaded.TrySetResult(true);
+        };
+
+        static JsonElement CreateResponse() => JsonSerializer.SerializeToElement(new
+        {
+            ok = true,
+            descriptors = Array.Empty<object>(),
+            generation = 1,
+            methods = new[] { "plugins.uiDescriptors", "controlUi.reader1" },
+            controlUiLinkReaders = new[]
+            {
+                new
+                {
+                    pluginId = "fixture",
+                    id = "reader-1",
+                    label = "Fixture reader",
+                    linkReader = new
+                    {
+                        hosts = new[] { "example.com" },
+                        pathPattern = "^/item/[0-9]+$",
+                        detailMethod = "controlUi.reader1",
+                    },
+                },
+            },
+        });
+
+        server.OverridePluginUiDescriptors(_ => CreateResponse());
+        await server.NotifyPluginsChangedAsync(1);
+        await loaded.Task.WaitAsync(Deadline);
+
+        var staleResponses = 0;
+        var retried = Signal<bool>();
+        server.OverridePluginUiDescriptors(_ =>
+        {
+            if (Interlocked.Increment(ref staleResponses) == 2)
+                retried.TrySetResult(true);
+            return CreateResponse();
+        });
+        await server.NotifyPluginsChangedAsync(2);
+        await retried.Task.WaitAsync(Deadline);
+        var refreshOutcome = await Task.WhenAny(staleRefreshCompleted.Task, cleared.Task).WaitAsync(Deadline);
+
+        Assert.Same(staleRefreshCompleted.Task, refreshOutcome);
+        Assert.False(cleared.Task.IsCompleted);
+        Assert.Equal("reader-1", Assert.Single(connected.Client.AdvertisedControlUiLinkReaders).Id);
+        Assert.Equal(3, server.Requests.Count(request => request.Method == "plugins.uiDescriptors"));
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ReadOnlyScenarios_ListEmptyQuestionsThroughRealClient(bool nativeSetup)
@@ -230,6 +528,41 @@ public sealed partial class GatewayFixtureProtocolTests
     }
 
     [Fact]
+    public async Task CoordinatedUpdate_CorrelatesShutdownWithReceiptAcrossReconnect()
+    {
+        const string runId = "ece1b899-efd9-4c31-9d4d-e8ac9d0a9052";
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateUpdateRestart(runId), token);
+        await using var connected = await ConnectedClient.OpenAsync(server, token);
+        var client = connected.Client;
+        var originalEpoch = client.SessionMutationConnectionEpoch!.Value;
+        var notice = new TaskCompletionSource<GatewayUpdateRunObservation>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.UpdateRunChanged += (_, update) => notice.TrySetResult(update);
+
+        await server.PublishUpdateRestartAsync(runId);
+        var observed = await notice.Task.WaitAsync(Deadline);
+        Assert.Equal(runId, observed.RunId);
+        Assert.True(observed.IsRunning);
+
+        var reconnected = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HandshakeSucceeded += (_, _) =>
+        {
+            if (client.SessionMutationConnectionEpoch is { } epoch && epoch != originalEpoch)
+                reconnected.TrySetResult(epoch);
+        };
+        await server.CloseConnectionsAsync();
+        var currentEpoch = await reconnected.Task.WaitAsync(Deadline);
+        var response = await client.SendWizardRequestOnConnectionAsync(
+            "update.runs.get", new { runId = observed.RunId }, currentEpoch).WaitAsync(Deadline);
+
+        Assert.Single(server.Requests, r => r.Method == "update.runs.get" && r.Outcome == "ok");
+        var terminal = GatewayUpdateRunObservation.Parse(response.GetProperty("run"));
+        Assert.NotNull(terminal);
+        Assert.Equal(runId, terminal.RunId);
+        Assert.False(terminal.IsRunning);
+    }
+
+    [Fact]
     public async Task RestartClose_DrainsConcurrentClosesBeforeConnectionResourcesAreDisposed()
     {
         var token = CreateToken();
@@ -349,6 +682,10 @@ public sealed partial class GatewayFixtureProtocolTests
         Assert.Equal(800, UsageRow(lower).GetProperty("totalTokens").GetInt32());
         usage.SelectListing(ContextUsageListing.Delayed1200);
         var captured = server.HoldNextSessionList();
+        // A spawnedBy child listing is a separate read: it completes and does not consume the hold.
+        await client.SendWizardRequestAsync("sessions.list", new { spawnedBy = ContextUsageFixture.SessionKey })
+            .WaitAsync(deadline.Token);
+        Assert.False(captured.IsCompleted);
         var delayed = client.SendWizardRequestAsync("sessions.list");
         await captured.WaitAsync(deadline.Token);
         usage.SelectListing(ContextUsageListing.Lower600);
@@ -1171,10 +1508,29 @@ public sealed partial class GatewayFixtureProtocolTests
         Assert.Empty(server.Requests);
     }
 
+    [Fact]
+    public async Task ControlUiReads_AreRefusedLikeADisabledControlUi_WithoutCountingAsUnexpected()
+    {
+        var token = CreateToken();
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(), token);
+        await using (var connected = await ConnectedClient.OpenAsync(server, token))
+        {
+            Assert.Null(await connected.Client.ReadControlUiTextAsync("", "text/html", 1024 * 1024));
+            Assert.Null(await connected.Client.ReadControlUiTextAsync("themes/tide.css", "text/css", 1024 * 1024));
+        }
+        await server.DisposeAsync().AsTask().WaitAsync(Deadline);
+
+        Assert.Equal(["not-served", "not-served"], server.Requests
+            .Where(request => request.Method == FixtureGatewayServer.ControlUiRequestMethod)
+            .Select(request => request.Outcome));
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
     [Theory]
     [InlineData("\r\n\r\n")]
     [InlineData("POST / HTTP/1.1\r\nSec-WebSocket-Key: PRIVATE-UPGRADE-DATA\r\n\r\n")]
     [InlineData("GET / HTTP/1.1\r\n\r\n")]
+    [InlineData("GET /themes/tide.css HTTP/1.1\r\nAccept: text/html\r\n\r\n")]
     public Task Upgrade_MalformedHeadersAreRecordedWithoutPoisoningServerOrShutdown(string headers) =>
         AssertRejectedUpgradeAsync(headers, "error:INVALID_UPGRADE");
 
@@ -1252,17 +1608,26 @@ public sealed partial class GatewayFixtureProtocolTests
     private static TaskCompletionSource<T> Signal<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static TempDirectory CreateIdentity() => new(Path.Combine(Directory.GetCurrentDirectory(), ".fixture-identity-"));
 
+    private sealed class CallbackLogger(Action<string> onWarning) : IOpenClawLogger
+    {
+        public void Info(string message) { }
+        public void Debug(string message) { }
+        public void Warn(string message) => onWarning(message);
+        public void Error(string message, Exception? ex = null) { }
+    }
+
     private sealed class ConnectedClient(OpenClawGatewayClient client, TempDirectory identity) : IAsyncDisposable
     {
         public OpenClawGatewayClient Client { get; } = client;
 
         public static async Task<ConnectedClient> OpenAsync(
-            FixtureGatewayServer server, string token, bool supportsExecApprovals = false, int expectedSessionCount = 5)
+            FixtureGatewayServer server, string token, bool supportsExecApprovals = false, int expectedSessionCount = 5,
+            IOpenClawLogger? logger = null)
         {
             var startupOccurrence = server.Requests.Count(r => r.Method == "agents.list") + 1;
             var identity = CreateIdentity();
             var client = new OpenClawGatewayClient(
-                server.Endpoint.AbsoluteUri, token, NullLogger.Instance, identityPath: identity.Path,
+                server.Endpoint.AbsoluteUri, token, logger ?? NullLogger.Instance, identityPath: identity.Path,
                 ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false)
             {
                 SupportsExecApprovals = supportsExecApprovals,

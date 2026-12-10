@@ -106,6 +106,20 @@ If a command fails:
 
 Notes:
 
+- Build from a real Git checkout or linked worktree with full history. GitVersion
+  requires repository metadata even when a test command builds product projects.
+  Build workflows must use `fetch-depth: 0`; a source-only guest sync is not a
+  build-ready checkout. For guest builds, prepare a full-history clone at the
+  intended revision before overlaying task-owned source changes.
+  See [#896 (Preflight GitVersion repository history before build)](https://github.com/openclaw/openclaw-windows-node/pull/896).
+- Keep focused-test and suite results as separate receipts, qualified by head,
+  command/filter, execution host, and pass/fail/skip counts. An isolated pass does
+  not clear a failure in the containing suite or shard. Investigate shared-state
+  or ordering effects in the failing batch, rerun the affected suite or shard,
+  and preserve the original failure alongside later results. If the required
+  lane remains unverified, report that gap rather than calling it green.
+  For a recorded Tray suite failure with an isolated pass, see
+  [#2183 (test(ui): prove search focus and keep the reconnect failure receipts)](https://github.com/openclaw/openclaw-windows-node/pull/2183).
 - If a build/test is blocked by a file lock, stop only a verified task-owned process and rerun. Do not stop another session's app or service; report that lock as a blocker.
 - For missing local Windows prerequisites, start with `.\scripts\setup-dev.ps1 -CheckOnly`. Install with `.\scripts\setup-dev.ps1` only when authorized, then rerun validation. `-AgentReadiness` separately reports optional agent tooling and unverified runtime-proof capabilities without installing or authenticating.
 - **First-run gotcha**: `dotnet test --no-restore` silently no-ops in a fresh worktree where the test `bin/` doesn't exist yet (reports "Build succeeded in 0.5s" then exits 0 with no tests run). For first-run validation, either omit `--no-restore` OR run `dotnet build` on the test project first. Subsequent reruns honor `--no-restore` correctly.
@@ -177,7 +191,7 @@ Policy:
 - For node/MCP changes, prove discovery and invocation with `winnode --list-tools` plus `winnode --command ...`, or raw MCP JSON-RPC `tools/list` plus `tools/call`.
 - For gateway-mediated behavior, prove the real gateway path when available; otherwise state the blocker and keep MCP proof.
 - Run rubber-duck review before PR publication for non-trivial UI, MCP, node-command, setup, pairing, security, permissions, or diagnostics changes.
-- PRs should include `## Required proof pools`, `## Validation`, and `## Real behavior proof`. Select every applicable pool ID from [`docs/PROOF_POOLS.md`](docs/PROOF_POOLS.md), or declare `none` with a reason. Proof must directly show the changed behavior from the current PR head. Fill `Not verified / blocked` for focused proof or unavailable dependencies.
+- PRs should declare required proof pools under `## Evidence` and include `## Validation` and `## Real behavior proof`. The legacy declaration location remains supported as documented in `docs/PROOF_POOLS.md`. Select every applicable pool ID from [`docs/PROOF_POOLS.md`](docs/PROOF_POOLS.md), or declare `none` with a reason. Proof must directly show the changed behavior from the current PR head. Fill `Not verified / blocked` for focused proof or unavailable dependencies.
 
 Every new Windows node call must be exposed, documented, and tested through MCP before completion:
 

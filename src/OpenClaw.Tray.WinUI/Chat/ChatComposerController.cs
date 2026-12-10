@@ -1,7 +1,9 @@
 using OpenClaw.Chat;
 using OpenClaw.Shared;
+using OpenClawTray.Helpers;
 using OpenClawTray.Presentation;
 using System;
+using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -36,6 +38,17 @@ internal sealed partial class ChatComposerController : IDisposable
     private readonly IChatComposerRuntimePort _port;
     private readonly ChatComposerHostActions _hostActions;
     private readonly ChatPlacementController? _placement;
+    private readonly Dictionary<string, ChatDraft> _drafts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _discardedSessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _sessionDiscardRevisions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _sendOperations = new(StringComparer.Ordinal);
+    internal event Action? DraftChanged;
+
+    internal void RegisterDraft(ChatDraft draft) => _drafts.TryAdd(draft.Key, draft);
+    internal ChatDraft? FindDraft(string? key) =>
+        key is not null ? _drafts.GetValueOrDefault(key) : null;
+    internal bool HasUnsentComposerContent =>
+        _vm.HasUnsentConversationContent || HasActiveSendOperation;
     private readonly object _operationGate = new();
 
     /// <summary>Canceled and disposed exactly once, in <see cref="Dispose"/>. Never
@@ -62,25 +75,12 @@ internal sealed partial class ChatComposerController : IDisposable
     private int _voiceOperation;
     private int _voiceStopOperation;
     private bool _composerVisible = true;
-    private int _sendOperation;
+    private long _nextSendOperation;
     private int _modelCatalogOperation;
     private ModelCatalogRequestKey? _modelCatalogRequestKey;
     private int _generation;
     private long _selectionRevision;
 
-    /// <summary>Controller-owned single-flight send gate, independent of the
-    /// rendered/projected <see cref="ChatComposerViewModel.IsSending"/> value.
-    /// <see cref="ChatComposerViewModel.SetSending"/> is dispatched through
-    /// <see cref="ChatComposerViewModel.Mutate"/>, which — when the host dispatcher
-    /// does not currently have thread access — only *enqueues* the mutation rather
-    /// than applying it immediately; <c>IsSending</c> can therefore still read
-    /// <see langword="false"/> for a window after a send has already started. Using
-    /// it as the single-flight guard would let a second concurrent
-    /// <see cref="SendAsync"/> call slip through and invoke the provider twice for
-    /// one user action. This field is the actual gate (acquired/released only via
-    /// <see cref="Interlocked"/>, never read/written as a plain bool), and
-    /// <c>IsSending</c> remains purely a derived, render-only output.</summary>
-    private int _sendGate;
     private volatile bool _disposed;
 
 #if OPENCLAW_TRAY_TESTS
@@ -119,6 +119,13 @@ internal sealed partial class ChatComposerController : IDisposable
         _hostActions = hostActions ?? throw new ArgumentNullException(nameof(hostActions));
         _placement = placement;
         _lifetimeToken = _lifetimeCts.Token;
+        _vm.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (!_disposed)
+            _hostActions.ComposerChanged?.Invoke();
     }
     /// <summary>Binds the root's session-selection handoff exactly once. Safe to call
     /// on every render: it is a no-op once bound, since the underlying closure is
@@ -133,6 +140,111 @@ internal sealed partial class ChatComposerController : IDisposable
 
     /// <summary>Exposed for disposal characterization tests.</summary>
     internal bool IsDisposed => _disposed;
+    internal bool IsSendInProgress =>
+        _vm.Inputs is { } inputs && IsSessionSendInProgress(inputs.CurrentThread.Id);
+
+    private bool HasActiveSendOperation
+    {
+        get { lock (_operationGate) return _sendOperations.Count > 0; }
+    }
+
+    private bool IsSessionSendInProgress(string sessionKey)
+    {
+        lock (_operationGate)
+            return _sendOperations.ContainsKey(sessionKey);
+    }
+
+    private bool IsSendOperationCurrent(string sessionKey, long operation)
+    {
+        lock (_operationGate)
+            return _sendOperations.TryGetValue(sessionKey, out var current) && current == operation;
+    }
+
+    private bool TryBeginSendOperation(string sessionKey, out long operation)
+    {
+        lock (_operationGate)
+        {
+            if (_disposed || _sendOperations.ContainsKey(sessionKey))
+            {
+                operation = 0;
+                return false;
+            }
+
+            operation = ++_nextSendOperation;
+            _sendOperations.Add(sessionKey, operation);
+        }
+
+        try
+        {
+            _vm.SetSending(sessionKey, operation, true);
+            return true;
+        }
+        catch
+        {
+            lock (_operationGate)
+                _sendOperations.Remove(sessionKey);
+            throw;
+        }
+    }
+
+    private void EndSendOperation(string sessionKey, long operation)
+    {
+        var ended = false;
+        lock (_operationGate)
+        {
+            if (_sendOperations.TryGetValue(sessionKey, out var current) && current == operation)
+            {
+                _sendOperations.Remove(sessionKey);
+                ended = true;
+            }
+        }
+
+        if (ended && !_disposed)
+            _vm.SetSending(sessionKey, operation, false);
+    }
+
+    internal void DiscardConversationDraft(string sessionKey)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(sessionKey);
+        lock (_operationGate)
+        {
+            _discardedSessions.Add(sessionKey);
+            _sessionDiscardRevisions[sessionKey] = _sessionDiscardRevisions.GetValueOrDefault(sessionKey) + 1;
+        }
+        var materializedDraft = _drafts.Values.FirstOrDefault(draft =>
+            !string.Equals(draft.Key, sessionKey, StringComparison.Ordinal) &&
+            string.Equals(draft.GatewaySessionKey, sessionKey, StringComparison.Ordinal));
+        if (materializedDraft?.ForgetGatewaySessionKey(sessionKey) == true)
+            _vm.DiscardMaterializedSessionDraft(materializedDraft.Key, sessionKey);
+        else
+            _vm.DiscardConversationDraft(sessionKey);
+    }
+
+    internal void AdmitMaterializedSession(string sessionKey)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(sessionKey);
+        lock (_operationGate)
+            _discardedSessions.Remove(sessionKey);
+    }
+
+    private long GetSessionDiscardRevision(string sessionKey)
+    {
+        lock (_operationGate)
+            return _sessionDiscardRevisions.GetValueOrDefault(sessionKey);
+    }
+
+    private bool IsSessionFenceCurrent(string sessionKey, long revision)
+    {
+        lock (_operationGate)
+            return !_discardedSessions.Contains(sessionKey) &&
+                _sessionDiscardRevisions.GetValueOrDefault(sessionKey) == revision;
+    }
+
+    private bool IsSessionDiscarded(string sessionKey)
+    {
+        lock (_operationGate)
+            return _discardedSessions.Contains(sessionKey);
+    }
 
     internal void InvalidatePendingSessionNavigation() => _selectionRevision++;
 
@@ -150,23 +262,18 @@ internal sealed partial class ChatComposerController : IDisposable
         if (_disposed)
             return false;
         _hostActions.SessionSelected?.Invoke(threadId, previousThreadId);
+        AdmitMaterializedSession(threadId);
         return true;
     }
 
     /// <summary>Full composer send workflow: local admission first, snapshot of draft
     /// revision/attachment identities/compose target at operation start, delegate once
-    /// to <see cref="SendCoreAsync"/>, then clear only the accepted, still-matching
-    /// draft/attachments. In-flight edits and attachment additions survive.</summary>
-    /// <remarks>
-    /// Single-flight is enforced by <see cref="_sendGate"/> (an
-    /// <see cref="Interlocked"/>-guarded field), not by
-    /// <see cref="ChatComposerViewModel.IsSending"/>: that VM property is only
-    /// dispatched through <see cref="ChatComposerViewModel.Mutate"/>, which may
-    /// merely enqueue (not yet apply) the "sending" flag when the host dispatcher
-    /// does not currently have thread access, leaving a window where a second
-    /// concurrent call would otherwise observe stale "not sending" state and send
-    /// twice.
-    /// </remarks>
+    /// to <see cref="SendCoreAsync"/>. Submitted content leaves the composer once the
+    /// send is admitted locally, before new-chat preparation or transport, and is
+    /// restored on failure without replacing newer edits
+    /// or touching another conversation's draft.</summary>
+    /// <remarks>Concurrent sends are single-flight per conversation, independent of
+    /// the dispatcher-projected busy state.</remarks>
     public async Task<bool> SendAsync()
     {
         if (_disposed)
@@ -177,7 +284,7 @@ internal sealed partial class ChatComposerController : IDisposable
         var thread = inputs.CurrentThread;
         var draft = _vm.Draft;
         var attachments = _vm.PendingAttachments;
-        var message = draft.Trim().Replace("\r\n", "\n").Replace('\r', '\n');
+        var message = ChatComposerSubmissionPolicy.NormalizeMessage(draft);
         if ((message.Length == 0 && attachments.Count == 0)
             || _vm.SlashDisplay.IsLoading
             || inputs.ConnectionState != "connected")
@@ -185,33 +292,34 @@ internal sealed partial class ChatComposerController : IDisposable
             return false;
         }
 
-        if (Interlocked.CompareExchange(ref _sendGate, 1, 0) != 0)
-            return false;
-
+        var sendOperation = 0L;
+        var sendStarted = false;
+        var generationAtStart = _generation;
+        var accepted = false;
         try
         {
+            if (!TryBeginSendOperation(thread.Id, out sendOperation))
+                return false;
+            sendStarted = true;
+            generationAtStart = _generation;
             var submittedRevision = _vm.DraftRevision;
-            var generationAtStart = _generation;
-            var sendOperation = ++_sendOperation;
-            _vm.SetSending(true);
+            var submission = _vm.PrepareSubmission(submittedRevision, attachments);
             try
             {
-                var accepted = await SendCoreAsync(thread.Id, thread.Title, message, attachments).ConfigureAwait(true);
-                if (_disposed || generationAtStart != _generation || sendOperation != _sendOperation)
-                    return accepted;
-
-                if (accepted)
-                {
-                    _vm.ClearDraftIfUnchanged(submittedRevision);
-                    _vm.RemoveSubmittedAttachments(attachments);
-                }
-
+                accepted = await SendCoreAsync(
+                    thread.Id, thread.Title, message, attachments, submission.Take).ConfigureAwait(true);
+                if (accepted && !_disposed)
+                    submission.Take();
                 return accepted;
             }
             finally
             {
-                if (!_disposed && generationAtStart == _generation && sendOperation == _sendOperation)
-                    _vm.SetSending(false);
+                if (!_disposed && generationAtStart == _generation &&
+                    IsSendOperationCurrent(thread.Id, sendOperation))
+                {
+                    if (!accepted)
+                        submission.Restore();
+                }
             }
         }
         catch (OperationCanceledException)
@@ -225,12 +333,43 @@ internal sealed partial class ChatComposerController : IDisposable
         }
         finally
         {
-            // Released unconditionally — including on a throw from the snapshot/
-            // SetSending(true) statements above or from anywhere in the inner try
-            // — so a controller that is still alive (or whose send merely got
-            // fenced by the disposed/generation check above) can always accept
-            // its next send once this one has fully unwound.
-            Interlocked.Exchange(ref _sendGate, 0);
+            if (sendStarted)
+                EndSendOperation(thread.Id, sendOperation);
+        }
+    }
+
+    public async Task<bool> SendSuggestionAsync(string threadId, string? displayName, string suggestion)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(suggestion) ||
+            _vm.Inputs is not { ConnectionState: "connected" } inputs ||
+            !string.Equals(inputs.CurrentThread.Id, threadId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var sendOperation = 0L;
+        var sendStarted = false;
+        try
+        {
+            if (!TryBeginSendOperation(threadId, out sendOperation))
+                return false;
+            sendStarted = true;
+            return await SendCoreAsync(
+                threadId, displayName, suggestion, Array.Empty<ChatAttachment>()).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"[chat] suggestion send failed: {ex}");
+            return false;
+        }
+        finally
+        {
+            if (sendStarted)
+                EndSendOperation(threadId, sendOperation);
         }
     }
 
@@ -247,10 +386,40 @@ internal sealed partial class ChatComposerController : IDisposable
         string threadId,
         string? displayName,
         string message,
-        IReadOnlyList<ChatAttachment> attachments)
+        IReadOnlyList<ChatAttachment> attachments,
+        Action? onAdmitted = null)
     {
         if (_disposed)
             return false;
+
+        var localThreadId = threadId;
+        var draft = FindDraft(localThreadId);
+        var sessionFences = new Dictionary<string, long>(StringComparer.Ordinal);
+        void TrackSessionFence(string? sessionKey)
+        {
+            if (!string.IsNullOrEmpty(sessionKey) && !sessionFences.ContainsKey(sessionKey))
+                sessionFences.Add(sessionKey, GetSessionDiscardRevision(sessionKey));
+        }
+        void TrackDraftSessionFences()
+        {
+            if (draft is null)
+                return;
+            TrackSessionFence(draft.Key);
+            TrackSessionFence(draft.GatewaySessionKey);
+            TrackSessionFence(draft.TargetKey);
+        }
+        bool SessionFencesAreCurrent()
+        {
+            foreach (var fence in sessionFences)
+            {
+                if (!IsSessionFenceCurrent(fence.Key, fence.Value))
+                    return false;
+            }
+            return true;
+        }
+
+        TrackSessionFence(localThreadId);
+        TrackDraftSessionFences();
 
 #if OPENCLAW_TRAY_TESTS
         if (TestOnlyAfterEntryBeforePortInvocation is { } hook)
@@ -258,11 +427,23 @@ internal sealed partial class ChatComposerController : IDisposable
 #endif
 
         var generationAtStart = _generation;
-        bool StillLive() => !_disposed && generationAtStart == _generation;
+        bool StillLive() => !_disposed && generationAtStart == _generation &&
+            SessionFencesAreCurrent();
+        if (!SessionFencesAreCurrent())
+            return false;
 
+        if (draft is not null)
+            _placement?.ReportDraftSendStatus(draft.Key, null);
         if (_port.SupportsNativeLifecycle
             && ChatLifecycleCommandParser.TryParse(message, attachments.Count > 0, out var command))
         {
+            if (draft is not null)
+            {
+                _placement?.ReportDraftSendStatus(
+                    threadId,
+                    LocalizationHelper.GetString("Chat_Draft_LifecycleCommandUnavailable"));
+                return false;
+            }
             if (ChatLifecycleCommandExecutionPolicy.ShouldQueue(command))
             {
                 var queued = await _port.EnqueueCompactCommandAsync(threadId).ConfigureAwait(true);
@@ -287,19 +468,180 @@ internal sealed partial class ChatComposerController : IDisposable
                 return false;
             if (result.Succeeded && result.NewSessionKey is { } sessionKey &&
                 selectionRevision == _selectionRevision)
+            {
+                _placement?.MarkCreatedSession(sessionKey);
+                _hostActions.SessionCreated?.Invoke(sessionKey);
                 TrySelectSession(sessionKey);
+            }
             return result.Succeeded;
         }
 
-        if (_placement is not null)
+        using var placementSend = _placement?.BeginSend(threadId);
+        if (_placement is not null && placementSend is null)
+            return false;
+        var requiresPreparation = _placement?.RequiresPreparation == true;
+        var requiresSendLease = requiresPreparation || draft is not null;
+        var gatewaySessionAlreadyMaterialized = draft?.GatewaySessionKey is not null;
+        if (draft?.CreationOutcomeUncertain == true)
         {
-            var requiresPreparation = _placement.RequiresPreparation;
-            if (!await _placement.PrepareAsync(threadId, _lifetimeToken).ConfigureAwait(true)
-                || !StillLive() || (requiresPreparation && !_placement.IsCurrent(threadId)))
+            _placement?.ReportDraftCreationResult(threadId, ChatPlacementError.DraftCreationUncertain);
+            return false;
+        }
+        onAdmitted?.Invoke();
+        var useGatewayDefaultLocation = !gatewaySessionAlreadyMaterialized &&
+            draft is { UsesGatewayDefaultAgent: false } &&
+            _placement?.TryUseGatewayDefaultLocation(localThreadId) == true;
+        if (gatewaySessionAlreadyMaterialized)
+            threadId = draft!.TargetKey;
+        if (draft is not null && (draft.UsesGatewayDefaultAgent || useGatewayDefaultLocation))
+        {
+            if (draft.GatewaySessionKey is null)
+            {
+                SessionCreateResult result;
+                try
+                {
+                    result = await draft.CreateGatewaySessionOnceAsync(
+                        () => draft.UsesGatewayDefaultAgent
+                            ? _port.CreateDefaultDraftSessionAsync(CancellationToken.None)
+                            : _port.CreateDraftSessionAsync(
+                                draft.AgentId ?? throw new InvalidOperationException(
+                                    "A Gateway-default location requires an explicit agent."),
+                                CancellationToken.None)).ConfigureAwait(true);
+                    TrackDraftSessionFences();
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Trace.WriteLine($"[chat] Gateway-default draft creation failed: {ex}");
+                    _placement?.ReportDraftCreationResult(threadId, draft.CreationOutcomeUncertain
+                        ? ChatPlacementError.DraftCreationUncertain : ChatPlacementError.DraftCreationFailed);
+                    return false;
+                }
+                if (result.OutcomeUncertain)
+                {
+                    _placement?.ReportDraftCreationResult(threadId, ChatPlacementError.DraftCreationUncertain);
+                    return false;
+                }
+                if (!result.IsSupported || !result.Ok || string.IsNullOrWhiteSpace(result.Key))
+                {
+                    _placement?.ReportDraftCreationResult(threadId, ChatPlacementError.DraftCreationFailed);
+                    return false;
+                }
+                if (IsSessionDiscarded(result.Key))
+                {
+                    DiscardConversationDraft(result.Key);
+                    return false;
+                }
+                if (!StillLive() || placementSend?.IsCurrent == false)
+                    return false;
+                RecordDraftMaterialized(draft);
+                TrackDraftSessionFences();
+            }
+            threadId = draft.TargetKey;
+            TrackSessionFence(threadId);
+        }
+        if (gatewaySessionAlreadyMaterialized)
+        {
+            RecordDraftMaterialized(draft!);
+            TrackDraftSessionFences();
+        }
+        if (_placement is not null && !gatewaySessionAlreadyMaterialized)
+        {
+            var prepared = await _placement.PrepareAsync(threadId, _lifetimeToken).ConfigureAwait(true);
+            if (draft?.GatewaySessionKey is not null)
+                RecordDraftMaterialized(draft);
+            TrackDraftSessionFences();
+            if (!prepared || !StillLive() || (requiresSendLease && placementSend?.IsCurrent != true)
+                || (requiresPreparation && !_placement.IsCurrent(localThreadId)))
                 return false;
         }
-        var accepted = await _port.SendMessageAsync(threadId, message, attachments, _lifetimeToken).ConfigureAwait(true);
-        return StillLive() && accepted;
+        TrackSessionFence(threadId);
+        TrackDraftSessionFences();
+        if (draft is not null)
+        {
+            if (_placement is null)
+                throw new InvalidOperationException("A new chat requires Gateway location preparation.");
+            try
+            {
+                var optionsRevision = draft.Revision;
+                await draft.ApplyOptionsAsync(_port, _lifetimeToken,
+                    () => StillLive() && placementSend?.IsCurrent == true).ConfigureAwait(true);
+                if (draft.Revision != optionsRevision)
+                    throw new InvalidOperationException("Draft options changed during preparation. Send again to apply the current choices.");
+                _placement.ReportDraftOptionsResult(draft.Key, null);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _placement.ReportDraftOptionsResult(draft.Key, ex);
+                return false;
+            }
+            if (!StillLive() || placementSend?.IsCurrent != true)
+                return false;
+        }
+        var sendSelectionRevision = _selectionRevision;
+        var sendSessionId = draft is null ? null : _port.GetSessionId(threadId);
+        var idempotencyKey = draft?.GetSendIdempotencyKey(
+            message,
+            attachments,
+            sendSessionId);
+        if (!SessionFencesAreCurrent())
+            return false;
+        var sendOutcome = await _port.SendMessageAsync(
+            threadId,
+            message,
+            attachments,
+            _lifetimeToken,
+            idempotencyKey,
+            sendSessionId).ConfigureAwait(true);
+        var accepted = sendOutcome == ChatSendOutcome.Accepted;
+        if (sendOutcome == ChatSendOutcome.DefinitivelyRejected &&
+            draft is not null &&
+            idempotencyKey is not null)
+            draft.ForgetSendIdempotencyKey(idempotencyKey);
+        if (sendOutcome == ChatSendOutcome.Indeterminate &&
+            draft is not null &&
+            idempotencyKey is not null)
+            draft.MarkSendOutcomeUncertain(idempotencyKey);
+        if (!accepted && draft is { } failedDraft)
+        {
+            var errorMessage = sendOutcome switch
+            {
+                ChatSendOutcome.Deferred => LocalizationHelper.GetString("Chat_Error_SendDeferred"),
+                ChatSendOutcome.Indeterminate => LocalizationHelper.GetString("Chat_Error_SendOutcomeUnknown"),
+                _ => LocalizationHelper.GetString("Chat_Notification_SendFailed")
+            };
+            _placement?.ReportDraftSendStatus(failedDraft.Key, errorMessage);
+        }
+        if (draft?.GatewaySessionKey is { Length: > 0 } materializedSessionKey)
+        {
+            if (accepted)
+            {
+                draft.MarkCompleted();
+                _drafts.Remove(draft.Key);
+                if (StillLive())
+                    NotifyDraftPromoted(draft);
+            }
+            if (accepted && StillLive() && sendSelectionRevision == _selectionRevision)
+                TrySelectSession(materializedSessionKey);
+        }
+        return !_disposed && accepted;
+    }
+
+    private void RecordDraftMaterialized(ChatDraft draft)
+    {
+        if (draft.GatewaySessionKey is not { Length: > 0 } sessionKey)
+            return;
+        _vm.BindMaterializedDraft(draft.Key, sessionKey);
+        _placement?.MarkCreatedSession(sessionKey);
+    }
+
+    private void NotifyDraftPromoted(ChatDraft draft)
+    {
+        if (draft.GatewaySessionKey is not { Length: > 0 } sessionKey)
+            return;
+        _vm.PromoteMaterializedDraft(draft.Key, sessionKey);
+        _placement?.MarkCreatedSession(sessionKey);
+        _hostActions.SessionCreated?.Invoke(sessionKey);
+        _hostActions.SessionPromoted?.Invoke(draft.Key, sessionKey);
     }
 
     public void Stop()
@@ -327,7 +669,12 @@ internal sealed partial class ChatComposerController : IDisposable
         if (!TryGetSessionOptionThread(out var threadId))
             return;
 
-        FireAndForget(_ => _port.SetModelAsync(threadId, model, _lifetimeToken));
+        if (FindDraft(threadId) is { } draft)
+        {
+            draft.SetModel(model);
+            DraftChanged?.Invoke();
+        }
+        else FireAndForget(_ => _port.SetModelAsync(threadId, model, _lifetimeToken));
     }
 
     public void ClearModel()
@@ -335,7 +682,12 @@ internal sealed partial class ChatComposerController : IDisposable
         if (!TryGetSessionOptionThread(out var threadId))
             return;
 
-        FireAndForget(_ => _port.ClearModelAsync(threadId, _lifetimeToken));
+        if (FindDraft(threadId) is { } draft)
+        {
+            draft.SetModel(null);
+            DraftChanged?.Invoke();
+        }
+        else FireAndForget(_ => _port.ClearModelAsync(threadId, _lifetimeToken));
     }
 
     public void SetThinkingLevel(string level)
@@ -348,7 +700,12 @@ internal sealed partial class ChatComposerController : IDisposable
             return;
         }
 
-        FireAndForget(_ => _port.SetThinkingLevelAsync(threadId, level, _lifetimeToken));
+        if (FindDraft(threadId) is { } draft)
+        {
+            draft.SetThinkingLevel(level);
+            DraftChanged?.Invoke();
+        }
+        else FireAndForget(_ => _port.SetThinkingLevelAsync(threadId, level, _lifetimeToken));
     }
 
     public void ClearThinkingLevel()
@@ -356,7 +713,12 @@ internal sealed partial class ChatComposerController : IDisposable
         if (!TryGetSessionOptionThread(out var threadId))
             return;
 
-        FireAndForget(_ => _port.ClearThinkingLevelAsync(threadId, _lifetimeToken));
+        if (FindDraft(threadId) is { } draft)
+        {
+            draft.SetThinkingLevel(null);
+            DraftChanged?.Invoke();
+        }
+        else FireAndForget(_ => _port.ClearThinkingLevelAsync(threadId, _lifetimeToken));
     }
 
     private bool TryGetSessionOptionThread(out string threadId)
@@ -364,9 +726,9 @@ internal sealed partial class ChatComposerController : IDisposable
         threadId = string.Empty;
         if (_disposed || _vm.Inputs is not { } inputs)
             return false;
-        if (!inputs.CanChangeSessionOptions)
+        if (!inputs.CanChangeSessionOptions || IsSendInProgress)
         {
-            System.Diagnostics.Trace.WriteLine("[chat] Session option change ignored while disconnected or message options are disabled.");
+            System.Diagnostics.Trace.WriteLine("[chat] Session option change ignored while disconnected, sending, or message options are disabled.");
             return false;
         }
         threadId = inputs.CurrentThread.Id;
@@ -483,6 +845,19 @@ internal sealed partial class ChatComposerController : IDisposable
         _vm.AddAttachments(attachments);
     }
 
+    internal Action<IReadOnlyList<ChatAttachment>> CreateAttachmentAppender()
+    {
+        if (_disposed)
+            return static _ => { };
+
+        var append = _vm.CreateAttachmentAppender();
+        return attachments =>
+        {
+            if (!_disposed)
+                append(attachments);
+        };
+    }
+
     public void RemoveAttachment(ChatAttachment attachment)
     {
         if (_disposed)
@@ -519,6 +894,7 @@ internal sealed partial class ChatComposerController : IDisposable
         Task<string?> requestTask;
         int operation;
         int generationAtStart;
+        Action<string> appendTranscript;
 
         lock (_operationGate)
         {
@@ -531,6 +907,7 @@ internal sealed partial class ChatComposerController : IDisposable
             operation = ++_voiceOperation;
             _voiceStopOperation = 0;
             generationAtStart = _generation;
+            appendTranscript = _vm.CreateVoiceTranscriptAppender();
             _vm.SetRecording(true);
 
             try
@@ -550,7 +927,7 @@ internal sealed partial class ChatComposerController : IDisposable
         // linearized above; all awaiting and cancellation happen after releasing
         // the operation gate.
         TryCancel(superseded);
-        _ = ReceiveVoiceAsync(requestTask, cancellation, operation, generationAtStart);
+        _ = ReceiveVoiceAsync(requestTask, cancellation, operation, generationAtStart, appendTranscript);
     }
 
     /// <summary>Requests cancellation of the in-flight voice capture. The capture's
@@ -633,7 +1010,8 @@ internal sealed partial class ChatComposerController : IDisposable
         Task<string?> requestTask,
         CancellationTokenSource cancellation,
         int operation,
-        int generationAtStart)
+        int generationAtStart,
+        Action<string> appendTranscript)
     {
         try
         {
@@ -648,7 +1026,7 @@ internal sealed partial class ChatComposerController : IDisposable
                     && (!cancellation.IsCancellationRequested || stoppedByUser)
                     && !string.IsNullOrWhiteSpace(transcript))
                 {
-                    _vm.AppendVoiceTranscript(transcript);
+                    appendTranscript(transcript);
                 }
             }
         }
@@ -761,6 +1139,7 @@ internal sealed partial class ChatComposerController : IDisposable
         // still returns only after every cancellation request has been issued.
         _lifetimeCts.Cancel();
         _lifetimeCts.Dispose();
+        _vm.PropertyChanged -= OnViewModelPropertyChanged;
         TryCancel(voiceCancellation);
         TryCancel(pasteCancellation);
     }
