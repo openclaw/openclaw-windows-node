@@ -14,7 +14,7 @@ internal static class Program
             return await ListenForControlAsync(int.Parse(args[1]), args[2]);
         if (args.Length == 0 || args.Contains("--help"))
         {
-            Console.WriteLine("Usage: dotnet OpenClaw.GatewayFixtureHost.dll --app <built-app.exe> [--scenario multi-session-browse|sessions-hub|sessions-hub-readonly|chat-interactive|automations|context-usage-snapshots|dashboards|usage-analytics|systems-inventory|systems-empty|gateway-themes|ask-openclaw] [--interaction <name>] [--usage-mode populated|empty|partial|legacy|released] [--artifacts <directory>] [--duration-seconds <1..86400>] [--theme Light|Dark] [--browser-proxy] [--browser-proxy-foreign]");
+            Console.WriteLine("Usage: dotnet OpenClaw.GatewayFixtureHost.dll --app <built-app.exe> [--scenario multi-session-browse|sessions-hub|sessions-hub-readonly|chat-interactive|automations|session-details|context-usage-snapshots|dashboards|usage-analytics|systems-inventory|systems-empty|gateway-themes|ask-openclaw] [--interaction <name>] [--usage-mode populated|empty|partial|legacy|released] [--artifacts <directory>] [--duration-seconds <1..86400>] [--theme Light|Dark] [--browser-proxy] [--browser-proxy-foreign]");
             Console.WriteLine("Starts a synthetic Gateway and an isolated real app. Ctrl+C stops only this run.");
             return args.Length == 0 ? 2 : 0;
         }
@@ -73,7 +73,7 @@ internal static class Program
             return 2;
         }
         if (scenarioName is not (GatewayScenario.BrowseName or GatewayScenario.InteractiveName or GatewayScenario.AutomationsName
-            or GatewayScenario.DashboardsName or ContextUsageFixture.Name
+            or GatewayScenario.SessionDetailsName or GatewayScenario.DashboardsName or ContextUsageFixture.Name
             or UsageAnalyticsFixture.Name or SystemsFixture.InventoryName or SystemsFixture.EmptyName
             or GatewayScenario.SessionsHubName or GatewayScenario.SessionsHubReadOnlyName or ThemesFixture.ScenarioName
             or SystemAgentFixture.Name))
@@ -122,6 +122,8 @@ internal static class Program
                 ? "Synthetic interactive Gateway. No provider or host command executes. Type help for fixture controls."
                 : scenario.Name == GatewayScenario.AutomationsName
                     ? "Synthetic Automations Gateway. Jobs live in memory and never execute; Run now only records a synthetic run."
+                : scenario.Name == GatewayScenario.SessionDetailsName
+                    ? "Synthetic Session details Gateway. Select Fixture Main, then use the title-bar Session details toggle. Nothing executes."
                 : usage is null
                     ? "Synthetic read-only Gateway. Use Chat, Sessions, Settings and Configuration. Ctrl+C stops this run."
                 : $"Synthetic usage scenario. Select '{ContextUsageFixture.Title(ContextUsageListing.Initial)}' under Fixture Main.");

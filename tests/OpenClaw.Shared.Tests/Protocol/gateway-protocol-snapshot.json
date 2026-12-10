@@ -55,7 +55,7 @@
   },
   "clientFoundationCommit": "2cae69ba",
   "_clientFoundationCommitNote": "The commit on main that introduced the typed gateway protocol client (OpenClawGatewayClient.Protocol.cs + GatewayProtocolModels.cs) this guard cross-checks.",
-  "snapshotUpdated": "2026-11-06",
+  "snapshotUpdated": "2026-12-01",
   "scopePrefixes": ["sessions.", "agents.files.", "commands."],
   "methods": [
     {
@@ -106,6 +106,13 @@
       "kind": "notification",
       "windowsUsage": "used",
       "requestFields": []
+    },
+    {
+      "method": "sessions.processes.changed",
+      "kind": "notification",
+      "windowsUsage": "used",
+      "requestFields": [],
+      "notes": "Verified at 8c2131db2b370fe23e05f840693f50282228135b: src/gateway/events.ts lists it; src/gateway/server-runtime-subscriptions.ts broadcasts the background-process target with sessionKeys [target.sessionKey], agentId and dropIfSlow: true; src/gateway/server-broadcast-scopes.ts requires the session read scope. Because the event may be dropped, sessions.processes.list stays authoritative."
     },
     {
       "method": "sessions.preview",

@@ -63,6 +63,16 @@ public sealed partial class ChatPage : Page
         ? null
         : _reactorHost?.CurrentThreadId ?? _mountedThreadId;
 
+    /// <summary>The title of the rendered subagent <paramref name="sessionKey"/>. Session details can open a
+    /// child that the workspace session list never paged in.</summary>
+    internal string? RenderedSubagentTitle(string? sessionKey) =>
+        !_sessionRemoved && _reactorHost?.CurrentThread is { IsSubagent: true } thread && thread.Id == sessionKey
+            ? thread.Title
+            : null;
+
+    /// <summary>Raised on the UI thread after the native chat renders a different session.</summary>
+    internal event Action? RenderedSessionChanged;
+
     /// <summary>Side-panel state of the visible native chat, or null while none is mounted or shown.</summary>
     internal ChatConversationPanelState? ConversationPanels =>
         ChatHost.Visibility == Visibility.Visible ? _reactorHost?.ConversationPanels : null;
@@ -781,6 +791,7 @@ public sealed partial class ChatPage : Page
             {
                 if (_pageActive && !_sessionRemoved && ReferenceEquals(_reactorHost, mountedHost))
                     CurrentApp.ChatSpeech?.SetSpeechTarget(sessionKey);
+                RenderedSessionChanged?.Invoke();
             },
             onSessionCreated: sessionKey => RememberCreatedSession(provider, sessionKey),
             onSessionPromoted: (draftKey, sessionKey) =>
@@ -1505,17 +1516,19 @@ public sealed partial class ChatPage : Page
             return null;
         }
 
-        // Subscribe to streaming events during recording
+        // A partial is posted to the dispatcher and can run after the listen returns,
+        // including after a fresh recording has already shown its own preview.
+        var preview = new VoiceCapturePreviewGate();
         bool IsCurrentCapture() => !cancellationToken.IsCancellationRequested && _pageActive &&
             generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost);
-        void OnTranscription(string text) => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (IsCurrentCapture()) host?.SetVoiceTranscript(text);
-        });
-        void OnAudioLevel(float level) => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (IsCurrentCapture()) host?.SetVoiceAudioLevel(level);
-        });
+        void OnTranscription(string text) => preview.Post(
+            body => { DispatcherQueue.TryEnqueue(() => body()); },
+            IsCurrentCapture,
+            () => host?.SetVoiceTranscript(text));
+        void OnAudioLevel(float level) => preview.Post(
+            body => { DispatcherQueue.TryEnqueue(() => body()); },
+            IsCurrentCapture,
+            () => host?.SetVoiceAudioLevel(level));
 
         onRecordingStarted?.Invoke();
         try
@@ -1530,11 +1543,14 @@ public sealed partial class ChatPage : Page
         }
         finally
         {
-            if (_pageActive && generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost))
-            {
-                host?.SetVoiceTranscript(null);
-                host?.SetVoiceAudioLevel(0f);
-            }
+            // Stop cancels the token before this runs. Still clear this surface.
+            preview.Complete(
+                _pageActive && generation == _surfaceGeneration && ReferenceEquals(host, _reactorHost),
+                () =>
+                {
+                    host?.SetVoiceTranscript(null);
+                    host?.SetVoiceAudioLevel(0f);
+                });
         }
     }
 
