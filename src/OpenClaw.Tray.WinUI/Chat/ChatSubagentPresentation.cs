@@ -162,6 +162,28 @@ internal static class ChatSubagentPresentation
             && string.Equals(prompt.Request.SessionKey, child.Id, StringComparison.Ordinal)
             && ChatQuestionCoordinator.Matches(prompt.Request, child.Id, child.AgentId)) == true;
 
+    internal static IReadOnlyList<ChatThread> MergeChildren(
+        string parentSessionKey,
+        IEnumerable<ChatThread> pagedChildren,
+        IEnumerable<ChatThread> currentChildren)
+    {
+        var current = currentChildren.Where(child => IsDirectSubagent(child, parentSessionKey))
+            .DistinctBy(child => child.Id, StringComparer.Ordinal).ToArray();
+        var live = current.ToDictionary(child => child.Id, StringComparer.Ordinal);
+        var paged = pagedChildren.Where(child => IsDirectSubagent(child, parentSessionKey))
+            .DistinctBy(child => child.Id, StringComparer.Ordinal).ToArray();
+        var pagedIds = paged.Select(child => child.Id).ToHashSet(StringComparer.Ordinal);
+        // Keep the roster's order with live rows swapped in, then add live children it has not read yet.
+        return paged.Select(child => live.GetValueOrDefault(child.Id, child))
+            .Concat(current.Where(child => !pagedIds.Contains(child.Id)))
+            .ToArray();
+    }
+
+    internal static bool IsRosterIncomplete(
+        ChatSessionDetailsReadState state,
+        ChatSessionDetailsChildren? value) =>
+        state == ChatSessionDetailsReadState.Partial || value?.IsComplete == false;
+
     internal static ChatSubagentSummary Project(IEnumerable<ChatThread> children, DateTimeOffset now)
     {
         var rows = children.Select(child => Row(child, now)).ToArray();
@@ -172,6 +194,15 @@ internal static class ChatSubagentPresentation
                 .OrderByDescending(row => row.Thread.UpdatedAt ?? row.Thread.CreatedAt ?? DateTimeOffset.MinValue)
                 .ToArray());
     }
+
+    /// <summary>
+    /// The one subagent admission rule shared by the pill, the details summary, its toggle and the tab, so a
+    /// spawned non-subagent child (web parity: <c>isSubagentsPanelSession</c>) is never counted anywhere.
+    /// </summary>
+    internal static bool IsDirectSubagent(ChatThread child, string parentSessionKey) =>
+        child.IsSubagent && !child.IsArchived
+        && !string.Equals(child.Id, parentSessionKey, StringComparison.Ordinal)
+        && string.Equals(child.ParentSessionKey, parentSessionKey, StringComparison.Ordinal);
 
     internal static ChatSubagentStatus Classify(ChatThread child)
     {
@@ -194,7 +225,7 @@ internal static class ChatSubagentPresentation
         };
     }
 
-    private static ChatSubagentRow Row(ChatThread child, DateTimeOffset now)
+    internal static ChatSubagentRow Row(ChatThread child, DateTimeOffset now)
     {
         var status = Classify(child);
         var running = status <= ChatSubagentStatus.AwaitingSubagents;

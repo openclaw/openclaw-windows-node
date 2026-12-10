@@ -19,6 +19,12 @@ public interface IGatewayClientLifecycle : IDisposable
 
     /// <summary>Connect the WebSocket and begin the handshake.</summary>
     Task ConnectAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Connect only after reconnect authorization admits the endpoint, including the first dial.
+    /// Disposing the lifecycle ends the wait; there is no separate cancellation token.
+    /// </summary>
+    Task ConnectWhenEndpointAuthorizedAsync();
 }
 
 /// <summary>

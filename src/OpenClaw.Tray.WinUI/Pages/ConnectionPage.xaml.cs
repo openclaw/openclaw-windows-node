@@ -2059,13 +2059,6 @@ public sealed partial class ConnectionPage : Page
         RefreshFromSnapshot(_lastSnapshot);
     }
 
-    private void OnEnterAddGatewayScan(object sender, RoutedEventArgs e)
-    {
-        // Legacy entry point — Scan no longer lives in the Add form.
-        // Route to the canonical scan-from-gateways flow instead.
-        OnScanGatewaysClicked(sender, e);
-    }
-
     private void OnAddBack(object sender, RoutedEventArgs e)
     {
         _editingGatewayId = null;
@@ -2678,6 +2671,20 @@ public sealed partial class ConnectionPage : Page
         if (rec == null) return;
         try
         {
+            // An SSH-tunnel record must use the tray launcher, which sends credentials only after its own ssh
+            // owns the local forward. Do not start a second tunnel for an inactive record.
+            if (rec.SshTunnel is not null)
+            {
+                if (_gatewayRegistry?.GetActive()?.Id == rec.Id)
+                {
+                    await ((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedProfileId: rec.Id);
+                    return;
+                }
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardSshTunnelInactive"));
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
             {
                 var provenanceService = CurrentApp.ManagedLocalPortProvenance;
@@ -2709,6 +2716,17 @@ public sealed partial class ConnectionPage : Page
                 return;
             }
 
+            // Same dispatch guard as the tray launcher: hold the lifecycle lease through the launch, and
+            // never send a direct record's token to a loopback port an ssh forward may still hold.
+            using var dispatchLease = GatewayDashboardLauncher.TryAcquireDirectDispatch(
+                url, CurrentApp.TryAcquireDashboardDispatchLease, CurrentApp.IsDashboardPortForwardedBySsh);
+            if (dispatchLease is null ||
+                !GatewayDashboardLauncher.IsUnchangedDirectRecord(rec, _gatewayRegistry?.GetById(gwId)))
+            {
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardDispatchBlocked"));
+                return;
+            }
             await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url));
         }
         catch (Exception ex)
@@ -3191,15 +3209,6 @@ public sealed partial class ConnectionPage : Page
     }
 
     /// <summary>
-    /// Legacy entry point — kept for the now-inert Add form Scan-pane
-    /// "Start scan" button. Routes to the canonical scan flow.
-    /// </summary>
-    private void OnAddScanStart(object sender, RoutedEventArgs e)
-    {
-        _ = RunScanForGatewaysAsync();
-    }
-
-    /// <summary>
     /// Run mDNS / LAN discovery once and populate the Gateways-section
     /// "Discovered" list (and the Welcome panel's mirror, if visible).
     /// Scan button toggles between Scan / Stop while in progress.
@@ -3318,11 +3327,6 @@ public sealed partial class ConnectionPage : Page
         ShowAddPane("direct");
         RefreshFromSnapshot(_lastSnapshot);
     }
-
-    // Legacy [Use this] handler — replaced by [Add] above. Kept inert in
-    // case any legacy XAML still binds it.
-    private void OnScanResultUseThis(object sender, RoutedEventArgs e)
-        => OnAddDiscoveredGateway(sender, e);
 
     // ─── Connection lifecycle handlers (preserved verbatim semantics) ─
 

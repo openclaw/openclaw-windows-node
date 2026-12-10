@@ -3295,17 +3295,11 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Goedkeuring voor uitvoering vereist</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Opdrachtgoedkeuring aangevraagd</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>Goedkeuring is nodig om de onderstaande opdracht uit te voeren op deze Windows-companion. Sta eenmalig toe om door te gaan, sta altijd toe om deze opdracht te onthouden, of weiger om te annuleren.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Eenmalig toestaan geldt alleen voor deze aanvraag. Altijd toestaan slaat waar mogelijk een exacte toestaan-regel op.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Goedkeuring {0} ingediend voor {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Verbinden met gateway…</value>
@@ -5292,6 +5286,12 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Dit opgeslagen gatewayadres kan het dashboard niet openen. Bewerk de opgeslagen gateway en gebruik een http-, https-, ws- of wss-adres.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>Het dashboard is niet geopend, omdat er een gatewaywijziging bezig is of een SSH-tunnel dit adres nog gebruikt. Probeer het zo opnieuw.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>Deze opgeslagen gateway gebruikt een SSH-tunnel die niet actief is, dus het dashboard is niet geopend. Maak eerst verbinding met deze gateway.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Verbinding mislukt</value>
   </data>
@@ -5690,6 +5690,30 @@ Open Kanalen in het webdashboard.</value>
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>verouderde configuratiehash</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Verborgen lijstwaarden</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Deze lijsten bevatten verborgen waarden die naar een andere positie zouden verschuiven of niet van elkaar te onderscheiden zijn: {0}. De gateway herstelt verborgen waarden op basis van hun positie, dus opslaan kan een opgeslagen geheim aan het verkeerde item koppelen. Uw bewerkingen blijven behouden. Verwijder alle verborgen waarden uit die lijsten en voer de waarden die u wilt behouden opnieuw in, of verwijder uw wijzigingen.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Deze gatewayversie kan geen items uit deze lijsten verwijderen. Uw bewerkingen blijven behouden. Werk de gateway bij en sla daarna opnieuw op.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Deze lijsten zijn op de gateway gewijzigd nadat u ze bewerkte, of bevatten verborgen waarden die niet kunnen worden vergeleken: {0}. Uw bewerkingen blijven behouden, maar als u ze nu opslaat, kunnen elders toegevoegde items worden verwijderd. Open de sectie waarin u de bewerking hebt gemaakt, selecteer Sectie resetten en bewerk die lijsten daarna opnieuw. Uw bewerkingen in andere secties blijven behouden.</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Sla deze lijstwijzigingen afzonderlijk op: {0}. Als u een item uit een van deze lijsten verwijdert, wordt die lijst in elk item vervangen, waardoor wijzigingen die in de andere zijn samengevoegd ongedaan worden gemaakt. Uw bewerkingen blijven behouden. Verwijder de andere wijzigingen in deze lijsten, sla de verwijdering op en breng ze daarna opnieuw aan.</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Herstel dubbele id&apos;s voordat u opslaat: {0}. Als u een item verwijdert, wordt deze hele lijst vervangen, en een vervangen lijst wordt niet gecontroleerd op items met dezelfde id. Uw wijzigingen blijven bewaard. Geef elk item een unieke id en sla opnieuw op.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>Deze lijsten kunnen niet vanaf deze pagina worden opgeslagen: {0}. De gateway kan deze lijstpaden anders lezen (bijvoorbeeld een instellingsnaam met een punt, een haakje of een spatie aan de rand), waardoor de gateway de verkeerde lijst of geen lijst kan vervangen. Uw bewerkingen blijven behouden. Maak het verwijderen uit deze lijsten ongedaan en sla opnieuw op.</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Deze niet-opgeslagen wijzigingen zijn gemaakt voor een andere gateway dan de gateway die nu is verbonden, dus ze zijn niet opgeslagen. Uw wijzigingen blijven bewaard. Maak opnieuw verbinding met die gateway om ze op te slaan, of verwijder ze.</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Opslaan mislukt</value>
@@ -6472,6 +6496,31 @@ Open Kanalen in het webdashboard.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 bericht in wachtrij</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Gekopieerd</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Kopiëren mislukt</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Openen in de standaardbrowser</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Openen in zijpaneel</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Link kopiëren</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Webbrowser</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Linkvoorbeeld laden</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Dit voorbeeld is niet beschikbaar</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Opgeslagen informatie wordt getoond</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Terug</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Vooruit</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Opnieuw laden</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Openen in de standaardbrowser</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Link kopiëren</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Ga</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>De browser in de app kan niet worden gestart.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>De browser in de app reageert niet meer. Open de pagina in de standaardbrowser.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Downloads zijn niet beschikbaar in de browser in de app. Open de pagina in de standaardbrowser om te downloaden.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>De browser in de app ondersteunt maximaal 10 tabbladen. Open deze pagina in de standaardbrowser.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Voer een HTTP- of HTTPS-adres in.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows kan de link niet openen.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>De link kan niet worden gekopieerd.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Links openen in de standaardbrowser</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Chatlinks buiten Companion openen in plaats van in het zijpaneel.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Linkvoorbeelden tonen bij aanwijzen</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Een klein voorbeeld ophalen en tonen nadat je een chatlink aanwijst.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Denkinspanning</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Sneller</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Grondiger</value></data>
@@ -10340,6 +10389,7 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Vernieuwen</value></data>
   <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>Dashboard</value></data>
   <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>Zijpaneel weergeven</value></data>
+  <data name="WorkspaceShell_SessionDetails" xml:space="preserve"><value>Gegevens</value></data>
   <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>Zijpaneel minimaliseren</value></data>
   <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>Zijpaneel uitvouwen</value></data>
   <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>Gesplitste weergave herstellen</value></data>
@@ -10347,6 +10397,58 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>Bestanden die deze sessie heeft bewerkt of gelezen.</value></data>
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Volg gedelegeerd werk vanuit dit gesprek.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets en tabbladen die deze sessie heeft gepubliceerd.</value></data>
+  <data name="Chat_SessionDetails_Title" xml:space="preserve"><value>Sessiegegevens</value></data>
+  <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Omgeving</value></data>
+  <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Opslagplaats</value></data>
+  <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Vertakking</value></data>
+  <data name="Chat_SessionDetails_People" xml:space="preserve"><value>Personen</value></data>
+  <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Eigenaar</value></data>
+  <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Aangemaakt door</value></data>
+  <data name="Chat_SessionDetails_PersonParticipant" xml:space="preserve"><value>Deelnemer</value></data>
+  <data name="Chat_SessionDetails_DiffSummary" xml:space="preserve"><value>{0} toevoegingen, {1} verwijderingen</value></data>
+  <data name="Chat_SessionDetails_ChildRosterPartial" xml:space="preserve"><value>Mogelijk worden niet alle subagenten weergegeven.</value></data>
+  <data name="Chat_SessionDetails_Subagents" xml:space="preserve"><value>Subagenten</value></data>
+  <data name="Chat_SessionDetails_Processes" xml:space="preserve"><value>Processen</value></data>
+  <data name="Chat_SessionDetails_Process" xml:space="preserve"><value>Proces</value></data>
+  <data name="Chat_SessionDetails_Started" xml:space="preserve"><value>Gestart</value></data>
+  <data name="Chat_SessionDetails_ProcessListTruncated" xml:space="preserve"><value>De proceslijst is onvolledig.</value></data>
+  <data name="Chat_SessionDetails_Outputs" xml:space="preserve"><value>Uitvoer</value></data>
+  <data name="Chat_SessionDetails_ShowSection" xml:space="preserve"><value>Weergeven {0}</value></data>
+  <data name="Chat_SessionDetails_HideSection" xml:space="preserve"><value>Verbergen {0}</value></data>
+  <data name="Chat_SessionDetails_Retry" xml:space="preserve"><value>Opnieuw proberen</value></data>
+  <data name="Chat_SessionDetails_OutputListPartial" xml:space="preserve"><value>Er zijn mogelijk meer resultaten beschikbaar.</value></data>
+  <data name="Chat_SessionDetails_Progress" xml:space="preserve"><value>Taakvoortgang</value></data>
+  <data name="Chat_SessionDetails_Automations" xml:space="preserve"><value>Automatiseringen</value></data>
+  <data name="Chat_SessionDetails_AutomationPaused" xml:space="preserve"><value>Onderbroken</value></data>
+  <data name="Chat_SessionDetails_AutomationRunning" xml:space="preserve"><value>Wordt uitgevoerd</value></data>
+  <data name="Chat_SessionDetails_AutomationNeedsAttention" xml:space="preserve"><value>Vereist aandacht</value></data>
+  <data name="Chat_SessionDetails_NextRun" xml:space="preserve"><value>Volgende uitvoering</value></data>
+  <data name="Chat_SessionDetails_AutomationListPartial" xml:space="preserve"><value>De lijst met automatiseringen is onvolledig.</value></data>
+  <data name="Chat_SessionDetails_Runtime" xml:space="preserve"><value>Uitvoeringsstatus</value></data>
+  <data name="Chat_SessionDetails_ProgressStepCompleted" xml:space="preserve"><value>Voltooid</value></data>
+  <data name="Chat_SessionDetails_ProgressStepInProgress" xml:space="preserve"><value>Bezig</value></data>
+  <data name="Chat_SessionDetails_ProgressStepPending" xml:space="preserve"><value>In behandeling</value></data>
+  <data name="Chat_SessionDetails_ProgressPaused" xml:space="preserve"><value>Gepauzeerd</value></data>
+  <data name="Chat_SessionDetails_ProgressRefresh" xml:space="preserve"><value>Voortgang vernieuwen</value></data>
+  <data name="Chat_SessionDetails_ProgressClear" xml:space="preserve"><value>Voortgang wissen</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshing" xml:space="preserve"><value>Vernieuwen…</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>Vernieuwen is niet bevestigd. Opnieuw proberen gebruikt hetzelfde verzoek.</value></data>
+  <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>De voortgangsactie is niet bevestigd. De nieuwste kaart wordt gecontroleerd.</value></data>
+  <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Laden…</value></data>
+  <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>Je hebt geen toestemming om dit te bekijken.</value></data>
+  <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>Deze informatie is niet beschikbaar.</value></data>
+  <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Deze informatie kan niet worden geladen.</value></data>
+  <data name="Chat_SessionDetails_Changes" xml:space="preserve"><value>Wijzigingen</value></data>
+  <data name="Chat_SessionDetails_ShowMore" xml:space="preserve"><value>Nog {0} weergeven</value></data>
+  <data name="Chat_SessionDetails_ShowLess" xml:space="preserve"><value>Minder weergeven</value></data>
+  <data name="Chat_SessionDetails_ViewAll" xml:space="preserve"><value>Alles weergeven</value></data>
+  <data name="Chat_SessionDetails_AutomationShowMore" xml:space="preserve"><value>Meer weergeven</value></data>
+  <data name="Chat_SessionDetails_AllSubagents" xml:space="preserve"><value>Alle subagenten</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunning" xml:space="preserve"><value>{0} subagenten actief</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunningOne" xml:space="preserve"><value>1 subagent actief</value></data>
+  <data name="Chat_SessionDetails_PlanSteps" xml:space="preserve"><value>{0} van {1} stappen</value></data>
+  <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>Personen: {0}.</value></data>
+  <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>Nog {0} deelnemers</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Er zijn nog geen panelen beschikbaar voor dit gesprek.</value></data>
   <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>De opgeslagen route voor Lokale AI kon niet worden geverifieerd. Behoud het eindpunt en herstel de oorspronkelijke Gateway.</value></data>
   <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>De Gateway heeft de providerconfiguratie voor Lokale AI geweigerd; er is niets weggeschreven. Werk de OpenClaw Gateway bij en probeer het opnieuw.</value></data>
