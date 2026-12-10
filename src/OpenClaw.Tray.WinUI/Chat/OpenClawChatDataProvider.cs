@@ -26,11 +26,6 @@ internal static class LocalizationHelper
     public static string GetString(string resourceKey) => resourceKey switch
     {
         "Chat_TruncationMarkerFormat" => " … [{0} bytes truncated]",
-        "Chat_Permission_Allow" => "Allow once",
-        "Chat_Permission_AllowAlways" => "Always allow",
-        "Chat_Permission_Deny" => "Deny once",
-        "Chat_Permission_CommandApprovalTitle" => "Command approval requested",
-        "Chat_Permission_ResultSubmittedFormat" => "Approval {0} submitted for {1}.",
         "Chat_Error_SendReturnedStatusFormat" => "Gateway returned send status '{0}'.",
         "Chat_Error_SendFailedFormat" => "Send failed: {0}",
         "TimeAgo_JustNow" => "Just now",
@@ -1331,27 +1326,6 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         ClearPendingPermissionAndPublish(threadId, expectedRequestId: requestId,
             decision: ChatDecisionForApprovalAction(decision));
     }
-
-    private static string FormatApprovalResult(string decision, string detail, string requestId)
-        => string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            LocalizationHelper.GetString("Chat_Permission_ResultSubmittedFormat"),
-            LabelForApprovalAction(decision),
-            string.IsNullOrWhiteSpace(detail) ? requestId : detail);
-
-    private static string LabelForApprovalAction(string decision)
-    {
-        if (string.Equals(decision, ChatPermissionActionKeys.AllowAlways, StringComparison.OrdinalIgnoreCase))
-            return LocalizationHelper.GetString("Chat_Permission_AllowAlways");
-        if (string.Equals(decision, ChatPermissionActionKeys.AllowOnce, StringComparison.OrdinalIgnoreCase))
-            return LocalizationHelper.GetString("Chat_Permission_Allow");
-        return LocalizationHelper.GetString("Chat_Permission_Deny");
-    }
-
-    private static ChatTone ApprovalToneForDecision(string decision)
-        => string.Equals(decision, ChatPermissionActionKeys.Deny, StringComparison.OrdinalIgnoreCase)
-            ? ChatTone.Warning
-            : ChatTone.Success;
 
     private string NormalizeApprovalAction(string? action)
     {
