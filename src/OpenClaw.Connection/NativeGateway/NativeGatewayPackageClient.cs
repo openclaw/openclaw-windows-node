@@ -11,6 +11,9 @@ public sealed class NativeGatewayPackageClient
 {
     public const string IsolatedContract = "isolated-session-v1";
 
+    private const int MaxFailureDetailLength = 1024;
+    private const string GenericPackageFailure =
+        "The Gateway package could not complete the request. Run clawctl status and retry.";
     private static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromMinutes(3);
 
     /// <summary>
@@ -194,23 +197,36 @@ public sealed class NativeGatewayPackageClient
         using JsonDocument document = Parse(result, "gateway-service status");
         JsonElement root = document.RootElement;
         RequireIntegration(root, "gateway-service status");
+        bool reportedFailure = ReportsFailure(root);
+        string? failure = reportedFailure ? ReadFailureMessage(root) : null;
+        if (reportedFailure &&
+            (!root.TryGetProperty("gateway", out var reported) || reported.ValueKind == JsonValueKind.Null))
+            throw new NativeGatewayContractException(failure ?? GenericPackageFailure);
         JsonElement gateway = RequiredObject(root, "gateway");
+        var maintenance = ReadMaintenance(gateway, _logger);
+        if (maintenance is not null)
+            throw new NativeGatewayMaintenanceException(maintenance, ReadRecoveryCapabilities(root, package.Version, _logger));
         string state = RequiredString(gateway, "state");
         if (state is not ("running" or "not-started" or "stopped" or "starting" or "unhealthy" or "unknown"))
-            throw new InvalidOperationException("The Gateway package reported an unsupported lifecycle state.");
-        if (state == "running" && result.ExitCode != 0)
-            throw PackageError(root);
+            throw new NativeGatewayContractException(failure ?? "The Gateway package reported an unknown lifecycle state.");
+        if (state == "running")
+            RequireSuccess(root, result.ExitCode, reportLifecycleFailure: true);
         string? sessionState = OptionalState(root, "session",
-            ["not-configured", "running", "stale", "unavailable", "failed", "unusable", "unknown"]);
+            ["not-configured", "running", "stale", "unavailable", "failed", "unusable", "unknown"], failure);
         string? readinessState = OptionalState(gateway, "readiness",
-            ["absent", "not-ready", "startup-eligible", "unavailable", "unknown"]);
+            ["absent", "not-ready", "startup-eligible", "unavailable", "unknown"], failure);
         string? readinessReason = OptionalString(gateway, "readiness", "reason");
         bool supportsLaunch = SupportsLaunchReceipts(root);
         IsolatedGatewayLaunch? launch = ReadLaunch(root, supportsLaunch);
         if (state != "running")
             return new IsolatedGatewayStatus(
                 state, null, null, [], sessionState, readinessState, readinessReason)
-                { SupportsLaunchReceipts = supportsLaunch, Launch = launch };
+                {
+                    SupportsLaunchReceipts = supportsLaunch,
+                    Launch = launch,
+                    ReportedFailure = reportedFailure,
+                    FailureDetail = failure
+                };
 
         // The package omits the port when several owned listeners leave its endpoint ambiguous.
         int? port = gateway.TryGetProperty("port", out _) ? RequiredInt(gateway, "port") : null;
@@ -244,7 +260,10 @@ public sealed class NativeGatewayPackageClient
             throw new InvalidOperationException("The Gateway package did not attribute the observed port to its session.");
         return new IsolatedGatewayStatus(
             state, port, sid, listeners, sessionState, readinessState, readinessReason)
-            { SupportsLaunchReceipts = supportsLaunch, Launch = launch };
+            {
+                SupportsLaunchReceipts = supportsLaunch,
+                Launch = launch
+            };
     }
 
     public async Task<IsolatedGatewayLaunch> StartAsync(
@@ -257,11 +276,55 @@ public sealed class NativeGatewayPackageClient
         using var document = Parse(result, "gateway-service start");
         var root = document.RootElement;
         RequireIntegration(root, "gateway-service start");
+        ThrowIfMaintenance(root, package.Version, _logger);
+        RequireSuccess(root, result.ExitCode, reportLifecycleFailure: true);
         if (!SupportsLaunchReceipts(root)) throw Unsupported();
         var launch = ReadLaunch(root, true, requireDisposition: true) ?? throw Unsupported();
         if (launch.Disposition == "created" && launch.AttemptId != attemptId) throw Unsupported();
-        RequireSuccess(root, result.ExitCode);
         return launch;
+    }
+
+    public async Task<NativeGatewayPassiveStatus> GetPassiveRecoveryStatusAsync(
+        NativeGatewayPackage package, CancellationToken cancellationToken)
+    {
+        var result = await InvokeAsync(
+            package, ["status", "--passive", "--json"], null, cancellationToken).ConfigureAwait(false);
+        using var document = Parse(result, "status --passive");
+        JsonElement root = document.RootElement;
+        RequireIntegration(root, "status");
+        var capabilities = ReadRecoveryCapabilities(root, package.Version, _logger);
+        if (capabilities is not { Version: 1, PassiveStatus: true })
+            throw UnsupportedRecovery();
+        JsonElement host = RequiredObject(root, "host");
+        if (RequiredInt(host, "version") != 1 || RequiredString(host, "observation") != "cannot-inspect")
+            throw UnsupportedRecovery();
+
+        string reason = RequiredString(host, "reason");
+        if (result.ExitCode == 1 && ReportsFailure(root))
+        {
+            return new(reason switch
+            {
+                "lifecycle-busy" => NativeGatewayHostRecord.LifecycleBusy,
+                "setup-required" => NativeGatewayHostRecord.SetupRequired,
+                "target-changed" => NativeGatewayHostRecord.TargetChanged,
+                "host-record-unreadable" => NativeGatewayHostRecord.Unreadable,
+                _ => throw UnsupportedRecovery(),
+            });
+        }
+
+        RequireSuccess(root, result.ExitCode);
+        if (reason != "records-only" || RequiredString(host, "sessionState") != "recorded")
+            throw UnsupportedRecovery();
+
+        // expectedRunning is the saved autostart preference, not a process observation.
+        bool? expected = ReadOptionalBoolean(host, "expectedRunning");
+        return new((RequiredString(host, "gatewayState"), expected) switch
+        {
+            ("not-recorded", null) => NativeGatewayHostRecord.NotRecorded,
+            ("launch-recorded", not null) => NativeGatewayHostRecord.LaunchRecorded,
+            ("last-observed", not null) => NativeGatewayHostRecord.LastObserved,
+            _ => throw UnsupportedRecovery(),
+        }, expected);
     }
 
     public async Task StopAsync(
@@ -331,7 +394,7 @@ public sealed class NativeGatewayPackageClient
             package, ["gateway-service", operation, "--json"], null, cancellationToken).ConfigureAwait(false);
         using JsonDocument document = Parse(result, $"gateway-service {operation}");
         RequireIntegration(document.RootElement, $"gateway-service {operation}");
-        RequireSuccess(document.RootElement, result.ExitCode);
+        RequireSuccess(document.RootElement, result.ExitCode, reportLifecycleFailure: operation == "start");
     }
 
     private static JsonDocument Parse(NativeGatewayCommandResult result, string command)
@@ -352,6 +415,115 @@ public sealed class NativeGatewayPackageClient
                 "The Gateway package did not return a supported JSON contract. Update the Gateway MSIX.", ex);
         }
     }
+
+    private static NativeGatewayRecoveryCapabilities? ReadRecoveryCapabilities(
+        JsonElement root, string packageVersion, IOpenClawLogger logger)
+    {
+        JsonElement integration = RequiredObject(root, "integration");
+        if (!integration.TryGetProperty("gatewayRecovery", out JsonElement advertised))
+            return null;
+
+        try
+        {
+            if (advertised.ValueKind != JsonValueKind.Object)
+                throw UnsupportedRecovery();
+            int version = RequiredInt(advertised, "version");
+            if (version != 1)
+                throw UnsupportedRecovery();
+            return new NativeGatewayRecoveryCapabilities(version, RequiredBoolean(advertised, "passiveStatus"), packageVersion);
+        }
+        catch (InvalidOperationException)
+        {
+            logger.Warn("The Gateway package advertised an invalid recovery capability; recovery is unavailable.");
+            return null;
+        }
+    }
+
+    private static NativeGatewayMaintenanceNotice? ReadMaintenance(
+        JsonElement gateway, IOpenClawLogger logger)
+    {
+        if (!gateway.TryGetProperty("maintenance", out JsonElement value))
+            return null;
+
+        try
+        {
+            if (value.ValueKind != JsonValueKind.Object || RequiredInt(value, "version") != 1)
+                throw UnsupportedRecovery();
+            string direction = RequiredString(value, "direction");
+            string action = RequiredString(value, "action");
+            if (direction is not ("older" or "newer" or "unknown") ||
+                action is not ("repair" or "upgrade" or "diagnostics"))
+                throw UnsupportedRecovery();
+            if (direction == "newer" && action != "upgrade" ||
+                direction == "unknown" && action != "diagnostics")
+                throw UnsupportedRecovery();
+
+            JsonElement storesElement = RequiredArray(value, "stores");
+            // The receipt can cover multiple agents with the same store kind.
+            const int maxMaintenanceStores = 1024;
+            if (storesElement.GetArrayLength() > maxMaintenanceStores)
+                throw UnsupportedRecovery();
+            var stores = new List<NativeGatewayMaintenanceStore>();
+            foreach (JsonElement store in storesElement.EnumerateArray())
+            {
+                if (store.ValueKind != JsonValueKind.Object)
+                    throw UnsupportedRecovery();
+                string kind = RequiredString(store, "kind");
+                int found = RequiredInt(store, "foundVersion");
+                int supported = RequiredInt(store, "supportedVersion");
+                if (kind is not ("agent" or "state") ||
+                    found < 0 || supported < 0 || found > supported && direction != "newer")
+                    throw UnsupportedRecovery();
+                stores.Add(new NativeGatewayMaintenanceStore(kind, found, supported));
+            }
+            return new NativeGatewayMaintenanceNotice(direction, stores, action);
+        }
+        catch (NativeGatewayContractException)
+        {
+            logger.Warn("The Gateway package reported an invalid maintenance receipt; typed recovery guidance is unavailable.");
+            throw;
+        }
+    }
+
+    private static void ThrowIfMaintenance(
+        JsonElement root, string packageVersion, IOpenClawLogger logger)
+    {
+        NativeGatewayRecoveryCapabilities? capabilities =
+            ReadRecoveryCapabilities(root, packageVersion, logger);
+        if (root.TryGetProperty("gateway", out JsonElement gateway) &&
+            gateway.ValueKind == JsonValueKind.Object &&
+            ReadMaintenance(gateway, logger) is { } maintenance)
+            throw new NativeGatewayMaintenanceException(maintenance, capabilities);
+    }
+
+    private static bool? ReadOptionalBoolean(JsonElement parent, string propertyName)
+    {
+        if (!parent.TryGetProperty(propertyName, out JsonElement value) ||
+            value.ValueKind == JsonValueKind.Null)
+            return null;
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw UnsupportedRecovery()
+        };
+    }
+
+    private static bool RequiredBoolean(JsonElement parent, string propertyName) =>
+        ReadOptionalBoolean(parent, propertyName) is bool result
+            ? result
+            : throw UnsupportedRecovery();
+
+    private static JsonElement RequiredArray(JsonElement parent, string propertyName)
+    {
+        if (!parent.TryGetProperty(propertyName, out JsonElement value) ||
+            value.ValueKind != JsonValueKind.Array)
+            throw UnsupportedRecovery();
+        return value;
+    }
+
+    private static NativeGatewayContractException UnsupportedRecovery() =>
+        new("The installed Gateway MSIX does not expose a supported recovery contract.");
 
     private static void RequireIntegration(JsonElement root, string command)
     {
@@ -404,14 +576,25 @@ public sealed class NativeGatewayPackageClient
     private static bool IsLegacyProofVersion(string version) =>
         version is "0.0.0.0" or "0.0.0.1";
 
-    private static void RequireSuccess(JsonElement root, int exitCode)
+    private static void RequireSuccess(JsonElement root, int exitCode, bool reportLifecycleFailure = false)
     {
         if (exitCode != 0 || !root.TryGetProperty("ok", out JsonElement ok) ||
             ok.ValueKind != JsonValueKind.True)
-            throw PackageError(root);
+        {
+            if (ReportsFailure(root))
+            {
+                string detail = ReadFailureMessage(root) ?? GenericPackageFailure;
+                if (reportLifecycleFailure) throw new NativeGatewayContractException(detail);
+                throw new InvalidOperationException(detail);
+            }
+            throw new InvalidOperationException(GenericPackageFailure);
+        }
     }
 
-    private static InvalidOperationException PackageError(JsonElement root)
+    private static bool ReportsFailure(JsonElement root) =>
+        root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False;
+
+    private static string? ReadFailureMessage(JsonElement root)
     {
         string? message = root.TryGetProperty("error", out JsonElement error) &&
             error.ValueKind == JsonValueKind.Object &&
@@ -419,8 +602,9 @@ public sealed class NativeGatewayPackageClient
             value.ValueKind == JsonValueKind.String
                 ? value.GetString()
                 : null;
-        return new InvalidOperationException(message ??
-            "The Gateway package could not complete the request. Run clawctl status and retry.");
+        if (string.IsNullOrWhiteSpace(message)) return null;
+        string detail = TokenSanitizer.SanitizeLogMessage(message).Trim().ReplaceLineEndings(" ");
+        return detail.Length <= MaxFailureDetailLength ? detail : detail[..MaxFailureDetailLength] + "...";
     }
 
     private static JsonElement RequiredObject(JsonElement element, string name)
@@ -438,7 +622,7 @@ public sealed class NativeGatewayPackageClient
     }
 
     private static string? OptionalState(
-        JsonElement parent, string objectName, string[] supported)
+        JsonElement parent, string objectName, string[] supported, string? failure)
     {
         if (!parent.TryGetProperty(objectName, out JsonElement value))
             return null;
@@ -447,8 +631,8 @@ public sealed class NativeGatewayPackageClient
         string state = RequiredString(value, "state");
         return supported.Contains(state)
             ? state
-            : throw new InvalidOperationException(
-                $"The Gateway package reported an unsupported {objectName} state.");
+            : throw new NativeGatewayContractException(failure ??
+                $"The Gateway package reported an unknown {objectName} state.");
     }
 
     private static string? OptionalString(JsonElement parent, string objectName, string propertyName)

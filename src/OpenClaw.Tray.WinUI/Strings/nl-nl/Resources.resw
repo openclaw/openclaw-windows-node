@@ -5217,6 +5217,66 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>Als u een SSH-tunnel gebruikt: bevestig dat deze actief is.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway vereist aandacht</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>Dit Gateway-pakket kan pas starten nadat de opgeslagen gegevens zijn gecontroleerd.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Waarom deze Gateway niet kan starten</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>Het schema van de opgeslagen gegevens is ouder dan dit gatewaypakket verwacht. Verzamel diagnostische gatewaygegevens voordat u herstel probeert.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>De opgeslagen gegevens zijn geschreven door een nieuwer Gateway-pakket. Werk OpenClaw bij voordat u deze Gateway start.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>De Gateway kon de versie van de opgeslagen gegevens niet controleren. Er is niet geprobeerd de gegevens te wijzigen.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>De Gateway kon niet veilig bepalen welke gegevensactie nodig is. Voor dit resultaat is geen automatische reparatie beschikbaar. Voer clawctl collect-logs uit om een lokaal archief met diagnostische gegevens te maken.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Hostgegevens bekijken</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>Deze controle leest opgeslagen hostgegevens en controleert niet of de gateway draait.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>Dit gatewaypakket ondersteunt het lezen van hostgegevens niet.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>De sessie is vastgelegd, maar er zijn geen gatewaygegevens gevonden. De huidige status is niet gecontroleerd.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>De sessie en een start van de gateway zijn vastgelegd. Dit zegt niet of de gateway nu draait.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>De sessie en een eerdere waarneming van de gateway zijn vastgelegd. De huidige status is niet gecontroleerd.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>Het pakket is bezig. Probeer de gegevens later opnieuw te lezen.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>Het pakket heeft geen sessie die klaar is voor inspectie.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>De gatewaygegevens horen niet bij de huidige sessie.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>Het pakket kon de opgeslagen gatewaygegevens niet lezen. Voer clawctl collect-logs uit om een lokaal archief met diagnostische gegevens te maken.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>De hostgegevens konden niet worden bevestigd. Probeer de controle opnieuw. Lukt het nog steeds niet, voer dan clawctl collect-logs uit om een lokaal archief met diagnostische gegevens te maken.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>Opgeslagen instelling: automatisch starten van de gateway staat aan.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>Opgeslagen instelling: automatisch starten van de gateway staat uit.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH-tunnel is uitgevallen.</value>
   </data>

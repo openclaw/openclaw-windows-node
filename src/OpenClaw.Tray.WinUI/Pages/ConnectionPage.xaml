@@ -627,6 +627,21 @@
                         <!-- Bullets — populated in code-behind by category -->
                         <StackPanel x:Name="RecoveryBulletsPanel" Spacing="6"/>
 
+                        <StackPanel x:Name="RecoveryGatewayMaintenanceActions"
+                                    Visibility="Collapsed" Spacing="8">
+                            <TextBlock x:Name="RecoveryGatewayMaintenanceStatusText"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       TextWrapping="Wrap"
+                                       AutomationProperties.AutomationId="RecoveryGatewayMaintenanceStatus"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                            <Button x:Uid="ConnectionPage_GatewayRecoveryCheckStatus"
+                                    x:Name="RecoveryGatewayCheckStatusButton"
+                                    HorizontalAlignment="Left"
+                                    Content="Check host records"
+                                    Click="OnCheckGatewayRecoveryStatus"
+                                    AutomationProperties.AutomationId="RecoveryGatewayCheckStatus"/>
+                        </StackPanel>
+
                         <!-- Tunnel diag block (only when SSH tunnel involved) -->
                         <Border x:Name="RecoveryTunnelBlock" Visibility="Collapsed"
                                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"

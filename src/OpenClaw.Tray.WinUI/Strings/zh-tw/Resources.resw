@@ -5216,6 +5216,66 @@
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>如果使用 SSH 通道：確認其已啟動。</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway 需要處理</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>檢查儲存的資料之前，此 Gateway 套件無法啟動。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>此 Gateway 無法啟動的原因</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>已儲存資料的結構版本低於此閘道套件所預期的版本。請先收集閘道診斷資訊，再嘗試修復。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>儲存的資料是由較新的 Gateway 套件寫入。請先更新 OpenClaw，再啟動此 Gateway。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Gateway 無法驗證儲存資料的版本。它尚未嘗試變更資料。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Gateway 無法安全判斷所需的資料作業。此結果不支援自動修復。請執行 clawctl collect-logs 建立本機診斷封存檔。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>查看主機記錄</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>這項檢查只會讀取已儲存的主機記錄，不會檢查閘道是否正在執行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>此閘道套件不支援讀取主機記錄。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>工作階段已記錄，但找不到閘道記錄。未檢查即時狀態。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>已記錄工作階段與一次閘道啟動，但這不代表閘道目前正在執行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>已記錄工作階段與先前觀察到的閘道狀態。未檢查即時狀態。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>套件忙碌中。請稍後再查看記錄。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>套件沒有可供檢查的就緒工作階段。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>閘道記錄與目前的工作階段不符。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>套件無法讀取已儲存的閘道記錄。請執行 clawctl collect-logs 建立本機診斷封存檔。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>無法確認主機記錄。請再試一次。如果仍然失敗，請執行 clawctl collect-logs 建立本機診斷封存檔。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>已儲存的設定：已開啟閘道自動啟動。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>已儲存的設定：已關閉閘道自動啟動。</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH 通道已中斷。</value>
   </data>

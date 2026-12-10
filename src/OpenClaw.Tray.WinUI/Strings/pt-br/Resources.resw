@@ -5193,6 +5193,66 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>Se estiver usando túnel SSH: confirme se ele está ativo.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>O Gateway precisa de atenção</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>Este pacote do Gateway não pode iniciar até que os dados armazenados sejam verificados.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Por que este Gateway não pode iniciar</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>O esquema dos dados salvos é mais antigo do que este pacote do Gateway espera. Colete os diagnósticos do Gateway antes de tentar um reparo.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>Os dados armazenados foram gravados por um pacote mais recente do Gateway. Atualize o OpenClaw antes de iniciar este Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>O Gateway não conseguiu verificar a versão dos dados armazenados. Ele não tentou alterar os dados.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>O Gateway não conseguiu identificar com segurança a ação necessária para os dados. Não há reparo automático disponível para este resultado. Execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Consultar registros do host</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>Esta verificação lê os registros salvos no host. Ela não verifica se o Gateway está em execução.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>Este pacote do Gateway não permite consultar os registros do host.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>A sessão está registrada, mas nenhum registro do Gateway foi encontrado. O estado atual não foi verificado.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>A sessão e uma inicialização do Gateway estão registradas. Isso não indica se o Gateway está em execução agora.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>A sessão e uma observação anterior do Gateway estão registradas. O estado atual não foi verificado.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>O pacote está ocupado. Tente consultar os registros mais tarde.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>O pacote não tem uma sessão pronta para inspeção.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>O registro do Gateway não corresponde à sessão atual.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>O pacote não conseguiu ler o registro salvo do Gateway. Execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>Não foi possível confirmar os registros do host. Tente verificar novamente. Se a falha persistir, execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>Configuração salva: inicialização automática do Gateway ativada.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>Configuração salva: inicialização automática do Gateway desativada.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>O túnel SSH está inativo.</value>
   </data>

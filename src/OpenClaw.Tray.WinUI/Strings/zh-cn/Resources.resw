@@ -5216,6 +5216,66 @@
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>如果使用 SSH 隧道：确认其已启动。</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway 需要处理</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>检查存储的数据之前，此 Gateway 包无法启动。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>此 Gateway 无法启动的原因</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>已存储数据的架构版本低于此网关软件包要求的版本。请先收集网关诊断信息，再尝试修复。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>存储的数据由较新版本的 Gateway 包写入。请先更新 OpenClaw，再启动此 Gateway。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Gateway 无法验证存储数据的版本。它尚未尝试更改数据。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Gateway 无法安全确定所需的数据操作。此结果不支持自动修复。请运行 clawctl collect-logs 创建本地诊断归档。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>查看主机记录</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>此检查只读取已保存的主机记录，不会检查网关是否正在运行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>此网关软件包不支持读取主机记录。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>会话已记录，但未找到网关记录。未检查实时状态。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>已记录会话和一次网关启动，但这并不表示网关当前正在运行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>已记录会话和之前观测到的网关状态。未检查实时状态。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>软件包正忙。请稍后再查看记录。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>软件包没有可供检查的就绪会话。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>网关记录与当前会话不匹配。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>软件包无法读取已保存的网关记录。请运行 clawctl collect-logs 创建本地诊断归档。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>无法确认主机记录。请重试。如果仍然失败，请运行 clawctl collect-logs 创建本地诊断归档。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>已保存的设置：网关自动启动已开启。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>已保存的设置：网关自动启动已关闭。</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH 隧道已断开。</value>
   </data>

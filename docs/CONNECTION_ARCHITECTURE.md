@@ -994,6 +994,30 @@ For an app-owned setup-managed local WSL gateway (`WslKeepAlivePolicy.IsSetupMan
 
 `ManagedLocalGatewayRepairCoordinator` **probes before it restarts**: if the gateway is already reachable it just reconnects (the macOS "attach" path); only a genuinely-down gateway triggers a WSL distro restart (via `WslGatewayController`), a keepalive re-arm (`WslGatewayKeepAliveService.TryEnsureAsync`), and a reconnect. After any attempted restart, including a failed one (the forced restart terminates the distro and the keepalive with it), the coordinator makes a best-effort attempt to re-arm the keepalive, unless the repair was cancelled or the user had already stopped, disconnected, or switched away from the gateway when the re-arm began. For the native-vs-WSL collision case, `ManagedLocalGatewayPortProvenanceService` classifies listeners by address and proves process command line plus scheduled-task/profile lineage. Relayless mirrored networking is accepted only when complete Windows captures remain empty around positive expected-distro systemd MainPID proof. It automatically disables/stops only a fully proven obsolete native OpenClaw gateway; an unknown, incomplete, or conflicting listener is never trusted or killed and produces precise `LocalPortConflict` diagnostics. The shared lifecycle lease serializes that destructive work with manual WSL actions. Reconnect is **gateway-pinned, intent-aware, and cancellable** (`GatewayConnectionManager.ReconnectIfCurrentAsync(gatewayId, ct)`), so gateway switches, explicit Disconnect/Stop, and shutdown always win. Repair is single-flight, verifies success by a real operator connection to the same gateway, is per-gateway restart-budget-bounded, and never reads or logs credentials.
 
+### Store-packaged native Gateway data maintenance
+
+This recovery surface is separate from managed-local WSL Gateway repair. When
+an isolated native Gateway cannot start because its stored data needs
+maintenance, `NativeGatewayPackageClient` accepts only a versioned, typed
+`gateway.maintenance` receipt. Older data maps to repair guidance, newer data
+maps to package-update guidance, and an unknown data version maps to diagnostic
+guidance. The Connection page uses localized, fixed copy; package error text,
+paths and record identifiers are not rendered as maintenance facts.
+
+**Check host records** runs only for the active isolated Gateway when the installed
+package advertised version 1 passive status and the resolved package version still
+matches. Companion issues a bounded, read-only `status --passive --json` request.
+The [coordinated package implementation](https://github.com/openclaw/openclaw-windows-packaging/blob/74b37f108956fd20bfa98824a80334e17aa725c8/src/OpenClaw.Launcher/Gateway/GatewayPassiveInspection.cs)
+returns `records-only` with exit 0: the session is recorded, and the Gateway record
+is absent, records a launch, or records an earlier observation. A reported
+`expectedRunning` is the saved autostart setting, not evidence of a running process.
+
+Exit 1 with a typed refusal distinguishes a busy lifecycle lock, incomplete setup,
+a record for a different session, and an unreadable Gateway record. Other failures
+or unrecognized responses leave the records unconfirmed. Neither success nor refusal
+checks a live listener, inspects an operation journal, changes data, or authorizes a
+restart. Ordinary connection and pairing still require their own live checks.
+
 ## Client instance lifecycle
 
 **Operator client** (`OpenClawGatewayClient`): Single instance at a time, owned by `GatewayConnectionManager`. Created via `GatewayClientFactory.Create()`. Old instance disposed before creating new one. `OperatorClientChanged` event notifies consumers of swaps.

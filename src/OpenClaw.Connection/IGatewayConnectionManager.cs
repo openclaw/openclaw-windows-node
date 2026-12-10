@@ -1,4 +1,5 @@
 using OpenClaw.Shared;
+using OpenClaw.Connection.NativeGateway;
 
 namespace OpenClaw.Connection;
 
@@ -41,6 +42,11 @@ public interface IGatewayConnectionManager : IDisposable, IAsyncDisposable
     Task SwitchGatewayAsync(string gatewayId);
     void SetGatewayConnectionIntent(string gatewayId, bool shouldBeConnected);
     bool IsAutomaticReconnectAllowed(string gatewayId);
+
+    Task<NativeGatewayPassiveStatus?> GetNativeGatewayRecoveryStatusAsync(
+        string gatewayId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<NativeGatewayPassiveStatus?>(null);
 
     /// <summary>
     /// True while a user-initiated gateway lifecycle action (manual WSL start/stop/restart) is in

@@ -5216,6 +5216,66 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>Si vous utilisez un tunnel SSH : confirmez qu’il est actif.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Le Gateway nécessite une intervention</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>Ce package Gateway ne peut pas démarrer tant que ses données enregistrées n’ont pas été vérifiées.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Pourquoi ce Gateway ne peut pas démarrer</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>Le schéma des données enregistrées est plus ancien que celui attendu par ce paquet. Recueillez les diagnostics de la passerelle avant toute réparation.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>Les données enregistrées ont été écrites par un package Gateway plus récent. Mettez OpenClaw à jour avant de démarrer ce Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Le Gateway n’a pas pu vérifier la version des données enregistrées. Aucune modification des données n’a été tentée.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Le Gateway n’a pas pu déterminer en toute sécurité l’action nécessaire sur les données. Aucune réparation automatique n’est disponible pour ce résultat. Exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Consulter les données de l’hôte</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>Cette vérification lit les données enregistrées sur l’hôte sans vérifier si la passerelle fonctionne.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>Ce paquet de passerelle ne permet pas de consulter les données de l’hôte.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>La session est enregistrée, mais aucune donnée de passerelle n’a été trouvée. L’état actuel n’a pas été vérifié.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>La session et un lancement de la passerelle sont enregistrés. Cela ne signifie pas que la passerelle fonctionne actuellement.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>La session et une observation antérieure de la passerelle sont enregistrées. L’état actuel n’a pas été vérifié.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>Le paquet est occupé. Réessayez plus tard.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>Le paquet ne dispose pas d’une session prête à être examinée.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>Les données de la passerelle ne correspondent pas à la session actuelle.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>Le paquet n’a pas pu lire les données enregistrées de la passerelle. Exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>Impossible de confirmer les données de l’hôte. Réessayez. Si le problème persiste, exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>Paramètre enregistré : démarrage automatique de la passerelle activé.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>Paramètre enregistré : démarrage automatique de la passerelle désactivé.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>Le tunnel SSH est interrompu.</value>
   </data>

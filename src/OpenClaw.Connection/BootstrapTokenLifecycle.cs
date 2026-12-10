@@ -1,4 +1,5 @@
 using OpenClaw.Shared;
+using OpenClaw.Connection.NativeGateway;
 
 namespace OpenClaw.Connection;
 
@@ -7,7 +8,9 @@ internal readonly record struct EndpointCredentialAuthorization(
     GatewayErrorKind FailureKind,
     string Detail,
     EndpointOwnershipProof? OwnershipProof = null,
-    bool Retryable = false)
+    bool Retryable = false,
+    NativeGatewayMaintenanceNotice? Maintenance = null,
+    NativeGatewayRecoveryCapabilities? RecoveryCapabilities = null)
 {
     internal static EndpointCredentialAuthorization AllowedResult { get; } =
         new(true, GatewayErrorKind.Unknown, string.Empty);
