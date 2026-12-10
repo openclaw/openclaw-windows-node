@@ -279,43 +279,48 @@ internal static class ChatMarkdownPresentation
     }
 
     /// <summary>Only direct message blocks share rhythm; list and quote interiors remain untouched.</summary>
-    internal static Element MessageBlocks(Element element, bool compactSecondaryReading = false) =>
+    internal static Element MessageBlocks(Element element, bool compactSecondaryReading = false,
+        ChatMarkdownLinkActions? links = null) =>
         element is StackElement stack
             ? stack with
             {
                 // Compact thinking text keeps its tighter pre-web rhythm.
                 Spacing = compactSecondaryReading ? ChatVisuals.BlockGap : ChatVisuals.MessageBlockGap,
                 Children = stack.Children
-                    .Select((child, index) => ResetBlockEdges(StyleNestedTables(child), index == 0 || compactSecondaryReading))
+                    .Select((child, index) => ResetBlockEdges(StyleBlock(child, links),
+                        index != 0 && !compactSecondaryReading && s_headings.TryGetValue(child, out _)))
                     .ToArray(),
             }
-            : element;
+            : StyleBlock(element, links);
 
-    private static Element StyleNestedTables(Element element)
+    private static Element StyleBlock(Element element, ChatMarkdownLinkActions? links)
     {
         switch (element)
         {
+            case RichTextBlockElement rich when links is not null &&
+                rich.Paragraphs?.Any(p => p.Inlines.Any(i => i is RichTextHyperlink)) == true:
+                return rich.Set(links.Bind);
             case StackElement stack:
-                var stackChildren = StyleNestedTables(stack.Children);
+                var stackChildren = StyleChildren(stack.Children, links);
                 return stackChildren is null ? stack : stack with { Children = stackChildren };
             case GridElement grid:
-                var gridChildren = StyleNestedTables(grid.Children);
+                var gridChildren = StyleChildren(grid.Children, links);
                 return Table(gridChildren is null ? grid : grid with { Children = gridChildren });
             case BorderElement { Child: { } child } border:
-                var styledChild = StyleNestedTables(child);
+                var styledChild = StyleBlock(child, links);
                 return ReferenceEquals(child, styledChild) ? border : border with { Child = styledChild };
             default:
                 return element;
         }
     }
 
-    private static Element[]? StyleNestedTables(IReadOnlyList<Element> children)
+    private static Element[]? StyleChildren(IReadOnlyList<Element> children, ChatMarkdownLinkActions? links)
     {
         Element[]? styledChildren = null;
         for (var index = 0; index < children.Count; index++)
         {
             var child = children[index];
-            var styledChild = StyleNestedTables(child);
+            var styledChild = StyleBlock(child, links);
             if (ReferenceEquals(child, styledChild))
                 continue;
             styledChildren ??= children.ToArray();
@@ -325,10 +330,10 @@ internal static class ChatMarkdownPresentation
     }
 
     // The first and last blocks add no outer gap; only later headings keep their extra lead-in.
-    private static Element ResetBlockEdges(Element element, bool dropTop)
+    private static Element ResetBlockEdges(Element element, bool keepHeadingInset)
     {
         var margin = element.Modifiers?.Margin ?? new Thickness(0);
-        var top = !dropTop && s_headings.TryGetValue(element, out _) ? margin.Top : 0;
+        var top = keepHeadingInset ? margin.Top : 0;
         return element.Margin(margin.Left, top, margin.Right, 0);
     }
 
@@ -489,14 +494,17 @@ internal static class ChatMarkdownPresentation
         var label = string.IsNullOrWhiteSpace(language)
             ? Localized("Chat_Code_LanguageFallback", "code")
             : language.ToLowerInvariant();
-        var codeBody = (RichTextBlock(code) with { FontSize = ChatVisuals.CodeSize })
+        // Declare selection on the record: Reactor writes this non-nullable flag on
+        // every mount before setters run, and its pool keeps a returned RichTextBlock
+        // selectable, so a setter-only true flipped a recycled control off and back
+        // on and WinUI faulted releasing stale selection grippers mid-flip.
+        var codeBody = (RichTextBlock(code) with { FontSize = ChatVisuals.CodeSize, IsTextSelectionEnabled = true })
             .Set(text =>
             {
                 text.Style = (Style)Application.Current.Resources["ChatCodeTextStyle"];
                 ChatVisuals.ApplyCodeFont(text);
                 text.LineHeight = ChatVisuals.CodeLineHeight;
                 text.LineStackingStrategy = LineStackingStrategy.MaxHeight;
-                text.IsTextSelectionEnabled = true;
                 text.TextWrapping = TextWrapping.NoWrap;
                 ApplyCodeSyntax(text, code, language);
             })
@@ -656,13 +664,22 @@ internal static class ChatMarkdownPresentation
     }
 }
 
-internal sealed record ChatMarkdownProps(string? Text, Func<string, bool>? TryCopyCode, bool CompactSecondaryReading);
+internal sealed record ChatMarkdownProps(
+    string? Text, Func<string, bool>? TryCopyCode, bool CompactSecondaryReading,
+    Func<Uri, bool>? OnOpenInlineLink = null, Func<bool>? OpenChatLinksExternally = null,
+    Func<Uri, CancellationToken, Task<ChatMarkdownPreviewResult?>>? LoadLinkPreview = null,
+    Func<Uri, bool>? CanLoadLinkPreview = null,
+    ChatMarkdownLinkActionCallbacks? PreviewCallbacks = null);
 
 /// <summary>Mount through ReactorChatTimeline.BuildSafeMarkdown.</summary>
 internal sealed class ChatMarkdownView : Component<ChatMarkdownProps>
 {
     public override Element Render() =>
-        ReactorChatTimeline.RenderSafeMarkdown(Props.Text, Props.TryCopyCode, Props.CompactSecondaryReading);
+        ReactorChatTimeline.RenderSafeMarkdown(Props.Text, Props.TryCopyCode, Props.CompactSecondaryReading,
+            new ChatMarkdownLinkActions(Props.TryCopyCode,
+                uri => global::Windows.System.Launcher.LaunchUriAsync(uri).AsTask(),
+                Props.OnOpenInlineLink, Props.OpenChatLinksExternally,
+                Props.LoadLinkPreview, Props.CanLoadLinkPreview, Props.PreviewCallbacks));
 }
 
 internal sealed record ChatMarkdownDisclosureProps(

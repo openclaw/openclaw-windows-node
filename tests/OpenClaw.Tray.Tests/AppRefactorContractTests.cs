@@ -627,12 +627,95 @@ public sealed class AppRefactorContractTests
         Assert.Contains("CreateDashboardLauncher(", method);
         var launcher = source[source.IndexOf("private GatewayDashboardLauncher CreateDashboardLauncher", StringComparison.Ordinal)..];
         launcher = launcher[..launcher.IndexOf("// ── IAppCommands", StringComparison.Ordinal)];
-        Assert.Contains("EnsureSshTunnelConfigured,", launcher);
+        Assert.Contains("EnsureDashboardSshTunnelConfigured,", launcher);
+        var ensure = source[source.IndexOf("private bool EnsureDashboardSshTunnelConfigured()", StringComparison.Ordinal)..];
+        ensure = ensure[..ensure.IndexOf("private GatewayDashboardTarget? ResolveDashboardTarget(", StringComparison.Ordinal)];
+        // The profile is read under the lifecycle lease by the tested launcher helper; legacy settings
+        // apply only without an active profile, and profile tunnels are Dashboard-owned (never auto-restarted).
+        AssertInOrder(ensure,
+            "GatewayDashboardLauncher.EnsureActiveProfileTunnel(",
+            "() => _gatewayRegistry?.GetActive(),",
+            "_connectionManager?.TryAcquireGatewayLifecycleLease()",
+            "StartDashboardProfileTunnel,",
+            "EnsureSshTunnelConfigured);",
+            "_sshTunnelService.EnsureStartedForDashboard(tunnel);");
+        Assert.DoesNotContain("_sshTunnelService.EnsureStarted(", ensure);
+        // Credential, tunnel and profile id come from one active-record read.
+        Assert.Contains("resolveTarget: () => ResolveDashboardTarget(setupCompletion)", launcher);
+        // Every dispatch holds the lifecycle lease through the launch and sees ssh-held ports, including
+        // an ssh process still exiting after Stop.
+        Assert.Contains("tryAcquireDispatchLease: TryAcquireDashboardDispatchLease,", launcher);
+        Assert.Contains("isLocalPortForwardedBySsh: IsDashboardPortForwardedBySsh);", launcher);
+        Assert.Contains("_connectionManager?.TryAcquireGatewayLifecycleLease()", launcher);
+        Assert.Contains("_sshTunnelService?.IsLocalPortForwarded(port) == true", launcher);
+        var target = launcher[launcher.IndexOf("private GatewayDashboardTarget? ResolveDashboardTarget(", StringComparison.Ordinal)..];
+        Assert.Contains("GatewayDashboardLauncher.ResolveTarget(_gatewayRegistry?.GetActive(),", target);
+        Assert.Contains("ResolveInteractiveCredential(active, setupCompletion)", target);
         Assert.Contains("new DashboardBrowser(", launcher);
         Assert.DoesNotContain("Process.Start", launcher);
         Assert.Contains("ShowDashboardLaunchFailureAsync", method);
+        Assert.Contains("cancellationToken: _dashboardShutdownCts.Token", method);
+        var shutdown = source[source.IndexOf("BeginShutdown: () =>", StringComparison.Ordinal)..];
+        Assert.Contains("_dashboardShutdownCts.Cancel();", shutdown[..shutdown.IndexOf("},", StringComparison.Ordinal)]);
         Assert.DoesNotContain("GatewayDashboardUrlBuilder.Build", method);
         Assert.DoesNotContain("Process.Start", method);
+    }
+
+    [Fact]
+    public void SavedDashboard_SshTunnelRecord_OpensOnlyThroughOwnershipCheckedLauncher()
+    {
+        var source = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs"));
+        var method = ExtractMethod(source, "OnSavedRowOpenDashboardAsync");
+
+        // Every SSH-tunnel record returns before the direct LaunchUriAsync: the active one through the
+        // tray launcher (which verifies ssh owns the forward), every inactive one is blocked.
+        var sshBranch = method[method.IndexOf("if (rec.SshTunnel is not null)", StringComparison.Ordinal)..];
+        sshBranch = sshBranch[..sshBranch.IndexOf("GatewayDashboardUrlBuilder.TryBuild(", StringComparison.Ordinal)];
+        sshBranch = sshBranch[..sshBranch.IndexOf("if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))", StringComparison.Ordinal)];
+        AssertInOrder(sshBranch,
+            "_gatewayRegistry?.GetActive()?.Id == rec.Id",
+            "((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedProfileId: rec.Id)",
+            "return;",
+            "CurrentApp.ShowTransientConnectionError(",
+            "LocalizationHelper.GetString(\"ConnectionPage_SavedDashboardSshTunnelInactive\")",
+            "return;");
+        // The inactive block must not depend on whether the record carries a token.
+        Assert.DoesNotContain("OperatorSharedGatewayToken", sshBranch);
+        Assert.DoesNotContain("LaunchUriAsync", sshBranch);
+        Assert.DoesNotContain("EnsureStarted", sshBranch);
+        Assert.True(method.IndexOf("if (rec.SshTunnel is not null)", StringComparison.Ordinal) <
+            method.IndexOf("Launcher.LaunchUriAsync(", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SavedDashboard_DirectRecord_DispatchesOnlyUnderTheSharedLeaseAndPortGuard()
+    {
+        var source = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs"));
+        var method = ExtractMethod(source, "OnSavedRowOpenDashboardAsync");
+
+        // The guard's behavior is covered by SavedRowDirectDispatch_HoldsTheLeaseAndRefusesAnSshHeldPort.
+        AssertInOrder(method,
+            "GatewayDashboardUrlBuilder.TryBuild(",
+            "using var dispatchLease = GatewayDashboardLauncher.TryAcquireDirectDispatch(",
+            "url, CurrentApp.TryAcquireDashboardDispatchLease, CurrentApp.IsDashboardPortForwardedBySsh);",
+            "if (dispatchLease is null ||",
+            "!GatewayDashboardLauncher.IsUnchangedDirectRecord(rec, _gatewayRegistry?.GetById(gwId))",
+            "LocalizationHelper.GetString(\"ConnectionPage_SavedDashboardDispatchBlocked\")",
+            "return;",
+            "Launcher.LaunchUriAsync(new Uri(url))");
+        Assert.Equal(1, CountOccurrences(method, "LaunchUriAsync("));
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+            count++;
+        return count;
     }
 
     [Fact]

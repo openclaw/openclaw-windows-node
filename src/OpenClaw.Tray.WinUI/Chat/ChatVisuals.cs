@@ -16,7 +16,9 @@ internal static class ChatVisuals
     private const double TextShimmerSweepMilliseconds = 900;
     private const double TextShimmerCycleMilliseconds = 1300;
     private sealed record ShimmerState(Storyboard Storyboard, object OriginalLocal, LinearGradientBrush Shimmer);
-    private static readonly ConditionalWeakTable<TextBlock, ShimmerState> s_shimmers = new();
+    // Native controls can outlive their managed wrappers. Keep lifecycle state on the native object.
+    private static readonly DependencyProperty TextShimmerStateProperty = DependencyProperty.RegisterAttached(
+        "TextShimmerState", typeof(object), typeof(ChatVisuals), new PropertyMetadata(null));
 
     internal static TextBlockElement WithTextShimmer(this TextBlockElement element, bool active) =>
         element.Set(text => TextShimmer(text, active))
@@ -53,6 +55,34 @@ internal static class ChatVisuals
         return null;
     }
 
+    /// <summary>
+    /// A stroked outline icon from 24-unit path data, scaled to <paramref name="size"/>.
+    /// <paramref name="style"/> names the Path style that supplies its stroke brush, unless
+    /// <paramref name="stroke"/> overrides it.
+    /// </summary>
+    internal static Element OutlineIcon(string data, string style, string automationId,
+        double size = 14, double strokeThickness = 1.75, Brush? stroke = null) =>
+        Factories.Viewbox(Factories.Path2D()
+                .StrokeThickness(strokeThickness)
+                .StrokeStartLineCap(PenLineCap.Round).StrokeEndLineCap(PenLineCap.Round)
+                .StrokeLineJoin(PenLineJoin.Round)
+                .Width(24).Height(24).Set(path =>
+                {
+                    var parsed = (Microsoft.UI.Xaml.Shapes.Path)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+                        $"<Path xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" Data=\"{data}\" />");
+                    // Geometry cannot belong to both the parsed and reconciled native Paths.
+                    var geometry = parsed.Data;
+                    parsed.Data = null;
+                    path.Data = geometry;
+                    path.Stretch = Stretch.None;
+                    path.Style = (Style)Application.Current.Resources[style];
+                    path.ClearValue(Microsoft.UI.Xaml.Shapes.Shape.StrokeProperty);
+                    if (stroke is not null)
+                        path.Stroke = stroke;
+                }))
+            .Stretch(Stretch.Uniform).Width(size).Height(size)
+            .AutomationId(automationId).AccessibilityView(Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+
     internal static void StopToolRowShimmers(FrameworkElement control)
     {
         // Reactor preview.16 tears down Expander.Content but does not visit its Header slot.
@@ -81,7 +111,7 @@ internal static class ChatVisuals
     /// </summary>
     internal static void TextShimmer(TextBlock text, bool active)
     {
-        s_shimmers.TryGetValue(text, out var state);
+        var state = text.GetValue(TextShimmerStateProperty) as ShimmerState;
         var enabled = active &&
             new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled &&
             !new global::Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
@@ -131,7 +161,7 @@ internal static class ChatVisuals
 
         var original = text.ReadLocalValue(TextBlock.ForegroundProperty);
         text.Foreground = brush;
-        s_shimmers.AddOrUpdate(text, new ShimmerState(storyboard, original, brush));
+        text.SetValue(TextShimmerStateProperty, new ShimmerState(storyboard, original, brush));
         text.Unloaded -= OnShimmerUnloaded;
         text.Unloaded += OnShimmerUnloaded;
         text.Loaded -= OnShimmerLoaded;
@@ -149,7 +179,7 @@ internal static class ChatVisuals
     /// </summary>
     private static void RefreshShimmerColors(TextBlock text)
     {
-        if (!s_shimmers.TryGetValue(text, out var state))
+        if (text.GetValue(TextShimmerStateProperty) is not ShimmerState state)
             return;
         var originalStyle = text.Style;
         var originalForeground = text.ReadLocalValue(TextBlock.ForegroundProperty);
@@ -190,7 +220,7 @@ internal static class ChatVisuals
 
     private static void OnShimmerUnloaded(object sender, RoutedEventArgs args)
     {
-        if (sender is TextBlock text && s_shimmers.TryGetValue(text, out var state))
+        if (sender is TextBlock text && text.GetValue(TextShimmerStateProperty) is ShimmerState state)
             StopShimmer(text, state);
     }
 
@@ -207,7 +237,7 @@ internal static class ChatVisuals
             else
                 text.SetValue(TextBlock.ForegroundProperty, state.OriginalLocal);
         }
-        s_shimmers.Remove(text);
+        text.ClearValue(TextShimmerStateProperty);
     }
     internal const double ReadingWidth = 768;
     internal const double ProseInset = 16;
@@ -515,6 +545,10 @@ internal static class ChatVisuals
     internal const double DetailHorizontalInset = 12;
     internal const double DetailVerticalInset = 8;
     internal const double ActionIconSize = 14;
+    // Web task card geometry, ported with native theme surfaces and Windows-owned menu/focus.
+    internal const double TaskCardWidth = 450;
+    internal const double TaskCardMaximumHeight = 320;
+    internal const double TaskCardRadius = 16;
     internal const double ToolRowMinHeight = 32;
 
     /// <summary>
@@ -764,9 +798,6 @@ internal static class ChatVisuals
         flyout.Placement = FlyoutPlacementMode.TopEdgeAlignedLeft;
     }
 
-    internal static void StylePickerAccent(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatPickerAccentTextStyle"];
-
     internal static void StylePickerValue(TextBlock text) =>
         text.Style = (Style)Application.Current.Resources["ChatPickerValueTextStyle"];
 
@@ -791,6 +822,7 @@ internal static class ChatVisuals
 
     internal static void StyleQuestionQuietButton(Button button) => StyleQuestionAction(button, "ChatQuestionQuietButtonStyle");
     internal static void StyleQuestionSubmit(Button button) => StyleQuestionAction(button, "ChatQuestionSubmitStyle");
+    internal static void StyleQuestionChoice(Button button) => StyleQuestionAction(button, "ChatQuestionChoiceStyle");
 
     private static void StyleQuestionAction(Button button, string style)
     {
@@ -881,13 +913,6 @@ internal static class ChatVisuals
 
     internal static void StyleFlyoutCaption(TextBlock text) =>
         text.Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
-
-    // A ThemeRef foreground replaces the element Style, so secondary flyout text carries its brush in its style.
-    internal static void StyleFlyoutSecondaryBody(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatFlyoutSecondaryBodyTextStyle"];
-
-    internal static void StyleFlyoutSecondaryCaption(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatFlyoutSecondaryCaptionTextStyle"];
 
     private static readonly ConditionalWeakTable<FrameworkElement, SizeChangedEventHandler> Observers = new();
 
