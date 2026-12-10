@@ -120,7 +120,7 @@ public class Inkling2CatalogTests
 
         Assert.Equal(new[] { "ctx-131072-q8_0", "ctx-65536-q8_0" }, profiles.Select(p => p.Id));
         Assert.Equal(new[] { 131_072, 65_536 }, profiles.Select(p => p.ContextTokens));
-        Assert.Equal(new[] { 4 * GiB, 3 * GiB }, profiles.Select(p => p.RuntimeWorkspaceBytes));
+        Assert.Equal(new[] { 1536L * 1024 * 1024, 1536L * 1024 * 1024 }, profiles.Select(p => p.RuntimeWorkspaceBytes));
         foreach (LocalInferenceRunProfile profile in profiles)
         {
             Assert.Equal(KvCachePrecision.Q8_0, profile.KeyCachePrecision);

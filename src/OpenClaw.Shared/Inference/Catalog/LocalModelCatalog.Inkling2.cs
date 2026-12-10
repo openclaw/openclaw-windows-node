@@ -33,13 +33,19 @@ public static partial class LocalModelCatalog
     // the workspace reserve. Layers 5, 11, 17 and 23 attend to the full context, and
     // layers 6..17 run three times (loop.start 6, loop.end 18, loop.count 3), so the
     // looped full-attention layers 11 and 17 are counted once per pass: 2 + 2 * 3 = 8.
-    // The layer count and the two workspace reserves are estimates pending a measured
-    // b12957 run. Adjust them here; nothing else encodes them.
+    // Workspace measured with the pinned b12957 ARM64 runtime and the recipe flags on an RTX
+    // Spark N1X (driver 621.47): GPU memory in use above idle, after loading and after a text,
+    // tool, image and 9K-token prompt run at 131,072 tokens with Q8_0 KV, was 15.04 GB for
+    // UD-IQ3_XXS and 21.36 GB for UD-Q4_K_XL. Less the pinned weights and projector and the
+    // 2.28 GB this formula charges for KV, that leaves 0.75 and 0.81 GB for compute buffers,
+    // sliding-window and loop state, and the CUDA context. The 1.5 GiB reserve keeps about
+    // 0.8 GB of guard over both. It is not reduced for the 65,536-token profile, so that tier
+    // does not depend on the layer-count estimate above being exact.
     private const int Inkling2FullAttentionKvLayerCount = 8;
     private const int Inkling2KeyValueHeadCount = 8;
     private const int Inkling2KeyValueHeadDimension = 128;
-    private const long Inkling2RecipeContextWorkspaceBytes = 4L * 1024 * 1024 * 1024;
-    private const long Inkling2MinimumContextWorkspaceBytes = 3L * 1024 * 1024 * 1024;
+    private const long Inkling2RecipeContextWorkspaceBytes = 1536L * 1024 * 1024;
+    private const long Inkling2MinimumContextWorkspaceBytes = 1536L * 1024 * 1024;
 
     // Properties, not static fields: the catalog's model list in LocalModelCatalog.cs is
     // itself a static field, and field initializers in another partial file may not have
