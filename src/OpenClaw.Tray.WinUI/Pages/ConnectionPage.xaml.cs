@@ -2069,9 +2069,6 @@ public sealed partial class ConnectionPage : Page
         AddSetupCodeBox.Text = "";
         AddSetupCodePreviewPanel.Visibility = Visibility.Collapsed;
         ClearAddGatewaySshFields();
-        AddScanStatusText.Text = LocalizationHelper.GetString("ConnectionPage_PressScan");
-        AddScanProgressBar.Visibility = Visibility.Collapsed;
-        AddScanResultsPanel.Children.Clear();
         RefreshFromSnapshot(_lastSnapshot);
     }
 
@@ -2086,8 +2083,6 @@ public sealed partial class ConnectionPage : Page
         AddDirectPane.Visibility = (tag == "direct") ? Visibility.Visible : Visibility.Collapsed;
         AddSetupCodePane.Visibility = (tag == "setup") ? Visibility.Visible : Visibility.Collapsed;
         AddLocalWslPane.Visibility = (tag == "local") ? Visibility.Visible : Visibility.Collapsed;
-        // Scan pane is dead code now (kept for back-compat); always hidden.
-        AddScanPane.Visibility = Visibility.Collapsed;
 
         // SSH tunnel + Save/Cancel row only apply to Direct and Setup-code
         // methods. The Local-WSL pane drives the install via its own
@@ -2937,7 +2932,6 @@ public sealed partial class ConnectionPage : Page
             {
                 case "direct":  await DoDirectConnectFromAddFormAsync(); break;
                 case "setup":   await DoApplySetupCodeFromAddFormAsync(); break;
-                case "scan":    AddResultText.Text = LocalizationHelper.GetString("ConnectionPage_PickDiscoveredGateway"); break;
             }
         }
         catch (Exception ex)

@@ -5309,9 +5309,6 @@
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>令牌：{0}</value>
   </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>按“开始扫描”以在您的网络上查找网关。</value>
-  </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>正在扫描您的网络…</value>
   </data>
@@ -5332,9 +5329,6 @@
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>添加</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>选择上方发现的网关进行连接。</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>移除网关？</value>
