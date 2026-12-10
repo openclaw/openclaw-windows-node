@@ -51,11 +51,16 @@ property, the Gateway is older than any setup installs: the client reports
 Gateway update instead of showing partial figures.
 
 `sessions.newChat.shown` and `sessions.viewers.focused` are the pinned methods
-that are not on upstream `main` yet. The `sessions.newChat.shown` entry was
-verified against the Gateway pull request that adds it (the commit is in its
-`notes`). The `sessions.viewers.focused` entry pins the shape agreed for that
-same pull request, which does not contain the method yet, so it has not been
-checked against Gateway source.
+that are not on upstream `main` yet. Both come from the Gateway pull request
+[openclaw/openclaw#216459](https://github.com/openclaw/openclaw/pull/216459).
+The `sessions.newChat.shown` entry was verified against that pull request (the
+commit is in its `notes`). The `sessions.viewers.focused` entry was verified on
+2026-12-09 against the pull request at `bef7e1eee61`: its schema takes the
+pinned fields as a closed object (`sessionKeys`, 0 to 32 keys of 1 to 512
+characters, and an optional non-empty `agentId`) and answers `{}`, and its
+hello-ok advertises the method under `operator.read`. In a run of the client against a Gateway built
+from that commit, activating a window with a chat on screen sent the report and
+the Gateway accepted it.
 Gateways without either method do not advertise it in hello-ok, so the client
 never sends it to them. Re-verify both entries once those changes merge.
 
