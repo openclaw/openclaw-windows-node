@@ -56,9 +56,10 @@ public sealed class BoardWidgetDocumentLoader : IDisposable
     /// <summary>
     /// Loopback names, including <c>*.localhost</c> and a trailing DNS dot, stay off the
     /// process proxy. <see cref="Uri.IsLoopback"/> misses those names. Other hosts keep it.
+    /// The ASCII <see cref="Uri.IdnHost"/> is classified, as in the same-origin check.
     /// </summary>
     internal static bool UsesDirectConnection(Uri documentUrl) =>
-        BoardWidgetUrlPolicy.IsLoopbackHost(documentUrl.Host.Trim().TrimEnd('.'));
+        BoardWidgetUrlPolicy.IsLoopbackHost(documentUrl.IdnHost.Trim().TrimEnd('.'));
 
     /// <summary>
     /// Windows name lookup does not resolve <c>*.localhost</c> aliases such as
@@ -70,7 +71,7 @@ public sealed class BoardWidgetDocumentLoader : IDisposable
     {
         if (!UsesDirectConnection(documentUrl))
             return documentUrl;
-        var host = documentUrl.Host.Trim().TrimEnd('.');
+        var host = documentUrl.IdnHost.Trim().TrimEnd('.');
         var literalHost = host.Trim('[', ']');
         if (IPAddress.TryParse(literalHost, out var literal) && IPAddress.IsLoopback(literal))
             return documentUrl;
@@ -91,8 +92,8 @@ public sealed class BoardWidgetDocumentLoader : IDisposable
             if (!string.Equals(target.Host, documentUrl.Host, StringComparison.OrdinalIgnoreCase))
             {
                 request.Headers.Host = documentUrl.IsDefaultPort
-                    ? documentUrl.Host
-                    : documentUrl.Host + ":" + documentUrl.Port;
+                    ? documentUrl.IdnHost
+                    : documentUrl.IdnHost + ":" + documentUrl.Port;
             }
             request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = true, NoCache = true };
             var http = UsesDirectConnection(documentUrl) ? _directHttp : _http;
