@@ -134,8 +134,9 @@ public static class AutoStartManager
     /// </summary>
     /// <remarks>
     /// See <see cref="AutoStartReconciliation.ResolveAfterFailedChangeAsync"/> for the
-    /// policy. Unpackaged builds read the registry and scheduled task directly, which is
-    /// a local read with no transient-failure mode worth modelling.
+    /// policy. Unpackaged builds read the registry, scheduled task and installer Startup
+    /// shortcut directly. A shortcut that is locked or unreadable counts as present, because
+    /// it can still launch the app, so a failed Off reports On.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {
@@ -179,7 +180,8 @@ public static class AutoStartManager
             return Task.Run(() => SetupStartupPolicy.ReconcileUnpackaged(
                 configured,
                 () => InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName),
-                () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName)));
+                ex => Logger.Warn(
+                    $"Could not remove the installer startup shortcut; keeping auto-start off and retrying at next launch: {ex.Message}")));
 
         return AutoStartReconciliation.ReconcileAsync(
             configured,

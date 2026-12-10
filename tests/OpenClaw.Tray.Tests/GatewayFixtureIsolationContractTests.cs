@@ -85,7 +85,9 @@ public sealed class GatewayFixtureIsolationContractTests
 
         Assert.StartsWith("ThrowIfFixtureMutation();", unpackaged);
         Assert.Contains("return Task.Run(() => SetupStartupPolicy.ReconcileUnpackaged(", unpackaged);
-        Assert.Contains("() => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName)", unpackaged);
+        Assert.Contains("() => InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName)", unpackaged);
+        // A shortcut that survives removal must not turn a saved Off into On at launch.
+        Assert.DoesNotContain("InstallerStartupShortcut.Exists(", unpackaged);
         Assert.DoesNotContain("Task.FromResult(SetupStartupPolicy.ReconcileUnpackaged(", unpackaged);
         Assert.DoesNotContain("IsAutoStartEnabled));", unpackaged);
     }

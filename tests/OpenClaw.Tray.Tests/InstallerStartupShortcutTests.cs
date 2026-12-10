@@ -49,30 +49,51 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     public void ReconcileUnpackaged_RemovesALeftoverShortcutWhenStartupIsOff()
     {
         var path = WriteShortcut();
-        var removed = false;
 
-        var enabled = SetupStartupPolicy.ReconcileUnpackaged(false, () =>
-        {
-            removed = true;
-            File.Delete(path);
-        }, () => File.Exists(path));
+        var enabled = SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => Assert.Fail(ex.Message));
 
-        Assert.True(removed);
         Assert.False(enabled);
         Assert.False(File.Exists(path));
     }
 
     [Fact]
-    public void ReconcileUnpackaged_ReportsTheShortcutWhenRemovalFails()
+    public void ReconcileUnpackaged_LockedShortcutKeepsOffAndIsRemovedOnTheNextLaunch()
     {
-        WriteShortcut();
+        var path = WriteShortcut();
+        Exception? reported = null;
+        bool enabled;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            enabled = SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => reported = ex);
+        }
 
-        var enabled = SetupStartupPolicy.ReconcileUnpackaged(
-            false,
-            () => throw new IOException("locked"),
-            () => true);
+        // Off stays Off, so launch persists nothing and registers no logon task or Run key.
+        Assert.False(enabled);
+        Assert.False(AutoStartReconciliation.ShouldPersistReconciledValue(false, false, enabled));
+        Assert.IsAssignableFrom<IOException>(reported);
+        Assert.True(File.Exists(path));
 
-        Assert.True(enabled);
+        Assert.False(SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => Assert.Fail(ex.Message)));
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_ReadOnlyShortcutKeepsOff()
+    {
+        var path = WriteShortcut();
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            Exception? reported = null;
+
+            Assert.False(SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => reported = ex));
+            Assert.IsType<UnauthorizedAccessException>(reported);
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
     }
 
     [Fact]
@@ -80,7 +101,7 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     {
         var removed = false;
 
-        var enabled = SetupStartupPolicy.ReconcileUnpackaged(true, () => removed = true, () => false);
+        var enabled = SetupStartupPolicy.ReconcileUnpackaged(true, () => removed = true, ex => Assert.Fail(ex.Message));
 
         Assert.False(removed);
         Assert.True(enabled);
@@ -98,10 +119,11 @@ public sealed class InstallerStartupShortcutTests : IDisposable
             | FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Deny);
         var denyFile = new FileSystemAccessRule(user,
             FileSystemRights.ReadAttributes | FileSystemRights.Delete, AccessControlType.Deny);
-        AddRule(directory, denyDirectory);
-        AddRule(file, denyFile);
         try
         {
+            AddRule(directory, denyDirectory);
+            AddRule(file, denyFile);
+
             // File.Exists hides this shortcut, so a precheck would skip the delete and report success.
             Assert.False(File.Exists(path));
             Assert.Throws<UnauthorizedAccessException>(() => InstallerStartupShortcut.Remove(_startupDirectory, Name));
@@ -240,6 +262,8 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     }
 
     private const string Name = "OpenClaw Companion";
+
+    private void RemoveShortcut() => InstallerStartupShortcut.Remove(_startupDirectory, Name);
 
     private string WriteShortcut()
     {
