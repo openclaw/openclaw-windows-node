@@ -333,6 +333,23 @@ public class BoardAccessPolicyTests
         Assert.False(BoardAccessPolicy.CanReadProgress(new FakeAccess(["operator.read"], ["board.get"])));
     }
 
+    [Theory]
+    [InlineData("progressCard.refresh", true)]
+    [InlineData("progressCard.put", false)]
+    public void ProgressRefresh_RequiresWriteScopeAndExactAdvertisement(string method, bool expected)
+    {
+        Assert.Equal(expected, BoardAccessPolicy.CanRefreshProgress(new FakeAccess(["operator.write"], [method])));
+        Assert.False(BoardAccessPolicy.CanRefreshProgress(new FakeAccess(["operator.read"], [method])));
+    }
+
+    [Fact]
+    public void ProgressClear_RequiresWriteScopeAndExactAdvertisement()
+    {
+        Assert.True(BoardAccessPolicy.CanClearProgress(new FakeAccess(["operator.write"], ["progressCard.put"])));
+        Assert.False(BoardAccessPolicy.CanClearProgress(new FakeAccess(["operator.write"], ["progressCard.refresh"])));
+        Assert.False(BoardAccessPolicy.CanClearProgress(new FakeAccess(["operator.read"], ["progressCard.put"])));
+    }
+
     private sealed class FakeAccess(string[] scopes, string[] methods) : IBoardGatewayClient
     {
         public bool IsConnectedToGateway => true;

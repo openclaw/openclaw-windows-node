@@ -43,15 +43,21 @@ public sealed class ChatToolDetailsProfileTests
         proxy.Response = () => Task.FromResult(Profile("same-person", "Before"));
         using var profile = new ChatToolDetailsProfile(client, () => { }, Assert.Fail);
         Assert.False(profile.IsAvailable);
+        Assert.Null(profile.BrowserProfileId);
         await profile.RefreshAsync();
         Assert.True(profile.IsAvailable);
+        Assert.Equal("same-person", profile.BrowserProfileId);
         var refresh = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         proxy.Response = () => refresh.Task;
         var pending = profile.RefreshAsync(profileInvalidated: true);
         Assert.False(profile.IsAvailable);
+        Assert.Null(profile.BrowserProfileId);
+        Assert.True(profile.Snapshot.IsRefreshing);
         refresh.SetResult(Profile("same-person", "After"));
         await pending;
         Assert.True(profile.IsAvailable);
+        Assert.False(profile.Snapshot.IsRefreshing);
+        Assert.Equal("same-person", profile.BrowserProfileId);
         Assert.Equal([1L, 1L], proxy.ReadEpochs);
         Assert.All(proxy.Requests, request => Assert.Equal("users.self", request.Method));
     }
@@ -71,11 +77,13 @@ public sealed class ChatToolDetailsProfileTests
         var pending = profile.RefreshAsync();
         var verifying = profile.Snapshot;
         Assert.False(verifying.IsAvailable);
+        Assert.True(verifying.IsRefreshing);
         Assert.NotEqual(captured.Revision, verifying.Revision);
         refresh.SetResult(Profile("same-person", "Renamed"));
         await pending;
         var current = profile.Snapshot;
         Assert.True(current.IsAvailable);
+        Assert.False(current.IsRefreshing);
         Assert.Equal(verifying.Revision, current.Revision);
         Assert.NotEqual(captured, current);
     }
@@ -90,6 +98,8 @@ public sealed class ChatToolDetailsProfileTests
         proxy.Response = () => Task.FromResult(Profile("second"));
         await profile.RefreshAsync();
         Assert.False(profile.IsAvailable);
+        Assert.Null(profile.BrowserProfileId);
+        Assert.True(profile.Snapshot.IsRetired);
         await profile.RefreshAsync();
         Assert.Equal(2, proxy.Requests.Count);
         proxy.Device = "replacement";
@@ -134,6 +144,7 @@ public sealed class ChatToolDetailsProfileTests
         using var profile = new ChatToolDetailsProfile(client, () => { }, failures.Add);
         await profile.RefreshAsync();
         Assert.False(profile.IsAvailable);
+        Assert.False(profile.Snapshot.IsRefreshing);
         Assert.Equal(["Timeout"], failures);
 
         proxy.Response = () => Task.FromResult(Profile("replacement"));

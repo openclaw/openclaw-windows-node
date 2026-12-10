@@ -151,7 +151,7 @@ OpenClaw.*.Tests  ──test──▶  corresponding shared, connection, tray, s
 | **Connection Management** | `OpenClaw.Connection/` | Gateway registry, credential precedence, pairing, tunnels, and reconnect policy |
 | **Notification System** | `OpenClaw.Tray.WinUI/App.xaml.cs` | Event routing, toast notifications, classification |
 | **WebView2 Integration** | `OpenClaw.Tray.WinUI/Pages/ChatPage.xaml.cs`, `OpenClaw.Tray.WinUI/Helpers/GatewayChatHelper.cs` | Optional Workspace web-chat fallback with lifecycle and navigation guards |
-| **Tray Icon Management** | `OpenClaw.Tray.WinUI/Helpers/IconHelper.cs` | GDI handle management, dynamic icon generation |
+| **Tray Icon Management** | `OpenClaw.Tray.WinUI/Services/TrayController.cs`, `OpenClaw.Tray.WinUI/Helpers/StatusBadgeIconFactory.cs` | Tray icon lifetime, status-badged icon generation |
 | **Session Tracking** | `OpenClaw.Shared/OpenClawGatewayClient.cs` | Session state, activity tracking, polling |
 | **Settings & Logging** | `OpenClaw.Tray.WinUI/Services/` | JSON settings persistence, file rotation logging |
 
@@ -581,8 +581,11 @@ Consequences to expect while both are installed:
   "Setup has detected that OpenClaw Companion is currently running". Quit the
   Store app before installing or uninstalling the Inno build.
 - Inno uninstall asks whether to also remove the local WSL gateway. **No** is the
-  default and keeps it. A silent uninstall (`/SILENT`, `/VERYSILENT`) always
-  removes the gateway.
+  default and keeps it. A silent uninstall (`/SILENT`, `/VERYSILENT`), which is what
+  `winget uninstall` runs by default, also keeps it unless `/RemoveLocalGateway=yes`
+  is passed. Uninstallers from earlier releases, including v2026.11.3 (which the
+  current WinGet package runs) and pre-releases up to v2026.11.12-alpha.1, still
+  remove it silently; uninstall those interactively and choose **No** to keep it.
 
 To make the Store build the one that runs, quit the Inno build and launch the
 Store entry, or uninstall the Inno build.
@@ -818,44 +821,6 @@ other app surfaces. Removing the retired popup does not delete profile data,
 conversation history, drafts, or Gateway credentials. Workspace close/reopen
 cleans up its mounted host without changing the app-owned provider lifetime.
 
-### GDI Handle Management
-
-The tray icon system uses GDI handles for icon creation. Proper management prevents handle leaks:
-
-**Icon Creation Pattern:**
-```csharp
-// Create bitmap
-using var bitmap = new Bitmap(16, 16);
-using var graphics = Graphics.FromImage(bitmap);
-graphics.DrawSomething(...);
-
-// Convert to icon (creates GDI handle)
-var hIcon = bitmap.GetHicon();
-var icon = Icon.FromHandle(hIcon);
-
-// Clone to own the data
-var result = (Icon)icon.Clone();
-
-// CRITICAL: Destroy the GDI handle
-DestroyIcon(hIcon);
-
-return result;
-```
-
-**Why This Matters:**
-- GDI handles are a limited system resource (10,000 per process on Windows)
-- Not calling `DestroyIcon()` causes handle leaks
-- Each tray icon update could leak a handle without proper cleanup
-- The pattern: Create → Clone → Destroy ensures we own the icon data and release the GDI handle
-
-**Caching:**
-Icons are cached to avoid repeated GDI operations:
-```csharp
-private static Icon? _connectedIcon;
-private static Icon? _disconnectedIcon;
-// ... etc
-```
-
 ### Session Tracking and Polling
 
 The client tracks active agent sessions with intelligent display logic:
@@ -967,14 +932,17 @@ computer-use, or MCP validation is also appropriate when explicitly requested or
 needed to unblock the work; agents should ask whether to run computer-use or
 provide manual UI proof steps, while still enforcing required automated tests.
 
-PRs should include `## Required proof pools`, `## Validation`, and
-`## Real behavior proof` sections. Select stable pool IDs from
+PRs should declare required proof pools under `## Evidence` and include
+`## Validation` and `## Real behavior proof` sections. Existing PRs and automated
+publishers may retain the legacy declaration location documented in the proof
+pool guide. Select stable pool IDs from
 [`docs/PROOF_POOLS.md`](docs/PROOF_POOLS.md), or declare `none` with a reason.
 Pool selection schedules capacity-dependent work but does not claim it ran.
 Paste concrete after-change output, visible UI evidence for visual changes,
 `winnode` output or raw MCP server JSON-RPC output for node commands, and
 gateway invoke output for gateway-mediated behavior when available. The default
-PR template includes these prompts.
+PR template provides the Evidence section; the proof pool guide supplies the
+Windows-specific declaration and proof requirements.
 
 ### Running Unit Tests
 

@@ -249,6 +249,9 @@ public class SessionInfo
     }
 
     public string Key { get; set; } = "";
+    /// <summary>True when an authoritative Gateway session roster returned this row, so the
+    /// Gateway has it stored. Rows tracked only from job or tool events remain false.</summary>
+    public bool IsGatewayListed { get; set; }
     public bool IsMain { get; set; }
     internal bool IsMainResolved { get; set; }
     public string? Label { get; set; }
@@ -307,6 +310,10 @@ public class SessionInfo
     public bool? HasActiveRun { get; set; }
     /// <summary>Supplied child-run liveness. Omitted on older Gateways.</summary>
     public bool? HasActiveSubagentRun { get; set; }
+    /// <summary>Gateway's latest child run state, when available (for example, <c>paused</c>).</summary>
+    public string? SubagentRunState { get; set; }
+    /// <summary>Current background exec count, omitted when none are running or by older Gateways.</summary>
+    public int? BackgroundProcessCount { get; set; }
     public SessionProviderReviewInfo? ProviderReview { get; set; }
     public bool Pinned { get; set; }
     public long? PinnedAt { get; set; }
@@ -1966,6 +1973,7 @@ public sealed record ChatMessageReadResult(ChatMessageReadStatus Status, ChatMes
 
 public class ChatToolContentInfo
 {
+    public ChatToolActivityFacts? ActivityFacts { get; set; }
     public ChatToolContentKind Kind { get; set; }
     public string? CallId { get; set; }
     /// <summary>Recorded call ID of the wrapping tool call (Gateway <c>parentToolCallId</c>); never inferred.</summary>

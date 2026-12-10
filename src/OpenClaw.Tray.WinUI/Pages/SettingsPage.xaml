@@ -456,6 +456,30 @@
                     </Grid>
                 </Border>
 
+                <toolkit:SettingsCard x:Uid="SettingsRow_ChatLinksExternally"
+                                      x:Name="SettingsRow_ChatLinksExternally"
+                                      Header="Open links in default browser"
+                                      Description="Open chat links outside Companion instead of in the side panel."
+                                      Padding="16,16,44,16"
+                                      AutomationProperties.AutomationId="SettingsPageChatLinksExternally">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent=""
+                                  IsOn="{Binding OpenChatLinksExternally, Mode=TwoWay}"
+                                  AutomationProperties.AutomationId="SettingsPageOpenChatLinksExternally"
+                                  AutomationProperties.Name="{Binding Header, ElementName=SettingsRow_ChatLinksExternally}"/>
+                </toolkit:SettingsCard>
+
+                <toolkit:SettingsCard x:Uid="SettingsRow_ChatLinkPreviews"
+                                      x:Name="SettingsRow_ChatLinkPreviews"
+                                      Header="Show link previews on hover"
+                                      Description="Fetch and show a small preview after hovering over a chat link."
+                                      Padding="16,16,44,16"
+                                      AutomationProperties.AutomationId="SettingsPageChatLinkPreviews">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent=""
+                                  IsOn="{Binding ShowChatLinkPreviews, Mode=TwoWay}"
+                                  AutomationProperties.AutomationId="SettingsPageShowChatLinkPreviews"
+                                  AutomationProperties.Name="{Binding Header, ElementName=SettingsRow_ChatLinkPreviews}"/>
+                </toolkit:SettingsCard>
+
                 <!-- ═════════ Local Gateway ═════════ -->
                 <TextBlock x:Uid="SettingsPage_LocalGateway" x:Name="LocalGatewaySectionHeader" Text="Local Gateway"
                            Style="{StaticResource BodyStrongTextBlockStyle}"
