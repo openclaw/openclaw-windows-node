@@ -276,6 +276,176 @@ public class WebSocketClientBaseTests(ITestOutputHelper output)
         Assert.Equal(0, client.DeniedReconnectCount);
     }
 
+    // #2452: a startup connect to a Gateway that is still starting must not reach the endpoint before
+    // ownership is proven. The listener is already accepting, so only authorization keeps it untouched.
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_FirstDialWaitsForAuthorization()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger)
+        {
+            TestReconnectDelayMs = 0,
+        };
+        var denied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allow = new TaskCompletionSource<ReconnectAuthorizationResult>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var acceptedWhenAllowed = -1;
+        client.ReconnectAuthorizationAsync = async _ =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                denied.SetResult();
+                return new ReconnectAuthorizationResult(false, GatewayErrorKind.Network, "starting", Retryable: true);
+            }
+            var result = await allow.Task;
+            acceptedWhenAllowed = server.AcceptedCount;
+            return result;
+        };
+
+        var connect = client.ConnectWhenReconnectAuthorizedAsync();
+        await denied.Task.WaitAsync(StepTimeout);
+        Assert.Equal(0, server.AcceptedCount);
+        allow.SetResult(ReconnectAuthorizationResult.AllowedResult);
+        await connect.WaitAsync(StepTimeout);
+
+        Assert.Equal(0, acceptedWhenAllowed);
+        Assert.Equal(2, calls);
+        Assert.Equal(1, client.OnConnectedCallCount);
+        await server.WaitForAcceptedCountAsync(1, StepTimeout);
+        Assert.Equal(1, server.AcceptedCount);
+    }
+
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_RefusesWithoutAuthorization()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(client.ConnectWhenReconnectAuthorizedAsync);
+
+        Assert.Equal(0, server.AcceptedCount);
+        Assert.Equal(0, client.OnConnectedCallCount);
+    }
+
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_DisposalDuringDeferralNeverDials()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger)
+        {
+            TestReconnectDelayMs = 0,
+        };
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allow = new TaskCompletionSource<ReconnectAuthorizationResult>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        client.ReconnectAuthorizationAsync = async _ =>
+        {
+            Interlocked.Increment(ref calls);
+            waiting.TrySetResult();
+            return await allow.Task;
+        };
+
+        var connect = client.ConnectWhenReconnectAuthorizedAsync();
+        await waiting.Task.WaitAsync(StepTimeout);
+        client.Dispose();
+        allow.SetResult(ReconnectAuthorizationResult.AllowedResult);
+        await connect.WaitAsync(StepTimeout);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(0, client.OnConnectedCallCount);
+        Assert.Equal(0, server.AcceptedCount);
+    }
+
+    // Removing the delegate between authorization attempts prevents the next dial.
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_RemovedAuthorizationFailsClosedWithoutDialing()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger)
+        {
+            TestReconnectDelayMs = 0,
+        };
+        var calls = 0;
+        client.ReconnectAuthorizationAsync = _ =>
+        {
+            Interlocked.Increment(ref calls);
+            client.ReconnectAuthorizationAsync = null;
+            return Task.FromResult(
+                new ReconnectAuthorizationResult(false, GatewayErrorKind.Network, "starting", Retryable: true));
+        };
+
+        await client.ConnectWhenReconnectAuthorizedAsync().WaitAsync(StepTimeout);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(1, client.DeferredReconnectCount);
+        Assert.Equal(1, client.DeniedReconnectCount);
+        Assert.Equal(0, client.OnConnectedCallCount);
+        Assert.Equal(0, server.AcceptedCount);
+    }
+
+    // An allow returned by a delegate that was removed while it ran must not dial.
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_AllowFromRemovedAuthorizationDoesNotDial()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger)
+        {
+            TestReconnectDelayMs = 0,
+        };
+        var calls = 0;
+        client.ReconnectAuthorizationAsync = _ =>
+        {
+            Interlocked.Increment(ref calls);
+            client.ReconnectAuthorizationAsync = null;
+            return Task.FromResult(ReconnectAuthorizationResult.AllowedResult);
+        };
+
+        await client.ConnectWhenReconnectAuthorizedAsync().WaitAsync(StepTimeout);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(1, client.DeniedReconnectCount);
+        Assert.Equal(0, client.OnConnectedCallCount);
+        Assert.Equal(0, server.AcceptedCount);
+    }
+
+    // An allow returned by a delegate that was replaced while it ran must not dial.
+    [Fact]
+    public async Task ConnectWhenReconnectAuthorized_AllowFromReplacedAuthorizationDoesNotDial()
+    {
+        using var server = new LoopbackWebSocketServer();
+        await server.StartAsync();
+        using var client = new TestWebSocketClient(server.WebSocketUrl, "strong-token", _logger)
+        {
+            TestReconnectDelayMs = 0,
+        };
+        var replacementCalls = 0;
+        Func<CancellationToken, Task<ReconnectAuthorizationResult>> replacement = _ =>
+        {
+            Interlocked.Increment(ref replacementCalls);
+            return Task.FromResult(
+                new ReconnectAuthorizationResult(false, GatewayErrorKind.Unknown, "replacement denies"));
+        };
+        client.ReconnectAuthorizationAsync = _ =>
+        {
+            client.ReconnectAuthorizationAsync = replacement;
+            return Task.FromResult(ReconnectAuthorizationResult.AllowedResult);
+        };
+
+        await client.ConnectWhenReconnectAuthorizedAsync().WaitAsync(StepTimeout);
+
+        Assert.Equal(0, replacementCalls);
+        Assert.Equal(1, client.DeniedReconnectCount);
+        Assert.Equal(0, client.OnConnectedCallCount);
+        Assert.Equal(0, server.AcceptedCount);
+    }
+
     [Fact]
     public async Task SplitUtf8Character_SurvivesTwoFramesAndTheNextMessage()
     {

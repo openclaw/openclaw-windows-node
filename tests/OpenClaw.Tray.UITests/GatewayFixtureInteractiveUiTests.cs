@@ -153,6 +153,9 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindById(run, "ChatRunProgress")?.Current.Name
                 .Contains("Waiting for your answer", StringComparison.Ordinal) == true,
                 "visible waiting-for-answer progress");
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{GatewayScenario.EmptySessionKey}")
+                ?.Current.ItemStatus.Contains("Waiting for your answer", StringComparison.Ordinal) == true,
+                "sidebar session exposes pending-answer status");
             var option = FindById(run, "ChatQuestionOption_fixture_choice_0")!;
             Assert.False(option.Current.IsOffscreen);
             Assert.True(FindById(run, "ChatComposerInput") is null or { Current.IsOffscreen: true });
@@ -179,12 +182,85 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindById(run, "ChatQuestionPanel") is null
                 && FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false },
                 "answered question dismissed and retained composer revealed");
+            await WaitUiAsync(run, () =>
+            {
+                var row = FindById(run, $"WorkspaceSession:{GatewayScenario.EmptySessionKey}");
+                return row is not null &&
+                    !row.Current.ItemStatus.Contains("Waiting for your answer", StringComparison.Ordinal);
+            }, "sidebar pending-answer status clears after resolution");
             Assert.Null(FindText(run, "Question answered"));
             Assert.Equal(composerId, FindById(run, "ChatComposerInput")!.GetRuntimeId());
             Assert.Equal("Keep this unsent draft.", ((System.Windows.Automation.ValuePattern)FindById(run, "ChatComposerInput")!
                 .GetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern)).Current.Value);
             await CaptureIfRequestedAsync(run, "interactive-native-question-answered.png");
         }, scenario: GatewayScenario.CreateInteractive());
+    }
+
+    // The Gateway's question deadline. It starts when the question is created, so rendering and answering
+    // must fit inside it. The answer lands well before it, so only the app's local deadline passes,
+    // during the outage.
+    private static readonly TimeSpan OutageQuestionExpiry = TimeSpan.FromSeconds(30);
+    // Covers that local deadline, or reconnect after release, on a loaded runner.
+    private static readonly TimeSpan OutageRecoveryTimeout = OutageQuestionExpiry + TimeSpan.FromSeconds(30);
+    // Session selection and answer waits at their 20 s defaults, with slack, plus the three outage waits,
+    // so a named wait's failure is reported before the body deadline.
+    private static readonly TimeSpan OutageTestBudget =
+        TimeSpan.FromSeconds(120) + OutageQuestionExpiry + OutageRecoveryTimeout + OutageRecoveryTimeout;
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task InteractiveQuestionAnsweredDuringOutageShowsGatewayOutcomeAfterReconnect()
+    {
+        Action? releaseHandshake = null;
+        void ReleaseHandshake()
+        {
+            var release = releaseHandshake;
+            releaseHandshake = null;
+            release?.Invoke();
+        }
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
+            run.Gateway.Interactive!.Playback.Select("question-choice");
+            await run.InvokeAsync("app.chat.send", new
+            {
+                threadId = GatewayScenario.EmptySessionKey,
+                message = "Synthetic question outage proof.",
+            });
+            Invoke(await WaitForElementByIdAsync(run, "ChatQuestionOption_fixture_choice_0", "native question option"));
+            await WaitUiAsync(run, () => FindButton(run, "Submit answer")?.Current.IsEnabled == true,
+                "enabled native answer submission");
+            await CaptureIfRequestedAsync(run, "question-outage-pending.png");
+
+            // The Gateway accepts this answer, but the app loses both its reply and the resolved event.
+            var intercepted = run.Gateway.InterceptNextRequest("question.resolve");
+            await InvokeWhenEnabledAsync(run, () => FindButton(run, "Submit answer"), "native answer submission");
+            // The app cannot send after the deadline, so a late submission fails here instead of hanging.
+            var answer = await intercepted.WaitAsync(OutageQuestionExpiry);
+            run.Gateway.HoldConnectionHandshakes();
+            releaseHandshake = run.Gateway.ReleaseConnectionHandshakes;
+            await run.Gateway.CloseConnectionsAsync();
+            await run.Gateway.Interactive.ResolveQuestionExternallyAsync(answer);
+
+            var resultId = "ChatQuestionResult_" + answer.GetProperty("id").GetString();
+            await WaitUiAsync(run, () => FindById(run, resultId) is not null,
+                "local deadline passed while disconnected", OutageRecoveryTimeout);
+            await CaptureIfRequestedAsync(run, "question-outage-local-expiry.png");
+
+            ReleaseHandshake();
+            // question.list omits answered questions, so only a direct read replaces the local expiry.
+            // The fixture records a reply's outcome after sending it, so check the read inside the wait.
+            await WaitUiAsync(run, () => run.Gateway.Requests.Any(r => r.Method == "question.get" && r.Outcome == "ok")
+                && FindById(run, "ChatQuestionPanel") is null
+                && FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false },
+                "Gateway answer replaced the local expiry after reconnect", OutageRecoveryTimeout);
+            // Recovery only reads, so the answer is never sent twice.
+            Assert.Equal(1, run.Gateway.Requests.Count(r => r.Method == "question.resolve"));
+            run.Gateway.Interactive.ThrowIfFaulted();
+            await CaptureIfRequestedAsync(run, "question-outage-reconnected.png");
+        }, scenario: GatewayScenario.CreateInteractive(), releasePendingResponses: ReleaseHandshake,
+            testTimeout: OutageTestBudget, interactionTimeout: OutageQuestionExpiry);
     }
 
     [GatewayFixtureUiFact]
@@ -199,9 +275,11 @@ public sealed partial class GatewayFixtureUiTests
             run.Gateway.Interactive!.Playback.Pause();
             const string pending = "Unfinished interactive fork proof";
             await run.InvokeAsync("app.chat.send", new { threadId = key, message = pending });
-            var nextList = run.Gateway.Requests.Count(request => request.Method == "sessions.list") + 1;
             run.Gateway.Interactive.Playback.Step();
-            await run.Gateway.WaitForCompletedRequestAsync("sessions.list", occurrence: nextList);
+            // The fork reads the listed run state, so wait until the app has applied it, not just requested it.
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{key}")
+                ?.Current.ItemStatus.Contains("Working", StringComparison.Ordinal) == true,
+                "sidebar parent reports its active run");
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, pending), "active parent turn");
             await OpenSessionMenuAsync(run, key);
             Invoke(FindById(run, "WorkspaceSessionMenuFork")!);
@@ -210,6 +288,55 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, GatewayScenario.OtherSentinel), "completed history in fork");
             Assert.Null(FindText(run, pending));
             await CaptureIfRequestedAsync(run, "interactive-active-fork.png");
+        }, scenario: GatewayScenario.CreateInteractive());
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task InteractiveChatLinkOpensInConversationSidePanel()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
+            run.Gateway.Interactive!.Playback.Select("nested-tools");
+            await run.InvokeAsync("app.chat.send", new { threadId = GatewayScenario.EmptySessionKey, message = "Synthetic chat link proof." });
+            // The final event can rebuild the message, so resolve the link only after the run settles.
+            await WaitUiAsync(run, () => FindById(run, "ChatRunProgress") is null &&
+                IsVisibleInTimeline(run, "FIXTURE INTERACTIVE COMPLETE"), "settled answer with links");
+            var linkCondition = new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.Hyperlink);
+            Assert.Null(FindById(run, "ConversationPanelTabs"));
+            // Find and invoke together so a link replaced mid-render is found again, not invoked stale.
+            await WaitUiAsync(run, () =>
+            {
+                if (FindFirstSnapshotMatch(run, linkCondition, element => element.Cached.Name == "CI attempt 2") is not { } link)
+                    return false;
+                Invoke(link);
+                return true;
+            }, "rendered chat link invoked");
+            await WaitUiAsync(run, () => FindById(run, "ConversationPanelTabs") is { } tabs &&
+                tabs.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.SelectionItemPattern.IsSelectedProperty, true)) is { } selected &&
+                selected.Current.Name is { Length: > 0 } name && name is not ("Files" or "Subagents" or "Dashboard"),
+                "link opened as the selected side-panel tab");
+            // The panel's address field, not just any tab, must carry the clicked link's target.
+            var editCondition = new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.Edit);
+            await WaitUiAsync(run, () => FindFirstSnapshotMatch(run, editCondition, element =>
+                    element.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out var pattern) &&
+                    ((System.Windows.Automation.ValuePattern)pattern).Current.Value.StartsWith(
+                        "https://github.com/openclaw/openclaw-windows-node/actions", StringComparison.Ordinal)) is not null,
+                "side-panel browser address shows the clicked link");
+            // The page needs layout room too; a top-aligned host once collapsed it to an empty rectangle.
+            await WaitUiAsync(run, () => FindFirstSnapshotMatch(run, new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.AutomationElement.ClassNameProperty, "Microsoft.UI.Xaml.Controls.WebView2"),
+                    element => !element.Current.IsOffscreen &&
+                        element.Current.BoundingRectangle is { IsEmpty: false, Width: > 0, Height: > 0 }) is not null,
+                "side-panel page has a visible area");
+            await CaptureIfRequestedAsync(run, "interactive-chat-link-side-panel.png");
         }, scenario: GatewayScenario.CreateInteractive());
     }
 

@@ -1,0 +1,34 @@
+<UserControl
+    x:Class="OpenClawTray.Controls.WorkspaceSessionIndicator"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:OpenClawTray.Controls"
+    AutomationProperties.AccessibilityView="Raw"
+    VerticalAlignment="Center">
+    <!-- The web sidebar lead: a 20px slot with 15px artwork. Attention uses the Windows caution and
+         critical fills, named icons the secondary text fill, and run state the Windows accent. -->
+    <Grid Width="20" Height="20" Background="Transparent">
+        <local:SessionStrokeIcon x:Name="WaitingHand" Kind="Hand" IconSize="15" StrokeWidth="1.75"
+                                 Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+        <local:SessionStrokeIcon x:Name="RunError" Kind="AlertTriangle" IconSize="15" StrokeWidth="1.75"
+                                 Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+        <local:SessionStrokeIcon x:Name="Glyph" IconSize="15" StrokeWidth="1.75"
+                                 Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <!-- A running session is a full accent circle, alone or around the session's artwork. -->
+        <Grid x:Name="Ring" Width="14" Height="14" Visibility="Collapsed" IsHitTestVisible="False"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Ellipse x:Name="Track" Stroke="{ThemeResource AccentFillColorDefaultBrush}" StrokeThickness="1.75" />
+        </Grid>
+        <Ellipse x:Name="Unread" Visibility="Collapsed" Width="8" Height="8"
+                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+        <!-- Corner badge over artwork: an 8px dot whose 1.5px backdrop ring cuts it out of the glyph. -->
+        <Ellipse x:Name="UnreadBadge" Visibility="Collapsed" Width="11" Height="11" Margin="0,-2.5,-2.5,0"
+                 HorizontalAlignment="Right" VerticalAlignment="Top" StrokeThickness="1.5"
+                 Stroke="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                 Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+    </Grid>
+</UserControl>
