@@ -115,9 +115,6 @@ public sealed partial class TrayMenuWindow : WindowEx
 
     private int _menuWidthPx = 320;
     private int _menuHeightPx = 400;
-    private int _itemCount = 0;
-    private int _separatorCount = 0;
-    private int _headerCount = 0;
     private bool _styleApplied = false;
     private readonly TrayMenuWindow? _ownerMenu;
     private TrayMenuWindow? _activeFlyoutWindow;
@@ -410,7 +407,6 @@ public sealed partial class TrayMenuWindow : WindowEx
             button.Background = s_transparentBrush;
         };
         MenuPanel.Children.Add(button);
-        _itemCount++;
     }
 
     private static string BuildMenuItemAutomationId(string action, string text)
@@ -480,7 +476,6 @@ public sealed partial class TrayMenuWindow : WindowEx
         };
 
         MenuPanel.Children.Add(button);
-        _itemCount++;
     }
 
     public void AddSeparator()
@@ -494,36 +489,6 @@ public sealed partial class TrayMenuWindow : WindowEx
         AutomationProperties.SetAccessibilityView(sep, AccessibilityView.Raw);
         sep.PointerEntered += (s, e) => HideActiveFlyout();
         MenuPanel.Children.Add(sep);
-        _separatorCount++;
-    }
-
-    public void AddBrandHeader(string emoji, string text)
-    {
-        var panel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Padding = new Thickness(12, 12, 12, 8),
-            Spacing = 8
-        };
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = emoji,
-            FontSize = 28
-        });
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = text,
-            FontSize = 18,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
-        AutomationProperties.SetName(panel, text);
-        AutomationProperties.SetHeadingLevel(panel, AutomationHeadingLevel.Level1);
-        MenuPanel.Children.Add(panel);
-        _headerCount += 2; // Counts as larger
     }
 
     public void AddHeader(string text)
@@ -541,7 +506,6 @@ public sealed partial class TrayMenuWindow : WindowEx
         AutomationProperties.SetName(tb, text);
         tb.PointerEntered += (s, e) => HideActiveFlyout();
         MenuPanel.Children.Add(tb);
-        _headerCount++;
     }
 
     public void AddCustomElement(UIElement element)
@@ -642,7 +606,6 @@ public sealed partial class TrayMenuWindow : WindowEx
 
         grid.PointerEntered += (s, e) => HideActiveFlyout();
         MenuPanel.Children.Add(grid);
-        _itemCount++;
     }
 
     /// <summary>
@@ -694,7 +657,6 @@ public sealed partial class TrayMenuWindow : WindowEx
             button.Background = s_transparentBrush;
         };
         MenuPanel.Children.Add(button);
-        _itemCount++;
     }
 
     private static Grid BuildItemRowWithTrailing(string text, IconElement? icon, FrameworkElement? trailing, bool indent, out TextBlock label)
@@ -810,7 +772,6 @@ public sealed partial class TrayMenuWindow : WindowEx
         };
 
         MenuPanel.Children.Add(button);
-        _itemCount++;
     }
 
     /// <summary>
@@ -925,9 +886,6 @@ public sealed partial class TrayMenuWindow : WindowEx
         HideActiveFlyout();
         MenuPanel.Children.Clear();
         _flyoutsByTag.Clear();
-        _itemCount = 0;
-        _separatorCount = 0;
-        _headerCount = 0;
     }
 
     public void HideCascade()
@@ -1326,28 +1284,6 @@ public sealed partial class TrayMenuWindow : WindowEx
                 e.Handled = true;
                 break;
         }
-    }
-
-    private void HideCascadeIfFocusLeavesMenu()
-    {
-        var timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(150);
-        timer.IsRepeating = false;
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            var foreground = GetForegroundWindow();
-            var thisHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            var flyoutHwnd = _activeFlyoutWindow == null || !_activeFlyoutWindow._isShown
-                ? IntPtr.Zero
-                : WinRT.Interop.WindowNative.GetWindowHandle(_activeFlyoutWindow);
-
-            if (foreground != thisHwnd && foreground != flyoutHwnd)
-            {
-                HideCascade();
-            }
-        };
-        timer.Start();
     }
 }
 
