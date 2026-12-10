@@ -46,6 +46,22 @@ class ProbeTests(unittest.TestCase):
             with self.subTest(stream=stream), self.assertRaises(ValueError):
                 probe.consume(io.BytesIO(stream), 0, lambda: 0, lambda _: None)
 
+    def test_stop_is_terminal_for_choices(self):
+        for stream in (
+            frame(finish="stop") + frame({"content": "OK"}),
+            frame({"content": "O"}, "stop") + frame({"content": "K"}),
+            frame({"content": "OK"}, "stop") + frame({"content": " "}),
+            frame({"content": "OK"}, "stop") + frame(finish="stop"),
+        ):
+            with self.subTest(stream=stream), self.assertRaises(ValueError):
+                probe.consume(io.BytesIO(stream + done), 0, lambda: 0, lambda _: None)
+
+    def test_usage_only_trailer_after_final_text_and_stop_is_valid(self):
+        usage = b'data: {"choices":[],"usage":{"completion_tokens":1}}\n\n'
+        sample = probe.consume(io.BytesIO(frame({"content": "OK"}, "stop") + usage + done),
+                               0, lambda: 0, lambda _: None)
+        self.assertTrue(sample["normal_stop"])
+
 
 if __name__ == "__main__":
     unittest.main()

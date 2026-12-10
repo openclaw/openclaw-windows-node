@@ -55,6 +55,9 @@ def consume(stream, started, now, show):
         if "error" in payload:
             raise ValueError("Gateway reported a stream error")
         for choice in payload.get("choices", []):
+            # A usage-only trailer has no choices; no choice may follow a stop.
+            if stopped:
+                raise ValueError("received a choice after normal stop")
             if choice.get("index", 0) != 0:
                 raise ValueError("unexpected additional choice")
             chunk = (choice.get("delta") or {}).get("content") or ""
