@@ -19,22 +19,9 @@ internal static class Win32FilePickerHelper
 {
     /// <summary>
     /// Shows an "Open" dialog owned by <paramref name="ownerHwnd"/>.
-    /// Returns the selected file path, or <c>null</c> if cancelled.
-    /// </summary>
-    public static async Task<string?> PickSingleFileAsync(IntPtr ownerHwnd, string title = "Open")
-    {
-        var paths = await PickFilesAsync(ownerHwnd, title, allowMultiple: false);
-        return paths.Count > 0 ? paths[0] : null;
-    }
-
-    /// <summary>
-    /// Shows an "Open" dialog owned by <paramref name="ownerHwnd"/>.
     /// Returns all selected file paths, or an empty list if cancelled.
     /// </summary>
     public static Task<IReadOnlyList<string>> PickMultipleFilesAsync(IntPtr ownerHwnd, string title = "Open")
-        => PickFilesAsync(ownerHwnd, title, allowMultiple: true);
-
-    private static Task<IReadOnlyList<string>> PickFilesAsync(IntPtr ownerHwnd, string title, bool allowMultiple)
     {
         var tcs = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var staThread = new Thread(() =>
@@ -42,10 +29,7 @@ internal static class Win32FilePickerHelper
             try
             {
                 var dialog = (IFileOpenDialog)new FileOpenDialogClass();
-                var options = FOS.FOS_FORCEFILESYSTEM | FOS.FOS_FILEMUSTEXIST;
-                if (allowMultiple)
-                    options |= FOS.FOS_ALLOWMULTISELECT;
-                dialog.SetOptions(options);
+                dialog.SetOptions(FOS.FOS_FORCEFILESYSTEM | FOS.FOS_FILEMUSTEXIST | FOS.FOS_ALLOWMULTISELECT);
                 dialog.SetTitle(title);
                 var hr = dialog.Show(ownerHwnd);
                 if (hr < 0)
@@ -54,41 +38,33 @@ internal static class Win32FilePickerHelper
                     return;
                 }
 
-                if (allowMultiple)
+                dialog.GetResults(out var items);
+                if (items is null)
                 {
-                    dialog.GetResults(out var items);
-                    if (items is null)
+                    dialog.GetResult(out var fallbackItem);
+                    if (fallbackItem is null)
                     {
-                        dialog.GetResult(out var fallbackItem);
-                        if (fallbackItem is null)
-                        {
-                            tcs.SetResult(Array.Empty<string>());
-                            return;
-                        }
-
-                        fallbackItem.GetDisplayName(SIGDN.SIGDN_FILESYSPATH, out var fallbackFilePath);
-                        tcs.SetResult(new[] { fallbackFilePath });
+                        tcs.SetResult(Array.Empty<string>());
                         return;
                     }
 
-                    items.GetCount(out var count);
-                    var paths = new List<string>((int)count);
-                    for (uint i = 0; i < count; i++)
-                    {
-                        items.GetItemAt(i, out var multiItem);
-                        if (multiItem is null)
-                            continue;
-
-                        multiItem.GetDisplayName(SIGDN.SIGDN_FILESYSPATH, out var multiFilePath);
-                        paths.Add(multiFilePath);
-                    }
-                    tcs.SetResult(paths);
+                    fallbackItem.GetDisplayName(SIGDN.SIGDN_FILESYSPATH, out var fallbackFilePath);
+                    tcs.SetResult(new[] { fallbackFilePath });
                     return;
                 }
 
-                dialog.GetResult(out var singleItem);
-                singleItem.GetDisplayName(SIGDN.SIGDN_FILESYSPATH, out var singleFilePath);
-                tcs.SetResult(new[] { singleFilePath });
+                items.GetCount(out var count);
+                var paths = new List<string>((int)count);
+                for (uint i = 0; i < count; i++)
+                {
+                    items.GetItemAt(i, out var multiItem);
+                    if (multiItem is null)
+                        continue;
+
+                    multiItem.GetDisplayName(SIGDN.SIGDN_FILESYSPATH, out var multiFilePath);
+                    paths.Add(multiFilePath);
+                }
+                tcs.SetResult(paths);
             }
             catch (Exception ex)
             {
