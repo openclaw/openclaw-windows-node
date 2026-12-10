@@ -5,8 +5,10 @@ namespace OpenClawTray.Windows;
 
 /// <summary>
 /// Moves the remaining canvas scroller from its tab into the single-surface host.
-/// WinUI gives an element one parent. The tab must release the scroller before
-/// the host adopts it, or the move throws and the remaining surface stays blank.
+/// WinUI gives an element one parent. The selected tab's scroller is presented by
+/// the TabView's shared content presenter, not by its TabViewItem, so the tabs must
+/// be cleared before the host adopts the scroller, or the move throws and the
+/// remaining surface stays blank.
 /// </summary>
 internal static class CanvasSurfacePlacement
 {
@@ -22,10 +24,10 @@ internal static class CanvasSurfacePlacement
                 tab.Content = null;
         }
 
-        if (!ReferenceEquals(singleHost.Content, scroller))
-            singleHost.Content = scroller;
-
         tabs.TabItems.Clear();
         surfaceTabs.Clear();
+
+        if (!ReferenceEquals(singleHost.Content, scroller))
+            singleHost.Content = scroller;
     }
 }
