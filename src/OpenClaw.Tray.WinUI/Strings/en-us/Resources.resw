@@ -3344,17 +3344,11 @@ MXC could not be verified. Commands are blocked. Repair the installation or retr
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Exec approval needed</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Command approval requested</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>Approval is needed to run the command below on this Windows companion. Allow once to proceed, Always allow to remember this command, or Deny to cancel.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Allow once applies only to this request. Always allow saves an exact allow rule when possible.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Approval {0} submitted for {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Connecting to gateway…</value>
@@ -5359,6 +5353,12 @@ Open Channels in the web dashboard.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>This saved gateway address cannot open the dashboard. Edit the saved gateway and use an http, https, ws, or wss address.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>The dashboard was not opened because a gateway change is in progress or an SSH tunnel still uses this address. Try again in a moment.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>This saved gateway uses an SSH tunnel that is not active, so the dashboard was not opened. Connect to this gateway first.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Connection failed</value>
   </data>
@@ -5757,6 +5757,30 @@ Open Channels in the web dashboard.</value>
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>stale config hash</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Hidden list values</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>These lists contain hidden values that would move to a different position or cannot be told apart: {0}. Gateway restores hidden values by position, so saving could attach a stored secret to the wrong entry. Your edits are preserved. Remove all hidden values from those lists and re-enter the ones you want to keep, or discard your changes.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>This Gateway version cannot remove entries from these lists. Your edits are preserved. Update the Gateway, then save again.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>These lists changed on the Gateway after you edited them, or contain hidden values that cannot be compared: {0}. Your edits are preserved, but saving them now could remove entries added elsewhere. Open the section where you made the edit, select Reset section, then edit those lists again. Your edits in other sections are kept.</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Save these list changes separately: {0}. Removing an entry from one of these lists replaces that list in every entry, which would undo changes merged into the others. Your edits are preserved. Discard the other changes to these lists, save the removal, then make them again.</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Fix duplicate ids before saving: {0}. Removing an entry replaces this whole list, and a replaced list is not checked for entries that share an id. Your edits are preserved. Give each entry a unique id, then save again.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>These lists cannot be saved from this page: {0}. The Gateway could read these list paths differently (for example a setting name with a dot, a bracket or a space at its edge), so it could replace the wrong list or none. Your edits are preserved. Undo the removal from these lists, then save again.</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>These unsaved changes were made for a different Gateway than the one now connected, so they were not saved. Your edits are preserved. Reconnect to that Gateway to save them, or discard them.</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Save failed</value>

@@ -25,10 +25,16 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("Inno requires \"{{\" to emit a literal opening brace in AppId.", iss);
         Assert.Contains(@"#define MyAppId ""{{M0LTB0T-TRAY-4PP1-D3N7}""", iss);
 
-        // The matching tray-side mutex name must be present in App.xaml.cs via AppIdentity.
+        // The matching tray-side mutex name must come from AppIdentity. App and the
+        // headless setup host share TrayInstanceLock's name computation, and only the
+        // production (unsuffixed) name may reach the installer contract above.
         var appXamlCs = File.ReadAllText(Path.Combine(
             TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "App.xaml.cs"));
-        Assert.Contains("var mutexName = AppIdentity.MutexBaseName;", appXamlCs);
+        Assert.Contains("var mutexName = TrayInstanceLock.GetMutexName(DataDirOverride);", appXamlCs);
+        var instanceLock = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Services", "TrayInstanceLock.cs"));
+        Assert.Contains("return AppIdentity.MutexBaseName;", instanceLock);
+        Assert.Contains("$\"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}\"", instanceLock);
     }
 
     [Fact]

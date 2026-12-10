@@ -2766,6 +2766,20 @@ public sealed partial class ConnectionPage : Page
         if (rec == null) return;
         try
         {
+            // An SSH-tunnel record must use the tray launcher, which sends credentials only after its own ssh
+            // owns the local forward. Do not start a second tunnel for an inactive record.
+            if (rec.SshTunnel is not null)
+            {
+                if (_gatewayRegistry?.GetActive()?.Id == rec.Id)
+                {
+                    await ((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedProfileId: rec.Id);
+                    return;
+                }
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardSshTunnelInactive"));
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
             {
                 var provenanceService = CurrentApp.ManagedLocalPortProvenance;
@@ -2797,6 +2811,17 @@ public sealed partial class ConnectionPage : Page
                 return;
             }
 
+            // Same dispatch guard as the tray launcher: hold the lifecycle lease through the launch, and
+            // never send a direct record's token to a loopback port an ssh forward may still hold.
+            using var dispatchLease = GatewayDashboardLauncher.TryAcquireDirectDispatch(
+                url, CurrentApp.TryAcquireDashboardDispatchLease, CurrentApp.IsDashboardPortForwardedBySsh);
+            if (dispatchLease is null ||
+                !GatewayDashboardLauncher.IsUnchangedDirectRecord(rec, _gatewayRegistry?.GetById(gwId)))
+            {
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardDispatchBlocked"));
+                return;
+            }
             await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url));
         }
         catch (Exception ex)

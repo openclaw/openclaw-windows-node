@@ -25,6 +25,9 @@
     <ProjectReference Include="..\..\src\OpenClaw.Shared\OpenClaw.Shared.csproj" />
     <ProjectReference Include="..\..\src\OpenClaw.Connection\OpenClaw.Connection.csproj" />
     <ProjectReference Include="..\OpenClaw.TestSupport\OpenClaw.TestSupport.csproj" />
+    <ProjectReference Include="..\OpenClaw.Shared.TestHost\OpenClaw.Shared.TestHost.csproj"
+                      ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <Compile Include="..\OpenClaw.Tray.UITests\TestAppResourceLoader.cs" Link="TestAppResourceLoader.cs" />
     <!-- Compile only the model-layer files directly so the tests can remain
          pure net10.0 while the tray app owns the native WinUI surface. -->
@@ -294,6 +297,10 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Pages\WorkspaceFilesModel.cs" Link="Imported\WorkspaceFilesModel.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\ConnectionManagerWindowsNodeConnector.cs" Link="Services\ConnectionManagerWindowsNodeConnector.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\SetupWindowArgumentProjection.cs" Link="Services\SetupWindowArgumentProjection.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\CliSetupCommandLine.cs" Link="Services\CliSetupCommandLine.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\TrayInstanceLock.cs" Link="Services\TrayInstanceLock.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\SetupTargetLeaseLifetime.cs" Link="Services\SetupTargetLeaseLifetime.cs" />
+    <Compile Include="..\..\src\OpenClaw.SetupEngine\SetupTargetLease.cs" Link="Services\SetupTargetLease.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\WindowSurfaceRequests.cs" Link="Services\WindowSurfaceRequests.cs" />
     <!-- Pulled in for console-log tail tests. Pure logic, no WinUI deps. -->
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\WizardConsoleTail.cs" Link="WizardConsoleTail.cs" />

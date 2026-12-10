@@ -242,12 +242,26 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     private SettingsManager? _settings;
     private OpenTelemetryEndpointConnection? _openTelemetryConnection;
     private SshTunnelService? _sshTunnelService;
+    // Cancelled when shutdown begins, so a tray Open Dashboard stops waiting for the SSH forward.
+    private readonly CancellationTokenSource _dashboardShutdownCts = new();
     private readonly SshTunnelRecoveryBudget _sshTunnelRecoveryBudget = new();
     private GlobalHotkeyService? _globalHotkey;
     private Mutex? _mutex;
     // Do not release during managed shutdown: a failed service disposal may leave state
     // writers running. Windows closes this handle only when the process terminates.
     private IDisposable? _innoMigrationLease;
+
+    // Shared, target-wide admission for the app-owned WSL setup target. The profile mutex does
+    // not identify the target, so this lease is what makes a setup run in another profile refuse
+    // to replace the distro this tray is using. Released while an in-process setup window or a
+    // child uninstall process owns the target exclusively.
+    private const int SetupTargetLeaseRetryAttempts = 60;
+    private static readonly TimeSpan SetupTargetLeaseRetryDelay = TimeSpan.FromSeconds(10);
+    private OpenClawTray.Services.SetupTargetLeaseLifetime? _setupTargetLeaseLifetime;
+    private IDisposable? _setupTargetLeaseSetupWindowSuspension;
+    private readonly object _setupTargetConsumersGate = new();
+    private bool _setupTargetConsumersStarted;
+    private Action? _startGatewayConsumers;
     private NativeRestartRecoveryStore? _nativeRestartRecovery;
     private Microsoft.UI.Dispatching.DispatcherQueue? _dispatcherQueue;
     private AppState? _appState;
@@ -688,6 +702,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             return; // Environment.Exit called inside; defensive return
         }
 
+        // CLI headless setup: explicit dev/automation command; never shows tray or windows.
+        // Runs before the Store migration admission guard, which presents a window: CliSetupHandler
+        // refuses in packaged builds, where that guard applies, and checks Inno migration completion
+        // without UI. CliSetupHandler holds the single-instance mutex for the whole run, so a tray
+        // cannot start while setup changes app-owned state.
+        if (_startupArgs.Contains(CliSetupCommandLine.HeadlessSetupFlag, StringComparer.OrdinalIgnoreCase))
+        {
+            await CliSetupHandler.RunAsync(_startupArgs);
+            return; // Environment.Exit called inside; defensive return
+        }
+
         if (await StoreMigrationStartupGuard.ShouldStopLaunchAsync(DeepLinkPipeName))
         {
             Exit();
@@ -697,25 +722,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var activation = GetLaunchActivation();
         string? protocolUri = activation.ProtocolUri;
 
-        // Single instance check - keep mutex alive for app lifetime.
-        // When running with an isolated data dir (tests), suffix the mutex name so
-        // the test instance does not collide with the user's regular tray app.
-        // String.GetHashCode() is randomized per process since .NET Core 2.1, so
-        // two test runs against the same data dir would otherwise pick different
-        // mutex names — and `Math.Abs(int.MinValue)` overflows. Use a stable
-        // SHA-256 prefix instead.
+        // Single instance check - keep mutex alive for app lifetime. TrayInstanceLock
+        // owns the name and the isolation suffix; headless setup acquires the same
+        // mutex for its whole run.
         // NOTE: The build variant's bare mutex name is also referenced by
         // installer.iss `AppMutex=` for install/uninstall race coordination.
         // The suffixed test-isolation variant is
         // intentionally not covered by AppMutex — production installs only
         // ever use the unsuffixed name.
-        var mutexName = AppIdentity.MutexBaseName;
-        if (DataDirOverride is not null)
-        {
-            var hash = System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(DataDirOverride));
-            mutexName = $"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}";
-        }
+        var mutexName = TrayInstanceLock.GetMutexName(DataDirOverride);
         _mutex = new Mutex(true, mutexName, out bool createdNew);
         var ownsMutex = createdNew;
         _nativeRestartRecovery = new NativeRestartRecoveryStore(AppIdentity.ResolveRoamingDataDirectory());
@@ -875,6 +890,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     AutoStartManager.ApplySetupPreferenceAsync, ct),
                 GetSettingsStore: () => SettingsStore,
                 MainWindowVisibilityChanged: visible => _desktopCompanion?.SetMainWindowVisibility(visible),
+                SuspendSetupTargetLease: SuspendSetupTargetLease,
+                ResumeSetupTargetLease: ResumeSetupTargetLease,
                 OpenSetupDashboard: async (completion, path, ct) =>
                 {
                     var launcher = CreateDashboardLauncher(() =>
@@ -884,14 +901,13 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                     {
                         ct.ThrowIfCancellationRequested();
                         RequireSetupDashboardAuthority(completion);
-                    });
+                    }, ct);
                 }));
         _updateCoordinator = new UpdateCoordinator(
             _appState,
             _settings,
             () => _connectionManager?.OperatorClient,
             () => _windowManager?.DialogXamlRoot,
-            refreshStatus: UpdateStatusDetailWindow,
             exit: Exit);
         _appState.UpdateInfo = UpdateCoordinator.BuildInitialInfo();
         _gatewayService = new GatewayService(_appState, _dispatcherQueue!);
@@ -1099,8 +1115,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             }
         };
         // SshTunnelService implements ISshTunnelManager directly — no shim needed
-        var managedLocalPortProvenance = _managedLocalPortProvenance =
-            new ManagedLocalGatewayPortProvenanceService(appLogger);
+        var managedLocalPortProvenance = new ManagedLocalGatewayPortProvenanceService(appLogger);
+        _managedLocalPortProvenance = managedLocalPortProvenance;
         var nativeGatewayResolver = new OpenClaw.SetupEngine.UI.NativeGatewayPackageResolver();
         var nativeGatewayRuntime = OpenClaw.Connection.NativeGateway.NativeGatewayRuntimeRouter.Create(
             _gatewayRegistry, nativeGatewayResolver, appLogger);
@@ -1150,6 +1166,40 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             Logger.Error($"Onboarding failed during launch (tray remains available): {ex}");
         }
 
+        // A setup or uninstall run owns the shared WSL setup target exclusively while it replaces
+        // the distro or the gateway record. Only a gateway on that app-owned distro can be replaced
+        // by another profile's run, so only those consumers wait for admission: a remote or SSH
+        // gateway never uses the target and must not lose its connection over it.
+        // Deferred until after the first-run setup decision, because that in-process setup needs
+        // the same target exclusively.
+        EnsureSetupTargetLeaseLifetime();
+        _startGatewayConsumers = StartGatewayConsumers;
+
+        // Standalone local MCP (PR #239) serves Windows capabilities over authenticated local MCP
+        // with no Gateway credential and no app-owned WSL target. Target admission must not hold it
+        // back: a setup window open in another profile would otherwise keep the MCP server down for
+        // the whole retry window, and closing it later would never bind MCP. Only WSL-dependent
+        // consumers stay behind admission. InitializeGatewayClient repeats this start idempotently.
+        if (_settings is { EnableMcpServer: true, EnableNodeMode: false })
+        {
+            TryStartLocalMcpOnlyNode();
+        }
+
+        var startupGateway = _gatewayRegistry?.GetActive();
+        var requiresTargetAdmission =
+            startupGateway is not null &&
+            GatewayRecordEditing.ResolveManagedDistroName(startupGateway) is not null;
+
+        if (!requiresTargetAdmission || TryAdmitSetupTarget(out var setupTargetMessage))
+        {
+            StartGatewayConsumers();
+        }
+        else
+        {
+            Logger.Warn($"Gateway consumers deferred: the shared WSL setup target is in use ({setupTargetMessage})");
+            ObserveBackgroundFault(RetrySetupTargetAdmissionAsync(), "[App] Setup target admission retry failed");
+        }
+
         // Packaged builds must reconcile auto-start with Windows after settings load.
         // Nothing else does: SettingsChangeCoordinator.Apply only runs on a settings
         // *change*, so a preserved AutoStart=true would be shown as enabled while the
@@ -1180,66 +1230,80 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             _kokoroPrefetcher.Start();
         }
 
-        // Initialize connections — always create operator client for UI data,
-        // additionally create node service for gateway node mode or local MCP.
-        // Re-arm the WSL keepalive so the local gateway VM stays up across tray
-        // restarts and across the 20s WSL vmIdleTimeout window observed on some
-        // hosts. Fire-and-forget on a background task so a slow LxssManager at
-        // cold logon never delays InitializeGatewayClient. The keepalive itself
-        // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
-        var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry);
-        _ = Task.Run(wslKeepAlive.TryEnsureAsync);
+        void StartGatewayConsumers()
+        {
+            var gatewayRegistry = _gatewayRegistry
+                ?? throw new InvalidOperationException("The gateway registry is unavailable.");
 
-        // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
-        // gateway process goes down, probe it and (only if actually unreachable) restart the WSL
-        // distro, re-arm the keepalive, and reconnect — without user action. Strictly gated to
-        // setup-managed local WSL gateways; the reconnect is gateway-pinned + cancellable so a
-        // gateway switch or shutdown mid-repair cannot disrupt another gateway. Kill switch:
-        // Settings.EnableManagedLocalGatewayAutoRepair.
-        var managedLocalRestarter = new OpenClawTray.Services.WslManagedLocalGatewayRestarter(
-            new WslGatewayController(new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(30)), appLogger));
-        var managedLocalRepairCoordinator = new OpenClawTray.Services.ManagedLocalGatewayRepairCoordinator(
-            _gatewayRegistry,
-            managedLocalRestarter,
-            (url, ct) => OpenClawTray.Services.GatewayReachabilityProbe.IsReachableAsync(url, ct),
-            (gatewayId, ct) => _connectionManager?.ReconnectIfCurrentAsync(gatewayId, ct) ?? Task.FromResult(false),
-            () => _connectionManager?.CurrentSnapshot.OperatorState == RoleConnectionState.Connected,
-            _ => wslKeepAlive.TryEnsureAsync(),
-            diagnostics,
-            appLogger,
-            tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
-            isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
-                _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
-            repairPortConflictAsync: (record, ct) =>
-                OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
-                    _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
-                _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict
-                    ? managedLocalPortProvenance.RepairConflictAsync(
-                        record,
-                        ct,
-                        canContinue: () =>
-                            OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
-                                record,
-                                _gatewayRegistry?.GetActive()) &&
-                            (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
-                    : Task.FromResult(new ManagedLocalPortConflictRepairResult(
-                        ManagedLocalPortConflictRepairOutcome.NotNeeded)),
-            isPortConflictCandidate: () =>
-                _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict);
-        _managedLocalAutoRepairMonitor = new OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor(
-            () => _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle,
-            _gatewayRegistry,
-            ct => managedLocalRepairCoordinator.TryRepairActiveGatewayAsync(ct),
-            id => managedLocalRepairCoordinator.ResetAttemptBudget(id),
-            () => (_settings?.EnableManagedLocalGatewayAutoRepair ?? true)
-                  && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
-            diagnostics,
-            appLogger,
-            isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
-        _managedLocalAutoRepairMonitor.Start();
+            lock (_setupTargetConsumersGate)
+            {
+                if (_setupTargetConsumersStarted)
+                    return;
 
-        InitializeGatewayClient();
+                _setupTargetConsumersStarted = true;
+            }
+
+            // Initialize connections — always create operator client for UI data,
+            // additionally create node service for gateway node mode or local MCP.
+            // Re-arm the WSL keepalive so the local gateway VM stays up across tray
+            // restarts and across the 20s WSL vmIdleTimeout window observed on some
+            // hosts. Fire-and-forget on a background task so a slow LxssManager at
+            // cold logon never delays InitializeGatewayClient. The keepalive itself
+            // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
+            var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry);
+            _ = Task.Run(wslKeepAlive.TryEnsureAsync);
+
+            // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
+            // gateway process goes down, probe it and (only if actually unreachable) restart the WSL
+            // distro, re-arm the keepalive, and reconnect — without user action. Strictly gated to
+            // setup-managed local WSL gateways; the reconnect is gateway-pinned + cancellable so a
+            // gateway switch or shutdown mid-repair cannot disrupt another gateway. Kill switch:
+            // Settings.EnableManagedLocalGatewayAutoRepair.
+            var managedLocalRestarter = new OpenClawTray.Services.WslManagedLocalGatewayRestarter(
+                new WslGatewayController(new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(30)), appLogger));
+            var managedLocalRepairCoordinator = new OpenClawTray.Services.ManagedLocalGatewayRepairCoordinator(
+                gatewayRegistry,
+                managedLocalRestarter,
+                (url, ct) => OpenClawTray.Services.GatewayReachabilityProbe.IsReachableAsync(url, ct),
+                (gatewayId, ct) => _connectionManager?.ReconnectIfCurrentAsync(gatewayId, ct) ?? Task.FromResult(false),
+                () => _connectionManager?.CurrentSnapshot.OperatorState == RoleConnectionState.Connected,
+                _ => wslKeepAlive.TryEnsureAsync(),
+                diagnostics,
+                appLogger,
+                tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),
+                isRestartStillWarranted: () => OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
+                    _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle),
+                isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false,
+                repairPortConflictAsync: (record, ct) =>
+                    OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor.IsRepairCandidate(
+                        _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle) &&
+                    _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict
+                        ? _managedLocalPortProvenance!.RepairConflictAsync(
+                            record,
+                            ct,
+                            canContinue: () =>
+                                OpenClawTray.Services.WslKeepAlivePolicy.IsSameSetupManagedGateway(
+                                    record,
+                                    _gatewayRegistry?.GetActive()) &&
+                                (_connectionManager?.IsAutomaticGatewayRepairAllowed(record.Id) ?? false))
+                        : Task.FromResult(new ManagedLocalPortConflictRepairResult(
+                            ManagedLocalPortConflictRepairOutcome.NotNeeded)),
+                isPortConflictCandidate: () =>
+                    _connectionManager?.CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict);
+            _managedLocalAutoRepairMonitor = new OpenClawTray.Services.ManagedLocalGatewayAutoRepairMonitor(
+                () => _connectionManager?.CurrentSnapshot ?? GatewayConnectionSnapshot.Idle,
+                gatewayRegistry,
+                ct => managedLocalRepairCoordinator.TryRepairActiveGatewayAsync(ct),
+                id => managedLocalRepairCoordinator.ResetAttemptBudget(id),
+                () => (_settings?.EnableManagedLocalGatewayAutoRepair ?? true)
+                      && !(_connectionManager?.IsManualGatewayLifecycleInProgress ?? false),
+                diagnostics,
+                appLogger,
+                isAutomaticRepairAllowed: gatewayId => _connectionManager?.IsAutomaticGatewayRepairAllowed(gatewayId) ?? false);
+            _managedLocalAutoRepairMonitor.Start();
+
+            InitializeGatewayClient();
+        }
 
         // Accept forwarded launches while the startup update dialog is open.
         await _activationRouter.StartForwardedActivationListenerAsync(this, CancellationToken.None);
@@ -2311,7 +2375,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             : "credentialed gateway";
         Logger.Info($"Connecting to {connectionKind} during {context}: {record.Url} ({credential.Source})");
         ObserveBackgroundFault(
-            _connectionManager.ConnectAsync(record.Id),
+            _connectionManager.ConnectAtStartupAsync(record.Id),
             $"[App] Startup gateway connect failed during {context}");
         if (!IsGatewayNodeEnabled())
             TryStartLocalMcpOnlyNode();
@@ -2810,11 +2874,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             // Status field is maintained by OnManagerStateChanged — no write needed here.
             UpdateTrayIcon();
-            OnUiThread(() =>
-            {
-                UpdateStatusDetailWindow();
-                PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty);
-            });
+            OnUiThread(() => PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty));
         }
         
         // Don't show "connected" toast if waiting for pairing - we'll show pairing status instead
@@ -3240,8 +3300,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             dashboardPath: "nodes",
             details: details,
             nodeId: args.NodeId);
-
-        OnUiThread(UpdateStatusDetailWindow);
     }
 
     private void OnNodeToolTelemetryCompleted(
@@ -3277,11 +3335,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             _appState.AuthFailureMessage = null;
         }
-
-        OnUiThread(() =>
-        {
-            UpdateStatusDetailWindow();
-        });
     }
 
     /// <summary>
@@ -3423,14 +3476,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             LocalizationHelper.GetString("AppNotification_ExecApprovalPending_OpenChatAction"));
         if (notification.IsChat && string.IsNullOrWhiteSpace(appNotification.Message)) return;
 
-        // Store in history
-        NotificationHistoryService.AddNotification(new Services.GatewayNotification
-        {
-            Title = appNotification.Title,
-            Message = appNotification.Message,
-            Category = notification.Type
-        });
-
         // Show toast
         try
         {
@@ -3470,7 +3515,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
     }
 
-    // ── AppState → tray-level side effects (tray icon, status detail) ──
+    // ── AppState → tray-level side effects (tray icon, channel issues, permissions) ──
     // The tray menu is NOT refreshed live while open — data is frozen at
     // open time via TrayMenuSnapshot to avoid WinUI layout races that cause
     // blank subflyouts. The menu captures a fresh snapshot on every open.
@@ -3481,18 +3526,10 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         switch (e.PropertyName)
         {
-            case nameof(AppState.GatewaySelf):
-            case nameof(AppState.Sessions):
-            case nameof(AppState.UsageCost):
-            case nameof(AppState.Nodes):
-                UpdateStatusDetailWindow();
-                if (e.PropertyName == nameof(AppState.Nodes))
-                    PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty);
-                break;
             case nameof(AppState.Channels):
                 UpdateChannelIssueNotifications(_appState.Channels);
-                UpdateStatusDetailWindow();
                 break;
+            case nameof(AppState.Nodes):
             case nameof(AppState.Config):
                 PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty);
                 break;
@@ -3733,7 +3770,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             if (_settings?.EnableNodeMode == true && _nodeService?.IsConnected == true)
             {
                 RecordHealthCheckTime();
-                OnUiThread(UpdateStatusDetailWindow);
                 if (userInitiated)
                 {
                     _toastService!.ShowToast(new ToastContentBuilder()
@@ -4004,7 +4040,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             });
 
             var restarted = await RestartSshTunnelAsync();
-            UpdateStatusDetailWindow();
             if (restarted)
             {
                 _sshTunnelRecoveryBudget.Reset();
@@ -4027,12 +4062,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 .AddText("SSH tunnel restart failed")
                 .AddText(ex.Message));
         }
-    }
-
-    private void UpdateStatusDetailWindow()
-    {
-        // No-op — hub window observes AppState.PropertyChanged directly.
-        // Tray status detail window reads from AppState too.
     }
 
     internal GatewayCommandCenterState BuildCommandCenterState() =>
@@ -4075,6 +4104,65 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 ?? OpenClaw.Connection.RoleConnectionState.Idle,
             ActiveGatewaySshTunnel = activeGateway?.SshTunnel
         };
+    }
+
+    /// <summary>
+    /// Creates the process-wide owner of the shared lease on the app identity's WSL setup target.
+    /// A tray in any profile holds it so every setup and uninstall run refuses to replace the
+    /// distro it is using, because the per-profile mutex does not identify the shared WSL target.
+    /// </summary>
+    private OpenClawTray.Services.SetupTargetLeaseLifetime EnsureSetupTargetLeaseLifetime() =>
+        _setupTargetLeaseLifetime ??= new OpenClawTray.Services.SetupTargetLeaseLifetime(
+            AppIdentity.ResolveSetupLocalDataDirectory());
+
+    /// <summary>Takes the shared lease so the gateway consumers may run against the target.</summary>
+    private bool TryAdmitSetupTarget(out string? message) =>
+        EnsureSetupTargetLeaseLifetime().TryEnsureHeld(out message);
+
+    /// <summary>
+    /// Releases the shared lease for the duration of an operation that opens the target
+    /// exclusively, such as the child process that removes the local gateway. Dispose the handle
+    /// to retake the lease.
+    /// </summary>
+    internal IDisposable SuspendSetupTargetLeaseForExclusiveOperation() =>
+        EnsureSetupTargetLeaseLifetime().Suspend();
+
+    /// <summary>Releases the shared lease so this process can run setup against the same target.</summary>
+    private void SuspendSetupTargetLease() =>
+        // WindowManager pairs this with a Resume when the setup window closes.
+        _setupTargetLeaseSetupWindowSuspension ??= EnsureSetupTargetLeaseLifetime().Suspend();
+
+    private void ResumeSetupTargetLease() =>
+        Interlocked.Exchange(ref _setupTargetLeaseSetupWindowSuspension, null)?.Dispose();
+
+    /// <summary>
+    /// Waits out a setup or uninstall run that owns the shared target, then starts the gateway
+    /// consumers deferred at startup. Bounded: a tray that never wins the target does not connect.
+    /// </summary>
+    private async Task RetrySetupTargetAdmissionAsync()
+    {
+        for (var attempt = 0; attempt < SetupTargetLeaseRetryAttempts; attempt++)
+        {
+            await Task.Delay(SetupTargetLeaseRetryDelay);
+            if (!TryAdmitSetupTarget(out _))
+                continue;
+
+            var start = _startGatewayConsumers;
+            var dispatcher = _dispatcherQueue;
+            if (start is null || dispatcher is null || !dispatcher.TryEnqueue(() => start()))
+            {
+                Logger.Warn("Gateway consumers were admitted but could not be scheduled to start.");
+            }
+            else
+            {
+                Logger.Info("Shared WSL setup target admitted; starting deferred gateway consumers.");
+            }
+
+            return;
+        }
+
+        Logger.Warn(
+            $"Gateway consumers were not started: the shared WSL setup target stayed busy for {SetupTargetLeaseRetryAttempts} attempts.");
     }
 
     private async Task ShowOnboardingAsync()
@@ -4253,8 +4341,26 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         if (_settings == null)
             return false;
 
-        if (!InteractiveGatewayCredentialResolver.TryResolve(
+        if (ResolveInteractiveCredential(_gatewayRegistry?.GetActive(), setupCompletion) is not { } credential)
+            return false;
+
+        gatewayUrl = credential.GatewayUrl;
+        token = credential.Token;
+        credentialSource = credential.Source;
+        isBootstrapToken = credential.IsBootstrapToken;
+        return true;
+    }
+
+    // Resolves the interactive credential for exactly this active-record snapshot (null: no active profile).
+    private InteractiveGatewayCredential? ResolveInteractiveCredential(
+        GatewayRecord? active, SetupNativeCompletion? setupCompletion)
+    {
+        if (_settings == null)
+            return null;
+
+        return InteractiveGatewayCredentialResolver.TryResolveForRecord(
             _gatewayRegistry,
+            active,
             SettingsManager.SettingsDirectoryPath,
             DeviceIdentityFileReader.Instance,
             _settings.GetLegacyCredentialGatewayUrlOrNull(),
@@ -4263,17 +4369,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             (record, candidate) =>
                 (setupCompletion is null || IsSetupDashboardCredentialAllowed(setupCompletion, record)) &&
                 InteractiveEndpointAuthorizer?.IsCredentialAllowed(record, candidate) == true,
-            out var credential) ||
-            credential == null)
-        {
-            return false;
-        }
-
-        gatewayUrl = credential.GatewayUrl;
-        token = credential.Token;
-        credentialSource = credential.Source;
-        isBootstrapToken = credential.IsBootstrapToken;
-        return true;
+            out var credential)
+            ? credential
+            : null;
     }
 
     #region Actions
@@ -4330,14 +4428,26 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             new AppLogger(), nameof(OpenDashboard));
     }
 
-    private Task<bool> TryOpenDashboardAsync(string? path)
+    private async Task<bool> TryOpenDashboardAsync(string? path, string? expectedProfileId = null)
     {
+        if (_dashboardShutdownCts.IsCancellationRequested)
+            return false;
         var launcher = CreateDashboardLauncher(
             () => AsyncEventHandlerGuard.Run(
                 () => _windowManager?.ShowDashboardLaunchFailureAsync(
-                    () => OpenDashboard(path))
+                    () => AsyncEventHandlerGuard.Run(
+                        async () => await TryOpenDashboardAsync(path, expectedProfileId),
+                        new AppLogger(), nameof(OpenDashboard)))
                     ?? Task.CompletedTask, new AppLogger(), "Dashboard launch error"));
-        return launcher.OpenAsync(path);
+        try
+        {
+            return await launcher.OpenAsync(path, cancellationToken: _dashboardShutdownCts.Token,
+                expectedProfileId: expectedProfileId);
+        }
+        catch (OperationCanceledException) when (_dashboardShutdownCts.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     private bool IsSetupDashboardCredentialAllowed(SetupNativeCompletion completion, GatewayRecord record)
@@ -4359,18 +4469,99 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
     private GatewayDashboardLauncher CreateDashboardLauncher(
         Action reportFailure, SetupNativeCompletion? setupCompletion = null) => new(
-        EnsureSshTunnelConfigured,
-        () => TryResolveChatCredentials(out var url, out var token, out var source, out var bootstrap, setupCompletion)
-            ? new InteractiveGatewayCredential(url, token, bootstrap, source) : null,
+        EnsureDashboardSshTunnelConfigured,
+        () => ResolveDashboardTarget(setupCompletion)?.Credential,
         new DashboardBrowser(
             async url => await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url)), Logger.Info).OpenAsync,
         reportFailure,
-        () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId));
+        () => _appNotificationService?.Dismiss(GatewayDashboardLauncher.FailureNotificationId),
+        waitForOwnedForward: (tunnel, ct) => _sshTunnelService?.WaitForCurrentForwardReadyAsync(tunnel, ct)
+            ?? Task.FromResult<long?>(null),
+        isForwardStillOwned: (tunnel, generation) => _sshTunnelService?.IsCurrentForwardOwned(tunnel, generation) == true,
+        tryAcquireDispatchLease: TryAcquireDashboardDispatchLease,
+        resolveTarget: () => ResolveDashboardTarget(setupCompletion),
+        isLocalPortForwardedBySsh: IsDashboardPortForwardedBySsh);
+
+    // Held from the final Dashboard recheck until the browser launch returns, so no Gateway switch,
+    // setup apply or repair runs in between. Try-acquire never blocks; null fails the open closed.
+    internal IDisposable? TryAcquireDashboardDispatchLease()
+    {
+        var lease = _connectionManager?.TryAcquireGatewayLifecycleLease();
+        if (lease is null)
+            Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
+        return lease;
+    }
+
+    // Includes an ssh process that is starting or is still exiting after Stop.
+    internal bool IsDashboardPortForwardedBySsh(int port) =>
+        _sshTunnelService?.IsLocalPortForwarded(port) == true;
+
+    // With an active profile, start or reuse its record's tunnel, as GatewayConnectionManager does. Legacy
+    // settings can be stale after a profile switch, so they apply only when no profile is active.
+    private bool EnsureDashboardSshTunnelConfigured() =>
+        GatewayDashboardLauncher.EnsureActiveProfileTunnel(
+            () => _gatewayRegistry?.GetActive(),
+            _settings is { UseSshTunnel: true },
+            () =>
+            {
+                // A gateway switch or setup apply stops and restarts the tunnel under this lease.
+                // Try-acquire never blocks, so this cannot deadlock with a lease holder. Without a
+                // connection manager (before startup or after shutdown) no lease exists: fail closed.
+                var lease = _connectionManager?.TryAcquireGatewayLifecycleLease();
+                if (lease is null)
+                    Logger.Warn("Dashboard not opened because a Gateway switch or lifecycle action is in progress");
+                return lease;
+            },
+            StartDashboardProfileTunnel,
+            EnsureSshTunnelConfigured);
+
+    // Runs under the lifecycle lease. The Dashboard owns this tunnel, so SshTunnelService does not
+    // auto-restart it: a restart after a later profile switch could revive the old profile's tunnel.
+    private bool StartDashboardProfileTunnel(SshTunnelConfig tunnel)
+    {
+        if (string.IsNullOrWhiteSpace(tunnel.User) || string.IsNullOrWhiteSpace(tunnel.Host) ||
+            tunnel.SshPort is < 1 or > 65535 ||
+            tunnel.RemotePort is < 1 or > 65535 || tunnel.LocalPort is < 1 or > 65535)
+        {
+            Logger.Warn("SSH tunnel for the active Gateway profile is incomplete");
+            return false;
+        }
+
+        try
+        {
+            _sshTunnelService ??= new SshTunnelService(new AppLogger());
+            _sshTunnelService.EnsureStartedForDashboard(tunnel);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Failed to start SSH tunnel for the active Gateway profile: {ex.Message}");
+            UpdateTrayIcon();
+            return false;
+        }
+    }
+
+    // One active-record read supplies the credential, tunnel and profile id, so background registry
+    // adoption cannot pair one profile's credential with another profile's (or no) tunnel.
+    private GatewayDashboardTarget? ResolveDashboardTarget(SetupNativeCompletion? setupCompletion)
+    {
+        var settingsTunnel = _settings is { UseSshTunnel: true } settings
+            ? new SshTunnelConfig(
+                settings.SshTunnelUser,
+                settings.SshTunnelHost,
+                settings.SshTunnelRemotePort,
+                settings.SshTunnelLocalPort,
+                SshPort: settings.SshTunnelSshPort)
+            : null;
+        return GatewayDashboardLauncher.ResolveTarget(_gatewayRegistry?.GetActive(), settingsTunnel,
+            active => ResolveInteractiveCredential(active, setupCompletion));
+    }
 
     // ── IAppCommands implementation ─────────────────────────────────────
 
     void IAppCommands.OpenDashboard(string? path) => OpenDashboard(path);
-    Task<bool> IAppCommands.TryOpenDashboardAsync(string? path) => TryOpenDashboardAsync(path);
+    Task<bool> IAppCommands.TryOpenDashboardAsync(string? path, string? expectedProfileId) =>
+        TryOpenDashboardAsync(path, expectedProfileId);
     void IAppCommands.Navigate(string pageTag) => ShowHub(pageTag);
     Task<bool> IAppCommands.TryNavigateAsync(string pageTag, string? chatSessionKey) =>
         _windowManager?.TryShowHubAsync(pageTag, chatSessionKey) ?? Task.FromResult(false);
@@ -4721,6 +4912,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         var tunnelService = _sshTunnelService;
         if (tunnelService?.TryMarkRestarting(tunnelExit) != true)
             return;
+
+        if (tunnelExit.Owner == SshTunnelOwner.Dashboard)
+        {
+            // Dashboard tunnels are not revived: after a profile switch they would serve the old profile.
+            const string dashboardReason = "SSH tunnel started for the Dashboard exited. Open the Dashboard again to restart it.";
+            tunnelService.TryMarkRecoveryFailed(tunnelExit, dashboardReason);
+            Logger.Warn(dashboardReason);
+            return;
+        }
 
         if (!_sshTunnelRecoveryBudget.TryReserve(
                 tunnelExit,
