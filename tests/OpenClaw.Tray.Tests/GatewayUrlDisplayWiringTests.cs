@@ -1,4 +1,5 @@
 // Guards the remaining WinUI-only URL display boundaries until mounted-control tests cover them.
+// The saved Connection Status row is covered by the mounted Gateway fixture UI test.
 // Run with: dotnet test --filter FullyQualifiedName~GatewayUrlDisplayWiringTests
 using OpenClaw.Connection;
 using OpenClaw.Shared;
@@ -7,33 +8,11 @@ using System.Text.Json;
 
 namespace OpenClaw.Tray.Tests;
 
-/// <summary>Display wiring and input preservation for saved and decoded Gateway URLs.</summary>
+/// <summary>Display wiring and input preservation for decoded and chat Gateway URLs.</summary>
 public sealed class GatewayUrlDisplayWiringTests
 {
     private const string RawUrl = "wss://user:synthetic-password@gateway.example:18789/proxy/chat?token=synthetic-query#synthetic-fragment";
     private const string DisplayUrl = "wss://gateway.example:18789/proxy/chat";
-
-    [Fact]
-    public void SavedGatewayDisplay_DoesNotReplaceTheOriginalRecordOrCredentials()
-    {
-        var record = new GatewayRecord
-        {
-            Url = RawUrl,
-            SharedGatewayToken = "synthetic-shared-token",
-            BootstrapToken = "synthetic-bootstrap-token",
-        };
-
-        Assert.Equal(DisplayUrl, GatewayUrlHelper.SanitizeForDisplay(record.Url));
-        Assert.Equal(RawUrl, record.Url);
-        Assert.Equal("synthetic-shared-token", record.SharedGatewayToken);
-        Assert.Equal("synthetic-bootstrap-token", record.BootstrapToken);
-
-        // Retirement: replace this wiring guard when a mounted Connection Status test
-        // checks the rendered saved row and rereads its isolated registry record.
-        var source = ReadSource("Windows", "ConnectionStatusWindow.xaml.cs");
-        Assert.Contains("Text = $\"{statusIcon} {GatewayUrlHelper.SanitizeForDisplay(gw.Url)}\"", source);
-        Assert.DoesNotContain("Text = $\"{statusIcon} {gw.Url}\"", source);
-    }
 
     [Fact]
     public void SetupPreviews_SanitizeDecodedUrlWithoutChangingConnectionInputOrTokenHint()
