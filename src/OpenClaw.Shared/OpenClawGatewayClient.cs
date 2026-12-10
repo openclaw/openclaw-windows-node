@@ -2561,20 +2561,53 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     /// <see cref="PatchConfigAsync"/> stays for legacy callers that don't
     /// care about the gateway's reply.
     /// </summary>
-    public Task<ConfigPatchResult> PatchConfigDetailedAsync(JsonElement fullConfig, string? baseHash, int timeoutMs = 15000) =>
-        PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, null);
+    public Task<ConfigPatchResult> PatchConfigDetailedAsync(
+        JsonElement fullConfig, string? baseHash, int timeoutMs = 15000, IReadOnlyList<string>? replacePaths = null,
+        bool requireReplacePaths = false) =>
+        PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, null, replacePaths, requireReplacePaths);
 
     public Task<ConfigPatchResult> PatchConfigOnConnectionAsync(
         JsonElement fullConfig, string? baseHash, long connectionEpoch, int timeoutMs = 15000) =>
         SessionMutationConnectionEpoch == connectionEpoch
-            ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch)
+            ? PatchConfigCoreAsync(fullConfig, baseHash, timeoutMs, connectionEpoch, null, false)
             : Task.FromException<ConfigPatchResult>(new InvalidOperationException(ConnectionChangedBeforeSendError));
 
+    // The exact pre-write params rejection from Gateways that predate replacePaths.
+    private const string UnsupportedReplacePathsError = "invalid config.patch params: at root: unexpected property 'replacePaths'";
+
+    private static bool IsUnsupportedReplacePathsRejection(Exception ex) =>
+        GatewayRequestErrors.TryGetCodes(ex, out var code, out _) &&
+        code == "INVALID_REQUEST" &&
+        string.Equals(ex.Message, UnsupportedReplacePathsError, StringComparison.Ordinal);
+
+    // Test hook: runs just before the legacy retry so tests can model a reconnect at that point.
+    internal Action? BeforeLegacyConfigPatchRetry { get; set; }
+
     private async Task<ConfigPatchResult> PatchConfigCoreAsync(
-        JsonElement fullConfig, string? baseHash, int timeoutMs, long? expectedConnectionEpoch)
+        JsonElement fullConfig, string? baseHash, int timeoutMs, long? expectedConnectionEpoch,
+        IReadOnlyList<string>? replacePaths, bool requireReplacePaths)
     {
         var raw = fullConfig.GetRawText();
-        object payload = baseHash != null ? new { raw, baseHash } : (object)new { raw };
+        // Pin this save to one connection so the legacy retry cannot reach a different Gateway.
+        // Without a ready connection now, the send could pick up a handshake that completes later and leave
+        // the retry unpinned, so refuse before sending; a not-ready send would fail anyway.
+        expectedConnectionEpoch ??= SessionMutationConnectionEpoch;
+        if (expectedConnectionEpoch is null)
+        {
+            _logger.Warn("config.patch: Gateway connection is not ready; not sending");
+            return new ConfigPatchResult { Ok = false };
+        }
+        // Older Gateways reject unknown config.patch properties, so only send replacePaths when needed.
+        // A required but empty list is still sent, so older Gateways fail instead of keeping a removed id.
+        var sendReplacePaths = replacePaths is { Count: > 0 } || requireReplacePaths;
+        replacePaths ??= [];
+        object payload = (baseHash, sendReplacePaths) switch
+        {
+            (not null, true) => new { raw, baseHash, replacePaths },
+            (not null, false) => new { raw, baseHash },
+            (null, true) => new { raw, replacePaths },
+            _ => new { raw },
+        };
         try
         {
             var response = await SendResponseRequestAsync("config.patch", payload, timeoutMs, expectedConnectionEpoch);
@@ -2585,14 +2618,32 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 RawResponse = response.ValueKind == JsonValueKind.Undefined ? null : response.GetRawText(),
             };
         }
+        catch (Exception ex) when (sendReplacePaths && IsUnsupportedReplacePathsRejection(ex))
+        {
+            if (requireReplacePaths)
+            {
+                // Without replacePaths, older Gateways merge id-keyed arrays and keep the removed entry.
+                _logger.Warn("config.patch: Gateway does not accept replacePaths; the save needs it, not retrying");
+                return new ConfigPatchResult { Ok = false, ReplacePathsUnsupported = true };
+            }
+            // Gateways without replacePaths also lack the array-removal guard, so the plain patch saves as before.
+            _logger.Info("config.patch: Gateway does not accept replacePaths; retrying once without it");
+            // The caller may dispose fullConfig while the first request is pending, so retry from the captured text.
+            using var retryConfig = JsonDocument.Parse(raw);
+            BeforeLegacyConfigPatchRetry?.Invoke();
+            return await PatchConfigCoreAsync(retryConfig.RootElement, baseHash, timeoutMs, expectedConnectionEpoch, null, false);
+        }
         catch (Exception ex)
         {
             // Remote text can echo partial or transformed credentials. Retain only
             // classification and let pages use their existing localized failure guidance.
             using var submittedConfig = JsonDocument.Parse(raw);
-            var staleBaseHash = ConfigPatchResult.IsStaleBaseHashError(
-                SanitizeConfigPatchError(ex.Message, submittedConfig.RootElement));
-            var code = GatewayRequestErrors.Code(ex) is { } gatewayCode ? $" code={gatewayCode}" : "";
+            var gatewayCode = GatewayRequestErrors.Code(ex);
+            var sanitizedError = SanitizeConfigPatchError(ex.Message, submittedConfig.RootElement);
+            var staleBaseHash = ConfigPatchResult.IsStaleBaseHashError(sanitizedError) ||
+                // An exact pinned Gateway message cannot carry a credential, so match the raw text.
+                ConfigPatchResult.IsConfigChangedSinceLoadError(gatewayCode, ex.Message);
+            var code = gatewayCode is not null ? $" code={gatewayCode}" : "";
             _logger.Warn($"config.patch failed ({ex.GetType().Name}{code}); staleBaseHash={staleBaseHash}");
             return new ConfigPatchResult
             {

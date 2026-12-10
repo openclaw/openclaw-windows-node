@@ -5285,6 +5285,12 @@
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>此已儲存的閘道位址無法開啟儀表板。請編輯已儲存的閘道，並使用 http、https、ws 或 wss 位址。</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>未開啟儀表板，因為閘道變更正在進行中，或 SSH 通道仍在使用此位址。請稍後再試。</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>此已儲存的閘道使用的 SSH 通道未處於作用中狀態，因此未開啟儀表板。請先連線到此閘道。</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>連線失敗</value>
   </data>
@@ -5683,6 +5689,30 @@
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>過期的設定雜湊</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>清單中的隱藏值</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>這些清單包含會移到其他位置或無法區分的隱藏值：{0}。閘道會依位置還原隱藏值，因此儲存可能會將已儲存的機密關聯到錯誤的項目。您的編輯已保留。請移除這些清單中的所有隱藏值，再重新輸入要保留的值，或捨棄變更。</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>此閘道版本無法從這些清單中移除項目。您的編輯已保留。請更新閘道，然後再儲存一次。</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>這些清單在您編輯後已在閘道上變更，或包含無法比較的隱藏值：{0}。您的編輯已保留，但現在儲存可能會移除在其他地方新增的項目。請開啟您進行編輯的區段，選取「重設區段」，然後重新編輯這些清單。您在其他區段中的編輯會保留。</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>請分別儲存這些清單變更：{0}。從其中一個清單移除項目會取代每個項目中的該清單，進而復原合併到其他項目的變更。您的編輯已保留。請捨棄對這些清單的其他變更，儲存移除動作，然後再重新進行這些變更。</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>請先修正重複的 ID 再儲存：{0}。刪除項目會取代整個清單，而取代後的清單不會檢查是否有項目共用同一個 ID。您的編輯已保留。請為每個項目設定唯一的 ID，然後再次儲存。</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>無法從此頁面儲存這些清單：{0}。閘道可能會以不同方式解析這些清單路徑（例如設定名稱包含點號、方括號或首尾空格），因此可能會取代錯誤的清單，或不取代任何清單。您的編輯已保留。請復原對這些清單的移除，然後再次儲存。</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>這些未儲存的變更是針對另一個閘道所做的，而不是目前連線的閘道，因此未儲存。您的編輯已保留。請重新連線到該閘道後儲存，或捨棄這些變更。</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>儲存失敗</value>

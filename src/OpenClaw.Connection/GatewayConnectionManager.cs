@@ -255,7 +255,18 @@ public sealed class GatewayConnectionManager :
 
     public Task ConnectAsync(string? gatewayId = null) => ConnectAsync(gatewayId, CancellationToken.None);
 
-    public async Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken)
+    public Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken) =>
+        ConnectWithIntentAsync(gatewayId, cancellationToken, deferRetryableEndpointDenial: false);
+
+    /// <summary>
+    /// Unattended startup connect. A Gateway that is still starting is left to the client's reconnect
+    /// loop, which proves endpoint ownership before every dial. Interactive callers use ConnectAsync.
+    /// </summary>
+    public Task ConnectAtStartupAsync(string? gatewayId, CancellationToken cancellationToken = default) =>
+        ConnectWithIntentAsync(gatewayId, cancellationToken, deferRetryableEndpointDenial: true);
+
+    private async Task ConnectWithIntentAsync(
+        string? gatewayId, CancellationToken cancellationToken, bool deferRetryableEndpointDenial)
     {
         ThrowIfDisposed();
         await _transitionSemaphore.WaitAsync(cancellationToken);
@@ -264,7 +275,7 @@ public sealed class GatewayConnectionManager :
             var targetId = gatewayId ?? _registry.ActiveGatewayId;
             if (targetId is not null)
                 SetGatewayConnectionIntent(targetId, shouldBeConnected: true);
-            await ConnectCoreAsync(gatewayId, "connect", cancellationToken);
+            await ConnectCoreAsync(gatewayId, "connect", cancellationToken, deferRetryableEndpointDenial);
         }
         finally
         {
@@ -335,7 +346,8 @@ public sealed class GatewayConnectionManager :
     private async Task ConnectCoreAsync(
         string? gatewayId = null,
         string operation = "connect",
-        CancellationToken externalCancellationToken = default)
+        CancellationToken externalCancellationToken = default,
+        bool deferRetryableEndpointDenial = false)
     {
             var id = gatewayId ?? _registry.ActiveGatewayId;
             if (id == null)
@@ -441,6 +453,7 @@ public sealed class GatewayConnectionManager :
                 return;
             }
 
+            var connectWhenEndpointAuthorized = false;
             var endpointAuthorization = await AuthorizeCredentialForEndpointAsync(
                     record,
                     credential,
@@ -452,7 +465,20 @@ public sealed class GatewayConnectionManager :
             {
                 return;
             }
-            if (!endpointAuthorization.Allowed)
+            if (!endpointAuthorization.Allowed && endpointAuthorization.Retryable && deferRetryableEndpointDenial)
+            {
+                // A temporary endpoint state (for example the package startup task still starting the
+                // Gateway) is handled like a transport failure: the client's reconnect loop re-proves
+                // ownership before every attempt and sends credentials only after that succeeds.
+                // The client then dials only after that loop's authorization, never before it.
+                // Only unattended startup opts in; callers that report their own result fail fast.
+                connectWhenEndpointAuthorized = true;
+                _diagnostics.Record(
+                    "setup",
+                    "Deferred operator credential until the endpoint is ready",
+                    endpointAuthorization.Detail);
+            }
+            else if (!endpointAuthorization.Allowed)
             {
                 _stateMachine.TryTransition(ConnectionTrigger.ConnectRequested);
                 _stateMachine.SetOperatorCredentialResolution(credentialResolution);
@@ -576,7 +602,12 @@ public sealed class GatewayConnectionManager :
                         record,
                         credential);
                 var interactiveHttpToken = string.Empty;
-                if (httpCredential is not null)
+                if (connectWhenEndpointAuthorized)
+                {
+                    // The endpoint was just denied; reconnect authorization attaches the HTTP
+                    // credential once ownership is proven, so do not preflight it under the lock.
+                }
+                else if (httpCredential is not null)
                 {
                     var httpAuthorization = await AuthorizeCredentialForEndpointAsync(
                             record,
@@ -676,12 +707,27 @@ public sealed class GatewayConnectionManager :
                         .ConfigureAwait(false);
                 }
 
-                if (authorization.Allowed &&
-                    IsCurrentGatewayAttempt(gen, record.Id) &&
-                    IsAutomaticReconnectAllowed(record.Id))
+                // The operator decision covers only this record while it stays selected. A registry
+                // edit or selection change, even without a new generation, supersedes the handoff.
+                bool IsHandoffStillCurrent()
+                {
+                    if (!IsCurrentGatewayAttempt(gen, record.Id) ||
+                        !IsAutomaticReconnectAllowed(record.Id) ||
+                        cancellationToken.IsCancellationRequested ||
+                        operatorOperationCancellation.IsCancellationRequested ||
+                        !string.Equals(_registry.ActiveGatewayId, record.Id, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                    var latest = _registry.GetById(record.Id);
+                    return latest is not null && IsSameCredentialHandoffRecord(latest, record);
+                }
+
+                string? httpTokenToPublish = null;
+                if (authorization.Allowed && IsHandoffStillCurrent())
                 {
                     var currentRecord = _registry.GetById(record.Id);
-                    if (currentRecord is not null)
+                    if (currentRecord is not null && IsSameCredentialHandoffRecord(currentRecord, record))
                     {
                         GatewayCredential? currentHttpFallback = null;
                         if (string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
@@ -702,32 +748,54 @@ public sealed class GatewayConnectionManager :
                         }
                         else
                         {
-                            var httpAuthorization = await AuthorizeCredentialForEndpointAsync(
-                                    currentRecord,
-                                    reconnectHttpCredential,
-                                    cancellationToken,
-                                    allowRuntimeStart: allowRuntimeStart)
-                                .ConfigureAwait(false);
-                            if (IsCurrentGatewayAttempt(gen, record.Id) &&
-                                IsAutomaticReconnectAllowed(record.Id))
+                            // Native ownership does not depend on the credential, so the HTTP
+                            // credential follows the operator inspection instead of a second one.
+                            EndpointCredentialAuthorization httpAuthorization;
+                            try
                             {
-                                if (httpAuthorization.Allowed)
-                                {
-                                    lifecycle.DataClient.SetAssistantMediaAuthToken(
-                                        reconnectHttpCredential.Token);
-                                }
-                                else
-                                {
-                                    _diagnostics.Record(
-                                        "credentials",
-                                        "Interactive HTTP credential was withheld during reconnect",
-                                        httpAuthorization.Detail);
-                                }
+                                httpAuthorization = currentRecord.NativePackageFamilyName is not null
+                                    ? EndpointCredentialAuthorization.AllowedResult
+                                    : await AuthorizeCredentialForEndpointAsync(
+                                            currentRecord,
+                                            reconnectHttpCredential,
+                                            cancellationToken,
+                                            allowRuntimeStart: allowRuntimeStart)
+                                        .ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                            {
+                                // The supersession check below denies this handoff.
+                                httpAuthorization = new(false, GatewayErrorKind.Unknown, string.Empty);
+                            }
+                            if (httpAuthorization.Allowed)
+                            {
+                                httpTokenToPublish = reconnectHttpCredential.Token;
+                            }
+                            else if (IsHandoffStillCurrent())
+                            {
+                                _diagnostics.Record(
+                                    "credentials",
+                                    "Interactive HTTP credential was withheld during reconnect",
+                                    httpAuthorization.Detail);
                             }
                         }
                     }
                 }
 
+                // The HTTP check awaits, so a disconnect, switch, registry edit or cancellation may
+                // have superseded this attempt after the operator credential was allowed. Recheck
+                // before either credential leaves this method.
+                if (authorization.Allowed && !IsHandoffStillCurrent())
+                {
+                    lifecycle.DataClient.SetAssistantMediaAuthToken(null);
+                    return new ReconnectAuthorizationResult(
+                        false,
+                        GatewayErrorKind.Unknown,
+                        "operator connection attempt was superseded.");
+                }
+
+                if (httpTokenToPublish is not null)
+                    lifecycle.DataClient.SetAssistantMediaAuthToken(httpTokenToPublish);
                 return authorization;
             }
 
@@ -826,7 +894,10 @@ public sealed class GatewayConnectionManager :
             {
                 try
                 {
-                    await lifecycle.ConnectAsync(ct);
+                    if (connectWhenEndpointAuthorized)
+                        await lifecycle.ConnectWhenEndpointAuthorizedAsync();
+                    else
+                        await lifecycle.ConnectAsync(ct);
                 }
                 catch (OperationCanceledException) { /* Expected: connect was cancelled. */ }
                 catch (Exception ex)
@@ -2812,6 +2883,7 @@ public sealed class GatewayConnectionManager :
             expected.BootstrapToken,
             StringComparison.Ordinal) &&
         current.IsLocal == expected.IsLocal &&
+        current.OperatorAuthentication == expected.OperatorAuthentication &&
         string.Equals(
             current.NativePackageFamilyName,
             expected.NativePackageFamilyName,
@@ -2820,6 +2892,10 @@ public sealed class GatewayConnectionManager :
         string.Equals(
             current.SetupManagedDistroName,
             expected.SetupManagedDistroName,
+            StringComparison.Ordinal) &&
+        string.Equals(
+            GatewayRecordEditing.ResolveManagedDistroName(current),
+            GatewayRecordEditing.ResolveManagedDistroName(expected),
             StringComparison.Ordinal) &&
         current.SshTunnel == expected.SshTunnel;
 

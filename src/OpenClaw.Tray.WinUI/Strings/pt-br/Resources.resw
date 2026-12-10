@@ -5262,6 +5262,12 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Este endereço salvo do gateway não pode abrir o painel. Edite o gateway salvo e use um endereço http, https, ws ou wss.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>O painel não foi aberto porque uma alteração de gateway está em andamento ou um túnel SSH ainda usa este endereço. Tente novamente em instantes.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>Este gateway salvo usa um túnel SSH que não está ativo, então o painel não foi aberto. Conecte-se primeiro a este gateway.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Falha na conexão</value>
   </data>
@@ -5660,6 +5666,30 @@ Abrir Canais no painel web.</value>
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>hash de configuração desatualizado</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Valores ocultos em listas</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Estas listas contêm valores ocultos que mudariam de posição ou não podem ser diferenciados: {0}. O Gateway restaura valores ocultos pela posição, então salvar pode associar um segredo armazenado à entrada errada. Suas edições foram preservadas. Remova todos os valores ocultos dessas listas e digite novamente os que deseja manter, ou descarte suas alterações.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Esta versão do Gateway não pode remover entradas destas listas. Suas edições foram preservadas. Atualize o Gateway e salve novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Estas listas foram alteradas no Gateway depois que você as editou, ou contêm valores ocultos que não podem ser comparados: {0}. Suas edições foram preservadas, mas salvá-las agora pode remover entradas adicionadas em outro lugar. Abra a seção em que você fez a edição, selecione Redefinir seção e edite essas listas novamente. Suas edições em outras seções são mantidas.</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Salve estas alterações de lista separadamente: {0}. Remover uma entrada de uma destas listas substitui essa lista em todas as entradas, o que desfaria alterações mescladas nas outras. Suas edições foram preservadas. Descarte as outras alterações nessas listas, salve a remoção e depois faça-as novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Corrija os IDs duplicados antes de salvar: {0}. Remover uma entrada substitui a lista inteira, e uma lista substituída não é verificada quanto a entradas que compartilham um ID. Suas edições foram preservadas. Dê a cada entrada um ID exclusivo e salve novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>Estas listas não podem ser salvas nesta página: {0}. O Gateway poderia interpretar esses caminhos de lista de outra forma (por exemplo, um nome de configuração com ponto, colchete ou espaço na borda), então poderia substituir a lista errada ou nenhuma. Suas edições foram preservadas. Desfaça a remoção nessas listas e salve novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Estas alterações não salvas foram feitas para um Gateway diferente do que está conectado agora, por isso não foram salvas. Suas edições foram preservadas. Reconecte-se a esse Gateway para salvá-las ou descarte-as.</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Falha ao salvar</value>
