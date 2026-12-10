@@ -87,6 +87,37 @@ public static partial class DashboardProtocol
         return parameters;
     }
 
+    /// <summary>Builds the idempotent <c>progressCard.refresh</c> request.</summary>
+    public static Dictionary<string, object?> BuildProgressCardRefreshParams(
+        ProgressCardTarget target, string idempotencyKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+        var parameters = BuildProgressCardParams(target);
+        parameters["idempotencyKey"] = idempotencyKey.Trim();
+        return parameters;
+    }
+
+    /// <summary>Builds an optimistic-concurrency clear request for <c>progressCard.put</c>.</summary>
+    public static Dictionary<string, object?> BuildProgressCardClearParams(
+        ProgressCardTarget target, int expectedRevision)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(expectedRevision);
+        var parameters = BuildProgressCardParams(target);
+        parameters["expectedRevision"] = expectedRevision;
+        return parameters;
+    }
+
+    /// <summary>Parses the bounded acceptance receipt for <c>progressCard.refresh</c>.</summary>
+    public static BoardProgressRefreshReceipt ParseProgressCardRefreshReceipt(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object ||
+            ReadString(payload, "runId") is not { Length: > 0 } runId || runId.Length > 256 ||
+            ReadString(payload, "status") != "accepted" ||
+            !TryReadInt(payload, "revision", out var revision) || revision < 1)
+            throw new InvalidOperationException("The Gateway returned an invalid progress-card refresh receipt.");
+        return new(runId, revision);
+    }
+
     /// <summary>
     /// Parses and bounds a <c>progressCard.get</c> response. The card must belong to
     /// <paramref name="expectedSessionKey"/> (the target's Gateway scope key).

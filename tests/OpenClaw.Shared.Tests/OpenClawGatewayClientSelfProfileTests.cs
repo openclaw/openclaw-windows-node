@@ -31,4 +31,33 @@ public sealed class OpenClawGatewayClientSelfProfileTests
         Assert.Equal(1, listChanged);
         Assert.Equal(expected == 1 ? "profile-identity" : payload.Contains("\"message\"") ? "message" : null, listChange?.Reason);
     }
+
+    [Theory]
+    [InlineData("""{"sessionKey":"agent:main:main","agentId":"main"}""", "agent:main:main", "main")]
+    [InlineData("""{"sessionKey":"main","agentId":7}""", "main", null)]
+    [InlineData("""{"sessionKey":42}""", null, null)]
+    [InlineData("{}", null, null)]
+    [InlineData("null", null, null)]
+    public void ProcessesChangedRaisesOnlyProcessInvalidationForStringSessionKeys(
+        string payload, string? sessionKey, string? agentId)
+    {
+        using var client = new OpenClawGatewayClient("ws://localhost:18789", "test-token", new TestLogger());
+        var changes = new List<SessionListChange>();
+        var listChanged = 0;
+        client.SessionProcessesChanged += (_, change) => changes.Add(change);
+        client.SessionListChanged += (_, _) => listChanged++;
+        var json = $$"""{"type":"event","event":"sessions.processes.changed","payload":{{payload}}}""";
+        using var doc = JsonDocument.Parse(json);
+        typeof(OpenClawGatewayClient).GetMethod("HandleEventForConnection", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(client, [doc.RootElement, json.Length, 0L]);
+
+        Assert.Equal(0, listChanged);
+        if (sessionKey is null)
+        {
+            Assert.Empty(changes);
+            return;
+        }
+        var change = Assert.Single(changes);
+        Assert.Equal(new SessionListChange("processes", sessionKey, agentId), change);
+    }
 }

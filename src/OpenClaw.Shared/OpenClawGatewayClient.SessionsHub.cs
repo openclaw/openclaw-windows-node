@@ -125,7 +125,39 @@ public partial class OpenClawGatewayClient
             TotalCount = total is { } t ? (int)Math.Min(t, int.MaxValue) : null,
             HasMore = GetOptionalBool(payload, "hasMore") == true,
             NextOffset = next is { } n ? (int)Math.Min(n, int.MaxValue) : null,
+            HasPagingMetadata = payload.TryGetProperty("hasMore", out var hasMore)
+                && hasMore.ValueKind is JsonValueKind.True or JsonValueKind.False,
         };
+    }
+
+    /// <summary>
+    /// Reads one session-scoped list page on the captured connection, discarding replies from a
+    /// replaced Gateway. Like the web inspectors, it sends no Sessions page attribution or dock
+    /// filter. A Gateway that rejects <c>spawnedBy</c> reports the page as unsupported.
+    /// </summary>
+    public async Task<SessionListPage> ListSessionsPageOnConnectionAsync(
+        SessionListQuery query,
+        long connectionEpoch,
+        int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        JsonElement payload;
+        try
+        {
+            payload = await SendResponseRequestAsync(
+                "sessions.list", query.ToParameters(includePageSource: false), timeoutMs,
+                connectionEpoch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (IsUnknownMethodError(ex.Message)
+            || (!string.IsNullOrWhiteSpace(query.SpawnedBy)
+                && ex.Message.Contains("invalid sessions.list params", StringComparison.OrdinalIgnoreCase)
+                && ex.Message.Contains("'spawnedBy'", StringComparison.Ordinal)))
+        {
+            return new SessionListPage { IsSupported = false };
+        }
+
+        return ParseSessionListPage(payload);
     }
 
     // ── sessions.search ──

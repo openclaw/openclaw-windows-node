@@ -45,6 +45,7 @@ internal abstract class NativeWorkingPulse : Control
     protected NativeWorkingPulse(params FrameworkElement[] parts)
     {
         _parts = parts;
+        IsTabStop = false;
         Template = (ControlTemplate)Application.Current.Resources["ChatWorkingClawTemplate"];
         foreach (var part in parts)
         {

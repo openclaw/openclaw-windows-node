@@ -25,10 +25,16 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("Inno requires \"{{\" to emit a literal opening brace in AppId.", iss);
         Assert.Contains(@"#define MyAppId ""{{M0LTB0T-TRAY-4PP1-D3N7}""", iss);
 
-        // The matching tray-side mutex name must be present in App.xaml.cs via AppIdentity.
+        // The matching tray-side mutex name must come from AppIdentity. App and the
+        // headless setup host share TrayInstanceLock's name computation, and only the
+        // production (unsuffixed) name may reach the installer contract above.
         var appXamlCs = File.ReadAllText(Path.Combine(
             TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "App.xaml.cs"));
-        Assert.Contains("var mutexName = AppIdentity.MutexBaseName;", appXamlCs);
+        Assert.Contains("var mutexName = TrayInstanceLock.GetMutexName(DataDirOverride);", appXamlCs);
+        var instanceLock = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Services", "TrayInstanceLock.cs"));
+        Assert.Contains("return AppIdentity.MutexBaseName;", instanceLock);
+        Assert.Contains("$\"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}\"", instanceLock);
     }
 
     [Fact]
@@ -73,17 +79,45 @@ public sealed class InstallerIssAssertionTests
     {
         var iss = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "installer.iss"));
         var start = iss.IndexOf("procedure MigrateLegacyBackgroundLaunch;", StringComparison.Ordinal);
-        var end = iss.IndexOf("procedure EnsureLocalGatewayCleanupChoice;", start, StringComparison.Ordinal);
+        var end = iss.IndexOf("procedure CurStepChanged(", start, StringComparison.Ordinal);
         var migration = iss[start..end];
         Assert.Contains("CompareText(RemoveQuotes(RunCommand), ExecutablePath) = 0", migration);
-        Assert.Contains("Task.Definition.Actions.Count <> 1", migration);
+        Assert.Contains("Definition.Actions.Count <> 1", migration);
         Assert.Contains("CompareText(RemoveQuotes(ActionPath), ExecutablePath) <> 0", migration);
         Assert.Contains("(Trim(ActionArguments) <> '')", migration);
-        Assert.Contains("'/Change /TN '", migration);
-        Assert.Contains("--background", migration);
+        Assert.Contains("Action.Arguments := '--background';", migration);
         Assert.DoesNotContain("/Create", migration);
         Assert.DoesNotContain("/ENABLE", migration);
-        Assert.Contains("CurStep = ssPostInstall", migration);
+        Assert.DoesNotContain(".Enabled", migration);
+        Assert.Matches(@"procedure CurStepChanged\(CurStep: TSetupStep\);\r?\nbegin\r?\n  if CurStep = ssPostInstall then\r?\n    MigrateLegacyBackgroundLaunch;", iss);
+    }
+
+    [Fact]
+    public void Installer_UpdatesTheLegacyStartupTaskWithoutAnInteractiveCommand()
+    {
+        // schtasks /Change asks for the run-as password on its hidden console and setup
+        // waited for it forever (#2320). The update must go through Task Scheduler's API
+        // with the task's own principal, and a refused update must not stop setup.
+        var iss = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "installer.iss"));
+        var start = iss.IndexOf("procedure MigrateLegacyBackgroundLaunch;", StringComparison.Ordinal);
+        var end = iss.IndexOf("procedure CurStepChanged(", start, StringComparison.Ordinal);
+        var migration = iss[start..end];
+
+        Assert.DoesNotContain("schtasks.exe", migration);
+        Assert.DoesNotContain("Exec(", migration);
+        Assert.Contains("TaskSchedulerUpdate = $4;", iss);
+        Assert.Contains("TaskSchedulerDontAddPrincipalAce = $10;", iss);
+        Assert.Contains("TaskSchedulerIgnoreRegistrationTriggers = $20;", iss);
+        // Updating the task must not start it through a registration trigger or add a
+        // principal ACE to its security descriptor.
+        Assert.Contains(
+            "Folder.RegisterTaskDefinition('{#MyStartupTaskName}', Definition,\r\n" +
+            "      TaskSchedulerUpdate or TaskSchedulerDontAddPrincipalAce or TaskSchedulerIgnoreRegistrationTriggers,",
+            migration.ReplaceLineEndings("\r\n"));
+        Assert.Contains("Unassigned, Unassigned, Definition.Principal.LogonType);", migration);
+        Assert.Matches(
+            @"RegisterTaskDefinition\([\s\S]*?except\s+Log\('Could not migrate startup task\.",
+            migration);
     }
 
     [Fact]
@@ -95,7 +129,8 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("[Code]", iss);
         Assert.Contains("Uninstall-LocalGateway.ps1", iss);
         Assert.Contains("UninstallSilent()", iss);
-        Assert.Contains("LocalGatewayCleanupRequested := True", iss);
+        Assert.DoesNotContain("LocalGatewayCleanupRequested := True", iss);
+        Assert.Contains("CompareText(ExpandConstant('{param:RemoveLocalGateway|no}'), 'yes') = 0", iss);
         Assert.Contains("{#MyDistroName} WSL distro", iss);
         Assert.Contains("MB_YESNO or MB_DEFBUTTON2", iss);
         Assert.Contains("ExpandConstant('{sys}\\WindowsPowerShell\\v1.0\\powershell.exe')", iss);

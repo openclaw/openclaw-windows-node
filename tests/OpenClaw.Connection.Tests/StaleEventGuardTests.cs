@@ -233,6 +233,7 @@ public class StaleEventGuardTests : IDisposable
         public event EventHandler<string>? AuthenticationFailed;
 
         public Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task ConnectWhenEndpointAuthorizedAsync() => throw new NotSupportedException();
 
         public void SimulateStatusChanged(ConnectionStatus status) =>
             StatusChanged?.Invoke(this, status);

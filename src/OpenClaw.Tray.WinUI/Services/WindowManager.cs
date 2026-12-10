@@ -49,7 +49,9 @@ internal sealed record WindowManagerCallbacks(
     Func<LocalAiGatewayLifecycle?>? GetLocalAiGatewayLifecycle = null,
     Func<SetupNativePreparation, CancellationToken, Task>? PublishNativePreparation = null,
     Func<SetupNativeCompletion, string, CancellationToken, Task<bool>>? OpenSetupDashboard = null,
-    Action<bool>? MainWindowVisibilityChanged = null);
+    Action<bool>? MainWindowVisibilityChanged = null,
+    Action? SuspendSetupTargetLease = null,
+    Action? ResumeSetupTargetLease = null);
 
 /// <summary>
 /// Coordinates every application-owned window and transitions between workspace, onboarding and setup UI.
@@ -58,6 +60,9 @@ internal sealed record WindowManagerCallbacks(
 internal sealed class WindowManager : IWindowManager
 {
     private const string ShuttingDownMessage = "The application is shutting down.";
+
+    // True while an in-process setup window holds the app's shared setup-target lease released.
+    private bool _setupTargetLeaseSuspended;
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -784,7 +789,8 @@ internal sealed class WindowManager : IWindowManager
         LocalAiInstallationObservation.InspectAsync,
         ct => Task.Run(() => new OpenClaw.Shared.Inference.CudaHostHardwareProbe().Probe(), ct).WaitAsync(ct),
         () => new LocalAiGatewayProviderCoordinator(new WslExeCommandRunner(new AppLogger()),
-            new LocalAiGatewayDistroResolver(_callbacks.GetGatewayRegistry()), new AppLogger()),
+            new LocalAiGatewayDistroResolver(_callbacks.GetGatewayRegistry()), new AppLogger(),
+            LocalizationHelper.GetString),
           ReconcileSetupConnectionAsync, NotifySetupRegistryRecovery,
           _callbacks.GetLocalAiGatewayLifecycle?.Invoke());
 
@@ -875,6 +881,27 @@ internal sealed class WindowManager : IWindowManager
             Logger.Error("Native setup connection needs attention, but its notification could not be dispatched.");
     }
 
+    /// <summary>
+    /// The app holds a shared lease on the WSL setup target while it runs normally. Any
+    /// in-process setup window takes that target exclusively, so the lease is released for as
+    /// long as a setup window exists and reacquired when it closes.
+    /// </summary>
+    private void SuspendSetupTargetLease()
+    {
+        if (_setupTargetLeaseSuspended)
+            return;
+        _setupTargetLeaseSuspended = true;
+        _callbacks.SuspendSetupTargetLease?.Invoke();
+    }
+
+    private void ResumeSetupTargetLease()
+    {
+        if (!_setupTargetLeaseSuspended)
+            return;
+        _setupTargetLeaseSuspended = false;
+        _callbacks.ResumeSetupTargetLease?.Invoke();
+    }
+
     private async Task<(SetupWindow? Window, bool Created)> EnsureSetupWindowAsync(
         bool startAtGatewayInstalledMilestone,
         LocalAiRecoveryTarget? localAiRecoveryTarget)
@@ -919,6 +946,9 @@ internal sealed class WindowManager : IWindowManager
             return (null, false);
         }
 
+        // Setup takes the shared target exclusively for its run, so this process must not keep
+        // the shared lease while a setup window exists.
+        SuspendSetupTargetLease();
         SetupWindow? setupWindow = null;
         try
         {
@@ -1004,6 +1034,7 @@ internal sealed class WindowManager : IWindowManager
                 }
             }
 
+            ResumeSetupTargetLease();
             Logger.Error($"Failed to open setup window: {ex}");
             return (null, false);
         }
@@ -1063,6 +1094,13 @@ internal sealed class WindowManager : IWindowManager
         if (ReferenceEquals(_setupWindow, setupWindow))
         {
             _setupWindow = null;
+        }
+
+        if (_setupWindow is null)
+        {
+            // The setup window released the exclusive target lock with its own cleanup, so the
+            // app can hold the shared lease again.
+            ResumeSetupTargetLease();
         }
 
         var registry = _callbacks.GetGatewayRegistry();

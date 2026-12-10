@@ -162,6 +162,13 @@ internal static class ChatToolRowPresentation
         }
     }
 
+    internal static string? AccessibleCommand(ChatTimelineItem entry)
+    {
+        var command = entry.ToolInputDetails?.Command ?? String(entry, "command");
+        return !string.IsNullOrWhiteSpace(command) && !IsCut(command)
+            ? NativeToolProjector.SanitizeToolDisplayValue(command) : null;
+    }
+
     /// <summary>
     /// Port of the web <c>defaultTitle</c> for raw snake_case tool names:
     /// <c>heartbeat_respond</c> reads "Heartbeat Respond". Names that already carry a
