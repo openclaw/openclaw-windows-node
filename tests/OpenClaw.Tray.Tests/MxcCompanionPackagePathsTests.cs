@@ -34,6 +34,10 @@ public sealed class MxcCompanionPackagePathsTests
         new[] { "Roaming", "Local" }.Select(folder =>
             Path.Combine(local, "Packages", package.FamilyName, "LocalCache", folder, leaf)).ToArray();
 
+    private static string[] Runtime(MxcCompanionPackage package, string local = Local) =>
+        new[] { "Runs", "FileWorkerCache" }.Select(folder =>
+            Path.Combine(local, "Packages", package.FamilyName, "LocalCache", "Local", "OpenClawMxc", folder)).ToArray();
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -83,8 +87,21 @@ public sealed class MxcCompanionPackagePathsTests
             Dev with { IsResourcePackage = true },
         ];
 
-        Assert.Equal(Context.ProtectedPaths, MxcCompanionPackagePaths.Capture(
-            Context, () => inventory, () => Local).ProtectedPaths);
+        var snapshot = MxcCompanionPackagePaths.Capture(Context, () => inventory, () => Local);
+
+        Assert.Equal(Context.ProtectedPaths, snapshot.ProtectedPaths);
+        Assert.Empty(snapshot.ExecutorPrivatePaths);
+    }
+
+    [Fact]
+    public void BothRegistrations_KeepEachPackageExecutorRuntimePrivateButNotProtected()
+    {
+        var existing = Path.Combine(Local, "OpenClawMxc", "Runs");
+        var snapshot = MxcCompanionPackagePaths.Capture(Context with { ExecutorPrivatePaths = [existing] },
+            () => [Store, Dev, Dev], () => Local);
+
+        Assert.Equal(new[] { existing }.Concat(Runtime(Store)).Concat(Runtime(Dev)), snapshot.ExecutorPrivatePaths);
+        Assert.DoesNotContain(snapshot.ProtectedPaths, path => path.Contains(@"\OpenClawMxc", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -215,11 +232,14 @@ public sealed class MxcCompanionPackagePathsTests
         var command = new CommandRequest { Argv = [Path.Combine(Environment.SystemDirectory, "whoami.exe")] };
 
         var request = MxcRequestBuilder.Build(command, new(), settings, scratch, snapshot);
+        // The missing Dev runtime is denied at its first missing ancestor, never created.
+        var runtime = Runtime(Store, local).Append(Path.GetDirectoryName(Runtime(Dev, local)[0])!);
 
-        Assert.Equal(leaves.Prepend(settings).Order(), request.Filesystem!.DeniedPaths.Order());
+        Assert.Equal(leaves.Concat(runtime).Prepend(settings).Order(), request.Filesystem!.DeniedPaths.Order());
         Assert.Equal(scratch, Assert.Single(request.Filesystem.ReadwritePaths));
         Assert.Null(request.Environment);
         Assert.All(leaves, leaf => Assert.False(Directory.Exists(leaf)));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(Runtime(Dev, local)[0])));
         Assert.Throws<NotSupportedException>(() => MxcRequestBuilder.Build(command,
             new() { SandboxCustomFolders = [new() { Path = leaves[0], Access = SandboxFolderAccess.ReadWrite }] },
             settings, scratch, snapshot));

@@ -13,6 +13,7 @@ internal static class MxcCompanionPackagePaths
         try
         {
             var paths = context.ProtectedPaths.ToList();
+            var executorPrivate = context.ExecutorPrivatePaths.ToList();
             var companions = registeredPackages()
                 .Where(package => !package.IsFramework && !package.IsResourcePackage)
                 .Select(package => (Package: package, Leaf: DataLeaf(package)))
@@ -33,6 +34,10 @@ internal static class MxcCompanionPackagePaths
                     var cache = Path.Combine(local, "Packages", package.FamilyName, "LocalCache");
                     paths.Add(Path.Combine(cache, "Roaming", leaf!));
                     paths.Add(Path.Combine(cache, "Local", leaf!));
+                    // Each packaged executor issues its own child grants; every other command stays out.
+                    var runs = PackageScratchRoot(local, package.FamilyName);
+                    executorPrivate.Add(runs);
+                    executorPrivate.Add(NodeSandboxExecutor.GetPayloadCacheRoot(runs));
                 }
             }
 
@@ -40,6 +45,7 @@ internal static class MxcCompanionPackagePaths
             {
                 UserFolders = Array.AsReadOnly(context.UserFolders.ToArray()),
                 ProtectedPaths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList().AsReadOnly(),
+                ExecutorPrivatePaths = executorPrivate.Distinct(StringComparer.OrdinalIgnoreCase).ToList().AsReadOnly(),
             };
         }
         catch (Exception ex)
@@ -62,8 +68,11 @@ internal static class MxcCompanionPackagePaths
         if (local == Path.GetPathRoot(local))
             throw new InvalidOperationException("Local app data cannot be a volume root.");
 
-        return Path.Combine(local, "Packages", package.FamilyName, "LocalCache", "Local", "OpenClawMxc", "Runs");
+        return PackageScratchRoot(local, package.FamilyName);
     }
+
+    private static string PackageScratchRoot(string local, string familyName) =>
+        Path.Combine(local, "Packages", familyName, "LocalCache", "Local", "OpenClawMxc", "Runs");
 
     private static string? DataLeaf(MxcCompanionPackage package)
     {
