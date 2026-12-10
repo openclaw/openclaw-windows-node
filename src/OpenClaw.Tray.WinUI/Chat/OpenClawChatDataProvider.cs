@@ -1149,6 +1149,102 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     internal Task<SessionCreateResult> CreateDefaultDraftSessionAsync(CancellationToken cancellationToken) =>
         CreateDraftSessionAsync(agentId: null, cancellationToken);
 
+    /// <summary>
+    /// Creates the floating claw's independent quick-chat conversation. When the compose
+    /// target is a stored session it runs <c>/new</c> from it, keeping the parent link and
+    /// command hooks. A fresh Gateway advertises its main key before storing that session
+    /// and rejects it as an unknown parent, so an unstored target gets a root session (#2316).
+    /// Storage is read only from rows an authoritative Gateway roster returned: snapshot threads
+    /// can include a local placeholder, and job or tool events add tracked rows for unstored keys.
+    /// If the Gateway still definitively rejects the parent as unknown (for example after it was
+    /// removed), quick chat retries once as a root session. On timeout or connection loss, it
+    /// refreshes the session list and throws without retrying so a duplicate session is not created.
+    /// </summary>
+    internal async Task<string> CreateQuickChatSessionAsync(
+        ChatDataSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        var listed = (_bridge.GetSessionList() ?? []).Where(s => s.IsGatewayListed).ToArray();
+        if (StoredQuickChatParent(listed, snapshot.ComposeTarget.SessionKey) is { } parentKey)
+        {
+            // The /new request: a child that keeps the parent's command hooks.
+            var lifecycle = await _bridge.CreateSessionAsync(new SessionCreateRequest
+            {
+                ParentSessionKey = parentKey,
+                EmitCommandHooks = true,
+                SucceedsParent = false,
+            }).ConfigureAwait(false);
+            if (lifecycle.OutcomeUncertain)
+            {
+                await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+                throw new InvalidOperationException(
+                    lifecycle.Error ?? "The dedicated conversation could not be created.");
+            }
+            if (CreatedQuickChatKey(lifecycle, parentKey) is { } newSessionKey)
+            {
+                await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+                return newSessionKey;
+            }
+            if (!IsUnknownParentRejection(lifecycle))
+                throw new InvalidOperationException(
+                    lifecycle.Error ?? "The dedicated conversation could not be created.");
+        }
+
+        // A null agent lets the Gateway choose its default; the projector's "main" is only a fallback.
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = await _bridge.CreateSessionAsync(new SessionCreateRequest
+        {
+            EmitCommandHooks = false,
+        }).ConfigureAwait(false);
+        if (result.OutcomeUncertain)
+        {
+            await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+            throw new InvalidOperationException(
+                result.Error ?? "The dedicated conversation could not be created.");
+        }
+        if (!result.IsSupported || !result.Ok || string.IsNullOrWhiteSpace(result.Key))
+            throw new InvalidOperationException(
+                result.Error ?? "The dedicated conversation could not be created.");
+        await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+        return result.Key.Trim();
+    }
+
+    private static string? CreatedQuickChatKey(SessionCreateResult result, string? parentKey) =>
+        result is { IsSupported: true, Ok: true } && result.Key?.Trim() is { Length: > 0 } key &&
+        !string.Equals(key, parentKey, StringComparison.Ordinal)
+            ? key
+            : null;
+
+    /// <summary>
+    /// The listed session quick chat may run <c>/new</c> from. Legacy handshakes advertise the
+    /// <c>main</c> alias while the roster lists the canonical main key, so the alias matches
+    /// <see cref="IChatGatewayBridge.CanonicalMainSessionKey"/> exactly when listed.
+    /// </summary>
+    private string? StoredQuickChatParent(IReadOnlyList<SessionInfo> listed, string? targetKey)
+    {
+        if (string.IsNullOrWhiteSpace(targetKey))
+            return null;
+        if (listed.Any(s => string.Equals(s.Key, targetKey, StringComparison.Ordinal)))
+            return targetKey;
+        if (targetKey.Contains(':') ||
+            !string.Equals(targetKey, _bridge.MainSessionKey, StringComparison.Ordinal))
+            return null;
+        var canonicalMain = _bridge.CanonicalMainSessionKey;
+        return !string.IsNullOrWhiteSpace(canonicalMain) &&
+               listed.Any(s => string.Equals(s.Key, canonicalMain, StringComparison.Ordinal))
+            ? canonicalMain
+            : null;
+    }
+
+    private async Task RefreshQuickChatSessionsAsync()
+    {
+        try { await _bridge.RequestSessionsAsync().ConfigureAwait(false); }
+        catch (Exception ex) { Logger.Warn($"ChatDataProvider: quick chat session list refresh failed: {ex.Message}"); }
+    }
+
+    private static bool IsUnknownParentRejection(SessionCreateResult result) =>
+        !result.Ok && !result.OutcomeUncertain &&
+        result.Error?.Contains("unknown parent session", StringComparison.OrdinalIgnoreCase) == true;
+
     internal Task<SessionCreateResult> CreateDraftSessionAsync(
         string? agentId, CancellationToken cancellationToken)
     {

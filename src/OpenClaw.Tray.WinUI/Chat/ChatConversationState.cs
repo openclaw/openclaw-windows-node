@@ -678,7 +678,11 @@ internal sealed class ChatConversationState
         {
             if (_disposed)
                 return new(BuildSnapshotLocked(context), [], []);
-            _presentation.ReplaceSessions(sessions);
+            // A roster snapshot holds only rows the current connection listed (possibly none);
+            // a job or tool event republish adds unlisted rows and must not count as a roster.
+            _presentation.ReplaceSessions(
+                sessions,
+                receivedFromGateway: sessions.All(session => session.IsGatewayListed));
             var currentSessions = _presentation.SessionSnapshot();
             List<ChatHistoryCommitToken>? carriedPromptReads = null;
             foreach (var (threadId, previousSessionId, sessionId) in _history.SeedSessionIds(currentSessions))

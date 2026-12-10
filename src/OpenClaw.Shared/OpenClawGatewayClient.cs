@@ -73,6 +73,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private readonly object _sessionRefreshLock = new();
     private CancellationTokenSource? _sessionRefreshCancellation;
     private bool _sessionRefreshDirty;
+    // Chat compose waits for a roster from the current connection, so one rejected sessions.list gets one retry.
+    private int _sessionsListErrorRetried;
     private static TimeSpan SessionRefreshWindow => TimeSpan.FromMilliseconds(
         int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_SESSION_REFRESH_WINDOW_MS"), out var milliseconds)
         && milliseconds is > 0 and <= 5000 ? milliseconds : DefaultSessionRefreshWindowMs);
@@ -105,6 +107,23 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     /// (through <see cref="OpenClawChatDataProvider"/>).
     /// </remarks>
     public string? MainSessionKey => Volatile.Read(ref _mainSessionKey);
+
+    /// <summary>
+    /// <see cref="MainSessionKey"/> in canonical form. A legacy alias (e.g. <c>main</c>) expands
+    /// with the advertised <c>sessionDefaults.defaultAgentId</c>, falling back to <c>main</c>.
+    /// </summary>
+    public string? CanonicalMainSessionKey
+    {
+        get
+        {
+            var main = MainSessionKey;
+            if (string.IsNullOrWhiteSpace(main) || Volatile.Read(ref _mainSessionKeyIsCanonical) || main.Contains(':'))
+                return main;
+            return $"agent:{Volatile.Read(ref _defaultAgentId) ?? "main"}:{main}";
+        }
+    }
+
+    private string? _defaultAgentId;
 
     /// <summary>
     /// True once the hello-ok handshake has been processed (i.e. session
@@ -336,6 +355,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         Volatile.Write(ref _startupRejection, null);
         CancelScheduledSessionRefresh();
         CancelScheduledAgentRosterRefresh();
+        Volatile.Write(ref _sessionsListErrorRetried, 0);
         lock (_sessionsLock)
         {
             _sessionThinkingDefaults = null;
@@ -343,6 +363,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             {
                 session.ThinkingContext = null;
                 session.ThinkingDefaults = null;
+                session.IsGatewayListed = false;
             }
         }
         _handshakeChallengeGate.Reset(CurrentConnectionGeneration);
@@ -3399,6 +3420,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 payload,
                 out var canonicalMainSessionKey);
             Volatile.Write(ref _mainSessionKeyIsCanonical, hasCanonicalMainSessionKey);
+            Volatile.Write(ref _defaultAgentId, TryGetHandshakeDefaultAgentId(payload));
             Volatile.Write(
                 ref _mainSessionKey,
                 hasCanonicalMainSessionKey ? canonicalMainSessionKey : TryGetHandshakeMainSessionKey(payload));
@@ -3867,6 +3889,9 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             }
         }
 
+        if (method == "sessions.list" && Interlocked.Exchange(ref _sessionsListErrorRetried, 1) == 0)
+            ScheduleSessionRefresh(sourceConnectionGeneration);
+
         if (IsSessionCommandMethod(method))
         {
             SessionCommandCompleted?.Invoke(this, new SessionCommandResult
@@ -4206,6 +4231,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         return null;
     }
+
+    private static string? TryGetHandshakeDefaultAgentId(JsonElement payload) =>
+        payload.TryGetProperty("snapshot", out var snapshot) && snapshot.ValueKind == JsonValueKind.Object &&
+        snapshot.TryGetProperty("sessionDefaults", out var defaults) && defaults.ValueKind == JsonValueKind.Object &&
+        defaults.TryGetProperty("defaultAgentId", out var agent) && agent.ValueKind == JsonValueKind.String &&
+        agent.GetString()?.Trim() is { Length: > 0 } agentId
+            ? agentId
+            : null;
 
     private static bool TryGetCanonicalHandshakeMainSessionKey(JsonElement payload, out string? value)
     {
@@ -6309,6 +6342,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                         }
 
                         session.ThinkingDefaults = _sessionThinkingDefaults;
+                        session.IsGatewayListed = true;
                         _sessions[sessionKey] = session;
                         incomingKeys.Add(sessionKey);
                     }
@@ -6354,6 +6388,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         PopulateSessionFromObject(session, item, authoritativeSessionList: true);
         session.ThinkingDefaults = _sessionThinkingDefaults;
+        session.IsGatewayListed = true;
 
         _sessions[session.Key] = session;
         return session.Key;
@@ -6370,8 +6405,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 return false;
 
             // Legacy hello-ok snapshots exposed only the routing alias. Older
-            // gateways canonicalized that alias with the default main agent.
-            return string.Equals(sessionKey, $"agent:main:{mainSessionKey}", StringComparison.Ordinal);
+            // gateways canonicalized that alias with the default agent.
+            return string.Equals(sessionKey, CanonicalMainSessionKey, StringComparison.Ordinal);
         }
 
         // Compatibility for pre-handshake and older gateways. Once the
