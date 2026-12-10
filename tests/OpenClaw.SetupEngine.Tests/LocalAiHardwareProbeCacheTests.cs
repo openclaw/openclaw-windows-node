@@ -22,27 +22,26 @@ public sealed class LocalAiHardwareProbeCacheTests
     }
 
     [Fact]
-    public async Task DriverThatNeedsAnUpdateIsReprobedWhenSetupIsRevisited()
+    public async Task OldDriverOnThe32GbSparkIsCachedAsBeforeInkling()
     {
-        // The 32 GB RTX Spark defaults to Inkling 2 Mini, whose runtime needs CUDA 13.5.
-        // A driver update happens outside setup, so the stale 13.4 result must not be reused.
+        // The 32 GB RTX Spark defaults to Inkling 2 Mini only with a CUDA 13.5 driver. With
+        // an older one it keeps its earlier "no recommended model" result, which is a SKU
+        // fact rather than a changeable one, so the probe is reused as it was before.
         const long gib = 1024L * 1024 * 1024;
         var oldDriver = new HostHardwareInfo(Architecture.Arm64, 32 * gib, 24 * gib,
             [new(GpuVendor.Nvidia, "NVIDIA RTX Spark N1X", 30 * gib, 30 * gib,
                 CudaMajorVersion: 13, StableId: "fixture-spark", CudaMinorVersion: 4)], false);
-        HostHardwareInfo updatedDriver = oldDriver with
-        {
-            Gpus = [oldDriver.Gpus[0] with { CudaMinorVersion = 5 }],
-        };
         var calls = 0;
         var cache = new LocalAiHardwareProbeCache(() =>
-            Interlocked.Increment(ref calls) == 1 ? oldDriver : updatedDriver);
+        {
+            Interlocked.Increment(ref calls);
+            return oldDriver;
+        });
 
-        Assert.Equal(LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld,
-            LocalInferenceEligibility.Evaluate(await cache.GetAsync()).FailureCode);
-        Assert.True(LocalInferenceEligibility.Evaluate(await cache.GetAsync()).CanInstall);
-        Assert.Same(updatedDriver, await cache.GetAsync());
-        Assert.Equal(2, calls);
+        Assert.Equal(LocalInferenceSelectionFailureCode.NotRecommendedForSku,
+            LocalInferenceEligibility.Evaluate(await cache.GetAsync()).SelectionFailureCode);
+        Assert.Same(oldDriver, await cache.GetAsync());
+        Assert.Equal(1, calls);
     }
 
     private static readonly HostHardwareInfo Complete = new(Architecture.X64, 128L << 30, 96L << 30,

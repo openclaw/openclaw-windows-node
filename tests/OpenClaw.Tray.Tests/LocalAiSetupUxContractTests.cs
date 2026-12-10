@@ -502,6 +502,25 @@ public sealed class LocalAiSetupUxContractTests
     }
 
     /// <summary>
+    /// Where the offer policy narrows the picker (Inkling 2 Mini as the only choice), the saved
+    /// model must stay listed while it qualifies, or the picker shows the default while the
+    /// configuration keeps another model. The control has no unit seam, so this is a source
+    /// contract; the policy itself is covered in Inkling2TierRoutingTests.
+    /// </summary>
+    [Fact]
+    public void LocalAiModelPicker_PassesTheSavedModelToTheOfferPolicy()
+    {
+        string setupSource = string.Join(' ', File.ReadAllText(Path.Combine(
+                TestRepositoryPaths.GetRepositoryRoot(),
+                "src", "OpenClaw.SetupEngine.UI", "Controls", "LocalAiSetupControl.xaml.cs"))
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        Assert.Contains(
+            "LocalInferenceEligibility.OfferedPlans( _localAiHardware!, EvaluateLocalAiModel, _config!.LocalAi.SelectedModelId)",
+            setupSource);
+    }
+
+    /// <summary>
     /// The detailed diagnostic reason (why hardware is unavailable — insufficient GPU memory,
     /// old driver, missing GPU, incomplete facts, etc.) is shared fact-only from
     /// LocalInferenceEligibilityDiagnostics; both the setup page and the Hub page localize it
