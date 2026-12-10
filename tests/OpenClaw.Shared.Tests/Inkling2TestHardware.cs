@@ -49,9 +49,16 @@ internal static class Inkling2TestHardware
     public static long Required(LocalModelInfo model, string profileId) =>
         LocalInferenceEligibility.GetRequiredMemoryBytes(model, LocalModelCatalog.FindProfile(model, profileId)!);
 
-    public static string[] OfferedModelIds(HostHardwareInfo hardware) =>
+    public static string[] OfferedModelIds(HostHardwareInfo hardware, string? configuredModelId = null) =>
         LocalInferenceEligibility
-            .OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id))
+            .OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id), configuredModelId)
             .Select(plan => plan.Model.Id)
+            .ToArray();
+
+    /// <summary>Every catalog model that qualifies, which is what a picker listed before any narrowing.</summary>
+    public static string[] QualifyingModelIds(HostHardwareInfo hardware) =>
+        LocalModelCatalog.Models
+            .Where(model => LocalInferenceEligibility.Evaluate(hardware, model.Id) is { CanOffer: true, Plan: not null })
+            .Select(model => model.Id)
             .ToArray();
 }

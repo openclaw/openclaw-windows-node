@@ -78,30 +78,50 @@ public class Inkling2TierRoutingTests
         Assert.Null(result.Plan);
     }
 
-    [Fact]
-    public void Spark32GbSkuOnACuda134Driver_ReportsTheDriverForItsDefault()
+    [Theory]
+    [InlineData(4)]
+    [InlineData(null)]
+    public void Spark32GbSkuOnADriverBelowCuda135_HasNoRecommendationAsBeforeInkling(int? cudaMinor)
     {
-        LocalInferenceEligibilityResult result =
-            LocalInferenceEligibility.Evaluate(Host(RuntimeArchitecture.Arm64, Spark(30, cudaMinor: 4)));
+        // Without the recipe's runtime, the 32 GB SKU keeps its earlier behavior: no
+        // recommended model, and a picker that lists everything that qualifies.
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.Arm64, Spark(30, cudaMinor));
+
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
+        LocalInferenceEligibilityResult availability =
+            LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, configuredModelId: null);
 
         Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
-        Assert.Equal(LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld, result.FailureCode);
-        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
-        LocalInferenceUnavailableReason reason = LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result);
-        Assert.Equal(LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld, reason.Kind);
-        Assert.Equal("13.5", reason.RequiredCudaVersion);
-        Assert.Equal("Inkling 2 Mini (UD-IQ3_XXS)", reason.ModelDisplayName);
+        Assert.Equal(LocalInferenceSelectionFailureCode.NotRecommendedForSku, result.SelectionFailureCode);
+        Assert.Null(result.Plan);
+        Assert.False(availability.CanInstall);
+        Assert.Equal(LocalInferenceSelectionFailureCode.NotRecommendedForSku, availability.SelectionFailureCode);
+        string[] offered = OfferedModelIds(hardware);
+        Assert.NotEmpty(offered);
+        Assert.Equal(QualifyingModelIds(hardware), offered);
+        Assert.DoesNotContain(offered, LocalModelCatalog.IsInkling2Mini);
     }
 
     [Fact]
-    public void Spark32GbSkuOnACuda134Driver_WithNoConfiguredModelReportsTheDriver()
+    public void Spark32GbSkuBesideADiscreteGpuOnACuda134Driver_DefaultsToTheDiscreteGpusGenericPick()
     {
-        LocalInferenceEligibilityResult result = LocalInferenceEligibility.EvaluateForConfiguredAvailability(
-            Host(RuntimeArchitecture.Arm64, Spark(30, cudaMinor: 4)),
-            configuredModelId: null);
+        HostHardwareInfo hardware = Host(
+            RuntimeArchitecture.Arm64,
+            Spark(30, cudaMinor: 4),
+            Discrete(32 * GiB, cudaMinor: 4, stableId: "GPU-5090"));
+        LocalInferencePlan? discreteOnly = LocalInferenceSelector
+            .Select(Host(RuntimeArchitecture.Arm64, Discrete(32 * GiB, cudaMinor: 4, stableId: "GPU-5090")))
+            .Plan;
 
-        Assert.False(result.CanInstall);
-        Assert.Equal(LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld, result.FailureCode);
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, discreteOnly?.Model.Id);
+        Assert.Equal(discreteOnly?.Model.Id, result.Plan?.Model.Id);
+        Assert.Equal(discreteOnly?.Profile.Id, result.Plan?.Profile.Id);
+        Assert.Null(result.Plan?.BoundGpuStableId);
+        Assert.Equal("GPU-5090", result.SelectedGpu?.StableId);
+        Assert.Equal(QualifyingModelIds(hardware), OfferedModelIds(hardware));
     }
 
     [Fact]
@@ -207,13 +227,106 @@ public class Inkling2TierRoutingTests
     }
 
     [Fact]
-    public void OfferedOnASparkBelowThe32GbSku_IsNotLimitedToTheMissingDefault()
+    public void OfferedOn32GbSpark_KeepsAConfiguredModelThatStillQualifies()
     {
-        // Only the 32 GB SKU narrows the picker to its default. A smaller Spark has no
-        // default at all, so the generic fit-test decides what it lists.
-        string[] offered = OfferedModelIds(Host(RuntimeArchitecture.Arm64, Spark(16)));
+        // A model chosen before Inkling existed stays listed, so the picker shows it rather
+        // than silently displaying the default while the configuration holds another model.
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.Arm64, Spark(30));
+        Assert.True(LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Qwen27BModelId).CanOffer);
+        string[] catalogOrder = LocalModelCatalog.Models.Select(model => model.Id).ToArray();
 
-        Assert.Equal(new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId }, offered);
+        string[] offered = OfferedModelIds(hardware, LocalModelCatalog.Qwen27BModelId);
+
+        Assert.Equal(
+            new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId, LocalModelCatalog.Qwen27BModelId }
+                .OrderBy(id => Array.IndexOf(catalogOrder, id)),
+            offered);
+    }
+
+    [Fact]
+    public void OfferedOnDiscrete16GiB_DoesNotAddAConfiguredModelThatNoLongerQualifies()
+    {
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(16 * GiB));
+        Assert.False(LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Qwen38_27BModelId).CanOffer);
+
+        Assert.Equal(
+            new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId },
+            OfferedModelIds(hardware, LocalModelCatalog.Qwen38_27BModelId));
+    }
+
+    [Fact]
+    public void OfferedOnDiscrete24GiB_KeepsAConfiguredIq3XxsBesideQ4KXl()
+    {
+        string[] offered = OfferedModelIds(
+            Host(RuntimeArchitecture.X64, Discrete(24 * GiB)),
+            LocalModelCatalog.Inkling2MiniIq3XxsModelId);
+
+        Assert.Contains(LocalModelCatalog.Inkling2MiniIq3XxsModelId, offered);
+        Assert.Contains(LocalModelCatalog.Inkling2MiniQ4KXlModelId, offered);
+    }
+
+    [Fact]
+    public void OfferedOnDiscrete16GiB_IsOnlyIq3Xxs()
+    {
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(16 * GiB));
+        // Bonsai still qualifies here; the 16 GB tier lists only the Inkling recipe.
+        Assert.True(LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Bonsai2ModelId).CanOffer);
+
+        Assert.Equal(new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId }, OfferedModelIds(hardware));
+    }
+
+    [Fact]
+    public void OfferedOnDiscrete16GiB_KeepsAConfiguredModelThatStillQualifies()
+    {
+        string[] offered = OfferedModelIds(
+            Host(RuntimeArchitecture.X64, Discrete(16 * GiB)),
+            LocalModelCatalog.Bonsai2ModelId);
+
+        Assert.Equal(2, offered.Length);
+        Assert.Contains(LocalModelCatalog.Inkling2MiniIq3XxsModelId, offered);
+        Assert.Contains(LocalModelCatalog.Bonsai2ModelId, offered);
+    }
+
+    [Fact]
+    public void OfferedOnDiscrete16GiBOnACuda134Driver_IsEverythingThatQualifiesWithBonsaiAsTheDefault()
+    {
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(16 * GiB, cudaMinor: 4));
+
+        string[] offered = OfferedModelIds(hardware);
+
+        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, LocalInferenceSelector.Select(hardware).Plan?.Model.Id);
+        Assert.Equal(QualifyingModelIds(hardware), offered);
+        Assert.Contains(LocalModelCatalog.Bonsai2ModelId, offered);
+        Assert.DoesNotContain(offered, LocalModelCatalog.IsInkling2Mini);
+    }
+
+    [Fact]
+    public void Discrete20GiB_DefaultsToIq3XxsAsTheOnlyChoiceBecauseQwen38DoesNotFit()
+    {
+        // 20 GB workstation cards (RTX 4000 Ada, RTX A4500) cannot hold Qwen3.8 27B either.
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(20 * GiB));
+        Assert.False(LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Qwen38_27BModelId).CanOffer);
+
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
+
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.Equal(RecipeProfileId, result.Plan?.Profile.Id);
+        Assert.Equal(new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId }, OfferedModelIds(hardware));
+    }
+
+    [Fact]
+    public void Discrete24GiB_FitsQ4KXlAtTheRecipeProfileAsAnOption()
+    {
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(24 * GiB));
+
+        LocalInferenceEligibilityResult q4 =
+            LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Inkling2MiniQ4KXlModelId);
+
+        Assert.True(q4.CanOffer);
+        Assert.Equal(RecipeProfileId, q4.Plan?.Profile.Id);
+        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, LocalInferenceSelector.Select(hardware).Plan?.Model.Id);
+        Assert.Contains(LocalModelCatalog.Qwen38_27BModelId, OfferedModelIds(hardware));
+        Assert.Contains(LocalModelCatalog.Inkling2MiniQ4KXlModelId, OfferedModelIds(hardware));
     }
 
     [Fact]
@@ -286,10 +399,10 @@ public class Inkling2TierRoutingTests
     }
 
     [Fact]
-    public void OfferedWhereIq3XxsIsTheDefaultAndQ4KXlAlsoFits_ListsBoth()
+    public void OfferedWhereIq3XxsIsTheDefaultAndQ4KXlAlsoFits_ListsOnlyIq3XxsUnlessQ4KXlIsConfigured()
     {
         // A card that holds Q4_K_XL's reduced profile but none of the higher-priority Qwen
-        // recipes: UD-IQ3_XXS is this PC's default, so it stays listed next to Q4_K_XL.
+        // recipes: UD-IQ3_XXS is this PC's default and therefore its only listed choice.
         long totalBytes = Required(Q4, ReducedProfileId);
         long smallestHigherPriorityRecipe = LocalModelCatalog.Models
             .Where(model => model.RecommendationPriority > Iq3.RecommendationPriority)
@@ -300,10 +413,12 @@ public class Inkling2TierRoutingTests
         HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(totalBytes));
         Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, LocalInferenceSelector.Select(hardware).Plan?.Model.Id);
 
-        string[] offered = OfferedModelIds(hardware);
+        Assert.True(LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Inkling2MiniQ4KXlModelId).CanOffer);
 
-        Assert.Contains(LocalModelCatalog.Inkling2MiniIq3XxsModelId, offered);
-        Assert.Contains(LocalModelCatalog.Inkling2MiniQ4KXlModelId, offered);
+        Assert.Equal(new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId }, OfferedModelIds(hardware));
+        Assert.Equal(
+            new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId, LocalModelCatalog.Inkling2MiniQ4KXlModelId },
+            OfferedModelIds(hardware, LocalModelCatalog.Inkling2MiniQ4KXlModelId).Order());
     }
 
     [Fact]

@@ -452,8 +452,8 @@ public class LocalInferenceQualificationTests
     public void EvaluateForConfiguredAvailability_KeepsAValidSavedModelOn32GbSparkWithACuda134Driver()
     {
         // The 32 GB Spark's default (Inkling 2 Mini) needs a CUDA 13.5 driver. On a 13.4
-        // driver only that default is unavailable: the Spark still runs a model that was
-        // already configured, so rerunning setup must not switch Local AI off on that machine.
+        // driver the SKU has no recommendation, as before Inkling: the Spark still runs a
+        // model that was already configured, so rerunning setup must not switch Local AI off.
         HostHardwareInfo hardware = Hardware(
             RuntimeArchitecture.Arm64,
             Gpu("NVIDIA RTX Spark N1X", "GPU-spark32", 30, 30) with { CudaMinorVersion = 4 });
@@ -464,8 +464,8 @@ public class LocalInferenceQualificationTests
                 LocalModelCatalog.Qwen38_27BModelId);
 
         Assert.Equal(
-            LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld,
-            LocalInferenceEligibility.Evaluate(hardware).FailureCode);
+            LocalInferenceSelectionFailureCode.NotRecommendedForSku,
+            LocalInferenceEligibility.Evaluate(hardware).SelectionFailureCode);
         Assert.True(result.CanInstall);
         Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
         Assert.NotNull(result.SelectedGpu);
@@ -475,7 +475,7 @@ public class LocalInferenceQualificationTests
     public void EvaluateForConfiguredAvailability_PreservesTheRecoveryPinnedModelAndProfileOn32GbSparkWithACuda134Driver()
     {
         // Recovery pins the configured model and reuses its resolved plan. When the SKU's
-        // recommended default is unavailable (here its runtime needs a newer driver) that
+        // recommendation is withdrawn (here its runtime needs a newer driver) that
         // selection must survive the availability gate with the same model and the same
         // profile the explicit path resolves, so a recovery rerun does not silently move an
         // existing install to a different context or KV precision.

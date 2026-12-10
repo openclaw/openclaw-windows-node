@@ -917,7 +917,7 @@ public sealed class LocalAiPageViewModelTests
 
     /// <summary>
     /// A 32 GB RTX Spark. Its SKU default, Inkling 2 Mini, runs on a CUDA 13.5 runtime, so the
-    /// default driver here (CUDA 13.4) leaves the device without an installable default. That
+    /// default driver here (CUDA 13.4) leaves the device without a recommended default. That
     /// is a statement about fresh installs rather than about what the device can run.
     /// </summary>
     private static HostHardwareInfo Create32GbSparkHardware(int cudaMinorVersion = 4) =>
@@ -993,9 +993,8 @@ public sealed class LocalAiPageViewModelTests
     }
 
     /// <summary>
-    /// The same 32 GB Spark with no managed installation cannot install its default until the
-    /// driver supports CUDA 13.5, so Local AI stays unavailable for a fresh setup. A driver
-    /// update happens outside the app, so Recheck stays available.
+    /// The same 32 GB Spark with no managed installation, on a driver below CUDA 13.5, has no
+    /// recommended default as before Inkling, so Local AI stays unavailable for a fresh setup.
     /// </summary>
     [Fact]
     public async Task Spark32Gb_WithNoManagedReceipt_StaysUnavailable()
@@ -1020,14 +1019,12 @@ public sealed class LocalAiPageViewModelTests
             Assert.False(viewModel.IsSetupAvailable);
             Assert.False(viewModel.CanRetrySetup);
             Assert.False(viewModel.CanApplyModel);
+            // As before Inkling, the SKU has no recommendation on this driver. NotRecommendedForSku
+            // has no dedicated reason kind, so this surfaces the generic Unknown copy. Asserted so
+            // the behavior is recorded rather than assumed.
             Assert.Equal(
-                LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld,
+                LocalInferenceUnavailableReasonKind.Unknown,
                 viewModel.LocalAiUnavailableReason?.Kind);
-            Assert.Equal("13.5", viewModel.LocalAiUnavailableReason?.RequiredCudaVersion);
-            Assert.Equal(
-                LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId)!.DisplayName,
-                viewModel.LocalAiUnavailableReason?.ModelDisplayName);
-            Assert.True(viewModel.CanRecheckAvailability);
         }
     }
 
@@ -1063,8 +1060,8 @@ public sealed class LocalAiPageViewModelTests
     /// <summary>
     /// The runtime refresh can publish the managed receipt after the availability probe has
     /// already read the earlier snapshot. Availability must be recomputed when that happens,
-    /// otherwise a first visit leaves a 32 GB Spark fixed at its default's driver failure with
-    /// Retry Setup and Change Model disabled, until the page is reopened.
+    /// otherwise a first visit leaves a 32 GB Spark fixed at NotRecommendedForSku with Retry
+    /// Setup and Change Model disabled, until the page is reopened.
     /// </summary>
     [Fact]
     public async Task Spark32Gb_WhenReceiptArrivesAfterAvailability_RecomputesAndKeepsRetrySetupReachable()

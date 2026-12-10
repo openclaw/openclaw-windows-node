@@ -139,7 +139,7 @@ public static class LocalInferenceSelector
         GpuInfo? sparkGpu = FindRtxSpark(hardware);
         var sparkPick = sparkGpu is null
             ? null
-            : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
+            : SelectRtxSparkDefault(hardware, sparkGpu);
         LocalInferenceModelSelectionOrigin modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Explicit;
         if (string.IsNullOrWhiteSpace(requestedModelId))
         {
@@ -214,6 +214,26 @@ public static class LocalInferenceSelector
     internal static GpuInfo? FindRtxSpark(HostHardwareInfo hardware) =>
         hardware.NvidiaGpus.FirstOrDefault(
             gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
+
+    /// <summary>
+    /// The Spark SKU recommendation, or null when its runtime pins a CUDA minor version this
+    /// driver does not report (the 32 GB SKU's Inkling 2 Mini recipe needs CUDA 13.5). That
+    /// SKU then behaves as before the recipe existed: no Spark recommendation, so a discrete
+    /// GPU beside it still gets its generic default. Recipes on runtimes that only need the
+    /// CUDA major version keep their pick and report an old driver through eligibility.
+    /// </summary>
+    private static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectRtxSparkDefault(
+        HostHardwareInfo hardware,
+        GpuInfo sparkGpu)
+    {
+        var pick = RtxSparkInferenceSelector.SelectDefault(sparkGpu);
+        if (pick is not { } recommended)
+            return null;
+        LlamaRuntimeVariant? runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, recommended.Model.RuntimeFamily);
+        bool needsNewerDriver = runtime is { RequiresDriverCudaMinorVersion: true } &&
+            LocalInferenceQualificationPolicy.GetDriverCudaSupport(sparkGpu, runtime) != DriverCudaSupport.Supported;
+        return needsNewerDriver ? null : pick;
+    }
 
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(
         HostHardwareInfo hardware,

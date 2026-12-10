@@ -38,13 +38,17 @@ public static partial class LocalModelCatalog
     // tool, image and 9K-token prompt run at 131,072 tokens with Q8_0 KV, was 15.04 GB for
     // UD-IQ3_XXS and 21.36 GB for UD-Q4_K_XL. Less the pinned weights and projector and the
     // 2.28 GB this formula charges for KV, that leaves 0.75 and 0.81 GB for compute buffers,
-    // sliding-window and loop state, and the CUDA context. The 1.5 GiB reserve keeps about
-    // 0.8 GB of guard over both. It is not reduced for the 65,536-token profile, so that tier
-    // does not depend on the layer-count estimate above being exact.
+    // sliding-window and loop state, and the CUDA context. The Spark drives no display from
+    // that memory; an x64 discrete GPU usually also drives the display and runs with fit = off,
+    // so the 131,072-token profile reserves 3 GiB, keeping about 2.4 GB of guard. A 16 GiB card
+    // therefore gets the 65,536-token profile, while the 32 GB Spark and 24 GiB cards keep
+    // 131,072. The 65,536-token profile keeps 1.5 GiB (about 0.8 GB of guard over the measured
+    // overhead), not reduced further, so it does not depend on the layer-count estimate above
+    // being exact.
     private const int Inkling2FullAttentionKvLayerCount = 8;
     private const int Inkling2KeyValueHeadCount = 8;
     private const int Inkling2KeyValueHeadDimension = 128;
-    private const long Inkling2RecipeContextWorkspaceBytes = 1536L * 1024 * 1024;
+    private const long Inkling2RecipeContextWorkspaceBytes = 3L * 1024 * 1024 * 1024;
     private const long Inkling2MinimumContextWorkspaceBytes = 1536L * 1024 * 1024;
 
     // Properties, not static fields: the catalog's model list in LocalModelCatalog.cs is
