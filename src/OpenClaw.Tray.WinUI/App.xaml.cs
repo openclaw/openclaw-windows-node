@@ -906,7 +906,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             _settings,
             () => _connectionManager?.OperatorClient,
             () => _windowManager?.DialogXamlRoot,
-            refreshStatus: UpdateStatusDetailWindow,
             exit: Exit);
         _appState.UpdateInfo = UpdateCoordinator.BuildInitialInfo();
         _gatewayService = new GatewayService(_appState, _dispatcherQueue!);
@@ -2873,11 +2872,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             // Status field is maintained by OnManagerStateChanged — no write needed here.
             UpdateTrayIcon();
-            OnUiThread(() =>
-            {
-                UpdateStatusDetailWindow();
-                PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty);
-            });
+            OnUiThread(() => PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty));
         }
         
         // Don't show "connected" toast if waiting for pairing - we'll show pairing status instead
@@ -3303,8 +3298,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             dashboardPath: "nodes",
             details: details,
             nodeId: args.NodeId);
-
-        OnUiThread(UpdateStatusDetailWindow);
     }
 
     private void OnNodeToolTelemetryCompleted(
@@ -3340,11 +3333,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             _appState.AuthFailureMessage = null;
         }
-
-        OnUiThread(() =>
-        {
-            UpdateStatusDetailWindow();
-        });
     }
 
     /// <summary>
@@ -3533,7 +3521,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         }
     }
 
-    // ── AppState → tray-level side effects (tray icon, status detail) ──
+    // ── AppState → tray-level side effects (tray icon, channel issues, permissions) ──
     // The tray menu is NOT refreshed live while open — data is frozen at
     // open time via TrayMenuSnapshot to avoid WinUI layout races that cause
     // blank subflyouts. The menu captures a fresh snapshot on every open.
@@ -3544,18 +3532,10 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         switch (e.PropertyName)
         {
-            case nameof(AppState.GatewaySelf):
-            case nameof(AppState.Sessions):
-            case nameof(AppState.UsageCost):
-            case nameof(AppState.Nodes):
-                UpdateStatusDetailWindow();
-                if (e.PropertyName == nameof(AppState.Nodes))
-                    PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty);
-                break;
             case nameof(AppState.Channels):
                 UpdateChannelIssueNotifications(_appState.Channels);
-                UpdateStatusDetailWindow();
                 break;
+            case nameof(AppState.Nodes):
             case nameof(AppState.Config):
                 PermissionsRuntimeChanged?.Invoke(this, EventArgs.Empty);
                 break;
@@ -3796,7 +3776,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             if (_settings?.EnableNodeMode == true && _nodeService?.IsConnected == true)
             {
                 RecordHealthCheckTime();
-                OnUiThread(UpdateStatusDetailWindow);
                 if (userInitiated)
                 {
                     _toastService!.ShowToast(new ToastContentBuilder()
@@ -4067,7 +4046,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             });
 
             var restarted = await RestartSshTunnelAsync();
-            UpdateStatusDetailWindow();
             if (restarted)
             {
                 _sshTunnelRecoveryBudget.Reset();
@@ -4090,12 +4068,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 .AddText("SSH tunnel restart failed")
                 .AddText(ex.Message));
         }
-    }
-
-    private void UpdateStatusDetailWindow()
-    {
-        // No-op — hub window observes AppState.PropertyChanged directly.
-        // Tray status detail window reads from AppState too.
     }
 
     internal GatewayCommandCenterState BuildCommandCenterState() =>
