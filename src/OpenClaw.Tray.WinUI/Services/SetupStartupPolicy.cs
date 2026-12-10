@@ -51,12 +51,12 @@ internal static class SetupStartupPolicy
         return false;
     }
 
-    // After a failed Off, a surviving installer shortcut does not count as On for the same
-    // reason: the stored On would make the next settings save register a logon task or Run key.
-    // Off is kept and launch reconciliation retries the removal.
+    // A failed Off keeps Off, even if the installer shortcut, Run key or logon task survived:
+    // a stored On would make the next settings save register a logon task or Run key, and
+    // launch reconciliation would stop retrying the removal. Later saves and launches retry it.
     public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool> registrationExists,
         Func<bool> shortcutExists)
-        => registrationExists() || (requested && shortcutExists());
+        => requested && (registrationExists() || shortcutExists());
 
     public static async Task ApplyClassicPreferenceAsync(bool? preference, Func<bool, Task> apply, Func<Task> warn)
     {

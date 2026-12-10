@@ -107,15 +107,17 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         Assert.True(enabled);
     }
 
-    [Fact]
-    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing(bool taskSurvived)
     {
         var path = WriteShortcut();
         bool stored;
         using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Assert.ThrowsAny<IOException>(RemoveShortcut);
-            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => false, ShortcutExists);
+            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => taskSurvived, ShortcutExists);
         }
 
         Assert.False(stored);
@@ -130,13 +132,18 @@ public sealed class InstallerStartupShortcutTests : IDisposable
             return Task.CompletedTask;
         });
         Assert.False(Assert.Single(applied));
+
+        // The next launch still sees Off and retries the shortcut.
+        Assert.False(SetupStartupPolicy.ReconcileUnpackaged(stored, RemoveShortcut, ex => Assert.Fail(ex.Message)));
+        Assert.False(File.Exists(path));
     }
 
     [Theory]
-    [InlineData(false, true, false, true)]
-    [InlineData(true, false, true, true)]
     [InlineData(true, false, false, false)]
-    public void FailedChange_StillReportsWhatCanLaunchTheApp(bool requested, bool registered, bool shortcut, bool expected)
+    [InlineData(true, true, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, true, true, false)]
+    public void FailedChange_KeepsOffAndOtherwiseReportsWhatCanLaunchTheApp(bool requested, bool registered, bool shortcut, bool expected)
         => Assert.Equal(expected, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(requested, () => registered, () => shortcut));
 
     [Fact]
@@ -274,9 +281,10 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         Assert.Contains("InstallerStartupShortcut.Exists(",
             MethodBody(source, "public static bool IsAutoStartEnabled()"));
 
-        // A failed Off must not store On because of a surviving shortcut.
+        // A failed Off must not store On because of a surviving shortcut, Run key or task.
         var failed = MethodBody(source, "public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)");
-        Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(", failed);
+        Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(\n                    requested,\n                    IsUnpackagedRegistrationPresent,",
+            failed.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("IsAutoStartEnabled", failed);
 
         // Setup: Run-key and task cleanup must not depend on the shortcut removal.

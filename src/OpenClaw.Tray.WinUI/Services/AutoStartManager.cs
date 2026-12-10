@@ -139,10 +139,10 @@ public static class AutoStartManager
     /// </summary>
     /// <remarks>
     /// See <see cref="AutoStartReconciliation.ResolveAfterFailedChangeAsync"/> for the
-    /// policy. Unpackaged builds read the registry and scheduled task directly. After a
-    /// failed Off, an installer Startup shortcut that could not be removed does not count:
-    /// Off is kept so a later settings save cannot register a logon task, and launch
-    /// reconciliation retries the removal.
+    /// policy. Unpackaged builds read the registry, scheduled task and installer Startup
+    /// shortcut directly after a failed On. A failed Off keeps Off even when the shortcut,
+    /// Run key or task survived, so a later settings save cannot register a logon task;
+    /// later saves retry the removal and launch reconciliation retries the shortcut.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {
@@ -159,8 +159,8 @@ public static class AutoStartManager
                     requested,
                     IsUnpackagedRegistrationPresent,
                     () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName));
-                if (!requested && !enabled)
-                    Logger.Warn($"Keeping auto-start off; the installer startup shortcut is retried at next launch: {failure.Message}");
+                if (!requested)
+                    Logger.Warn($"Keeping auto-start off; the next settings save retries startup cleanup and the next launch retries the installer shortcut: {failure.Message}");
                 return enabled;
             });
 
@@ -259,7 +259,7 @@ public static class AutoStartManager
         }
 
         // Outside the best-effort catch: a shortcut that remains still launches the app, so
-        // the failure must reach the caller, which then reads the real state back.
+        // the failure reaches the caller, which keeps Off; later saves and launches retry it.
         if (!enable)
             InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName);
     }
