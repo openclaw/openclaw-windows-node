@@ -80,4 +80,25 @@ public class DiscoveredGatewayUrlTests
         Assert.Equal(AddressFamily.InterNetworkV6, address!.AddressFamily);
         Assert.Equal(12, address.ScopeId);
     }
+
+    [Fact]
+    public void ConnectionUrl_AcceptsTheLargestInterfaceScope()
+    {
+        var gateway = new DiscoveredGateway { Host = "fe80::1%4294967295", Port = 18789 };
+
+        Assert.Equal("ws://[fe80::1%4294967295]:18789", gateway.ConnectionUrl);
+    }
+
+    [Theory]
+    [InlineData("fe80::1%eth0")]
+    [InlineData("fe80::1%25eth0")]
+    [InlineData("fe80::1%0")]
+    [InlineData("fe80::1%")]
+    [InlineData("fe80::1%4294967296")]
+    public void ConnectionUrl_RejectsAZoneThatIsNotAWindowsInterfaceIndex(string host)
+    {
+        var gateway = new DiscoveredGateway { Host = host, Port = 18789 };
+
+        Assert.Equal("", gateway.ConnectionUrl);
+    }
 }

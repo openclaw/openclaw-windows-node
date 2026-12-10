@@ -2651,7 +2651,7 @@ public class DiscoveredGateway
         if (IPAddress.TryParse(bare, out var address) &&
             address.AddressFamily == AddressFamily.InterNetworkV6)
         {
-            if (zone.Length > 0 && !IsZoneToken(zone))
+            if (zoneAt > 0 && !IsInterfaceIndex(zone))
                 return false;
             authorityHost = BracketIpv6(address, zone);
             return true;
@@ -2677,15 +2677,9 @@ public class DiscoveredGateway
         return "[" + literal + "]";
     }
 
-    private static bool IsZoneToken(string zone)
-    {
-        if (zone.Length is 0 or > 64)
-            return false;
-        foreach (var ch in zone)
-        {
-            if (ch is not ((>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_' or '.'))
-                return false;
-        }
-        return true;
-    }
+    // Windows identifies an IPv6 zone by a nonzero interface index, which
+    // IPAddress.ScopeId stores as a 32-bit value. Interface names such as eth0
+    // are not resolved there, and zero means no scope.
+    private static bool IsInterfaceIndex(string zone) =>
+        uint.TryParse(zone, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index != 0;
 }
