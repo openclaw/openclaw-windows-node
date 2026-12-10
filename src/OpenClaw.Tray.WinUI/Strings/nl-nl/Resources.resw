@@ -5286,6 +5286,12 @@ Open Kanalen in het webdashboard.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Dit opgeslagen gatewayadres kan het dashboard niet openen. Bewerk de opgeslagen gateway en gebruik een http-, https-, ws- of wss-adres.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>Het dashboard is niet geopend, omdat er een gatewaywijziging bezig is of een SSH-tunnel dit adres nog gebruikt. Probeer het zo opnieuw.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>Deze opgeslagen gateway gebruikt een SSH-tunnel die niet actief is, dus het dashboard is niet geopend. Maak eerst verbinding met deze gateway.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Verbinding mislukt</value>
   </data>

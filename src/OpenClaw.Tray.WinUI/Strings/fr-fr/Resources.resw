@@ -5285,6 +5285,12 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Cette adresse de passerelle enregistrée ne peut pas ouvrir le tableau de bord. Modifiez la passerelle enregistrée et utilisez une adresse http, https, ws ou wss.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>Le tableau de bord n'a pas été ouvert, car un changement de passerelle est en cours ou un tunnel SSH utilise encore cette adresse. Réessayez dans un instant.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>Cette passerelle enregistrée utilise un tunnel SSH qui n'est pas actif. Le tableau de bord n'a donc pas été ouvert. Connectez-vous d'abord à cette passerelle.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Échec de la connexion</value>
   </data>

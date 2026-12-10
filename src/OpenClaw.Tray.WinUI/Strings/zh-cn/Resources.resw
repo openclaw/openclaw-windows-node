@@ -5285,6 +5285,12 @@
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>此已保存的网关地址无法打开仪表板。请编辑已保存的网关，并使用 http、https、ws 或 wss 地址。</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>未打开仪表板，因为网关更改正在进行中，或者 SSH 隧道仍在使用此地址。请稍后重试。</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>此已保存的网关使用的 SSH 隧道未处于活动状态，因此未打开仪表板。请先连接到此网关。</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>连接失败</value>
   </data>
