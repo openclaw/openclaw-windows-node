@@ -2319,11 +2319,15 @@ public sealed class ChatPlacementControllerTests
         draft.SetPlacementSessionCreated(true);
         context.Session.ApplyInputs(Inputs() with { PlacementDraft = draft });
         Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+        var declarations = context.DeclarationChanges;
 
         context.Composer.DiscardConversationDraft(Key);
 
         Assert.Null(draft.ViewedSessionKey);
         Assert.Null(context.Session.ViewedChat);
+        // Nothing projects the composer's inputs again and the draft's new-chat state is unchanged, so only the
+        // viewed chat ending asks the host to re-sync.
+        Assert.Equal(declarations + 1, context.DeclarationChanges);
     }
 
     private sealed class Context : IDisposable
