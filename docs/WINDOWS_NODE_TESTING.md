@@ -573,7 +573,10 @@ Local MCP clients also see MCP-only `app.*` commands such as `app.navigate`, `ap
   An absent or blank `OPENCLAW_TRAY_LOCALAPPDATA_DIR` uses Windows LocalAppData
   for the app-owned scratch root. Packaged Store and Dev Companion instead use
   their own unredirected `Packages\<family>\LocalCache\Local\OpenClawMxc\Runs`,
-  the physical location of their redirected LocalAppData. Relative or malformed roots are rejected
+  the physical location of their redirected LocalAppData. If that package lookup
+  fails, Companion logs `operation=packaged-scratch-root outcome=default` and keeps
+  the default root, so node capabilities still register and admission still
+  rejects the redirected alias. Relative or malformed roots are rejected
   before creating directories. In PowerShell, remove an override with
   `Remove-Item Env:\OPENCLAW_TRAY_LOCALAPPDATA_DIR -ErrorAction SilentlyContinue`;
   passing `$null` to a .NET string parameter can leave an empty value instead.

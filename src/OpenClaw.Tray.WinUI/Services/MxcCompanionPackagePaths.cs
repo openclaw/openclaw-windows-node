@@ -71,6 +71,26 @@ internal static class MxcCompanionPackagePaths
         return PackageScratchRoot(local, package.FamilyName);
     }
 
+    /// <summary>
+    /// Selects the packaged root without letting lookup failure break capability registration.
+    /// A failed lookup keeps the existing default, whose admission still rejects a package alias.
+    /// </summary>
+    internal static string? SelectScratchRoot(string? localAppDataOverride, Func<string?> packagedRoot,
+        Action<Exception> lookupFailed)
+    {
+        if (!string.IsNullOrWhiteSpace(localAppDataOverride))
+            return null;
+        try
+        {
+            return packagedRoot();
+        }
+        catch (Exception ex)
+        {
+            lookupFailed(ex);
+            return null;
+        }
+    }
+
     private static string PackageScratchRoot(string local, string familyName) =>
         Path.Combine(local, "Packages", familyName, "LocalCache", "Local", "OpenClawMxc", "Runs");
 

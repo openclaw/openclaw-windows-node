@@ -677,9 +677,10 @@ public sealed class NodeService : IDisposable, IAsyncDisposable
             () => settingsDirectory,
             GetOrProbeMxcAvailability,
             _logger,
-            scratchRoot: string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR"))
-                ? MxcWindowsRequestContext.GetPackagedScratchRoot()
-                : null,
+            scratchRoot: MxcCompanionPackagePaths.SelectScratchRoot(
+                Environment.GetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR"),
+                MxcWindowsRequestContext.GetPackagedScratchRoot,
+                ex => _logger.Warn($"[mxc] operation=packaged-scratch-root outcome=default error={ex.GetType().Name}")),
             contextProvider: () => MxcWindowsRequestContext.Capture(settingsDirectory),
             fileWorker: new OpenClaw.Shared.FileTransfer.InstalledFileWorkerResolver(typeof(NodeService).Assembly));
         return new MxcCommandRunner(_sandboxExecutor);

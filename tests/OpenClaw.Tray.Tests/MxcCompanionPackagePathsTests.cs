@@ -60,6 +60,23 @@ public sealed class MxcCompanionPackagePathsTests
     }
 
     [Fact]
+    public void SelectScratchRoot_KeepsOverrideAndFallsBackWhenPackageLookupFails()
+    {
+        var failures = new List<Exception>();
+        var packaged = MxcCompanionPackagePaths.ScratchRoot(Store, Local);
+
+        Assert.Equal(packaged, MxcCompanionPackagePaths.SelectScratchRoot(null, () => packaged, failures.Add));
+        Assert.Null(MxcCompanionPackagePaths.SelectScratchRoot(" ", () => null, failures.Add));
+        Assert.Null(MxcCompanionPackagePaths.SelectScratchRoot(@"D:\fixture-local",
+            () => throw new InvalidOperationException("The override must skip package lookup."), failures.Add));
+        Assert.Empty(failures);
+
+        var error = new InvalidOperationException("The current package is not a supported Companion.");
+        Assert.Null(MxcCompanionPackagePaths.SelectScratchRoot(null, () => throw error, failures.Add));
+        Assert.Same(error, Assert.Single(failures));
+    }
+
+    [Fact]
     public void EmptyInventory_PreservesDefaultProtectionWithoutRequiringAPackageOrLocalPath()
     {
         var original = Context;
@@ -287,6 +304,9 @@ public sealed class MxcCompanionPackagePathsTests
         Assert.Contains("_settings?.SandboxPolicies", node[factoryStart..factoryEnd]);
         Assert.Contains("_sandboxExecutor ??= new NodeSandboxExecutor(", node[factoryStart..factoryEnd]);
         Assert.Contains("return new MxcCommandRunner(_sandboxExecutor)", node[factoryStart..factoryEnd]);
+        Assert.Contains("scratchRoot: MxcCompanionPackagePaths.SelectScratchRoot(", node[factoryStart..factoryEnd]);
+        Assert.Contains("MxcWindowsRequestContext.GetPackagedScratchRoot,", node[factoryStart..factoryEnd]);
+        Assert.DoesNotContain("GetPackagedScratchRoot()", node[factoryStart..factoryEnd]);
         var adapter = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "MxcWindowsRequestContext.cs"));
         Assert.Contains("new PackageManager().FindPackagesForUser(string.Empty)", adapter);
         Assert.Contains("MxcRequestContext.Capture(settingsDirectory), EnumeratePackages, UnredirectedLocalAppData", adapter);
