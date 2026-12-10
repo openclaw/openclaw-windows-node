@@ -36,6 +36,12 @@ public static class AutoStartManager
         if (PackageHelper.IsPackaged)
             return IsPackagedAutoStartEnabled();
 
+        return IsUnpackagedRegistrationPresent()
+            || InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName);
+    }
+
+    private static bool IsUnpackagedRegistrationPresent()
+    {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RegistryKey, false);
@@ -46,8 +52,7 @@ public static class AutoStartManager
         {
         }
 
-        return WindowsStartupTaskRegistration.Exists(AppIdentity.StartupTaskName)
-            || InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName);
+        return WindowsStartupTaskRegistration.Exists(AppIdentity.StartupTaskName);
     }
 
     private static string StartupDirectory =>
@@ -134,9 +139,10 @@ public static class AutoStartManager
     /// </summary>
     /// <remarks>
     /// See <see cref="AutoStartReconciliation.ResolveAfterFailedChangeAsync"/> for the
-    /// policy. Unpackaged builds read the registry, scheduled task and installer Startup
-    /// shortcut directly. A shortcut that is locked or unreadable counts as present, because
-    /// it can still launch the app, so a failed Off reports On.
+    /// policy. Unpackaged builds read the registry and scheduled task directly. After a
+    /// failed Off, an installer Startup shortcut that could not be removed does not count:
+    /// Off is kept so a later settings save cannot register a logon task, and launch
+    /// reconciliation retries the removal.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {
@@ -147,7 +153,16 @@ public static class AutoStartManager
             return Task.FromResult(false);
 
         if (!PackageHelper.IsPackaged)
-            return Task.Run(IsAutoStartEnabled);
+            return Task.Run(() =>
+            {
+                var enabled = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+                    requested,
+                    IsUnpackagedRegistrationPresent,
+                    () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName));
+                if (!requested && !enabled)
+                    Logger.Warn($"Keeping auto-start off; the installer startup shortcut is retried at next launch: {failure.Message}");
+                return enabled;
+            });
 
         return AutoStartReconciliation.ResolveAfterFailedChangeAsync(
             requested,
@@ -169,6 +184,8 @@ public static class AutoStartManager
     /// Windows is treated as the source of truth: the stored intent is applied when it
     /// can be, and whatever Windows reports afterwards is what gets persisted.
     /// <see cref="AutoStartReconciliation.ReconcileAsync"/> owns the decision itself.
+    /// Unpackaged builds instead keep a saved Off and remove a leftover installer Startup
+    /// shortcut; see <see cref="SetupStartupPolicy.ReconcileUnpackaged"/>.
     /// </remarks>
     public static Task<bool> ReconcileAutoStartAsync(bool configured)
     {

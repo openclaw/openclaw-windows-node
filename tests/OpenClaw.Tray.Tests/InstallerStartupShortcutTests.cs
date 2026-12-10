@@ -108,6 +108,38 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing()
+    {
+        var path = WriteShortcut();
+        bool stored;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(RemoveShortcut);
+            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => false, ShortcutExists);
+        }
+
+        Assert.False(stored);
+        Assert.True(File.Exists(path));
+
+        // Every settings save reapplies the stored preference; it must retry Off, not register On.
+        var applied = new List<bool>();
+        using var gate = new SemaphoreSlim(1, 1);
+        await AutoStartSettingsApplier.ApplyLatestAsync(gate, () => stored, enabled =>
+        {
+            applied.Add(enabled);
+            return Task.CompletedTask;
+        });
+        Assert.False(Assert.Single(applied));
+    }
+
+    [Theory]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, false, false, false)]
+    public void FailedChange_StillReportsWhatCanLaunchTheApp(bool requested, bool registered, bool shortcut, bool expected)
+        => Assert.Equal(expected, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(requested, () => registered, () => shortcut));
+
+    [Fact]
     public void Remove_UnqueryableShortcutThrowsAndStillReportsPresent()
     {
         var path = WriteShortcut();
@@ -238,9 +270,14 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         var remove = settings.IndexOf("InstallerStartupShortcut.Remove(", StringComparison.Ordinal);
         Assert.True(swallow >= 0 && remove > swallow, "Shortcut removal must run after the best-effort catch.");
 
-        // Read-back after a failed change must see a surviving shortcut.
+        // Display read-back must see a surviving shortcut.
         Assert.Contains("InstallerStartupShortcut.Exists(",
             MethodBody(source, "public static bool IsAutoStartEnabled()"));
+
+        // A failed Off must not store On because of a surviving shortcut.
+        var failed = MethodBody(source, "public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)");
+        Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(", failed);
+        Assert.DoesNotContain("IsAutoStartEnabled", failed);
 
         // Setup: Run-key and task cleanup must not depend on the shortcut removal.
         var setup = MethodBody(source, "public static Task ApplySetupPreferenceAsync(bool enable)");
@@ -264,6 +301,8 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     private const string Name = "OpenClaw Companion";
 
     private void RemoveShortcut() => InstallerStartupShortcut.Remove(_startupDirectory, Name);
+
+    private bool ShortcutExists() => InstallerStartupShortcut.Exists(_startupDirectory, Name);
 
     private string WriteShortcut()
     {
