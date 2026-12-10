@@ -66,7 +66,7 @@ public sealed class MxcCompanionPackagePathsTests
         var packaged = MxcCompanionPackagePaths.ScratchRoot(Store, Local);
 
         Assert.Equal(packaged, MxcCompanionPackagePaths.SelectScratchRoot(null, () => packaged, failures.Add));
-        Assert.Null(MxcCompanionPackagePaths.SelectScratchRoot(" ", () => null, failures.Add));
+        Assert.Equal(packaged, MxcCompanionPackagePaths.SelectScratchRoot(" ", () => packaged, failures.Add));
         Assert.Null(MxcCompanionPackagePaths.SelectScratchRoot(@"D:\fixture-local",
             () => throw new InvalidOperationException("The override must skip package lookup."), failures.Add));
         Assert.Empty(failures);
