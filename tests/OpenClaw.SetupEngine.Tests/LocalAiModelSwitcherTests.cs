@@ -246,7 +246,7 @@ public sealed class LocalAiModelSwitcherTests
 
         Assert.False(target.RequiresForce);
         Assert.Equal("inkling-2-mini-ud-q4-k-xl", target.Plan.Model.Id);
-        Assert.Equal("inkling2-b12957-cuda13.5-x64", target.Plan.Runtime.Id);
+        Assert.Equal("b13075-cuda13.5-x64", target.Plan.Runtime.Id);
         Assert.Equal("ctx-131072-q8_0", target.Plan.Profile.Id);
         Assert.Equal(0, fixture.Acquirer.Installs);
         Assert.Empty(fixture.Runtime.Calls);

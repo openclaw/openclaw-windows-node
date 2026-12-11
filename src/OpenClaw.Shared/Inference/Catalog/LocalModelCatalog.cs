@@ -58,7 +58,9 @@ public sealed record LocalModelRunRecipe
         int? promptCacheMiB = null,
         int? maximumContextCheckpoints = null,
         int? draftGpuLayers = null,
-        PinnedArtifact? visionProjector = null)
+        PinnedArtifact? visionProjector = null,
+        bool backendSampling = false,
+        int? imageMaxTokens = null)
     {
         if (speculativeDecoding == SpeculativeDecodingMode.DraftDFlash && draftWeights is null)
             throw new ArgumentException("Draft-flash decoding requires a pinned draft checkpoint.", nameof(draftWeights));
@@ -89,6 +91,10 @@ public sealed record LocalModelRunRecipe
             throw new ArgumentOutOfRangeException(nameof(draftGpuLayers));
         if (draftGpuLayers.HasValue && speculativeDecoding != SpeculativeDecodingMode.DraftDFlash)
             throw new ArgumentException("Separate draft GPU layers require draft-flash decoding.", nameof(draftGpuLayers));
+        if (imageMaxTokens is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(imageMaxTokens));
+        if (imageMaxTokens.HasValue && visionProjector is null)
+            throw new ArgumentException("An image token limit requires a vision projector.", nameof(imageMaxTokens));
         ArgumentNullException.ThrowIfNull(sampling);
 
         BatchTokens = batchTokens;
@@ -108,6 +114,8 @@ public sealed record LocalModelRunRecipe
         MaximumContextCheckpoints = maximumContextCheckpoints;
         DraftGpuLayers = draftGpuLayers;
         VisionProjector = visionProjector;
+        BackendSampling = backendSampling;
+        ImageMaxTokens = imageMaxTokens;
     }
 
     public int BatchTokens { get; }
@@ -133,6 +141,10 @@ public sealed record LocalModelRunRecipe
     public int? DraftGpuLayers { get; }
     /// <summary>The independently pinned multimodal projector (mmproj) that lets the model read images, or null for text-only recipes.</summary>
     public PinnedArtifact? VisionProjector { get; }
+    /// <summary>True to sample the target model in the backend (llama-server <c>--backend-sampling</c>).</summary>
+    public bool BackendSampling { get; }
+    /// <summary>Maximum tokens one image may take, or null for the value the projector declares.</summary>
+    public int? ImageMaxTokens { get; }
 }
 
 /// <summary>The reasoning effort vocabulary verified for a managed model template.</summary>

@@ -267,6 +267,10 @@ public static class LlamaServerRouterConfiguration
             preset.Append("cache-ram = ").AppendLine(Invariant(cacheMiB));
         if (recipe.MaximumContextCheckpoints is { } checkpoints)
             preset.Append("ctx-checkpoints = ").AppendLine(Invariant(checkpoints));
+        // The lines below exist only for recipes that set them, so every other model's
+        // preset is unchanged.
+        if (recipe.ImageMaxTokens is { } imageMaxTokens)
+            preset.Append("image-max-tokens = ").AppendLine(Invariant(imageMaxTokens));
         switch (recipe.SpeculativeDecoding)
         {
             case SpeculativeDecodingMode.DraftMtp:
@@ -293,6 +297,8 @@ public static class LlamaServerRouterConfiguration
         preset.Append("min-p = ").AppendLine(Invariant(sampling.MinP));
         preset.Append("repeat-penalty = ").AppendLine(Invariant(sampling.RepetitionPenalty));
         preset.Append("presence-penalty = ").AppendLine(Invariant(sampling.PresencePenalty));
+        if (recipe.BackendSampling)
+            preset.AppendLine("backend-sampling = true");
         preset.AppendLine("jinja = true");
         // Keep llama-server at its default auto mode so each request can turn reasoning off.
         preset.AppendLine("reasoning-format = deepseek");

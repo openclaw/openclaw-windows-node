@@ -72,9 +72,10 @@ public class Inkling2CatalogTests
     }
 
     [Theory]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 512, 64)]
-    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 256, 256)]
-    public void BothQuantizations_UseTheRecipeLaunchSettings(string modelId, int batch, int microBatch)
+    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 512, 256, 256)]
+    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 256, 256, null)]
+    public void BothQuantizations_UseTheRecipeLaunchSettings(
+        string modelId, int batch, int microBatch, int? imageMaxTokens)
     {
         LocalModelInfo model = LocalModelCatalog.Find(modelId)!;
         LocalModelRunRecipe recipe = model.Recipe;
@@ -87,14 +88,17 @@ public class Inkling2CatalogTests
         Assert.Equal(0, recipe.SpeculativeDraftMaxTokens);
         Assert.Null(recipe.DraftWeights);
         Assert.Equal(new ModelSamplingPreset(1.0, 0, 1.0, 0.0, 1.0, 0.0), recipe.Sampling);
-        // Zero disables the prompt cache and checkpoints; null would keep the runtime default.
+        // Zero disables the prompt cache; null would keep the runtime default. One context
+        // checkpoint is the 16 GB recipe's value, applied to both quantizations.
         Assert.Equal(0, recipe.PromptCacheMiB);
-        Assert.Equal(0, recipe.MaximumContextCheckpoints);
+        Assert.Equal(1, recipe.MaximumContextCheckpoints);
+        Assert.True(recipe.BackendSampling);
+        Assert.Equal(imageMaxTokens, recipe.ImageMaxTokens);
         Assert.NotNull(recipe.VisionProjector);
         Assert.True(model.SupportsVision);
         Assert.False(model.IsDefault);
         Assert.True(model.IsExplicitAlternative);
-        Assert.Equal(LlamaRuntimeCatalog.Inkling2RuntimeFamily, model.RuntimeFamily);
+        Assert.Equal(LlamaRuntimeCatalog.Cuda135RuntimeFamily, model.RuntimeFamily);
         Assert.Equal(LocalModelReasoningProfile.Qwen38, model.ReasoningProfile);
         Assert.Equal(0, model.MinimumSystemMemoryBytes);
         Assert.Equal(0, model.MinimumFreeDiskBytes);
@@ -120,7 +124,7 @@ public class Inkling2CatalogTests
 
         Assert.Equal(new[] { "ctx-131072-q8_0", "ctx-65536-q8_0" }, profiles.Select(p => p.Id));
         Assert.Equal(new[] { 131_072, 65_536 }, profiles.Select(p => p.ContextTokens));
-        Assert.Equal(new[] { 3L * 1024 * 1024 * 1024, 1536L * 1024 * 1024 }, profiles.Select(p => p.RuntimeWorkspaceBytes));
+        Assert.Equal(new[] { 3L * 1024 * 1024 * 1024, 2L * 1024 * 1024 * 1024 }, profiles.Select(p => p.RuntimeWorkspaceBytes));
         foreach (LocalInferenceRunProfile profile in profiles)
         {
             Assert.Equal(KvCachePrecision.Q8_0, profile.KeyCachePrecision);

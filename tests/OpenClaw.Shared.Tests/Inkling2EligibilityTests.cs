@@ -53,8 +53,8 @@ public class Inkling2EligibilityTests
         Assert.Equal(modelId, result.Plan?.Model.Id);
         Assert.Equal(
             architecture == RuntimeArchitecture.Arm64
-                ? LlamaRuntimeCatalog.Inkling2Arm64RuntimeId
-                : LlamaRuntimeCatalog.Inkling2X64RuntimeId,
+                ? LlamaRuntimeCatalog.Cuda135Arm64RuntimeId
+                : LlamaRuntimeCatalog.Cuda135X64RuntimeId,
             result.Plan?.Runtime.Id);
     }
 
@@ -187,7 +187,7 @@ public class Inkling2EligibilityTests
     {
         // The enum is internal, so the data carries its numeric value.
         var expected = (DriverCudaSupport)expectedSupport;
-        LlamaRuntimeVariant runtime = LlamaRuntimeCatalog.Find(RuntimeArchitecture.X64, LlamaRuntimeCatalog.Inkling2RuntimeFamily)!;
+        LlamaRuntimeVariant runtime = LlamaRuntimeCatalog.Find(RuntimeArchitecture.X64, LlamaRuntimeCatalog.Cuda135RuntimeFamily)!;
         GpuInfo gpu = Discrete(32 * GiB, cudaMinor, cudaMajor);
 
         Assert.Equal(expected, LocalInferenceQualificationPolicy.GetDriverCudaSupport(gpu, runtime));
@@ -218,7 +218,7 @@ public class Inkling2EligibilityTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
         Assert.Equal("ctx-65536-q8_0", result.Plan?.Profile.Id);
-        Assert.Equal(LlamaRuntimeCatalog.Inkling2X64RuntimeId, result.Plan?.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Cuda135X64RuntimeId, result.Plan?.Runtime.Id);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Explicit, result.Plan?.ModelSelectionOrigin);
         Assert.Equal(0, result.RequiredDiskBytes);
     }
@@ -234,7 +234,7 @@ public class Inkling2EligibilityTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal("ctx-131072-q8_0", result.Plan?.Profile.Id);
         Assert.Equal(SparkId, result.Plan?.BoundGpuStableId);
-        Assert.Equal(LlamaRuntimeCatalog.Inkling2Arm64RuntimeId, result.Plan?.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Cuda135Arm64RuntimeId, result.Plan?.Runtime.Id);
     }
 
     [Fact]
