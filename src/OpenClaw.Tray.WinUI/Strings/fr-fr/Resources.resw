@@ -260,18 +260,6 @@
   <data name="ActivityCloseButton.Content" xml:space="preserve">
     <value>Fermer</value>
   </data>
-  <data name="NotificationHistoryTitle.Text" xml:space="preserve">
-    <value>📋 Historique de notifications</value>
-  </data>
-  <data name="NotificationEmptyText.Text" xml:space="preserve">
-    <value>Aucune notification disponible</value>
-  </data>
-  <data name="NotificationClearAllButton.Content" xml:space="preserve">
-    <value>Tout effacer</value>
-  </data>
-  <data name="NotificationCloseButton.Content" xml:space="preserve">
-    <value>Fermer</value>
-  </data>
   <data name="WindowTitle_Settings" xml:space="preserve">
     <value>Paramètres: OpenClaw Tray</value>
   </data>
@@ -280,9 +268,6 @@
   </data>
   <data name="WindowTitle_ActivityStream" xml:space="preserve">
     <value>Flux d'activités: OpenClaw Tray</value>
-  </data>
-  <data name="WindowTitle_NotificationHistory" xml:space="preserve">
-    <value>Historique de notifications: OpenClaw Tray</value>
   </data>
   <data name="WindowTitle_WebChat" xml:space="preserve">
     <value>Discussion OpenClaw</value>
@@ -390,9 +375,6 @@
   </data>
   <data name="Menu_ActivityStream" xml:space="preserve">
     <value>Flux d'activité...</value>
-  </data>
-  <data name="Menu_NotificationHistory" xml:space="preserve">
-    <value>Historique de notifications...</value>
   </data>
   <data name="Menu_RunHealthCheck" xml:space="preserve">
     <value>Lancer une vérification de santé</value>
