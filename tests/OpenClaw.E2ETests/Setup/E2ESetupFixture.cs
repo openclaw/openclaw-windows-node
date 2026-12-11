@@ -951,7 +951,12 @@ public sealed class E2ESetupFixture : IAsyncLifetime
 
             if (File.Exists(logPath))
             {
-                var lines = await File.ReadAllLinesAsync(logPath);
+                using var stream = File.Open(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var lines = new List<string>();
+                while (await reader.ReadLineAsync() is { } line)
+                    lines.Add(line);
+
                 lastLogTail = string.Join(Environment.NewLine, lines.TakeLast(20));
                 var match = lines.LastOrDefault(line =>
                     line.Contains(expectedStarted, StringComparison.Ordinal) ||
