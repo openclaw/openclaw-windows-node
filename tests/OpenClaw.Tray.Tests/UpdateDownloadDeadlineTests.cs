@@ -145,9 +145,9 @@ public sealed class UpdateDownloadDeadlineTests
             var clock = new ManualTimeProvider();
             using var deadline = new UpdateDownloadDeadline(TimeSpan.FromMinutes(10), clock);
             var updater = NewUpdater(assetName);
-            // Report every body chunk, so the partial body read is observable.
-            updater.DownloadProgressUpdateFrequencySeconds = 0;
             updater.ForceTriggerUpdateFromRelease(ReleaseWithAsset(assetName, $"http://127.0.0.1:{port}/stall.bin"));
+            // The backend reports every body chunk, so bytes that arrive right after
+            // the headers restart the wait instead of waiting for a 100 ms report.
             var backend = new UpdatumUpdateBackend(updater);
             var partialBodyRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var completed = false;

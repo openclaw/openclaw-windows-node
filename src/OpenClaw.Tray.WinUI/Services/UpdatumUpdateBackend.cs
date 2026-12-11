@@ -21,7 +21,13 @@ internal sealed class UpdatumUpdateBackend : IUpdateBackend
     {
     }
 
-    internal UpdatumUpdateBackend(UpdatumManager updater) => _updater = updater;
+    internal UpdatumUpdateBackend(UpdatumManager updater)
+    {
+        _updater = updater;
+        // The download inactivity deadline restarts on DownloadedBytes changes, so
+        // report every body chunk rather than Updatum's default of every 100 ms.
+        _updater.DownloadProgressUpdateFrequencySeconds = 0;
+    }
 
     public Task<bool> CheckForUpdatesAsync() => _updater.CheckForUpdatesAsync();
 
