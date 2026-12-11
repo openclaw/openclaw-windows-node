@@ -482,9 +482,20 @@ public sealed class LocalAiSetupUxContractTests
             root, "src", "OpenClaw.Tray.WinUI", "Pages", "LocalAiPage.xaml.cs")));
 
         Assert.Contains(
-            "canRecheckHardware = availability.FailureCode is " +
-            "LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or " +
+            "private static bool IsFixedOutsideSetup(LocalInferenceEligibilityFailureCode failureCode) => " +
+            "failureCode is LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or " +
             "LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;",
+            setupSource);
+        Assert.Contains(
+            "hardwareReason = DescribeLocalAiUnavailable(availability); " +
+            "canRecheckHardware = IsFixedOutsideSetup(availability.FailureCode);",
+            setupSource);
+        // A recovery-pinned install (Inkling 2 Mini after a driver rollback below CUDA 13.5)
+        // fails on its own model while the device default still runs; it needs Recheck too.
+        Assert.Matches(
+            @"if \(_localAiRecoveryModelPinned && !eligibility\.CanInstall\) \{ (// [^\n]*? )?" +
+            @"hardwareReason = DescribeLocalAiUnavailable\(eligibility\); " +
+            @"canRecheckHardware = IsFixedOutsideSetup\(eligibility\.FailureCode\); \}",
             setupSource);
         Assert.Contains(
             "LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld when reason.RequiredCudaVersion is { } cudaVersion => " +
