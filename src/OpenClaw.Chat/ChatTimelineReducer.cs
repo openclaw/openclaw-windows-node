@@ -1755,20 +1755,24 @@ public static class ChatTimelineReducer
     }
 
     /// <summary>
-    /// Walks back through <paramref name="entries"/> from the end (skipping the
-    /// entry at <paramref name="excludeIndex"/> if non-negative) looking for
-    /// the most recent Assistant entry within the current turn (stops at User).
-    /// If found, strips the longest common prefix between that entry's text
-    /// and <paramref name="cumulativeText"/>. Returns the original text when
-    /// no prior assistant is found in the turn or when the LCP is too short
-    /// to be confident it represents a genuine cumulative-for-turn prefix.
+    /// Walks the assistant entries in the current turn, oldest first, skipping
+    /// <paramref name="excludeIndex"/> when it is non-negative. A user row or
+    /// turn boundary stops the walk.
+    /// If found, strips a repeated earlier bubble from
+    /// <paramref name="cumulativeText"/>. A match has to cover at least 8
+    /// characters and at least half of that bubble, and it has to be the
+    /// whole bubble, the whole incoming frame, or a shared prefix that ends
+    /// at a newline while the stored bubble's unmatched tail starts with
+    /// whitespace. A later reply that only starts like an earlier bubble
+    /// keeps that opening. Returns the original text when
+    /// no prior assistant is found in the turn or when the overlap is too
+    /// small to be a repeated segment.
     ///
     /// Used by both the fast-path replace and the new-bubble create paths so
-    /// the same cumulative-prefix-strip rule applies regardless of which
-    /// branch UpsertAssistant takes. Longest-common-prefix (rather than a
-    /// plain StartsWith) is used because a prior bubble's stored text may
-    /// have been mutated by a late `agent.message.delta` append; the LCP
-    /// still matches everything up to the divergence point.
+    /// the same rule applies regardless of which branch UpsertAssistant takes.
+    /// The newline case covers a prior bubble whose stored text grew a
+    /// divergent tail after a late agent.message.delta append: the cumulative
+    /// frame still continues at a newline after the original segment.
     ///
     /// CALLER CONTRACT — <paramref name="excludeIndex"/>: when this strip is
     /// applied to compute the merged text for an EXISTING assistant entry
@@ -1826,11 +1830,23 @@ public static class ChatTimelineReducer
             while (lcp < max && remaining[lcp] == prior.Text[lcp]) lcp++;
 
             // Require the common prefix to cover at least half of the
-            // prior bubble (allowing some late-append divergence) and be
-            // substantial in absolute terms to avoid false positives on
-            // short shared openings (e.g. "Let me "). lcp == remaining.Length
-            // is allowed: that's the duplicate-resend case described above.
-            if (lcp >= 8 && lcp * 2 >= prior.Text.Length)
+            // prior bubble and be substantial in absolute terms. That bar
+            // avoids false positives on short shared openings (e.g. "Let me ").
+            // Peel only when this frame repeats the whole bubble, when this
+            // frame is contained in that bubble (the duplicate resend above),
+            // or when a cumulative segment follows the shared prefix and the
+            // stored bubble's unmatched tail starts with whitespace. That tail
+            // is a late delta append. A shared opening that stops on a
+            // punctuation mark, or that continues on the same line, is a new
+            // reply.
+            var repeatsWholePrior = lcp == prior.Text.Length;
+            var incomingIsInsidePrior = lcp == remaining.Length;
+            var cumulativeSegmentFollows = lcp < remaining.Length &&
+                lcp < prior.Text.Length &&
+                char.IsWhiteSpace(prior.Text[lcp]) &&
+                (remaining[lcp] == '\n' || remaining[lcp] == '\r');
+            if (lcp >= 8 && lcp * 2 >= prior.Text.Length &&
+                (repeatsWholePrior || incomingIsInsidePrior || cumulativeSegmentFollows))
             {
                 // Strip the prior text and the boundary newline(s)
                 // introduced by cumulative framing — but NOT

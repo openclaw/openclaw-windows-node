@@ -2545,6 +2545,54 @@ public class ChatTimelineReducerTests
     }
 
     [Fact]
+    public void IndependentReply_KeepsASharedOpening()
+    {
+        const string earlier = "Checking.";
+        const string reply = "Checking the gateway status now.";
+
+        var state = ChatTimelineReducer.Apply(
+            ChatTimelineState.Initial(),
+            new ChatUserMessageEvent("What is the gateway doing?"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(earlier, ReconcilePrevious: true, IsStreaming: false));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolStartEvent("status", "status", ToolCallId: "tc-status"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolOutputEvent("", ToolCallId: "tc-status"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(reply, ReconcilePrevious: true, IsStreaming: false));
+
+        var assistants = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, assistants.Count);
+        Assert.Equal(earlier, assistants[0].Text);
+        Assert.Equal(reply, assistants[1].Text);
+    }
+
+    [Fact]
+    public void IndependentReply_KeepsASharedOpeningBeforeANewline()
+    {
+        const string earlier = "Checking.";
+        const string reply = "Checking\nThe gateway status now.";
+
+        var state = ChatTimelineReducer.Apply(
+            ChatTimelineState.Initial(),
+            new ChatUserMessageEvent("What is the gateway doing?"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(earlier, ReconcilePrevious: true, IsStreaming: false));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolStartEvent("status", "status", ToolCallId: "tc-status"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolOutputEvent("", ToolCallId: "tc-status"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(reply, ReconcilePrevious: true, IsStreaming: false));
+
+        var assistants = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, assistants.Count);
+        Assert.Equal(earlier, assistants[0].Text);
+        Assert.Equal(reply, assistants[1].Text);
+    }
+
+    [Fact]
     public void IntraTurnFinalResend_AfterTools_IsTreatedAsNoop()
     {
         // Regression for the live-app duplicate-bubble bug: after a
