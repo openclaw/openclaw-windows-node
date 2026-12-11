@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using OpenClaw.Shared;
 using OpenClawTray.Helpers;
 using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Windows.ApplicationModel;
 
@@ -231,7 +232,7 @@ public static class AutoStartManager
             AutoStartSettingsApplier.DisableUnpackaged(
                 () => WindowsStartupTaskRegistration.Unregister(taskName),
                 () => WindowsStartupTaskRegistration.InspectStrict(taskName, null),
-                UnpackagedRunValueRemains, StartupDirectory, AppIdentity.DisplayName);
+                QueryUnpackagedRunValue, StartupDirectory, AppIdentity.DisplayName);
             Logger.Info("Auto-start disabled");
             return;
         }
@@ -335,19 +336,17 @@ public static class AutoStartManager
             state is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy);
     }
 
-    private static bool UnpackagedRunValueRemains()
+    private static int QueryUnpackagedRunValue()
     {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(RegistryKey, writable: false);
-            return key?.GetValue(AppName) != null;
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn($"Failed to read the auto-start Run value: {ex.Message}");
-            return true;
-        }
+        // GetValue can return null on query errors. Ask for the status without reading value data.
+        const uint rrfRtAny = 0x0000ffff, rrfNoExpand = 0x10000000;
+        return RegGetValueW((nint)(int)RegistryHive.CurrentUser, RegistryKey, AppName,
+            rrfRtAny | rrfNoExpand, 0, 0, 0);
     }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int RegGetValueW(nint hkey, string subKey, string value, uint flags,
+        nint type, nint data, nint dataSize);
 
     private static void DeleteRunKey()
     {

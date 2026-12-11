@@ -268,12 +268,13 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     }
 
     [Theory]
-    [InlineData(StartupTaskInspection.Unknown, false)]
-    [InlineData(StartupTaskInspection.Different, false)]
-    [InlineData(StartupTaskInspection.Absent, true)]
-    [InlineData(null, false)]
+    [InlineData(StartupTaskInspection.Unknown, 2)]
+    [InlineData(StartupTaskInspection.Different, 2)]
+    [InlineData(StartupTaskInspection.Absent, 0)] // Value still present.
+    [InlineData(StartupTaskInspection.Absent, 5)] // ERROR_ACCESS_DENIED is not not-found.
+    [InlineData(null, 2)]
     public void SettingsDisable_UnconfirmedRemovalRefusesAfterShortcutCleanup(
-        StartupTaskInspection? taskAfterDelete, bool runValueRemains)
+        StartupTaskInspection? taskAfterDelete, int runValueStatus)
     {
         var shortcut = WriteShortcut();
         var deleteAttempted = false;
@@ -281,7 +282,7 @@ public sealed class InstallerStartupShortcutTests : IDisposable
             AutoStartSettingsApplier.DisableUnpackaged(
                 () => deleteAttempted = true,
                 () => taskAfterDelete ?? throw new COMException("Task Scheduler unavailable"),
-                () => runValueRemains, _startupDirectory, Name));
+                () => runValueStatus, _startupDirectory, Name));
 
         Assert.False(error.IsDurable);
         Assert.True(deleteAttempted);
@@ -289,19 +290,25 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void SettingsDisable_RemovesTheTaskOrAcceptsConfirmedAbsence(bool initiallyPresent)
+    [InlineData(true, 2)] // Missing Run value.
+    [InlineData(false, 3)] // Missing Run key.
+    public void SettingsDisable_RemovesTheTaskOrAcceptsConfirmedAbsence(bool initiallyPresent, int runValueStatus)
     {
         var shortcut = WriteShortcut();
         var present = initiallyPresent;
         var deleteAttempted = false;
+        var inspectedAfterDelete = false;
         AutoStartSettingsApplier.DisableUnpackaged(
             () => { deleteAttempted = true; present = false; },
-            () => present ? StartupTaskInspection.Different : StartupTaskInspection.Absent,
-            () => false, _startupDirectory, Name);
+            () =>
+            {
+                inspectedAfterDelete = deleteAttempted;
+                return present ? StartupTaskInspection.Different : StartupTaskInspection.Absent;
+            },
+            () => runValueStatus, _startupDirectory, Name);
 
         Assert.True(deleteAttempted);
+        Assert.True(inspectedAfterDelete);
         Assert.False(present);
         Assert.False(File.Exists(shortcut));
     }

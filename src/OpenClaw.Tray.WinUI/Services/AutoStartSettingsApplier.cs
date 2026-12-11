@@ -8,22 +8,30 @@ namespace OpenClawTray.Services;
 internal static class AutoStartSettingsApplier
 {
     internal static void DisableUnpackaged(Action unregisterTask, Func<StartupTaskInspection> inspectTask,
-        Func<bool> runValueRemains, string startupDirectory, string displayName)
+        Func<int> queryRunValue, string startupDirectory, string displayName)
     {
         void RemoveRegistration()
         {
             unregisterTask();
-            StartupTaskInspection state;
-            try { state = inspectTask(); }
+            try
+            {
+                if (inspectTask() == StartupTaskInspection.Absent)
+                {
+                    const int errorFileNotFound = 2, errorPathNotFound = 3;
+                    var status = queryRunValue();
+                    if (status is errorFileNotFound or errorPathNotFound)
+                        return;
+                    if (status != 0)
+                        Logger.Warn($"Failed to query the auto-start Run value: Windows error {status}.");
+                }
+            }
             catch (Exception ex)
             {
-                Logger.Warn($"Failed to inspect the auto-start task: {ex.Message}");
-                state = StartupTaskInspection.Unknown;
+                Logger.Warn($"Failed to inspect Windows auto-start registration: {ex.Message}");
             }
 
-            if (state != StartupTaskInspection.Absent || runValueRemains())
-                throw new AutoStartRefusedException(
-                    "Windows could not confirm removal of the startup Run value and logon task. Retry the startup preference.");
+            throw new AutoStartRefusedException(
+                "Windows could not confirm removal of the startup Run value and logon task. Retry the startup preference.");
         }
 
         InstallerStartupShortcut.RemoveAfter(RemoveRegistration, startupDirectory, displayName);
