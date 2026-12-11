@@ -5,19 +5,19 @@ using RuntimeArchitecture = System.Runtime.InteropServices.Architecture;
 namespace OpenClaw.Shared.Tests;
 
 /// <summary>
-/// Pins the Inkling 2 Mini llama.cpp runtime family and the CUDA driver version the probe
-/// reports for its major.minor gate.
+/// Pins the CUDA 13.5 llama.cpp runtime family that Inkling 2 Mini runs on, and the
+/// CUDA driver version the probe reports for its major.minor gate.
 /// </summary>
-public class Inkling2RuntimeTests
+public class LlamaRuntimeCuda135Tests
 {
     private const long GiB = 1024L * 1024 * 1024;
-    private const string Family = LlamaRuntimeCatalog.Inkling2RuntimeFamily;
-    private const string ReleaseCommit = "c1d374661d60cfe7c5902daa29324c1c70aa4b1a";
+    private const string Family = LlamaRuntimeCatalog.Cuda135RuntimeFamily;
+    private const string ReleaseCommit = "c0bdc415ba4e845d6d26dc952148a2be50bd4201";
 
     [Theory]
-    [InlineData(RuntimeArchitecture.X64, LlamaRuntimeCatalog.Inkling2X64RuntimeId, "inkling2-b12957-cuda13.5-x64")]
-    [InlineData(RuntimeArchitecture.Arm64, LlamaRuntimeCatalog.Inkling2Arm64RuntimeId, "inkling2-b12957-cuda13.5-arm64")]
-    public void Find_ReturnsTheInklingRuntimeForEachSupportedArchitecture(
+    [InlineData(RuntimeArchitecture.X64, LlamaRuntimeCatalog.Cuda135X64RuntimeId, "b13075-cuda13.5-x64")]
+    [InlineData(RuntimeArchitecture.Arm64, LlamaRuntimeCatalog.Cuda135Arm64RuntimeId, "b13075-cuda13.5-arm64")]
+    public void Find_ReturnsTheCuda135RuntimeForEachSupportedArchitecture(
         RuntimeArchitecture architecture,
         string expectedId,
         string literalId)
@@ -27,8 +27,8 @@ public class Inkling2RuntimeTests
         Assert.Equal(literalId, expectedId);
         Assert.Equal(expectedId, runtime.Id);
         Assert.Equal(architecture, runtime.Architecture);
-        Assert.Equal("inkling2-loop", runtime.Family);
-        Assert.Equal("b12957", runtime.ReleaseTag);
+        Assert.Equal("llama.cpp-cuda13.5", runtime.Family);
+        Assert.Equal("b13075", runtime.ReleaseTag);
         Assert.Equal(new Version(13, 5), runtime.CudaVersion);
         Assert.True(runtime.RequiresDriverCudaMinorVersion);
         Assert.Same(runtime, LlamaRuntimeCatalog.FindInstalled(runtime.Id));
@@ -38,30 +38,40 @@ public class Inkling2RuntimeTests
     [Theory]
     [InlineData(RuntimeArchitecture.X86)]
     [InlineData(RuntimeArchitecture.Arm)]
-    public void Find_HasNoInklingRuntimeForAnUnsupportedArchitecture(RuntimeArchitecture architecture)
+    public void Find_HasNoCuda135RuntimeForAnUnsupportedArchitecture(RuntimeArchitecture architecture)
     {
         Assert.Null(LlamaRuntimeCatalog.Find(architecture, Family));
     }
 
     [Fact]
-    public void FindInstalled_RejectsANearMissInklingRuntimeId()
+    public void FindInstalled_RejectsANearMissCuda135RuntimeId()
     {
-        Assert.Null(LlamaRuntimeCatalog.FindInstalled("inkling2-b12957-cuda13.5-X64"));
-        Assert.Null(LlamaRuntimeCatalog.FindInstalled("inkling2-b12957-cuda13.4-x64"));
+        Assert.Null(LlamaRuntimeCatalog.FindInstalled("b13075-cuda13.5-X64"));
+        Assert.Null(LlamaRuntimeCatalog.FindInstalled("b13075-cuda13.4-x64"));
+    }
+
+    // The b12957 runtime ids this family first used were never released, so no receipt
+    // names them and the catalog keeps no legacy entry for them.
+    [Theory]
+    [InlineData("inkling2-b12957-cuda13.5-x64")]
+    [InlineData("inkling2-b12957-cuda13.5-arm64")]
+    public void FindInstalled_DoesNotResolveTheUnreleasedB12957RuntimeIds(string id)
+    {
+        Assert.Null(LlamaRuntimeCatalog.FindInstalled(id));
     }
 
     [Theory]
     [InlineData(RuntimeArchitecture.X64,
-        "llama-b12957-bin-win-cuda-13.5-x64.zip", 234_760_892L,
-        "665cc5deb6500034c18b050c04b0bffca6f3d1619afa6515d503459ed3540d1a",
+        "llama-b13075-bin-win-cuda-13.5-x64.zip", 235_323_749L,
+        "febb7f6384b2a13353f832e218e303d3152bce8e986b44520f29bdb3b2333dd4",
         "cudart-llama-bin-win-cuda-13.5-x64.zip", 426_314_199L,
         "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba")]
     [InlineData(RuntimeArchitecture.Arm64,
-        "llama-b12957-bin-win-cuda-13.5-arm64.zip", 221_884_232L,
-        "c87230437d5f0583215be5913865dddd6e599fddecab8011de3305ca342928d2",
+        "llama-b13075-bin-win-cuda-13.5-arm64.zip", 222_445_442L,
+        "ea81b2be0c7b6be645c450c0d445c99acb604281fa36af575f4fba4c25a686ca",
         "cudart-llama-bin-win-cuda-13.5-arm64.zip", 278_821_062L,
         "f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca")]
-    public void Artifacts_ArePinnedToTheB12957Release(
+    public void Artifacts_ArePinnedToTheB13075Release(
         RuntimeArchitecture architecture,
         string binaryFile,
         long binarySize,
@@ -203,13 +213,13 @@ public class Inkling2RuntimeTests
     {
         GitHubReleaseSource source = Assert.IsType<GitHubReleaseSource>(artifact.Source);
         Assert.Equal("ggml-org/llama.cpp", source.RepositoryId);
-        Assert.Equal("b12957", source.ReleaseTag);
+        Assert.Equal("b13075", source.ReleaseTag);
         Assert.Equal(ReleaseCommit, source.CommitSha);
         Assert.Equal(file, artifact.RelativePath);
         Assert.Equal(size, artifact.SizeBytes);
         Assert.Equal(sha, artifact.Sha256.Value);
         Assert.Equal(
-            $"https://github.com/ggml-org/llama.cpp/releases/download/b12957/{file}",
+            $"https://github.com/ggml-org/llama.cpp/releases/download/b13075/{file}",
             artifact.DownloadUri.AbsoluteUri);
     }
 

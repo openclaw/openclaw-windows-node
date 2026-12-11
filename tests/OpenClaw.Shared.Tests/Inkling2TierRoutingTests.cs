@@ -23,7 +23,7 @@ public class Inkling2TierRoutingTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
         Assert.Equal(RecipeProfileId, result.Plan?.Profile.Id);
-        Assert.Equal(LlamaRuntimeCatalog.Inkling2Arm64RuntimeId, result.Plan?.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Cuda135Arm64RuntimeId, result.Plan?.Runtime.Id);
         Assert.Equal(SparkId, result.Plan?.BoundGpuStableId);
         Assert.Equal(SparkId, result.SelectedGpu?.StableId);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Default, result.Plan?.ModelSelectionOrigin);
@@ -48,7 +48,7 @@ public class Inkling2TierRoutingTests
         Assert.Equal(RecipeProfileId, roundTripped.Plan?.Profile.Id);
         Assert.Equal(SparkId, roundTripped.Plan?.BoundGpuStableId);
         Assert.Equal(SparkId, roundTripped.SelectedGpu?.StableId);
-        Assert.Equal(LlamaRuntimeCatalog.Inkling2Arm64RuntimeId, roundTripped.Plan?.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Cuda135Arm64RuntimeId, roundTripped.Plan?.Runtime.Id);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Explicit, roundTripped.Plan?.ModelSelectionOrigin);
     }
 
@@ -147,7 +147,7 @@ public class Inkling2TierRoutingTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
         Assert.Equal(ReducedProfileId, result.Plan?.Profile.Id);
-        Assert.Equal(LlamaRuntimeCatalog.Inkling2X64RuntimeId, result.Plan?.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Cuda135X64RuntimeId, result.Plan?.Runtime.Id);
         Assert.Null(result.Plan?.BoundGpuStableId);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Default, result.Plan?.ModelSelectionOrigin);
     }
@@ -178,7 +178,7 @@ public class Inkling2TierRoutingTests
         HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(12 * GiB));
 
         Assert.NotEqual(
-            LlamaRuntimeCatalog.Inkling2RuntimeFamily,
+            LlamaRuntimeCatalog.Cuda135RuntimeFamily,
             LocalInferenceEligibility.Evaluate(hardware).Plan?.Model.RuntimeFamily);
         foreach (string modelId in new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId, LocalModelCatalog.Inkling2MiniQ4KXlModelId })
         {

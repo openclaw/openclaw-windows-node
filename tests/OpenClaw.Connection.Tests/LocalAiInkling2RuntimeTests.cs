@@ -20,8 +20,8 @@ public sealed class LocalAiInkling2RuntimeTests
     /// <summary>Model, architecture, context, batch, micro-batch and projector file name.</summary>
     public static TheoryData<string, string, int, int, int, string> PresetCases => new()
     {
-        { Iq3Xxs, "arm64", 131072, 512, 64, "mmproj-Inkling-2-Mini-Q8_0.gguf" },
-        { Iq3Xxs, "x64", 65536, 512, 64, "mmproj-Inkling-2-Mini-Q8_0.gguf" },
+        { Iq3Xxs, "arm64", 131072, 512, 256, "mmproj-Inkling-2-Mini-Q8_0.gguf" },
+        { Iq3Xxs, "x64", 65536, 512, 256, "mmproj-Inkling-2-Mini-Q8_0.gguf" },
         { Q4KXl, "x64", 131072, 256, 256, "mmproj-BF16.gguf" },
         { Q4KXl, "arm64", 65536, 256, 256, "mmproj-BF16.gguf" },
     };
@@ -67,13 +67,19 @@ public sealed class LocalAiInkling2RuntimeTests
         Assert.Equal("on", preset["flash-attn"]);
         Assert.Equal("all", preset["gpu-layers"]);
         Assert.Equal("0", preset["cache-ram"]);
-        Assert.Equal("0", preset["ctx-checkpoints"]);
+        Assert.Equal("1", preset["ctx-checkpoints"]);
         Assert.Equal("1", preset["temperature"]);
         Assert.Equal("0", preset["top-k"]);
         Assert.Equal("1", preset["top-p"]);
         Assert.Equal("0", preset["min-p"]);
         Assert.Equal("1", preset["repeat-penalty"]);
         Assert.Equal("0", preset["presence-penalty"]);
+        // Both recipes pass --backend-sampling; only the 16 GB recipe caps image tokens.
+        Assert.Equal("true", preset["backend-sampling"]);
+        if (modelId == Iq3Xxs)
+            Assert.Equal("256", preset["image-max-tokens"]);
+        else
+            Assert.DoesNotContain("image-max-tokens", preset.Keys);
         Assert.DoesNotContain(preset.Keys, key => key.StartsWith("spec-", StringComparison.Ordinal));
     }
 
@@ -103,16 +109,16 @@ public sealed class LocalAiInkling2RuntimeTests
         var paths = new LocalAiPaths(temp.Path);
         LocalAiResolvedInstall install = Resolve(paths, Manifest(temp, modelId, architecture, context));
         string expectedRuntimeId = architecture == "x64"
-            ? "inkling2-b12957-cuda13.5-x64"
-            : "inkling2-b12957-cuda13.5-arm64";
+            ? "b13075-cuda13.5-x64"
+            : "b13075-cuda13.5-arm64";
 
         LocalInferencePlan plan = LlamaServerRouterConfiguration.ResolveInstalledPlan(install);
 
         Assert.Same(LocalModelCatalog.Find(modelId), plan.Model);
         Assert.Equal(expectedRuntimeId, plan.Runtime.Id);
         Assert.Same(LlamaRuntimeCatalog.FindInstalled(expectedRuntimeId), plan.Runtime);
-        Assert.Equal("inkling2-loop", plan.Runtime.Family);
-        Assert.Equal("b12957", plan.Runtime.ReleaseTag);
+        Assert.Equal("llama.cpp-cuda13.5", plan.Runtime.Family);
+        Assert.Equal("b13075", plan.Runtime.ReleaseTag);
         // The recorded profile is kept as is, never re-selected from the catalog.
         Assert.Equal($"ctx-{context}-q8_0", plan.Profile.Id);
         Assert.Equal(context, plan.Profile.ContextTokens);

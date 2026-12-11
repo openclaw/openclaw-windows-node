@@ -1,6 +1,6 @@
 // <summary>
 // Pins Thinking Machines' Inkling 2 Mini for Local AI, following NVIDIA's RTX Spark llama.cpp
-// recipes (NVIDIA/local-ai-inference-recipes, models/thinkingmachines/inkling-2-mini): the
+// recipes (NVIDIA/local-ai-inference-recipes v0.75, models/thinkingmachines/inkling-2-mini): the
 // UD-IQ3_XXS quantization for a 16 GB memory budget and UD-Q4_K_XL for a 24 GB one, both with
 // a vision projector. Tier routing lives in RtxSparkInferenceSelector (32 GB RTX Spark default),
 // RecommendationPriority (16 GB discrete default) and LocalInferenceOfferPolicy (picker options).
@@ -33,23 +33,27 @@ public static partial class LocalModelCatalog
     // the workspace reserve. Layers 5, 11, 17 and 23 attend to the full context, and
     // layers 6..17 run three times (loop.start 6, loop.end 18, loop.count 3), so the
     // looped full-attention layers 11 and 17 are counted once per pass: 2 + 2 * 3 = 8.
-    // Workspace measured with the pinned b12957 ARM64 runtime and the recipe flags on an RTX
-    // Spark N1X (driver 621.47): GPU memory in use above idle, after loading and after a text,
-    // tool, image and 9K-token prompt run at 131,072 tokens with Q8_0 KV, was 15.04 GB for
-    // UD-IQ3_XXS and 21.36 GB for UD-Q4_K_XL. Less the pinned weights and projector and the
-    // 2.28 GB this formula charges for KV, that leaves 0.75 and 0.81 GB for compute buffers,
-    // sliding-window and loop state, and the CUDA context. The Spark drives no display from
-    // that memory; an x64 discrete GPU usually also drives the display and runs with fit = off,
-    // so the 131,072-token profile reserves 3 GiB, keeping about 2.4 GB of guard. A 16 GiB card
+    // Workspace measured on an RTX Spark N1X (driver 621.47) as GPU memory in use above idle
+    // (302 MiB), after loading and after a text, tool, image and 9K-token prompt run at
+    // 131,072 tokens with Q8_0 KV. UD-IQ3_XXS, re-measured on the official b13075 ARM64
+    // runtime with the v0.75 flags (-b 512 -ub 256, one context checkpoint, 256 image
+    // tokens): 14,552 MiB after loading and 14,692 MiB (15,405,678,592 bytes) after the
+    // probes. Less the pinned weights and projector (12,009,221,728 bytes) and the
+    // 2,281,701,376 bytes this formula charges for KV, that leaves 1.11 GB for compute
+    // buffers, sliding-window and loop state, and the CUDA context. UD-Q4_K_XL was measured
+    // only on the earlier b12957 runtime and pre-v0.75 flags: 21.36 GB, 0.81 GB of overhead.
+    // The Spark drives no display from that memory; an x64 discrete GPU usually also drives
+    // the display and runs with fit = off, so the 131,072-token profile reserves 3 GiB,
+    // keeping about 2.1 GB of guard over the b13075 measurement. A 16 GiB card
     // therefore gets the 65,536-token profile, while the 32 GB Spark and 24 GiB cards keep
-    // 131,072. The 65,536-token profile keeps 1.5 GiB (about 0.8 GB of guard over the measured
-    // overhead), not reduced further, so it does not depend on the layer-count estimate above
-    // being exact.
+    // 131,072. The 65,536-token profile keeps 2 GiB: measured on b13075 at 65,536 tokens it
+    // used 13,380 MiB above idle, leaving about 1.27 GB of guard on a 16 GiB card, and it
+    // does not depend on the layer-count estimate above being exact.
     private const int Inkling2FullAttentionKvLayerCount = 8;
     private const int Inkling2KeyValueHeadCount = 8;
     private const int Inkling2KeyValueHeadDimension = 128;
     private const long Inkling2RecipeContextWorkspaceBytes = 3L * 1024 * 1024 * 1024;
-    private const long Inkling2MinimumContextWorkspaceBytes = 1536L * 1024 * 1024;
+    private const long Inkling2MinimumContextWorkspaceBytes = 2L * 1024 * 1024 * 1024;
 
     // Properties, not static fields: the catalog's model list in LocalModelCatalog.cs is
     // itself a static field, and field initializers in another partial file may not have
@@ -79,7 +83,10 @@ public static partial class LocalModelCatalog
             345_910_944,
             "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb"),
         batchTokens: 512,
-        microBatchTokens: 64,
+        microBatchTokens: 256,
+        // The 16 GB recipe caps each image at 256 tokens; the 24 GB recipe leaves the
+        // projector's own limit.
+        imageMaxTokens: 256,
         Inkling2MiniIq3XxsRecommendationPriority);
 
     private static LocalModelInfo CreateInkling2MiniQ4KXl() => CreateInkling2Mini(
@@ -99,6 +106,7 @@ public static partial class LocalModelCatalog
             "2c165c78790e78a3f45a2d1e9e931083e52ee69d45ff2a0dc9c281fdf1a666e7"),
         batchTokens: 256,
         microBatchTokens: 256,
+        imageMaxTokens: null,
         recommendationPriority: 0);
 
     private static LocalModelInfo CreateInkling2Mini(
@@ -108,6 +116,7 @@ public static partial class LocalModelCatalog
         PinnedArtifact visionProjector,
         int batchTokens,
         int microBatchTokens,
+        int? imageMaxTokens,
         int recommendationPriority) => new(
         id,
         $"Inkling 2 Mini ({quantization})",
@@ -133,15 +142,21 @@ public static partial class LocalModelCatalog
                 MinP: 0.0,
                 RepetitionPenalty: 1.0,
                 PresencePenalty: 0.0),
-            // The recipe runs with --cache-ram 0 and was measured with --ctx-checkpoints 0.
+            // Both recipes run with --cache-ram 0. The 16 GB recipe keeps one context
+            // checkpoint (--ctx-checkpoints 1). The 24 GB recipe passes no checkpoint flag,
+            // which would mean llama-server's default of 32 serialized checkpoints in system
+            // memory; it gets the same single checkpoint so both quantizations stay bounded.
             promptCacheMiB: 0,
-            maximumContextCheckpoints: 0,
-            visionProjector: visionProjector),
+            maximumContextCheckpoints: 1,
+            visionProjector: visionProjector,
+            // Both recipes sample the target in the backend (--backend-sampling).
+            backendSampling: true,
+            imageMaxTokens: imageMaxTokens),
         IsDefault: false,
         IsExplicitAlternative: true,
         SupportsVision: true,
         RecommendationPriority: recommendationPriority,
-        RuntimeFamily: LlamaRuntimeCatalog.Inkling2RuntimeFamily,
+        RuntimeFamily: LlamaRuntimeCatalog.Cuda135RuntimeFamily,
         // The embedded chat template (tokenizer.chat_template) maps reasoning_effort
         // through none, minimal, low, medium, high, xhigh and max and rejects anything
         // else. The Qwen3.8 vocabulary (none, low, medium, high) is a subset of that.

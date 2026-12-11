@@ -33,7 +33,7 @@ public class Inkling2SetupAdmissionTests
         LocalInferencePlan plan = context.LocalAiEligibility!.Plan!;
         Assert.Equal("inkling-2-mini-ud-iq3-xxs", plan.Model.Id);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Default, plan.ModelSelectionOrigin);
-        Assert.Equal("inkling2-b12957-cuda13.5-x64", plan.Runtime.Id);
+        Assert.Equal("b13075-cuda13.5-x64", plan.Runtime.Id);
         Assert.Equal("ctx-65536-q8_0", plan.Profile.Id);
         Assert.Equal("ctx-65536-q8_0", config.LocalAi.SelectedProfileId);
         Assert.Equal("GPU-discrete", context.LocalAiEligibility.SelectedGpu!.StableId);
@@ -59,7 +59,7 @@ public class Inkling2SetupAdmissionTests
         LocalInferencePlan plan = context.LocalAiEligibility!.Plan!;
         Assert.Equal("inkling-2-mini-ud-iq3-xxs", plan.Model.Id);
         Assert.Equal(expectedOrigin, plan.ModelSelectionOrigin);
-        Assert.Equal("inkling2-b12957-cuda13.5-arm64", plan.Runtime.Id);
+        Assert.Equal("b13075-cuda13.5-arm64", plan.Runtime.Id);
         Assert.Equal("ctx-131072-q8_0", plan.Profile.Id);
         // The SKU recipe is bound to the Spark that produced it.
         Assert.Equal("GPU-spark", plan.BoundGpuStableId);
