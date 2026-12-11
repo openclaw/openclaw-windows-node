@@ -3294,17 +3294,11 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Approbation d'exécution requise</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Approbation de commande demandée</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>Une approbation est requise pour exécuter la commande ci-dessous sur ce compagnon Windows. Autorisez une fois pour continuer, autorisez toujours pour mémoriser cette commande, ou refusez pour annuler.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Autoriser une fois s'applique uniquement à cette demande. Toujours autoriser enregistre une règle d'autorisation exacte lorsque c'est possible.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Approbation {0} envoyée pour {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Connexion à la passerelle…</value>
@@ -5222,6 +5216,66 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>Si vous utilisez un tunnel SSH : confirmez qu’il est actif.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Le Gateway nécessite une intervention</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>Ce package Gateway ne peut pas démarrer tant que ses données enregistrées n’ont pas été vérifiées.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Pourquoi ce Gateway ne peut pas démarrer</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>Le schéma des données enregistrées est plus ancien que celui attendu par ce paquet. Recueillez les diagnostics de la passerelle avant toute réparation.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>Les données enregistrées ont été écrites par un package Gateway plus récent. Mettez OpenClaw à jour avant de démarrer ce Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Le Gateway n’a pas pu vérifier la version des données enregistrées. Aucune modification des données n’a été tentée.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Le Gateway n’a pas pu déterminer en toute sécurité l’action nécessaire sur les données. Aucune réparation automatique n’est disponible pour ce résultat. Exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Consulter les données de l’hôte</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>Cette vérification lit les données enregistrées sur l’hôte sans vérifier si la passerelle fonctionne.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>Ce paquet de passerelle ne permet pas de consulter les données de l’hôte.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>La session est enregistrée, mais aucune donnée de passerelle n’a été trouvée. L’état actuel n’a pas été vérifié.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>La session et un lancement de la passerelle sont enregistrés. Cela ne signifie pas que la passerelle fonctionne actuellement.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>La session et une observation antérieure de la passerelle sont enregistrées. L’état actuel n’a pas été vérifié.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>Le paquet est occupé. Réessayez plus tard.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>Le paquet ne dispose pas d’une session prête à être examinée.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>Les données de la passerelle ne correspondent pas à la session actuelle.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>Le paquet n’a pas pu lire les données enregistrées de la passerelle. Exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>Impossible de confirmer les données de l’hôte. Réessayez. Si le problème persiste, exécutez clawctl collect-logs pour créer une archive de diagnostics locale.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>Paramètre enregistré : démarrage automatique de la passerelle activé.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>Paramètre enregistré : démarrage automatique de la passerelle désactivé.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>Le tunnel SSH est interrompu.</value>
   </data>
@@ -5291,6 +5345,12 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Cette adresse de passerelle enregistrée ne peut pas ouvrir le tableau de bord. Modifiez la passerelle enregistrée et utilisez une adresse http, https, ws ou wss.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>Le tableau de bord n'a pas été ouvert, car un changement de passerelle est en cours ou un tunnel SSH utilise encore cette adresse. Réessayez dans un instant.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>Cette passerelle enregistrée utilise un tunnel SSH qui n'est pas actif. Le tableau de bord n'a donc pas été ouvert. Connectez-vous d'abord à cette passerelle.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Échec de la connexion</value>
   </data>
@@ -5308,9 +5368,6 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   </data>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>Jeton : {0}</value>
-  </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>Appuyez sur Lancer l’analyse pour rechercher des passerelles sur votre réseau.</value>
   </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>Analyse de votre réseau…</value>
@@ -5332,9 +5389,6 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>Ajouter</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>Choisissez une passerelle découverte ci-dessus pour vous connecter.</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>Supprimer la passerelle ?</value>
@@ -5689,6 +5743,30 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>hachage de configuration obsolète</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Valeurs masquées dans les listes</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Ces listes contiennent des valeurs masquées qui changeraient de position ou ne peuvent pas être distinguées : {0}. La passerelle restaure les valeurs masquées selon leur position, donc l&apos;enregistrement pourrait associer un secret stocké à la mauvaise entrée. Vos modifications sont conservées. Supprimez toutes les valeurs masquées de ces listes et saisissez à nouveau celles que vous voulez conserver, ou abandonnez vos modifications.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Cette version de la passerelle ne peut pas supprimer d&apos;entrées de ces listes. Vos modifications sont conservées. Mettez à jour la passerelle, puis enregistrez à nouveau.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Ces listes ont changé sur la passerelle après vos modifications, ou contiennent des valeurs masquées qui ne peuvent pas être comparées : {0}. Vos modifications sont conservées, mais les enregistrer maintenant pourrait supprimer des entrées ajoutées ailleurs. Ouvrez la section où vous avez fait la modification, sélectionnez Réinitialiser la section, puis modifiez à nouveau ces listes. Vos modifications dans les autres sections sont conservées.</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Enregistrez ces modifications de liste séparément : {0}. Supprimer une entrée de l&apos;une de ces listes remplace cette liste dans chaque entrée, ce qui annulerait les modifications fusionnées dans les autres. Vos modifications sont conservées. Annulez les autres modifications de ces listes, enregistrez la suppression, puis refaites-les.</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Corrigez les identifiants en double avant d&apos;enregistrer : {0}. Supprimer une entrée remplace toute cette liste, et une liste remplacée n&apos;est pas vérifiée pour les entrées qui partagent un identifiant. Vos modifications sont conservées. Donnez à chaque entrée un identifiant unique, puis enregistrez de nouveau.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>Ces listes ne peuvent pas être enregistrées depuis cette page : {0}. La passerelle pourrait interpréter ces chemins de liste autrement (par exemple un nom de paramètre contenant un point, un crochet ou un espace en bordure), donc elle pourrait remplacer la mauvaise liste ou aucune. Vos modifications sont conservées. Annulez la suppression dans ces listes, puis enregistrez de nouveau.</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Ces modifications non enregistrées ont été faites pour une autre passerelle que celle actuellement connectée, elles n&apos;ont donc pas été enregistrées. Vos modifications sont conservées. Reconnectez-vous à cette passerelle pour les enregistrer, ou abandonnez-les.</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Échec de l'enregistrement</value>

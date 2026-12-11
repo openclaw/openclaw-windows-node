@@ -267,6 +267,26 @@ public abstract class WebSocketClientBase : IDisposable
             replaceCurrentConnection: true).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Connects through the reconnect loop without an initial dial, so
+    /// <see cref="ReconnectAuthorizationAsync"/> admits the first dial as well as later ones.
+    /// Use when the endpoint is not yet authorized, for example a Gateway that is still starting.
+    /// If the authorization delegate is later removed, the loop fails closed instead of dialing.
+    /// If the delegate is replaced while an authorization is in progress, that authorization's allow
+    /// does not dial; the loop treats it as a terminal denial and the wait ends.
+    /// The wait also ends when the client is disposed.
+    /// </summary>
+    public Task ConnectWhenReconnectAuthorizedAsync()
+    {
+        if (ReconnectAuthorizationAsync is null)
+            throw new InvalidOperationException("Reconnect authorization is required before an authorized connect.");
+        var (socket, generation) = CaptureConnection();
+        return ReconnectWithBackoffAsync(socket, generation, authorizationRequired: true);
+    }
+
+    private static readonly ReconnectAuthorizationResult RemovedReconnectAuthorization =
+        new(false, GatewayErrorKind.Unknown, "reconnect authorization was removed or replaced.");
+
     internal static void ConfigureConnectProxy(ClientWebSocket socket, Uri gatewayUri)
     {
         ArgumentNullException.ThrowIfNull(socket);
@@ -739,7 +759,8 @@ public abstract class WebSocketClientBase : IDisposable
 
     protected async Task ReconnectWithBackoffAsync(
         ClientWebSocket? expectedSocket,
-        long expectedGeneration)
+        long expectedGeneration,
+        bool authorizationRequired = false)
     {
         if (Interlocked.CompareExchange(ref _reconnectLoopActive, 1, 0) != 0)
         {
@@ -777,13 +798,29 @@ public abstract class WebSocketClientBase : IDisposable
                     break;
                 }
 
-                if (ReconnectAuthorizationAsync is not null)
+                var authorize = ReconnectAuthorizationAsync;
+                if (authorize is null && authorizationRequired)
+                {
+                    var removed = RemovedReconnectAuthorization;
+                    OnTransportObservation(ownerGeneration, GatewayHandshakePhase.ReconnectAuthorizationDenied,
+                        failureKind: removed.FailureKind);
+                    _logger.Warn($"{ClientRole} reconnect blocked: {removed.Detail}");
+                    OnReconnectAuthorizationDenied(removed);
+                    RaiseStatusChanged(ConnectionStatus.Error);
+                    break;
+                }
+
+                if (authorize is not null)
                 {
                     OnTransportObservation(ownerGeneration, GatewayHandshakePhase.ReconnectAuthorizationStarted);
                     authorizing = true;
                     var authorization =
-                        await ReconnectAuthorizationAsync(_cts.Token).ConfigureAwait(false);
+                        await authorize(_cts.Token).ConfigureAwait(false);
                     authorizing = false;
+                    // An allow from a delegate that was removed or replaced while it ran no longer authorizes a dial.
+                    if (authorization.Allowed && authorizationRequired
+                        && !ReferenceEquals(ReconnectAuthorizationAsync, authorize))
+                        authorization = RemovedReconnectAuthorization;
                     if (_cts.Token.IsCancellationRequested
                         || _disposed
                         || !ShouldAutoReconnect()

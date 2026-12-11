@@ -627,6 +627,21 @@
                         <!-- Bullets — populated in code-behind by category -->
                         <StackPanel x:Name="RecoveryBulletsPanel" Spacing="6"/>
 
+                        <StackPanel x:Name="RecoveryGatewayMaintenanceActions"
+                                    Visibility="Collapsed" Spacing="8">
+                            <TextBlock x:Name="RecoveryGatewayMaintenanceStatusText"
+                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                       TextWrapping="Wrap"
+                                       AutomationProperties.AutomationId="RecoveryGatewayMaintenanceStatus"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                            <Button x:Uid="ConnectionPage_GatewayRecoveryCheckStatus"
+                                    x:Name="RecoveryGatewayCheckStatusButton"
+                                    HorizontalAlignment="Left"
+                                    Content="Check host records"
+                                    Click="OnCheckGatewayRecoveryStatus"
+                                    AutomationProperties.AutomationId="RecoveryGatewayCheckStatus"/>
+                        </StackPanel>
+
                         <!-- Tunnel diag block (only when SSH tunnel involved) -->
                         <Border x:Name="RecoveryTunnelBlock" Visibility="Collapsed"
                                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
@@ -1117,16 +1132,6 @@
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </StackPanel>
-                    </StackPanel>
-
-                    <!-- Scan pane removed — scan now lives in the Gateways
-                         section header (and inline in Welcome). Discovered
-                         gateways pre-fill the Direct pane via [Add]. -->
-                    <StackPanel x:Name="AddScanPane" Spacing="8" Visibility="Collapsed">
-                        <TextBlock x:Name="AddScanStatusText" Visibility="Collapsed"/>
-                        <Button x:Name="AddScanStartButton" Visibility="Collapsed"/>
-                        <ProgressBar x:Name="AddScanProgressBar" Visibility="Collapsed"/>
-                        <StackPanel x:Name="AddScanResultsPanel" Visibility="Collapsed"/>
                     </StackPanel>
 
                     <!-- Local WSL pane — third method. Hands off to the V2

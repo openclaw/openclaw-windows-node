@@ -3294,17 +3294,11 @@
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>需要執行核准</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>已要求命令核准</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>在此 Windows 伴侶上執行以下命令需要核准。允許一次以繼續，一律允許以記住此命令，或拒絕以取消。</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>「允許一次」僅適用於此請求。「一律允許」會在可能時儲存一條精確的允許規則。</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>已為 {1} 提交核准 {0}。</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>連線到閘道中…</value>
@@ -5222,6 +5216,66 @@
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>如果使用 SSH 通道：確認其已啟動。</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway 需要處理</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>檢查儲存的資料之前，此 Gateway 套件無法啟動。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>此 Gateway 無法啟動的原因</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>已儲存資料的結構版本低於此閘道套件所預期的版本。請先收集閘道診斷資訊，再嘗試修復。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>儲存的資料是由較新的 Gateway 套件寫入。請先更新 OpenClaw，再啟動此 Gateway。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Gateway 無法驗證儲存資料的版本。它尚未嘗試變更資料。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Gateway 無法安全判斷所需的資料作業。此結果不支援自動修復。請執行 clawctl collect-logs 建立本機診斷封存檔。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>查看主機記錄</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>這項檢查只會讀取已儲存的主機記錄，不會檢查閘道是否正在執行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>此閘道套件不支援讀取主機記錄。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>工作階段已記錄，但找不到閘道記錄。未檢查即時狀態。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>已記錄工作階段與一次閘道啟動，但這不代表閘道目前正在執行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>已記錄工作階段與先前觀察到的閘道狀態。未檢查即時狀態。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>套件忙碌中。請稍後再查看記錄。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>套件沒有可供檢查的就緒工作階段。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>閘道記錄與目前的工作階段不符。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>套件無法讀取已儲存的閘道記錄。請執行 clawctl collect-logs 建立本機診斷封存檔。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>無法確認主機記錄。請再試一次。如果仍然失敗，請執行 clawctl collect-logs 建立本機診斷封存檔。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>已儲存的設定：已開啟閘道自動啟動。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>已儲存的設定：已關閉閘道自動啟動。</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH 通道已中斷。</value>
   </data>
@@ -5291,6 +5345,12 @@
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>此已儲存的閘道位址無法開啟儀表板。請編輯已儲存的閘道，並使用 http、https、ws 或 wss 位址。</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>未開啟儀表板，因為閘道變更正在進行中，或 SSH 通道仍在使用此位址。請稍後再試。</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>此已儲存的閘道使用的 SSH 通道未處於作用中狀態，因此未開啟儀表板。請先連線到此閘道。</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>連線失敗</value>
   </data>
@@ -5308,9 +5368,6 @@
   </data>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>權杖：{0}</value>
-  </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>按下開始掃描以在您的網路上尋找閘道。</value>
   </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>正在掃描您的網路…</value>
@@ -5332,9 +5389,6 @@
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>新增</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>選擇上方發現的閘道進行連線。</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>移除閘道？</value>
@@ -5689,6 +5743,30 @@
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>過期的設定雜湊</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>清單中的隱藏值</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>這些清單包含會移到其他位置或無法區分的隱藏值：{0}。閘道會依位置還原隱藏值，因此儲存可能會將已儲存的機密關聯到錯誤的項目。您的編輯已保留。請移除這些清單中的所有隱藏值，再重新輸入要保留的值，或捨棄變更。</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>此閘道版本無法從這些清單中移除項目。您的編輯已保留。請更新閘道，然後再儲存一次。</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>這些清單在您編輯後已在閘道上變更，或包含無法比較的隱藏值：{0}。您的編輯已保留，但現在儲存可能會移除在其他地方新增的項目。請開啟您進行編輯的區段，選取「重設區段」，然後重新編輯這些清單。您在其他區段中的編輯會保留。</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>請分別儲存這些清單變更：{0}。從其中一個清單移除項目會取代每個項目中的該清單，進而復原合併到其他項目的變更。您的編輯已保留。請捨棄對這些清單的其他變更，儲存移除動作，然後再重新進行這些變更。</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>請先修正重複的 ID 再儲存：{0}。刪除項目會取代整個清單，而取代後的清單不會檢查是否有項目共用同一個 ID。您的編輯已保留。請為每個項目設定唯一的 ID，然後再次儲存。</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>無法從此頁面儲存這些清單：{0}。閘道可能會以不同方式解析這些清單路徑（例如設定名稱包含點號、方括號或首尾空格），因此可能會取代錯誤的清單，或不取代任何清單。您的編輯已保留。請復原對這些清單的移除，然後再次儲存。</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>這些未儲存的變更是針對另一個閘道所做的，而不是目前連線的閘道，因此未儲存。您的編輯已保留。請重新連線到該閘道後儲存，或捨棄這些變更。</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>儲存失敗</value>
