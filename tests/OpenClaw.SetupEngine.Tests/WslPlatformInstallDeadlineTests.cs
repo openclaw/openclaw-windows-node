@@ -4,6 +4,10 @@ namespace OpenClaw.SetupEngine.Tests;
 
 public class WslPlatformInstallDeadlineTests
 {
+    private static readonly TimeSpan ProcessGuard = TimeSpan.FromSeconds(
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_PROCESS_GUARD_SECONDS"), out var seconds) && seconds > 0
+            ? seconds : 30);
+
     [Fact]
     public void Resolve_UsesFifteenMinutesWhenUnsetOrInvalid()
     {
@@ -60,6 +64,70 @@ public class WslPlatformInstallDeadlineTests
 
         Assert.True(wait.Exited);
         Assert.Equal(3, wait.ExitCode);
+    }
+
+    [Fact]
+    public async Task Deadline_PreservesRestartExitBeforeAnyStopAttempt()
+    {
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            ArgumentList = { "/d", "/q" },
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        })!;
+        var releaseOutput = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool stopAttempted = false;
+        try
+        {
+            // Hold EOF delivery so the async wait reaches its deadline after the root has exited.
+            process.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is null)
+                    releaseOutput.Task.Wait(ProcessGuard);
+            };
+            process.BeginOutputReadLine();
+            await process.StandardInput.WriteLineAsync("exit 3010");
+            Assert.True(process.WaitForExit(ProcessGuard));
+
+            var wait = await WslPlatformInstallDeadline.WaitAsync(
+                process, TimeSpan.Zero, CancellationToken.None, stop: _ => stopAttempted = true);
+
+            Assert.True(wait.Exited);
+            Assert.Equal(3010, wait.ExitCode);
+            Assert.False(stopAttempted);
+        }
+        finally
+        {
+            releaseOutput.SetResult();
+            Stop(process);
+        }
+    }
+
+    [Fact]
+    public async Task Deadline_RefusedTreeStopStaysUnconfirmedAfterRootExit()
+    {
+        using var process = StartPing(30);
+        try
+        {
+            var wait = await WslPlatformInstallDeadline.WaitAsync(
+                process, TimeSpan.Zero, CancellationToken.None, stop: root =>
+                {
+                    root.Kill();
+                    Assert.True(root.WaitForExit(ProcessGuard));
+                    return false;
+                });
+
+            Assert.False(wait.Stopped);
+            Assert.False(wait.Exited);
+            Assert.Null(wait.ExitCode);
+        }
+        finally
+        {
+            Stop(process);
+        }
     }
 
     [Fact]

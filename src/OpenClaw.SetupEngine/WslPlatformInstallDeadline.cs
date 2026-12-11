@@ -70,6 +70,9 @@ internal static class WslPlatformInstallDeadline
         }
         catch (OperationCanceledException)
         {
+            if (ReadExitCode(process) is int exitCode)
+                return new Wait(true, true, exitCode);
+
             var stopped = await StopAndObserveAsync(process, stop).ConfigureAwait(false);
             return new Wait(false, stopped, stopped ? ReadExitCode(process) : null);
         }
@@ -77,11 +80,10 @@ internal static class WslPlatformInstallDeadline
 
     private static async Task<bool> StopAndObserveAsync(Process process, Func<Process, bool>? stop)
     {
-        var killAccepted = TryKill(process, stop);
+        if (!TryKill(process, stop))
+            return false;
         if (HasExited(process))
             return true;
-        if (!killAccepted)
-            return false;
 
         try
         {
