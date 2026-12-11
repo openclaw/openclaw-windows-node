@@ -36,6 +36,43 @@ public sealed class UpdateDownloadDeadlineTests
     }
 
     [Fact]
+    public void NoNewBytes_CancelsAtTheInactivityTimeout()
+    {
+        var clock = new ManualTimeProvider();
+        using var deadline = new UpdateDownloadDeadline(TimeSpan.FromMinutes(10), clock);
+
+        clock.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromMilliseconds(1));
+        Assert.False(deadline.Token.IsCancellationRequested);
+
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(deadline.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void NewBytes_RestartTheWaitAndRepeatedCountsDoNot()
+    {
+        var clock = new ManualTimeProvider();
+        using var deadline = new UpdateDownloadDeadline(TimeSpan.FromMinutes(10), clock);
+
+        // A slow download that keeps receiving bytes outlasts the timeout in total.
+        for (var chunk = 1; chunk <= 6; chunk++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(9));
+            deadline.ReportDownloadedBytes(chunk * 1024);
+        }
+        Assert.False(deadline.Token.IsCancellationRequested);
+
+        clock.Advance(TimeSpan.FromMinutes(9));
+        deadline.ReportDownloadedBytes(6 * 1024);
+        deadline.ReportDownloadedBytes(0);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(deadline.Token.IsCancellationRequested);
+
+        deadline.ReportDownloadedBytes(7 * 1024);
+        Assert.True(deadline.Token.IsCancellationRequested);
+    }
+
+    [Fact]
     public async Task HeaderTimeoutWithoutTheCallerToken_StaysAFailedDownload()
     {
         using var caller = new CancellationTokenSource();
@@ -53,67 +90,137 @@ public sealed class UpdateDownloadDeadlineTests
     }
 
     [Fact]
-    public void DownloadPassesTheTokenAndClosingTheWindowCancelsIt()
+    public void CancelAfterDownload_DeletesOnlyACanceledDownload()
+    {
+        var kept = Path.Combine(Path.GetTempPath(), $"openclaw-update-kept-{Guid.NewGuid():N}.bin");
+        var canceled = Path.Combine(Path.GetTempPath(), $"openclaw-update-canceled-{Guid.NewGuid():N}.bin");
+        File.WriteAllBytes(kept, [1]);
+        File.WriteAllBytes(canceled, [1]);
+        try
+        {
+            UpdateDownloadCancellation.ThrowIfCanceledAfterDownload(kept, CancellationToken.None);
+            Assert.True(File.Exists(kept));
+
+            Assert.ThrowsAny<OperationCanceledException>(() =>
+                UpdateDownloadCancellation.ThrowIfCanceledAfterDownload(canceled, new CancellationToken(canceled: true)));
+            Assert.False(File.Exists(canceled));
+        }
+        finally
+        {
+            File.Delete(kept);
+            File.Delete(canceled);
+        }
+    }
+
+    [Fact]
+    public void ClosingTheWindowAndTheDeadlineCancelTheDownload()
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();
-        var backend = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "UpdatumUpdateBackend.cs"));
         var coordinator = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "UpdateCoordinator.cs"));
         var dialog = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Dialogs", "DownloadProgressDialog.cs"));
 
-        var downloadAt = backend.IndexOf("DownloadUpdateAsync(cancellationToken)", StringComparison.Ordinal);
-        var cancelAt = backend.IndexOf("cancellationToken.ThrowIfCancellationRequested()", StringComparison.Ordinal);
-        var completedAt = backend.IndexOf("downloadCompleted()", StringComparison.Ordinal);
-        Assert.True(downloadAt >= 0 && cancelAt > downloadAt && completedAt > cancelAt);
-        Assert.DoesNotContain("DownloadUpdateAsync()", backend, StringComparison.Ordinal);
-        Assert.Contains("UpdateDownloadDeadline.Resolve()", coordinator, StringComparison.Ordinal);
+        Assert.Contains("using var downloadDeadline = UpdateDownloadDeadline.Start();", coordinator, StringComparison.Ordinal);
+        Assert.Contains("downloadDeadline.Token, windowClosed.Token", coordinator, StringComparison.Ordinal);
+        Assert.Contains("downloadDeadline.ReportDownloadedBytes", coordinator, StringComparison.Ordinal);
         Assert.Contains("progressDialog.Closed += CancelBecauseWindowClosed", coordinator, StringComparison.Ordinal);
-        Assert.Contains("downloadCancellation.Token", coordinator, StringComparison.Ordinal);
         Assert.Contains("UpdateDownloadCancellation.FinishAsync(", coordinator, StringComparison.Ordinal);
-        Assert.Contains(
-            "catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)",
-            File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "UpdateDownloadCancellation.cs")),
-            StringComparison.Ordinal);
         Assert.Contains("Detail = \"download canceled\"", coordinator, StringComparison.Ordinal);
         Assert.Contains("_window.Closed +=", dialog, StringComparison.Ordinal);
         Assert.Equal("OPENCLAW_UPDATE_DOWNLOAD_TIMEOUT", UpdateDownloadDeadline.TimeoutEnvironmentVariable);
     }
 
     [Fact(Timeout = 20000)]
-    public async Task HeadersThenStall_CancelsAndLeavesNoInstaller()
+    public async Task HeadersThenStall_InactivityDeadlineCancelsWithoutInstalling()
     {
         var assetName = $"openclaw-update-stall-{Guid.NewGuid():N}.bin";
         var tempFile = Path.Combine(Path.GetTempPath(), assetName);
+        var sendBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var server = ServeAsync(listener, completeBody: false, released.Task);
+        var server = ServeAsync(listener, completeBody: false, released.Task, sendBody.Task);
         try
         {
-            using var cancel = new CancellationTokenSource();
+            var clock = new ManualTimeProvider();
+            using var deadline = new UpdateDownloadDeadline(TimeSpan.FromMinutes(10), clock);
             var updater = NewUpdater(assetName);
             // Report every body chunk, so the partial body read is observable.
             updater.DownloadProgressUpdateFrequencySeconds = 0;
+            updater.ForceTriggerUpdateFromRelease(ReleaseWithAsset(assetName, $"http://127.0.0.1:{port}/stall.bin"));
+            var backend = new UpdatumUpdateBackend(updater);
             var partialBodyRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            updater.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(UpdatumManager.DownloadedBytes) &&
-                    updater.DownloadedBytes >= StalledBodyBytes)
-                    partialBodyRead.TrySetResult();
-            };
+            var completed = false;
 
-            var download = updater.DownloadUpdateAsync(
-                ReleaseWithAsset(assetName, $"http://127.0.0.1:{port}/stall.bin"), cancel.Token);
-            // Cancel only after every byte the server sent was read. Nothing is
-            // left to read, so the token itself has to end the stalled body read.
+            var download = backend.DownloadAndInstallAsync(
+                () => completed = true,
+                deadline.Token,
+                bytes =>
+                {
+                    deadline.ReportDownloadedBytes(bytes);
+                    if (bytes >= StalledBodyBytes)
+                        partialBodyRead.TrySetResult();
+                });
+
+            clock.Advance(TimeSpan.FromMinutes(9));
+            Assert.False(deadline.Token.IsCancellationRequested);
+            sendBody.TrySetResult();
             Assert.Same(partialBodyRead.Task, await Task.WhenAny(partialBodyRead.Task, download));
-            cancel.Cancel();
+
+            // The body bytes restarted the wait, so the 18 total minutes do not cancel.
+            clock.Advance(TimeSpan.FromMinutes(9));
+            Assert.False(deadline.Token.IsCancellationRequested);
+            clock.Advance(TimeSpan.FromMinutes(1));
+
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+            Assert.False(completed);
             Assert.False(File.Exists(tempFile));
         }
         finally
         {
+            sendBody.TrySetResult();
             released.TrySetResult();
+            listener.Stop();
+            await server;
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task CancelAfterTheLastRead_DeletesTheDownloadWithoutInstalling()
+    {
+        var assetName = $"openclaw-update-late-{Guid.NewGuid():N}.bin";
+        var tempFile = Path.Combine(Path.GetTempPath(), assetName);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = ServeAsync(listener, completeBody: true, Task.CompletedTask);
+        try
+        {
+            using var cancel = new CancellationTokenSource();
+            var updater = NewUpdater(assetName);
+            updater.ForceTriggerUpdateFromRelease(ReleaseWithAsset(assetName, $"http://127.0.0.1:{port}/late.bin"));
+            // Updatum raises DownloadCompleted after the file is written and before
+            // DownloadUpdateAsync returns, which is the late window a close can hit.
+            var fileWasComplete = false;
+            updater.DownloadCompleted += (_, asset) =>
+            {
+                fileWasComplete = File.Exists(asset.FilePath);
+                cancel.Cancel();
+            };
+            var backend = new UpdatumUpdateBackend(updater);
+            var completed = false;
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                backend.DownloadAndInstallAsync(() => completed = true, cancel.Token));
+
+            Assert.True(fileWasComplete);
+            Assert.False(completed);
+            Assert.False(File.Exists(tempFile));
+        }
+        finally
+        {
             listener.Stop();
             await server;
             if (File.Exists(tempFile))
@@ -154,6 +261,7 @@ public sealed class UpdateDownloadDeadlineTests
         {
             AssetRegexPattern = assetName,
             AssetExtensionFilter = ".bin",
+            EventSynchronizationContext = null,
         };
 
     private static Release ReleaseWithAsset(string assetName, string downloadUrl)
@@ -197,7 +305,7 @@ public sealed class UpdateDownloadDeadlineTests
     // Body bytes the stalling server sends before it stops writing.
     private const int StalledBodyBytes = 16;
 
-    private static async Task ServeAsync(TcpListener listener, bool completeBody, Task release)
+    private static async Task ServeAsync(TcpListener listener, bool completeBody, Task release, Task? sendBody = null)
     {
         TcpClient? client = null;
         try
@@ -219,6 +327,11 @@ public sealed class UpdateDownloadDeadlineTests
             var prefix = Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
             await stream.WriteAsync(prefix);
+            if (sendBody is not null)
+            {
+                await stream.FlushAsync();
+                await sendBody;
+            }
             await stream.WriteAsync(payload);
             await stream.FlushAsync();
             if (!completeBody)

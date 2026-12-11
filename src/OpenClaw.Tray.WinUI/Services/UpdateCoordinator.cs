@@ -327,7 +327,7 @@ internal sealed class UpdateCoordinator(
                     Logger.Info("Update download canceled.");
                     appState.UpdateInfo = new UpdateCommandCenterInfo
                     {
-                        Status = "Available",
+                        Status = UpdateCommandCenterInfo.AvailableStatus,
                         CurrentVersion = AppVersionInfo.Version,
                         LatestVersion = releaseTag,
                         CheckedAt = DateTime.UtcNow,
@@ -593,10 +593,10 @@ internal sealed class UpdateCoordinator(
     private async Task<bool> DownloadAndInstallUpdateAsync(IUpdateBackend updater)
     {
         DownloadProgressDialog? progressDialog = null;
-        using var downloadTimeout = new CancellationTokenSource(UpdateDownloadDeadline.Resolve());
+        using var downloadDeadline = UpdateDownloadDeadline.Start();
         using var windowClosed = new CancellationTokenSource();
         using var downloadCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-            downloadTimeout.Token, windowClosed.Token);
+            downloadDeadline.Token, windowClosed.Token);
         void CancelBecauseWindowClosed(object? sender, EventArgs args)
         {
             try { windowClosed.Cancel(); }
@@ -612,7 +612,8 @@ internal sealed class UpdateCoordinator(
             var attempt = await UpdateDownloadCancellation.FinishAsync(
                 updater.DownloadAndInstallAsync(
                     () => TryCloseProgressDialog(progressDialog),
-                    downloadCancellation.Token),
+                    downloadCancellation.Token,
+                    downloadDeadline.ReportDownloadedBytes),
                 downloadCancellation.Token);
             if (attempt.IndependentCancellation)
                 Logger.Error("Update download failed before the window or deadline canceled it.");

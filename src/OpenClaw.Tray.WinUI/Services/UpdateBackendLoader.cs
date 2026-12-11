@@ -8,7 +8,14 @@ namespace OpenClawTray.Services;
 internal interface IUpdateBackend : IUpdateCheckBoundary
 {
     string? GetChangelog();
-    Task<bool> DownloadAndInstallAsync(Action downloadCompleted, CancellationToken cancellationToken = default);
+    /// <summary>Downloads the selected release and installs it unless
+    /// <paramref name="cancellationToken"/> is canceled first.
+    /// <paramref name="downloadedBytesChanged"/> receives the running byte count
+    /// of the download body.</summary>
+    Task<bool> DownloadAndInstallAsync(
+        Action downloadCompleted,
+        CancellationToken cancellationToken = default,
+        Action<long>? downloadedBytesChanged = null);
 }
 
 /// <summary>

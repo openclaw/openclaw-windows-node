@@ -1,6 +1,7 @@
 using OpenClaw.Shared;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Threading.Tasks;
 using Updatum;
@@ -9,24 +10,50 @@ namespace OpenClawTray.Services;
 
 internal sealed class UpdatumUpdateBackend : IUpdateBackend
 {
-    private readonly UpdatumManager _updater = new("openclaw", "openclaw-windows-node")
+    private readonly UpdatumManager _updater;
+
+    public UpdatumUpdateBackend()
+        : this(new UpdatumManager("openclaw", "openclaw-windows-node")
+        {
+            FetchOnlyLatestRelease = true,
+            InstallUpdateSingleFileExecutableName = "OpenClaw.Tray.WinUI",
+        })
     {
-        FetchOnlyLatestRelease = true,
-        InstallUpdateSingleFileExecutableName = "OpenClaw.Tray.WinUI",
-    };
+    }
+
+    internal UpdatumUpdateBackend(UpdatumManager updater) => _updater = updater;
 
     public Task<bool> CheckForUpdatesAsync() => _updater.CheckForUpdatesAsync();
 
     public string? GetChangelog() => _updater.GetChangelog(true);
 
-    public async Task<bool> DownloadAndInstallAsync(Action downloadCompleted, CancellationToken cancellationToken = default)
+    public async Task<bool> DownloadAndInstallAsync(
+        Action downloadCompleted,
+        CancellationToken cancellationToken = default,
+        Action<long>? downloadedBytesChanged = null)
     {
-        var downloadedAsset = await _updater.DownloadUpdateAsync(cancellationToken);
+        void ReportDownloadedBytes(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(UpdatumManager.DownloadedBytes))
+                downloadedBytesChanged?.Invoke(_updater.DownloadedBytes);
+        }
+
+        UpdatumDownloadedAsset? downloadedAsset;
+        _updater.PropertyChanged += ReportDownloadedBytes;
+        try
+        {
+            downloadedAsset = await _updater.DownloadUpdateAsync(cancellationToken);
+        }
+        finally
+        {
+            _updater.PropertyChanged -= ReportDownloadedBytes;
+        }
+
         // A close or deadline can win after the last body read and before this
         // continuation. Installing then would restart the app for a canceled update.
         // The success path closes the window, which cancels this same token, so
         // the check has to happen before that close.
-        cancellationToken.ThrowIfCancellationRequested();
+        UpdateDownloadCancellation.ThrowIfCanceledAfterDownload(downloadedAsset?.FilePath, cancellationToken);
         downloadCompleted();
         if (downloadedAsset == null || !File.Exists(downloadedAsset.FilePath))
         {

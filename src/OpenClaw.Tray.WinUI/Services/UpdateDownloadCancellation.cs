@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,5 +24,30 @@ internal static class UpdateDownloadCancellation
         {
             return new DownloadAttempt(false, true);
         }
+    }
+
+    /// <summary>
+    /// A close or deadline can win after the last body read and before the download
+    /// call returns. Delete that finished file, best effort, so a canceled update
+    /// leaves no installer in the temp folder, then report the cancellation.
+    /// </summary>
+    internal static void ThrowIfCanceledAfterDownload(string? downloadedFile, CancellationToken callerToken)
+    {
+        if (!callerToken.IsCancellationRequested)
+            return;
+
+        if (!string.IsNullOrEmpty(downloadedFile))
+        {
+            try
+            {
+                File.Delete(downloadedFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.Warn($"[Update] Could not delete the canceled update download: {ex.Message}");
+            }
+        }
+
+        callerToken.ThrowIfCancellationRequested();
     }
 }
