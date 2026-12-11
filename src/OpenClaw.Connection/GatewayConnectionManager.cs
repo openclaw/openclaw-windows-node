@@ -380,10 +380,23 @@ public sealed class GatewayConnectionManager :
                 GatewayName = record.FriendlyName
             };
 
-            // Per-gateway identity directory — each gateway has its own keypair + tokens
-            var perGatewayIdentityDir = IdentityDirectoryForCredentialSend(record);
+            // Per-gateway identity directory — each gateway has its own keypair + tokens.
+            // A stamp that cannot be read fails through the same path as a stored identity
+            // that cannot be loaded.
+            GatewayCredentialResolution? identitySelectionFailure = null;
+            string perGatewayIdentityDir;
+            try
+            {
+                perGatewayIdentityDir = IdentityDirectoryForCredentialSend(record);
+            }
+            catch (DeviceIdentityLoadException ex)
+            {
+                perGatewayIdentityDir = _registry.GetIdentityDirectory(record.Id);
+                identitySelectionFailure = UnreadableIdentity(ex);
+            }
 
-            var credentialResolution = _credentialResolver.ResolveOperatorDetailed(record, perGatewayIdentityDir);
+            var credentialResolution = identitySelectionFailure
+                ?? _credentialResolver.ResolveOperatorDetailed(record, perGatewayIdentityDir);
             var credential = credentialResolution.Credential;
             if (HasPersistedIdentityFailure(credentialResolution))
             {
@@ -859,7 +872,17 @@ public sealed class GatewayConnectionManager :
             return null;
         }
 
-        var perGatewayIdentityDir = IdentityDirectoryForCredentialSend(record);
+        GatewayCredentialResolution? identitySelectionFailure = null;
+        string perGatewayIdentityDir;
+        try
+        {
+            perGatewayIdentityDir = IdentityDirectoryForCredentialSend(record);
+        }
+        catch (DeviceIdentityLoadException ex)
+        {
+            perGatewayIdentityDir = _registry.GetIdentityDirectory(record.Id);
+            identitySelectionFailure = UnreadableIdentity(ex);
+        }
 
         // Same-gateway node reapproval reconnects keep a live or still-handshaking operator alive
         // so it can request the post-handshake node.list; all other paths reset lifecycle/tunnel state.
@@ -896,7 +919,8 @@ public sealed class GatewayConnectionManager :
         _stateMachine.StartNodeConnecting();
         _stateMachine.SetNodeCredentialSource(null);
 
-        var nodeCredentialResolution = _credentialResolver.ResolveNodeDetailed(record, perGatewayIdentityDir);
+        var nodeCredentialResolution = identitySelectionFailure
+            ?? _credentialResolver.ResolveNodeDetailed(record, perGatewayIdentityDir);
         var nodeCredential = nodeCredentialResolution.Credential;
         if (HasPersistedIdentityFailure(nodeCredentialResolution))
         {
@@ -2584,19 +2608,36 @@ public sealed class GatewayConnectionManager :
     private string IdentityDirectoryForCredentialSend(GatewayRecord record)
     {
         var identityDirectory = _registry.GetIdentityDirectory(record.Id);
-        if (!Directory.Exists(identityDirectory))
-            Directory.CreateDirectory(identityDirectory);
-        var selected = LegacyStartupDeviceToken.SelectIdentityDirectory(identityDirectory, record.Url);
-        if (!string.Equals(
-                Path.GetFullPath(selected),
-                Path.GetFullPath(identityDirectory),
-                StringComparison.OrdinalIgnoreCase))
+        try
         {
-            _logger.Info("[ConnMgr] Stored device identity is bound to a different gateway URL, so it was not sent.");
-        }
+            Directory.CreateDirectory(identityDirectory);
+            var selected = LegacyStartupDeviceToken.SelectIdentityDirectory(identityDirectory, record.Url);
+            if (!string.Equals(
+                    Path.GetFullPath(selected),
+                    Path.GetFullPath(identityDirectory),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.Info("[ConnMgr] Stored device identity is bound to a different gateway URL, so it was not sent.");
+            }
 
-        return selected;
+            return selected;
+        }
+        catch (DeviceIdentityLoadException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new DeviceIdentityLoadException(identityDirectory, ex);
+        }
     }
+
+    private static GatewayCredentialResolution UnreadableIdentity(DeviceIdentityLoadException ex) =>
+        new(
+            null,
+            GatewayCredentialResolutionStatus.Unreadable,
+            Detail: BuildIdentityFailureDetail(ex),
+            PrimaryStatus: GatewayCredentialResolutionStatus.Unreadable);
 
     private async Task<EndpointCredentialAuthorization> AuthorizeCredentialForEndpointAsync(
         GatewayRecord record,

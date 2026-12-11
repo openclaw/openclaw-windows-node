@@ -27,13 +27,13 @@ public sealed class PairOperatorStep : SetupStep
         // Register gateway in registry (only once — reuse across retries)
         var registry = ctx.LoadSetupRegistry();
 
-        string identityPath;
+        GatewayRecord identityRecord;
         if (!string.IsNullOrEmpty(ctx.GatewayRecordId))
         {
             var existing = registry.GetById(ctx.GatewayRecordId);
             if (existing == null)
                 return StepResult.Fail($"Gateway record {ctx.GatewayRecordId} not found");
-            identityPath = registry.GetIdentityDirectory(existing.Id);
+            identityRecord = existing;
             ctx.Logger.Info($"Reusing existing gateway record: id={existing.Id}");
         }
         else
@@ -56,23 +56,32 @@ public sealed class PairOperatorStep : SetupStep
             registry.SetActive(record.Id);
             ctx.SaveSetupRegistry(registry);
             ctx.GatewayRecordId = record.Id;
-            identityPath = registry.GetIdentityDirectory(record.Id);
+            identityRecord = record;
             ctx.Logger.Info($"Gateway record created: id={record.Id}");
         }
 
-        // Initialize device identity
-        Directory.CreateDirectory(identityPath);
-        var identity = new DeviceIdentity(identityPath);
+        string identityPath = LegacyStartupDeviceToken.StorageRoot(registry, identityRecord.Id);
         try
         {
+            identityPath = LegacyStartupDeviceToken.SelectIdentityDirectory(
+                registry, identityRecord.Id, identityRecord.Url);
+            Directory.CreateDirectory(identityPath);
+            var identity = new DeviceIdentity(identityPath);
             identity.Initialize();
+            ctx.Logger.Info($"Device identity initialized: {identity.DeviceId[..16]}...");
+            ctx.OperatorDeviceId = identity.DeviceId;
         }
         catch (DeviceIdentityLoadException ex)
         {
             return SetupIdentityFailure.Terminal(ctx, "operator pairing", ex);
         }
-        ctx.Logger.Info($"Device identity initialized: {identity.DeviceId[..16]}...");
-        ctx.OperatorDeviceId = identity.DeviceId;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return SetupIdentityFailure.Terminal(
+                ctx,
+                "operator pairing",
+                new DeviceIdentityLoadException(identityPath, ex));
+        }
 
         var reachability = await WindowsGatewayReachability.VerifyAsync(ctx, "operator", ct);
         if (!reachability.IsSuccess)
@@ -552,7 +561,7 @@ public sealed class PairOperatorStep : SetupStep
             foreach (var record in localRecords)
             {
                 // Remove identity directory
-                var identityDir = registry.GetIdentityDirectory(record.Id);
+                var identityDir = LegacyStartupDeviceToken.StorageRoot(registry, record.Id);
                 if (Directory.Exists(identityDir))
                 {
                     Directory.Delete(identityDir, recursive: true);

@@ -80,7 +80,10 @@ internal static class LegacyStartupDeviceToken
     /// <summary>
     /// Scheme and host are case-insensitive. http and https use the same key as
     /// ws and wss after <see cref="GatewayUrlHelper.TryNormalizeWebSocketUrl"/>.
-    /// The path, query, and fragment keep their case because the gateway route does.
+    /// <c>localhost</c>, <c>127.0.0.1</c>, and <c>::1</c> share one host when
+    /// <see cref="GatewayRecordEditing.IsStandardLoopbackAlias"/> matches, the
+    /// same rule gateway URL lookup uses. The path, query, and fragment keep
+    /// their case because the gateway route does.
     /// </summary>
     internal static string EndpointIdentityKey(string? url)
     {
@@ -94,10 +97,13 @@ internal static class LegacyStartupDeviceToken
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
             return trimmed;
 
+        var host = GatewayRecordEditing.IsStandardLoopbackAlias(uri.IdnHost)
+            ? "localhost"
+            : uri.IdnHost.ToLowerInvariant();
         var builder = new StringBuilder();
         builder.Append(uri.Scheme.ToLowerInvariant());
         builder.Append("://");
-        builder.Append(uri.IdnHost.ToLowerInvariant());
+        builder.Append(host);
         if (!uri.IsDefaultPort)
         {
             builder.Append(':');
@@ -170,7 +176,47 @@ internal static class LegacyStartupDeviceToken
             throw new ArgumentException("A copied legacy identity needs a gateway URL.", nameof(recordUrl));
 
         Directory.CreateDirectory(identityDirectory);
-        File.WriteAllText(Path.Combine(identityDirectory, BoundUrlFileName), recordUrl.Trim());
+        var path = Path.Combine(identityDirectory, BoundUrlFileName);
+        var bytes = Encoding.UTF8.GetBytes(recordUrl.Trim());
+        using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+        stream.Write(bytes, 0, bytes.Length);
+        stream.Flush(flushToDisk: true);
+    }
+
+    /// <summary>
+    /// Identity directory setup and connection both use for this gateway URL.
+    /// </summary>
+    public static string SelectIdentityDirectory(GatewayRegistry registry, string gatewayId, string recordUrl) =>
+        SelectIdentityDirectory(registry.GetIdentityDirectory(gatewayId), recordUrl);
+
+    /// <summary>
+    /// Root that holds every identity for this gateway, including URL realms.
+    /// Uninstall removes this tree. Credential reads use
+    /// <see cref="SelectIdentityDirectory(GatewayRegistry, string, string)"/>.
+    /// </summary>
+    public static string StorageRoot(GatewayRegistry registry, string gatewayId) =>
+        registry.GetIdentityDirectory(gatewayId);
+
+    /// <summary>
+    /// Creates the root identity directory and selects the URL directory.
+    /// A disk failure becomes <see cref="DeviceIdentityLoadException"/> so startup
+    /// can use the existing identity-failure path.
+    /// </summary>
+    public static string PrepareStartupIdentityDirectory(string rootIdentityDirectory, string recordUrl)
+    {
+        try
+        {
+            Directory.CreateDirectory(rootIdentityDirectory);
+            return SelectIdentityDirectory(rootIdentityDirectory, recordUrl);
+        }
+        catch (DeviceIdentityLoadException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new DeviceIdentityLoadException(rootIdentityDirectory, ex);
+        }
     }
 
     /// <summary>
@@ -220,11 +266,17 @@ internal static class LegacyStartupDeviceToken
         string recordUrl)
     {
         var destination = Path.Combine(perGatewayIdentityDirectory, IdentityFileName);
+        if (File.Exists(destination))
+            return null;
+
         var created = false;
         try
         {
             Directory.CreateDirectory(perGatewayIdentityDirectory);
             var bytes = File.ReadAllBytes(Path.Combine(legacySettingsDirectory, IdentityFileName));
+            // The stamp is durable before the key exists. A copied key with no
+            // stamp would be treated as usable for every URL.
+            StampBoundUrl(perGatewayIdentityDirectory, recordUrl);
             using (var stream = new FileStream(
                 destination,
                 FileMode.CreateNew,
@@ -233,9 +285,9 @@ internal static class LegacyStartupDeviceToken
             {
                 created = true;
                 stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
             }
 
-            StampBoundUrl(perGatewayIdentityDirectory, recordUrl);
             return null;
         }
         catch (Exception ex)

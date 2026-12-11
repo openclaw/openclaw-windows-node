@@ -896,7 +896,7 @@ public sealed class AppRefactorContractTests
         var connectMethod = ExtractMethod(source, "TryConnectGatewayIfCredentialAvailable");
         var nodeCredentialMethod = ExtractMethod(source, "ChooseStartupNodeCredential");
 
-        Assert.Contains("LegacyStartupDeviceToken.SelectIdentityDirectory(", connectMethod);
+        Assert.Contains("LegacyStartupDeviceToken.PrepareStartupIdentityDirectory(", connectMethod);
         Assert.Contains("ChooseStartupNodeCredential(record, resolver, identityDir, copyLegacyIdentity)", connectMethod);
         Assert.Contains("if (!copyLegacyIdentity)", nodeCredentialMethod);
         Assert.Contains("RefuseUncopiedLegacyDeviceCredential(", connectMethod);

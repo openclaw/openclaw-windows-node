@@ -2234,11 +2234,6 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         var migratedRecord = SyncGatewayBrowserProxyForward(_gatewayRegistry.GetActive()!);
 
-        // Ensure identity directory exists for credential resolution
-        var identityDir = _gatewayRegistry.GetIdentityDirectory(migratedRecord.Id);
-        if (!Directory.Exists(identityDir))
-            Directory.CreateDirectory(identityDir);
-
         // Legacy identity copy stays in ChooseStartupOperatorCredential and
         // ChooseStartupNodeCredential. Those paths stamp the gateway URL and
         // refuse a copy that does not match it. An unconditional copy here
@@ -2262,15 +2257,13 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         record = SyncGatewayBrowserProxyForward(record);
         var resolver = new CredentialResolver(DeviceIdentityFileReader.Instance);
         var rootIdentityDir = _gatewayRegistry.GetIdentityDirectory(record.Id);
-        if (!Directory.Exists(rootIdentityDir))
-            Directory.CreateDirectory(rootIdentityDir);
         string identityDir;
         bool copyLegacyIdentity;
         OpenClaw.Connection.GatewayCredential? credential;
         OpenClaw.Connection.LegacyStartupCredentialChoice operatorChoice;
         try
         {
-            identityDir = OpenClaw.Connection.LegacyStartupDeviceToken.SelectIdentityDirectory(
+            identityDir = OpenClaw.Connection.LegacyStartupDeviceToken.PrepareStartupIdentityDirectory(
                 rootIdentityDir,
                 record.Url);
             copyLegacyIdentity = string.Equals(

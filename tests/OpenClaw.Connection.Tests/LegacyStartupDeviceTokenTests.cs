@@ -316,6 +316,81 @@ public class LegacyStartupDeviceTokenTests : IDisposable
     }
 
     [Fact]
+    public void EndpointIdentity_TreatsLoopbackAliasesAsOneEndpoint()
+    {
+        const string localhost = "ws://localhost:18789/socket";
+        const string ipv4 = "ws://127.0.0.1:18789/socket";
+        const string ipv6 = "ws://[::1]:18789/socket";
+        Assert.Equal(
+            LegacyStartupDeviceToken.EndpointIdentityKey(localhost),
+            LegacyStartupDeviceToken.EndpointIdentityKey(ipv4));
+        Assert.Equal(
+            LegacyStartupDeviceToken.EndpointIdentityKey(localhost),
+            LegacyStartupDeviceToken.EndpointIdentityKey(ipv6));
+        Assert.Equal(
+            LegacyStartupDeviceToken.EndpointIdentityKey("http://127.0.0.1:18789/socket"),
+            LegacyStartupDeviceToken.EndpointIdentityKey(localhost));
+        Assert.NotEqual(
+            LegacyStartupDeviceToken.EndpointIdentityKey(localhost),
+            LegacyStartupDeviceToken.EndpointIdentityKey("ws://localhost:18790/socket"));
+        Assert.NotEqual(
+            LegacyStartupDeviceToken.EndpointIdentityKey(localhost),
+            LegacyStartupDeviceToken.EndpointIdentityKey("ws://127.0.0.2:18789/socket"));
+
+        var root = DirectoryFor("loopback-root");
+        File.WriteAllText(Path.Combine(root, LegacyStartupDeviceToken.IdentityFileName), "{}");
+        LegacyStartupDeviceToken.StampBoundUrl(root, ipv4);
+        var selected = LegacyStartupDeviceToken.SelectIdentityDirectory(root, localhost);
+        Assert.Equal(Path.GetFullPath(root), Path.GetFullPath(selected));
+        Assert.True(LegacyStartupDeviceToken.AllowsStoredDeviceToken(root, ipv6));
+    }
+
+    [Fact]
+    public void PrepareStartupIdentityDirectory_FailsWhenTheRootCannotBeCreated()
+    {
+        var root = Path.Combine(_root, "root-file");
+        File.WriteAllText(root, "not-a-directory");
+
+        var ex = Assert.Throws<DeviceIdentityLoadException>(() =>
+            LegacyStartupDeviceToken.PrepareStartupIdentityDirectory(root, "wss://a.example"));
+
+        Assert.Equal(Path.GetFullPath(root), Path.GetFullPath(ex.IdentityPath));
+    }
+
+    [Fact]
+    public void PrepareStartupIdentityDirectory_FailsWhenTheBindingCannotBeRead()
+    {
+        var root = DirectoryFor("startup-unreadable");
+        Directory.CreateDirectory(Path.Combine(root, LegacyStartupDeviceToken.BoundUrlFileName));
+
+        var ex = Assert.Throws<DeviceIdentityLoadException>(() =>
+            LegacyStartupDeviceToken.PrepareStartupIdentityDirectory(root, "wss://a.example"));
+
+        Assert.Equal(Path.GetFullPath(root), Path.GetFullPath(ex.IdentityPath));
+    }
+
+    [Fact]
+    public void TryCopyLegacyIdentity_LeavesTheStampWhenTheKeyCannotBeCreated()
+    {
+        WriteLegacyIdentity("paired-tok", null);
+        var destination = DirectoryFor("copy-blocked");
+        var keyPath = Path.Combine(destination, LegacyStartupDeviceToken.IdentityFileName);
+        Directory.CreateDirectory(keyPath);
+
+        var error = LegacyStartupDeviceToken.TryCopyLegacyIdentity(
+            destination,
+            _legacyDir,
+            "wss://gateway.example/socket");
+
+        Assert.False(string.IsNullOrWhiteSpace(error));
+        Assert.Equal(
+            "wss://gateway.example/socket",
+            File.ReadAllText(Path.Combine(destination, LegacyStartupDeviceToken.BoundUrlFileName)).Trim());
+        Assert.False(File.Exists(keyPath));
+        Assert.True(LegacyStartupDeviceToken.AllowsStoredDeviceToken(destination, "wss://gateway.example/socket"));
+    }
+
+    [Fact]
     public void TryCopyLegacyIdentity_LeavesAnIdentityAnotherWriterCreated()
     {
         WriteLegacyIdentity("paired-tok", null);

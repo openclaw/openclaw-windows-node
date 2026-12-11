@@ -33,7 +33,16 @@ public sealed class VerifyEndToEndStep : SetupStep
         if (record == null)
             return StepResult.Fail("Gateway record missing from registry");
 
-        var identityDirectory = registry.GetIdentityDirectory(record.Id);
+        string identityDirectory;
+        try
+        {
+            identityDirectory = LegacyStartupDeviceToken.SelectIdentityDirectory(registry, record.Id, record.Url);
+        }
+        catch (DeviceIdentityLoadException ex)
+        {
+            return SetupIdentityFailure.Terminal(ctx, "end-to-end verification", ex);
+        }
+
         var tokenRead = DeviceIdentity.ReadStoredDeviceToken(
             identityDirectory,
             new SetupOpenClawLogger(ctx.Logger));
