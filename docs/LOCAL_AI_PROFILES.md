@@ -124,7 +124,7 @@ be made the default.
 
 Thinking Machines' Inkling 2 Mini is cataloged in two quantizations. Each
 follows an NVIDIA RTX Spark llama.cpp recipe from
-`NVIDIA/local-ai-inference-recipes` release v0.75 (2026-12-10), under
+`NVIDIA/local-ai-inference-recipes` release v0.76, under
 `models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/`:
 
 | Model | Recipe | Where it is offered |
@@ -151,19 +151,21 @@ Companion gives it the same single checkpoint. Companion's own fixed settings
 token limit) apply to every managed model.
 
 The 131,072-token profile reserves 3 GiB of GPU memory beyond the weights and
-the KV cache, and the 65,536-token profile reserves 2 GiB. UD-IQ3_XXS was
-re-measured on a 32 GB RTX Spark (ARM64, driver 621.47, no display on that
-memory) with the official b13075 runtime and the v0.75 recipe flags (131,072
-tokens, Q8_0 KV, batch 512, microbatch 256, one context checkpoint, 256 image
-tokens). GPU memory in use above idle (302 MiB) was 14,552 MiB after loading
-and 14,692 MiB (15.41 GB) after a chat, image, 9K-token prompt and tool call,
-about 1.1 GB over the weights and KV cache, so both reserves still hold. The
-earlier measurement on b12957 with the pre-v0.75 flags (microbatch 64, no
-context checkpoint) was recorded as 15.04 GB. UD-Q4_K_XL has only that earlier
-measurement: 21.36 GB, about 0.8 GB over the weights and KV cache. The larger
-reserve keeps more room for a discrete GPU that also drives the display, so a
-16 GB card runs 65,536 tokens, while the 32 GB RTX Spark and 24 GB cards run
-131,072.
+the KV cache, and the 65,536-token profile reserves 2 GiB. Both models were
+measured on a 32 GB RTX Spark (ARM64, driver 621.47, no display on that
+memory) with the official b13075 runtime and Companion's own generated launch
+settings (Q8_0 KV, one context checkpoint), as GPU memory in use above idle
+(302 MiB) after a chat, image, 9K-token prompt and tool call:
+
+| Model | Context | In use | Above idle | Over weights and KV cache | Reserve left |
+| --- | --- | --- | --- | --- | --- |
+| UD-Q4_K_XL (batch and microbatch 256) | 131,072 | 20,966 MiB | 20,664 MiB | 1.11 GB | 2.11 GB of 3 GiB |
+| UD-IQ3_XXS (batch 512, microbatch 256) | 131,072 | 15,138 MiB | 14,836 MiB | 1.27 GB | 1.96 GB of 3 GiB |
+| UD-IQ3_XXS (batch 512, microbatch 256) | 65,536 | 13,698 MiB | 13,396 MiB | 0.90 GB | 1.25 GB of 2 GiB |
+
+So both reserves hold. The larger reserve keeps more room for a discrete GPU
+that also drives the display, so a 16 GB card runs 65,536 tokens, while the
+32 GB RTX Spark and 24 GB cards run 131,072.
 
 Inkling 2 Mini runs on the [CUDA 13.5 runtime](#cuda-135-runtime), so it
 needs an NVIDIA driver that supports CUDA 13.5. With
@@ -180,7 +182,7 @@ Inkling 2 Mini runs on a pinned llama.cpp runtime, official release b13075
 (commit `c0bdc415ba4e845d6d26dc952148a2be50bd4201`) built for CUDA 13.5: x64
 for discrete GPUs, ARM64 for RTX Spark. The runtime of the other catalog models
 (b11320) predates Inkling 2 Mini's architecture, and those models keep their
-existing runtimes. b13075 is the release the v0.75 Inkling 2 Mini recipe names.
+existing runtimes. b13075 is the release the v0.76 Inkling 2 Mini recipe names.
 
 A model on this runtime needs an NVIDIA driver that supports CUDA 13.5. With an
 older driver, the model is not offered, and an explicit request explains that

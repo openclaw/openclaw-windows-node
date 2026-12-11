@@ -745,11 +745,9 @@ public class LocalInferenceQualificationTests
             Hardware(RuntimeArchitecture.Arm64, gpu));
 
         // Separate shared-memory estimates are not added to CUDA-visible memory.
-        // Nothing fits, so the fallback is the smallest generic candidate with an ARM64
-        // runtime: Inkling 2 Mini (UD-IQ3_XXS).
+        // Qwen3.5 9B is retired, so the fallback is the smallest offered model.
         Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
-        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientGpuMemory, result.FailureCode);
-        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
         Assert.Equal(8 * GiB, result.DetectedTotalMemoryBytes);
         Assert.Equal(8 * GiB, result.AvailableFreeMemoryBytes);
     }

@@ -261,13 +261,24 @@ public static class LocalInferenceSelector
                 return (candidateRuntime, candidate, profile);
         }
 
+        // Nothing fits. A runtime that pins a CUDA minor version no GPU's driver reports
+        // (Inkling 2 Mini's CUDA 13.5 build) is left out, so an old driver gets the same
+        // fallback, and the same failure reason, as before that runtime existed.
         LocalModelInfo fallback = genericDefaultCandidates
-            .Where(model => LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily) is not null)
+            .Where(model => LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily) is { } candidateRuntime &&
+                DriverCanLoadMinorPinnedRuntime(hardware, candidateRuntime))
             .OrderBy(LocalModelCatalog.TotalDownloadSizeBytes)
             .First();
         return (LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, fallback.RuntimeFamily)!,
             fallback, LocalModelCatalog.GetProfiles(fallback)[^1]);
     }
+
+    // Runtimes qualified on the CUDA major version alone always pass: their fallback has
+    // never depended on the driver.
+    private static bool DriverCanLoadMinorPinnedRuntime(HostHardwareInfo hardware, LlamaRuntimeVariant runtime) =>
+        !runtime.RequiresDriverCudaMinorVersion ||
+        hardware.NvidiaGpus.Any(gpu =>
+            LocalInferenceQualificationPolicy.GetDriverCudaSupport(gpu, runtime) == DriverCudaSupport.Supported);
 
     private static LocalInferenceRunProfile? SelectBestFittingProfile(
         HostHardwareInfo hardware,

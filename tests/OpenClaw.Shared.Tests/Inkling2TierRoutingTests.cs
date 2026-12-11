@@ -162,6 +162,24 @@ public class Inkling2TierRoutingTests
         Assert.Equal(LocalModelCatalog.Bonsai2ModelId, result.Plan?.Model.Id);
     }
 
+    [Theory]
+    [InlineData(8)]
+    [InlineData(16)]
+    public void Arm64NonSparkGpuOnACuda134DriverWhereNothingFits_KeepsTheFallbackFromBeforeInkling(long totalGiB)
+    {
+        // On ARM64 Inkling 2 Mini UD-IQ3_XXS is the smallest download, but a driver below
+        // CUDA 13.5 cannot load its runtime. The no-fit fallback must not name it (which
+        // would also turn the 16 GiB reason into a driver update): it stays the smallest
+        // model the driver can run, with the GPU memory reason.
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Host(RuntimeArchitecture.Arm64, Discrete(totalGiB * GiB, cudaMinor: 4)));
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientGpuMemory, result.FailureCode);
+        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Arm64RuntimeId, result.Plan?.Runtime.Id);
+    }
+
     [Fact]
     public void Discrete24GiB_KeepsQwen38AsTheDefault()
     {

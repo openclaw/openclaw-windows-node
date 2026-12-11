@@ -85,6 +85,24 @@ public sealed class LocalAiOnboardingTests
     }
 
     [Fact]
+    public void InklingOnADriverWithoutCuda135_ReportsTheDriverUpdateReason()
+    {
+        // Inkling 2 Mini installed on a 16 GiB card, then the driver rolled back to CUDA 13.4.
+        // Onboarding names the driver update, like the setup page, not the generic reason.
+        HostHardwareInfo oldDriver = new(Architecture.X64, 64L << 30, 48L << 30,
+            [new(GpuVendor.Nvidia, "NVIDIA GeForce RTX 5080", 16L << 30, 16L << 30, DriverVersion: "616.30",
+                CudaMajorVersion: 13, StableId: "GPU-test", CudaMinorVersion: 4)],
+            false, new LocalAiDiskSpaceInfo(500L << 30, 500L << 30, false));
+        var eligibility = LocalInferenceEligibility.Evaluate(oldDriver, LocalModelCatalog.Inkling2MiniIq3XxsModelId);
+
+        var snapshot = LocalAiOnboardingSnapshot.Project(Target, eligibility, null, false, false, null);
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld, eligibility.FailureCode);
+        Assert.Equal(LocalAiOnboardingState.Unsupported, snapshot.State);
+        Assert.Equal("LocalAi_Reason_DriverCudaVersionTooOld", snapshot.ReasonKey);
+    }
+
+    [Fact]
     public void MissingFactsAndRemoteGateway_KeepAttentionWithoutPromotingAChoice()
     {
         var unsupported = LocalInferenceEligibility.Evaluate(Hardware with { Gpus = [] });

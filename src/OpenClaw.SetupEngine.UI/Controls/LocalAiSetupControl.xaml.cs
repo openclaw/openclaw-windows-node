@@ -134,10 +134,7 @@ public sealed partial class LocalAiSetupControl : UserControl
             if (!availability.CanInstall || availability.Plan is null || availability.SelectedGpu is null)
             {
                 hardwareReason = DescribeLocalAiUnavailable(availability);
-                // Freeing disk space or updating the NVIDIA driver happens outside setup.
-                canRecheckHardware = availability.FailureCode is
-                    LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or
-                    LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;
+                canRecheckHardware = IsFixedOutsideSetup(availability.FailureCode);
             }
             else
             {
@@ -190,7 +187,12 @@ public sealed partial class LocalAiSetupControl : UserControl
                         _localAiHardware,
                         _config.LocalAi.SelectedModelId);
                 if (_localAiRecoveryModelPinned && !eligibility.CanInstall)
+                {
+                    // The installed model can fail on its own while the device default runs,
+                    // e.g. Inkling 2 Mini after a driver rollback below CUDA 13.5.
                     hardwareReason = DescribeLocalAiUnavailable(eligibility);
+                    canRecheckHardware = IsFixedOutsideSetup(eligibility.FailureCode);
+                }
             }
         }
         catch (Exception ex)
@@ -356,6 +358,13 @@ public sealed partial class LocalAiSetupControl : UserControl
         PublishState();
         UpdatePrimaryButtonState();
     }
+
+    // Freeing disk space or updating the NVIDIA driver happens outside setup, so these
+    // reasons offer Recheck, which probes the hardware again.
+    private static bool IsFixedOutsideSetup(LocalInferenceEligibilityFailureCode failureCode) =>
+        failureCode is
+            LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or
+            LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;
 
     /// <summary>Maps Local AI eligibility diagnostics to the localized reason displayed by the setup surface.</summary>
     internal static string DescribeLocalAiUnavailable(LocalInferenceEligibilityResult eligibility)
