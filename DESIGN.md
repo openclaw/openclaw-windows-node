@@ -1509,6 +1509,16 @@ Full Settings retains its separate navigation layout.
 
 ### Desktop lobster quick chat
 
+The desktop lobster wears a softly rounded red Santa hat with a pill-shaped
+warm-white brim and round pom-pom, without a dark outline,
+throughout December, using the PC's local date. Its calendar refresh runs once
+per minute, independently of animation, so a running app updates across month
+boundaries even with reduced motion. The shared native headwear renderer owns
+the artwork palette (`SantaHat` red 196,43,48 and `SantaTrim` 255,249,240),
+not UI theme swatches. High Contrast maps the hat to system window text and
+the trim to system window color.
+Setup and application, tray and taskbar icons keep their existing appearance.
+
 The desktop and setup mascot share a native `AnimatedVisualPlayer` backed by
 handwritten Composition geometry and motion expressions. The player supplies
 progress; Windows evaluates the expressions without a managed frame timer,
