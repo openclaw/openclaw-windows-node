@@ -519,6 +519,8 @@ public sealed partial class WorkspaceWindow : WindowEx
         LeaveSettings();
         if (Destination.Page == WorkspacePageId.Home && Destination.SessionKey is { } sessionKey)
         {
+            if (_state.Sessions.Any(session => session.Key == sessionKey) && !IsListedByCurrentChatProvider(sessionKey))
+                _chat.RestoreSession(sessionKey, listed: false);
             var session = _state.Sessions.FirstOrDefault(session => session.Key == sessionKey)
                 ?? new SessionInfo { Key = sessionKey };
             _agentSelection.Select(SessionDisplayResolver.Resolve(session).AgentId);
@@ -2172,9 +2174,12 @@ public sealed partial class WorkspaceWindow : WindowEx
     private void RenderRestoredDestination()
     {
         if (Destination is { Page: WorkspacePageId.Home, SessionKey: { } sessionKey })
-            _chat.RestoreSession(sessionKey, _state.Sessions.Any(session => session.Key == sessionKey));
+            _chat.RestoreSession(sessionKey, IsListedByCurrentChatProvider(sessionKey));
         RenderDestination();
     }
+
+    private bool IsListedByCurrentChatProvider(string sessionKey) =>
+        CurrentApp.ChatProvider?.GatewayBridge.GetSessionList()?.Any(session => session.Key == sessionKey) == true;
 
     private readonly DeferredNavigation _deferred = new();
 

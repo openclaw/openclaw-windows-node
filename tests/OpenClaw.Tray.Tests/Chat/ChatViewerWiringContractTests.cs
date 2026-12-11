@@ -146,24 +146,41 @@ public sealed class ChatViewerWiringContractTests
         Assert.True(selected.IndexOf("ViewedChatChanged?.Invoke();", raised, StringComparison.Ordinal) > raised);
     }
 
-    [Fact]
-    public void Workspace_RestoresHistoryChats_ThroughTheCurrentGatewaysSessionList()
+    private const string CurrentProviderLists =
+        @"private bool IsListedByCurrentChatProvider\(string sessionKey\) =>\s+" +
+        @"CurrentApp\.ChatProvider\?\.GatewayBridge\.GetSessionList\(\)\?\.Any\(session => session\.Key == sessionKey\) == true;";
+
+    [Theory]
+    [InlineData("internal void NavigateBack()")]
+    [InlineData("private void NavigateForward()")]
+    public void Workspace_RestoresHistoryChats_ThroughTheCurrentGatewaysSessionList(string signature)
     {
         // ChatGatewaySwitchDeclarationTests drives this order with the production tracker and history.
         var workspace = Source("Windows", "WorkspaceWindow.xaml.cs");
-        foreach (var signature in new[] { "internal void NavigateBack()", "private void NavigateForward()" })
-        {
-            var history = Body(workspace, signature);
-            Assert.Contains("RenderRestoredDestination();", history);
-            Assert.DoesNotContain("RenderDestination();", history);
-        }
+        var history = Body(workspace, signature);
+        Assert.Contains("RenderRestoredDestination();", history);
+        Assert.DoesNotContain("RenderDestination();", history);
         var restored = Body(workspace, "private void RenderRestoredDestination()");
         var check = restored.IndexOf(
-            "_chat.RestoreSession(sessionKey, _state.Sessions.Any(session => session.Key == sessionKey));",
-            StringComparison.Ordinal);
+            "_chat.RestoreSession(sessionKey, IsListedByCurrentChatProvider(sessionKey));", StringComparison.Ordinal);
         Assert.InRange(check, 0, restored.IndexOf("RenderDestination();", StringComparison.Ordinal));
+        Assert.Matches(CurrentProviderLists, workspace);
         Assert.Contains("_shownConversation.Restored(sessionKey, listed, _reactorHost?.CurrentThreadId);",
             Body(Source("Pages", "ChatPage.xaml.cs"), "internal void RestoreSession("));
+    }
+
+    [Fact]
+    public void Workspace_SelectsARetainedSidebarRow_ThroughTheCurrentGatewaysSessionList()
+    {
+        var workspace = Source("Windows", "WorkspaceWindow.xaml.cs");
+        Assert.Matches(
+            @"internal void SelectSession\(string sessionKey\) =>\s+Navigate\(new\(WorkspacePageId\.Home, sessionKey\)\);", workspace);
+        var render = Body(workspace, "private void RenderDestination()");
+        Assert.Matches(
+            @"if \(_state\.Sessions\.Any\(session => session\.Key == sessionKey\) && !IsListedByCurrentChatProvider\(sessionKey\)\)\s+" +
+            @"_chat\.RestoreSession\(sessionKey, listed: false\);[\s\S]*_chat\.QueueSession\(sessionKey\);",
+            render);
+        Assert.Matches(CurrentProviderLists, workspace);
     }
 
     [Fact]
