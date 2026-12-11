@@ -224,59 +224,42 @@ public static class AutoStartManager
         // Outside the legacy best-effort catch so fixture refusals cannot look successful.
         ThrowIfFixtureMutation();
 
-        AutoStartRefusedException? refusal = null;
+        if (!enable)
+        {
+            DeleteRunKey();
+            var taskName = AppIdentity.StartupTaskName;
+            AutoStartSettingsApplier.DisableUnpackaged(
+                () => WindowsStartupTaskRegistration.Unregister(taskName),
+                () => WindowsStartupTaskRegistration.InspectStrict(taskName, null),
+                UnpackagedRunValueRemains, StartupDirectory, AppIdentity.DisplayName);
+            Logger.Info("Auto-start disabled");
+            return;
+        }
+
         try
         {
-            if (enable)
-            {
-                var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
-                if (WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName))
-                {
-                    DeleteRunKey();
-                    Logger.Info("Auto-start enabled via scheduled task");
-                    return;
-                }
-
-                using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
-                if (key == null)
-                {
-                    Logger.Warn($"Auto-start registry key unavailable: HKCU\\{RegistryKey}");
-                    return;
-                }
-
-                key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
-                Logger.Info("Auto-start enabled");
-            }
-            else
+            var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
+            if (WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName))
             {
                 DeleteRunKey();
-                var taskName = AppIdentity.StartupTaskName;
-                if (WindowsStartupTaskRegistration.Exists(taskName))
-                    WindowsStartupTaskRegistration.Unregister(taskName);
-                if (UnpackagedRunValueRemains() || WindowsStartupTaskRegistration.Exists(taskName))
-                {
-                    refusal = new AutoStartRefusedException(
-                        "Windows did not remove the startup Run value or the logon task. Retry the startup preference.");
-                }
-                else
-                {
-                    Logger.Info("Auto-start disabled");
-                }
+                Logger.Info("Auto-start enabled via scheduled task");
+                return;
             }
+
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
+            if (key == null)
+            {
+                Logger.Warn($"Auto-start registry key unavailable: HKCU\\{RegistryKey}");
+                return;
+            }
+
+            key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
+            Logger.Info("Auto-start enabled");
         }
         catch (Exception ex)
         {
             Logger.Error($"Failed to set auto-start: {ex.Message}");
         }
-
-        // Outside the best-effort catch: a shortcut that remains still launches the app, so
-        // the failure reaches the caller, which keeps Off; later saves and launches retry it.
-        // A task or Run value that remains is reported after that removal, so one failure
-        // does not skip the other.
-        if (!enable)
-            InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName);
-        if (refusal is not null)
-            throw refusal;
     }
 
     private static bool IsPackagedAutoStartEnabled()
