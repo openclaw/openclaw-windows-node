@@ -216,7 +216,10 @@ public static class LocalInferenceSelector
             new LocalInferencePlan(runtime, model, profile, modelSelectionOrigin, boundGpuStableId));
     }
 
-    /// <summary>Falls back to the SKU's former pick when the host cannot hold the Spark default.</summary>
+    /// <summary>
+    /// Falls back to the SKU's former pick when the host is measured to lack the system
+    /// memory or free disk the Spark default needs. 
+    /// </summary>
     private static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectSparkDefaultWithinHostResources(
         HostHardwareInfo hardware,
         LlamaRuntimeVariant runtime,
@@ -226,10 +229,12 @@ public static class LocalInferenceSelector
         if (sparkPick is not { } pick)
             return null;
         LlamaRuntimeVariant pickRuntime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, pick.Model.RuntimeFamily) ?? runtime;
-        if (new LocalManagedInferenceProfile(pickRuntime, pick.Model, pick.Profile)
-                .CheckHostResources(hardware, installed: false) == LocalInferenceEligibilityFailureCode.None)
-            return pick;
-        return RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu) ?? pick;
+        LocalInferenceEligibilityFailureCode resources = new LocalManagedInferenceProfile(pickRuntime, pick.Model, pick.Profile)
+            .CheckHostResources(hardware, installed: false);
+        return resources is LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or
+            LocalInferenceEligibilityFailureCode.InsufficientSystemMemory
+            ? RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu) ?? pick
+            : pick;
     }
 
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(
