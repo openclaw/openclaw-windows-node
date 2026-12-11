@@ -366,7 +366,7 @@ internal sealed class BootstrapTokenLifecycle
             identityPath);
     }
 
-    internal async Task<bool> TryScheduleOperatorTokenRecoveryAsync(
+    internal async Task<bool> TryScheduleOperatorTokenRecoveryUnderLeaseAsync(
         GatewayAttemptStamp attempt,
         string identityPath,
         string message,
@@ -379,12 +379,6 @@ internal sealed class BootstrapTokenLifecycle
         {
             return false;
         }
-
-        using var lease = await _attemptLeases.AcquireCurrentAttemptAsync(
-            attempt,
-            cancellationToken).ConfigureAwait(false);
-        if (lease is null)
-            return false;
 
         lock (_stateLock)
         {
