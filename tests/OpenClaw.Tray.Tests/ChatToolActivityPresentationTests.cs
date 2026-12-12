@@ -1229,6 +1229,26 @@ public sealed class ChatToolActivityPresentationTests
     }
 
     [Fact]
+    public void LoneToolBecomingAGroup_ChangesItsTimelineRowKeyButKeepsItsExpansionKey()
+    {
+        // A lone call renders a result card and a group renders an activity card. Sharing one
+        // list key let Reactor reuse the realized row and cast the activity card's props to
+        // the result card's (InvalidCastException in the tray chat).
+        var lone = ChatToolActivityPresentation.Project([Tool("a", "read_file")], "s", 1);
+        var grouped = ChatToolActivityPresentation.Project(
+            [Tool("a", "read_file"), Tool("b", "exec")], "s", 1);
+
+        var loneRow = Assert.Single(lone);
+        var groupRow = Assert.Single(grouped);
+        Assert.False(loneRow.IsActivityGroup);
+        Assert.True(groupRow.IsActivityGroup);
+        Assert.Equal(groupRow.Key, loneRow.Key);
+        Assert.NotEqual(
+            groupRow.Key,
+            ChatToolActivityPresentation.StandaloneToolRowKey("s", 1, loneRow.Entry!.Id));
+    }
+
+    [Fact]
     public void ProjectWork_GroupsWorkToolsAroundCommentary()
     {
         var rows = ChatToolActivityPresentation.ProjectWork(
