@@ -503,6 +503,79 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
         });
     }
 
+    // A PC that already runs Bonsai 2 on a 16 GiB card keeps it: Settings lists it as the
+    // current selection beside the Inkling recommendation instead of dropping it.
+    [Theory]
+    [InlineData(ElementTheme.Light)]
+    [InlineData(ElementTheme.Dark)]
+    public async Task LocalAiPage_KeepsAnInstalledBonsaiOnThe16GiBTier(ElementTheme theme)
+    {
+        OnboardingNativeProof.AssertIsolatedRoots();
+        await ui.ResetContainerAsync();
+        var hardware = InklingTierHardware(InklingTier.Discrete16GiB);
+        LocalInferencePlan installed = LocalInferenceEligibility.EvaluateInstalled(hardware, LocalModelCatalog.Bonsai2ModelId).Plan
+            ?? throw new InvalidOperationException("Bonsai 2 does not qualify on the 16 GiB fixture.");
+        await ui.RunOnUIAsync(async () =>
+        {
+            var originalSize = ui.TestWindow.AppWindow.Size;
+            var originalPosition = ui.TestWindow.AppWindow.Position;
+            FitWindow(ui.TestWindow);
+            var now = DateTimeOffset.UtcNow;
+            var runtime = new InertRuntime
+            {
+                Snapshot = new(LocalAiRuntimeState.Stopped, LocalAiOwnership.None,
+                    new Uri("http://127.0.0.1:18080"), "fixture", installed.Model.Id,
+                    new(LocalAiModelAvailabilityState.Verified, now, new string('a', 64), 1),
+                    null, null, null, now) { GatewayRouteRequiresResolution = false },
+            };
+            using var viewModel = new LocalAiPageViewModel(runtime, new InertGateway(), new InertCommands(),
+                new WinUIDispatcher(ui.Dispatcher), new FixedHardwareProbe(hardware), new InertSwitcher(installed));
+            var page = new LocalAiPage { DataContext = viewModel };
+            ui.Container.Children.Add(page);
+            try
+            {
+                viewModel.Activate(null);
+                await OnboardingNativeProof.ApplyThemeSurfaceAsync(ui.Container, theme);
+                var selector = Assert.IsType<ComboBox>(page.FindName("LocalAiModelSelector"));
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => page.IsLoaded && viewModel.IsAvailabilityKnown && viewModel.ModelOptions.Count > 0 &&
+                        selector.SelectedItem is ComboBoxItem,
+                    "16 GiB Local AI model list with Bonsai installed");
+
+                // Bonsai stays listed and selected as the current model; Inkling is the recommendation.
+                Assert.Equal(
+                    new[] { LocalModelCatalog.Bonsai2ModelId, LocalModelCatalog.Inkling2MiniIq3XxsModelId }.Order(),
+                    viewModel.ModelOptions.Select(option => option.ModelId).Order());
+                var bonsai = Assert.Single(viewModel.ModelOptions, option => option.ModelId == LocalModelCatalog.Bonsai2ModelId);
+                Assert.True(bonsai.IsCurrent);
+                Assert.True(Assert.Single(viewModel.ModelOptions,
+                    option => option.ModelId == LocalModelCatalog.Inkling2MiniIq3XxsModelId).IsRecommended);
+                var items = selector.Items.OfType<ComboBoxItem>().ToArray();
+                var selected = Assert.IsType<ComboBoxItem>(selector.SelectedItem);
+                Assert.Equal(LocalModelCatalog.Bonsai2ModelId, selected.Tag as string);
+                Assert.EndsWith("(current)", Assert.IsType<string>(selected.Content));
+
+                selector.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                page.UpdateLayout();
+                await OnboardingNativeProof.NextCompositionAsync();
+                OnboardingNativeProof.ActivateOwned(ui.TestWindow);
+                using (await OnboardingNativeProof.CaptureAsync(ui.TestWindow,
+                    $"inkling-tier-settings-Discrete16GiB-bonsai-kept-{theme}", output, ["Bonsai"],
+                    new { surface = "settings", tier = InklingTier.Discrete16GiB.ToString(), theme = theme.ToString(),
+                        syntheticHardware = true, installed = installed.Model.Id,
+                        listed = items.Select(item => item.Content?.ToString()).ToArray() },
+                    requiredContent: page)) { }
+                OnboardingNativeProof.AssertSourceUnchanged();
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+                ui.TestWindow.AppWindow.Resize(originalSize);
+                ui.TestWindow.AppWindow.Move(originalPosition);
+            }
+        });
+    }
+
     private async Task CaptureAsync(Window window, FrameworkElement page, string surface,
         int vramGiB, ElementTheme theme, string label)
     {

@@ -59,11 +59,17 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         }
 
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
+        // Headless --config setup has no UI receipt hint; a matching stored receipt still
+        // exempts an installed catalog model from the fresh-install disk floor.
+        string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
+        if (receiptModelId is null && !string.IsNullOrWhiteSpace(selectedModelId) &&
+            !LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
+            receiptModelId = await TryLoadReceiptModelIdAsync(ctx, ct);
         LocalInferenceEligibilityResult eligibility =
             !string.IsNullOrWhiteSpace(selectedModelId) &&
             string.Equals(
                 selectedModelId,
-                ctx.Config.LocalAi.InstalledReceiptModelId,
+                receiptModelId,
                 StringComparison.OrdinalIgnoreCase)
                 ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId)
                 : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
@@ -125,6 +131,20 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
 
         return StepResult.Ok(
             $"Selected {eligibility.Plan.Model.DisplayName} for {eligibility.SelectedGpu.Name}.");
+    }
+
+    // An unreadable receipt keeps the fresh-install rules; repair owns reporting it.
+    private static async Task<string?> TryLoadReceiptModelIdAsync(SetupContext ctx, CancellationToken ct)
+    {
+        try
+        {
+            var installed = await new LocalAiManifestStore(new LocalAiPaths(ctx.LocalDataDir)).LoadAsync(ct);
+            return installed?.Manifest.ModelCatalogId;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
     }
 }
 
