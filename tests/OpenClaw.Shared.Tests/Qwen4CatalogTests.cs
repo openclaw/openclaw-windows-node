@@ -57,14 +57,26 @@ public class Qwen4CatalogTests
             LocalModelCatalog.GetProfiles(model).Select(profile => profile.Id).ToArray());
     }
 
-    // Peak GPU memory llama-server b13001 used on an RTX PRO 6000 with the ggml-org
-    // recipe and the app's preset settings, filling each context to within 8,192 tokens.
+    // Even the smallest profile needs more than a 24 GB card's whole memory, so 24 GB
+    // GPUs keep Qwen3.8 27B.
+    [Fact]
+    public void Qwen4_DoesNotFitA24GbGpu()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+
+        Assert.All(LocalModelCatalog.GetProfiles(model), profile =>
+            Assert.True(LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(model, profile) > 24L * 1024 * 1024 * 1024));
+    }
+
+    // Peak GPU memory llama-server b13075 used on an RTX PRO 6000 with the ggml-org
+    // recipe, its vision projector and the app's preset settings, filling each context
+    // to within 8,192 tokens and then answering an image request.
     [Theory]
-    [InlineData("ctx-262144-f16", 32_982_958_080)]
-    [InlineData("ctx-131072-f16", 28_279_046_144)]
-    [InlineData("ctx-131072-q8_0", 27_134_001_152)]
-    [InlineData("ctx-65536-f16", 25_934_430_208)]
-    [InlineData("ctx-65536-q8_0", 25_393_364_992)]
+    [InlineData("ctx-262144-f16", 36_181_114_880)]
+    [InlineData("ctx-131072-f16", 30_548_164_608)]
+    [InlineData("ctx-131072-q8_0", 29_453_451_264)]
+    [InlineData("ctx-65536-f16", 27_721_203_712)]
+    [InlineData("ctx-65536-q8_0", 27_236_761_600)]
     public void Qwen4Profiles_KeepHalfAGibibyteAboveMeasuredPeaks(string profileId, long measuredBytes)
     {
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
@@ -81,7 +93,7 @@ public class Qwen4CatalogTests
 
         Assert.Equal(SpeculativeDecodingMode.DraftMtp, recipe.SpeculativeDecoding);
         Assert.Equal(2, recipe.SpeculativeDraftMaxTokens);
-        Assert.Equal(1_024, recipe.MicroBatchTokens);
+        Assert.Equal(2_048, recipe.MicroBatchTokens);
         Assert.Equal(1, recipe.ParallelRequests);
         Assert.Equal(10, recipe.FullAttentionLayerCount);
         Assert.Equal(2, recipe.KeyValueHeadCount);
