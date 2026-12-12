@@ -311,6 +311,36 @@ function Test-SafeRepositoryProjectBuildCommand {
     return $true
 }
 
+function Join-ConcatenatedCommandText {
+    param([Parameter(Mandatory = $true)][string]$CommandText)
+
+    # Quotes are removed before the tool-name search, so do+tnet is not the
+    # word dotnet. Rejoin identifier pieces and search again. A plus that does
+    # not rebuild dotnet, msbuild, or vstest is left as ordinary command text.
+    $joined = $CommandText
+    $pattern = '(?<left>[A-Za-z0-9]+)\s*\+\s*(?<right>[A-Za-z0-9]+)'
+    while ($joined -match $pattern) {
+        $replacement = $Matches['left'] + $Matches['right']
+        $index = $joined.IndexOf($Matches[0])
+        if ($index -lt 0) {
+            break
+        }
+        $joined = $joined.Remove($index, $Matches[0].Length).Insert($index, $replacement)
+    }
+    return $joined
+}
+
+function Test-MentionsRawTestTool {
+    param([Parameter(Mandatory = $true)][string]$CommandText)
+
+    return (
+        $CommandText -match "(?i)\bdotnet(?:\.exe)?\b" -or
+        $CommandText -match "(?i)\bmsbuild(?:\.exe)?\b" -or
+        $CommandText -match "(?i)\bvstest\.console(?:\.(?:exe|dll))?\b" -or
+        $CommandText -match "(?i)\bvstest\.(?:exe|dll)\b" -or
+        $CommandText -match "(?i)[/-](?:t|target):[^\r\n;&|]*\bVSTest\b")
+}
+
 function Resolve-LocalSchemaReference {
     param(
         [Parameter(Mandatory = $true)][string]$Reference,
@@ -750,12 +780,13 @@ foreach ($pool in $inventory.pools) {
         $invokesProofRunner =
             $commandPath -ieq "scripts\run-proof-tests.ps1" -or
             $normalizedCommand -match "(?i)\brun-proof-tests\.ps1\b"
-        $mentionsRawTestTool =
-            $normalizedCommand -match "(?i)\bdotnet(?:\.exe)?\b" -or
-            $normalizedCommand -match "(?i)\bmsbuild(?:\.exe)?\b" -or
-            $normalizedCommand -match "(?i)\bvstest\.console(?:\.(?:exe|dll))?\b" -or
-            $normalizedCommand -match "(?i)\bvstest\.(?:exe|dll)\b" -or
-            $normalizedCommand -match "(?i)[/-](?:t|target):[^\r\n;&|]*\bVSTest\b"
+        $mentionsRawTestTool = Test-MentionsRawTestTool $normalizedCommand
+        if (-not $mentionsRawTestTool) {
+            $joinedCommand = Join-ConcatenatedCommandText $normalizedCommand
+            if ($joinedCommand -ne $normalizedCommand) {
+                $mentionsRawTestTool = Test-MentionsRawTestTool $joinedCommand
+            }
+        }
         if ($command.kind -eq "proof-test" -or $invokesProofRunner) {
             if ($command.kind -ne "proof-test") {
                 throw "Proof runner command '$($pool.id)/$($command.id)' must use kind 'proof-test'."
