@@ -830,6 +830,29 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
+    public async Task PinnedPages_CustomizeWhilePickerClosesReopensPicker()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            // Reuse the live button so the reopen reaches the app before choosing a page has finished closing the picker.
+            var customize = await WaitForElementByIdAsync(run, "WorkspacePagesCustomize", "customization button");
+            Invoke(customize);
+            var firstConnection = await WaitForElementByIdAsync(run, "WorkspacePagesToggle:connection", "Connection pin toggle");
+            var firstConnectionId = firstConnection.GetRuntimeId();
+            Invoke(firstConnection);
+            Invoke(customize);
+            await WaitForElementByIdAsync(run, "WorkspacePagesToggle:sessions", "picker reopened after its previous close");
+            // Opening rebuilds the picker items, so a new element proves a reopen rather than the first picker.
+            var connection = await WaitForElementByIdAsync(run, "WorkspacePagesToggle:connection", "reopened Connection toggle");
+            Assert.NotEqual(firstConnectionId, connection.GetRuntimeId());
+            Assert.Equal(ToggleState.On, ((TogglePattern)connection.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState);
+            Assert.NotNull(FindById(run, "WorkspacePinnedPage:connection"));
+        });
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
     public async Task PinnedPages_SelectionCallbacksDoNotReinvokeNavigation()
     {
         await WithAppAsync(async run =>
@@ -1288,6 +1311,181 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         });
     }
 
+    // A lone modifier has no visible effect to wait for, so this gives the app's UI thread time to read it.
+    private static readonly TimeSpan ModifierInputSettleDelay =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_MODIFIER_SETTLE_MS"), out var settleMs) && settleMs > 0
+            ? TimeSpan.FromMilliseconds(settleMs) : TimeSpan.FromMilliseconds(500);
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    [Trait("KeyboardProof", "Required")]
+    public async Task SessionRowQuickActions_AppearOnFocusAndArchiveCanBeUndone()
+    {
+        Assert.Equal("1", Environment.GetEnvironmentVariable("OPENCLAW_RUN_KEYBOARD_PROOF"));
+        var scenario = GatewayScenario.CreateBrowse(allowSessionMutations: true);
+        const string key = GatewayScenario.EdgeSessionKey;
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "settings" });
+            await WaitUiAsync(run, () => FindById(run, "SettingsPageMarker") is { Current.IsOffscreen: false }, "Settings opened");
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EdgeTitle, key);
+            var composer = await WaitForElementByIdAsync(run, "ChatComposerInput", "mounted chat composer");
+            composer.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, "ChatComposerInput")?.Current.HasKeyboardFocus == true,
+                "chat composer keyboard focus");
+            await MovePointerToOwnedElementAsync(run, composer);
+            var pinId = $"WorkspaceSessionActionTogglePin:{key}";
+            var archiveId = $"WorkspaceSessionActionToggleArchive:{key}";
+            bool ActionsHidden() => FindById(run, pinId) is not { Current.IsOffscreen: false }
+                && FindById(run, archiveId) is not { Current.IsOffscreen: false };
+            await WaitUiAsync(run, ActionsHidden, "session actions hidden when pointer and focus leave the row");
+            await CaptureIfRequestedAsync(run, "session-row-without-hover.png");
+            var rowId = $"WorkspaceSession:{key}";
+            bool RowPrecedes(string first, string second) =>
+                FindById(run, first) is { Current.IsOffscreen: false } upper &&
+                FindById(run, second) is { Current.IsOffscreen: false } lower &&
+                upper.Current.BoundingRectangle.Bottom <= lower.Current.BoundingRectangle.Top;
+            var neighborId = $"WorkspaceSession:{GatewayScenario.OtherSessionKey}";
+            await WaitUiAsync(run, () => RowPrecedes(neighborId, rowId), "the row to pin starts below its neighbor");
+            var row = await WaitForElementByIdAsync(run, rowId, "session row");
+            await MovePointerToOwnedElementAsync(run, row);
+            await WaitUiAsync(run, () => FindById(run, pinId) is { Current.IsOffscreen: false }, "pointer-only actions");
+            const string renamed = "Fixture: renamed while hovered";
+            scenario.RenameSession(key, renamed);
+            await run.Gateway.NotifySessionsChangedAsync();
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.Name == renamed
+                && FindById(run, archiveId) is { Current.IsOffscreen: false }, "actions stay visible through hover refresh after Settings");
+            await CaptureIfRequestedAsync(run, "session-row-hover-after-settings.png");
+            await MovePointerToOwnedElementAsync(run, composer);
+            await WaitUiAsync(run, ActionsHidden, "actions collapse again after pointer exit");
+            // UIA SetFocus is programmatic. Enter the target with real keyboard input, not mouse modality.
+            var neighbor = await WaitForElementByIdAsync(run, neighborId, "neighbor above the target row");
+            neighbor.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, neighborId)?.Current.HasKeyboardFocus == true,
+                "neighbor focused before arrow navigation");
+            var hwnd = new IntPtr(AppWindows(run).Single(window =>
+                NativeUiOwnership.IsOwnedDescendant(window, neighbor, run.AppProcessId)).Current.NativeWindowHandle);
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Down);
+            await WaitUiAsync(run, () =>
+                FindById(run, rowId)?.Current.HasKeyboardFocus == true,
+                "Down Arrow focuses the target session row");
+
+            await WaitUiAsync(run, () => FindById(run, pinId) is { Current.IsOffscreen: false }
+                && FindById(run, archiveId) is { Current.IsOffscreen: false },
+                "focused session quick actions");
+            await CaptureIfRequestedAsync(run, "session-row-keyboard-focus.png");
+            // As on the web with a mouse or keyboard, the full menu is not a hover button.
+            Assert.Null(FindById(run, $"WorkspaceSessionActionMore:{key}"));
+            var patchCount = run.Gateway.Requests.Count(request =>
+                request.Method == "sessions.patch" && request.SessionKey == key);
+
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, pinId)?.Current.HasKeyboardFocus == true, "Tab reaches Pin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => RowPrecedes(rowId, neighborId) &&
+                FindById(run, pinId) is { Current.Name: "Unpin session", Current.HasKeyboardFocus: true },
+                "pin moves the row above its neighbor with keyboard focus still on Unpin");
+
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true, "Tab reaches Archive");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId) is null,
+                "archived session removed from active rows");
+            await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
+                "keyboard Archive with a fast reply moves focus to its Undo");
+            await CaptureIfRequestedAsync(run, "session-archive-undo-keyboard-focus.png");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
+                "Enter on Undo restored the pinned conversation");
+
+            // Undo does not reopen the conversation, so reopen it to archive the open conversation again.
+            await SelectSessionAsync(run, renamed, key);
+            row = await WaitForElementByIdAsync(run, rowId, "restored session row");
+            row.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.HasKeyboardFocus == true, "restored row focused");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, pinId)?.Current.HasKeyboardFocus == true, "Tab reaches Unpin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true, "Tab reaches Archive again");
+            // A modifier alone moves nothing, so pressing Ctrl while the reply is held keeps the Undo handoff.
+            run.Gateway.HoldResponses("sessions.patch");
+            try
+            {
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+                await run.WaitForAsync(() => Task.FromResult(run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == key && request.Outcome == "pending")),
+                    "held archive");
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Control);
+                await Task.Delay(ModifierInputSettleDelay); // test-timing-exception: negative probe: a lone Ctrl has no observable signal and must not cancel the Undo handoff
+                await WaitUiAsync(run, () => FindById(run, archiveId)?.Current.HasKeyboardFocus == true,
+                    "Ctrl alone leaves focus on Archive while its reply is held");
+            }
+            finally { run.Gateway.ReleaseResponses("sessions.patch"); }
+            await WaitUiAsync(run, () => FindById(run, rowId) is null,
+                "held archive removes the session from active rows");
+            await WaitUiAsync(run, () => FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true, Current.HasKeyboardFocus: true },
+                "keyboard Archive moves focus to its Undo after a lone Ctrl");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+            await WaitUiAsync(run, () => FindById(run, rowId)?.Current.ItemStatus.Contains("Pinned", StringComparison.OrdinalIgnoreCase) == true,
+                "Enter on Undo restored the conversation again");
+
+            // A slow Archive must not take focus back from where the user moved it while the reply was pending.
+            // Archiving Edge opened the neighbor, so reopen Edge; otherwise the slow archive re-renders the open chat.
+            await SelectSessionAsync(run, renamed, key);
+            const string otherKey = GatewayScenario.OtherSessionKey;
+            var otherArchiveId = $"WorkspaceSessionActionToggleArchive:{otherKey}";
+            neighbor = await WaitForElementByIdAsync(run, neighborId, "neighbor row to archive slowly");
+            neighbor.SetFocus();
+            await WaitUiAsync(run, () => FindById(run, neighborId)?.Current.HasKeyboardFocus == true,
+                "neighbor focused before its slow archive");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSessionActionTogglePin:{otherKey}")?.Current.HasKeyboardFocus == true,
+                "Tab reaches the neighbor's Pin");
+            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+            await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus == true,
+                "Tab reaches the neighbor's Archive");
+            // Failure text must not let a torn-down element replace the assertion.
+            static string Describe(AutomationElement? element)
+            {
+                try { return element is null ? "no element" : $"{element.Current.AutomationId} '{element.Current.Name}'"; }
+                catch (Exception error) when (IsTornDown(error)) { return "an element that is gone"; }
+            }
+            int[] movedTo;
+            string movedToLabel;
+            run.Gateway.HoldResponses("sessions.patch");
+            try
+            {
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Enter);
+                await run.WaitForAsync(() => Task.FromResult(run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == otherKey && request.Outcome == "pending")),
+                    "held neighbor archive");
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+                await WaitUiAsync(run, () => FindById(run, otherArchiveId)?.Current.HasKeyboardFocus != true
+                    && AutomationElement.FocusedElement is not null, "Tab leaves Archive while its reply is held");
+                var moved = AutomationElement.FocusedElement;
+                movedTo = moved.GetRuntimeId();
+                movedToLabel = Describe(moved);
+            }
+            finally { run.Gateway.ReleaseResponses("sessions.patch"); }
+            await WaitUiAsync(run, () => FindById(run, neighborId) is null
+                && FindById(run, "WorkspaceArchiveUndo") is { Current.IsEnabled: true }
+                && run.Gateway.Requests.Any(request =>
+                    request.Method == "sessions.patch" && request.SessionKey == otherKey && request.Outcome == "ok"),
+                "slow archive finishes and offers Undo");
+            Assert.False(FindById(run, "WorkspaceArchiveUndo")?.Current.HasKeyboardFocus == true,
+                "A slow Archive took keyboard focus after the user moved on.");
+            var focusedAfter = AutomationElement.FocusedElement;
+            if (focusedAfter?.GetRuntimeId().SequenceEqual(movedTo) != true)
+                Assert.Fail($"Focus left {movedToLabel} for {Describe(focusedAfter)} when the slow Archive finished.");
+
+            // Pin, then Archive and Undo twice.
+            Assert.True(run.Gateway.Requests.Count(request =>
+                request.Method == "sessions.patch" && request.SessionKey == key)
+                >= patchCount + 5);
+        }, scenario: scenario);
+    }
+
     private static async Task TriggerReadOnlySessionErrorAsync(GatewayFixtureRun run)
     {
         await OpenSessionMenuAsync(run, GatewayScenario.LongSessionKey);
@@ -1332,6 +1530,49 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    private async Task MovePointerToOwnedElementAsync(GatewayFixtureRun run, AutomationElement target)
+    {
+        run.EnsureRunning();
+        var window = AppWindows(run).First(candidate =>
+            NativeUiOwnership.IsOwnedDescendant(candidate, target, run.AppProcessId));
+        var handle = new IntPtr(window.Current.NativeWindowHandle);
+        // The request is best effort. The gate below requires the exact foreground HWND.
+        if (GetForegroundWindow() != handle)
+            _ = SetForegroundWindow(handle);
+        var point = WithPhysicalCursorCoordinates(() =>
+        {
+            ConfirmForegroundAfterRequest(handle);
+            AssertOwnedForeground(run, handle, "before-native-pointer-move");
+            var bounds = target.Current.BoundingRectangle;
+            Assert.True(bounds.Width > 0 && bounds.Height > 0 && !target.Current.IsOffscreen);
+            var point = new FixturePoint
+            {
+                X = (int)(bounds.Left + bounds.Width / 2),
+                Y = (int)(bounds.Top + bounds.Height / 2),
+            };
+            Assert.True(bounds.Contains(new System.Windows.Point(point.X, point.Y)));
+            Assert.Equal(handle, GetAncestor(WindowFromPoint(point), 2));
+            // Moving the cursor alone does not reliably deliver pointer input to the WinUI presenter.
+            var desktop = System.Windows.Forms.SystemInformation.VirtualScreen;
+            Assert.True(desktop.Width > 1 && desktop.Height > 1 && desktop.Contains(point.X, point.Y));
+            var move = new FixtureInput
+            {
+                Mouse = new FixtureMouse
+                {
+                    X = (int)Math.Round((point.X - desktop.Left) * 65535d / (desktop.Width - 1)),
+                    Y = (int)Math.Round((point.Y - desktop.Top) * 65535d / (desktop.Height - 1)),
+                    Flags = 0x0001 | 0x4000 | 0x8000, // MOVE | VIRTUALDESK | ABSOLUTE
+                },
+            };
+            AssertOwnedForeground(run, handle, "before-native-hover-input");
+            Assert.Equal(1u, SendInput(1, [move], Marshal.SizeOf<FixtureInput>()));
+            return point;
+        });
+        await WaitUiAsync(run, () => WithPhysicalCursorCoordinates(() =>
+            GetCursorPos(out var current) && current.Equals(point)),
+            $"cursor reaches owned {target.Current.AutomationId} center {point}");
+    }
 
     private async Task ClickOwnedElementAsync(GatewayFixtureRun run, AutomationElement window, AutomationElement target)
     {
@@ -2048,7 +2289,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         Func<GatewayFixtureProfile, string>? prepareSetupHandoff = null, bool postSetupRestart = false,
         Action? releasePendingResponses = null, string appTheme = "Light",
         Action<GatewayFixtureProfile>? configureProfile = null,
-        bool connectGateway = true, TimeSpan? testTimeout = null)
+        bool connectGateway = true, TimeSpan? testTimeout = null, TimeSpan? interactionTimeout = null)
     {
         var appPath = Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_APP")
             ?? throw new InvalidOperationException("Set OPENCLAW_GATEWAY_FIXTURE_APP to the freshly built app. No installed-app fallback is allowed.");
@@ -2058,7 +2299,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
             allowSessionMutations: allowSessionMutations,
             scenario: scenario, appTheme: appTheme, prepareSetupHandoff: prepareSetupHandoff, postSetupRestart: postSetupRestart,
             releasePendingResponses: releasePendingResponses, configureProfile: configureProfile,
-            connectGateway: connectGateway);
+            connectGateway: connectGateway, interactionTimeout: interactionTimeout);
         Task body = Task.CompletedTask;
         var failed = false;
         try

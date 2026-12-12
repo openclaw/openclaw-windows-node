@@ -1,4 +1,5 @@
 using OpenClaw.Shared;
+using OpenClaw.Shared.Dashboards;
 using OpenClawTray.Services;
 using System.Text.Json;
 
@@ -12,12 +13,29 @@ namespace OpenClawTray.Chat;
 public interface IChatGatewayBridge : IDisposable
 {
     bool IsConnected { get; }
+    IOperatorGatewayClient? OperatorClient => null;
+    IBoardGatewayClient? BoardClient => null;
+    string? AuthenticatedProfileId => null;
+    bool IsLinkReaderMethodAdvertised(string method) => false;
+    IReadOnlyList<ControlUiLinkReaderDescriptor> AdvertisedControlUiLinkReaders =>
+        Array.Empty<ControlUiLinkReaderDescriptor>();
+    long? LinkReaderConnectionEpoch => null;
+    Task<JsonElement> RequestLinkReaderAsync(
+        string method, object parameters, long expectedConnectionEpoch, CancellationToken cancellationToken) =>
+        Task.FromException<JsonElement>(new NotSupportedException("Link readers are unavailable on this chat bridge."));
+    Task<JsonElement> RequestPageLinkPreviewAsync(
+        Uri uri, long expectedConnectionEpoch, CancellationToken cancellationToken) =>
+        Task.FromException<JsonElement>(new NotSupportedException("Page link previews are unavailable on this chat bridge."));
     ChatToolDetailsProfileState ToolDetailsProfileState => default;
+    string? LinkBrowserProfileId => null;
+    string? GatewayRecordId => null;
     bool ToolDetailsAvailable => ToolDetailsProfileState.IsAvailable;
     event EventHandler? ToolDetailsInvalidated { add { } remove { } }
     ConnectionStatus CurrentStatus { get; }
     /// <summary>Canonical main session key resolved by the gateway handshake; <c>null</c> until ready.</summary>
     string? MainSessionKey { get; }
+    /// <summary><see cref="MainSessionKey"/> with a legacy alias expanded under the advertised default agent.</summary>
+    string? CanonicalMainSessionKey => MainSessionKey;
     /// <summary>True once the gateway handshake has resolved session defaults.</summary>
     bool HasHandshakeSnapshot { get; }
     IChatPlacementGateway? PlacementGateway => null;
@@ -95,6 +113,8 @@ public interface IChatGatewayBridge : IDisposable
     /// </summary>
     Task ClearSessionThinkingLevelAsync(string sessionKey);
     Task<ChatHistoryInfo> RequestChatHistoryAsync(string? sessionKey);
+    Task<ChatHistoryTerminalRun?> RequestChatHistoryQueueConfirmationAsync(string sessionKey, string sessionId,
+        long connectionEpoch, CancellationToken cancellationToken) => Task.FromResult<ChatHistoryTerminalRun?>(null);
     Task<ChatHistoryInfo> RequestOlderChatHistoryAsync(string sessionKey, ChatHistoryPageRequest page) =>
         Task.FromException<ChatHistoryInfo>(new NotSupportedException("Older history is not available on this bridge."));
     long? ChatMessageReadConnectionEpoch => null;
@@ -145,6 +165,7 @@ public interface IChatGatewayBridge : IDisposable
     event EventHandler<ConnectionStatus>? StatusChanged;
     event EventHandler<SessionInfo[]>? SessionsUpdated;
     event EventHandler<SessionUsageSnapshot>? SessionUsageSnapshotUpdated;
+    event EventHandler<SessionListChange>? SessionListChanged { add { } remove { } }
     event EventHandler<SessionCommandResult>? SessionCommandCompleted;
     event EventHandler<ChatMessageInfo>? ChatMessageReceived;
     event EventHandler<AgentEventInfo>? AgentEventReceived;
@@ -154,22 +175,29 @@ public interface IChatGatewayBridge : IDisposable
         add { }
         remove { }
     }
+    event EventHandler? PluginCapabilitiesUpdated
+    {
+        add { }
+        remove { }
+    }
 }
 
 /// <summary>
 /// Production bridge wrapping a real <see cref="OpenClawGatewayClient"/>.
 /// </summary>
-public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionGateway
+public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionGateway, IChatTaskSuggestionGateway
 {
     private readonly OpenClawGatewayClient _client;
     private readonly EventHandler<ConnectionStatus> _statusChangedHandler;
     private readonly EventHandler<SessionInfo[]> _sessionsUpdatedHandler;
     private readonly EventHandler<SessionUsageSnapshot> _sessionUsageSnapshotUpdatedHandler;
+    private readonly EventHandler<SessionListChange> _sessionListChangedHandler;
     private readonly EventHandler<SessionCommandResult> _sessionCommandCompletedHandler;
     private readonly EventHandler<ChatMessageInfo> _chatMessageReceivedHandler;
     private readonly EventHandler<AgentEventInfo> _agentEventReceivedHandler;
     private readonly EventHandler<ModelsListInfo> _modelsListUpdatedHandler;
     private readonly EventHandler _modelCatalogInvalidatedHandler;
+    private readonly EventHandler _pluginCapabilitiesUpdatedHandler;
     private readonly EventHandler _toolDetailsInvalidatedHandler;
     private readonly ChatToolDetailsProfile _toolDetailsProfile;
     // _currentStatus is written from the gateway client's StatusChanged
@@ -188,9 +216,11 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
 
     public GatewayClientChatBridge(
         OpenClawGatewayClient client,
-        Func<Uri, Task<bool>>? launchUri = null)
+        Func<Uri, Task<bool>>? launchUri = null,
+        string? gatewayRecordId = null)
     {
         _client = client;
+        GatewayRecordId = gatewayRecordId;
         _toolDetailsProfile = new ChatToolDetailsProfile(client,
             () => ToolDetailsInvalidated?.Invoke(this, EventArgs.Empty),
             category => Logger.Warn($"[ChatBridge] tool details profile unavailable ({category})."));
@@ -215,6 +245,7 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         _sessionsUpdatedHandler = (s, e) => SessionsUpdated?.Invoke(s, e);
         _sessionUsageSnapshotUpdatedHandler = (s, e) =>
             SessionUsageSnapshotUpdated?.Invoke(s, e);
+        _sessionListChangedHandler = (s, e) => SessionListChanged?.Invoke(s, e);
         _sessionCommandCompletedHandler = (s, e) => SessionCommandCompleted?.Invoke(s, e);
         _chatMessageReceivedHandler = (s, e) => ChatMessageReceived?.Invoke(s, e);
         _agentEventReceivedHandler = (s, e) => AgentEventReceived?.Invoke(s, e);
@@ -224,7 +255,12 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
             ModelsListUpdated?.Invoke(s, e);
         };
         _modelCatalogInvalidatedHandler = (s, e) => ModelCatalogInvalidated?.Invoke(s, e);
-        _toolDetailsInvalidatedHandler = (_, _) => RefreshToolDetailsProfile(profileInvalidated: true);
+        _pluginCapabilitiesUpdatedHandler = (s, e) => PluginCapabilitiesUpdated?.Invoke(s, e);
+        _toolDetailsInvalidatedHandler = (_, _) =>
+        {
+            TaskOperatorIdentityInvalidated?.Invoke(this, EventArgs.Empty);
+            RefreshToolDetailsProfile(profileInvalidated: true);
+        };
 
         // Subscribe StatusChanged BEFORE reading the seed so any
         // ``StatusChanged → X`` edge that fires during construction is
@@ -242,11 +278,13 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         _client.StatusChanged += _statusChangedHandler;
         _client.SessionsUpdated += _sessionsUpdatedHandler;
         _client.SessionUsageSnapshotUpdated += _sessionUsageSnapshotUpdatedHandler;
+        _client.SessionListChanged += _sessionListChangedHandler;
         _client.SessionCommandCompleted += _sessionCommandCompletedHandler;
         _client.ChatMessageReceived += _chatMessageReceivedHandler;
         _client.AgentEventReceived += _agentEventReceivedHandler;
         _client.ModelsListUpdated += _modelsListUpdatedHandler;
         _client.ModelCatalogInvalidated += _modelCatalogInvalidatedHandler;
+        _client.PluginCapabilitiesUpdated += _pluginCapabilitiesUpdatedHandler;
         _client.SelfProfileChanged += _toolDetailsInvalidatedHandler;
 
         if (_currentStatus == ConnectionStatus.Disconnected)
@@ -276,7 +314,76 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
     }
 
     public bool IsConnected => _client.IsConnectedToGateway;
+    public IOperatorGatewayClient OperatorClient => _client;
+    public IBoardGatewayClient BoardClient => _client;
+    public string? AuthenticatedProfileId => _toolDetailsProfile.ProfileId;
+    public bool IsLinkReaderMethodAdvertised(string method) =>
+        !string.IsNullOrWhiteSpace(method) &&
+        CanReadLinkMetadata() &&
+        _client.AdvertisedServerMethods.Contains(method, StringComparer.Ordinal);
+    public IReadOnlyList<ControlUiLinkReaderDescriptor> AdvertisedControlUiLinkReaders =>
+        CanReadLinkMetadata()
+            ? _client.AdvertisedControlUiLinkReaders
+                .Where(reader => _client.AdvertisedServerMethods.Contains(reader.DetailMethod, StringComparer.Ordinal))
+                .ToArray()
+            : Array.Empty<ControlUiLinkReaderDescriptor>();
+    public long? LinkReaderConnectionEpoch => _client.SessionMutationConnectionEpoch;
+
+    public Task<JsonElement> RequestLinkReaderAsync(
+        string method, object parameters, long expectedConnectionEpoch, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(method) || method.Length > 128 ||
+            !_client.AdvertisedServerMethods.Contains(method, StringComparer.Ordinal) ||
+            !ChatLinkReaderPolicy.IsReaderMethod(method, AdvertisedControlUiLinkReaders))
+            throw new NotSupportedException("The Gateway does not advertise this link-reader method.");
+        EnsureLinkReaderReadAccess(expectedConnectionEpoch);
+        var request = _client.SendLinkReaderRequestOnConnectionAsync(
+            method, parameters, expectedConnectionEpoch, 12000, cancellationToken);
+        return AwaitLinkReadAsync(request, cancellationToken);
+    }
+
+    public Task<JsonElement> RequestPageLinkPreviewAsync(
+        Uri uri, long expectedConnectionEpoch, CancellationToken cancellationToken)
+    {
+        if (!ChatLinkReaderPolicy.IsPagePreviewUriAllowed(uri))
+            throw new ArgumentException("Only bounded public HTTP and HTTPS URLs can be previewed.", nameof(uri));
+        if (!IsLinkReaderMethodAdvertised("controlUi.linkPreview"))
+            throw new NotSupportedException("The Gateway does not advertise page previews.");
+        EnsureLinkReaderReadAccess(expectedConnectionEpoch);
+        var request = _client.SendLinkReaderRequestOnConnectionAsync(
+            "controlUi.linkPreview", new { url = uri.AbsoluteUri }, expectedConnectionEpoch, 8000, cancellationToken);
+        return AwaitLinkReadAsync(request, cancellationToken);
+    }
+
+    private void EnsureLinkReaderReadAccess(long expectedConnectionEpoch)
+    {
+        if (!CanReadLinkMetadata() ||
+            _client.SessionMutationConnectionEpoch != expectedConnectionEpoch)
+            throw new UnauthorizedAccessException("The current Gateway connection is not authorized to read link previews.");
+    }
+
+    private bool CanReadLinkMetadata() =>
+        ChatLinkReaderPolicy.HasReadScope(_client.GrantedOperatorScopes);
+
+    private static async Task<JsonElement> AwaitLinkReadAsync(Task<JsonElement> request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await request.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = request.ContinueWith(
+                completed => _ = completed.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
+    }
     public ChatToolDetailsProfileState ToolDetailsProfileState => _toolDetailsProfile.Snapshot;
+    public string? LinkBrowserProfileId => _toolDetailsProfile.BrowserProfileId;
+    public string? GatewayRecordId { get; }
     public bool ToolDetailsAvailable => ToolDetailsProfileState.IsAvailable;
     public event EventHandler? ToolDetailsInvalidated;
     private void RefreshToolDetailsProfile(bool profileInvalidated = false)
@@ -296,12 +403,38 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         add => _client.QuestionProtocolError += value;
         remove => _client.QuestionProtocolError -= value;
     }
+    public event EventHandler? TaskOperatorIdentityInvalidated;
+    public long? TaskConnectionEpoch => _client.SessionMutationConnectionEpoch;
+    public bool TaskSuggestionsSupported => _client.SupportsTaskSuggestions;
+    public bool TaskCloudSupported => _client.SupportsTaskSuggestionCloud;
+    public bool TaskAcceptanceSupported => _client.CanAcceptTaskSuggestions && _client.SupportsTaskSuggestionModes;
+    public bool TaskAdministratorRequired => _client.TaskSuggestionAdministratorRequired;
+    public async Task<string?> ReadTaskOperatorIdentityAsync(long epoch)
+    {
+        var device = _client.AuthenticatedSigningDeviceId;
+        if (device is null || !_client.SupportsTaskSuggestions) return null;
+        var response = await _client.ReadTaskSuggestionOperatorProfileAsync(epoch,
+            WorkspaceIdentitySource.UserSelfTimeoutMs()).ConfigureAwait(false);
+        var profile = WorkspaceIdentitySource.ReadProfile(response).ProfileId;
+        if (_client.SessionMutationConnectionEpoch != epoch || _client.AuthenticatedSigningDeviceId != device) return null;
+        return System.Text.Json.JsonSerializer.Serialize(new[] { device, profile });
+    }
+    public bool TaskDismissalSupported => _client.CanDismissTaskSuggestions;
+    public event EventHandler? TaskSuggestionsInvalidated
+    {
+        add => _client.TaskSuggestionsInvalidated += value;
+        remove => _client.TaskSuggestionsInvalidated -= value;
+    }
+    public Task<GatewayTaskSuggestionList> ListTaskSuggestionsAsync(long epoch) => _client.ListTaskSuggestionsAsync(epoch);
+    public Task<string> AcceptTaskSuggestionAsync(GatewayTaskAcceptance request, long epoch) => _client.AcceptTaskSuggestionAsync(request, epoch);
+    public Task<bool> DismissTaskSuggestionAsync(string id, long epoch) => _client.DismissTaskSuggestionAsync(id, epoch);
     public Task<GatewayQuestionList> ListQuestionsAsync() => _client.ListQuestionsAsync();
     public Task<GatewayQuestionRequest> GetQuestionAsync(string id) => _client.GetQuestionAsync(id);
     public Task<string> ResolveQuestionAsync(string id, IReadOnlyDictionary<string, string[]>? answers) =>
         _client.ResolveQuestionAsync(id, answers);
     public ConnectionStatus CurrentStatus => _currentStatus;
     public string? MainSessionKey => _client.MainSessionKey;
+    public string? CanonicalMainSessionKey => _client.CanonicalMainSessionKey;
     public bool HasHandshakeSnapshot => _client.HasHandshakeSnapshot;
     public SessionInfo[] GetSessionList() => _client.GetSessionList();
     public ModelsListInfo? GetCurrentModelsList() => _currentModels;
@@ -364,6 +497,9 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
 
     public Task<ChatHistoryInfo> RequestChatHistoryAsync(string? sessionKey) =>
         _client.RequestChatHistoryAsync(sessionKey);
+    public Task<ChatHistoryTerminalRun?> RequestChatHistoryQueueConfirmationAsync(string sessionKey, string sessionId,
+        long connectionEpoch, CancellationToken cancellationToken) =>
+        _client.RequestChatHistoryQueueConfirmationAsync(sessionKey, sessionId, connectionEpoch, cancellationToken);
     public Task<ChatHistoryInfo> RequestOlderChatHistoryAsync(string sessionKey, ChatHistoryPageRequest page) =>
         _client.RequestChatHistoryAsync(sessionKey, page: page);
 
@@ -436,11 +572,13 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
     public event EventHandler<ConnectionStatus>? StatusChanged;
     public event EventHandler<SessionInfo[]>? SessionsUpdated;
     public event EventHandler<SessionUsageSnapshot>? SessionUsageSnapshotUpdated;
+    public event EventHandler<SessionListChange>? SessionListChanged;
     public event EventHandler<SessionCommandResult>? SessionCommandCompleted;
     public event EventHandler<ChatMessageInfo>? ChatMessageReceived;
     public event EventHandler<AgentEventInfo>? AgentEventReceived;
     public event EventHandler<ModelsListInfo>? ModelsListUpdated;
     public event EventHandler? ModelCatalogInvalidated;
+    public event EventHandler? PluginCapabilitiesUpdated;
 
     public void Dispose()
     {
@@ -450,11 +588,13 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         _client.StatusChanged -= _statusChangedHandler;
         _client.SessionsUpdated -= _sessionsUpdatedHandler;
         _client.SessionUsageSnapshotUpdated -= _sessionUsageSnapshotUpdatedHandler;
+        _client.SessionListChanged -= _sessionListChangedHandler;
         _client.SessionCommandCompleted -= _sessionCommandCompletedHandler;
         _client.ChatMessageReceived -= _chatMessageReceivedHandler;
         _client.AgentEventReceived -= _agentEventReceivedHandler;
         _client.ModelsListUpdated -= _modelsListUpdatedHandler;
         _client.ModelCatalogInvalidated -= _modelCatalogInvalidatedHandler;
+        _client.PluginCapabilitiesUpdated -= _pluginCapabilitiesUpdatedHandler;
         _client.SelfProfileChanged -= _toolDetailsInvalidatedHandler;
         _toolDetailsProfile.Dispose();
 
@@ -462,10 +602,12 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
         ToolDetailsInvalidated = null;
         SessionsUpdated = null;
         SessionUsageSnapshotUpdated = null;
+        SessionListChanged = null;
         SessionCommandCompleted = null;
         ChatMessageReceived = null;
         AgentEventReceived = null;
         ModelsListUpdated = null;
         ModelCatalogInvalidated = null;
+        PluginCapabilitiesUpdated = null;
     }
 }

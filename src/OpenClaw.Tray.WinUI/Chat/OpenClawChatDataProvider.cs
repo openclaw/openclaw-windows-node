@@ -26,11 +26,6 @@ internal static class LocalizationHelper
     public static string GetString(string resourceKey) => resourceKey switch
     {
         "Chat_TruncationMarkerFormat" => " … [{0} bytes truncated]",
-        "Chat_Permission_Allow" => "Allow once",
-        "Chat_Permission_AllowAlways" => "Always allow",
-        "Chat_Permission_Deny" => "Deny once",
-        "Chat_Permission_CommandApprovalTitle" => "Command approval requested",
-        "Chat_Permission_ResultSubmittedFormat" => "Approval {0} submitted for {1}.",
         "Chat_Error_SendReturnedStatusFormat" => "Gateway returned send status '{0}'.",
         "Chat_Error_SendFailedFormat" => "Send failed: {0}",
         "TimeAgo_JustNow" => "Just now",
@@ -109,7 +104,7 @@ public sealed record ChatAgentIdentity(
 /// subsequent <see cref="SendMessageAsync"/> calls.
 /// </para>
 /// </remarks>
-public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIdentitySource
+public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIdentitySource, IChatThroughputSource
 {
     internal const int MaxEntryTextBytes = 256 * 1024;
     private readonly IChatGatewayBridge _bridge;
@@ -120,6 +115,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     private readonly ChatConversationState _state;
     private readonly ChatHistoryLoader _historyLoader;
     internal ChatQuestionCoordinator? Questions { get; }
+    internal ChatTaskSuggestionCoordinator? TaskSuggestions { get; }
     internal ChatSkillUndoTracker SkillUndo { get; }
     private readonly Action<Action>? _post;
     private readonly Func<Func<Task>, Task> _deferredAbortScheduler;
@@ -139,6 +135,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
     public string DisplayName => "OpenClaw gateway";
     public IChatPlacementGateway? PlacementGateway => _bridge.PlacementGateway;
+    internal IChatGatewayBridge GatewayBridge => _bridge;
 
     public async Task<ChatAgentIdentity?> LoadAgentIdentityAsync(string agentId)
     {
@@ -200,9 +197,11 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         Action? historyFailureReservedForTesting = null,
         Func<Func<Task>, Task>? deferredAbortScheduler = null,
         TimeProvider? throughputTimeProvider = null,
-        Func<Func<Task>, Task>? queueDrainScheduler = null)
+        Func<Func<Task>, Task>? queueDrainScheduler = null,
+        ChatTaskSuggestionCustody? taskCustody = null, string? taskGatewayId = null)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
+        TaskSuggestions = bridge is IChatTaskSuggestionGateway taskGateway ? new ChatTaskSuggestionCoordinator(taskGateway, custody: taskCustody, gatewayId: taskGatewayId) : null;
         Questions = bridge is IChatQuestionGateway questionGateway
             ? new ChatQuestionCoordinator(questionGateway) : null;
         SkillUndo = new ChatSkillUndoTracker(() => bridge.CanUndoSkillChanges, bridge.UndoSkillChangesAsync);
@@ -235,11 +234,13 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         _bridge.StatusChanged += OnStatusChanged;
         _bridge.SessionsUpdated += OnSessionsUpdated;
         _bridge.SessionUsageSnapshotUpdated += OnSessionUsageSnapshotUpdated;
+        _bridge.SessionListChanged += OnSessionListChanged;
         _bridge.SessionCommandCompleted += OnSessionCommandCompleted;
         _bridge.ChatMessageReceived += OnChatMessageReceived;
         _bridge.AgentEventReceived += OnAgentEventReceived;
         _bridge.ModelsListUpdated += OnModelsListUpdated;
         _bridge.ModelCatalogInvalidated += OnModelCatalogInvalidated;
+        _bridge.PluginCapabilitiesUpdated += OnPluginCapabilitiesUpdated;
         _bridge.ToolDetailsInvalidated += OnToolDetailsInvalidated;
 
         // Bridge ctor may have been invoked AFTER the gateway client was
@@ -257,6 +258,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
     {
         cancellationToken.ThrowIfCancellationRequested();
         Questions?.Start();
+        TaskSuggestions?.Start();
         var sessions = _bridge.GetSessionList() ?? Array.Empty<SessionInfo>();
         return Task.FromResult(_state.Load(sessions, ProjectionContext()));
     }
@@ -275,6 +277,15 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
     internal string? GetSessionId(string threadId) =>
         _state.GetSessionId(threadId);
+
+    internal (string? SessionId, long ReplacementGeneration) GetHistoryNavigationScope(string threadId)
+    {
+        var token = _state.CaptureHistoryToken(threadId);
+        return (token.SessionId, token.ReplacementGeneration);
+    }
+
+    internal long GetResetGeneration(string threadId) =>
+        _state.GetResetGeneration(threadId);
 
     internal Task<ModelsListInfo?> RequestSessionModelsListAsync(string sessionKey) =>
         _bridge.RequestSessionModelsListAsync(sessionKey);
@@ -1045,14 +1056,15 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                     (terminal.State == "error" ? LocalizationHelper.GetString("Chat_Status_Error") : null),
             };
             if (_state.ReconcileHistoryRun(result.Token, lease, result.SessionId, message,
-                    ProjectionContext()) is { } transition)
+                    ProjectionContext(), terminal.HasNoQueuedInputs, result.TerminalHistoryRevision) is { } transition)
                 PublishAssistantTransition(message, transition);
         }
         void Deliver()
         {
             var snapshot = _state.SnapshotIfHistoryTokenCurrent(
                 result.Token,
-                ProjectionContext());
+                ProjectionContext(),
+                result.SessionId);
             if (snapshot is null)
                 return;
             if (result.PublishSnapshot)
@@ -1136,6 +1148,102 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
     internal Task<SessionCreateResult> CreateDefaultDraftSessionAsync(CancellationToken cancellationToken) =>
         CreateDraftSessionAsync(agentId: null, cancellationToken);
+
+    /// <summary>
+    /// Creates the floating claw's independent quick-chat conversation. When the compose
+    /// target is a stored session it runs <c>/new</c> from it, keeping the parent link and
+    /// command hooks. A fresh Gateway advertises its main key before storing that session
+    /// and rejects it as an unknown parent, so an unstored target gets a root session (#2316).
+    /// Storage is read only from rows an authoritative Gateway roster returned: snapshot threads
+    /// can include a local placeholder, and job or tool events add tracked rows for unstored keys.
+    /// If the Gateway still definitively rejects the parent as unknown (for example after it was
+    /// removed), quick chat retries once as a root session. On timeout or connection loss, it
+    /// refreshes the session list and throws without retrying so a duplicate session is not created.
+    /// </summary>
+    internal async Task<string> CreateQuickChatSessionAsync(
+        ChatDataSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        var listed = (_bridge.GetSessionList() ?? []).Where(s => s.IsGatewayListed).ToArray();
+        if (StoredQuickChatParent(listed, snapshot.ComposeTarget.SessionKey) is { } parentKey)
+        {
+            // The /new request: a child that keeps the parent's command hooks.
+            var lifecycle = await _bridge.CreateSessionAsync(new SessionCreateRequest
+            {
+                ParentSessionKey = parentKey,
+                EmitCommandHooks = true,
+                SucceedsParent = false,
+            }).ConfigureAwait(false);
+            if (lifecycle.OutcomeUncertain)
+            {
+                await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+                throw new InvalidOperationException(
+                    lifecycle.Error ?? "The dedicated conversation could not be created.");
+            }
+            if (CreatedQuickChatKey(lifecycle, parentKey) is { } newSessionKey)
+            {
+                await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+                return newSessionKey;
+            }
+            if (!IsUnknownParentRejection(lifecycle))
+                throw new InvalidOperationException(
+                    lifecycle.Error ?? "The dedicated conversation could not be created.");
+        }
+
+        // A null agent lets the Gateway choose its default; the projector's "main" is only a fallback.
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = await _bridge.CreateSessionAsync(new SessionCreateRequest
+        {
+            EmitCommandHooks = false,
+        }).ConfigureAwait(false);
+        if (result.OutcomeUncertain)
+        {
+            await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+            throw new InvalidOperationException(
+                result.Error ?? "The dedicated conversation could not be created.");
+        }
+        if (!result.IsSupported || !result.Ok || string.IsNullOrWhiteSpace(result.Key))
+            throw new InvalidOperationException(
+                result.Error ?? "The dedicated conversation could not be created.");
+        await RefreshQuickChatSessionsAsync().ConfigureAwait(false);
+        return result.Key.Trim();
+    }
+
+    private static string? CreatedQuickChatKey(SessionCreateResult result, string? parentKey) =>
+        result is { IsSupported: true, Ok: true } && result.Key?.Trim() is { Length: > 0 } key &&
+        !string.Equals(key, parentKey, StringComparison.Ordinal)
+            ? key
+            : null;
+
+    /// <summary>
+    /// The listed session quick chat may run <c>/new</c> from. Legacy handshakes advertise the
+    /// <c>main</c> alias while the roster lists the canonical main key, so the alias matches
+    /// <see cref="IChatGatewayBridge.CanonicalMainSessionKey"/> exactly when listed.
+    /// </summary>
+    private string? StoredQuickChatParent(IReadOnlyList<SessionInfo> listed, string? targetKey)
+    {
+        if (string.IsNullOrWhiteSpace(targetKey))
+            return null;
+        if (listed.Any(s => string.Equals(s.Key, targetKey, StringComparison.Ordinal)))
+            return targetKey;
+        if (targetKey.Contains(':') ||
+            !string.Equals(targetKey, _bridge.MainSessionKey, StringComparison.Ordinal))
+            return null;
+        var canonicalMain = _bridge.CanonicalMainSessionKey;
+        return !string.IsNullOrWhiteSpace(canonicalMain) &&
+               listed.Any(s => string.Equals(s.Key, canonicalMain, StringComparison.Ordinal))
+            ? canonicalMain
+            : null;
+    }
+
+    private async Task RefreshQuickChatSessionsAsync()
+    {
+        try { await _bridge.RequestSessionsAsync().ConfigureAwait(false); }
+        catch (Exception ex) { Logger.Warn($"ChatDataProvider: quick chat session list refresh failed: {ex.Message}"); }
+    }
+
+    private static bool IsUnknownParentRejection(SessionCreateResult result) =>
+        !result.Ok && !result.OutcomeUncertain &&
+        result.Error?.Contains("unknown parent session", StringComparison.OrdinalIgnoreCase) == true;
 
     internal Task<SessionCreateResult> CreateDraftSessionAsync(
         string? agentId, CancellationToken cancellationToken)
@@ -1315,27 +1423,6 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             decision: ChatDecisionForApprovalAction(decision));
     }
 
-    private static string FormatApprovalResult(string decision, string detail, string requestId)
-        => string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            LocalizationHelper.GetString("Chat_Permission_ResultSubmittedFormat"),
-            LabelForApprovalAction(decision),
-            string.IsNullOrWhiteSpace(detail) ? requestId : detail);
-
-    private static string LabelForApprovalAction(string decision)
-    {
-        if (string.Equals(decision, ChatPermissionActionKeys.AllowAlways, StringComparison.OrdinalIgnoreCase))
-            return LocalizationHelper.GetString("Chat_Permission_AllowAlways");
-        if (string.Equals(decision, ChatPermissionActionKeys.AllowOnce, StringComparison.OrdinalIgnoreCase))
-            return LocalizationHelper.GetString("Chat_Permission_Allow");
-        return LocalizationHelper.GetString("Chat_Permission_Deny");
-    }
-
-    private static ChatTone ApprovalToneForDecision(string decision)
-        => string.Equals(decision, ChatPermissionActionKeys.Deny, StringComparison.OrdinalIgnoreCase)
-            ? ChatTone.Warning
-            : ChatTone.Success;
-
     private string NormalizeApprovalAction(string? action)
     {
         if (string.Equals(action, ChatPermissionActionKeys.AllowAlways, StringComparison.OrdinalIgnoreCase))
@@ -1418,16 +1505,19 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             _historyLoader.Completed -= OnHistoryLoadCompleted;
             _historyLoader.Dispose();
             Questions?.Dispose();
+            TaskSuggestions?.Dispose();
             _metadataStore.Dispose();
             _persistence.Dispose();
             _bridge.StatusChanged -= OnStatusChanged;
             _bridge.SessionsUpdated -= OnSessionsUpdated;
             _bridge.SessionUsageSnapshotUpdated -= OnSessionUsageSnapshotUpdated;
+            _bridge.SessionListChanged -= OnSessionListChanged;
             _bridge.SessionCommandCompleted -= OnSessionCommandCompleted;
             _bridge.ChatMessageReceived -= OnChatMessageReceived;
             _bridge.AgentEventReceived -= OnAgentEventReceived;
             _bridge.ModelsListUpdated -= OnModelsListUpdated;
             _bridge.ModelCatalogInvalidated -= OnModelCatalogInvalidated;
+            _bridge.PluginCapabilitiesUpdated -= OnPluginCapabilitiesUpdated;
             _bridge.ToolDetailsInvalidated -= OnToolDetailsInvalidated;
             _bridge.Dispose();
             return ValueTask.CompletedTask;
@@ -1459,6 +1549,16 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         remove => _throughput.Changed -= value;
     }
 
+    // The composer popover reads throughput through IChatThroughputSource; the internal members
+    // above stay the in-assembly surface for tests and existing callers.
+    ChatThroughputStats IChatThroughputSource.GetThroughput(string threadId) => _throughput.Get(threadId);
+
+    event Action<string>? IChatThroughputSource.ThroughputChanged
+    {
+        add => _throughput.Changed += value;
+        remove => _throughput.Changed -= value;
+    }
+
     internal Task<AssistantMediaResolutionResult> ResolveAssistantMediaAsync(
         string sessionKey,
         ChatMediaContentInfo media,
@@ -1466,6 +1566,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         _bridge.ResolveAssistantMediaAsync(sessionKey, media, cancellationToken);
 
     internal long? ToolOutputConnectionEpoch => _bridge.ChatMessageReadConnectionEpoch;
+    internal IOperatorGatewayClient? OperatorClient => _bridge.OperatorClient;
+    internal OpenClaw.Shared.Dashboards.IBoardGatewayClient? BoardClient => _bridge.BoardClient;
+    internal string? AuthenticatedProfileId => _bridge.AuthenticatedProfileId;
     internal Task<SessionFileList> ListSessionFilesAsync(string sessionKey) => _bridge.ListSessionFilesAsync(sessionKey);
     internal ChatToolDetailsProfileState ToolDetailsProfileState => _bridge.ToolDetailsProfileState;
     internal ChatToolDetailsProfileState ReadToolDetailsProfileState() => ToolDetailsProfileState;
@@ -1702,6 +1805,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             ProjectionContext());
         Publish(transition.Snapshot);
 
+        foreach (var token in transition.CarriedPromptReads)
+            _ = _historyLoader.LoadAsync(token.ThreadId, force: true, expectedToken: token);
         foreach (var threadId in transition.QueuedThreadsToDrain)
         {
             _ = TryDispatchNextQueuedSend(threadId);
@@ -1719,6 +1824,13 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             Publish(snapshot);
         }
         foreach (var threadId in _state.HistoryRecoveryCandidates(usage.Sessions))
+            _ = LoadHistoryAsync(threadId, force: true);
+    }
+
+    private void OnSessionListChanged(object? sender, SessionListChange change)
+    {
+        if (change is { TranscriptInvalidated: true, SessionKey: { Length: > 0 } threadId } &&
+            _state.CanRefreshInvalidatedTranscript(threadId, change.SessionId))
             _ = LoadHistoryAsync(threadId, force: true);
     }
 
@@ -1818,6 +1930,13 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         if (_state.IsDisposed)
             return;
         Interlocked.Increment(ref _modelCatalogRevision);
+        Publish(_state.Snapshot(ProjectionContext()));
+    }
+
+    private void OnPluginCapabilitiesUpdated(object? sender, EventArgs args)
+    {
+        if (_state.IsDisposed)
+            return;
         Publish(_state.Snapshot(ProjectionContext()));
     }
 
@@ -2032,6 +2151,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             gate.RuntimeGeneration,
             assistantContent);
         PublishAssistantTransition(message, transition);
+        if (message.TranscriptIdleHint && _state.CanRecoverIdleSavedReply(message))
+            _ = LoadHistoryAsync(threadId, force: true);
     }
 
     private void PublishAssistantTransition(ChatMessageInfo message, ChatAssistantTransition transition)
@@ -2415,7 +2536,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var historyOperation = _telemetry.StartHistoryBackfill(telemetryReason);
         var historyOutcome = ChatTelemetryOutcome.Success;
         Exception? historyException = null;
-        var requestResetVersion = _state.GetResetGeneration(threadId);
+        var historyToken = _state.CaptureHistoryToken(threadId);
 
         try
         {
@@ -2447,7 +2568,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                 .CreateAttachmentMatcher(
                     history.SessionId,
                     threadId,
-                    requestResetVersion)
+                    historyToken.ResetGeneration)
                 .TryMatch(
                     projection.ReconciliationText,
                     projection.AttachmentCorrelationSignature,
@@ -2458,20 +2579,25 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                 : projection.Attachments;
 
             var transition = _state.ApplyRemoteUserBackfill(
-                threadId,
+                historyToken,
+                history.SessionId,
                 lastUser,
                 projection,
                 projectedAttachments,
-                requestResetVersion,
                 openResetGateOnSuccess,
                 ProjectionContext());
             if (transition is null)
                 return;
-            HandleOpenedLifecycle(
-                threadId,
-                transition.OpenedLifecycle,
-                transition.RuntimeGeneration);
-            Publish(transition.Snapshot);
+#if OPENCLAW_TRAY_TESTS
+            BeforePublishForTests?.Invoke(transition.Snapshot);
+#endif
+            QueueFencedDelivery(() =>
+            {
+                if (_state.SnapshotIfHistoryTokenCurrent(historyToken, ProjectionContext(), history.SessionId) is not { } snapshot)
+                    return;
+                HandleOpenedLifecycle(threadId, transition.OpenedLifecycle, transition.RuntimeGeneration);
+                DeliverPublishBatch(snapshot, []);
+            });
             Logger.Info($"[REMOTE] Injected remote user message for threadId='{threadId}' len={lastUser.Text.Length}");
         }
         catch (Exception ex)
@@ -2485,7 +2611,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         finally
         {
             if (openResetGateOnSuccess)
-                _state.CompleteRemoteBackfill(threadId);
+                _state.CompleteRemoteBackfill(historyToken);
             _telemetry.FinishHistoryBackfill(historyOperation, historyOutcome, historyException);
         }
     }
@@ -2501,13 +2627,16 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         string threadId,
         long resetGeneration)
     {
+        var token = _state.CaptureHistoryToken(threadId);
+        if (token.ResetGeneration != resetGeneration)
+            return;
         try
         {
             await Task.Delay(500).ConfigureAwait(false);
             var history = await _bridge
                 .RequestChatHistoryAsync(threadId)
                 .ConfigureAwait(false);
-            if (!_state.IsCurrentResetGeneration(threadId, resetGeneration))
+            if (!_state.IsHistoryResponseCurrent(token, history.SessionId))
                 return;
             var ids = _persistence.FindAbortedMessageIds(
                 threadId,

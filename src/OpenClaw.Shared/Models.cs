@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 
 namespace OpenClaw.Shared;
@@ -224,7 +225,8 @@ public sealed class SessionWorktreeInfo
 }
 
 /// <summary>A <c>sessions.changed</c> push: its <c>reason</c>, <c>sessionKey</c>, and owning <c>agentId</c>, each null when absent.</summary>
-public sealed record SessionListChange(string? Reason, string? SessionKey, string? AgentId = null);
+public sealed record SessionListChange(string? Reason, string? SessionKey, string? AgentId = null,
+    bool TranscriptInvalidated = false, string? SessionId = null);
 
 /// <summary>Assignable session owner projected by the Gateway (<c>owner.actor</c>).</summary>
 public sealed record SessionOwnerInfo(string Type, string? Id, string? Label);
@@ -248,6 +250,9 @@ public class SessionInfo
     }
 
     public string Key { get; set; } = "";
+    /// <summary>True when an authoritative Gateway session roster returned this row, so the
+    /// Gateway has it stored. Rows tracked only from job or tool events remain false.</summary>
+    public bool IsGatewayListed { get; set; }
     public bool IsMain { get; set; }
     internal bool IsMainResolved { get; set; }
     public string? Label { get; set; }
@@ -306,6 +311,10 @@ public class SessionInfo
     public bool? HasActiveRun { get; set; }
     /// <summary>Supplied child-run liveness. Omitted on older Gateways.</summary>
     public bool? HasActiveSubagentRun { get; set; }
+    /// <summary>Gateway's latest child run state, when available (for example, <c>paused</c>).</summary>
+    public string? SubagentRunState { get; set; }
+    /// <summary>Current background exec count, omitted when none are running or by older Gateways.</summary>
+    public int? BackgroundProcessCount { get; set; }
     public SessionProviderReviewInfo? ProviderReview { get; set; }
     public bool Pinned { get; set; }
     public long? PinnedAt { get; set; }
@@ -1830,6 +1839,18 @@ public class ChatMessageInfo
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsTranscriptSnapshot { get; set; }
 
+    /// <summary>The physical session attached to a persisted transcript snapshot.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TranscriptSessionId { get; set; }
+
+    /// <summary>The run ID stamped on a saved transcript row, without display fallbacks.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PersistedRunId { get; set; }
+
+    /// <summary>An idle transcript snapshot can trigger a history read, not complete the run.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TranscriptIdleHint { get; set; }
+
     /// <summary>Set by synchronous chat consumers when this frame must not produce a notification.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsNotificationSuppressed { get; private set; }
@@ -1953,6 +1974,7 @@ public sealed record ChatMessageReadResult(ChatMessageReadStatus Status, ChatMes
 
 public class ChatToolContentInfo
 {
+    public ChatToolActivityFacts? ActivityFacts { get; set; }
     public ChatToolContentKind Kind { get; set; }
     public string? CallId { get; set; }
     /// <summary>Recorded call ID of the wrapping tool call (Gateway <c>parentToolCallId</c>); never inferred.</summary>
@@ -2144,6 +2166,13 @@ public sealed class ChatMediaContentInfo
 
     internal string? GatewaySource { get; set; }
 
+    /// <summary>
+    /// Validated <c>data:image/...;base64,</c> payload carried inline by the Gateway
+    /// (for example <c>input_image</c> reply blocks). It is decoded locally and must
+    /// never be fetched, displayed, logged, or persisted.
+    /// </summary>
+    internal string? InlineDataUrl { get; set; }
+
     /// <summary>Compares media identity and content without exposing private legacy transport references.</summary>
     public bool HasSameContent(ChatMediaContentInfo other) =>
         Kind == other.Kind &&
@@ -2161,7 +2190,8 @@ public sealed class ChatMediaContentInfo
         SizeBytes == other.SizeBytes &&
         DurationSeconds == other.DurationSeconds &&
         Playback == other.Playback &&
-        GatewaySource == other.GatewaySource;
+        GatewaySource == other.GatewaySource &&
+        InlineDataUrl == other.InlineDataUrl;
 }
 
 /// <summary>
@@ -2196,7 +2226,11 @@ public class ChatHistoryInfo
 }
 
 /// <summary>Explicit same-session idle run observation from a history response, not a cached session row.</summary>
-public sealed record ChatHistoryTerminalRun(string RunId, string State, string? ErrorMessage = null);
+public sealed record ChatHistoryTerminalRun(string RunId, string State, string? ErrorMessage = null,
+    bool HasNoQueuedInputs = false)
+{
+    public bool LegacyQueueAppearsEmpty { get; init; }
+}
 
 /// <summary>Gateway cursor or canonical message boundary, fenced to the loaded session instance.</summary>
 public sealed record ChatHistoryPageRequest(string? Cursor, string SessionId, string? MessageId = null);
@@ -2569,23 +2603,83 @@ public class DiscoveredGateway
     public bool TlsEnabled { get; set; }
     public string? TlsFingerprint { get; set; }
 
-    public string ConnectionUrl
+    public string ConnectionUrl => FormatEndpoint(TlsEnabled ? "wss" : "ws");
+
+    public string HttpUrl => FormatEndpoint(TlsEnabled ? "https" : "http");
+
+    /// <summary>
+    /// Builds a scheme/host/port URL. IPv6 literals are bracketed. A host that
+    /// is not a DNS name or an IP address, or a port outside 1..65535, yields
+    /// an empty string so discovery cannot prefill a URL that will not connect.
+    /// </summary>
+    private string FormatEndpoint(string scheme)
     {
-        get
-        {
-            var scheme = TlsEnabled ? "wss" : "ws";
-            var host = Host ?? LanHost ?? "localhost";
-            return $"{scheme}://{host}:{Port}";
-        }
+        return TryFormatEndpoint(scheme, Host ?? LanHost, Port, out var url) ? url : "";
     }
 
-    public string HttpUrl
+    internal static bool TryFormatEndpoint(string scheme, string? host, int port, out string url)
     {
-        get
-        {
-            var scheme = TlsEnabled ? "https" : "http";
-            var host = Host ?? LanHost ?? "localhost";
-            return $"{scheme}://{host}:{Port}";
-        }
+        url = "";
+        if (port is < 1 or > 65535 || string.IsNullOrWhiteSpace(host))
+            return false;
+
+        if (!TryFormatHost(host, out var authorityHost))
+            return false;
+
+        // Keep a numeric zone as %12. Percent-encoding it to %2512 makes
+        // Uri.IdnHost report interface 2512, so ClientWebSocket selects the
+        // wrong adapter. UriBuilder's escaped host has that effect.
+        url = $"{scheme}://{authorityHost}:{port}";
+        return Uri.TryCreate(url, UriKind.Absolute, out var parsed) && parsed.Port == port;
     }
+
+    private static bool TryFormatHost(string host, out string authorityHost)
+    {
+        authorityHost = "";
+        var trimmed = host.Trim();
+        if (trimmed.IndexOfAny([' ', '\t', '\r', '\n', '@', '/', '?', '#', '\\']) >= 0)
+            return false;
+
+        var bare = trimmed.Length >= 2 && trimmed[0] == '[' && trimmed[^1] == ']'
+            ? trimmed[1..^1]
+            : trimmed;
+        var zoneAt = bare.IndexOf('%');
+        var zone = zoneAt > 0 ? bare[(zoneAt + 1)..] : "";
+        if (zoneAt > 0)
+            bare = bare[..zoneAt];
+
+        if (IPAddress.TryParse(bare, out var address) &&
+            address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (zoneAt > 0 && !IsInterfaceIndex(zone))
+                return false;
+            authorityHost = BracketIpv6(address, zone);
+            return true;
+        }
+
+        if (Uri.CheckHostName(trimmed) is UriHostNameType.Dns or UriHostNameType.IPv4)
+        {
+            authorityHost = trimmed;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string BracketIpv6(IPAddress address, string? zone = null)
+    {
+        var literal = address.ToString();
+        var percent = literal.IndexOf('%');
+        if (percent >= 0)
+            literal = literal[..percent];
+        if (!string.IsNullOrEmpty(zone))
+            literal += "%" + zone;
+        return "[" + literal + "]";
+    }
+
+    // Windows identifies an IPv6 zone by a nonzero interface index, which
+    // IPAddress.ScopeId stores as a 32-bit value. Interface names such as eth0
+    // are not resolved there, and zero means no scope.
+    private static bool IsInterfaceIndex(string zone) =>
+        uint.TryParse(zone, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index != 0;
 }

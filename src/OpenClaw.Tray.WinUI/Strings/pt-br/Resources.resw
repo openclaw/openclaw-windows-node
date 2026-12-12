@@ -3038,6 +3038,15 @@ Use uma destas opções:
   <data name="Chat_ContextUsage_Title" xml:space="preserve">
     <value>Detalhes de uso do contexto</value>
   </data>
+  <data name="Chat_ContextUsage_Throughput" xml:space="preserve">
+    <value>Tokens por segundo</value>
+  </data>
+  <data name="Chat_Throughput_Tooltip" xml:space="preserve">
+    <value>Tokens por segundo: última resposta do modelo, média (μ) e percentil 95 (p95) das chamadas de modelo recentes nesta sessão. ~ indica uma estimativa ao vivo durante a transmissão.</value>
+  </data>
+  <data name="Chat_Throughput_ValueFormat" xml:space="preserve">
+    <value>{0} tokens/s · μ {1} · p95 {2}</value>
+  </data>
   <data name="Chat_Composer_InputHelp" xml:space="preserve">
     <value>Enter para enviar, Shift+Enter para uma nova linha.</value>
   </data>
@@ -3304,17 +3313,11 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Aprovação de execução necessária</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Aprovação de comando solicitada</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>É necessária aprovação para executar o comando abaixo neste aplicativo complementar do Windows. Permitir uma vez para prosseguir, Sempre permitir para lembrar este comando, ou Negar para cancelar.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>Permitir uma vez se aplica somente a esta solicitação. Sempre permitir salva uma regra de permissão exata quando possível.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Aprovação {0} enviada para {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Conectando ao Gateway…</value>
@@ -3824,7 +3827,7 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
     <value>Inspect local diagnostics</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Header" xml:space="preserve">
-    <value>Connection event timeline</value>
+    <value>Linha do tempo de eventos de conexão</value>
   </data>
   <data name="DiagnosticsPage_Card_EventTimeline.Description" xml:space="preserve">
     <value>Live state-machine events, websocket frames, credential resolution, and pairing handshakes.</value>
@@ -3959,25 +3962,25 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
     <value>Back to Diagnostics</value>
   </data>
   <data name="SettingsRow_AutoStart_Description.Text" xml:space="preserve">
-    <value>Launch OpenClaw automatically when you sign in.</value>
+    <value>Iniciar o OpenClaw automaticamente quando você entrar.</value>
   </data>
   <data name="SettingsRow_GlobalHotkey_Description.Text" xml:space="preserve">
-    <value>Enable global hotkeys (Ctrl+Alt+Shift+V for voice, Ctrl+Alt+; for settings).</value>
+    <value>Ativar atalhos globais (Ctrl+Alt+Shift+V para voz, Ctrl+Alt+; para configurações).</value>
   </data>
   <data name="SettingsRow_LegacyChat_Description.Text" xml:space="preserve">
-    <value>When on, Chat hosts the gateway's web chat instead of the native Windows experience.</value>
+    <value>Quando ativado, o Chat exibe o chat web do Gateway em vez da experiência nativa do Windows.</value>
   </data>
   <data name="SettingsRow_Notifications_Description.Text" xml:space="preserve">
-    <value>Show toast notifications for events you've subscribed to below.</value>
+    <value>Mostrar notificações para os eventos que você assinou abaixo.</value>
   </data>
   <data name="SettingsRow_NotifSound_Description.Text" xml:space="preserve">
-    <value>Notification sound played alongside the toast.</value>
+    <value>Som reproduzido junto com a notificação.</value>
   </data>
   <data name="SettingsRow_ScreenRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the screen via screen.* commands.</value>
+    <value>Permite que agentes capturem a tela por meio de comandos screen.*.</value>
   </data>
   <data name="SettingsRow_CamRec_Description.Text" xml:space="preserve">
-    <value>Lets agents capture the camera via camera.* commands.</value>
+    <value>Permite que agentes capturem a câmera por meio de comandos camera.*.</value>
   </data>
   <data name="SettingsRow_Location_Description.Text" xml:space="preserve">
     <value>Permite que agentes leiam a localização do dispositivo por meio de comandos location.*.</value>
@@ -4546,6 +4549,48 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
   </data>
   <data name="SettingsRow_AppTheme_Description.Text" xml:space="preserve">
     <value>Escolha claro, escuro, ou use a configuração do Windows.</value>
+  </data>
+  <data name="SettingsRow_GatewayTheme_Header.Text" xml:space="preserve">
+    <value>Tema do Gateway</value>
+  </data>
+  <data name="SettingsRow_GatewayTheme_Description.Text" xml:space="preserve">
+    <value>Use as cores e as fontes de um tema do painel do OpenClaw. O Alto Contraste do Windows sempre tem prioridade.</value>
+  </data>
+  <data name="SettingsPage_GatewayTheme_Default" xml:space="preserve">
+    <value>Padrão do Windows</value>
+  </data>
+  <data name="SettingsRow_UseMica_Header.Text" xml:space="preserve">
+    <value>Plano de fundo Mica</value>
+  </data>
+  <data name="SettingsRow_UseMica_Description.Text" xml:space="preserve">
+    <value>Com o tema padrão do Windows, deixe a área de trabalho aparecer através do fundo das janelas. Os temas do Gateway sempre usam cores sólidas.</value>
+  </data>
+  <data name="SettingsRow_BackgroundArtwork_Header.Text" xml:space="preserve">
+    <value>Arte de fundo</value>
+  </data>
+  <data name="SettingsRow_BackgroundArtwork_Description.Text" xml:space="preserve">
+    <value>Arte do tema atrás de novos chats e conversas. Ao seguir o tema do Gateway, sua escolha no painel é usada.</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle.PlaceholderText" xml:space="preserve">
+    <value>Padrão do painel</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_None.Content" xml:space="preserve">
+    <value>Nenhuma</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_Faded.Content" xml:space="preserve">
+    <value>Esmaecida</value>
+  </data>
+  <data name="SettingsPage_BackgroundStyle_FullBleed.Content" xml:space="preserve">
+    <value>Tela cheia</value>
+  </data>
+  <data name="SettingsPage_BackgroundVisibility.Header" xml:space="preserve">
+    <value>Intensidade da arte</value>
+  </data>
+  <data name="SettingsRow_FollowGatewayTheme_Header.Text" xml:space="preserve">
+    <value>Seguir o tema do Gateway</value>
+  </data>
+  <data name="SettingsRow_FollowGatewayTheme_Description.Text" xml:space="preserve">
+    <value>Use o tema selecionado no painel do OpenClaw e atualize quando ele mudar lá.</value>
   </data>
   <data name="SettingsPage_AppTheme_System.Content" xml:space="preserve">
     <value>Sistema</value>
@@ -5148,6 +5193,66 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>Se estiver usando túnel SSH: confirme se ele está ativo.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>O Gateway precisa de atenção</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>Este pacote do Gateway não pode iniciar até que os dados armazenados sejam verificados.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Por que este Gateway não pode iniciar</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>O esquema dos dados salvos é mais antigo do que este pacote do Gateway espera. Colete os diagnósticos do Gateway antes de tentar um reparo.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>Os dados armazenados foram gravados por um pacote mais recente do Gateway. Atualize o OpenClaw antes de iniciar este Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>O Gateway não conseguiu verificar a versão dos dados armazenados. Ele não tentou alterar os dados.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>O Gateway não conseguiu identificar com segurança a ação necessária para os dados. Não há reparo automático disponível para este resultado. Execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Consultar registros do host</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>Esta verificação lê os registros salvos no host. Ela não verifica se o Gateway está em execução.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>Este pacote do Gateway não permite consultar os registros do host.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>A sessão está registrada, mas nenhum registro do Gateway foi encontrado. O estado atual não foi verificado.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>A sessão e uma inicialização do Gateway estão registradas. Isso não indica se o Gateway está em execução agora.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>A sessão e uma observação anterior do Gateway estão registradas. O estado atual não foi verificado.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>O pacote está ocupado. Tente consultar os registros mais tarde.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>O pacote não tem uma sessão pronta para inspeção.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>O registro do Gateway não corresponde à sessão atual.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>O pacote não conseguiu ler o registro salvo do Gateway. Execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>Não foi possível confirmar os registros do host. Tente verificar novamente. Se a falha persistir, execute clawctl collect-logs para criar um arquivo de diagnóstico local.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>Configuração salva: inicialização automática do Gateway ativada.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>Configuração salva: inicialização automática do Gateway desativada.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>O túnel SSH está inativo.</value>
   </data>
@@ -5217,6 +5322,12 @@ Abrir Canais no painel web.</value>
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Este endereço salvo do gateway não pode abrir o painel. Edite o gateway salvo e use um endereço http, https, ws ou wss.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>O painel não foi aberto porque uma alteração de gateway está em andamento ou um túnel SSH ainda usa este endereço. Tente novamente em instantes.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>Este gateway salvo usa um túnel SSH que não está ativo, então o painel não foi aberto. Conecte-se primeiro a este gateway.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Falha na conexão</value>
   </data>
@@ -5234,9 +5345,6 @@ Abrir Canais no painel web.</value>
   </data>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>Token atual: {0}</value>
-  </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>Pressione Iniciar busca para procurar Gateways na sua rede.</value>
   </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>Vasculhando sua rede…</value>
@@ -5258,9 +5366,6 @@ Abrir Canais no painel web.</value>
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>Adicionar</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>Escolha acima um Gateway encontrado para conectar.</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>Remover Gateway?</value>
@@ -5309,6 +5414,15 @@ Abrir Canais no painel web.</value>
   </data>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>token do dispositivo</value>
+  </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>conta Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Entrar com minha conta Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>O chat e o painel agem como seu usuário Tailscale, não como o proprietário compartilhado. O Companion deixa de enviar o token compartilhado deste Gateway para eles.</value>
   </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>desconhecida</value>
@@ -5607,6 +5721,30 @@ Abrir Canais no painel web.</value>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>hash de configuração desatualizado</value>
   </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Valores ocultos em listas</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Estas listas contêm valores ocultos que mudariam de posição ou não podem ser diferenciados: {0}. O Gateway restaura valores ocultos pela posição, então salvar pode associar um segredo armazenado à entrada errada. Suas edições foram preservadas. Remova todos os valores ocultos dessas listas e digite novamente os que deseja manter, ou descarte suas alterações.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Esta versão do Gateway não pode remover entradas destas listas. Suas edições foram preservadas. Atualize o Gateway e salve novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Estas listas foram alteradas no Gateway depois que você as editou, ou contêm valores ocultos que não podem ser comparados: {0}. Suas edições foram preservadas, mas salvá-las agora pode remover entradas adicionadas em outro lugar. Abra a seção em que você fez a edição, selecione Redefinir seção e edite essas listas novamente. Suas edições em outras seções são mantidas.</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Salve estas alterações de lista separadamente: {0}. Remover uma entrada de uma destas listas substitui essa lista em todas as entradas, o que desfaria alterações mescladas nas outras. Suas edições foram preservadas. Descarte as outras alterações nessas listas, salve a remoção e depois faça-as novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Corrija os IDs duplicados antes de salvar: {0}. Remover uma entrada substitui a lista inteira, e uma lista substituída não é verificada quanto a entradas que compartilham um ID. Suas edições foram preservadas. Dê a cada entrada um ID exclusivo e salve novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>Estas listas não podem ser salvas nesta página: {0}. O Gateway poderia interpretar esses caminhos de lista de outra forma (por exemplo, um nome de configuração com ponto, colchete ou espaço na borda), então poderia substituir a lista errada ou nenhuma. Suas edições foram preservadas. Desfaça a remoção nessas listas e salve novamente.</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Estas alterações não salvas foram feitas para um Gateway diferente do que está conectado agora, por isso não foram salvas. Suas edições foram preservadas. Reconecte-se a esse Gateway para salvá-las ou descarte-as.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Falha ao salvar</value>
   </data>
@@ -5759,6 +5897,18 @@ Abrir Canais no painel web.</value>
   </data>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} copiado para a área de transferência.</value>
+  </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Verifique o status da identidade. Se houver um erro, resolva-o e reabra a seção de identidade do dispositivo. Depois, tente copiar {0} novamente.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>A área de transferência está indisponível. Feche os aplicativos que a estão bloqueando e tente copiar {0} novamente.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Nenhum arquivo de chave do dispositivo</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Não foi possível ler a identidade do dispositivo. Abra o log de diagnóstico para ver os detalhes.</value>
   </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Sandbox do Node indisponível: fallback para o host</value>
@@ -6144,7 +6294,7 @@ Abrir Canais no painel web.</value>
     <value>Painel</value>
   </data>
   <data name="SettingsPage_GatewayInfoExpander.Header" xml:space="preserve">
-    <value>Gateway info</value>
+    <value>Informações do Gateway</value>
   </data>
   <data name="SettingsPage_GatewayInfoLabel_Version.Text" xml:space="preserve">
     <value>Version</value>
@@ -6270,6 +6420,7 @@ Abrir Canais no painel web.</value>
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>Não foi possível iniciar o download</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>IA local</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>IA local</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>Requisitos e instalação</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>Execute o llama-server nativo verificado de forma privada neste computador. Os modelos são carregados apenas quando solicitados.</value></data>
   <data name="LocalAiPage_EngineHeading.Text" xml:space="preserve"><value>llama-server</value></data>
   <data name="LocalAiPage_VersionLabel.Text" xml:space="preserve"><value>Versão</value></data>
@@ -6292,6 +6443,8 @@ Abrir Canais no painel web.</value>
   <data name="LocalAiPage_Engine_Managed" xml:space="preserve"><value>Gerenciado pelo OpenClaw</value></data>
   <data name="LocalAiPage_Engine_NotInstalled" xml:space="preserve"><value>Não instalado</value></data>
   <data name="LocalAiPage_Model_NotInstalled" xml:space="preserve"><value>Não instalado</value></data>
+  <data name="LocalAiPage_UnmanagedGateway_Title" xml:space="preserve"><value>A IA local precisa de um Gateway deste aplicativo</value></data>
+  <data name="LocalAiPage_UnmanagedGateway_Message" xml:space="preserve"><value>A IA local só funciona com um Gateway que este aplicativo instala neste PC. O Gateway ativo não foi instalado por este aplicativo, então a configuração da IA local não pode usá-lo. Para usar a IA local, instale um Gateway local em Conexão.</value></data>
   <data name="LocalAiPage_Model_Unknown" xml:space="preserve"><value>Desconhecido</value></data>
   <data name="LocalAiPage_Model_Verified" xml:space="preserve"><value>Baixado e verificado</value></data>
   <data name="LocalAiPage_Model_Loaded" xml:space="preserve"><value>Carregado na GPU</value></data>
@@ -6394,7 +6547,7 @@ Abrir Canais no painel web.</value>
   <data name="LocalAi_Reason_GigabytesFormat" xml:space="preserve"><value>{0:0.#} GiB</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>O OpenClaw não conseguiu ler um identificador estável, a memória, o driver ou a capacidade CUDA da GPU NVIDIA.</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} requer {1} de memória da GPU para pesos do modelo, cache KV e espaço de trabalho do runtime. O OpenClaw detectou {2}.</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Nenhuma GPU NVIDIA foi informada pelo driver NVIDIA. Instale ou repare o driver NVIDIA e tente configurar novamente.</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Esta instalação gerenciada requer uma GPU NVIDIA compatível e seu driver. Intel Arc e outras GPUs que não sejam NVIDIA não são compatíveis com esta instalação. Se este computador também tiver uma GPU NVIDIA, verifique o driver e tente configurar novamente.</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>Esta versão da IA local não inclui um runtime nativo do llama-server para a arquitetura Windows detectada.</value></data>
   <data name="LocalAi_Reason_UnknownDriverVersion" xml:space="preserve"><value>desconhecida</value></data>
   <data name="LocalAi_Reason_UnknownMemoryAmount" xml:space="preserve"><value>uma quantidade desconhecida</value></data>
@@ -6449,6 +6602,31 @@ Abrir Canais no painel web.</value>
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 mensagem na fila</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Copiado</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Falha ao copiar</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Abrir no navegador padrão</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Abrir no painel lateral</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Copiar link</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Navegador</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Carregando prévia do link</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Esta prévia não está disponível</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Tentar novamente</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Exibindo informações salvas</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Voltar</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Avançar</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Recarregar</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Abrir no navegador padrão</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Copiar link</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Abrir</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>Não foi possível iniciar o navegador no aplicativo.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>O navegador no aplicativo parou de responder. Abra a página no navegador padrão.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Downloads não estão disponíveis no navegador no aplicativo. Abra a página no navegador padrão para baixar.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>O navegador no aplicativo aceita até 10 abas. Abra esta página no navegador padrão.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Insira um endereço HTTP ou HTTPS.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>O Windows não conseguiu abrir o link.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>Não foi possível copiar o link.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Abrir links no navegador padrão</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Abrir links do chat fora do Companion em vez de no painel lateral.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Mostrar prévias ao passar o mouse</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Buscar e mostrar uma pequena prévia após passar o mouse sobre um link do chat.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Esforço</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Mais rápido</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Mais detalhado</value></data>
@@ -7143,7 +7321,7 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="WorkspaceShell_ProjectMetrics" xml:space="preserve"><value>Project metrics</value></data>
   <data name="WorkspaceShell_Priorities" xml:space="preserve"><value>Priorities</value></data>
   <data name="WorkspaceShell_Title" xml:space="preserve"><value>Workspace</value></data>
-  <data name="WorkspaceShell_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_Home" xml:space="preserve"><value>Início</value></data>
   <data name="WorkspaceShell_Agents" xml:space="preserve"><value>Agents</value></data>
   <data name="WorkspaceShell_AgentDetail" xml:space="preserve"><value>Agent</value></data>
   <data name="WorkspaceShell_WriterDetail" xml:space="preserve"><value>Agent</value></data>
@@ -7155,7 +7333,7 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="WorkspaceShell_Automations" xml:space="preserve"><value>Automations</value></data>
   <data name="WorkspaceShell_AutomationDetail" xml:space="preserve"><value>Automation details</value></data>
   <data name="WorkspaceShell_Plugins" xml:space="preserve"><value>Plugins</value></data>
-  <data name="WorkspaceShell_Sessions" xml:space="preserve"><value>Sessions</value></data>
+  <data name="WorkspaceShell_Sessions" xml:space="preserve"><value>Sessões</value></data>
   <data name="WorkspaceShell_Activity" xml:space="preserve"><value>Activity</value></data>
   <data name="WorkspaceShell_Tasks" xml:space="preserve"><value>Tasks</value></data>
   <data name="WorkspaceShell_Meetings" xml:space="preserve"><value>Meetings</value></data>
@@ -7172,8 +7350,8 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="WorkspaceShell_Permissions" xml:space="preserve"><value>Permissions</value></data>
   <data name="WorkspaceShell_Sandbox" xml:space="preserve"><value>Sandbox</value></data>
   <data name="WorkspaceShell_Debug" xml:space="preserve"><value>Diagnostics</value></data>
-  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>Settings</value></data>
-  <data name="WorkspaceShell_About" xml:space="preserve"><value>About OpenClaw</value></data>
+  <data name="WorkspaceShell_Settings" xml:space="preserve"><value>Configurações</value></data>
+  <data name="WorkspaceShell_About" xml:space="preserve"><value>Sobre o OpenClaw</value></data>
   <data name="WorkspaceShell_AgentsDescription" xml:space="preserve"><value>Your gateway agents and their recent conversations.</value></data>
   <data name="WorkspaceShell_AgentDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
   <data name="WorkspaceShell_WriterDetailDescription" xml:space="preserve"><value>Agent workspace and recent work.</value></data>
@@ -7191,7 +7369,7 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="WorkspaceShell_MeetingsDescription" xml:space="preserve"><value>Meeting workflows provided by your gateway.</value></data>
   <data name="WorkspaceShell_NoAgents" xml:space="preserve"><value>No agents loaded</value></data>
   <data name="WorkspaceShell_SelectAssistant" xml:space="preserve"><value>Select assistant</value></data>
-  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>No conversations to show.</value></data>
+  <data name="WorkspaceShell_NoSessions" xml:space="preserve"><value>Nenhuma conversa para mostrar.</value></data>
   <data name="WorkspaceShell_ConnectionRequired" xml:space="preserve"><value>Connect a gateway to load agents and conversations.</value></data>
   <data name="WorkspaceShell_ConnectionInfo.Message" xml:space="preserve"><value>Connect a gateway to load live workspace data.</value></data>
   <data name="WorkspaceShell_SessionFailed" xml:space="preserve"><value>The gateway could not create a new session. Refresh the list before retrying.</value></data>
@@ -7260,16 +7438,16 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="WorkspaceShell_AgentSettings" xml:space="preserve"><value>Agent settings</value></data>
   <data name="WorkspaceShell_AgentFiles" xml:space="preserve"><value>Workspace files</value></data>
   <data name="WorkspaceShell_ManageConnection" xml:space="preserve"><value>Manage connection</value></data>
-  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>Connection event timeline</value></data>
+  <data name="WorkspaceShell_ConnectionTimeline" xml:space="preserve"><value>Linha do tempo de eventos de conexão</value></data>
   <data name="WorkspaceShell_PairedDevices" xml:space="preserve"><value>Paired devices</value></data>
-  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>Pair a device</value></data>
+  <data name="WorkspaceShell_PairDevice" xml:space="preserve"><value>Parear um dispositivo</value></data>
   <data name="WorkspaceShell_OpenDashboard" xml:space="preserve"><value>Open gateway dashboard</value></data>
-  <data name="WorkspaceShell_Help" xml:space="preserve"><value>Help &amp; about</value></data>
+  <data name="WorkspaceShell_Help" xml:space="preserve"><value>Ajuda e sobre</value></data>
   <data name="WorkspaceShell_Documentation" xml:space="preserve"><value>Documentation</value></data>
   <data name="WorkspaceShell_Support" xml:space="preserve"><value>Obter suporte</value></data>
   <data name="WorkspaceShell_Community" xml:space="preserve"><value>Community</value></data>
   <data name="WorkspaceShell_ReleaseNotes" xml:space="preserve"><value>Release notes</value></data>
-  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>Get apps</value></data>
+  <data name="WorkspaceShell_GetApps" xml:space="preserve"><value>Obter aplicativos</value></data>
   <data name="WorkspaceShell_AccountNoGateway" xml:space="preserve"><value>Nenhum gateway</value></data>
   <data name="WorkspaceShell_AccountGatewayVersionFormat" xml:space="preserve"><value>{0} · v{1}</value></data>
   <data name="WorkspaceShell_AccountCurrentGateway" xml:space="preserve"><value>Gateway atual</value></data>
@@ -7289,7 +7467,7 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="WorkspaceShell_Owner.Text" xml:space="preserve"><value>Proprietário</value></data>
   <data name="WorkspaceShell_PersonalWorkspace.Text" xml:space="preserve"><value>Personal workspace</value></data>
   <data name="WorkspaceShell_Pages.Text" xml:space="preserve"><value>Pages</value></data>
-  <data name="WorkspaceShell_SessionsLabel.Text" xml:space="preserve"><value>Sessions</value></data>
+  <data name="WorkspaceShell_SessionsLabel.Text" xml:space="preserve"><value>Sessões</value></data>
   <data name="WorkspaceShell_PagesCustomize.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Personalizar páginas</value></data>
   <data name="WorkspaceShell_MoreButton.Content" xml:space="preserve"><value>More</value></data>
   <data name="WorkspaceShell_Refresh.Content" xml:space="preserve"><value>Refresh</value></data>
@@ -7428,31 +7606,33 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
     <value>A seleção de local não está disponível. Este chat usará o local padrão do Gateway.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Envie uma mensagem para criar este chat antes de usar comandos de ciclo de vida.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Atualizar perguntas</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Pergunta respondida</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Pergunta cancelada</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Pergunta expirada</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Expirada</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Ignorada</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Indisponível</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Verificando o status da pergunta.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>Aguardando sua resposta</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Abra o chat da web para responder. Esta pergunta exige seleção de recursos ou controles de armazenamento de segredos.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Sua resposta</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Abrir link da pergunta</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>Não foi possível abrir o link da pergunta.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Não foi possível enviar a resposta. Atualize e tente novamente.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconecte e atualize as perguntas antes de responder.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Não foi possível enviar sua resposta. Tente novamente.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Reconecte para tentar novamente.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Enviando...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Enviar resposta</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Cancelar pergunta</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Não foi possível atualizar as perguntas. Tente novamente ou abra o chat da web.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Esta pergunta expirou ou a conexão foi perdida. Atualize antes de responder.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>A resposta não foi confirmada. Atualize para verificar o status antes de tentar novamente.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Não foi possível ler uma pergunta do agente. Atualize ou abra o chat da web para responder.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Esta pergunta expirou ou a conexão foi perdida.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>A resposta não foi confirmada. Verificando o status.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Não foi possível ler uma pergunta do agente. Abra o chat da web para responder.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Concluído</value></data>
-  <data name="Chat_Run_Approval" xml:space="preserve"><value>Aguardando aprovação</value></data>
+  <data name="Chat_Run_Approval" xml:space="preserve"><value>Aguardando aprovação…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Aguardando sua resposta</value></data>
   <data name="Chat_Run_Compacting" xml:space="preserve"><value>Compactando contexto</value></data>
   <data name="Chat_Run_CompactionRetry" xml:space="preserve"><value>Tentando novamente após compactar o contexto</value></data>
-  <data name="Chat_Run_Retry" xml:space="preserve"><value>Repetindo a solicitação ao modelo</value></data>
-  <data name="Chat_Run_RetryIn" xml:space="preserve"><value>Tentando novamente em {0}s</value></data>
+  <data name="Chat_Run_Retry" xml:space="preserve"><value>Tentando novamente…</value></data>
+  <data name="Chat_Run_RetryIn" xml:space="preserve"><value>Nova tentativa em {0}s</value></data>
   <data name="Chat_History_UnavailableTitle" xml:space="preserve"><value>Não foi possível carregar esta conversa</value></data>
   <data name="Chat_History_UnavailableBody" xml:space="preserve"><value>Tente novamente para carregar as mensagens.</value></data>
   <data name="Chat_History_Retry" xml:space="preserve"><value>Tentar novamente</value></data>
@@ -7461,7 +7641,8 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Run_Working" xml:space="preserve"><value>Trabalhando</value></data>
   <data name="Chat_Run_Tool" xml:space="preserve"><value>Executando {0}</value></data>
   <data name="Chat_Questions_NoLongerAvailable" xml:space="preserve"><value>Pergunta não está mais disponível</value></data>
-  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0:N0} tokens de saída</value></data>
+  <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0} tokens de saída</value></data>
+  <data name="Chat_Run_OutputTokenOne" xml:space="preserve"><value>1 token de saída</value></data>
   <data name="Chat_Questions_OtherPlaceholder" xml:space="preserve"><value>Digite sua própria resposta aqui</value></data>
   <data name="Chat_Questions_KeyboardHint" xml:space="preserve"><value>Enter adiciona uma linha / Ctrl+Enter para continuar</value></data>
   <data name="Chat_Questions_Expand" xml:space="preserve"><value>Expandir pergunta</value></data>
@@ -7820,7 +8001,7 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0} h {1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1} min {2} s</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2} s</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Esta pergunta está sendo resolvida. Atualize para verificar seu status.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Esta pergunta está sendo resolvida. Verificando o status.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Escolha uma resposta válida para cada pergunta.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Pesquisar no OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Pesquisar no OpenClaw</value></data>
@@ -8115,7 +8296,11 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Subagents_Empty" xml:space="preserve"><value>Nenhum subagente na lista de sessões atual.</value></data>
   <data name="Chat_Subagents_PillName" xml:space="preserve"><value>Subagentes: {0} em execução, {1} concluídos</value></data>
   <data name="Chat_Subagents_Running" xml:space="preserve"><value>Em execução</value></data>
+  <data name="Chat_Subagents_Paused" xml:space="preserve"><value>Pausado</value></data>
+  <data name="Chat_Subagents_Background" xml:space="preserve"><value>Em segundo plano</value></data>
+  <data name="Chat_SubagentWait_Background" xml:space="preserve"><value>Em execução em segundo plano</value></data>
   <data name="Chat_Subagents_Queued" xml:space="preserve"><value>Na fila</value></data>
+  <data name="Chat_Subagents_AwaitingApproval" xml:space="preserve"><value>Aguardando aprovação</value></data>
   <data name="Chat_Subagents_Done" xml:space="preserve"><value>Concluído</value></data>
   <data name="Chat_Subagents_Stopped" xml:space="preserve"><value>Interrompido</value></data>
   <data name="Chat_Subagents_Failed" xml:space="preserve"><value>Falhou</value></data>
@@ -10310,6 +10495,7 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Atualizar</value></data>
   <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>Painel</value></data>
   <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>Mostrar painel lateral</value></data>
+  <data name="WorkspaceShell_SessionDetails" xml:space="preserve"><value>Detalhes</value></data>
   <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>Minimizar painel lateral</value></data>
   <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>Expandir painel lateral</value></data>
   <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>Restaurar divisão</value></data>
@@ -10317,6 +10503,58 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>Arquivos que esta sessão editou ou leu.</value></data>
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Acompanhe o trabalho delegado desta conversa.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Widgets e guias publicados por esta sessão.</value></data>
+  <data name="Chat_SessionDetails_Title" xml:space="preserve"><value>Detalhes da sessão</value></data>
+  <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Ambiente</value></data>
+  <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Repositório</value></data>
+  <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Ramificação</value></data>
+  <data name="Chat_SessionDetails_People" xml:space="preserve"><value>Pessoas</value></data>
+  <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Proprietário</value></data>
+  <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Criado por</value></data>
+  <data name="Chat_SessionDetails_PersonParticipant" xml:space="preserve"><value>Participante</value></data>
+  <data name="Chat_SessionDetails_DiffSummary" xml:space="preserve"><value>{0} adições, {1} exclusões</value></data>
+  <data name="Chat_SessionDetails_ChildRosterPartial" xml:space="preserve"><value>Alguns subagentes podem não ser exibidos.</value></data>
+  <data name="Chat_SessionDetails_Subagents" xml:space="preserve"><value>Subagentes</value></data>
+  <data name="Chat_SessionDetails_Processes" xml:space="preserve"><value>Processos</value></data>
+  <data name="Chat_SessionDetails_Process" xml:space="preserve"><value>Processo</value></data>
+  <data name="Chat_SessionDetails_Started" xml:space="preserve"><value>Iniciado</value></data>
+  <data name="Chat_SessionDetails_ProcessListTruncated" xml:space="preserve"><value>A lista de processos está incompleta.</value></data>
+  <data name="Chat_SessionDetails_Outputs" xml:space="preserve"><value>Saídas</value></data>
+  <data name="Chat_SessionDetails_ShowSection" xml:space="preserve"><value>Mostrar {0}</value></data>
+  <data name="Chat_SessionDetails_HideSection" xml:space="preserve"><value>Ocultar {0}</value></data>
+  <data name="Chat_SessionDetails_Retry" xml:space="preserve"><value>Tentar novamente</value></data>
+  <data name="Chat_SessionDetails_OutputListPartial" xml:space="preserve"><value>Pode haver mais saídas disponíveis.</value></data>
+  <data name="Chat_SessionDetails_Progress" xml:space="preserve"><value>Progresso da tarefa</value></data>
+  <data name="Chat_SessionDetails_Automations" xml:space="preserve"><value>Automações</value></data>
+  <data name="Chat_SessionDetails_AutomationPaused" xml:space="preserve"><value>Pausada</value></data>
+  <data name="Chat_SessionDetails_AutomationRunning" xml:space="preserve"><value>Em execução</value></data>
+  <data name="Chat_SessionDetails_AutomationNeedsAttention" xml:space="preserve"><value>Requer atenção</value></data>
+  <data name="Chat_SessionDetails_NextRun" xml:space="preserve"><value>Próxima execução</value></data>
+  <data name="Chat_SessionDetails_AutomationListPartial" xml:space="preserve"><value>A lista de automações está incompleta.</value></data>
+  <data name="Chat_SessionDetails_Runtime" xml:space="preserve"><value>Estado da execução</value></data>
+  <data name="Chat_SessionDetails_ProgressStepCompleted" xml:space="preserve"><value>Concluído</value></data>
+  <data name="Chat_SessionDetails_ProgressStepInProgress" xml:space="preserve"><value>Em andamento</value></data>
+  <data name="Chat_SessionDetails_ProgressStepPending" xml:space="preserve"><value>Pendente</value></data>
+  <data name="Chat_SessionDetails_ProgressPaused" xml:space="preserve"><value>Pausado</value></data>
+  <data name="Chat_SessionDetails_ProgressRefresh" xml:space="preserve"><value>Atualizar progresso</value></data>
+  <data name="Chat_SessionDetails_ProgressClear" xml:space="preserve"><value>Limpar progresso</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshing" xml:space="preserve"><value>Atualizando…</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>A atualização não foi confirmada. Tentar novamente reutiliza a mesma solicitação.</value></data>
+  <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>A ação de progresso não foi confirmada. Verificando o cartão mais recente.</value></data>
+  <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Carregando…</value></data>
+  <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>Você não tem permissão para visualizar isso.</value></data>
+  <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>Estas informações não estão disponíveis.</value></data>
+  <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Não foi possível carregar estas informações.</value></data>
+  <data name="Chat_SessionDetails_Changes" xml:space="preserve"><value>Alterações</value></data>
+  <data name="Chat_SessionDetails_ShowMore" xml:space="preserve"><value>Mostrar mais {0}</value></data>
+  <data name="Chat_SessionDetails_ShowLess" xml:space="preserve"><value>Mostrar menos</value></data>
+  <data name="Chat_SessionDetails_ViewAll" xml:space="preserve"><value>Ver tudo</value></data>
+  <data name="Chat_SessionDetails_AutomationShowMore" xml:space="preserve"><value>Mostrar mais</value></data>
+  <data name="Chat_SessionDetails_AllSubagents" xml:space="preserve"><value>Todos os subagentes</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunning" xml:space="preserve"><value>{0} subagentes em execução</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunningOne" xml:space="preserve"><value>1 subagente em execução</value></data>
+  <data name="Chat_SessionDetails_PlanSteps" xml:space="preserve"><value>{0} de {1} etapas</value></data>
+  <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>Pessoas: {0}.</value></data>
+  <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>Mais {0} participantes</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Ainda não há painéis disponíveis para esta conversa.</value></data>
   <data name="Update_Store_Checking" xml:space="preserve"><value>Verificando atualizações do aplicativo na Microsoft Store...</value></data>
   <data name="Update_Store_Installing" xml:space="preserve"><value>Aguardando a Microsoft Store atualizar o aplicativo. O Windows pedirá permissão e poderá reiniciar o aplicativo. Salve seu trabalho antes de aceitar.</value></data>
@@ -10327,4 +10565,152 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="Update_Store_Unknown" xml:space="preserve"><value>Não foi possível confirmar a operação da Microsoft Store. O Windows ainda pode concluir uma atualização já solicitada. Consulte Downloads e atualizações na Microsoft Store.</value></data>
   <data name="Update_Store_Unsupported" xml:space="preserve"><value>Este pacote de desenvolvimento ou instalado fora da Store não permite atualizações da Store pelo aplicativo. Atualize-o pela fonte de instalação original.</value></data>
   <data name="Update_Store_Busy" xml:space="preserve"><value>Uma operação anterior da Microsoft Store ainda está em andamento. Nenhuma atualização adicional foi solicitada. Consulte Downloads e atualizações na Microsoft Store.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>Não foi possível verificar a rota de IA local salva. Preserve o endpoint e reconcilie o Gateway original.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>O Gateway rejeitou a configuração do provedor de IA local; nada foi gravado. Atualize o OpenClaw Gateway e tente novamente.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>O Gateway não conseguiu confirmar qual configuração de IA local aceita; nada foi gravado. Reconecte o Gateway e tente novamente.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Perguntar ao OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Acorde, meu amigo!</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>O OpenClaw não conseguiu concluir essa ação. Revise a pergunta atual antes de continuar.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Não foi possível conectar sua IA</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Cancelar</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Mensagem para o OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Pergunte sobre configuração, canais, modelos ou um problema</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Continuar</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Copiar código</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Conecte-se a um Gateway para pedir ajuda ao OpenClaw.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>O OpenClaw não conseguiu concluir a operação. Revise a conversa antes de continuar.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Ou digite sua própria resposta abaixo.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>Não foi possível carregar o histórico mais recente da conversa. Reconecte-se, se necessário, e selecione Tentar novamente antes de continuar.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>Não foi possível abrir o link.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Carregando a conversa…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>Não</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>Nenhum</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Sua mensagem não foi enviada. Verifique a conexão e tente novamente.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Abrir link</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Nenhuma opção está disponível para esta etapa. Abra a Control UI para continuar.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Abrir a Control UI</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Status de entrega desconhecido</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Não enviada</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>Não foi possível confirmar a resposta. Revise a conversa antes de enviar novamente; sua mensagem não será reenviada automaticamente.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>Não foi possível confirmar a resposta. Reconecte-se, se necessário, e selecione Tentar novamente para atualizar a conversa; sua mensagem não será reenviada.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Não foi possível restaurar a conversa após essa ação. Reconecte-se, se necessário, e selecione Tentar novamente para recarregá-la; a ação não será reenviada.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Tentar novamente</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Não foi possível iniciar o Ask OpenClaw. Reconecte-se, se necessário, e selecione Tentar novamente para iniciar uma nova conversa.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Digite o valor. Ele não será exibido.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Valor oculto enviado</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>O OpenClaw iniciou uma nova conversa. Envie sua mensagem novamente para continuar.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>Configurar IA</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Enviar</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Confirmar</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>Este Gateway não oferece suporte a Perguntar ao OpenClaw.</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Esta etapa ainda não é compatível com o aplicativo do Windows. Continue na interface web de controle ou cancele-a.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Sim</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (recomendado)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>O código expira em {0} minutos.</value></data>
+  <data name="Chat_Tasks_Title" xml:space="preserve">
+    <value>Tarefas sugeridas</value>
+  </data>
+  <data name="Chat_Tasks_RefreshFailed" xml:space="preserve">
+    <value>Não foi possível atualizar as tarefas sugeridas.</value>
+  </data>
+  <data name="Chat_Tasks_Refresh" xml:space="preserve">
+    <value>Atualizar tarefas</value>
+  </data>
+  <data name="Chat_Tasks_Instructions" xml:space="preserve">
+    <value>Mostrar instruções</value>
+  </data>
+  <data name="Chat_Tasks_Copied" xml:space="preserve">
+    <value>Instruções copiadas</value>
+  </data>
+  <data name="Chat_Tasks_Copy" xml:space="preserve">
+    <value>Copiar instruções</value>
+  </data>
+  <data name="Chat_Tasks_CopyFailed" xml:space="preserve">
+    <value>Não foi possível copiar as instruções.</value>
+  </data>
+  <data name="Chat_Tasks_Started" xml:space="preserve">
+    <value>Tarefa iniciada. Encontre-a em Sessões.</value>
+  </data>
+  <data name="Chat_Tasks_Starting" xml:space="preserve">
+    <value>Iniciando tarefa...</value>
+  </data>
+  <data name="Chat_Tasks_Unconfirmed" xml:space="preserve">
+    <value>O início da tarefa não foi confirmado. Tentar novamente verifica a mesma tarefa, não uma nova. Após reconectar, verifique Sessões ou o chat na web.</value>
+  </data>
+  <data name="Chat_Tasks_Retry" xml:space="preserve">
+    <value>Tentar a mesma tarefa novamente</value>
+  </data>
+  <data name="Chat_Tasks_Local" xml:space="preserve">
+    <value>Iniciar em uma nova sessão</value>
+  </data>
+  <data name="Chat_Tasks_Options" xml:space="preserve">
+    <value>Escolher onde iniciar a tarefa</value>
+  </data>
+  <data name="Chat_Tasks_Session" xml:space="preserve">
+    <value>Iniciar nesta sessão</value>
+  </data>
+  <data name="Chat_Tasks_Repository" xml:space="preserve">
+    <value>Caminho do repositório no Gateway</value>
+  </data>
+  <data name="Chat_Tasks_Worktree" xml:space="preserve">
+    <value>Iniciar em uma nova árvore de trabalho</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfile" xml:space="preserve">
+    <value>ID do perfil de nuvem configurado</value>
+  </data>
+  <data name="Chat_Tasks_Cloud" xml:space="preserve">
+    <value>Iniciar na nuvem</value>
+  </data>
+  <data name="Chat_Tasks_Dismiss" xml:space="preserve">
+    <value>Dispensar tarefa</value>
+  </data>
+  <data name="Chat_Tasks_Compatibility" xml:space="preserve">
+    <value>Atualize o Gateway ou use o chat na web para iniciar esta tarefa.</value>
+  </data>
+  <data name="Chat_Tasks_RepositoryRequired" xml:space="preserve">
+    <value>Insira um caminho absoluto de um repositório com um commit no Gateway. A tarefa não foi iniciada.</value>
+  </data>
+  <data name="Chat_Tasks_CloudProfileRequired" xml:space="preserve">
+    <value>Escolha um perfil de nuvem configurado. A tarefa não foi iniciada.</value>
+  </data>
+  <data name="Chat_Tasks_HideInstructions" xml:space="preserve"><value>Ocultar instruções</value></data>
+  <data name="Chat_Tasks_Hide" xml:space="preserve"><value>Ocultar localmente</value></data>
+  <data name="Chat_Tasks_HideHelp" xml:space="preserve"><value>Oculte este aviso localmente. O resultado da tarefa continua desconhecido.</value></data>
+  <data name="Chat_Tasks_AdministratorRequired" xml:space="preserve"><value>É necessário acesso de administrador ao Gateway para iniciar tarefas sugeridas.</value></data>
+  <data name="Chat_Tasks_DismissFailed" xml:space="preserve"><value>Não foi possível dispensar a tarefa. Tente novamente.</value></data>
+  <data name="Chat_Tasks_IdentityUnavailable" xml:space="preserve"><value>As tarefas sugeridas precisam de uma identidade de operador verificada pelo Gateway. Verifique seu acesso ao Gateway e tente novamente.</value></data>
+  <data name="Chat_Tasks_Eyebrow" xml:space="preserve"><value>Tarefa sugerida · em {0}</value></data>
+  <data name="Chat_Tasks_DismissTitle" xml:space="preserve"><value>Dispensar {0}</value></data>
+  <data name="Chat_Tasks_Previous" xml:space="preserve"><value>Tarefa sugerida anterior</value></data>
+  <data name="Chat_Tasks_Next" xml:space="preserve"><value>Próxima tarefa sugerida</value></data>
+  <data name="Chat_Tasks_ChooseRepository" xml:space="preserve"><value>Escolher repositório</value></data>
+  <data name="Chat_Tasks_Cancel" xml:space="preserve"><value>Cancelar</value></data>
+  <data name="Chat_Tasks_Summary" xml:space="preserve"><value>Resumo da tarefa sugerida</value></data>
+  <data name="Chat_Activity_RawDetails" xml:space="preserve"><value>Detalhes brutos</value></data>
+  <data name="Chat_Activity_BlockedCount" xml:space="preserve"><value>Bloqueios: {0}</value></data>
+  <data name="Chat_Activity_SkippedCount" xml:space="preserve"><value>Operações ignoradas: {0}</value></data>
+  <data name="Chat_Activity_UnknownCount" xml:space="preserve"><value>Resultados desconhecidos: {0}</value></data>
+  <data name="Chat_Activity_Blocked" xml:space="preserve"><value>Bloqueado</value></data>
+  <data name="Chat_Activity_Skipped" xml:space="preserve"><value>Ignorado</value></data>
+  <data name="Chat_Activity_Unknown" xml:space="preserve"><value>Resultado desconhecido</value></data>
+  <data name="Chat_Run_Phrase_shelling" xml:space="preserve"><value>Descascando</value></data>
+  <data name="Chat_Run_Phrase_scuttling" xml:space="preserve"><value>Andando de lado</value></data>
+  <data name="Chat_Run_Phrase_clawing" xml:space="preserve"><value>Agarrando com as garras</value></data>
+  <data name="Chat_Run_Phrase_pinching" xml:space="preserve"><value>Beliscando</value></data>
+  <data name="Chat_Run_Phrase_molting" xml:space="preserve"><value>Trocando de carapaça</value></data>
+  <data name="Chat_Run_Phrase_bubbling" xml:space="preserve"><value>Borbulhando</value></data>
+  <data name="Chat_Run_Phrase_tiding" xml:space="preserve"><value>Seguindo a maré</value></data>
+  <data name="Chat_Run_Phrase_reefing" xml:space="preserve"><value>Explorando recifes</value></data>
+  <data name="Chat_Run_Phrase_cracking" xml:space="preserve"><value>Quebrando</value></data>
+  <data name="Chat_Run_Phrase_sifting" xml:space="preserve"><value>Peneirando</value></data>
+  <data name="Chat_Run_Phrase_brining" xml:space="preserve"><value>Salgando</value></data>
+  <data name="Chat_Run_Phrase_nautiling" xml:space="preserve"><value>Navegando como um náutilo</value></data>
+  <data name="Chat_Run_Phrase_krilling" xml:space="preserve"><value>Nadando como um krill</value></data>
+  <data name="Chat_Run_Phrase_barnacling" xml:space="preserve"><value>Fixando-se como uma craca</value></data>
+  <data name="Chat_Run_Phrase_lobstering" xml:space="preserve"><value>Explorando como uma lagosta</value></data>
+  <data name="Chat_Run_Phrase_tidepooling" xml:space="preserve"><value>Explorando poças de maré</value></data>
+  <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Formando pérolas</value></data>
+  <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Estalando</value></data>
+  <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Emergindo</value></data>
 </root>

@@ -20,6 +20,13 @@ pixels. Transcript prose is inset 16 pixels from the aligned composer edge.
 Outer gutters are 12 pixels below 640 pixels and 40 pixels above it. The native
 annotated rail overlays only the unused right gutter, leaving transcript and
 composer centered on the viewport, including while the rail is focused.
+The transcript and rail serve different keyboard tasks. Tab enters a message;
+Up and Down move native list focus between messages, and Tab continues to the
+focused message's actions. The message's accessible name includes the sender
+and full text, including code. A focused streaming reply keeps the text it had
+when focused, so speech does not restart with each token. Refocusing reads the
+latest text; completion exposes the final reply. The rail uses short previews
+for jumping.
 The rail represents displayed user and assistant messages, excluding tool,
 reasoning and loading rows. Ticks are visible without hover or focus.
 Their normal, visible-message and hover/pressed treatments follow the web
@@ -171,6 +178,7 @@ syntax uses the web's highlight.js palette.
 |---|---|
 | `ChatCanvasBrush` | Transparent over the original WinUI content layer; system window in HC |
 | `ChatComposerBrush`, `ChatCardBrush` | `CardBackgroundFillColorDefault`; system window in HC |
+| `ChatSessionDetailsSurfaceBrush` | Opaque `SolidBackgroundFillColorQuarternary`, like the web's popover surface, so a floating Session details card hides the transcript under it; system window in HC |
 | `ChatStrokeBrush`, `ChatQuestionCardStrokeBrush` | `ControlStrokeColorDefault`; system window text in HC |
 | `ChatTextBrush`, `ChatStrongTextBrush` | `TextFillColorPrimary`; system window text in HC |
 | `ChatProseTextBrush` | `TextFillColorPrimary`, so assistant prose reads as strongly as user text; system window text in HC |
@@ -195,7 +203,6 @@ syntax uses the web's highlight.js palette.
 | `ChatMutedTextStyle` | Native TextBlock binding to `ChatMutedTextBrush`, for list bullets |
 | `ChatQuestionCardStyle` | Native question Border bindings to card fill and question-specific stroke |
 | `ChatCopySuccessBrush` | `SystemFillColorSuccess`; system window text in HC |
-| `ChatPickerAccentTextStyle` | Direct theme binding to native `AccentTextFillColorPrimaryBrush`, including its high-contrast mapping |
 | `ChatSandboxOnBrush` | Light/dark system accent variants; system window text in HC |
 
 HC maps surfaces, strokes and text to system window/button/highlight colors.
@@ -212,6 +219,192 @@ layer, including disconnected/loading states. The composer and code cards
 use the card fill above that content layer.
 
 ## Controls and states
+
+Suggested tasks use one floating native card, right-aligned in the chat gutter
+immediately above the retained composer, at most 450 DIPs wide with 16-DIP
+corners under the Windows default look, a subtle native frame and ThemeShadow
+elevation. Under a Gateway theme, task surfaces follow the same live
+`ChatVisuals.ThemedCorner` scale as the surrounding chat without remounting
+controls or clearing unsent input. The card uses
+`ChatTaskCardBrush`, a native elevated layer, not the web accent palette. Gateway
+themes project the card, path and prompt brushes to their card, surface and content
+colors; Windows default and High Contrast keep their native resource dictionaries.
+The path/prompt reader follows the active chat code font across theme changes.
+The non-interactive elevation silhouette and backing layer are stable siblings
+outside the whole-card clipping viewport. An eight-DIP bottom decoration allowance
+is reserved inside the total task budget (and subtracted from the content budget),
+so comfortable-mode stack/shadow decoration is not lost to viewport clipping.
+Multiple proposals show only the active card, with an offset backing layer,
+a quiet `1 / N` position pill and previous/next header buttons. Navigation is
+presentation-only and never launches a task or changes the conversation.
+There is no separate Suggested tasks heading or persistent Refresh button.
+Identity and known-card refresh failures retain compact, explicit retry guidance.
+
+The header pairs a visually uppercase muted 11-DIP suggested-task/repository eyebrow
+with 32-DIP icon-only Copy, navigation and allowed Dismiss actions. Repository
+casing is preserved in the natural-case accessible name and original Gateway-path
+tooltip; visible text uses the app's effective UI-language uppercase (including a resource
+language override) to match web CSS text-transform, independent of regional format.
+Its repository name is the final path segment. Explicit previous/
+next navigation restores keyboard focus once on the target card; later refreshes,
+card removal and conversation changes never replay that focus request.
+Copy has a check confirmation glyph and the accessible Instructions copied name.
+Title and summary remain plain native text; the title is anchored and bounded to
+two lines with its full accessible name and title tooltip, without a fixed DIP
+height that can clip a scaled second line. The secondary 13-DIP summary has its own
+selectable vertical-scroll viewport, capped to a fraction of the card height and
+snapped to one through five whole measured native-font line boxes. The summary
+scroll region has a localized accessible name, native keyboard scrolling and an
+automatic vertical scrollbar with hover/focus affordance. Its mounted owner
+remeasures on native text-scale changes and updates overflow Tab eligibility
+on content/geometry/extent changes; those subscriptions are removed on unmount.
+Runtime OS text-scale interaction remains a separate proof lane, not a claim
+made by the short-pane fixtures.
+Neither long summaries nor text scaling may consume the disclosure or actions.
+Show/Hide instructions occupies an anchored row with a quiet native chevron toggle.
+Expanded instructions join a horizontally scrollable monospace path strip to a
+selectable, pre-wrapped 11-DIP prompt block, capped at 144 DIPs. A bounded inner
+body scroll keeps the header, disclosure and trailing action row visible in short
+panes. The production root reserves the intrinsic writing/send surface, including its
+bottom inset and welcome top margin, never the
+welcome-mode Star allocation. Introductory welcome/placement content
+and secondary choices remain in the composer scroller rather than becoming a
+self-referential reservation. Task arrival or a task viewport resize brings the
+retained writing/send surface into view without changing focus. Loaded positive measurements replace the initial
+fallback; later zero-height reversals retract collapsed auxiliary rows. Question,
+pending, provider-review and pill rows and the task panel's 20-DIP vertical
+margins are reserved separately. The task budget is clamped to the conversation
+layout slot and its enclosing viewport, never an Auto-row overflow's enlarged
+ActualHeight. The 260-DIP comfortable card budget applies
+only when it fits; the overall viewport remains capped at 320 DIPs.
+
+The welcome Auto-content block remains vertically centered when it fits, including
+with no suggested task. Its intrinsic writing/send reservation does not use the
+Star filler. Composer visibility uses a stable ref-backed callback, not a fresh
+panel prop on every timeline render.
+
+The native outer ScrollViewer and inner body ScrollViewer are always present,
+with the same card ancestry. A shortage changes scrolling/height and Auto/Star
+layout properties only; it does not replace the card or editing controls. The
+initial thresholds are 80 DIPs of outer task budget usable and 260 DIPs
+comfortable, including the eight-DIP decoration allowance. Four-DIP
+hysteresis keeps a usable card until below 76 and restores it at 84; shortage
+starts below 256 and returns to comfortable mode at 260. The viewport never
+exceeds the actual remaining budget and has no unconditional minimum height.
+
+The complete card is vertically scrollable during usable shortage. GotFocus and
+viewport SizeChanged reveal the focused descendant; window-wide LayoutUpdated
+must not snap intentional wheel/manual scrolling back to an old focus target.
+Below the usable floor no task controls are mounted. Before removing a focused
+card, keyboard focus prefers the visible composer input, even if a nearer dock
+ancestor contains a collapsed or result-only question panel. The search walks to
+the ancestor owning that composer, remembering the nearer question panel. Only
+when the composer cannot receive focus does it try an actionable question control,
+then a retained composer/chat host fallback. The coordinator subscription and bounded task-ID-keyed unsent
+presentation state remain mounted: repository path, cloud profile, open forms,
+disclosure and copy feedback survive below-floor disappearance and recovery.
+No unsent state is persisted to disk or adopted by a different session/gateway.
+The presentation cache is pruned to all-session authoritative snapshot IDs on
+accepted renders and notifications. Read-only coordinator metadata fences its
+ownership: a presentation revision advances under the coordinator lock on every
+profile-identity invalidation and changed-operator restore; each Snapshot read
+gets a strictly increasing observation revision under that same lock. The panel
+admits, retires state and publishes a notification atomically. Older or duplicate
+observation revisions cannot replace or prune the newer presentation, including
+when an older hook value reaches Render. No intermediate empty-frame delivery is
+required to retire an old operator's same-ID private form.
+
+This is deliberately fail-closed: **any profile-identity invalidation discards
+unsent suggested-card input**, including a same-operator name/avatar edit. The
+main chat composer draft is not discarded. Unchanged-membership refresh without
+an identity revision change and below-floor hiding retain card input. Connection
+or presentation revisions clear both unsent drafts and settled mount tokens.
+Absent IDs and confirmed starts also retire editable state, with no independent
+eviction history or Dictionary-slot ordering. Fresh owners have fresh native
+component keys, resetting hooks and cached fields. Settled cards retain only an
+opaque owner-scoped mount key, not editable drafts. These UI-observation lifetimes
+never change acceptance, dismissal, refresh, frozen attempt/options, retry
+identity, protocol payloads or custody semantics.
+Real pending-cap proof pins a present whole-card scroller; expanded-question
+proof pins task absence and checks the focus handoff and subsequent Tab.
+When a fitting summary loses its overflow Tab stop while focused, focus moves
+to the disclosure; the next Tab reaches the primary launch action.
+
+The accent-filled primary Start in a new session button is joined to a chevron
+button opening a Windows-owned menu: Start in a new session, Start in a new
+worktree and Start in this session. Start in cloud is shown only when the existing
+accept-modes capability and environment-profile read path are advertised; it
+reveals a configured-profile field before dispatch. While any acceptance is pending,
+localized accessible Starting feedback replaces launch/edit controls; the frozen
+attempt cannot be edited or dispatched again. Enabled launch buttons have no empty
+tooltip; disabled launch buttons retain their explicit reason. On the current
+connection, a failed cloud-profile catalog read leaves a first launch editable
+because no acceptance was dispatched.
+A later preflight failure never unlocks an earlier uncertain acceptance.
+Non-admin launch controls stay disabled with an explicit native tooltip and explanation. Unknown starts
+replace launch choices with a same-task Retry and local Hide, preserving frozen
+identity and options. A safe structured repository-required error shows Choose
+repository, an editable path, Start in a new worktree and Cancel, not a new
+acceptance identity. Dismiss and copy failures use an inline danger notice.
+Native Tab order is header actions, summary (when overflowing), disclosure,
+primary action, menu trigger;
+Enter/Space activation, menu arrow keys, Escape dismissal and in-bounds native
+focus outlines are retained. All surfaces bind native theme resources in Light,
+Dark and High Contrast. A successful launch refreshes Sessions without selecting
+the launched session or replacing the draft.
+
+No cwd override is sent for an initial worktree launch. Only the producer’s
+structured TASK_WORKTREE_SOURCE_REQUIRED reply reveals an editable repository
+correction, so a displayed path is not automatically reinterpreted on another OS. A successful launch
+refreshes Sessions but does not select the new session or replace the draft.
+Unconfirmed starts retain their exact task ID and options for explicit retries
+on the original connection only. After reconnect, check Sessions or web chat;
+neither pending-list presence nor absence can establish an acceptance outcome
+or unlock changed options. Hide locally removes only the uncertainty notice,
+without an RPC or an outcome claim, including after reconnect. At most 100 IDs
+are suppressed in memory; reaching that bound disables
+further local hiding rather than evicting and recreating an earlier hidden ID.
+Unrelated new IDs remain visible. The chat lifecycle coordinator carries bounded
+uncertain receipts and hides across provider replacement for the same registry
+Gateway and connection-verified signing device plus users.self profile. A transient
+null reconnect does not erase custody. Different targets or verified operators
+receive none of the previous private task data. A verified signing device and
+users.self profile are explicit native suggested-task prerequisites. If either
+is unavailable, imported receipts and fresh launches remain gated; a localized
+compatibility/retry notice appears only in the first presented chat for that
+provider, not every unrelated empty conversation. Refresh tasks revalidates the
+identity and restores same-owner custody only after verification. The identity
+read’s deadline bounds send-lock queueing and correlated-reply waiting, removes
+expired pending requests and never resets the shared connection. Successful
+identity validation is cached for the current authenticated epoch and owner
+generation; connection/profile invalidation requires a fresh read and rejects
+late older reads. Imported attempts cannot be
+retried on a replacement client, even when its numerical epoch matches. A task
+that fails local absolute-path validation sends no accept and keeps its options
+editable: Windows drive-rooted, UNC share and POSIX-rooted syntax is recognized
+without inspecting the local filesystem or guessing the remote OS. This syntax
+check rejects clearly relative input, not wrong-platform absolute syntax: a
+leading slash is not authoritative Linux evidence because Windows can interpret
+it as root-relative. No supported authoritative server-platform handshake fact
+is currently consumed. Generic INVALID_REQUEST still cannot prove no side
+effects, so a wrong-platform rejection can remain uncertain; Hide locally and
+Sessions/web recovery remain available. A later structured repository rejection
+cannot erase an earlier uncertain dispatch. Dismissal errors stay on their card
+independently of a successful list refresh; refresh errors create no dock in an
+unrelated conversation with no known cards. Starting tasks requires granted operator.admin;
+dismissal separately requires operator.write (or admin). Native system focus
+visuals stay within revealed action bounds at the dock viewport edge. Older Gateways
+without the advertised task methods receive no speculative task RPCs; without
+the accept-modes capability, cards remain readable/copyable/dismissible but
+launch requires an update or web chat.
+
+This is native consumer support, not a promise of native-origin generation.
+The installed Gateway 2026.11.8 producer still restricts automatic suggestion
+generation to its Control UI, browser Copilot and TUI operator-UI identities,
+excluding Windows gateway-client/ui. The Windows capability remains forward
+compatible; it does not spoof another client identity or change that producer
+policy. A synthetic fixture proves card consumption and launch contracts, not
+live provider execution or automatic suggestion generation.
 
 Tool disclosures use compact native Expander headers with a single-line,
 ellipsized command, path, query or supplied description. Non-success states
@@ -283,7 +476,77 @@ review, for example on disconnect, also forgets an open dialog so a returning
 review never reopens it. The card fades in over 140 ms when it appears. The native card never acknowledges or resumes the run;
 continuation remains a web-chat action.
 
-Child-agent status instead opens through the **Subagents** pill above the
+While the parent waits after a confirmed `sessions_yield`, the inline run status
+names the known direct child sessions involved in that handoff, including
+non-subagent children, with status badges and links where navigation is
+available. It follows the pinned
+[web subagent-wait projection](https://github.com/openclaw/openclaw/blob/9607124398c5b900b6fffe96d8ca3a08b7a53974/ui/src/pages/chat/chat-subagent-wait.ts)
+for attention-first status order, paused, background, running and settled
+states. Web also promotes an active Gateway `agentStatus.attention` note;
+Windows does not yet project that session field, so its attention-first rows
+come from matched pending questions and pending child approvals. A pending
+question is projected as **Waiting for your answer** only when its request names
+that child's exact session and any supplied agent ID matches. Questions are
+session-scoped and can outlive a
+transcript turn, so their optional run ID is not compared with the child's
+latest-run identity. Rows follow the web's attention-first status order; within
+each status, Windows preserves session-created order using the Gateway's
+write-once session creation time, then the run start time for older rows, with
+session ID as the final fallback. Rows keep stable session-ID child order while
+their grid positions, tab indices, and set positions follow visible status
+order. This preserves a focused child across status changes; native screen
+reader traversal order remains unverified. A local tab-navigation scope and
+per-row tab indices keep keyboard traversal in visible order without imposing
+those indices on surrounding chat controls.
+Waiting-for-answer and waiting-for-approval labels use native accent text;
+failures keep the critical brush and other statuses use secondary text.
+Background rows say Running in background, matching Web without changing the
+separate Subagents tab label. Nested waits are labeled Running, and unknown
+ended rows Done, also matching Web. UI Automation set positions expose the
+visible order. Native screen-reader traversal remains unverified. A handoff
+session link is rendered only while the latest selection and snapshot still
+identify the same unarchived direct child. Existing tool-row links remain
+limited to direct subagents.
+
+The handoff uses the timestamp on the assistant transcript message containing
+the matching yield call, matching the pinned web projection. Timestamps from a
+live producer `start` or non-transcript chat frame are provisional until that
+transcript timestamp is available; duplicate live starts cannot move it, and a
+later start cannot replace transcript timing. Neither path uses a preparatory
+tool-input timestamp or local fallback. The roster includes queued or unfinished
+direct children and children paused on a yield, including runs that start after
+the parent's persisted `EndedAt`; current waits have no upper bound from that
+parent timestamp. Other settled children appear only when their `EndedAt` is at
+or after the handoff start. This uses the
+current Gateway session snapshot, not an exhaustive child query, so the wait
+does not advertise a total count. The parent's active-subagent flag establishes
+the wait; when it is false, only original direct-child lifecycle facts
+classified as yielded or background can establish it, not merely an active or
+queued child. Pending question and approval labels do not erase that lifecycle
+evidence. A later user message, assistant response or different parent run supersedes the yield even
+when the session snapshot still reports waiting. Pending approvals are read from
+each child's own timeline and shown in that child's handoff status.
+Missing or unmatched run identity, receipt or usable handoff timestamp leaves
+the generic waiting message
+rather than guessing which children are involved. An inactive timeline ignores
+stale usage from a previous run; an active timeline still requires a matching
+run identity before naming children.
+
+Windows elapsed time starts at the parent's persisted `EndedAt` and remains
+visible even if every listed yielded child is paused without background work,
+because the Windows session snapshot is not exhaustive and cannot prove that no
+other child is working. Unlike Windows, the pinned web working-indicator
+renderer omits elapsed time while `waitingSubagents` is active. Its `pausedOnly`
+projection describes the roster but does not control timer visibility. Settled
+rows alone do not keep a wait visible after the parent's active-subagent flag
+clears. This is display guidance, not a deadline, and Gateway/client clock skew
+can affect the duration. The parent's output-token count is not shown while
+waiting on children. Question and approval prompts take precedence, and
+resuming the parent or disconnecting removes the inline child roster. When a
+generic wait has no verified child projection, its elapsed indicator keeps the
+parent turn's start time.
+
+The broader child-agent status list opens through the **Subagents** pill above the
 composer. The pill appears while any of the selected chat's non-archived direct
 subagents in the Gateway's current session snapshot is running, waiting, or
 queued, and stays while the Subagents tab is open. Once every subagent has
@@ -354,6 +617,48 @@ UTF-8 content show the existing non-previewable state; unavailable reads offer
 an explicit retry. Reopening, cancellation and connection/session retirement
 use the same File tab lifecycle as workspace reads.
 
+Plain clicks on chat web links open a matching advertised plugin reader in its
+own tab in the shared conversation panel when its detail method is available
+and authorized; otherwise they open the page in its own Browser tab. Reader tabs
+deduplicate by reader and URL, can be closed individually, and receive only the
+requested URL and applicable session context. Their bounded Markdown uses the
+existing safe renderer, with raw HTML and images inert. Ctrl, Shift, Alt or
+middle-click, or the **Open links in default browser** setting, opens the link externally.
+Right-click and Shift+F10 offer **Open in side panel**, **Open in default
+browser** and **Copy link**. If the panel cannot accept the open, the click
+falls back to the default browser. File previews and attachment downloads keep
+their separate routes.
+
+Browser pages share the panel's single tab strip; the Browser body has no tab
+strip of its own. Under the strip, one navigation rail matches Web's link
+reader: a rounded Back and Forward group, a globe, a borderless address field
+that fills the row, and a rounded Reload, **Open in default browser** and
+**Copy link** group. Enter navigates; Escape restores the committed address.
+
+While a Browser navigation is pending, its current source drives the address,
+copy and external-open controls; a failed navigation restores the prior
+committed address. Reader refreshes keep cached content for retryable failures,
+but clear it when the Gateway explicitly denies access or identity.
+
+The Browser tab uses a WebView2 profile scoped to the saved Gateway and its
+authenticated `users.self` profile. A transient disconnect or identity
+revalidation gap keeps existing tabs and their profile key but cancels active
+reader requests and disables Browser interactions until profile verification
+completes; existing tabs stay mounted. A verified principal change selects a
+fresh profile and clears the previous profile when WebView2 still exposes it.
+Removed or inactive profiles, including hashed Gateway directories, are pruned
+on a later browser initialization when their WebView2 environment is no longer
+in use. The Browser supports up to 10 tabs; duplicate URLs reuse a tab, and an
+overflow popup offers to open the page in the default browser. It admits only
+HTTP(S) navigation, routes user-initiated allowed popups to another panel tab,
+blocks downloads and web permissions, and exposes no host objects, web messages
+or DevTools. No Gateway credentials are passed to page content. Link previews
+on hover are off by default. When enabled, a preview waits 250 ms and uses an
+advertised reader preview method or the Gateway's public-page preview method;
+unsupported or ineligible links show no preview.
+A failed or empty hover preview is not retried while the pointer remains over
+that link; leaving the link or changing its preview source permits another attempt.
+
 `ChatConversationPanelState` and `ReactorConversationPanelHost` own the shared
 resizing, 440-DIP initial width and compact layout below 652 DIPs. The native
 `TabView` keeps its default drag reordering, and the state adopts the dragged
@@ -368,9 +673,14 @@ The strip shares `ChatCanvasBrush` with its parent instead of painting a solid
 band over the window tint. Each 32-DIP rounded header sits inside a 40-DIP item
 with 4-DIP top/bottom insets and no extra strip padding, keeping both corners
 inside the native scrolling viewport, including in the caption row.
-The five reusable slots (Details, Subagents, Dashboard, Files and File) replace
-their own content when reopened, rather than adding an unbounded set of tabs.
-There is no second subagent split/focus owner. Compact presentation retains the hidden main
+The fixed-content slots (Details, Subagents, Dashboard, Files, File and Browser)
+replace their own content when reopened. Reader tabs are separate, individually
+closable entries in the same strip. Selecting one keeps the Browser host mounted
+so its WebView tabs and navigation state survive. If the host is actually
+unloaded, it recreates WebView2 instances from each tab's URL and profile and
+restores the selected tab; native back/forward history and form state are not
+retained. There is no second subagent
+split/focus owner. Compact presentation retains the hidden main
 conversation and uses the existing composer-visibility guard. The composer and question dock
 measure the remaining conversation column, not the full shell.
 
@@ -462,14 +772,33 @@ Like the web `coalesceActivityRuns`, tool rows and groups that nothing visible
 separates read as one log even across runs, so a burst of heartbeat calls is one
 group; recorded nesting still never crosses a run. Two or more such calls render
 as one collapsed summary row that counts operations per category in web order,
-then failures (errors only; a stopped call reads Interrupted on its row), for example
-`3 commands · 2 reads · 1 other operation · 1 subagent · 1 failed`. Raw snake_case
+then supplied blocked and unknown counts, for example
+`3 commands · 2 reads · 1 other operation · 1 subagent · 1 blocked`.
+Failed and skipped badges belong to individual rows, not either group-header state;
+legacy stopped calls retain Interrupted on their row. Raw snake_case
 tool names read as titles (`heartbeat_respond` is "Heartbeat Respond"), like the
 web `defaultTitle`. A launch counts as a
 subagent only when it started one; failed launches and launches that opened
-their own session count as other operations. Routine bookkeeping (yields, plan
-progress, process polls and message reactions) is left out of the counts unless
-nothing else remains. A single call keeps its own step row titled like the web
+their own session count as other operations. When the Gateway supplies activity,
+counts use its command-bearing and hide/suppress facts, correlated by message and
+call identity. Complete canonical records replace their prior item, rather than
+carrying omitted start fields into a terminal snapshot. Live presentation retains
+at most 128 item records per invocation; distinct suppressed items cannot hide a
+visible sibling record. Suppression is filtered before call-ID deduplication,
+and hiding afterward. Canonical lists do not count unrepresented legacy calls.
+Sparse legacy hints do not assert a canonical list or suppress unrelated legacy
+siblings. Missing-status canonical records count as unknown except when the
+producer marks the call unpaired; sparse hints and authoritative absence do not
+replace a known row outcome with unknown. Aggregate unknown accounting is separate
+from individual cards, which retain their actual terminal result. Sparse blocked
+items keep their blocked label even when the reducer records their error-like end.
+Older groups without canonical activity retain the legacy routine-name fallback.
+Malformed sidecar records are excluded. A fully hidden summary reads **Raw details**.
+Both collapsed and expanded group headers omit failed/skipped counts. Those
+badges become visible on individual rows when the group opens. Blocked and unknown
+remain visible beside a selected headline too. These hints never change execution
+outcome or run admission.
+A single call keeps its own step row titled like the web
 `ToolRowContent`: `Read SKILL.md`, `Edited`/`Wrote`/`Created`/`Changed` for
 mutations (patches name one file or `N files`), `Searched` and `Fetched` with
 their target, a shell tool's own title or `$ command` with leading `cd`, `set`,
@@ -486,9 +815,13 @@ read, search and fetch rows add their dimmed directory or scope, capped at
 `ChatVisuals.ToolRowDetailMaxWidth`; long titles trim with an ellipsis. A patch
 whose text was cut for display shows its input preview instead of a partial file
 summary. Other calls show their input preview. Fields outside the persisted
-display arguments come from the redacted tool input. A row's accessible name is
-its displayed title and state. A single row the user opened stays open when the
-next call turns it into a group. Failed and interrupted steps stay
+display arguments come from the redacted tool input. A row's accessible name
+includes its displayed title and state. When a supplied title hides a distinct
+command, the name also includes the bounded, sanitized command. Grouped tool
+headers expose their position among sibling tool calls through UI Automation,
+so even identical commands can be distinguished. Card and group disclosures have independent
+expansion identities: a group starts collapsed even if its first card was open.
+Failed and interrupted steps stay
 inside their group, where the step row shows a muted inline `failed` instead of
 a trailing status. Calls with provider reviews or input still being prepared
 keep their standalone disclosure so the review and live diff stay visible.
@@ -509,9 +842,32 @@ A call the Gateway records as wrapping others (`parentToolCallId`, same run)
 lists its nested calls first when expanded, then its own input behind a
 collapsed **Tool input** disclosure, like the web `groupToolCalls` tree. Links
 are never inferred; ambiguous identities and cycles stay top-level. Group
-counts include nested calls instead of a completed wrapper, except when all its
-nested calls are routine, as in the web `resolveCompletedActivityWrappers`. Each layer keeps its own
-expansion key, so opening a group never opens its first row.
+counts use producer activity visibility when supplied. For legacy payloads,
+only a visible counted child can replace a completed wrapper. Group headers retain
+blocked and unknown counts in both disclosure states; failed and skipped badges
+stay on individual rows and become visible when the group opens. Each layer keeps
+its own expansion key, so opening a group never opens its first row.
+
+Activity headlines follow the normal-mode policy rechecked against Gateway
+2026.11.8 (UI commit `2d4ab292114df2ab9670c91c9b846f701c565bd7`, package
+2026.11.11080.0): use only the current run's visible calls, prefer an urgent final step or
+last running step, and retain the last completed step while that run stays active.
+Only the latest visible current-run activity owns a group headline, including
+when that latest activity is a standalone call. Headline visibility filters hidden
+and suppressed item records before call-ID deduplication, separately from aggregate
+counts. Canonical authority is decided within the current run, so an earlier run
+cannot disable the current run's legacy fallback. A visible wrapper owns its nested
+steps' headline. Canonical summary (only without status), a labeled subagent,
+metadata, then a title supply bounded, redacted, single-line text. A default tool
+title is suppressed only when canonical status is present. Generic legacy
+row text is a fallback only when no canonical activity was supplied. A running headline
+ends in an ellipsis without a separate Running badge and uses its tool glyph
+(or terminal for command-bearing activity). Fast step changes dwell for three
+seconds; failure, scope changes and same-call status updates apply immediately.
+`ChatToolActivityHeadlineState` owns selection and dwell; `ToolActivityCard` owns
+the disposable one-shot refresh timer. This is source-derived behavior, not
+proof of pixel-identical rendering or complete cross-client transcript parity.
+
 The last transcript row keeps a 70-pixel bottom inset above the composer: the
 64-pixel transcript fade plus 6 pixels, as in the web thread padding, so the
 settled tail is fully opaque. `ChatTranscriptFade` redirects only the bottom
@@ -714,8 +1070,11 @@ reply row ends it, while a replayed reply snapshot with unchanged text does not.
 A saved thought stays streaming until the turn ends, but only the reducer's
 active reasoning row shimmers. "Responding" appears only while the
 active reply is the newest row, so an earlier reply preamble does not relabel
-running tools. The footer shows the status and elapsed time on one line; the
-status trims before the elapsed time. When the phase changes, the old line rises
+running tools. The ordinary phase remains accessible but is visually represented
+by the claw, followed by compact output tokens and elapsed time (for example,
+`5.4k output tokens · 6m 28s`). Exceptional visible statuses retain their label;
+approval waits omit elapsed time. The accessible phase remains available even
+before timing or token details arrive. When a visible phase changes, the old line rises
 one line height and fades out while the new line rises in from below, in 220 ms,
 on composition visuals clipped to the row, so layout, focus and the XAML tree do
 not move. The leaving line rests hidden between swaps. A phase change during a
@@ -863,8 +1222,14 @@ rows moves the extent away from a followed tail. This correction waits for
 layout, a rendering boundary, and an idle scroll view. It adjusts the offset to
 the current extent without synchronously realizing another item. Initial,
 new-message and explicit jump navigation retain index-based brings.
-Streaming extent growth can also arm one correction per immutable transcript
-content revision while following more than one DIP away from the exact bottom.
+Extent growth can also arm a bounded number of corrections
+(`TailReflowCorrection.MaxGrowthCorrections`) per immutable transcript content
+revision or viewport resize while following more than one DIP away from the exact
+bottom. Rows realized after a resize, for example by a UI Automation scroll to the
+end at a new width, keep remeasuring with no new revision, so one credit is not
+always enough to reach the true end. Growth seen while a correction still waits
+for layout or rendering spends no credit, because that correction reads the
+newest extent when it dispatches.
 It cannot arm while a disclosure, keyboard reader, or pending reader bring owns
 the native anchor, even when the reader remains within the follow threshold.
 Typing and tail-visibility rerenders retain that revision. Correction-induced
@@ -873,15 +1238,21 @@ The correction's absolute target is applied after later layout, so streaming
 growth can surface transient views short of the tail before it lands. Until the
 correction completes, those views do not end follow; reader input still does.
 A correction that is already at the tail does not scroll. One that lands short
-re-corrects from the new geometry at most twice per content revision.
+re-corrects from the new geometry at most twice per content revision or viewport
+resize.
 Resizing does not itself start a bring, and this is not a continuous extent-follow loop. A correction does
 not start while initial positioning is still pending, so it cannot impose its
 follow requirement on that initial request. A reader who has scrolled up is not
 pulled back down. Pointer, keyboard, touch, and scrollbar interaction cancel
 pending navigation; follow state is then taken from the current position, so a
 click or key press at the tail keeps following new replies. The correction
-rechecks follow eligibility at dispatch so a newer UI Automation scroll-away also
-takes precedence. Session replacement, unload, and disposal fence late callbacks.
+rechecks follow eligibility at dispatch, so a UI Automation scroll-away beyond the
+follow threshold, made while no correction is pending and no sent message is
+landing, also takes precedence. UI Automation raises no input event, so a
+scroll-away made while a correction is still pending or in flight, or while a sent
+message is still landing, does not end follow, and the view can return to the
+tail (known limitation; the single scroll owner in #2126 is the structural fix).
+Session replacement, unload, and disposal fence late callbacks.
 Initial landing confirmation waits for the current tail item's native bring to
 complete and its layout to settle before retrying; missing events remain bounded.
 It schedules retries after the rendering callback returns and fences them against
@@ -956,8 +1327,21 @@ The 18-pixel working claw uses the upstream filled SVG paths, jaw pivot
 All twelve seeded one-shot surprise motions retain their upstream order,
 5% selection threshold and 4.8-second delay. `ChatWorkingClawMotion` is the pure
 motion table; `NativeWorkingClaw` owns native rendering and its unload cleanup.
-The row enters over 200 milliseconds and displays elapsed time plus known output
-tokens. Phase remains in its accessible name without a per-second live-region
+The row enters over 200 milliseconds and displays known compact output tokens
+before elapsed time, using lowercase `k` and uppercase `M`. The singular token
+label is localized separately. Formatting follows JavaScript binary64 rounding,
+including rounded thousand-to-million carry and billion suffixes. A sequenced
+unavailable usage report clears the current counter without letting an older
+report restore it. For a live-observed continuation, the timeline retains at most
+64 admitted per-run usage snapshots. The progress projection aggregates only
+identity-confirmed successful `sessions_yield` runs behind an observed request
+boundary with a positive timestamp; any unexplained run vetoes membership.
+Missing member usage stays unknown instead of guessing from session totals.
+History replacement preserves the existing timeline lifetime and usage fences.
+Historical totals cannot be reconstructed if their usage reports were never
+observed. Before tokens arrive, a known session/run pair uses the web's
+30-second working-phrase delay and 45-second deterministic cycle, with native
+resources in each supported locale. Phase remains in its accessible name without a per-second live-region
 announcement. Elapsed units, fallback-model status and incomplete-stream recovery
 copy use native localized resources. Shared recovery events carry a stable reason
 code so the native mapper does not translate arbitrary Gateway messages.
@@ -1076,6 +1460,22 @@ upgrade is required. Clicking a suggestion sends its displayed text through the
 normal chat send path. Copy uses the app's startup UI language and the existing
 Windows resource fallback, independently of the connected Gateway version.
 
+When the connected Gateway offers Ask OpenClaw, Workspace chat welcomes omit the
+**Check system health** starter, because the Ask OpenClaw tab on Home owns setup
+and repair. Chat surfaces outside Workspace keep all four prompts. When Ask OpenClaw
+hands off to an agent with its hatch draft, Workspace opens that agent's main
+chat and prefills the draft only if the same session is still showing and its
+composer is empty. Otherwise the draft is skipped and nothing is sent.
+
+The Ask OpenClaw tab renders on this same chat surface: the same timeline
+bubbles, assistant avatar, thinking row and composer as an agent chat, with the
+OpenClaw identity. Its composer is text only, with no attachments, voice, model
+or command controls, and Send stays disabled while a reply is pending. The
+helper's questions, wizard steps, hidden-value input and notices render as
+cards in the slot above the composer. The composer gives way to them when an
+answer must come from a card or a secret, and returns for free text. The tab
+shows no welcome starters or Environment and Workspace pickers.
+
 An authoritative empty chat also shows **Environment** and **Workspace** pickers
 above the writing surface. They use the same native toolbar chrome and searchable,
 single-selection flyouts as the model picker. Labels shrink at narrow widths;
@@ -1099,7 +1499,12 @@ the Gateway response, and only then sends the message. Abandoning an unsent draf
 creates no Gateway session. Drafts and explicit location choices survive composer
 remounts while the same Gateway client remains authoritative; switching Gateways
 discards those local identities. Older sessions and explicit forks do not inherit
-draft state. If `agents.list` is explicitly unsupported, new chats defer a
+draft state. Removing a session discards only its conversation draft and fences
+its pending pre-dispatch send; selecting it again starts with a fresh draft.
+Removing the active session also hides but retains the mounted composer host,
+preserving other conversations' drafts. Delayed voice and attachment
+completions follow the current local-to-Gateway draft mapping, and failed sends
+restore submitted text before any newer follow-up text. If `agents.list` is explicitly unsupported, new chats defer a
 Gateway-default `sessions.create` request until Send and use only its confirmed
 returned key. This compatibility path does not offer unverified location pickers.
 Discovery and preparation failures preserve the draft and attachments.
@@ -1147,6 +1552,34 @@ A completed `/new` request cannot override a newer session or page navigation;
 the successful session remains discoverable without pulling the user back into chat.
 
 Workspace's sidebar owns session selection; the composer has no session picker.
+Draft text and attachments belong to their conversation for the lifetime of the
+mounted chat host, unless that conversation is removed. Removing any session
+discards only its draft; removing the active session also hides the host,
+preserving drafts for other conversations. Switching conversations shows that conversation's draft,
+initially empty, and returning restores its unsent content. A new chat retains
+the same draft when its local identity becomes a Gateway session. Attachment
+picker and clipboard results are applied to the conversation active when the
+operation began, even if navigation changes before the result is ready. If a
+Gateway session already has a separate draft when the local identity is
+materialized, the drafts remain separate until the first message is accepted.
+Promotion then merges any remaining local follow-up text and attachments into
+the Gateway draft, preserving its existing content and attachments. Voice
+transcripts are applied to the conversation where recording began.
+Once Send is admitted locally, the submitted text and attachments leave the
+editor before any new-chat preparation and without waiting for the Gateway
+acknowledgement. This is a local presentation change, not confirmation of
+delivery. Lifecycle commands leave the editor only after they succeed. Text
+typed before the editor clears is kept; when it extends the submitted text, only
+the submitted prefix is removed. If the text was otherwise edited, it remains
+intact to avoid discarding the user's changes. A failed, refused or uncertain
+send, including failed new-chat preparation, restores its submitted
+text before any newer follow-up text, separated by a newline, and restores only
+submitted attachments still present at dispatch, ahead of later additions,
+always in the originating conversation. The attempted message also remains
+visible in its failed queue row. Cancelled lifecycle commands retain the
+original input. Legacy WebChat mode keeps
+the native composer mounted while any
+conversation has a draft or a send is active.
 The footer has a leading Attach ("+") action followed by the Node Sandbox shield,
 one model-name picker, and quiet secondary actions beside the primary
 Send/Stop action. Every control stays
@@ -1194,10 +1627,17 @@ the context snapshot, stale session-list counters never fill its missing fields.
 Without message usage, the whole session measurement is used. Header and counter
 columns wrap and grow vertically for translated or enlarged text. The value-equal
 indicator component keeps its arc geometry when only the draft changes.
+Below the latest-run values, a divider heads a "Tokens per second" section: one 12px
+line with the current rate, the mean (μ) and the 95th percentile (p95) over recent
+model calls in this session, with `~` marking the live characters-per-token estimate
+while a turn streams and the unavailable-value placeholder before the first sample.
+It subscribes to the provider's throughput notifications, so a streamed reply updates
+the open popover without re-rendering the transcript.
 The web popover's cost
 and plan-usage sections need Gateway data this client does not receive, so they are
 omitted. The ring is hidden when the context window size is unknown. There is no
-separate throughput or context strip below the composer.
+separate throughput or context strip below the composer; throughput lives in this
+popover.
 
 The context ring shows the latest assistant request measurement, not
 the sum of overlapping requests. Newer session snapshots may lower that value,
@@ -1399,10 +1839,16 @@ the existing sanitization policy.
 
 Assistant links follow the web chat's anchor policy: Markdown links, bare
 `http(s)://` and `www.` URLs become native WinUI hyperlinks in the Windows
-accent color without an underline, and open in the default browser. Inline
+accent color without an underline. Plain clicks route through the side-panel
+link reader/browser policy; modifier-clicks, middle-clicks and the external-
+browser setting use the default browser. Right-click a web link, or focus it
+and press Shift+F10, to choose the side panel, default browser or copy its
+address rather than its display text. File previews and downloads keep their
+separate actions. Inline
 code keeps its monospace run. A text highlighter uses the
 `ControlFillColorSecondary` color for the chat element's theme, even when it
-differs from the app theme. High Contrast keeps system styling.
+differs from the app theme; a Gateway theme paints that chip with its `InlineCode`
+color for the chat's own mode. High Contrast keeps system styling.
 A rounded, bordered chip like the web needs a Reactor inline-code hook. Only
 absolute http/https destinations survive sanitization (Reactor additionally
 admits only http/https/mailto); any other scheme, relative path or image stays
@@ -1495,3 +1941,161 @@ and [message-footer disclosure](https://github.com/openclaw/openclaw/blob/be1e36
 
 The web's GitHub mark and issue/pull-request chips need a custom link renderer
 and remain a follow-up.
+
+### Session details card
+
+The title bar's **Details** toggle opens a **Session details** card at the
+conversation's right edge. It is separate from the **Tool details** tab in the
+conversation side panel. The toggle sits before the side-panel controls and
+uses **Details** as its tooltip and accessible name. While a side panel is open
+beside the conversation, the toggle stays over the conversation instead of the
+panel: `WorkspaceTitleRow` right-aligns it with the card's 13-DIP inset at the
+conversation's edge and moves its title-bar hit target with it, following the
+panel as it opens, closes or resizes, like the web toggle in the conversation
+header. Its 16-pixel icon is a
+filled rendering of the web glyph. `ChatTitleBarToggleStyle` draws the hover,
+pressed and checked fill as a 28-DIP square with an 8-pixel corner radius
+inside the 40-DIP target, like the web's 28-pixel header controls, using the
+chat hover and selected-tab brushes. The toggle shows only while chat is shown,
+the side panel does not cover the conversation, and, as on the web, the session
+has known details: a repository or branch on the chat thread,
+or a loaded section with something to show. That means people besides the
+viewer, nonzero diff counts, subagents (including live ones the roster has not
+listed yet), running processes, outputs or a dashboard, a task progress card or
+its denial, or automations or their denial. A side panel that covers the
+conversation hides the card and the toggle but keeps the reader's choice.
+
+A conversation area at least 1141 DIPs wide (768 + 2 × 30 + 313) docks the card
+by default in a trailing 313-DIP column ending 8 DIPs above the bottom, and the
+toggle hides and shows it. A narrower conversation floats the card only after
+an explicit open: it is raised with a `ThemeShadow` and, except on the welcome
+screen, ends 8 DIPs above the chat footer: the composer and any questions,
+queued messages, provider review or panel pills stacked above it. The web card
+likewise ends above its chat footer, which holds the composer, questions and
+queue; the web shows activity pills only on mobile. Both placements start 8
+DIPs below the title-bar row or the conversation top, whichever is further
+down, so the card never covers its toggle. The web measures from its
+conversation bounds because its toggle sits in the conversation header. The
+card is 300 DIPs wide,
+or the conversation width minus 21 DIPs when that is smaller, and sits 13 DIPs
+from the right edge, with an 8-pixel corner radius, opaque
+`ChatSessionDetailsSurfaceBrush` fill and a 1-pixel `ChatStrokeBrush` border.
+Docked and floating cards share this surface, as on the web. Selecting another session restarts automatic
+placement. Leaving chat forgets an explicit open but keeps a dismissal.
+
+An outside press closes only a floating card. Escape closes a floating card,
+or a docked card that holds focus, after the focused control has had a chance
+to handle the key, then moves focus to the toggle. The card enters with a
+150-DIP slide and fade over 280 ms on its first opening in a mounted chat
+(unless the first measurement is narrow), after a pointer toggle, and when
+details arrive for a card that is waiting for them. Keyboard toggles and later
+automatic openings appear in place. Pointer toggles, outside presses and Escape
+close it with a slide and fade to the right over 280 ms; the docked column
+remains reserved until the motion completes. With Windows animations off, both
+opening and closing are immediate.
+
+The card lists People, Environment, Subagents, Processes, Outputs, Task
+progress and Automations, separated by 1-pixel `DividerStrokeColorDefaultBrush`
+dividers. People, Outputs and Task progress start collapsed; the others start
+expanded. Each header is a level-2 heading button named "Show {0}" or
+"Hide {0}" with the section title. It has a 13-point SemiBold title, an
+optional "·" and count, and a 12-pixel chevron while the section is collapsed,
+hovered or keyboard-focused. A collapsed header shows a short summary.
+Expansion and show-all choices are kept for each session and section.
+
+| Section | Rows and limits | Notes |
+|---|---|---|
+| People | Three avatars, or two and "+N", with name tooltips. Expanded: identified people, with the owner marked **Owner**; then "{0} more participants" for unlisted ones; then text rows, owner last, for an owner or creator named without an identity | Hidden when only the viewing user is listed. With no unlisted participants, help text reads "People: {0}." and a collapsed header counts more than three identified people |
+| Environment | Repository and branch rows. Diff counts, "+N" in the success color and "−N" in the critical color, follow the branch row, or a **Changes** row when there is no branch | Hidden without a repository, branch or changes. As on the web, an execution node is not shown, because it cannot tell the Gateway host from another computer, and counts appear only when a finished diff has additions or deletions and no unavailable reason. A computing, timed-out or failed diff read shows no message and keeps the last counts. The collapsed summary shows the branch |
+| Subagents | Working, queued, then finished. Up to five individual rows; above five, one summary row opens the list. It shows up to four 20-DIP avatars, overlapping by 6 DIPs with a 1-DIP surface ring and no badge, then up to two status counts. Selecting an individual row opens that subagent. Running labels shimmer; individual avatars carry a spinner or check badge, and started rows show elapsed time | Summary "1 subagent running" or "{0} subagents running". "Some subagents may not be shown." only after a read confirms the roster is incomplete. Hidden with no subagents |
+| Processes | Running processes only. Three rows, then "Show {0} more". Help text "Started: …" | "The process list is incomplete." when truncated. Hidden when none run |
+| Outputs | Dashboard, when the session has one, followed by assistant artifacts. Four total rows, then **View all**. Selecting the dashboard opens its panel; selecting an artifact opens its preview | "More outputs may be available." when another page exists |
+| Task progress | Runtime status, safe Markdown, then steps with a check, spinner or muted pending icon, announced as Completed, In progress, Paused or Pending. An active or input-pending run keeps an in-progress step live; otherwise a saved in-progress step is paused | Collapsed by default with a step-count summary. Refresh and clear actions require advertised Gateway methods and operator write scope; clear uses the card revision |
+| Automations | This session's automations. Ten rows, then **Show more**. Paused jobs show a pause icon and failing ones a critical dot; trailing text is **Needs attention**, **Paused**, **Running** or the schedule, without its time zone as on the web. Help text "Next run: …" | "The automation list is incomplete." when partial |
+
+Row text truncates with an ellipsis. Trailing text, such as a schedule or
+elapsed time, takes at most 147 DIPs, the web's 55% of a full-width row, so it
+cannot hide the row's name.
+
+Unsupported and empty sections are hidden. A first-load section is also hidden
+until it has content; sections with retained content keep showing it while
+refreshing. People, Environment, Subagents, Processes and Outputs show their
+rows or nothing, never a load error. As on the web's desktop card, Task
+progress shows its card, or a polite live note "You don't have permission to
+view this." when access is denied. Only Automations shows "Loading…", "You
+don't have permission to view this.", "This information is unavailable." or
+"Couldn't load this information.", plus "The automation list is incomplete."
+when the list is partial. Its unavailable and failed states add **Try again**,
+which re-reads only Automations.
+
+The node, repository and branch come from the selected chat thread.
+`ChatSessionDetailsReader` loads the rest while the conversation is shown and
+the card is wanted, while the shared Subagents tab is presented, or while the
+session's environment is not yet known. It calls `sessions.describe`, pages
+`sessions.list` for subagents spawned by the
+session (keeping only the direct, non-archived subagents that
+`ChatSubagentPresentation.IsDirectSubagent` admits, the same rule as the pill
+and tab, so other spawned sessions are never counted), `sessions.diff` for uncommitted changes, `sessions.processes.list`,
+`artifacts.list` for assistant outputs, `progressCard.get` and `cron.list`
+filtered to the session and its binding agent, without filtering by the
+automation's execution owner. Scheduler inventory and matching session
+`cron-binding` events invalidate Automations. Each read needs an advertised method and an
+operator read, write or admin scope; task progress also needs board progress
+access. Section loads are read-only; explicit progress refresh and clear actions
+use advertised Gateway methods and the required scope/revision guards. At most four reads run at once,
+each limited to 15 seconds within a 30-second budget, and sections still
+loading at the deadline become unavailable. Results are fenced by thread,
+session, reset generation, connection and profile revision. While reads are
+active, session-list, progress-card and cron events coalesce and reload only
+the affected section after the active read completes. As on the web, a diff
+that the Gateway reports as computing is polled every 500 ms: each read polls
+up to five times, then the Diff section is read again. The last counts stay
+until a finished result arrives, and a failed diff read stays silent until the
+next read, such as when the card reopens.
+A `sessions.processes.changed` event for the session, matched by agent-scoped
+key, invalidates Processes only. Because the Gateway may drop that event,
+Processes are also re-read one minute after each read while those conditions hold,
+including a read cut off by the 30-second budget
+(`OPENCLAW_SESSION_DETAILS_PROCESS_REFRESH_MS`, at least 250 ms, overrides the
+interval). As on the web, a failed re-read keeps the last rows, while a denial
+or missing method clears them and stops polling until another read. A response
+for a different session ID clears the rows.
+
+`ChatDashboardBinding` separately probes the session board to expose the
+Dashboard output row. Automatic reveal still follows the panel's passive
+reveal and dismissal rules.
+
+These rules follow the pinned web
+[card geometry](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L10-L14),
+[card top](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L133-L137),
+[floating bottom](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L140-L160),
+[chat footer](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/chat-view.tsx#L649-L679),
+[mobile-only activity pills](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/chat-view.tsx#L167-L171),
+[toggle and dismissal](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details.tsx#L348-L398),
+[Details availability](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-content-presence.ts#L17-L35),
+[Details glyph](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-pane-header.tsx#L63-L71),
+[header toggle](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/styles/chat/startup-layout.css#L523-L555),
+[environment host](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-environment.tsx#L45-L48),
+[environment changes](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-environment-data.ts#L46-L52),
+[diff polling](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-session-workspace-diff.ts#L99-L143),
+[desktop task progress](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-session.tsx#L687-L700)
+and [surface motion](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/styles/chat/details.css#L82-L143).
+Icon sources are listed in the
+[third-party notices](../src/OpenClaw.Tray.WinUI/THIRD_PARTY_NOTICES.md#chat-session-details-card),
+and the [fixture proof](GATEWAY_FIXTURE_TESTING.md#session-details-proof)
+covers the card end to end.
+
+Pull requests, the cached outputs count, the mobile layout
+and moving focus to the composer when the card's details disappear are not yet
+ported. Windows enters with a 150-DIP slide and fade on default easing and
+slides right while fading on pointer toggle, outside press or Escape; it keeps
+its docked shape until the 280 ms exit completes. A docked card also moves the
+chat: layout reserves the column as the card opens and releases it as the exit
+begins, and each chat slot (the transcript, questions, queue, review, pills and
+composer, not the theme artwork) starts at its old position, half the column
+(156.5 DIPs) away, and glides to its new one over the same 280 ms, so the chat
+slides left as the card arrives and back as it leaves. Keyboard openings,
+automatic re-openings and a resize that docks or floats an open card move the
+chat at once. Windows animations off makes both transitions immediate. The web slides in and out at its edge on
+`cubic-bezier(0.32, 0.72, 0, 1)`; reduced motion uses a 100 ms fade without
+translation.

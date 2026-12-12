@@ -45,7 +45,15 @@ public sealed record ReactorChatTimelineProps(
     IChatAgentAvatarImageSource? AssistantAvatarImageSource = null,
     ChatAgentPresentation? AssistantRosterAgent = null,
     bool ReducedMotion = false,
-    bool AdmitInitialEntrances = false);
+    bool AdmitInitialEntrances = false,
+    (string? SessionId, long ReplacementGeneration) HistoryNavigationScope = default,
+    Func<Uri, bool>? OnOpenInlineLink = null,
+    Func<bool>? OpenChatLinksExternally = null,
+    Func<Uri, CancellationToken, Task<ChatMarkdownPreviewResult?>>? LoadLinkPreview = null,
+    Func<Uri, bool>? CanLoadLinkPreview = null)
+{
+    internal ChatMarkdownLinkActionCallbacks? LinkActionCallbacks { get; init; }
+}
 
 /// <summary>
 /// Reactor-owned production timeline. Reactor's keyed ItemsView handles row
@@ -79,6 +87,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
         // Enter and exit can both arrive before the preceding state update renders.
         var hoverTarget = UseRef<string?>(null);
         var (focusedEntryKey, setFocusedEntryKey) = UseState<string?>(null);
+        var readingStream = UseRef<(string Key, string Name)?>(null);
         // Start from the parent's measured width, so a timeline mounted by the first send does not
         // lay out at a default width and then jump sideways once its own measurement arrives.
         var (viewportWidth, setViewportWidth) = UseState(props.ViewportWidth);
@@ -208,7 +217,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             setSpeakingEntryId(entry.Id);
             try
             {
-                await readAloud(StripMarkdownForSpeech(text));
+                await readAloud(text);
             }
             catch (Exception ex)
             {
@@ -252,8 +261,9 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
         // Existing rows never glide when a message arrives or a reply streams. Tail follow is
         // immediate; only newly admitted rows animate. Explicit reader reflows use CaptureAll.
         messageMotionScope.Current = rowScope;
+        var (physicalSessionId, replacementGeneration) = props.HistoryNavigationScope;
         var initialTailRequestKey =
-            $"{props.Timeline.SessionId ?? "none"}|{props.Timeline.TimelineGeneration}|{props.HistoryRevision}|{jumpRevision}";
+            $"{props.Timeline.SessionId ?? "none"}|{props.Timeline.TimelineGeneration}|{physicalSessionId}|{replacementGeneration}|{jumpRevision}";
         var displayedTailKey = rows.Count > 0 ? rows[^1].Key : null;
         var contentRevision = props.Timeline.Entries;
         if (atTail)
@@ -314,7 +324,29 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                     .Set("ItemContainerSelectedPointerOverBackground", Theme.Ref("SubtleFillColorTransparentBrush"))
                     .Set("ItemContainerSelectedPressedBackground", Theme.Ref("SubtleFillColorTransparentBrush"))
                     .Set("ItemContainerSelectedInnerBorderBrush", Theme.Ref("SubtleFillColorTransparentBrush")))
-                .IsTabStop(false)
+                .IsTabStop(row.Entry?.Kind is ChatTimelineItemKind.User or ChatTimelineItemKind.Assistant)
+                // Do not restart speech on every token. Refocusing reads the latest text;
+                // the final answer replaces the snapshot even if focus stays on the row.
+                .AutomationName(row.Entry?.IsStreaming == true && readingStream.Current is { } reading && reading.Key == row.Key
+                    ? reading.Name : MessageName(row))
+                .OnGotFocus((sender, args) =>
+                {
+                    if (ReferenceEquals(sender, args.OriginalSource))
+                    {
+                        if (row.Entry?.IsStreaming == true)
+                            readingStream.Current = (row.Key, AutomationProperties.GetName((DependencyObject)sender));
+                        setFocusedEntryKey(row.Key);
+                    }
+                })
+                .OnLostFocus((sender, args) =>
+                {
+                    if (ReferenceEquals(sender, args.OriginalSource))
+                    {
+                        if (readingStream.Current?.Key == row.Key)
+                            readingStream.Current = null;
+                        setFocusedEntryKey(null);
+                    }
+                })
                 .Set(itemContainer =>
                 {
                     itemContainer.IsSelected = false;
@@ -489,6 +521,17 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             runWorking: props.Timeline.ShowThinkingIndicator || props.Timeline.RunProgress is not null,
             session: props.Timeline.Session,
             showToolCalls: props.Timeline.ShowToolCalls);
+        var activeRunId = props.Timeline.RunProgress?.RunId ?? props.Timeline.Session?.LastRunId;
+        var visibleCurrentCalls = ChatToolActivityHeadlineState.CurrentTools(chronologicalEntries, activeRunId)
+            .Select(tool => tool.Id).ToHashSet(StringComparer.Ordinal);
+        var activityOwner = projectedRows.LastOrDefault(row =>
+        {
+            if (row.IsCompletedWork) return false;
+            var tools = row.Entry is { Kind: ChatTimelineItemKind.ToolCall } single ? new[] { single } : row.Tools;
+            return tools.Any(tool => visibleCurrentCalls.Contains(tool.Id));
+        });
+        var activityKey = activityOwner?.Key;
+        props = props with { Timeline = props.Timeline with { ActiveToolActivityKey = activityKey } };
         var assistantRunPositions = ChatTimelineAssistantRuns.Describe(
             projectedRows,
             entry => entry.Presentation ?? props.Timeline.EntryMetadata?.GetValueOrDefault(entry.Id)?.Presentation,
@@ -716,7 +759,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             .Padding(12, 8)
             .Margin(ChatVisuals.Gutter(viewportWidth) + ChatVisuals.ProseInset, 8)
             .MaxWidth(ChatVisuals.ReadingWidth)
-            .CornerRadius(8)
+            .ThemedCorner(8)
             .Background(Theme.Ref("CardBackgroundFillColorDefaultBrush"))
             .HAlign(HorizontalAlignment.Stretch)
             .AutomationId("ChatHistoryFailedStatus")
@@ -742,7 +785,9 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
     private static Element BuildThinking(ReactorTimelineRow row)
     {
         if (row.Props.Timeline.RunProgress is { } progress)
-            return Component<ReactorRunProgress, ReactorRunProgressProps>(new(progress));
+            return Component<ReactorChatSubagentWait, ReactorChatSubagentWaitProps>(
+                new(progress, row.Props.Timeline.CanOpenHandoffSession, row.Props.Timeline.OnOpenSession,
+                    row.Props.Timeline.SessionId));
         var format = LocalizedOrDefault("Chat_Timeline_AssistantThinkingFormat", "{0} is thinking…");
         return ChatMotion.Host(Text(
                 string.Format(format, row.Props.Timeline.AssistantSenderLabel),
@@ -781,7 +826,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                 includeAvatar),
             ChatTimelineItemKind.ToolCall => ToolCallCardRenderer.BuildStandalone(row.Props.Timeline, entry),
             ChatTimelineItemKind.Reasoning => Component<ReactorReasoningDisclosure, ReactorReasoningDisclosureProps>(new(
-                    row.Props.Timeline, entry,
+                    row.Props.Timeline, entry, row.Props,
                     ChatReasoningPresentation.IsActive(entry, row.Props.Timeline.ReasoningStream,
                         row.Props.Timeline.ActiveReasoningId)))
                 // Like tool rows, collapse-all remounts the disclosure so its local open state resets too.
@@ -799,6 +844,23 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             .OnPointerExited((_, _) => setEntryHovered(row.Key, false))
             .OnGotFocus((_, _) => setFocusedEntryKey(row.Key))
             .OnLostFocus((_, _) => setFocusedEntryKey(null));
+    }
+
+    private static string MessageName(ReactorTimelineRow row)
+    {
+        if (row.Entry is not { } entry)
+            return string.Empty;
+        ChatEntryMetadata? metadata = null;
+        row.Props.Timeline.EntryMetadata?.TryGetValue(entry.Id, out metadata);
+        if (entry.Kind == ChatTimelineItemKind.User)
+        {
+            var (text, attachments) = ParseAttachments(entry.Text);
+            return $"{row.Props.Timeline.UserSenderLabel}: {BuildAccessibleUserText(text,
+                metadata?.Attachments is { Count: > 0 } structured ? structured : attachments)}";
+        }
+        return entry.Kind == ChatTimelineItemKind.Assistant
+            ? $"{row.Props.AssistantIdentity?.DisplayName ?? row.Props.Timeline.AssistantSenderLabel}: {BuildAccessibleAssistantText(entry.Text, metadata?.AssistantContent)}"
+            : string.Empty;
     }
 
     private static Element BuildUser(
@@ -827,12 +889,19 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                 // Natural font metrics scale with accessibility text size and add no trailing leading.
                 .LineHeight(0)
                 .Set(block => block.LineStackingStrategy = LineStackingStrategy.MaxHeight)
-                .IsTextSelectionEnabled(true));
+                .IsTextSelectionEnabled(true)
+                // The bubble is outside the Markdown restyle pass, so it follows a theme switch while mounted.
+                .OnMountAdd(control => ChatThemeChanges.Watch(control, () => ChatVisuals.ApplyBodyFont(control)))
+                .OnUnmountAdd(control =>
+                {
+                    ChatThemeChanges.Unwatch(control);
+                    ChatVisuals.ClearFontRole(control);
+                }));
         }
 
         var bubble = Border(VStack(8, content.ToArray()))
             .Background(Theme.Ref("ChatUserBrush"))
-            .CornerRadius(ChatVisuals.SurfaceRadius)
+            .ThemedCorner(() => ChatVisuals.SurfaceRadius)
             .Padding(16, 12)
             .MaxWidth(720)
             .HAlign(HorizontalAlignment.Right);
@@ -867,7 +936,12 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
         var content = new List<Element>();
         ChatEntryMetadata? metadata = null;
         if (!string.IsNullOrWhiteSpace(entry.Text))
-            content.Add(BuildSafeMarkdown(entry.Text, row.Props.TryCopyText));
+            content.Add(BuildSafeMarkdown(entry.Text, row.Props.TryCopyText,
+                onOpenInlineLink: row.Props.OnOpenInlineLink,
+                openChatLinksExternally: row.Props.OpenChatLinksExternally,
+                loadLinkPreview: row.Props.LoadLinkPreview,
+                canLoadLinkPreview: row.Props.CanLoadLinkPreview,
+                linkActionCallbacks: row.Props.LinkActionCallbacks));
         if (row.Props.Timeline.EntryMetadata?.TryGetValue(entry.Id, out var resolvedMetadata) == true)
             metadata = resolvedMetadata;
         if (metadata?.AssistantContent is { Media.Count: > 0 } assistantContent)
@@ -929,7 +1003,10 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                     .Grid(column: 2))
             .Margin(0, row.IsAssistantRunStart ? turnInset : 4, 0, row.IsAssistantRunEnd ? turnInset : 4)
             .HAlign(HorizontalAlignment.Stretch)
-            .AutomationName($"{row.Props.AssistantIdentity?.DisplayName ?? row.Props.Timeline.AssistantSenderLabel}: {BuildAccessibleAssistantText(entry.Text, metadata?.AssistantContent)}");
+            // Narration in expanded work has no ItemContainer of its own.
+            .IsTabStop(row.IsWorkEntry)
+            .Set(grid => grid.UseSystemFocusVisuals = row.IsWorkEntry)
+            .AutomationName(row.IsWorkEntry ? MessageName(row) : string.Empty);
     }
 
     private static string BuildAccessibleAssistantText(
@@ -976,23 +1053,32 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
 
     // Links follow the web chat: http/https anchors (including bare and www.
     // URLs) are real WinUI hyperlinks in the Windows accent color, without an
-    // underline, that open in the default browser. Reactor admits only http/https/mailto; any other
-    // scheme renders as plain label text. Images and raw HTML stay inert.
+    // underline. ChatMarkdownLinkActions routes them to the side panel or default
+    // browser. Reactor admits only http/https/mailto; other schemes render as
+    // plain label text. Images and raw HTML stay inert.
     // Realized rows refresh on every streamed delta; the component's props gate skips
     // sanitizing, parsing and rebuilding messages whose text has not changed.
     internal static Element BuildSafeMarkdown(
-        string? text, Func<string, bool>? tryCopy = null, bool compactSecondaryReading = false) =>
-        Component<ChatMarkdownView, ChatMarkdownProps>(new(text, tryCopy, compactSecondaryReading));
+        string? text, Func<string, bool>? tryCopy = null, bool compactSecondaryReading = false,
+        Func<Uri, bool>? onOpenInlineLink = null, Func<bool>? openChatLinksExternally = null,
+        Func<Uri, CancellationToken, Task<ChatMarkdownPreviewResult?>>? loadLinkPreview = null,
+        Func<Uri, bool>? canLoadLinkPreview = null,
+        ChatMarkdownLinkActionCallbacks? linkActionCallbacks = null) =>
+        Component<ChatMarkdownView, ChatMarkdownProps>(
+            new(text, tryCopy, compactSecondaryReading, onOpenInlineLink, openChatLinksExternally,
+                loadLinkPreview, canLoadLinkPreview, linkActionCallbacks));
 
-    internal static Element RenderSafeMarkdown(string? text, Func<string, bool>? tryCopy, bool compactSecondaryReading)
+    internal static Element RenderSafeMarkdown(string? text, Func<string, bool>? tryCopy, bool compactSecondaryReading,
+        ChatMarkdownLinkActions links)
     {
         var sanitized = ChatMarkdownSanitizer.Sanitize(text ?? string.Empty, preserveWebLinks: true);
         var parts = ChatMarkdownDisclosures.Parse(sanitized);
         return ChatMarkdownPresentation.Disclosures(
-            parts, markdown => BuildInertMarkdown(markdown, tryCopy, compactSecondaryReading));
+            parts, markdown => BuildInertMarkdown(markdown, tryCopy, compactSecondaryReading, links));
     }
 
-    private static Element BuildInertMarkdown(string text, Func<string, bool>? tryCopy, bool compactSecondaryReading)
+    private static Element BuildInertMarkdown(string text, Func<string, bool>? tryCopy, bool compactSecondaryReading,
+        ChatMarkdownLinkActions links)
     {
         var options = new MarkdownOptions
         {
@@ -1020,8 +1106,10 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
 
         return ChatMarkdownPresentation.WithInlineStyling(
             ChatMarkdownPresentation.MessageBlocks(
-                Microsoft.UI.Reactor.Advanced.Factories.Markdown(text, options), compactSecondaryReading),
-            compactSecondaryReading);
+                Microsoft.UI.Reactor.Advanced.Factories.Markdown(text, options), compactSecondaryReading, links),
+            compactSecondaryReading)
+            .OnMountAdd(ChatMarkdownLinkActions.Attach)
+            .OnUnmountAdd(ChatMarkdownLinkActions.Detach);
     }
 
     private static Element InertText(string label, bool compactSecondaryReading) =>
@@ -1190,7 +1278,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             return Viewbox(Border(Empty())
                     .Background(new ImageBrush { ImageSource = bitmap, Stretch = Stretch.Uniform })
                     .Size(pixelWidth * scale, pixelHeight * scale)
-                    .CornerRadius(8))
+                    .ThemedCorner(8))
                 .Set(viewbox =>
                 {
                     viewbox.Stretch = Stretch.Uniform;
@@ -1211,7 +1299,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             .Center();
         var glyphBackground = Border(glyph)
             .Size(32, 32)
-            .CornerRadius(6)
+            .ThemedCorner(6)
             .Background(Theme.Ref("SubtleFillColorSecondaryBrush"));
         var name = Text(
                 attachment.DisplayFileName,
@@ -1238,7 +1326,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                 glyphBackground.Margin(0, 0, 8, 0).Grid(column: 0),
                 VStack(4, name, mimeType).Grid(column: 1)))
             .Padding(8)
-            .CornerRadius(8)
+            .ThemedCorner(8)
             .BorderThickness(1)
             .BorderBrush(Theme.Ref("ChatStrokeBrush"))
             .Background(Theme.Ref("ChatCardBrush"))
@@ -1265,14 +1353,20 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
     }
 
     internal static Element BuildReasoning(ChatTimelineItem entry, bool active, bool expanded, Action<bool> onExpanded,
-        bool revealDetails = false, bool closing = false)
+        ReactorChatTimelineProps chatProps, bool revealDetails = false, bool closing = false)
     {
         var header = LocalizedOrDefault("Chat_Run_Thinking", "Thinking");
         // Like a tool row, the Expander carries only the header and the thought renders below it.
         // It is built only while it shows, grows open when the reader opens it, and shrinks away
         // on close, so the rows below follow with layout instead of the stock content slide.
         Element details = expanded || closing
-            ? ChatMotion.Host(ScrollViewer(BuildSafeMarkdown(entry.Text, compactSecondaryReading: true))
+            ? ChatMotion.Host(ScrollViewer(BuildSafeMarkdown(entry.Text, chatProps.TryCopyText,
+                    compactSecondaryReading: true,
+                    onOpenInlineLink: chatProps.OnOpenInlineLink,
+                    openChatLinksExternally: chatProps.OpenChatLinksExternally,
+                    loadLinkPreview: chatProps.LoadLinkPreview,
+                    canLoadLinkPreview: chatProps.CanLoadLinkPreview,
+                    linkActionCallbacks: chatProps.LinkActionCallbacks))
                     .MaxHeight(240).Margin(ChatVisuals.ToolRowTitleInset, 4, 0, 8)
                     .Set(scroll => scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled))
                 .ExpandOnMount(ChatMotion.DisclosureRevealMilliseconds, revealDetails && expanded)
@@ -1366,7 +1460,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                 "ControlStrokeColorDefaultBrush",
                 Color.FromArgb(0x40, 0x80, 0x80, 0x80)))
             .BorderThickness(1)
-            .CornerRadius(12);
+            .ThemedCorner(12);
     }
 
     private static void AddPermissionDetails(List<Element> children, string detail)
@@ -1382,7 +1476,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             .FontFamily(new FontFamily("Cascadia Code, Consolas"))
             .IsTextSelectionEnabled(true))
             .Padding(10, 8)
-            .CornerRadius(6)
+            .ThemedCorner(6)
             .Background(BrushFor(
                 "SubtleFillColorSecondaryBrush",
                 Color.FromArgb(0x24, 0x80, 0x80, 0x80)))
@@ -1421,7 +1515,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             .Margin(0, 8)
             .Padding(12, 8)
             .HAlign(HorizontalAlignment.Center)
-            .CornerRadius(12)
+            .ThemedCorner(12)
             .Background(Theme.Ref(isError ? "SystemFillColorCriticalBackgroundBrush" : "SubtleFillColorTertiaryBrush"));
     }
 
@@ -1508,15 +1602,6 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
         }
 
         return new SolidColorBrush(fallback);
-    }
-
-    private static string StripMarkdownForSpeech(string text)
-    {
-        var result = System.Text.RegularExpressions.Regex.Replace(text, @"```[\s\S]*?```", " code block ");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"`([^`]+)`", "$1");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"!\[[^\]]*\]\([^)]*\)", " image ");
-        result = System.Text.RegularExpressions.Regex.Replace(result, @"\[([^\]]+)\]\([^)]*\)", "$1");
-        return System.Text.RegularExpressions.Regex.Replace(result, @"[*_#>]+", " ");
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], BitmapImage>
@@ -1607,7 +1692,7 @@ internal enum ReactorTimelineRowKind
 }
 
 internal sealed record ReactorReasoningDisclosureProps(
-    ChatTimelinePresentationContext Timeline, ChatTimelineItem Entry, bool Active);
+    ChatTimelinePresentationContext Timeline, ChatTimelineItem Entry, ReactorChatTimelineProps ChatProps, bool Active);
 
 /// <summary>
 /// Thinking disclosure styled like a tool row: a leading chevron that reflects the open state.
@@ -1663,6 +1748,6 @@ internal sealed class ReactorReasoningDisclosure : Component<ReactorReasoningDis
             }
             setLocalExpanded(value);
             setRenderVersion(++renderVersion.Current);
-        }, revealDetails.Current && !reducedMotion, closing.Current);
+        }, Props.ChatProps, revealDetails.Current && !reducedMotion, closing.Current);
     }
 }

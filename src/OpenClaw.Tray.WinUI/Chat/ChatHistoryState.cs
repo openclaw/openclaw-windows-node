@@ -63,18 +63,24 @@ internal sealed class ChatHistoryState
             threadId,
             _connectionGeneration,
             resetGeneration,
-            GetReplacementGeneration(threadId));
+            GetReplacementGeneration(threadId),
+            ResolveSessionId(threadId));
 
     internal ChatHistoryCommitToken BeginReplacement(
         string threadId,
         long resetGeneration)
+    {
+        InvalidateHistory(threadId);
+        return CreateCommitToken(threadId, resetGeneration);
+    }
+
+    private void InvalidateHistory(string threadId)
     {
         _replacementGenerations[threadId] =
             GetReplacementGeneration(threadId) + 1;
         _loadedThreads.Remove(threadId);
         _failedThreads.Remove(threadId);
         _olderPages.Remove(threadId);
-        return CreateCommitToken(threadId, resetGeneration);
     }
 
     internal bool TryBegin(
@@ -185,8 +191,9 @@ internal sealed class ChatHistoryState
         return oldSessionId;
     }
 
-    internal void SeedSessionIds(IEnumerable<SessionInfo> sessions)
+    internal IReadOnlyList<(string ThreadId, string PreviousSessionId, string SessionId)> SeedSessionIds(IEnumerable<SessionInfo> sessions)
     {
+        List<(string ThreadId, string PreviousSessionId, string SessionId)>? replaced = null;
         foreach (var session in sessions)
         {
             if (string.IsNullOrWhiteSpace(session.Key) ||
@@ -205,9 +212,16 @@ internal sealed class ChatHistoryState
             {
                 continue;
             }
+            // Invalidate outstanding reads at acknowledgment, even when no run is tracked.
+            if (_sessionIds.TryGetValue(session.Key, out var previous) && previous != session.SessionId)
+            {
+                InvalidateHistory(session.Key);
+                (replaced ??= []).Add((session.Key, previous, session.SessionId));
+            }
             _sessionIds[session.Key] = session.SessionId;
             _resetClearedSessionIds.Remove(session.Key);
         }
+        return replaced ?? [];
     }
 
     private long GetReplacementGeneration(string threadId) =>
@@ -219,12 +233,33 @@ internal sealed class ChatHistoryState
     /// The same successful call seen live and in history keeps whichever copy carried result details,
     /// so a reload never turns exact line counts into argument-derived ones.
     /// </summary>
-    internal static ChatTimelineItem KeepToolResultFacts(ChatTimelineItem target, ChatTimelineItem source) =>
-        target is { Kind: ChatTimelineItemKind.ToolCall, ToolResult: ChatToolCallStatus.Success, ToolResultDiffFacts: null } &&
-        source is { Kind: ChatTimelineItemKind.ToolCall, ToolResult: ChatToolCallStatus.Success, ToolResultDiffFacts: { } facts } &&
-        target.ToolCallId is { Length: > 0 } callId && callId == source.ToolCallId
-            ? target with { ToolResultDiffFacts = facts }
-            : target;
+    internal static ChatTimelineItem KeepToolResultFacts(ChatTimelineItem target, ChatTimelineItem source)
+    {
+        if (target.Kind != ChatTimelineItemKind.ToolCall || source.Kind != ChatTimelineItemKind.ToolCall ||
+            target.ToolCallId is not { Length: > 0 } callId || callId != source.ToolCallId ||
+            target.ToolRunId is { } targetRun && source.ToolRunId is { } sourceRun && targetRun != sourceRun)
+            return target;
+        // Callers already matched the history row by its message/sequence/timestamp identity.
+        // Older history may omit a run, but activity still requires exact run correlation.
+        if (target.ToolRunId == source.ToolRunId)
+        {
+            var activity = ChatToolActivityFacts.Merge(source.ToolActivityFacts, target.ToolActivityFacts);
+            if (activity != target.ToolActivityFacts)
+                target = target with { ToolActivityFacts = activity };
+        }
+        return target.ToolResult == ChatToolCallStatus.Success && target.ToolResultDiffFacts is null &&
+            source is { ToolResult: ChatToolCallStatus.Success, ToolResultDiffFacts: { } facts }
+                ? target with { ToolResultDiffFacts = facts } : target;
+    }
+
+    // A repeated message with its own Gateway identity is distinct, even with the same text and time.
+    private static bool HasConflictingMessageIdentity(ChatEntryMetadata? live, ChatEntryMetadata? history) =>
+        (live?.GatewayMessageId is { Length: > 0 } liveId &&
+         history?.GatewayMessageId is { Length: > 0 } historyId &&
+         !string.Equals(liveId, historyId, StringComparison.Ordinal)) ||
+        (live?.OpenClawSeq is { } liveSeq &&
+         history?.OpenClawSeq is { } historySeq &&
+         liveSeq != historySeq);
 
     internal static (ChatTimelineState Timeline, Dictionary<string, ChatEntryMetadata> Metadata)
         PrependOlderPage(ChatHistoryRebuildPlan plan, ChatTimelineState prior,
@@ -251,14 +286,22 @@ internal sealed class ChatHistoryState
                     new ChatToolStartEvent(entry.Text, toolName, entry.ToolArgs, callId,
                         IdentityStrength: entry.ToolIdentityStrength, RunId: runId,
                         HandoffInput: entry.HandoffInput, InputDetails: entry.ToolInputDetails,
-                        ParentCallId: entry.ToolParentCallId));
+                        ParentCallId: entry.ToolParentCallId, ActivityFacts: entry.ToolActivityFacts));
                 entries.Add(KeepToolResultFacts(enriched.Entries.Single(), entry));
                 reunitedTools.Add(current.Id);
+                if (detail is not null &&
+                    (detail.HandoffStartTimestampMs is not null || detail.HandoffStartFromProducer))
+                {
+                    var liveMetadata = metadata.GetValueOrDefault(current.Id) ?? new(null, null);
+                    metadata[current.Id] = liveMetadata.MergeHandoffTimingFrom(detail);
+                }
                 continue;
             }
             if (detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
                 existing.Kind == entry.Kind && existing.Text == entry.Text &&
-                priorMetadata.TryGetValue(existing.Id, out var existingDetail) && existingDetail.Timestamp == timestamp))
+                priorMetadata.TryGetValue(existing.Id, out var existingDetail) &&
+                existingDetail.Timestamp == timestamp &&
+                !HasConflictingMessageIdentity(existingDetail, detail)))
                 continue;
             var id = $"e{nextId++}";
             entries.Add(entry with { Id = id });
@@ -286,6 +329,9 @@ internal sealed class ChatHistoryState
             StringComparer.Ordinal);
         if (prior.Entries.Count == 0 && !prior.TurnActive && prior.TurnStartedAt is null && prior.RunUsage is null)
             return (rebuilt, rebuiltMetadata);
+        var hasEarlierHistory = plan.OlderCursor is not null || plan.OlderMessageId is not null;
+        if (hasEarlierHistory && prior.Entries.Count > 0)
+            (rebuilt, rebuiltMetadata) = PreserveWindowEntryIds(rebuilt, rebuiltMetadata, prior, priorMetadata);
 
         static string ContentKey(ChatTimelineItemKind kind, string text) =>
             $"{kind}|{text}";
@@ -360,6 +406,21 @@ internal sealed class ChatHistoryState
             };
         }
 
+        void PreserveTranscriptRun(ChatTimelineItem historyEntry, ChatEntryMetadata? liveMetadata)
+        {
+            if (historyEntry.Kind == ChatTimelineItemKind.Assistant &&
+                liveMetadata is { TranscriptSessionId: { } sessionId, TranscriptRunId: { } runId, OpenClawSeq: { } sequence } &&
+                plan.SessionId == sessionId &&
+                rebuiltMetadata.TryGetValue(historyEntry.Id, out var historyMetadata) &&
+                historyMetadata.OpenClawSeq == sequence &&
+                (historyMetadata.Presentation?.RunId is null || historyMetadata.Presentation.RunId == runId))
+                rebuiltMetadata[historyEntry.Id] = historyMetadata with
+                {
+                    TranscriptSessionId = sessionId,
+                    TranscriptRunId = runId,
+                };
+        }
+
         var existingIds = rebuilt.Entries
             .Select(entry => entry.Id)
             .ToHashSet(StringComparer.Ordinal);
@@ -374,6 +435,9 @@ internal sealed class ChatHistoryState
             .Max();
         var nextId = Math.Max(rebuilt.NextId, maxSuffix + 1);
         var entries = rebuilt.Entries.ToBuilder();
+        var oldestHistorySequence = rebuiltMetadata.Values.Select(metadata => metadata.OpenClawSeq)
+            .Where(sequence => sequence > 0).Min();
+        var retainedOlderRows = new List<ChatTimelineItem>();
         var remappedEntryIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var retainedPreambles = new HashSet<string>(StringComparer.Ordinal);
         var rebuiltTools = new Dictionary<(string CallId, string RunId), int>();
@@ -399,9 +463,38 @@ internal sealed class ChatHistoryState
                 entries.FindIndex(candidate => candidate.Id == historyEntry.Id) is >= 0 and var index)
                 entries[index] = merged;
         }
+        ChatTimelineItem ReserveEntry(ChatTimelineItem entry, ChatEntryMetadata? metadata)
+        {
+            var retained = entry;
+            if (existingIds.Contains(entry.Id))
+                retained = entry with { Id = $"e{nextId++}" };
+            else if (entry.Id.Length > 1 && entry.Id[0] == 'e' &&
+                     int.TryParse(entry.Id.AsSpan(1), out var suffix) && suffix >= nextId)
+                nextId = suffix + 1;
+            remappedEntryIds[entry.Id] = retained.Id;
+            existingIds.Add(retained.Id);
+            if (metadata is not null)
+                rebuiltMetadata[retained.Id] = metadata;
+            return retained;
+        }
+        void PreserveHandoffTiming(string historyEntryId, ChatEntryMetadata? liveMetadata)
+        {
+            if (liveMetadata is null ||
+                liveMetadata.HandoffStartTimestampMs is null && !liveMetadata.HandoffStartFromProducer)
+                return;
+
+            var historyMetadata = rebuiltMetadata.GetValueOrDefault(historyEntryId) ?? new(null, null);
+            rebuiltMetadata[historyEntryId] = historyMetadata.MergeHandoffTimingFrom(liveMetadata);
+        }
         foreach (var entry in prior.Entries)
         {
             priorMetadata.TryGetValue(entry.Id, out var metadata);
+            // A newest-window refresh cannot replace rows before its first persisted sequence.
+            if ((!authoritative || hasEarlierHistory) && metadata?.OpenClawSeq is > 0 and var seq && seq < oldestHistorySequence)
+            {
+                retainedOlderRows.Add(ReserveEntry(entry, metadata));
+                continue;
+            }
             if (entry.Kind == ChatTimelineItemKind.Assistant &&
                 entry.Presentation is { RunId: not null, StreamItemId: not null, MessageId: null, IsImported: false } progress &&
                 metadata?.GatewayMessageId is null && metadata?.OpenClawSeq is null &&
@@ -430,12 +523,14 @@ internal sealed class ChatHistoryState
                 if (persisted.ToolResult == ChatToolCallStatus.Interrupted &&
                     entry.ToolResult != ChatToolCallStatus.Interrupted)
                 {
-                    entries[toolIndex] = entry with { Id = persisted.Id };
+                    entries[toolIndex] = KeepToolResultFacts(entry with { Id = persisted.Id }, persisted);
                 }
                 else
                 {
                     entries[toolIndex] = KeepToolResultFacts(entries[toolIndex], entry);
                 }
+                if (entry.ToolName == "sessions_yield")
+                    PreserveHandoffTiming(persisted.Id, metadata);
                 // Live tool rows carry timestamps, so a same-label sibling must not content-match this row.
                 if (contentTimestamps.TryGetValue(ContentKey(persisted.Kind, persisted.Text), out var persistedTimes))
                     persistedTimes.RemoveAll(value => value.Entry.Id == persisted.Id);
@@ -446,6 +541,7 @@ internal sealed class ChatHistoryState
             {
                 remappedEntryIds[entry.Id] = matchingId.Id;
                 PreserveMatchedUsage(matchingId, entry.Kind, metadata);
+                PreserveTranscriptRun(matchingId, metadata);
                 PreserveToolResultFacts(matchingId, entry);
                 ConsumeAnyTimestamp(
                     contentTimestamps,
@@ -460,6 +556,7 @@ internal sealed class ChatHistoryState
             {
                 remappedEntryIds[entry.Id] = sequenceEntryId.Id;
                 PreserveMatchedUsage(sequenceEntryId, entry.Kind, metadata);
+                PreserveTranscriptRun(sequenceEntryId, metadata);
                 PreserveToolResultFacts(sequenceEntryId, entry);
                 ConsumeAnyTimestamp(
                     contentTimestamps,
@@ -485,7 +582,10 @@ internal sealed class ChatHistoryState
                 var match = rebuiltTimes.FindIndex(value =>
                     Math.Abs(value.Timestamp - priorSeconds) <= 2 &&
                     value.Entry.Presentation?.StreamItemId is null &&
-                    !HasConflictingToolIdentity(entry, value.Entry));
+                    !HasConflictingToolIdentity(entry, value.Entry) &&
+                    !HasConflictingMessageIdentity(
+                        metadata,
+                        rebuiltMetadata.GetValueOrDefault(value.Entry.Id)));
                 if (match >= 0)
                 {
                     remappedEntryIds[entry.Id] = rebuiltTimes[match].Entry.Id;
@@ -496,21 +596,12 @@ internal sealed class ChatHistoryState
                 }
             }
 
-            var entryToAdd = entry;
-            if (existingIds.Contains(entry.Id))
-                entryToAdd = entry with { Id = $"e{nextId++}" };
-            else if (entry.Id.Length > 1 &&
-                     entry.Id[0] == 'e' &&
-                     int.TryParse(entry.Id.AsSpan(1), out var suffix) &&
-                     suffix >= nextId)
-                nextId = suffix + 1;
+            var entryToAdd = ReserveEntry(entry, metadata);
             entries.Add(entryToAdd);
             if (entry.Kind == ChatTimelineItemKind.Assistant &&
                 entry.Presentation is { StreamItemId: not null, MessageId: null } &&
                 metadata?.OpenClawSeq is null)
                 retainedPreambles.Add(entry.Id);
-            remappedEntryIds[entry.Id] = entryToAdd.Id;
-            existingIds.Add(entryToAdd.Id);
             if (metadata?.Timestamp is { } addedTimestamp &&
                 addedTimestamp != default)
             {
@@ -531,9 +622,9 @@ internal sealed class ChatHistoryState
                     SequenceKey(entryToAdd.Kind, addedSequence),
                     entryToAdd);
             }
-            if (metadata is not null)
-                rebuiltMetadata[entryToAdd.Id] = metadata;
         }
+
+        entries.InsertRange(0, retainedOlderRows);
 
         // Unsaved commentary keeps its observed place between surviving rows,
         // rather than moving below a final answer introduced by history.
@@ -578,6 +669,7 @@ internal sealed class ChatHistoryState
                         : entries.Any(entry => entry.Id == pending) ? pending : null
                     : null,
                 RunUsage = prior.RunUsage,
+                ObservedRunUsage = prior.ObservedRunUsage,
                 PreambleSequences = prior.PreambleSequences,
                 ReasoningStream = prior.TurnActive && prior.ReasoningStream is { } reasoning
                     ? reasoning with
@@ -601,6 +693,65 @@ internal sealed class ChatHistoryState
         merged = ChatTimelineReducer.RebuildActiveToolTracking(merged);
         merged = ChatReasoningPresentation.Reconcile(merged, rebuiltMetadata);
         return (merged, rebuiltMetadata);
+    }
+
+    // Reactor's keyed ItemsView and native scroll anchor must still identify the same message
+    // after a latest-page refresh changes the temporary IDs assigned by the history reducer.
+    private static (ChatTimelineState Timeline, Dictionary<string, ChatEntryMetadata> Metadata) PreserveWindowEntryIds(
+        ChatTimelineState rebuilt,
+        IReadOnlyDictionary<string, ChatEntryMetadata> metadata,
+        ChatTimelineState prior,
+        IReadOnlyDictionary<string, ChatEntryMetadata> priorMetadata)
+    {
+        static IEnumerable<IGrouping<(string Id, int? Sequence, ChatTimelineItemKind Kind, string? Part), ChatTimelineItem>> PersistedRows(
+            ChatTimelineState timeline, IReadOnlyDictionary<string, ChatEntryMetadata> details) =>
+            timeline.Entries
+                .Where(entry => details.GetValueOrDefault(entry.Id)?.GatewayMessageId is { Length: > 0 })
+                .GroupBy(entry => (details[entry.Id].GatewayMessageId!, details[entry.Id].OpenClawSeq, entry.Kind,
+                    entry.ToolCallId ?? entry.Presentation?.BlockId ?? entry.Presentation?.StreamItemId));
+
+        var oldRows = PersistedRows(prior, priorMetadata).ToDictionary(group => group.Key, group => group.ToArray());
+        var ids = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var group in PersistedRows(rebuilt, metadata))
+        {
+            if (!oldRows.TryGetValue(group.Key, out var previous))
+                continue;
+            var current = group.ToArray();
+            if (previous.Length != current.Length)
+                continue;
+            for (var i = 0; i < current.Length; i++)
+                ids.Add(current[i].Id, previous[i].Id);
+        }
+
+        // Never give a different row a key that a mounted reader could still be anchoring.
+        var reserved = prior.Entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+        var entries = rebuilt.Entries.ToBuilder();
+        var nextId = Math.Max(prior.NextId, rebuilt.NextId);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (!ids.TryGetValue(entry.Id, out var id))
+            {
+                id = entry.Id;
+                while (!reserved.Add(id))
+                    id = $"e{nextId++}";
+                ids.Add(entry.Id, id);
+            }
+            if (id != entry.Id)
+                entries[i] = entry with { Id = id };
+        }
+
+        string? Remap(string? id) => id is null ? null : ids.GetValueOrDefault(id, id);
+        return (rebuilt with
+        {
+            Entries = entries.ToImmutable(),
+            NextId = nextId,
+            ActiveAssistantId = Remap(rebuilt.ActiveAssistantId),
+            ActiveReasoningId = Remap(rebuilt.ActiveReasoningId),
+            ActiveToolCallId = Remap(rebuilt.ActiveToolCallId),
+            ReconcilableAssistantId = Remap(rebuilt.ReconcilableAssistantId),
+        }, metadata.Where(pair => ids.ContainsKey(pair.Key))
+            .ToDictionary(pair => ids[pair.Key], pair => pair.Value, StringComparer.Ordinal));
     }
 
     internal static bool ShouldPreserveLiveEntryDuringAuthoritativeReload(

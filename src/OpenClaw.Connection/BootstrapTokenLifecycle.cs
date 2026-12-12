@@ -1,4 +1,5 @@
 using OpenClaw.Shared;
+using OpenClaw.Connection.NativeGateway;
 
 namespace OpenClaw.Connection;
 
@@ -7,7 +8,9 @@ internal readonly record struct EndpointCredentialAuthorization(
     GatewayErrorKind FailureKind,
     string Detail,
     EndpointOwnershipProof? OwnershipProof = null,
-    bool Retryable = false)
+    bool Retryable = false,
+    NativeGatewayMaintenanceNotice? Maintenance = null,
+    NativeGatewayRecoveryCapabilities? RecoveryCapabilities = null)
 {
     internal static EndpointCredentialAuthorization AllowedResult { get; } =
         new(true, GatewayErrorKind.Unknown, string.Empty);
@@ -363,7 +366,7 @@ internal sealed class BootstrapTokenLifecycle
             identityPath);
     }
 
-    internal async Task<bool> TryScheduleOperatorTokenRecoveryAsync(
+    internal async Task<bool> TryScheduleOperatorTokenRecoveryUnderLeaseAsync(
         GatewayAttemptStamp attempt,
         string identityPath,
         string message,
@@ -377,12 +380,6 @@ internal sealed class BootstrapTokenLifecycle
             return false;
         }
 
-        using var lease = await _attemptLeases.AcquireCurrentAttemptAsync(
-            attempt,
-            cancellationToken).ConfigureAwait(false);
-        if (lease is null)
-            return false;
-
         lock (_stateLock)
         {
             if (_operatorTokenRecoveryAttemptedGatewayId == attempt.GatewayRecordId)
@@ -393,7 +390,7 @@ internal sealed class BootstrapTokenLifecycle
         if (record is null)
             return false;
 
-        var hasSharedToken = !string.IsNullOrWhiteSpace(record.SharedGatewayToken);
+        var hasSharedToken = !string.IsNullOrWhiteSpace(record.OperatorSharedGatewayToken);
         var hasBootstrapToken = !string.IsNullOrWhiteSpace(record.BootstrapToken);
         if (!hasSharedToken && !hasBootstrapToken)
             return false;
@@ -512,7 +509,7 @@ internal sealed class BootstrapTokenLifecycle
 
         var record = _registry.GetById(attempt.GatewayRecordId!);
         var canReconnectWithSharedToken =
-            !string.IsNullOrWhiteSpace(record?.SharedGatewayToken);
+            !string.IsNullOrWhiteSpace(record?.OperatorSharedGatewayToken);
         if (!hasOperatorToken && !canReconnectWithSharedToken)
             return;
         if (token.Role != "operator" &&

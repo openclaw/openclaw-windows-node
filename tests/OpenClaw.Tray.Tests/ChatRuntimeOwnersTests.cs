@@ -9,6 +9,26 @@ namespace OpenClaw.Tray.Tests;
 public sealed class ChatConversationStateTests
 {
     [Fact]
+    public void HistoryRecovery_UnidentifiedTurnRejectsForeignPhysicalHistoryBeforeMerge()
+    {
+        var state = new ChatConversationState(ConnectionStatus.Connected, null, null);
+        var context = new ChatProjectionContext("main", HasHandshakeSnapshot: true);
+        state.ApplySessions([new SessionInfo { Key = "main", SessionId = "current-session" }], context);
+        state.ApplyEvent("main", new ChatUserMessageEvent("Current prompt"),
+            state.BuildLiveMetadata("main", gatewayMessageId: "prompt-1", openClawSeq: 1), context);
+        var token = state.CaptureHistoryToken("main");
+        var lease = Assert.IsType<ChatHistoryRunLease>(state.CaptureHistoryRun("main"));
+        Assert.Null(lease.RunId);
+        var before = state.Snapshot(context).Timelines["main"];
+        var foreign = new ChatHistoryRebuildPlan("foreign-session", ChatTimelineState.Initial(),
+            new Dictionary<string, ChatEntryMetadata>(), 0);
+
+        Assert.False(state.CommitHistory(token, foreign, DateTimeOffset.UtcNow, false, lease));
+        Assert.Equal("current-session", state.GetSessionId("main"));
+        Assert.Equal(before, state.Snapshot(context).Timelines["main"]);
+    }
+
+    [Fact]
     public void HistoryRecovery_ChangedSessionCannotBeRestoredByTheOldResponse()
     {
         var state = new ChatConversationState(ConnectionStatus.Connected, null, null);
@@ -1138,6 +1158,102 @@ public sealed class ChatSendQueuePolicyTests
 
 public sealed class ChatEventMapperTests
 {
+    [Theory]
+    [InlineData("lifecycle", "phase")]
+    [InlineData("job", "state")]
+    public void Map_ErrorShowsGatewayExplanationInsteadOfGenericFallback(string stream, string stateField)
+    {
+        const string explanation = "Secret owner provider:nvidia-inference is configured but unavailable (secret reference was not found).";
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(
+            new Dictionary<string, string> { [stateField] = "error", ["error"] = explanation }));
+
+        var mapped = ChatEventMapper.Map(new AgentEventInfo
+        {
+            Stream = stream,
+            SessionKey = "main",
+            Data = document.RootElement.Clone(),
+        });
+
+        Assert.Equal(explanation, Assert.IsType<ChatErrorEvent>(mapped.Event).Text);
+    }
+
+    [Fact]
+    public void Map_LifecycleErrorKeepsGenericFallbackForNonStringExplanation()
+    {
+        using var document = JsonDocument.Parse("""{"phase":"error","error":{"message":"untrusted"}}""");
+
+        var mapped = ChatEventMapper.Map(new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            Data = document.RootElement.Clone(),
+        });
+
+        Assert.Equal("Agent error", Assert.IsType<ChatErrorEvent>(mapped.Event).Text);
+    }
+
+    [Fact]
+    public void Map_LifecycleErrorRedactsCredentialInGatewayExplanation()
+    {
+        using var document = JsonDocument.Parse("""{"phase":"error","error":"api_key=shortsecret at https://gateway.example/path?token=querysecret"}""");
+
+        var mapped = ChatEventMapper.Map(new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            Data = document.RootElement.Clone(),
+        });
+
+        var text = Assert.IsType<ChatErrorEvent>(mapped.Event).Text;
+        Assert.DoesNotContain("shortsecret", text);
+        Assert.DoesNotContain("querysecret", text);
+        Assert.StartsWith("api_key=", text);
+        Assert.NotEqual("Agent error", text);
+    }
+
+    [Theory]
+    [InlineData("lifecycle", "phase")]
+    [InlineData("job", "state")]
+    public void Map_ErrorRedactsCredentialInMessageFallback(string stream, string stateField)
+    {
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            [stateField] = "error",
+            ["message"] = "api_key=shortsecret at https://gateway.example/path?token=querysecret",
+        }));
+
+        var mapped = ChatEventMapper.Map(new AgentEventInfo
+        {
+            Stream = stream,
+            SessionKey = "main",
+            Data = document.RootElement.Clone(),
+        });
+
+        var text = Assert.IsType<ChatErrorEvent>(mapped.Event).Text;
+        Assert.DoesNotContain("shortsecret", text);
+        Assert.DoesNotContain("querysecret", text);
+        Assert.StartsWith("api_key=", text);
+    }
+
+    [Fact]
+    public void Map_LifecycleErrorRedactsBareProviderKeyInGatewayExplanation()
+    {
+        const string key = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(
+            new Dictionary<string, string> { ["phase"] = "error", ["error"] = "Incorrect API key provided: " + key }));
+
+        var mapped = ChatEventMapper.Map(new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            Data = document.RootElement.Clone(),
+        });
+
+        var text = Assert.IsType<ChatErrorEvent>(mapped.Event).Text;
+        Assert.DoesNotContain(key, text);
+        Assert.StartsWith("Incorrect API key provided:", text);
+    }
+
     [Fact]
     public void Map_ApprovalRequestPreservesIdentityAndActions()
     {

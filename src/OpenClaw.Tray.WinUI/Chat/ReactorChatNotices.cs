@@ -81,7 +81,7 @@ internal static class ReactorChatNotices
                 title.Add(ChatVisuals.ActivityText("· " + time, false).WithKey("time"));
             return DisclosureFrame(
                 HStack(6, title.ToArray()),
-                ReactorChatTimeline.BuildSafeMarkdown(view.Text, row.Props.TryCopyText, compactSecondaryReading: true)
+                Markdown(row, view.Text, compactSecondaryReading: true)
                     .Margin(ChatVisuals.ToolRowTitleInset, 4, 0, 8),
                 time.Length > 0 ? $"{view.Label}, {time}" : view.Label,
                 "ChatSystemNotice_" + AutomationSuffix(entry.Id),
@@ -126,7 +126,8 @@ internal static class ReactorChatNotices
                             .TextWrapping(TextWrapping.Wrap)
                             .Foreground(Theme.Ref("TextFillColorPrimaryBrush"))
                             .IsTextSelectionEnabled(true)
-                            .Set(text => text.FlowDirection = FlowDirection.LeftToRight))
+                            .Set(text => text.FlowDirection = FlowDirection.LeftToRight)
+                            .FollowCodeFont())
                         .MaxHeight(ErrorDetailsMaxHeight)
                         .IsTabStop(true)
                         .Set(scroll => scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled)
@@ -194,7 +195,18 @@ internal static class ReactorChatNotices
     private static Element? Body(ReactorTimelineRow row, string? text) =>
         string.IsNullOrWhiteSpace(text)
             ? null
-            : ReactorChatTimeline.BuildSafeMarkdown(text, row.Props.TryCopyText, compactSecondaryReading: true);
+            : Markdown(row, text, compactSecondaryReading: true);
+
+    private static Element Markdown(ReactorTimelineRow row, string text, bool compactSecondaryReading) =>
+        ReactorChatTimeline.BuildSafeMarkdown(
+            text,
+            row.Props.TryCopyText,
+            compactSecondaryReading,
+            row.Props.OnOpenInlineLink,
+            row.Props.OpenChatLinksExternally,
+            row.Props.LoadLinkPreview,
+            row.Props.CanLoadLinkPreview,
+            row.Props.LinkActionCallbacks);
 
     /// <summary>Web SystemLine: hairline, optional icon, label and metric, hairline.</summary>
     internal static Element SystemLine(string? glyph, string label, double labelWidth, string? metric = null)
@@ -416,6 +428,7 @@ internal sealed class ReactorSkillLearnedNotice : Component<ReactorSkillLearnedN
                     .MaxWidth(ReactorChatNotices.NameMaxWidth)
                     .VAlign(VerticalAlignment.Center)
                     .ToolTip(ChatNoticePresentation.SkillToolTip(skill) ?? skill.Name)
-                    .AccessibilityView(AccessibilityView.Raw))
+                    .AccessibilityView(AccessibilityView.Raw)
+                    .FollowCodeFont())
             .AutomationName(ChatNoticePresentation.SkillAccessibleName(skill, ReactorChatNotices.L));
 }

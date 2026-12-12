@@ -20,6 +20,58 @@ namespace OpenClaw.Tray.UITests;
 public sealed partial class ReactorChatLayoutProofTests
 {
     [Fact]
+    public async Task ComposerDraft_DispatchClearsNativeTextAndSessionSwitchRestoresOnlyItsOwnDraft()
+    {
+        await WithChatAsync(800, async (surface, _, session, provider) =>
+        {
+            var acknowledgement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.SendMessageGate = acknowledgement;
+            Task<bool>? sending = null;
+            try
+            {
+                await ui.RunOnUIAsync(() =>
+                {
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Send this now";
+                    sending = session.Controller.SendAsync();
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => FindControl<TextBox>(surface, "ChatComposerInput").Text.Length == 0,
+                    "the native editor clears before send acknowledgement"));
+                Assert.False(sending!.IsCompleted);
+                await ui.RunOnUIAsync(() =>
+                {
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Keep the first chat draft";
+                    Assert.True(session.Controller.TrySelectSession("other"));
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => session.ViewModel.Inputs?.CurrentThread.Id == "other" &&
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text.Length == 0,
+                    "the other chat has its own empty draft"));
+                await ui.RunOnUIAsync(() =>
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Keep the second chat draft");
+
+                acknowledgement.SetResult();
+                Assert.True(await sending);
+                await ui.RunOnUIAsync(() =>
+                {
+                    Assert.Equal("Keep the second chat draft",
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                    Assert.True(session.Controller.TrySelectSession("proof"));
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => session.ViewModel.Inputs?.CurrentThread.Id == "proof" &&
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text == "Keep the first chat draft",
+                    "returning to the first chat restores its unsent draft"));
+                Assert.Equal(new[] { ("proof", "Send this now") }, provider.SentMessages);
+            }
+            finally
+            {
+                acknowledgement.TrySetResult();
+            }
+        });
+    }
+
+    [Fact]
     public async Task ComposerContrast_UpdatesMountedSurfacesAndClearsPooledPlaceholder()
     {
         var oldProbe = ChatThemeChanges.IsHighContrast;
@@ -136,6 +188,8 @@ public sealed partial class ReactorChatLayoutProofTests
                 var values = FindDescendants<TextBlock>(popup).Select(text => text.Text).ToArray();
                 Assert.Contains("Input 120", values);
                 Assert.Contains("Output 0", values);
+                Assert.Equal("— tps · μ — · p95 —",
+                    FindControl<TextBlock>(popup, "ChatContextUsageThroughput").Text);
                 session.ViewModel.SetDraft("Typing must not rebuild context geometry.");
             });
             await SettleAsync();
@@ -144,6 +198,27 @@ public sealed partial class ReactorChatLayoutProofTests
                 var ring = FindControl<Button>(surface, "ChatContextUsage");
                 Assert.Same(latestGeometry, Assert.Single(FindDescendants<ShapePath>(ring), path => path.Opacity == 1).Data);
                 Assert.Same(popup, Assert.IsType<Flyout>(ring.Flyout).Content);
+            });
+
+            // A throughput change re-renders only the indicator; the open popover shows the
+            // reported session rate instead of the unavailable placeholder.
+            await ui.RunOnUIAsync(() => provider.PublishThroughput(snapshot.Threads[0].Id,
+                new ChatThroughputStats(42.26, 61.04, 38.5, 51.0, 3)));
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                {
+                    var ring = FindControl<Button>(surface, "ChatContextUsage");
+                    return ring.Flyout is Flyout { IsOpen: true, Content: FrameworkElement content }
+                        && FindDescendants<TextBlock>(content).Any(text =>
+                            AutomationProperties.GetAutomationId(text) == "ChatContextUsageThroughput"
+                            && text.Text == "42.3 tps · μ 38.5 · p95 51.0");
+                }, "open popover shows the reported session throughput"));
+            await ui.RunOnUIAsync(() =>
+            {
+                var flyout = Assert.IsType<Flyout>(FindControl<Button>(surface, "ChatContextUsage").Flyout);
+                Assert.True(flyout.IsOpen);
+                var content = Assert.IsAssignableFrom<FrameworkElement>(flyout.Content);
+                Assert.Equal("42.3 tps · μ 38.5 · p95 51.0",
+                    FindControl<TextBlock>(content, "ChatContextUsageThroughput").Text);
             });
             await ChangeFlyoutAsync(surface, "ChatContextUsage", false);
             foreach (var percent in new[] { 100, 25 })

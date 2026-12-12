@@ -59,6 +59,8 @@ public sealed partial class A2UICanvasWindow : WindowEx
     public A2UICanvasWindow(IActionSink actions, MediaResolver media, IOpenClawLogger logger)
     {
         InitializeComponent();
+        // The node opens canvases outside WindowManager; the policy keeps their Mica choice in step with Settings.
+        Theming.BackdropPolicy.Apply(this);
         this.SetIcon("Assets\\openclaw.ico");
         // Title is set programmatically (rather than via XAML literal) so we
         // never flash "Canvas" in en-US before the locale's resw value loads.
@@ -198,9 +200,11 @@ public sealed partial class A2UICanvasWindow : WindowEx
             var s = surfaces[0];
             SingleSurfaceHost.Visibility = Visibility.Visible;
             MultiSurfaceTabs.Visibility = Visibility.Collapsed;
-            SingleSurfaceHost.Content = GetOrCreateScroller(s);
-            MultiSurfaceTabs.TabItems.Clear();
-            _surfaceTabs.Clear();
+            CanvasSurfacePlacement.MoveToSingleHost(
+                SingleSurfaceHost,
+                MultiSurfaceTabs,
+                _surfaceTabs,
+                GetOrCreateScroller(s));
             Title = string.IsNullOrWhiteSpace(s.Title)
                 ? OpenClawTray.Helpers.LocalizationHelper.GetString("A2UI_CanvasTitle")
                 : s.Title!;

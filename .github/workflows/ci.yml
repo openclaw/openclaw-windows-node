@@ -165,6 +165,10 @@ jobs:
       shell: pwsh
       run: ./scripts/test-ci-desktop-resolution.ps1
 
+    - name: Test UI warm-up helper
+      shell: pwsh
+      run: ./scripts/test-ci-ui-warmup.ps1
+
     - name: Test native animation prerequisite
       shell: pwsh
       run: ./scripts/test-native-animation-preference.ps1
@@ -209,6 +213,31 @@ jobs:
     - name: Test packaged Gateway provenance
       shell: pwsh
       run: ./scripts/test-gateway-packaged-release.ps1
+
+    - name: Test Gateway theme table release resolution
+      timeout-minutes: 5
+      shell: pwsh
+      run: ./scripts/test-gateway-theme-upstream.ps1
+
+    - name: Test Gateway theme table sync publishing
+      shell: pwsh
+      run: ./scripts/test-gateway-theme-sync-publish.ps1
+
+    - name: Check changed built-in theme catalog against its pinned Gateway source
+      if: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      timeout-minutes: 5
+      shell: pwsh
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $table = 'src/OpenClaw.Shared/Themes/BuiltinGatewayThemes.g.cs'
+        git diff --quiet "$env:BASE_SHA...HEAD" -- $table scripts/Update-GatewayThemeTable.ps1
+        if ($LASTEXITCODE -eq 0) { exit 0 }
+        if ($LASTEXITCODE -ne 1) { throw 'Unable to determine whether the theme catalog changed.' }
+        Import-Module ./scripts/GatewayThemeUpstream.psm1
+        ./scripts/Update-GatewayThemeTable.ps1 -UpstreamRef (Get-ThemeTableUpstreamRef $table) -VerifyCatalog
+        exit 0
 
     - name: Validate CI change classifier
       shell: pwsh
@@ -394,13 +423,15 @@ jobs:
         dotnet-version: 10.0.x
 
     - name: Install GitVersion
-      uses: gittools/actions/gitversion/setup@v4
+      uses: gittools/actions/gitversion/setup@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
       with:
-        versionSpec: '6.8.x'
+        versionSpec: '7.0.1'
 
     - name: Determine Version
       id: gitversion
-      uses: gittools/actions/gitversion/execute@v4
+      uses: gittools/actions/gitversion/execute@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
+      env:
+        GITVERSION_TELEMETRY_OPTOUT: '1'
       with:
         disableNormalization: ${{ inputs.promotion_alpha != '' || startsWith(github.ref, 'refs/tags/v') }}
 
@@ -526,6 +557,15 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - &normalize-gitversion-checkout
+      name: Normalize checkout for GitVersion once
+      # GitVersion 7 normalizes with one git process per ref and rewrites .git/config and
+      # .git/HEAD while parallel project builds read them. Normalize once, before any build.
+      # Tag and promotion runs keep their selected source; promotion sources may predate the script.
+      if: env.GitVersion_NoNormalizeEnabled != 'true'
+      shell: pwsh
+      run: ./scripts/Initialize-GitVersionCheckout.ps1
+
     - name: Configure core NuGet cache
       # Keep the core graph out of the repository-wide NuGet cache used by every other lane.
       shell: pwsh
@@ -648,6 +688,8 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - *normalize-gitversion-checkout
+
     # Reactor can have different package bytes under the same version.
     # Include its bootstrap in both cache keys so fallback cannot restore the old source.
     - name: Cache NuGet packages
@@ -751,6 +793,8 @@ jobs:
       uses: actions/setup-dotnet@v6
       with:
         dotnet-version: 10.0.x
+
+    - *normalize-gitversion-checkout
 
     - name: Cache NuGet packages
       continue-on-error: true
@@ -1009,6 +1053,8 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - *normalize-gitversion-checkout
+
     - name: Cache NuGet packages
       continue-on-error: true
       uses: actions/cache/restore@v6
@@ -1128,6 +1174,8 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - *normalize-gitversion-checkout
+
     - name: Cache NuGet packages
       continue-on-error: true
       uses: actions/cache/restore@v6
@@ -1192,6 +1240,8 @@ jobs:
       env:
         OPENCLAW_CI_STEP_TIMEOUT_MINUTES: '30'
         OPENCLAW_GATEWAY_FIXTURE_UI_SHARD: A
+        # This job runs on a disposable GitHub-hosted VM, not a shared desktop.
+        OPENCLAW_RUN_ISOLATED_CLIPBOARD_PROOF: '1'
       run: >
         ./scripts/test-gateway-fixture.ps1
         -AppPath .\src\OpenClaw.Tray.WinUI\bin\Debug\net10.0-windows10.0.22621.0\win-x64\OpenClaw.Tray.WinUI.exe
@@ -1349,6 +1399,8 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - *normalize-gitversion-checkout
+
     - name: Cache NuGet packages
       continue-on-error: true
       uses: actions/cache/restore@v6
@@ -1475,6 +1527,12 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - name: Normalize checkout for GitVersion once
+      # Same as the shared normalize-gitversion-checkout step, but only when tests were selected.
+      if: ${{ steps.select.outputs.has_tests == 'true' && env.GitVersion_NoNormalizeEnabled != 'true' }}
+      shell: pwsh
+      run: ./scripts/Initialize-GitVersionCheckout.ps1
+
     - name: Cache NuGet packages
       if: ${{ steps.select.outputs.has_tests == 'true' }}
       continue-on-error: true
@@ -1582,6 +1640,8 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - *normalize-gitversion-checkout
+
     - name: Cache NuGet packages
       continue-on-error: true
       uses: actions/cache/restore@v6
@@ -1661,6 +1721,8 @@ jobs:
       uses: actions/setup-dotnet@v6
       with:
         dotnet-version: 10.0.x
+
+    - *normalize-gitversion-checkout
 
     - name: Cache NuGet packages
       continue-on-error: true
@@ -1742,6 +1804,8 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - *normalize-gitversion-checkout
+
     - name: Cache NuGet packages
       continue-on-error: true
       uses: actions/cache/restore@v6
@@ -1806,6 +1870,8 @@ jobs:
     - uses: actions/setup-dotnet@v6
       with:
         global-json-file: global.json
+
+    - *normalize-gitversion-checkout
 
     - name: Build AnyCPU cleanup host
       run: dotnet build src/OpenClaw.GatewayCleanupHost -c Release -o signing-cleanup-host
@@ -1911,6 +1977,8 @@ jobs:
       with:
         dotnet-version: 10.0.x
 
+    - *normalize-gitversion-checkout
+
     - name: Cache NuGet packages
       continue-on-error: true
       uses: actions/cache/restore@v6
@@ -2007,6 +2075,8 @@ jobs:
         DOTNET_GCgen0size: '4000000'
       with:
         dotnet-version: 10.0.x
+
+    - *normalize-gitversion-checkout
 
     - name: Cache NuGet packages
       continue-on-error: true
@@ -2114,6 +2184,8 @@ jobs:
         DOTNET_GCgen0size: '4000000'
       with:
         global-json-file: global.json
+
+    - *normalize-gitversion-checkout
 
     - name: Cache NuGet packages
       continue-on-error: true

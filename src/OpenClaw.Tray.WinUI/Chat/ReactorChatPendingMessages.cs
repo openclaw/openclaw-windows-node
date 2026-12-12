@@ -4,7 +4,6 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
-using Microsoft.UI.Xaml.Media;
 using OpenClaw.Chat;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -13,11 +12,9 @@ namespace OpenClawTray.Chat;
 /// <summary>Compact, bounded queue presentation above the composer. Dispatch remains provider-owned.</summary>
 internal static class ReactorChatPendingMessages
 {
-    private const double IconSize = 14;
     private const double ActionSize = 32;
     private const double TextSize = 13;
     private const double TextLineHeight = 18;
-    private const double IconStrokeThickness = 1.75;
     // OpenClaw's queue waiting and trash paths. Pinned sources and licenses are in THIRD_PARTY_NOTICES.md.
     private const string WaitingIconData = "M16 5H3 M16 12H3 M9 19H3 M16 16L13 19L16 22 M21 5V17A2 2 0 0 1 19 19H13";
     private const string TrashIconData = "M3 6H21 M19 6V20C19 21 18 22 17 22H7C6 22 5 21 5 20V6 M8 6V4C8 3 9 2 10 2H14C15 2 16 3 16 4V6 M10 11V17 M14 11V17";
@@ -39,7 +36,7 @@ internal static class ReactorChatPendingMessages
                     }))
             .Background(Theme.Ref("ChatCardBrush"))
             .BorderBrush(Theme.Ref("ChatStrokeBrush")).BorderThickness(1)
-            .CornerRadius(ChatVisuals.ComposerRadius)
+            .ThemedCorner(() => ChatVisuals.ComposerRadius)
             .MaxWidth(ChatVisuals.ReadingWidth)
             .Margin(ChatVisuals.Gutter(width), 0, ChatVisuals.Gutter(width), ChatVisuals.CompactGap)
             .HAlign(HorizontalAlignment.Stretch)
@@ -78,7 +75,7 @@ internal static class ReactorChatPendingMessages
 
         return Border(
                 Grid([GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto], [GridSize.Auto],
-                    OutlineIcon(WaitingIconData, "ChatQueueIconStyle", $"ChatQueueWaitingIcon_{message.Id}")
+                    ChatVisuals.OutlineIcon(WaitingIconData, "ChatQueueIconStyle", $"ChatQueueWaitingIcon_{message.Id}")
                         .VAlign(VerticalAlignment.Center).Margin(0, 0, gap, 0).Grid(column: 0),
                     PersonPicture().DisplayName(context.UserDisplayName)
                         .Set(picture => picture.ProfilePicture = context.UserProfilePicture)
@@ -88,7 +85,7 @@ internal static class ReactorChatPendingMessages
                         .VAlign(VerticalAlignment.Center).Margin(0, 0, gap, 0).Grid(column: 1),
                     VStack(ChatVisuals.CompactGap, content.ToArray())
                         .VAlign(VerticalAlignment.Center).Grid(column: 2),
-                    Button(OutlineIcon(TrashIconData,
+                    Button(ChatVisuals.OutlineIcon(TrashIconData,
                                 removable ? "ChatQueueIconStyle" : "ChatQueueDisabledIconStyle",
                                 $"ChatQueueRemoveIcon_{message.Id}"),
                             () => context.OnCancelQueuedMessage?.Invoke(message.Id))
@@ -103,24 +100,4 @@ internal static class ReactorChatPendingMessages
             .AutomationId($"ChatQueuedMessage_{message.Id}")
             .AutomationName(accessibleText).ItemStatus(status).LiveRegion(AutomationLiveSetting.Polite);
     }
-
-    private static Element OutlineIcon(string data, string style, string automationId) =>
-        Viewbox(Path2D()
-                .StrokeThickness(IconStrokeThickness)
-                .StrokeStartLineCap(PenLineCap.Round).StrokeEndLineCap(PenLineCap.Round)
-                .StrokeLineJoin(PenLineJoin.Round)
-                .Width(24).Height(24).Set(path =>
-                {
-                    var parsed = (Microsoft.UI.Xaml.Shapes.Path)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-                        $"<Path xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" Data=\"{data}\" />");
-                    // Geometry cannot belong to both the parsed and reconciled native Paths.
-                    var geometry = parsed.Data;
-                    parsed.Data = null;
-                    path.Data = geometry;
-                    path.Stretch = Stretch.None;
-                    path.Style = (Style)Application.Current.Resources[style];
-                    path.ClearValue(Microsoft.UI.Xaml.Shapes.Shape.StrokeProperty);
-                }))
-            .Stretch(Stretch.Uniform).Width(IconSize).Height(IconSize)
-            .AutomationId(automationId).AccessibilityView(AccessibilityView.Raw);
 }

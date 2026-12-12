@@ -27,13 +27,18 @@ namespace OpenClawTray.Chat;
 /// <see cref="ChatComposerViewModel"/> and <see cref="ChatComposerController"/>;
 /// <see cref="OnSendRequested"/> lets the root bump its own #1089 scroll-follow
 /// token before a send is attempted, exactly as the pre-D2 root did inline.
+/// <see cref="Minimal"/> keeps only the editor and Send for text-only conversations such as
+/// Ask OpenClaw: no attachments, image paste, voice, sandbox, model or Stop controls.
 /// </summary>
 internal sealed record ReactorChatComposerViewProps(
     ChatComposerSession Session,
     ChatComposerInputs Inputs,
     ChatDataSnapshot InputSnapshot,
     Action OnSendRequested,
-    bool Compact = false);
+    bool Compact = false,
+    IChatThroughputSource? Throughput = null,
+    bool Minimal = false,
+    string? PlaceholderOverride = null);
 
 /// <summary>
 /// Declarative Reactor view for the composer. It owns control construction, popup/
@@ -86,8 +91,13 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 nativeTextRef.Current = textBox.Text;
                 viewModelRef.Current.SetDraft(textBox.Text);
             });
+        var minimalRef = UseRef(props.Minimal);
+        minimalRef.Current = props.Minimal;
         var pasteHandler = UseRef<TextControlPasteEventHandler>(async (_, args) =>
         {
+            // Minimal conversations are text-only, so their paste keeps the default text path.
+            if (minimalRef.Current)
+                return;
             if (GetBitmapClipboardContent() is not { } clipboardContent)
                 return;
 
@@ -188,7 +198,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
 
         void Send()
         {
-            if (!vm.CanSend)
+            if (!vm.CanSend || (props.Minimal && inputs.TurnActive))
                 return;
 
             props.OnSendRequested();
@@ -238,7 +248,9 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             .Concat(thinkingLevels.Select(option => option.Label))
             .ToArray();
         var thinkingLabel = thinkingIndex < 0 ? inputs.CurrentThread.ThinkingLevel! : thinkingNames[thinkingIndex];
-        var actionLabel = inputs.TurnActive
+        // Minimal conversations have no stop contract, so Send stays disabled while a reply is pending.
+        var stopMode = inputs.TurnActive && !props.Minimal;
+        var actionLabel = stopMode
             ? Localized("Chat_Composer_Tooltip_Stop", "Stop")
             : Localized("Chat_Composer_Tooltip_Send", "Send");
         const double controlCornerRadius = 4;
@@ -517,7 +529,9 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             inputs.CurrentThread.AgentId,
             inputs.AgentIdentity,
             inputs.AgentRosterPresentation);
-        var placeholder = PlaceholderFor(inputs.ConnectionState, agent.Name);
+        var placeholder = inputs.ConnectionState == "connected" && props.PlaceholderOverride is { Length: > 0 } overridePlaceholder
+            ? overridePlaceholder
+            : PlaceholderFor(inputs.ConnectionState, agent.Name);
         var input = TextBox(
                 text,
                 // TextChanging already committed the edit. The deferred TextChanged
@@ -632,7 +646,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 ChatVisuals.AttachComposerPlaceholder(textBox);
                 textBox.ContextFlyout = CreateComposerContextFlyout(
                     textBox,
-                    () => controllerRef.Current);
+                    () => controllerRef.Current,
+                    () => !minimalRef.Current);
             })
             .OnUnmount(control =>
             {
@@ -686,7 +701,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         var attachButton = IconButton(
             FluentIconCatalog.ChatAttach,
             Localized("Chat_Composer_Tooltip_Attach", "Attach"),
-            () => props.Session.HostActions.AttachmentPickerRequest?.Invoke(),
+            () => props.Session.HostActions.AttachmentPickerRequest?.Invoke(
+                controller.CreateAttachmentAppender()),
             props.Session.HostActions.AttachmentPickerRequest is not null,
             "ChatComposerAttach",
             glyphSize: ChatVisuals.ComposerAttachGlyphSize);
@@ -757,7 +773,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                         sandboxAnchor.Current?.Flyout?.Hide();
                         props.Session.HostActions.SandboxSettingsNavigation?.Invoke();
                     })
-                    .SubtleButton().MinHeight(36).Padding(12, 8).CornerRadius(8).Margin(4)
+                    .SubtleButton().MinHeight(36).Padding(12, 8).ThemedCorner(8).Margin(4)
                     .AutomationId("ChatSandboxOpenSettings")
                     .AutomationName(sandboxSettingsLabel)
                     .IsEnabled(props.Session.HostActions.SandboxSettingsNavigation is not null)
@@ -784,13 +800,13 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             props.Session.HostActions.VoiceCaptureRequest is not null,
             "ChatComposerVoice");
 
-        var primaryEnabled = inputs.TurnActive || vm.CanSend;
+        var primaryEnabled = stopMode || (vm.CanSend && !inputs.TurnActive);
         Element primaryAction = Button(
                     Border(
-                        TextBlock(inputs.TurnActive ? FluentIconCatalog.StopFilled : FluentIconCatalog.ChatSubmit)
+                        TextBlock(stopMode ? FluentIconCatalog.StopFilled : FluentIconCatalog.ChatSubmit)
                             .AccessibilityView(Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw)
                             .FontFamily(FluentIconCatalog.SymbolThemeFontFamily)
-                            .FontSize(inputs.TurnActive ? ChatVisuals.ComposerStopGlyphSize : ChatVisuals.ComposerSendGlyphSize)
+                            .FontSize(stopMode ? ChatVisuals.ComposerStopGlyphSize : ChatVisuals.ComposerSendGlyphSize)
                             .Foreground(Theme.Ref(primaryEnabled ? "TextOnAccentFillColorPrimaryBrush" : "ChatSendDisabledTextBrush"))
                             .HAlign(HorizontalAlignment.Center)
                             .VAlign(VerticalAlignment.Center)
@@ -801,9 +817,9 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                         .Background(Theme.Ref(primaryEnabled ? "AccentFillColorDefaultBrush" : "ChatSendDisabledBrush")),
                     () =>
                     {
-                        if (inputs.TurnActive)
+                        if (stopMode)
                             controller.Stop();
-                        else
+                        else if (!inputs.TurnActive)
                             Send();
                     })
                 .Resources(ChatVisuals.SendButtonResources)
@@ -824,7 +840,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
 
         Element leading = HStack(4, attachButton, sandboxButton).VAlign(VerticalAlignment.Center);
         var contextRing = Component<ChatContextUsageIndicator, ChatContextUsageIndicatorProps>(
-            new(inputs.ContextUsage, viewportWidth));
+            new(inputs.ContextUsage, viewportWidth, props.Throughput, inputs.CurrentThread.Id, inputs.TurnActive));
         var pickers = Grid(
             [GridSize.Star(), GridSize.Auto],
             [GridSize.Auto],
@@ -835,12 +851,17 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         var rightToolbar = HStack(4, voiceButton, primaryAction)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Center);
-        var toolbar = Grid(
-            [GridSize.Auto, GridSize.Star(), GridSize.Auto],
-            [GridSize.Auto],
-            leading.Margin(0, 0, 4, 0).Grid(column: 0),
-            pickers.Grid(column: 1),
-            rightToolbar.Margin(4, 0, 0, 0).Grid(column: 2))
+        var toolbar = (props.Minimal
+                ? Grid(
+                    [GridSize.Star()],
+                    [GridSize.Auto],
+                    primaryAction.HAlign(HorizontalAlignment.Right).VAlign(VerticalAlignment.Center).Grid(column: 0))
+                : Grid(
+                    [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+                    [GridSize.Auto],
+                    leading.Margin(0, 0, 4, 0).Grid(column: 0),
+                    pickers.Grid(column: 1),
+                    rightToolbar.Margin(4, 0, 0, 0).Grid(column: 2)))
             // The web footer sits 8px from the frame while the editor keeps the wider prose inset.
             .Margin(ChatVisuals.ComposerToolbarInset - ChatVisuals.ProseInset, 0,
                 ChatVisuals.ComposerToolbarInset - ChatVisuals.ProseInset, 0);
@@ -920,7 +941,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             VStack(props.Compact ? ChatVisuals.CompactGap : 8, composerChildren.ToArray())
             .Padding(props.Compact ? new Thickness(8) : new Thickness(ChatVisuals.ProseInset, 12, ChatVisuals.ProseInset, 8)))
             .BorderThickness(1)
-            .CornerRadius(ChatVisuals.ComposerRadius)
+            .ThemedCorner(() => ChatVisuals.ComposerRadius)
             .MinHeight(props.Compact ? 50 : ChatVisuals.ComposerMinHeight)
             .Background(Theme.Ref("ChatComposerBrush"))
             .BorderBrush(Theme.Ref("ChatStrokeBrush"))
@@ -1136,14 +1157,14 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 () => onPick(choice))
             .Padding(8, 7, 8, 7)
             .HAlign(HorizontalAlignment.Stretch)
-            .CornerRadius(6)
+            .ThemedCorner(6)
             .AutomationName($"Choose {label} for {command.DisplayName()}")
             .Resources(resources => resources
                 .Set("ButtonBackground", background)
                 .Set("ButtonBorderBrush", Theme.Ref("SubtleFillColorTransparentBrush")))
             .HorizontalContentAlignment(HorizontalAlignment.Left)
             .BorderThickness(0)
-            .OnMount(element =>
+            .OnMountAdd(element =>
             {
                 if (selected)
                     element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
@@ -1154,7 +1175,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
     {
         return Border(child)
             .Padding(4)
-            .CornerRadius(8)
+            .ThemedCorner(8)
             .Background(Theme.Ref("AcrylicBackgroundFillColorDefaultBrush"))
             .WithBorder(Theme.Ref("SurfaceStrokeColorFlyoutBrush"), 1)
             .Translation(0, 0, 32)
@@ -1229,14 +1250,14 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 () => onPick(command))
             .Padding(8, 7, 8, 7)
             .HAlign(HorizontalAlignment.Stretch)
-            .CornerRadius(6)
+            .ThemedCorner(6)
             .AutomationName($"Insert {command.DisplayName()}")
             .Resources(resources => resources
                 .Set("ButtonBackground", background)
                 .Set("ButtonBorderBrush", Theme.Ref("SubtleFillColorTransparentBrush")))
             .HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .BorderThickness(0)
-            .OnMount(element =>
+            .OnMountAdd(element =>
             {
                 if (selected)
                     element.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
@@ -1340,7 +1361,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
 
     private static MenuFlyout CreateComposerContextFlyout(
         TextBox textBox,
-        Func<ChatComposerController> getController)
+        Func<ChatComposerController> getController,
+        Func<bool> allowImages)
     {
         var undoItem = CreateStandardMenuItem(
             Microsoft.UI.Xaml.Input.StandardUICommandKind.Undo,
@@ -1358,7 +1380,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             Microsoft.UI.Xaml.Input.StandardUICommandKind.Paste,
             () =>
             {
-                if (GetBitmapClipboardContent() is { } clipboardContent)
+                if (allowImages() && GetBitmapClipboardContent() is { } clipboardContent)
                     _ = getController().PasteImageAsync(clipboardContent);
                 else
                     PasteTextFromClipboard(textBox);

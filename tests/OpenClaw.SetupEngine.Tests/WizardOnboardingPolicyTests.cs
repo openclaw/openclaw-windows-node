@@ -61,6 +61,29 @@ public sealed class WizardOnboardingPolicyTests
     }
 
     [Theory]
+    [InlineData("""[{"value":"quickstart"},{"value":"advanced"},{"value":"import"}]""", "quickstart")]
+    [InlineData("""[{"value":"keep-model"},{"value":"quickstart"},{"value":"advanced"},{"value":"import"}]""", "keep-model")]
+    [InlineData("""[{"value":"quickstart"},{"value":"advanced"}]""", "quickstart")]
+    public void LocalizedSetupModeIsManagedSoImportCannotPrecedeTheOptionalAppsHandoff(string options, string expected)
+    {
+        var step = JsonSerializer.Deserialize<JsonElement>(
+            $$"""{"id":"random","type":"select","message":"\u8bbe\u7f6e\u6a21\u5f0f","options":{{options}}}""");
+        Assert.Equal(expected, WizardOnboardingPolicy.Evaluate(step).Answer);
+        if (options.Contains("import"))
+            AssertConflict(Resolve(step, "import"), "import");
+    }
+
+    [Fact]
+    public void LocalizedSelectWithOtherValuesStaysVisible()
+    {
+        var step = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"select","message":"\u8bbe\u7f6e\u6a21\u5f0f","options":[
+              {"value":"quickstart"},{"value":"advanced"},{"value":"reset"}]}
+            """);
+        Assert.Equal(WizardOnboardingAction.Show, WizardOnboardingPolicy.Evaluate(step).Action);
+    }
+
+    [Theory]
     [InlineData("Configure skills now? (recommended)")]
     [InlineData("Install Gateway service?")]
     public void OptionalInstallConfirmationsAreDeclined(string message)
@@ -97,11 +120,24 @@ public sealed class WizardOnboardingPolicyTests
             WizardOnboardingPolicy.Evaluate(JsonSerializer.Deserialize<JsonElement>(json)).Action);
     }
 
-    [Fact]
-    public void OptionalAppsIsAHandoffNotAnotherAcknowledgement()
+    [Theory]
+    [InlineData("Optional apps")]
+    [InlineData("\u53ef\u9009\u5e94\u7528")]
+    [InlineData("\u53ef\u9078\u61c9\u7528")]
+    public void OptionalAppsInEveryPublishedGatewayLocaleIsAHandoff(string title)
     {
-        var step = JsonSerializer.SerializeToElement(new { type = "note", title = "Optional apps" });
+        var step = JsonSerializer.SerializeToElement(new { type = "note", title });
         Assert.Equal(WizardOnboardingAction.Finish, WizardOnboardingPolicy.Evaluate(step).Action);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"confirm","title":"\u53ef\u9009\u5e94\u7528"}""")]
+    [InlineData("""{"type":"note","title":"\u53ef\u9078\u61c9\u7528","sensitive":true}""")]
+    [InlineData("""{"type":"note","title":"\u65b0\u7684\u63d0\u793a"}""")]
+    public void LocalizedChoicesSensitiveStepsAndUnknownNotesStayVisible(string json)
+    {
+        Assert.Equal(WizardOnboardingAction.Show,
+            WizardOnboardingPolicy.Evaluate(JsonSerializer.Deserialize<JsonElement>(json)).Action);
     }
 
     [Theory]
