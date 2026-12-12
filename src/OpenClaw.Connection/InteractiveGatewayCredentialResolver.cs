@@ -52,12 +52,39 @@ public static class InteractiveGatewayCredentialResolver
         string? legacyToken,
         string? legacyBootstrapToken,
         Func<GatewayRecord, GatewayCredential, bool>? authorizeCredential,
+        out InteractiveGatewayCredential? credential) =>
+        TryResolveForRecord(
+            registry,
+            registry?.GetActive(),
+            settingsDirectory,
+            identityReader,
+            effectiveGatewayUrl,
+            legacyToken,
+            legacyBootstrapToken,
+            authorizeCredential,
+            out credential);
+
+    /// <summary>
+    /// Resolves the credential for a caller-supplied active-record snapshot, so a caller can pair the
+    /// credential with other fields of that same record (for example its SSH tunnel). Pass null when
+    /// no profile is active; <paramref name="registry"/> supplies the record's identity directory.
+    /// </summary>
+    public static bool TryResolveForRecord(
+        GatewayRegistry? registry,
+        GatewayRecord? active,
+        string settingsDirectory,
+        IDeviceIdentityReader identityReader,
+        string? effectiveGatewayUrl,
+        string? legacyToken,
+        string? legacyBootstrapToken,
+        Func<GatewayRecord, GatewayCredential, bool>? authorizeCredential,
         out InteractiveGatewayCredential? credential)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsDirectory);
         ArgumentNullException.ThrowIfNull(identityReader);
 
-        var active = registry?.GetActive();
+        if (registry is null)
+            active = null;
         if (active != null && !string.IsNullOrWhiteSpace(active.Url))
         {
             if (active.NativePackageFamilyName is not null && authorizeCredential is null)

@@ -274,7 +274,8 @@ public sealed class MountedReactorChat(
         host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
     }
 
-    internal string? CurrentThreadId => session.ViewModel.Inputs?.CurrentThread.Id;
+    internal ChatThread? CurrentThread => session.ViewModel.Inputs?.CurrentThread;
+    internal string? CurrentThreadId => CurrentThread?.Id;
     internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
 
     internal ChatConversationPanelState ConversationPanels => props.Panels;

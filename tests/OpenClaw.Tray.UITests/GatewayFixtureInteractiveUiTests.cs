@@ -275,9 +275,11 @@ public sealed partial class GatewayFixtureUiTests
             run.Gateway.Interactive!.Playback.Pause();
             const string pending = "Unfinished interactive fork proof";
             await run.InvokeAsync("app.chat.send", new { threadId = key, message = pending });
-            var nextList = run.Gateway.Requests.Count(request => request.Method == "sessions.list") + 1;
             run.Gateway.Interactive.Playback.Step();
-            await run.Gateway.WaitForCompletedRequestAsync("sessions.list", occurrence: nextList);
+            // The fork reads the listed run state, so wait until the app has applied it, not just requested it.
+            await WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{key}")
+                ?.Current.ItemStatus.Contains("Working", StringComparison.Ordinal) == true,
+                "sidebar parent reports its active run");
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, pending), "active parent turn");
             await OpenSessionMenuAsync(run, key);
             Invoke(FindById(run, "WorkspaceSessionMenuFork")!);
@@ -286,6 +288,55 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, GatewayScenario.OtherSentinel), "completed history in fork");
             Assert.Null(FindText(run, pending));
             await CaptureIfRequestedAsync(run, "interactive-active-fork.png");
+        }, scenario: GatewayScenario.CreateInteractive());
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task InteractiveChatLinkOpensInConversationSidePanel()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
+            run.Gateway.Interactive!.Playback.Select("nested-tools");
+            await run.InvokeAsync("app.chat.send", new { threadId = GatewayScenario.EmptySessionKey, message = "Synthetic chat link proof." });
+            // The final event can rebuild the message, so resolve the link only after the run settles.
+            await WaitUiAsync(run, () => FindById(run, "ChatRunProgress") is null &&
+                IsVisibleInTimeline(run, "FIXTURE INTERACTIVE COMPLETE"), "settled answer with links");
+            var linkCondition = new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.Hyperlink);
+            Assert.Null(FindById(run, "ConversationPanelTabs"));
+            // Find and invoke together so a link replaced mid-render is found again, not invoked stale.
+            await WaitUiAsync(run, () =>
+            {
+                if (FindFirstSnapshotMatch(run, linkCondition, element => element.Cached.Name == "CI attempt 2") is not { } link)
+                    return false;
+                Invoke(link);
+                return true;
+            }, "rendered chat link invoked");
+            await WaitUiAsync(run, () => FindById(run, "ConversationPanelTabs") is { } tabs &&
+                tabs.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.SelectionItemPattern.IsSelectedProperty, true)) is { } selected &&
+                selected.Current.Name is { Length: > 0 } name && name is not ("Files" or "Subagents" or "Dashboard"),
+                "link opened as the selected side-panel tab");
+            // The panel's address field, not just any tab, must carry the clicked link's target.
+            var editCondition = new System.Windows.Automation.PropertyCondition(
+                System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                System.Windows.Automation.ControlType.Edit);
+            await WaitUiAsync(run, () => FindFirstSnapshotMatch(run, editCondition, element =>
+                    element.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out var pattern) &&
+                    ((System.Windows.Automation.ValuePattern)pattern).Current.Value.StartsWith(
+                        "https://github.com/openclaw/openclaw-windows-node/actions", StringComparison.Ordinal)) is not null,
+                "side-panel browser address shows the clicked link");
+            // The page needs layout room too; a top-aligned host once collapsed it to an empty rectangle.
+            await WaitUiAsync(run, () => FindFirstSnapshotMatch(run, new System.Windows.Automation.PropertyCondition(
+                    System.Windows.Automation.AutomationElement.ClassNameProperty, "Microsoft.UI.Xaml.Controls.WebView2"),
+                    element => !element.Current.IsOffscreen &&
+                        element.Current.BoundingRectangle is { IsEmpty: false, Width: > 0, Height: > 0 }) is not null,
+                "side-panel page has a visible area");
+            await CaptureIfRequestedAsync(run, "interactive-chat-link-side-panel.png");
         }, scenario: GatewayScenario.CreateInteractive());
     }
 

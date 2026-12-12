@@ -5,6 +5,7 @@ using Microsoft.UI.Reactor.Animation;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
@@ -1881,6 +1882,46 @@ public sealed class ReactorToolActivityProofTests
             finally
             {
                 LocalizationHelper.SetLanguageOverride(previousLanguage);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task ExpandedActivity_TitledCommandPeersExposeLiteralInputAndSiblingPosition()
+    {
+        await _ui.RunOnUIAsync(() =>
+        {
+            using var theme = new ChatThemeProofScope("Light");
+            using var host = new ReactorHostControl();
+            const string title = "Check sample";
+            string[] commands = ["echo 'amber  *'", "echo 'violet  *'", "echo 'violet  *'"];
+            var tools = commands.Select((command, i) =>
+                Tool($"step{i}", "exec", "Done", ChatToolCallStatus.Success) with
+                {
+                    ToolInputDetails = new("""{"title":"Check sample"}""", command, title),
+                }).ToArray();
+            var timeline = BuildTimeline(tools, 1);
+            var group = Assert.Single(ChatToolActivityPresentation.Project(tools, timeline.SessionId, 1));
+            var element = ToolCallCardRenderer.BuildActivityCore(timeline, group, true, _ => { });
+            var root = host.Reconciler.Mount(element, static () => { });
+            host.Content = root;
+            try
+            {
+                for (var i = 0; i < commands.Length; i++)
+                {
+                    var row = Assert.Single(FindLogical<Expander>(root!), e =>
+                        AutomationProperties.GetAutomationId(e) == $"ChatToolCall_step{i}");
+                    var peer = FrameworkElementAutomationPeer.CreatePeerForElement(row);
+                    Assert.Contains(title, peer.GetName());
+                    Assert.Contains(commands[i], peer.GetName());
+                    Assert.Equal(i + 1, peer.GetPositionInSet());
+                    Assert.Equal(3, peer.GetSizeOfSet());
+                }
+            }
+            finally
+            {
+                host.Reconciler.Reconcile(element, Empty(), root!, static () => { });
+                host.Content = null;
             }
         });
     }

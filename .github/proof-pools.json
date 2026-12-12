@@ -2,7 +2,7 @@
   "$schema": "./proof-pools.schema.json",
   "schemaVersion": 1,
   "declaration": {
-    "prBodySection": "Required proof pools",
+    "prBodySection": "Evidence",
     "noneValue": "none",
     "format": "- `<pool-id>`: <reason>"
   },

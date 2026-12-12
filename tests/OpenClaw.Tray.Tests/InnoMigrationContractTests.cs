@@ -14,6 +14,7 @@ public sealed class InnoMigrationContractTests
         var launch = app[app.IndexOf("private async Task OnLaunchedAsync", StringComparison.Ordinal)..];
         var guard = launch.IndexOf("await StoreMigrationStartupGuard.ShouldStopLaunchAsync(DeepLinkPipeName)", StringComparison.Ordinal);
         Assert.True(guard > launch.IndexOf("await CliUninstallHandler.RunAsync", StringComparison.Ordinal));
+        Assert.True(guard > launch.IndexOf("await CliSetupHandler.RunAsync", StringComparison.Ordinal));
         Assert.True(guard < launch.IndexOf("GetLaunchActivation()", StringComparison.Ordinal));
         Assert.True(guard < launch.IndexOf("_mutex = new Mutex(", StringComparison.Ordinal));
         Assert.True(guard < launch.IndexOf("new ActivationRouter(", StringComparison.Ordinal));
@@ -90,23 +91,12 @@ public sealed class InnoMigrationContractTests
     /// <summary>
     /// The migration lock coordinates with a Store migration that most users will never run.
     /// It must never become a reason an ordinary user cannot start or uninstall the app: only
-    /// a live contended lock may block, and an unreadable one must degrade instead.
+    /// a live contended lock may block, and an unreadable one must degrade instead. Startup
+    /// behavior is covered by InnoMigrationStartupAdmissionTests.
     /// </summary>
     [Fact]
-    public void InaccessibleMigrationLock_BlocksNeitherStartupNorUninstall()
+    public void InaccessibleMigrationLock_DoesNotBlockUninstall()
     {
-        var guard = Read("src", "OpenClaw.Tray.WinUI", "Helpers", "InnoMigrationStartupGuard.cs");
-        var acquire = guard.IndexOf("MigrationOperationLock.AcquireRuntime(binding)", StringComparison.Ordinal);
-        var busy = guard.IndexOf("catch (IOException ex) when (MigrationOperationLock.IsBusy(ex))",
-            StringComparison.Ordinal);
-        Assert.True(busy > acquire, "Only a contended lock may block Inno startup.");
-        var receipt = guard.IndexOf("MigrationRecordCodec.ReadCompletion", StringComparison.Ordinal);
-        var degrade = guard.IndexOf("continuing without it", StringComparison.Ordinal);
-        Assert.InRange(degrade, busy, receipt);
-        // The degraded path must fall through to the receipt check rather than showing guidance,
-        // because ShowGuidance returns true and would stop the launch it is meant to preserve.
-        Assert.DoesNotContain("ShowGuidance", guard[degrade..receipt]);
-
         var installer = Read("installer.iss");
         var uninstall = installer[installer.IndexOf("function InitializeUninstall", StringComparison.Ordinal)..];
         uninstall = uninstall[..uninstall.IndexOf("procedure DeinitializeUninstall", StringComparison.Ordinal)];
@@ -437,18 +427,18 @@ public sealed class InnoMigrationContractTests
         var helper = Read("src", "OpenClaw.Tray.WinUI", "Helpers", "InnoMigrationStartupGuard.cs");
         Assert.Contains("#if !INNO_MIGRATION_PREVIEW && !PRODUCTION_MIGRATION", helper);
         Assert.Contains("AppIdentity.IsDev || PackageHelper.IsPackaged", helper);
-        Assert.Contains("MigrationRecordCodec.ReadCompletion", helper);
         Assert.Contains("Migration_InnoCompleted", helper);
         Assert.Contains("GatewayFixtureIsolation.IsEnabled", helper);
-        var acquire = helper.IndexOf("runtimeLease = MigrationOperationLock.AcquireRuntime(binding)", StringComparison.Ordinal);
-        Assert.True(acquire > 0 && acquire < helper.IndexOf("MigrationRecordCodec.ReadCompletion", StringComparison.Ordinal));
-        var lockFailure = helper[acquire..helper.IndexOf("var path =", StringComparison.Ordinal)];
-        Assert.Contains("InvalidDataException", lockFailure);
-        Assert.Contains("return ShowGuidance(\"Migration_InnoCheckFailed\")", lockFailure);
-        var receiptRejected = helper[helper.IndexOf("Migration completion receipt rejected", StringComparison.Ordinal)..];
-        Assert.Contains("return false;", receiptRejected);
         Assert.DoesNotContain("_innoMigrationLease", Read("src", "OpenClaw.Tray.WinUI", "App.AppShutdownCoordinator.cs"));
         Assert.DoesNotContain("_innoMigrationLease?.Dispose", app);
+    }
+
+    [Fact]
+    public void HeadlessSetup_ChecksMigrationWithoutGuidanceDialog()
+    {
+        var handler = Read("src", "OpenClaw.Tray.WinUI", "CliSetupHandler.cs");
+        Assert.DoesNotContain("ShouldStopLaunch", handler);
+        Assert.Contains("InnoMigrationStartupGuard.TryGetStopGuidance(out s_migrationLease", handler);
     }
 
     [Fact]
@@ -526,11 +516,16 @@ public sealed class InnoMigrationContractTests
             @"LocalGatewayCleanupSucceeded := True;\s+Log\('[^']*'\);\s+Exit;\s+end;",
             installer);
         Assert.Single(Regex.Matches(installer, @"LocalGatewayCleanupSucceeded\s*:=\s*True;"));
-        Assert.Matches(
-            @"procedure DeleteGeneratedAppState;\s+begin\s+" +
-            @"if not LocalGatewayCleanupSucceeded then\s+Exit;\s+" +
-            @"if DelTree\(ExpandConstant\('\{app\}'\), True, True, True\) then",
-            installer);
+        var deleteStart = installer.IndexOf("procedure DeleteGeneratedAppState;", StringComparison.Ordinal);
+        var deleteEnd = installer.IndexOf("procedure RemoveAppAutoStart;", deleteStart, StringComparison.Ordinal);
+        Assert.True(deleteStart >= 0 && deleteEnd > deleteStart);
+        var deleteGeneratedState = installer[deleteStart..deleteEnd];
+        Assert.Contains("if not LocalGatewayCleanupSucceeded then", deleteGeneratedState);
+        Assert.DoesNotContain("DelTree(ExpandConstant('{app}'), True, True, True)", deleteGeneratedState);
+        Assert.True(deleteGeneratedState.IndexOf("AddBackslash(ExpandConstant('{app}'))", StringComparison.Ordinal) <
+                    deleteGeneratedState.IndexOf("if CompareText(AppDir, GeneratedRoot) <> 0 then", StringComparison.Ordinal));
+        Assert.True(deleteGeneratedState.IndexOf("if CompareText(AppDir, GeneratedRoot) <> 0 then", StringComparison.Ordinal) <
+                    deleteGeneratedState.IndexOf("DeleteGeneratedChild('Logs', True);", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -629,7 +624,9 @@ public sealed class InnoMigrationContractTests
             @"function Enter-DestructivePhase \{\s+#[^\n]*\n\s+\$script:MigrationAdmissionPhase = \$false\s+\}",
             script);
         Assert.Matches(
-            @"function Remove-GatewayDirectory \{\s+Enter-DestructivePhase",
+            @"function Remove-GatewayDirectory \{\s+if \(-not \(Test-GeneratedDataRoot\)\) \{\s+" +
+            @"Write-GatewayLog ""Ownership uncertain: install directory is not the generated-data root; leaving wsl\\\$DistroName in place.""\s+" +
+            @"return\s+\}\s+Enter-DestructivePhase",
             script);
         Assert.Matches(
             @"Enter-DestructivePhase\s+\$unregisterResult = Invoke-Wsl -Arguments @\('--unregister'",

@@ -25,10 +25,16 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("Inno requires \"{{\" to emit a literal opening brace in AppId.", iss);
         Assert.Contains(@"#define MyAppId ""{{M0LTB0T-TRAY-4PP1-D3N7}""", iss);
 
-        // The matching tray-side mutex name must be present in App.xaml.cs via AppIdentity.
+        // The matching tray-side mutex name must come from AppIdentity. App and the
+        // headless setup host share TrayInstanceLock's name computation, and only the
+        // production (unsuffixed) name may reach the installer contract above.
         var appXamlCs = File.ReadAllText(Path.Combine(
             TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "App.xaml.cs"));
-        Assert.Contains("var mutexName = AppIdentity.MutexBaseName;", appXamlCs);
+        Assert.Contains("var mutexName = TrayInstanceLock.GetMutexName(DataDirOverride);", appXamlCs);
+        var instanceLock = File.ReadAllText(Path.Combine(
+            TestRepositoryPaths.GetRepositoryRoot(), "src", "OpenClaw.Tray.WinUI", "Services", "TrayInstanceLock.cs"));
+        Assert.Contains("return AppIdentity.MutexBaseName;", instanceLock);
+        Assert.Contains("$\"{AppIdentity.MutexBaseName}-{Convert.ToHexString(hash, 0, 4)}\"", instanceLock);
     }
 
     [Fact]
@@ -134,7 +140,56 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("procedure RemoveAppAutoStart;", iss);
         Assert.Matches(@"    RemoveAppAutoStart;\r?\n    EnsureLocalGatewayCleanupChoice;", iss);
         Assert.Contains("CurUninstallStep = usPostUninstall", iss);
-        Assert.Contains("DelTree(ExpandConstant('{app}'), True, True, True)", iss);
+        Assert.DoesNotContain("DelTree(ExpandConstant('{app}'), True, True, True)", iss);
+        Assert.Contains("Ownership uncertain: {app} is not the generated-data root", iss);
+        Assert.Contains("ExpandConstant('{localappdata}\\{#MyInstallDir}')", iss);
+        Assert.Contains("if not MigrationPathIsOrdinary(ChildPath) then", iss);
+        Assert.Contains("if IsDirectory then", iss);
+        Assert.Contains("generated directory may contain unrelated files; leaving it in place", iss);
+        Assert.DoesNotContain("DelTree(", iss);
+        Assert.Contains("if FileExists(ChildPath) then", iss);
+        foreach (var child in new[]
+        {
+            "Logs",
+            "wsl-keepalive",
+            "WebView2",
+            "canvas",
+            "native-cli",
+        })
+        {
+            Assert.Contains($"DeleteGeneratedChild('{child}', True);", iss);
+        }
+
+        foreach (var child in new[]
+        {
+            "setup-state.json",
+            "run.marker",
+            "exec-approvals.json",
+            "exec-policy.json",
+            "openclaw-tray.log",
+            "uninstall-gateway-result.json",
+            "uninstall-gateway-error.log",
+            "uninstall-gateway-wsl.log",
+        })
+        {
+            Assert.Contains($"DeleteGeneratedChild('{child}', False);", iss);
+        }
+
+        foreach (var preserved in new[]
+        {
+            "LocalAI",
+            "LocalAICache",
+            "windows-node-context.json",
+            "setup-managed-distro.json",
+            "last-chat-state.json",
+            "aborted-messages.json",
+            "tool-metadata.json",
+            "attachment-metadata.json",
+        })
+        {
+            Assert.DoesNotContain($"DeleteGeneratedChild('{preserved}'", iss);
+        }
+
         Assert.DoesNotContain("Start-Sleep -Seconds 3", iss);
         Assert.DoesNotContain("--uninstall --confirm-destructive", iss);
         Assert.DoesNotContain("[UninstallDelete]", iss);
@@ -152,6 +207,10 @@ public sealed class InstallerIssAssertionTests
         Assert.Contains("'--unregister', $DistroName", script);
         Assert.Contains("Start-Sleep -Seconds 2", script);
         Assert.Contains("Remove-GatewayDirectory", script);
+        Assert.Contains("function Test-GeneratedDataRoot", script);
+        Assert.Contains("function Get-UninstallDiagnosticDir", script);
+        Assert.Contains("Join-Path $dir 'uninstall-gateway-result.json'", script);
+        Assert.Contains("install directory is not the generated-data root; leaving wsl\\$DistroName in place.", script);
         Assert.Contains("Remove-WindowsGatewayArtifacts", script);
         Assert.Contains("gateways.json", script);
         Assert.Contains("device-key-ed25519.json", script);

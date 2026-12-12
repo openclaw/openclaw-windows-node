@@ -1313,6 +1313,42 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
         _beforeStatus = null;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CredentialAuthorizationRetriesOnlyAnExternalStartUntilItServesTheConfiguredPort(bool external)
+    {
+        // The package reports a pending start as {"state":"starting"} with no port or listeners.
+        _state = external ? "starting" : "stopped";
+        _startState = "starting";
+        _listeners = [];
+        var first = NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default);
+        _clock.Advance(IsolatedGatewayRuntime.StartupTimeout);
+        var pending = await first.WaitAsync(StepTimeout);
+        Assert.False(pending.Allowed);
+        Assert.Equal(GatewayErrorKind.Network, pending.FailureKind);
+        Assert.Equal(external, pending.Retryable);
+        if (!external)
+        {
+            // Companion's own start failed, so reconnect must not wait on it again.
+            Assert.Single(_calls, "gateway-service start --json");
+            return;
+        }
+
+        var stillPending = await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default)
+            .WaitAsync(StepTimeout);
+        Assert.False(stillPending.Allowed);
+        Assert.True(stillPending.Retryable);
+
+        _state = "running";
+        _listeners = [new(IPAddress.Loopback, Port, ProcessId, "fixture", null)];
+        var ready = await NativeGatewayEndpointSecurity.AuthorizeAsync(_runtime, _record, default)
+            .WaitAsync(StepTimeout);
+        Assert.True(ready.Allowed);
+        Assert.Equal(GatewayEndpointProvenanceKind.ExpectedManagedGateway, _runtime.Inspect(_record).Kind);
+        Assert.DoesNotContain(_calls, call => call.StartsWith("gateway-service start", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task CallerDeadlineWhileAnotherCallObservesIsAnObservationCancellation()
     {
@@ -1458,7 +1494,8 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
         _state = "stopped";
         _listeners = [];
         _failStart = true;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _runtime.EnsureRunningAsync(_record, default));
+        var error = await Assert.ThrowsAsync<NativeGatewayContractException>(() => _runtime.EnsureRunningAsync(_record, default));
+        Assert.Contains("not listening yet", error.Message);
         Assert.Equal(1, _calls.Count(call => call == "gateway-service status --json"));
         Assert.Equal(1, _calls.Count(call => call == "gateway-service stop --json"));
     }
@@ -1751,6 +1788,18 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task PassiveReadDoesNotInvokeAnUnadvertisedChangedOrDisposedPackage()
+    {
+        var advertised = new NativeGatewayRecoveryCapabilities(1, true, _package.Version);
+        Assert.Null(await _runtime.GetRecoveryStatusAsync(_record, advertised with { PassiveStatus = false }, default));
+        await Assert.ThrowsAsync<NativeGatewayContractException>(() =>
+            _runtime.GetRecoveryStatusAsync(_record, advertised with { PackageVersion = "0.0.0" }, default));
+        await _runtime.DisposeAsync();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => _runtime.GetRecoveryStatusAsync(_record, advertised, default));
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
     public async Task ReusedPidCannotReuseCachedPackageOwnership()
     {
         await _runtime.EnsureRunningAsync(_record, CancellationToken.None);
@@ -1776,6 +1825,64 @@ public sealed class IsolatedGatewayRuntimeTests : IAsyncDisposable
         Assert.False(authorization.Allowed);
         Assert.Contains("Update the Gateway MSIX", authorization.Detail, StringComparison.Ordinal);
         Assert.Equal(GatewayErrorKind.Network, authorization.FailureKind);
+    }
+
+    [Fact]
+    public async Task MaintenanceDuringOwnershipInspectionBecomesATerminalRecoveryNotice()
+    {
+        var client = new NativeGatewayPackageClient((_, _, _) =>
+            Task.FromResult(new NativeGatewayCommandResult(0,
+                """{"ok":true,"schemaVersion":1,"command":"gateway-service status","integration":{"kind":"isolated-session","version":1,"gatewayRecovery":{"version":1,"repairOperations":false,"passiveStatus":true,"artifactPreparation":true,"doctorUpdatePhaseProtocol":1}},"gateway":{"state":"stopped","maintenance":{"version":1,"direction":"older","action":"repair","stores":[{"kind":"state","foundVersion":1,"supportedVersion":2}]}}}""")));
+        await using var runtime = new IsolatedGatewayRuntime(new Resolver(_package), client,
+            () => new WindowsTcpListenerSnapshotResult(_listeners, true, true),
+            () => new Dictionary<int, ulong> { [ProcessId] = 77 }, _ => true);
+
+        var authorization = await NativeGatewayEndpointSecurity.AuthorizeAsync(
+            runtime, _record, default, allowStart: false);
+
+        Assert.False(authorization.Allowed);
+        Assert.False(authorization.Retryable);
+        Assert.Equal("older", authorization.Maintenance?.Direction);
+        Assert.True(authorization.RecoveryCapabilities?.SupportsPassiveStatus);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData("not-started", true)]
+    [InlineData("unhealthy", true)]
+    [InlineData("unknown", false)]
+    [InlineData("maintenance-required", true)]
+    [InlineData("unknown", false, "could not inspect its service")]
+    [InlineData("not-started", true, "could not confirm readiness to start")]
+    public async Task FailedStatusUsesPackageOrLifecycleGuidanceWithoutStartingOrAuthorizing(
+        string? state, bool allowStart, string? expectedFallback = null)
+    {
+        const string guidance = "The session helper has not been staged for this package version.";
+        var client = new NativeGatewayPackageClient((_, args, _) =>
+        {
+            Assert.Equal(["gateway-service", "status", "--json"], args);
+            var response = new JsonObject
+            {
+                ["schemaVersion"] = 1, ["command"] = "gateway-service status", ["ok"] = false,
+                ["integration"] = new JsonObject { ["kind"] = "isolated-session", ["version"] = 1 },
+                ["error"] = new JsonObject { ["type"] = "cli_error",
+                    ["message"] = expectedFallback is null ? guidance + " Authorization: Bearer fixture-secret-value" : " " }
+            };
+            if (state is not null)
+                response["gateway"] = new JsonObject { ["state"] = state,
+                    ["readiness"] = new JsonObject { ["state"] = "unavailable" } };
+            return Task.FromResult(new NativeGatewayCommandResult(1, response.ToJsonString()));
+        });
+        await using var runtime = new IsolatedGatewayRuntime(new Resolver(_package), client,
+            () => new WindowsTcpListenerSnapshotResult(expectedFallback is null ? _listeners : [], true, true),
+            () => new Dictionary<int, ulong> { [ProcessId] = 77 }, _ => true);
+
+        var authorization = await NativeGatewayEndpointSecurity.AuthorizeAsync(runtime, _record, default, allowStart);
+
+        Assert.False(authorization.Allowed);
+        Assert.Contains(expectedFallback ?? guidance, authorization.Detail);
+        Assert.DoesNotContain("fixture-secret-value", authorization.Detail);
     }
 
     [Fact]

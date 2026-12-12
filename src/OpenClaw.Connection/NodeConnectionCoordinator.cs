@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using OpenClaw.Connection.NativeGateway;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Telemetry;
 
@@ -942,6 +943,10 @@ internal sealed class NodeConnectionCoordinator : INodePairReconnectPort
                 "credential",
                 $"Cleared stale node device token; reconnecting node with {fallbackLabel}");
             TrackBackground(ScheduleDelayedReconnectAsync(attempt));
+        }
+        catch (NativeGatewayMaintenanceException)
+        {
+            _diagnostics.Record("credential", "Skipped node token recovery: native Gateway needs maintenance");
         }
         catch (OperationCanceledException) when (_shutdownCts.IsCancellationRequested)
         {
