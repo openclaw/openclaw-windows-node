@@ -82,6 +82,15 @@ internal sealed partial class HuggingFaceModelInstaller
         LocalAiManifestMigration.CacheMigrationFile? staged = null;
         bool partialExistedBeforeInstall = false;
         HuggingFaceModelInstallDisposition disposition = HuggingFaceModelInstallDisposition.Downloaded;
+        void ReleaseAfterFailedPublish()
+        {
+            partial?.Commit();
+            partial?.Dispose();
+            partial = null;
+            staged?.Dispose();
+            staged = null;
+        }
+
         try
         {
             directory = LocalAiManifestMigration.SafeCacheDirectory.OpenOrCreate(cacheRoot, destinationDirectory);
@@ -148,10 +157,15 @@ internal sealed partial class HuggingFaceModelInstaller
             }
             catch (IOException ex)
             {
-                if (partialExistedBeforeInstall)
-                    activePartial.Commit();
-                activePartial.Dispose();
-                partial = null;
+                if (staged is not null)
+                    ReleaseAfterFailedPublish();
+                else
+                {
+                    if (partialExistedBeforeInstall)
+                        activePartial.Commit();
+                    activePartial.Dispose();
+                    partial = null;
+                }
                 await using FileStream? winner =
                     await HuggingFaceHubCache.TryOpenVerifiedCacheFileAsync(
                             cacheRoot,
@@ -193,10 +207,7 @@ internal sealed partial class HuggingFaceModelInstaller
         catch (Exception exception) when (
             exception is IOException or HttpRequestException or TransientHuggingFaceModelInstallException)
         {
-            partial?.Commit();
-            staged?.Commit();
-            staged?.Dispose();
-            staged = null;
+            ReleaseAfterFailedPublish();
             throw;
         }
         catch (HuggingFaceModelInstallException) when (partialExistedBeforeInstall)

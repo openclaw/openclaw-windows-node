@@ -2505,6 +2505,9 @@ public sealed class LocalAiInstallRecoveryTests
             catch (OperationCanceledException)
             {
             }
+            using RSA? key = _certificate.GetRSAPrivateKey();
+            if (key is RSACng cng)
+                cng.Key.Delete();
             _certificate.Dispose();
             _stop.Dispose();
         }
