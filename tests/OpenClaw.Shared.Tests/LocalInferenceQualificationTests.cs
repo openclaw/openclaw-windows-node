@@ -372,16 +372,44 @@ public class LocalInferenceQualificationTests
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
-            { LocalAiDiskSpace = new(60 * GiB, 60 * GiB, true) });
+            { LocalAiDiskSpace = new(30 * GiB, 30 * GiB, true) });
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
     }
 
+    // Qwen4's compatibility copy is only its 11 MB metadata split, so a shared volume
+    // needs the cache floor plus room for the runtime, not twice the cache floor.
+    [Theory]
+    [InlineData(40, 40, true)]
+    [InlineData(3, 35, false)]
+    public void Evaluate_GpuWithRoomForQwen4DownloadSelectsQwen4(long runtimeFreeGiB, long cacheFreeGiB, bool sharesVolume)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
+            { LocalAiDiskSpace = new(runtimeFreeGiB * GiB, cacheFreeGiB * GiB, sharesVolume) });
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+    }
+
+    [Theory]
+    [InlineData(35, 35, true)]
+    [InlineData(1, 40, false)]
+    [InlineData(40, 33, false)]
+    public void Evaluate_GpuWithoutRoomOnEitherDestinationFallsBackFromQwen4(long runtimeFreeGiB, long cacheFreeGiB, bool sharesVolume)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
+            { LocalAiDiskSpace = new(runtimeFreeGiB * GiB, cacheFreeGiB * GiB, sharesVolume) });
+
+        Assert.NotEqual(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+    }
+
     // Qwen4 is the Spark default, but a Spark that cannot hold its download must keep
     // its former pick rather than lose Local AI.
     [Theory]
-    [InlineData(60, true)]
+    [InlineData(33, true)]
     public void Evaluate_SparkWithoutDiskForQwen4KeepsFormerPick(long freeGiB, bool hasReading)
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
@@ -391,6 +419,20 @@ public class LocalInferenceQualificationTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
         Assert.Equal("ctx-131072-q8_0", result.Plan?.Profile.Id);
+        Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
+    }
+
+    // The former pick is only a fallback if it fits. With room for neither model, the
+    // Spark keeps Qwen4 and reports the disk shortfall so setup can offer a recheck.
+    [Fact]
+    public void Evaluate_SparkWithoutDiskForEitherModelReportsInsufficientDiskForQwen4()
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB: 62, freeGiB: 62)) with
+            { LocalAiDiskSpace = new(20 * GiB, 20 * GiB, true) });
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, result.FailureCode);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
         Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
     }
 

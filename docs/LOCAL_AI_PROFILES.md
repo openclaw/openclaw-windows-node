@@ -136,9 +136,11 @@ llama.cpp b13075 and the vision projector loaded, filling each context and then
 answering an image request.
 
 The download is about 35.5 GB, plus an 11 MB compatibility copy of the first
-split. Setup asks for 34 GiB free on each destination, or 68 GiB when the runtime
-and Hugging Face cache share a volume. Without that space, a discrete GPU is offered
-Qwen3.8 27B instead.
+split. Setup asks for 34 GiB free for the Hugging Face cache and about 2 GiB for the
+runtime and that copy, or 36 GiB when they share a volume. Without that space, a
+discrete GPU is offered Qwen3.8 27B instead. An RTX Spark is offered its former
+recommendation only if that model's download fits; otherwise setup reports the
+disk shortage for Qwen4.
 
 Qwen4's chat template accepts only the Off, Low, High and XHigh efforts. The
 Gateway hides Minimal, and Medium, the default level, sends High.

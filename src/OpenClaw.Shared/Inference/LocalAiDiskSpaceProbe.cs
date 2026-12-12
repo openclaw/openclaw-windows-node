@@ -6,7 +6,16 @@ namespace OpenClaw.Shared.Inference;
 public sealed record LocalAiDiskSpaceInfo(long RuntimeAvailableBytes, long ModelCacheAvailableBytes, bool SharesVolume)
 {
     public long AvailableBytes => Math.Min(RuntimeAvailableBytes, ModelCacheAvailableBytes);
-    public long RequiredBytes(long perDestinationBytes) => SharesVolume ? checked(2 * perDestinationBytes) : perDestinationBytes;
+
+    /// <summary>The free space to report: both needs on a shared volume, otherwise the larger one.</summary>
+    public long RequiredBytes(long runtimeBytes, long modelCacheBytes) =>
+        SharesVolume ? checked(runtimeBytes + modelCacheBytes) : Math.Max(runtimeBytes, modelCacheBytes);
+
+    /// <summary>Whether each destination has room for its own files, added together when they share a volume.</summary>
+    public bool Fits(long runtimeBytes, long modelCacheBytes) =>
+        SharesVolume
+            ? AvailableBytes >= checked(runtimeBytes + modelCacheBytes)
+            : RuntimeAvailableBytes >= runtimeBytes && ModelCacheAvailableBytes >= modelCacheBytes;
 }
 
 internal static class LocalAiDiskSpaceProbe
