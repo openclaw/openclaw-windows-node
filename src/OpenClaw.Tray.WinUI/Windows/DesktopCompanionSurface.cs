@@ -27,6 +27,7 @@ internal sealed class DesktopCompanionPresentation
     public AppNotification? Notification { get; private set; }
     public bool IsChatOpen { get; private set; }
     public long Revision { get; private set; }
+    public OnboardingMascotAccessory Accessory { get; private set; }
     public DesktopCompanionInputPrompt? InputPrompt { get; private set; }
     /// <summary>The bubble's backdrop, fill and stroke for the current Companion appearance.</summary>
     public PopoverSurface BubbleSurface { get; private set; } =
@@ -63,6 +64,14 @@ internal sealed class DesktopCompanionPresentation
     {
         if (MascotSize == size) return;
         MascotSize = size;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void UpdateSeason(DateTime localDate)
+    {
+        var accessory = localDate.Month == 12 ? OnboardingMascotAccessory.SantaHat : OnboardingMascotAccessory.None;
+        if (Accessory == accessory) return;
+        Accessory = accessory;
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -106,20 +115,30 @@ internal sealed record DesktopCompanionSurfaceProps(
 
 internal sealed class DesktopCompanionSurface : Component<DesktopCompanionSurfaceProps>
 {
+    private static readonly TimeSpan CalendarRefreshInterval = TimeSpan.FromMinutes(1);
+
     public override Element Render()
     {
         var props = Props;
         var presentation = props.Presentation;
         var mascot = UseRef<OnboardingMascot?>(null);
         var moodRevision = UseRef(-1L);
-        var (_, invalidate) = UseState((presentation.Revision, presentation.MascotSize));
+        var (_, invalidate) = UseState((presentation.Revision, presentation.MascotSize, presentation.Accessory));
         UseEffect((Func<Action>)(() =>
         {
-            EventHandler changed = (_, _) => invalidate((presentation.Revision, presentation.MascotSize));
+            EventHandler changed = (_, _) => invalidate((presentation.Revision, presentation.MascotSize, presentation.Accessory));
             presentation.Changed += changed;
-            invalidate((presentation.Revision, presentation.MascotSize));
+            presentation.UpdateSeason(DateTime.Today);
+            invalidate((presentation.Revision, presentation.MascotSize, presentation.Accessory));
+            // Calendar refresh is independent of native animation, including reduced-motion still poses.
+            var calendar = new DispatcherTimer { Interval = CalendarRefreshInterval };
+            EventHandler<object> tick = (_, _) => presentation.UpdateSeason(DateTime.Today);
+            calendar.Tick += tick;
+            calendar.Start();
             return () =>
             {
+                calendar.Stop();
+                calendar.Tick -= tick;
                 presentation.Changed -= changed;
                 if (mascot.Current is { } control) control.IsAnimationEnabled = false;
                 mascot.Current = null;
@@ -143,6 +162,7 @@ internal sealed class DesktopCompanionSurface : Component<DesktopCompanionSurfac
                     {
                         var control = (OnboardingMascot)element;
                         control.Width = control.Height = presentation.MascotSize;
+                        control.Accessory = presentation.Accessory;
                         if (moodRevision.Current == revision) return;
                         moodRevision.Current = revision;
                         // Only arrivals restart the entrance, not theme/layout renders.

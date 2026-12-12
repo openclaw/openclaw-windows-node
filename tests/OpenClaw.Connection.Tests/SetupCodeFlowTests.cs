@@ -552,6 +552,7 @@ public class SetupCodeFlowTests : IDisposable
         public event EventHandler<string>? AuthenticationFailed;
 #pragma warning restore CS0067
         public Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task ConnectWhenEndpointAuthorizedAsync() => throw new NotSupportedException();
         public void Dispose() { }
         public void SimulateDeviceTokenReceived(string token, string role, string[]? scopes = null) =>
             _client.SimulateDeviceTokenReceived(token, role, scopes);

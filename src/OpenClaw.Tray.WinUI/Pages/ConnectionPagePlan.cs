@@ -1,4 +1,5 @@
 using OpenClaw.Connection;
+using OpenClaw.Connection.NativeGateway;
 using OpenClaw.Shared;
 using OpenClawTray.Services;
 using System;
@@ -123,6 +124,8 @@ internal enum RecoveryCategory
     LocalPortConflict,
     /// <summary>The Gateway and Windows app do not share a supported wire protocol.</summary>
     ProtocolMismatch,
+    /// <summary>The installed native Gateway cannot start because its stored data needs maintenance.</summary>
+    GatewayMaintenance,
 }
 
 /// <summary>
@@ -180,6 +183,9 @@ internal sealed record ConnectionPagePlan
     public IReadOnlyList<string> RecoveryBulletResourceKeys { get; init; } = Array.Empty<string>();
     /// <summary>For RecoveryCategory.Pairing — the CLI command the user should run.</summary>
     public string? RecoveryApproveCommand { get; init; }
+    public NativeGatewayMaintenanceNotice? GatewayMaintenance { get; init; }
+    public NativeGatewayRecoveryCapabilities? GatewayRecoveryCapabilities { get; init; }
+    public bool CanCheckGatewayRecords => GatewayRecoveryCapabilities?.SupportsPassiveStatus == true;
 
     // ─── Active gateway display ───
     public string? ActiveGatewayDisplayName { get; init; }
@@ -209,6 +215,11 @@ internal sealed record ConnectionPagePlan
         UserIntent userIntent = UserIntent.None,
         GatewayNodeInfo? localNode = null)
     {
+        // The registry can publish a selection before the manager publishes its next snapshot.
+        // Never attach the previous package’s maintenance notice or passive capability to that selection.
+        if (snap.GatewayMaintenance is not null && (activeRecord is null || activeRecord.Id != snap.GatewayId))
+            snap = GatewayConnectionSnapshot.Idle;
+
         var displayName = activeRecord?.FriendlyName
             ?? activeRecord?.Url
             ?? snap.GatewayName
@@ -229,6 +240,26 @@ internal sealed record ConnectionPagePlan
             settings);
     }
 
+    internal static (string StatusKey, string? PreferenceKey) ProjectNativeGatewayRecoveryStatus(
+        NativeGatewayPassiveStatus status) => (
+        status.Record switch
+        {
+            NativeGatewayHostRecord.NotRecorded => "ConnectionPage_GatewayRecordsNone",
+            NativeGatewayHostRecord.LaunchRecorded => "ConnectionPage_GatewayRecordsLaunch",
+            NativeGatewayHostRecord.LastObserved => "ConnectionPage_GatewayRecordsPrevious",
+            NativeGatewayHostRecord.LifecycleBusy => "ConnectionPage_GatewayRecordsBusy",
+            NativeGatewayHostRecord.SetupRequired => "ConnectionPage_GatewayRecordsSetup",
+            NativeGatewayHostRecord.TargetChanged => "ConnectionPage_GatewayRecordsChanged",
+            NativeGatewayHostRecord.Unreadable => "ConnectionPage_GatewayRecordsUnreadable",
+            _ => "ConnectionPage_GatewayRecordsUnavailable",
+        },
+        status.ExpectedRunning switch
+        {
+            true => "ConnectionPage_GatewayRecordsAutoOn",
+            false => "ConnectionPage_GatewayRecordsAutoOff",
+            null => null,
+        });
+
     private static ConnectionPagePlan BuildDerived(
         GatewayConnectionSnapshot snap,
         GatewayRecord? activeRecord,
@@ -237,6 +268,9 @@ internal sealed record ConnectionPagePlan
         int savedGatewayCount,
         string displayName)
     {
+        if (snap.GatewayMaintenance is { } maintenance)
+            return BuildGatewayMaintenanceRecovery(snap, activeRecord, displayName, maintenance);
+
         if (snap.ProtocolCompatibility.IsMismatch &&
             snap.ProtocolCompatibilityRole == GatewayProtocolCompatibilityRole.Node &&
             snap.OverallState == OverallConnectionState.Degraded)
@@ -280,6 +314,42 @@ internal sealed record ConnectionPagePlan
             },
 
             _ => BuildIdle(savedGatewayCount, activeRecord, settings),
+        };
+    }
+
+    private static ConnectionPagePlan BuildGatewayMaintenanceRecovery(
+        GatewayConnectionSnapshot snap,
+        GatewayRecord? record,
+        string name,
+        NativeGatewayMaintenanceNotice maintenance)
+    {
+        var bulletKey = maintenance.Action switch
+        {
+            "diagnostics" => "ConnectionPage_GatewayMaintenanceDiagnostics",
+            _ => maintenance.Direction switch
+            {
+                "older" => "ConnectionPage_GatewayMaintenanceOlder",
+                "newer" => "ConnectionPage_GatewayMaintenanceNewer",
+                _ => "ConnectionPage_GatewayMaintenanceUnknown",
+            },
+        };
+        var url = ConnectionCardPlanSanitizer.SanitizeGatewayUrl(record?.Url ?? snap.GatewayUrl);
+        return new ConnectionPagePlan
+        {
+            Mode = ConnectionPageMode.Recovery,
+            Recovery = RecoveryCategory.GatewayMaintenance,
+            StripGlyph = OpenClawTray.Helpers.FluentIconCatalog.StatusWarn,
+            StripAccent = ConnectionAccent.Caution,
+            StripHeadlineResourceKey = "ConnectionPage_GatewayMaintenanceHeadline",
+            StripSubResourceKey = "ConnectionPage_GatewayMaintenanceStripSub",
+            RecoveryHeaderResourceKey = "ConnectionPage_GatewayMaintenanceHeader",
+            RecoveryBulletResourceKeys = [bulletKey],
+            GatewayMaintenance = maintenance,
+            GatewayRecoveryCapabilities = snap.GatewayRecoveryCapabilities,
+            ActiveGatewayDisplayName = name,
+            ActiveGatewayDetailLine = url,
+            ActiveGatewayHasSshTunnel = record?.SshTunnel is not null,
+            RelevantGatewayId = record?.Id,
         };
     }
 

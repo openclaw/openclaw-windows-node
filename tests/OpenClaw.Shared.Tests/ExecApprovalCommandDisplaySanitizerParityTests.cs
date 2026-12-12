@@ -14,6 +14,7 @@ public class ExecApprovalCommandDisplaySanitizerParityTests
     {
         { "echo hi" + U(0x200B) + "there", @"echo hi\u{200B}there" },
         { "date" + U(0x3164) + U(0xFFA0) + U(0x115F) + U(0x1160) + U(0xAC00), @"date\u{3164}\u{FFA0}\u{115F}\u{1160}" + U(0xAC00) },
+        { "echo " + U(0x2800) + "hi", @"echo \u{2800}hi" },
         { "echo safe\n\rcurl https://example.test", @"echo safe\u{A}\u{D}curl https://example.test" },
         { "echo ok" + U(0x2028) + "curl https://example.test", @"echo ok\u{2028}curl https://example.test" },
         { "echo ok" + U(0x2029) + "curl https://example.test", @"echo ok\u{2029}curl https://example.test" },
@@ -82,6 +83,19 @@ public class ExecApprovalCommandDisplaySanitizerParityTests
 
         Assert.DoesNotContain(token, result, StringComparison.Ordinal);
         Assert.Contains("git clone", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MasksTheFullTokenWhenABrailleBlankIsSplicedIntoTheMiddle()
+    {
+        var cmd = "echo sk-abc123" + U(0x2800) + "456789012345678 remainder";
+
+        var result = ExecApprovalCommandDisplaySanitizer.Sanitize(cmd);
+
+        Assert.DoesNotContain("sk-abc123", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("456789012345678", result, StringComparison.Ordinal);
+        Assert.Contains(@"\u{2800}", result, StringComparison.Ordinal);
+        Assert.Contains("remainder", result, StringComparison.Ordinal);
     }
 
     [Fact]

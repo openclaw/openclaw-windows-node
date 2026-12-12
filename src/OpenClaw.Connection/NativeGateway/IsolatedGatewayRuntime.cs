@@ -8,7 +8,7 @@ using OpenClaw.Shared;
 namespace OpenClaw.Connection.NativeGateway;
 
 /// <summary>Uses the package's isolated-session lifecycle and checks its live listener attribution.</summary>
-public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
+public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime, INativeGatewayRecoveryRuntime
 {
     private readonly INativeGatewayPackageResolver _resolver;
     private readonly NativeGatewayPackageClient _client;
@@ -92,6 +92,43 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
         _logger = logger ?? NullLogger.Instance;
     }
 
+    public async Task<NativeGatewayPassiveStatus?> GetRecoveryStatusAsync(
+        GatewayRecord record,
+        NativeGatewayRecoveryCapabilities expectedCapabilities,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RequireRecord(record);
+        if (!expectedCapabilities.SupportsPassiveStatus)
+            return null;
+
+        using var timeout = new CancellationTokenSource(_inspectionTimeout, _timeProvider);
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try
+        {
+            NativeGatewayPackage package = await ResolveAsync(record, bounded.Token)
+                .WaitAsync(bounded.Token).ConfigureAwait(false);
+            RequireSamePackageVersion(package, expectedCapabilities);
+            return await _client.GetPassiveRecoveryStatusAsync(package, bounded.Token)
+                .WaitAsync(bounded.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                "The Gateway recovery status could not be confirmed before the inspection deadline.", error);
+        }
+    }
+
+    private static void RequireSamePackageVersion(
+        NativeGatewayPackage package,
+        NativeGatewayRecoveryCapabilities expectedCapabilities)
+    {
+        if (string.IsNullOrWhiteSpace(expectedCapabilities.PackageVersion) ||
+            !string.Equals(package.Version, expectedCapabilities.PackageVersion, StringComparison.Ordinal))
+            throw new NativeGatewayContractException(
+                "The installed Gateway package changed while recovery was being checked. Reconnect and check again.");
+    }
+
     internal static TimeSpan ResolveStartupTimeout(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -164,6 +201,11 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
             if (status.State != "starting")
                 status = await RepairConfigurationAsync(
                     record, endpoint, package, status, cancellationToken).ConfigureAwait(false);
+            // A stopped Gateway normally reports a nonzero status. A failed not-started
+            // inspection, however, did not establish readiness for a new start.
+            if (status is { State: "not-started", ReportedFailure: true })
+                throw new NativeGatewayContractException(status.FailureDetail ??
+                    "The Gateway package could not confirm readiness to start. Check Gateway status and retry.");
             // A retained start (lost acknowledgement or failed rollback) is still Companion's own
             // lifecycle; it is never reclassified as an external start that may be retried.
             if (status.State is "not-started" or "stopped")
@@ -202,7 +244,7 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                 // Another owner (for example clawctl restart) may still be changing a lifecycle this
                 // call never requested. Companion's own failed start and a wrong port stay terminal.
                 throw new NativeGatewayContractException(
-                    "The package-managed Gateway is not running on Companion's selected port. " +
+                    status.FailureDetail ?? "The package-managed Gateway is not running on Companion's selected port. " +
                     "Check clawctl gateway-service status before connecting.",
                     awaitingExternalLifecycle: startedThisCall is null && !ownsPendingStart && status.State != "running");
             }
@@ -463,7 +505,7 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                 if (listenerMayPrecedeRunning && confirmation.State == "unknown")
                     throw new NativeGatewayListenerException(new GatewayEndpointProvenance(
                         GatewayEndpointProvenanceKind.UnknownListener, port,
-                        Detail: "The Gateway package could not report its service state during a restart. Credentials were not sent.",
+                        Detail: confirmation.FailureDetail ?? "The Gateway package could not report its service state during a restart. Credentials were not sent.",
                         FailureReason: GatewayEndpointProvenanceFailureReason.InspectionUnavailable));
                 if (!listenerMayPrecedeRunning || confirmation.State is not ("starting" or "unhealthy"))
                     throw new NativeGatewayListenerException(provenance);
@@ -531,7 +573,7 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
             {
                 Trace.TraceWarning("The Gateway package could not establish its service state. Credentials were not sent.");
                 return new(GatewayEndpointProvenanceKind.UnknownListener, endpoint.Port,
-                    Detail: "The Gateway package could not inspect its service. Check the package and retry. Credentials were not sent.",
+                    Detail: status.FailureDetail ?? "The Gateway package could not inspect its service. Check the package and retry. Credentials were not sent.",
                     FailureReason: GatewayEndpointProvenanceFailureReason.InspectionUnavailable);
             }
             EndpointRole role = await ClassifyEndpointAsync(status, endpoint, deadline.Token)
@@ -542,7 +584,10 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                     FailureReason: GatewayEndpointProvenanceFailureReason.InspectionUnavailable);
             if (role == EndpointRole.NotServing)
             {
-                return InspectSnapshot(endpoint.Port, null);
+                var observation = InspectSnapshot(endpoint.Port, null);
+                return observation.Kind == GatewayEndpointProvenanceKind.NoListener && status.FailureDetail is { } detail
+                    ? observation with { Detail = detail }
+                    : observation;
             }
             var provenance = InspectSnapshot(endpoint.Port, status);
             deadline.Token.ThrowIfCancellationRequested();
@@ -559,12 +604,18 @@ public sealed class IsolatedGatewayRuntime : INativeGatewayRuntime
                     : "Gateway lifecycle is busy. Retry after it finishes. Credentials were not sent.",
                 FailureReason: GatewayEndpointProvenanceFailureReason.InspectionUnavailable);
         }
+        catch (NativeGatewayMaintenanceException)
+        {
+            // Maintenance is a terminal package state, not a transient inspection failure; the
+            // endpoint security owner turns it into a non-retryable recovery notice.
+            throw;
+        }
         catch (Exception ex) when (IsInspectionFailure(ex))
         {
             Trace.TraceWarning($"Isolated Gateway ownership inspection failed ({ex.GetType().Name}). Credentials were not sent.");
             return new(GatewayEndpointProvenanceKind.UnknownListener, endpoint.Port,
-                Detail: ex is NativeGatewayEndpointUnverifiedException unverified
-                    ? unverified.Message
+                Detail: ex is NativeGatewayContractException contract
+                    ? contract.Message
                     : "Gateway ownership inspection failed. Check the installed Gateway package and retry. Credentials were not sent.",
                 FailureReason: GatewayEndpointProvenanceFailureReason.InspectionUnavailable);
         }
@@ -814,7 +865,7 @@ public sealed class NativeGatewayRuntimeRouter(
     INativeGatewayRuntime legacy,
     INativeGatewayRuntime isolated,
     INativeGatewayPackageResolver resolver,
-    NativeGatewayPackageClient client) : INativeGatewayRuntime
+    NativeGatewayPackageClient client) : INativeGatewayRuntime, INativeGatewayRecoveryRuntime
 {
     private INativeGatewayRuntime? _active;
 
@@ -859,6 +910,15 @@ public sealed class NativeGatewayRuntimeRouter(
             : record.NativeRuntimeContract is null && ReferenceEquals(_active, legacy)
                 ? legacy.Inspect(record)
                 : Unestablished(record);
+
+    public Task<NativeGatewayPassiveStatus?> GetRecoveryStatusAsync(
+        GatewayRecord record,
+        NativeGatewayRecoveryCapabilities expectedCapabilities,
+        CancellationToken cancellationToken) =>
+        record.NativeRuntimeContract == NativeGatewayPackageClient.IsolatedContract &&
+        isolated is INativeGatewayRecoveryRuntime recoveryRuntime
+            ? recoveryRuntime.GetRecoveryStatusAsync(record, expectedCapabilities, cancellationToken)
+            : Task.FromResult<NativeGatewayPassiveStatus?>(null);
 
     public async Task RestartAsync(GatewayRecord record, CancellationToken cancellationToken)
     {

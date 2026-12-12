@@ -19,7 +19,7 @@ public static class GatewayRequestErrors
     {
         "AUTHENTICATED_PROFILE_UNAVAILABLE", "MISSING_SCOPE", TaskWorktreeSourceRequired,
         Cron.CronProtocol.JobChangedCode, Cron.CronProtocol.JobNotFoundCode,
-        SessionFileNotFound, SessionFileExpired, SessionFileTooLarge,
+        SessionFileNotFound, SessionFileExpired, SessionFileTooLarge, ProgressCardRefreshTerminal,
         SessionParticipationRequired,
         SystemAgentInferenceUnavailable, SystemAgentSessionInvalidated,
     };
@@ -35,6 +35,9 @@ public static class GatewayRequestErrors
 
     /// <summary>The caller is no longer allowed to read the session (Gateway <c>error.details.code</c>).</summary>
     public const string SessionParticipationRequired = "SESSION_PARTICIPATION_REQUIRED";
+
+    /// <summary>The Gateway confirms a progress-card refresh ended without updating the card.</summary>
+    public const string ProgressCardRefreshTerminal = "PROGRESS_CARD_REFRESH_TERMINAL";
 
     /// <summary><c>sessions.files.get</c> error kinds (Gateway <c>error.details.type</c>).</summary>
     public const string SessionFileNotFound = "session_file_not_found";
