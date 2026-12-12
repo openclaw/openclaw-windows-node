@@ -348,6 +348,96 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     [Fact]
+    public async Task ModelInstall_CancelDuringLengthlessReadKeepsPartialAndRemovesStage()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        using var cancel = new CancellationTokenSource();
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            requests++;
+            var content = new StreamContent(new CancelAfterChunkStream(modelBytes, cancel));
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateModelInstaller(client, temp.Path).InstallAsync(
+                temp.Path,
+                component,
+                model,
+                progress: null,
+                cancel.Token));
+
+        Assert.Equal(1, requests);
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+        Assert.False(File.Exists(modelPath));
+        Assert.DoesNotContain(
+            Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
+            path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+    }
+
+    private sealed class CancelAfterChunkStream : Stream
+    {
+        private readonly byte[] _payload;
+        private readonly CancellationTokenSource _cancel;
+        private bool _sentChunk;
+
+        public CancelAfterChunkStream(byte[] payload, CancellationTokenSource cancel)
+        {
+            _payload = payload;
+            _cancel = cancel;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadCore(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer) => ReadCore(buffer);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(ReadCore(buffer.Span));
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private int ReadCore(Span<byte> buffer)
+        {
+            if (_sentChunk)
+            {
+                _cancel.Cancel();
+                throw new OperationCanceledException(_cancel.Token);
+            }
+
+            int count = Math.Min(buffer.Length, _payload.Length);
+            _payload.AsSpan(0, count).CopyTo(buffer);
+            _sentChunk = true;
+            return count;
+        }
+    }
+
+    [Fact]
     public async Task ModelInstall_FailedAdditionalAssetPublicationKeepsDraftPartial()
     {
         using var temp = new TempDirectory();
@@ -2632,6 +2722,7 @@ public sealed class LocalAiInstallRecoveryTests
             var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                UseProxy = false,
                 ConnectCallback = async (context, cancellationToken) =>
                 {
                     var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
