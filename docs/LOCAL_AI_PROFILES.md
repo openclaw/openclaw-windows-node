@@ -120,7 +120,8 @@ be made the default.
 ## Qwen4 35B-A3B profile
 
 The default profile uses ggml-org's **Qwen4 35B-A3B Q4_K_M** GGUF, published
-as three splits, with its separately published Q8_0 MTP head. The first split
+as three splits, with its separately published Q8_0 MTP head and Q8_0 vision
+projector, so it can read images. The first split
 holds only metadata. The second includes an 11.5 GB n-gram embedding table.
 llama-server keeps that table in mapped CPU memory and reads the rows it needs
 from disk, so GPU accounting leaves it out: the GPU-resident weights are about
@@ -133,7 +134,7 @@ keep Qwen3.8 27B. Its workspace reserves come from peak memory measured on an RT
 5090, RTX Spark and RTX PRO 6000, because the shared reserves overstate its needs
 by 2 GiB or more.
 
-The download is about 34.9 GB, plus an 11 MB compatibility copy of the first
+The download is about 35.5 GB, plus an 11 MB compatibility copy of the first
 split. Setup asks for 34 GiB free on each destination, or 68 GiB when the runtime
 and Hugging Face cache share a volume. Without that space, a discrete GPU is offered
 Qwen3.8 27B instead.

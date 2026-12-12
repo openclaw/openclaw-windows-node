@@ -652,12 +652,12 @@ public class LocalInferenceQualificationTests
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
                 ContextTokens: LocalModelCatalog.ReducedContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 29_558_402_112L),
+                RequiredBytes: 30_172_596_320L),
             (TotalBytes: 34_162_016_256L, FreeBytes: 32_499_564_544L,
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
                 ContextTokens: LocalModelCatalog.ReducedContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 29_558_402_112L),
+                RequiredBytes: 30_172_596_320L),
             (TotalBytes: 24 * GiB, FreeBytes: 24 * GiB,
                 ModelId: LocalModelCatalog.Qwen38_27BModelId,
                 ContextTokens: LocalModelCatalog.MinimumContextTokens,
@@ -964,7 +964,7 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan!.Model.Id);
         Assert.Equal(LocalModelCatalog.NativeContextTokens, result.Plan.Profile.ContextTokens);
-        Assert.Equal(35_195_546_688L, result.RequiredTotalMemoryBytes);
+        Assert.Equal(35_809_740_896L, result.RequiredTotalMemoryBytes);
 
         // 45 GiB (48.32e9) under-states what a real 48GB-SKU Spark reports through
         // cuMemGetInfo (48.72e9 measured), so a fit here is the conservative check that
