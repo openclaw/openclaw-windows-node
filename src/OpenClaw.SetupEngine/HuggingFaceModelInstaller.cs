@@ -588,8 +588,9 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 {
                     if (TestOnlyStageClaimFailure is { } claimFailure)
                         throw claimFailure();
-                    staged = directory.CreateNew(
-                        "openclaw-incoming-" + Guid.NewGuid().ToString("N"));
+                    string stageName = IncomingStageName(artifact);
+                    staged = directory.TryOpenExisting(stageName) ?? directory.CreateNew(stageName);
+                    staged.Stream.SetLength(0);
                 }
                 catch (IOException ex) when (IsCacheDiskFull(ex))
                 {
@@ -622,12 +623,9 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 catch (Exception ex)
                 {
                     Exception? cleanup = TryDiscardStage(staged);
-                    if (cleanup is null)
-                        throw;
-                    throw new AggregateException(
-                        "The incoming model file could not be marked for deletion.",
-                        ex,
-                        cleanup);
+                    if (cleanup is not null)
+                        ex.Data["StageCleanup"] = cleanup.ToString();
+                    throw;
                 }
             }
 
@@ -710,6 +708,12 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         }
 
         Report(progress, completed, artifact.SizeBytes);
+    }
+
+    internal static string IncomingStageName(PinnedArtifact artifact)
+    {
+        byte[] hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(artifact.DownloadUri.AbsoluteUri));
+        return "openclaw-incoming-" + Convert.ToHexString(hash.AsSpan(0, 16)).ToLowerInvariant();
     }
 
     private static Exception CombineStageCleanup(
