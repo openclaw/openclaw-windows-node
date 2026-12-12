@@ -46,12 +46,35 @@ public sealed class A2UICanvasSurfaceLayoutTests
         });
         await _ui.YieldToRenderAsync();
 
-        await _ui.RunOnUIAsync(() =>
+        await _ui.RunOnUIAsync(async () =>
         {
-            // The selected tab's scroller is presented by the TabView, so the move
-            // must release that presenter before the single host can adopt it.
+            // TabView copies the selected item into TabContentPresenter from
+            // OnLoaded, or from a selection change after that template exists.
+            // On the CI desktop the parent is still null after one layout yield,
+            // so this theory failed before MoveToSingleHost ran. Wait for the
+            // presenter, and re-select once if the first selection was too early.
             if (keptTabSelected)
-                Assert.NotNull(VisualTreeHelper.GetParent(kept));
+            {
+                var reselected = false;
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () =>
+                    {
+                        if (VisualTreeHelper.GetParent(kept) != null)
+                            return true;
+                        if (!reselected && tabView.IsLoaded)
+                        {
+                            reselected = true;
+                            tabView.SelectedItem = tabs["dropped"];
+                            tabView.UpdateLayout();
+                            tabView.SelectedItem = tabs["kept"];
+                            tabView.UpdateLayout();
+                        }
+
+                        return VisualTreeHelper.GetParent(kept) != null;
+                    },
+                    "selected tab presenter to adopt the remaining scroller",
+                    () => $"loaded={tabView.IsLoaded}");
+            }
 
             CanvasSurfacePlacement.MoveToSingleHost(host, tabView, tabs, kept);
             CanvasSurfacePlacement.MoveToSingleHost(host, tabView, tabs, kept);
