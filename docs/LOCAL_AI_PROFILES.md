@@ -78,7 +78,8 @@ CUDA facts determine GPU capacity. Free VRAM indicates a busy GPU and never
 causes an automatic model downgrade. Unknown required facts remain retryable.
 Existing installed receipts do not require download space again. Explicit model
 requests and installed receipts are not silently switched to another model.
-RTX Spark keeps its existing per-adapter SKU recommendations.
+RTX Spark keeps its per-adapter SKU recommendations; the 32 GB SKU recommends
+[Inkling 2 Mini](#inkling-2-mini-profiles).
 
 ## Changing the model
 
@@ -115,6 +116,70 @@ The Models page changes Local AI's fallback only on the Gateway Local AI
 is bound to. On any other Gateway it writes that Gateway's default and leaves
 Local AI alone. Models whose provider still needs sign-in are listed but cannot
 be made the default.
+
+## Inkling 2 Mini profiles
+
+Thinking Machines' Inkling 2 Mini is cataloged in two quantizations. Each
+follows an NVIDIA RTX Spark llama.cpp recipe from
+`NVIDIA/local-ai-inference-recipes` release v0.76, under
+`models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/`:
+
+| Model | Recipe | Where it is offered |
+| --- | --- | --- |
+| Inkling 2 Mini (UD-IQ3_XXS) | `16gb/iq3-xxs/vision-base` | The default on the 32 GB RTX Spark and on discrete GPUs too small for the higher-priority Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). Other models that qualify there stay in the list. |
+| Inkling 2 Mini (UD-Q4_K_XL) | `24gb/q4-k-xl/vision-base` | An additional choice, never a default, on 24 GB or larger discrete GPUs and 48 GB or larger RTX Spark. |
+
+Adding Inkling removes no model from the list: every model that qualifies on a
+PC stays a choice. The list shows one Inkling 2 Mini choice per PC where it can:
+where UD-Q4_K_XL fits, UD-IQ3_XXS is listed only when it is that PC's default or
+its configured model. On the 32 GB RTX Spark, whose memory is shared with
+Windows, UD-Q4_K_XL is not listed unless it is the configured model. Both models include a vision projector. Both
+run the recipe's 131,072-token context with Q8_0 KV cache, and fall back to
+65,536 tokens when GPU memory cannot hold the larger context.
+
+The launch settings follow the recipes: batch 512 and microbatch 256 for
+UD-IQ3_XXS, batch and microbatch 256 for UD-Q4_K_XL, no saved-prompt cache,
+backend sampling, and temperature 1 with top-p 1, top-k 0 and min-p 0.
+UD-IQ3_XXS also limits each image to 256 tokens and keeps one context
+checkpoint. The UD-Q4_K_XL recipe passes no checkpoint setting, which would
+mean llama-server's default of 32 checkpoints held in system memory, so
+Companion gives it the same single checkpoint. Companion's own fixed settings
+(all layers on the GPU, flash attention, no automatic fitting and the output
+token limit) apply to every managed model.
+
+The 131,072-token profile reserves 3 GiB of GPU memory beyond the weights and
+the KV cache, and the 65,536-token profile reserves 2 GiB. Both models were
+measured on a 48 GB RTX Spark (ARM64, driver 621.47, no display on that
+memory) with the official b13075 runtime and Companion's own generated launch
+settings (Q8_0 KV, one context checkpoint), as GPU memory in use above idle
+(302 MiB) after a chat, image, 9K-token prompt and tool call:
+
+| Model | Context | In use | Above idle | Over weights and KV cache | Reserve left |
+| --- | --- | --- | --- | --- | --- |
+| UD-Q4_K_XL (batch and microbatch 256) | 131,072 | 20,966 MiB | 20,664 MiB | 1.11 GB | 2.11 GB of 3 GiB |
+| UD-IQ3_XXS (batch 512, microbatch 256) | 131,072 | 15,138 MiB | 14,836 MiB | 1.27 GB | 1.96 GB of 3 GiB |
+| UD-IQ3_XXS (batch 512, microbatch 256) | 65,536 | 13,698 MiB | 13,396 MiB | 0.90 GB | 1.25 GB of 2 GiB |
+
+So both reserves hold. The larger reserve keeps more room for a discrete GPU
+that also drives the display, so a 16 GB card runs 65,536 tokens, while the
+32 GB RTX Spark and 24 GB cards run 131,072.
+
+Inkling 2 Mini runs on the [CUDA 13.5 runtime](#cuda-135-runtime).
+
+## CUDA 13.5 runtime
+
+Inkling 2 Mini runs on a pinned llama.cpp runtime, official release b13075
+(commit `c0bdc415ba4e845d6d26dc952148a2be50bd4201`) built for CUDA 13.5: x64
+for discrete GPUs, ARM64 for RTX Spark. The runtime of the other catalog models
+(b11320) predates Inkling 2 Mini's architecture, and those models keep their
+existing runtimes. b13075 is the release the v0.76 Inkling 2 Mini recipe names.
+
+This build runs on any NVIDIA driver Local AI already supports. Under CUDA
+minor version compatibility, CUDA 13.x applications run on drivers 580 and
+newer (see the CUDA 13.5 release notes), and Local AI already requires a driver
+615 or newer with CUDA 13 support. Inkling 2 Mini therefore qualifies like any
+other model, with no extra driver check. A separate CUDA Toolkit is still not
+required.
 
 ## Experimental Bonsai 2 profile
 

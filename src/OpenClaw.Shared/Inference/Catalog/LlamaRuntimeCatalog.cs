@@ -247,7 +247,9 @@ public static partial class LlamaRuntimeCatalog
             ? architecture == Architecture.Arm64 ? s_nemotronBoltArm64 : null
             : family == BonsaiRuntimeCatalog.Family
                 ? BonsaiRuntimeCatalog.Find(architecture)
-                : family == "llama.cpp" ? Find(architecture) : null;
+                : family == Cuda135RuntimeFamily
+                    ? FindCuda135(architecture)
+                    : family == "llama.cpp" ? Find(architecture) : null;
 
     /// <summary>
     /// Resolves a runtime id from an already-installed receipt, including a retired
@@ -262,6 +264,7 @@ public static partial class LlamaRuntimeCatalog
             : s_variants.SingleOrDefault(variant => string.Equals(variant.Id, id, StringComparison.Ordinal))
                 ?? (string.Equals(BonsaiRuntimeCatalog.X64.Id, id, StringComparison.Ordinal) ? BonsaiRuntimeCatalog.X64 : null)
                 ?? (string.Equals(s_nemotronBoltArm64.Id, id, StringComparison.Ordinal) ? s_nemotronBoltArm64 : null)
+                ?? FindInstalledCuda135(id)
                 ?? s_legacyVariants.SingleOrDefault(variant => string.Equals(variant.Id, id, StringComparison.Ordinal));
 
     private static IReadOnlyList<LlamaRuntimeFile> X64RuntimeFiles() =>

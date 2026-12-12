@@ -330,7 +330,7 @@ public sealed class LocalAiSetupUxContractTests
     /// and the same model would still work once the GPU frees up.
     ///
     /// The "is Local AI unavailable" gate additionally honours an already configured model.
-    /// A SKU with no recommended default (RTX Spark 32 GB) is a statement about what to
+    /// A SKU with no recommended default (an RTX Spark below 32 GB) is a statement about what to
     /// install by default, not about what the device can run, so a configured selection that
     /// still passes the capacity fit-test keeps Local AI available on a setup rerun.
     /// </summary>
@@ -463,6 +463,25 @@ public sealed class LocalAiSetupUxContractTests
             foreach (string key in resourceKeys)
                 Assert.Contains($"\"{key}\"", resources);
         }
+    }
+
+    /// <summary>
+    /// Where the offer policy hides a model (an Inkling 2 Mini quantization), the saved model
+    /// must stay listed while it qualifies, or the picker shows the default while the
+    /// configuration keeps another model. The control has no unit seam, so this is a source
+    /// contract; the policy itself is covered in Inkling2TierRoutingTests.
+    /// </summary>
+    [Fact]
+    public void LocalAiModelPicker_PassesTheSavedModelToTheOfferPolicy()
+    {
+        string setupSource = string.Join(' ', File.ReadAllText(Path.Combine(
+                TestRepositoryPaths.GetRepositoryRoot(),
+                "src", "OpenClaw.SetupEngine.UI", "Controls", "LocalAiSetupControl.xaml.cs"))
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        Assert.Contains(
+            "LocalInferenceEligibility.OfferedPlans( _localAiHardware!, EvaluateLocalAiModel, _config!.LocalAi.SelectedModelId)",
+            setupSource);
     }
 
     /// <summary>

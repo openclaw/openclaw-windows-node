@@ -236,6 +236,22 @@ public sealed class LocalAiModelSwitcherTests
         Assert.NotEqual(fixture.Original.ExecutablePath, committed.ExecutablePath);
     }
 
+    [Fact]
+    public async Task InklingCatalogTarget_PreparesWithItsOwnRuntime()
+    {
+        using var fixture = await Fixture.CreateAsync();
+
+        LocalAiModelSwitchTarget target = await fixture.Switcher.PrepareCatalogAsync(
+            Hardware(24 * GiB), LocalModelCatalog.Inkling2MiniQ4KXlModelId, default);
+
+        Assert.False(target.RequiresForce);
+        Assert.Equal("inkling-2-mini-ud-q4-k-xl", target.Plan.Model.Id);
+        Assert.Equal("b13075-cuda13.5-x64", target.Plan.Runtime.Id);
+        Assert.Equal("ctx-131072-q8_0", target.Plan.Profile.Id);
+        Assert.Equal(0, fixture.Acquirer.Installs);
+        Assert.Empty(fixture.Runtime.Calls);
+    }
+
     private static HostHardwareInfo Hardware(long vram) =>
         new(System.Runtime.InteropServices.Architecture.X64, 64 * GiB, 48 * GiB,
             [new GpuInfo(GpuVendor.Nvidia, "NVIDIA Test", vram, vram, DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-test")],

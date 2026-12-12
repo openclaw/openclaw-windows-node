@@ -133,15 +133,24 @@ public static class LocalInferenceEligibility
         return Evaluate(hardware, LocalInferenceSelector.SelectCustom(hardware, model));
     }
 
-    /// <summary>The catalog models this PC can be offered, each with its selected plan.</summary>
-    public static IReadOnlyList<LocalInferencePlan> OfferedPlans(Func<string, LocalInferenceEligibilityResult> evaluate)
+    /// <summary>
+    /// The catalog models this PC can be offered, each with its selected plan: every model
+    /// that qualifies, narrowed by <see cref="LocalInferenceOfferPolicy"/>. A qualifying
+    /// <paramref name="configuredModelId"/> is always kept.
+    /// </summary>
+    public static IReadOnlyList<LocalInferencePlan> OfferedPlans(
+        HostHardwareInfo hardware,
+        Func<string, LocalInferenceEligibilityResult> evaluate,
+        string? configuredModelId = null)
     {
+        ArgumentNullException.ThrowIfNull(hardware);
         ArgumentNullException.ThrowIfNull(evaluate);
-        return LocalModelCatalog.Models
+        LocalInferencePlan[] qualifying = LocalModelCatalog.Models
             .Select(model => evaluate(model.Id))
             .Where(eligibility => eligibility.CanOffer && eligibility.Plan is not null)
             .Select(eligibility => eligibility.Plan!)
             .ToArray();
+        return LocalInferenceOfferPolicy.Apply(hardware, qualifying, configuredModelId);
     }
 
     /// <summary>

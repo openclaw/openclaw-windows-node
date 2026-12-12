@@ -286,5 +286,8 @@ An exit code without a fresh report and actual execution is not test evidence.
 
 Local AI selects a compatible runtime/model profile for detected hardware and
 explains when it chooses a smaller profile. Windows x64 NVIDIA GPUs with 8 GiB
-VRAM can use the experimental Bonsai 2 27B profile. See
+VRAM can use the experimental Bonsai 2 27B profile. Inkling 2 Mini, with
+vision, is the default on 16 GB discrete NVIDIA GPUs and the 32 GB RTX Spark,
+and an option on 24 GB or larger discrete GPUs and 48 GB or larger RTX Spark.
+See
 [profile requirements and verified sources](docs/LOCAL_AI_PROFILES.md).

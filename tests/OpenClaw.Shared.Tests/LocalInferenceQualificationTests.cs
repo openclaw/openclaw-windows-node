@@ -243,7 +243,7 @@ public class LocalInferenceQualificationTests
         HostHardwareInfo hardware = Hardware(
             RuntimeArchitecture.X64,
             new GpuInfo(GpuVendor.Nvidia, "NVIDIA unreadable adapter", CudaMajorVersion: 13),
-            Gpu("NVIDIA small adapter", "GPU-small", 16, 16));
+            Gpu("NVIDIA small adapter", "GPU-small", 12, 12));
 
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
 
@@ -319,7 +319,8 @@ public class LocalInferenceQualificationTests
     // reads ~45.25 GiB (48,585,498,624 bytes) via cuMemGetInfo, matching the
     // "Gb48" case below almost exactly.
     [Theory]
-    [InlineData(30, null)] // 32GB SKU: no local AI recommended
+    [InlineData(16, null)] // below the smallest shipping SKU: no local AI recommended
+    [InlineData(30, LocalModelCatalog.Inkling2MiniIq3XxsModelId)] // 32GB SKU -> Inkling 2 Mini (UD-IQ3_XXS)
     [InlineData(45, LocalModelCatalog.Qwen35B_Q4KSModelId)] // 48GB SKU -> Qwen3.6-35B-A3B (Q4_K_S)
     [InlineData(62, LocalModelCatalog.Qwen38_27BModelId)] // 64GB SKU -> 28GB recipe
     [InlineData(120, LocalModelCatalog.Qwen38_27B_DFlashModelId)] // 128GB SKU -> 48GB recipe (default)
@@ -377,13 +378,13 @@ public class LocalInferenceQualificationTests
     [Fact]
     public void Evaluate_UnrecommendedSparkSkuStillQualifiesADiscreteGpuOnTheSameHost()
     {
-        // A 32 GB Spark has no recommended model, but that is a statement about the
-        // Spark, not about the host. An eligible discrete GPU beside it must still
-        // qualify through the generic path instead of the whole host being rejected.
+        // A Spark below the smallest shipping SKU has no recommended model, but that is
+        // a statement about the Spark, not about the host. An eligible discrete GPU beside
+        // it must still qualify through the generic path instead of the whole host being rejected.
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(
                 RuntimeArchitecture.X64,
-                Gpu("NVIDIA RTX Spark N1X", "GPU-spark32", totalGiB: 30, freeGiB: 30),
+                Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", totalGiB: 16, freeGiB: 16),
                 Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
@@ -396,7 +397,7 @@ public class LocalInferenceQualificationTests
     public void Evaluate_UnrecommendedSparkSkuAloneStillReportsNotRecommended()
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
-            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark32", 30, 30)));
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", 16, 16)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
         Assert.Equal(
@@ -446,33 +447,36 @@ public class LocalInferenceQualificationTests
     }
 
     [Fact]
-    public void EvaluateForConfiguredAvailability_KeepsAValidSavedModelOn32GbSpark()
+    public void EvaluateForConfiguredAvailability_KeepsAValidSavedModelOnASparkWithNoSkuRecommendation()
     {
-        // A 32 GB Spark has no recommended default, but it still runs a model that was
-        // already configured. Rerunning setup must not switch Local AI off on that machine.
+        // A Spark below the 32 GB SKU has no recommended default, but it still runs a model
+        // that was already configured. Rerunning setup must not switch Local AI off there.
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark32", 30, 30));
+            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark20", 20, 20));
 
         LocalInferenceEligibilityResult result =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(
                 hardware,
-                LocalModelCatalog.Qwen38_27BModelId);
+                LocalModelCatalog.Inkling2MiniIq3XxsModelId);
 
+        Assert.Equal(
+            LocalInferenceSelectionFailureCode.NotRecommendedForSku,
+            LocalInferenceEligibility.Evaluate(hardware).SelectionFailureCode);
         Assert.True(result.CanInstall);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
         Assert.NotNull(result.SelectedGpu);
     }
 
     [Fact]
-    public void EvaluateForConfiguredAvailability_PreservesTheRecoveryPinnedModelAndProfileOn32GbSpark()
+    public void EvaluateForConfiguredAvailability_PreservesTheRecoveryPinnedModelAndProfileOnASparkWithNoSkuRecommendation()
     {
         // Recovery pins the configured model and reuses its resolved plan. On a SKU with no
         // recommended default that selection must survive the availability gate with the same
         // model and the same profile the explicit path resolves, so a recovery rerun does not
         // silently move an existing install to a different context or KV precision.
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark32", 30, 30));
-        const string pinnedModelId = LocalModelCatalog.Qwen38_27BModelId;
+            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark20", 20, 20));
+        const string pinnedModelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId;
 
         LocalInferenceEligibilityResult availability =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, pinnedModelId);
@@ -491,7 +495,7 @@ public class LocalInferenceQualificationTests
     public void EvaluateForConfiguredAvailability_WithNoSavedModelStillReportsNotRecommended()
     {
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark32", 30, 30));
+            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", 16, 16));
 
         LocalInferenceEligibilityResult result =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, configuredModelId: null);
@@ -508,7 +512,7 @@ public class LocalInferenceQualificationTests
         // The reason must name what is wrong with the saved selection, not fall back to the
         // SKU's generic no-recommendation message, or setup offers no path to recovery.
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark32", 30, 30));
+            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", 16, 16));
 
         LocalInferenceEligibilityResult result =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, "no-such-model-id");
@@ -619,7 +623,9 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalInferenceEligibilityFailureCode.None, result.FailureCode);
-        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, result.Plan?.Model.Id);
+        // Inkling 2 Mini (UD-IQ3_XXS) is the 16 GiB default, at its 65,536-token profile.
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.Equal("ctx-65536-q8_0", result.Plan?.Profile.Id);
         Assert.DoesNotContain(LocalModelCatalog.Models, model => model.Id == "qwen3.5-9b-mtp-q4-k-m");
     }
 
@@ -735,9 +741,10 @@ public class LocalInferenceQualificationTests
             Hardware(RuntimeArchitecture.Arm64, gpu));
 
         // Separate shared-memory estimates are not added to CUDA-visible memory.
-        // Qwen3.5 9B is retired, so the fallback is the smallest offered model.
+        // Qwen3.5 9B is retired, so the fallback is the smallest offered model, which on
+        // ARM64 is Inkling 2 Mini (UD-IQ3_XXS).
         Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
         Assert.Equal(8 * GiB, result.DetectedTotalMemoryBytes);
         Assert.Equal(8 * GiB, result.AvailableFreeMemoryBytes);
     }
