@@ -187,6 +187,7 @@ internal sealed partial class HuggingFaceModelInstaller
 
             if (partialExistedBeforeInstall && staged is null)
                 activePartial.Commit();
+            TestOnlyBeforePublicationCheck?.Invoke();
             directory.RequirePromotedFile(activePartial.Stream.SafeFileHandle, destinationFileName);
             activePartial.Commit();
             if (staged is not null)
@@ -214,6 +215,15 @@ internal sealed partial class HuggingFaceModelInstaller
         {
             partial?.Commit();
             staged?.Dispose();
+            staged = null;
+            throw;
+        }
+        catch (InvalidDataException) when (staged is not null)
+        {
+            partial?.Commit();
+            partial?.Dispose();
+            partial = null;
+            staged.Dispose();
             staged = null;
             throw;
         }

@@ -120,6 +120,12 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
     private const int BufferSize = 1024 * 1024;
     private const int ProgressIntervalBytes = 4 * 1024 * 1024;
     private const int MaximumDownloadAttempts = 4;
+    private const string CacheDiskFullMessage =
+        "The model cache does not have room for the downloaded file while the saved partial remains. Free disk space and run setup again.";
+
+    internal Action? TestOnlyBeforePublicationCheck { get; set; }
+
+    internal Func<IOException>? TestOnlyStageClaimFailure { get; set; }
 
     private readonly HttpClient _httpClient;
     private readonly Func<TimeSpan, CancellationToken, Task> _retryDelay;
@@ -375,6 +381,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
             if (partialExistedBeforeInstall && staged is null)
                 activePartial.Commit();
+            TestOnlyBeforePublicationCheck?.Invoke();
             directory.RequirePromotedFile(activePartial.Stream.SafeFileHandle, destinationFileName);
             activePartial.Commit();
             if (staged is not null)
@@ -419,6 +426,15 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
             // Preserve bytes that existed before this setup transaction.
             partial?.Commit();
             staged?.Dispose();
+            staged = null;
+            throw;
+        }
+        catch (InvalidDataException) when (staged is not null)
+        {
+            partial?.Commit();
+            partial?.Dispose();
+            partial = null;
+            staged.Dispose();
             staged = null;
             throw;
         }
@@ -565,8 +581,19 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
             if (response.Content.Headers.ContentLength is null && resumeOffset > 0)
             {
-                LocalAiManifestMigration.CacheMigrationFile staged = directory.CreateNew(
-                    "openclaw-incoming-" + Guid.NewGuid().ToString("N"));
+                LocalAiManifestMigration.CacheMigrationFile staged;
+                try
+                {
+                    if (TestOnlyStageClaimFailure is { } claimFailure)
+                        throw claimFailure();
+                    staged = directory.CreateNew(
+                        "openclaw-incoming-" + Guid.NewGuid().ToString("N"));
+                }
+                catch (IOException ex) when (IsCacheDiskFull(ex))
+                {
+                    throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex);
+                }
+
                 try
                 {
                     using var stagedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -586,9 +613,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 catch (IOException ex) when (IsCacheDiskFull(ex))
                 {
                     staged.Dispose();
-                    throw new HuggingFaceModelInstallException(
-                        "The model cache does not have room for the downloaded file while the saved partial remains. Free disk space and run setup again.",
-                        ex);
+                    throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex);
                 }
                 catch
                 {
@@ -682,7 +707,13 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
     {
         const int ErrorHandleDiskFull = unchecked((int)0x80070027);
         const int ErrorDiskFull = unchecked((int)0x80070070);
-        return exception.HResult == ErrorHandleDiskFull || exception.HResult == ErrorDiskFull;
+        if (exception.HResult == ErrorHandleDiskFull || exception.HResult == ErrorDiskFull)
+            return true;
+
+        // The cache owner reports the Win32 code in the message and leaves a generic HResult.
+        string message = exception.Message;
+        return message.Contains("(Win32 error 112)", StringComparison.Ordinal) ||
+            message.Contains("(Win32 error 39)", StringComparison.Ordinal);
     }
 
     private static async Task HashExistingPartialAsync(

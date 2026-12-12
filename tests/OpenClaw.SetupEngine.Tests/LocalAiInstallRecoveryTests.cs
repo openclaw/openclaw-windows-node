@@ -241,6 +241,74 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     [Fact]
+    public async Task ModelInstall_FailedPublicationKeepsPartialAndRemovesStage()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyBeforePublicationCheck = () =>
+            throw new InvalidDataException("The Hugging Face cache migration destination directory changed during promotion.");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None));
+
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+        await using FileStream reopened = new(partialPath, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(kept.Length, reopened.Length);
+        Assert.DoesNotContain(
+            Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
+            path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ModelInstall_FullCacheStopsOnceAndKeepsPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            requests++;
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyStageClaimFailure = () => new IOException(
+            "The Hugging Face cache migration temporary file could not be claimed safely. " +
+            "There is not enough space on the disk. (Win32 error 112).");
+
+        HuggingFaceModelInstallException error = await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+            installer.InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None));
+
+        Assert.Equal(1, requests);
+        Assert.Contains("Free disk space", error.Message, StringComparison.Ordinal);
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
     public async Task ModelInstall_InvalidRangePreservesPreexistingPartial()
     {
         using var temp = new TempDirectory();
@@ -2502,14 +2570,17 @@ public sealed class LocalAiInstallRecoveryTests
             {
                 await _accept.ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (Exception)
             {
             }
-            using RSA? key = _certificate.GetRSAPrivateKey();
-            if (key is RSACng cng)
-                cng.Key.Delete();
-            _certificate.Dispose();
-            _stop.Dispose();
+            finally
+            {
+                using RSA? key = _certificate.GetRSAPrivateKey();
+                if (key is RSACng cng)
+                    cng.Key.Delete();
+                _certificate.Dispose();
+                _stop.Dispose();
+            }
         }
 
         private async Task AcceptAsync()
