@@ -54,6 +54,46 @@ public sealed class LocalAiPageViewModelTests
     }
 
     [Fact]
+    public async Task SplitWeightFailureShowsTheLocalizedResourceWithTheSameEnglishText()
+    {
+        string english = new SplitWeightsNotColocatedException().Message;
+        var runtime = new FakeLocalAiRuntime(CreateInstalledSnapshot(LocalAiRuntimeState.Failed) with
+        {
+            Detail = english,
+            DetailCode = LocalAiRuntimeDetailCode.SplitWeightsNotColocated,
+        });
+        using var gatewaySource = new PermissionsPageRuntimeSource(new FakePermissionsPageRuntimeHost());
+        using var viewModel = new LocalAiPageViewModel(runtime, gatewaySource, new FakeAppCommands(),
+            new RecordingUiDispatcher(), new FixedHardwareProbe(HostHardwareInfo.Unknown), new FakeLocalAiModelSwitcher());
+        await ActivateAndWaitForAvailabilityAsync(viewModel);
+
+        Assert.Equal("LocalAiPage_Engine_SplitWeightsNotColocated", viewModel.EngineDetailResourceKey);
+        Assert.Equal(english, viewModel.EngineDetail);
+        string resources = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Strings", "en-us", "Resources.resw");
+        string localized = System.Xml.Linq.XDocument.Load(resources).Descendants("data")
+            .Single(data => data.Attribute("name")?.Value == viewModel.EngineDetailResourceKey)
+            .Element("value")!.Value;
+        Assert.Equal(english, localized);
+    }
+
+    [Fact]
+    public async Task UncodedRuntimeDetailKeepsItsOwnText()
+    {
+        var runtime = new FakeLocalAiRuntime(CreateInstalledSnapshot(LocalAiRuntimeState.Failed) with
+        {
+            Detail = "The configured llama-server port is already in use.",
+        });
+        using var gatewaySource = new PermissionsPageRuntimeSource(new FakePermissionsPageRuntimeHost());
+        using var viewModel = new LocalAiPageViewModel(runtime, gatewaySource, new FakeAppCommands(),
+            new RecordingUiDispatcher(), new FixedHardwareProbe(HostHardwareInfo.Unknown), new FakeLocalAiModelSwitcher());
+        await ActivateAndWaitForAvailabilityAsync(viewModel);
+
+        Assert.Null(viewModel.EngineDetailResourceKey);
+        Assert.Equal("The configured llama-server port is already in use.", viewModel.EngineDetail);
+    }
+
+    [Fact]
     public async Task UnresolvedStoppedNativeOwnerKeepsExplicitStopAvailableBeforeReceiptHydration()
     {
         var initial = LocalAiRuntimeSnapshot.Initial(new Uri("http://127.0.0.1:18803/v1"), DateTimeOffset.UtcNow);

@@ -68,7 +68,7 @@ install managed Local AI or configure a Gateway model provider. See
 
 The Local AI page and setup wizard use the shared inference catalog. Selection
 tries models in recommendation order, then context and KV-cache profiles in
-quality order. The existing Qwen profile stays preferred when it fits. A smaller
+quality order. Qwen4 35B-A3B is preferred when it fits, then Qwen3.8 27B. A smaller
 selection is explained in both surfaces; a failed preferred profile does not
 make Local AI unavailable when another supported profile fits.
 
@@ -78,7 +78,8 @@ CUDA facts determine GPU capacity. Free VRAM indicates a busy GPU and never
 causes an automatic model downgrade. Unknown required facts remain retryable.
 Existing installed receipts do not require download space again. Explicit model
 requests and installed receipts are not silently switched to another model.
-RTX Spark keeps its existing per-adapter SKU recommendations.
+RTX Spark uses a per-SKU table instead, which recommends Qwen4 35B-A3B at 262,144
+context tokens on the 48, 64 and 128 GB SKUs.
 
 ## Changing the model
 
@@ -115,6 +116,34 @@ The Models page changes Local AI's fallback only on the Gateway Local AI
 is bound to. On any other Gateway it writes that Gateway's default and leaves
 Local AI alone. Models whose provider still needs sign-in are listed but cannot
 be made the default.
+
+## Qwen4 35B-A3B profile
+
+The default profile uses ggml-org's **Qwen4 35B-A3B Q4_K_M** GGUF, published
+as three splits, with its separately published Q8_0 MTP head and Q8_0 vision
+projector, so it can read images. The first split
+holds only metadata. The second includes an 11.5 GB n-gram embedding table.
+llama-server keeps that table in mapped CPU memory and reads the rows it needs
+from disk, so GPU accounting leaves it out: the GPU-resident weights are about
+23.4 GB. All splits must sit side by side under their original names in the
+Hugging Face cache, or Local AI refuses to start.
+
+The recipe uses MTP with two draft tokens, a 2,048-token micro-batch and one
+parallel request. A 32 GB GPU gets 131,072 context tokens with F16 KV; 24 GB GPUs
+keep Qwen3.8 27B, because even the smallest profile needs more than 24 GiB. Its
+workspace reserves come from peak memory measured on an RTX PRO 6000 with
+llama.cpp b13075 and the vision projector loaded, filling each context and then
+answering an image request.
+
+The download is about 35.5 GB, plus an 11 MB compatibility copy of the first
+split. Setup asks for 34 GiB free for the Hugging Face cache and about 2 GiB for the
+runtime and that copy, or 36 GiB when they share a volume. Without that space, a
+discrete GPU is offered Qwen3.8 27B instead. An RTX Spark is offered its former
+recommendation only if that model's download fits; otherwise setup reports the
+disk shortage for Qwen4.
+
+Qwen4's chat template accepts only the Off, Low, High and XHigh efforts. The
+Gateway hides Minimal, and Medium, the default level, sends High.
 
 ## Experimental Bonsai 2 profile
 

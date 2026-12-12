@@ -58,12 +58,13 @@ public sealed record LocalModelRunRecipe
         int? promptCacheMiB = null,
         int? maximumContextCheckpoints = null,
         int? draftGpuLayers = null,
-        PinnedArtifact? visionProjector = null)
+        PinnedArtifact? visionProjector = null,
+        long perLayerEmbeddingBytes = 0)
     {
         if (speculativeDecoding == SpeculativeDecodingMode.DraftDFlash && draftWeights is null)
             throw new ArgumentException("Draft-flash decoding requires a pinned draft checkpoint.", nameof(draftWeights));
-        if (speculativeDecoding != SpeculativeDecodingMode.DraftDFlash && draftWeights is not null)
-            throw new ArgumentException("Only draft-flash decoding uses a separate draft checkpoint.", nameof(draftWeights));
+        if (speculativeDecoding == SpeculativeDecodingMode.None && draftWeights is not null)
+            throw new ArgumentException("A recipe without speculative decoding cannot pin a draft checkpoint.", nameof(draftWeights));
         if (batchTokens <= 0)
             throw new ArgumentOutOfRangeException(nameof(batchTokens));
         if (microBatchTokens <= 0 || microBatchTokens > batchTokens)
@@ -87,6 +88,8 @@ public sealed record LocalModelRunRecipe
             throw new ArgumentOutOfRangeException(nameof(maximumContextCheckpoints));
         if (draftGpuLayers is < 0)
             throw new ArgumentOutOfRangeException(nameof(draftGpuLayers));
+        if (perLayerEmbeddingBytes < 0)
+            throw new ArgumentOutOfRangeException(nameof(perLayerEmbeddingBytes));
         if (draftGpuLayers.HasValue && speculativeDecoding != SpeculativeDecodingMode.DraftDFlash)
             throw new ArgumentException("Separate draft GPU layers require draft-flash decoding.", nameof(draftGpuLayers));
         ArgumentNullException.ThrowIfNull(sampling);
@@ -108,6 +111,7 @@ public sealed record LocalModelRunRecipe
         MaximumContextCheckpoints = maximumContextCheckpoints;
         DraftGpuLayers = draftGpuLayers;
         VisionProjector = visionProjector;
+        PerLayerEmbeddingBytes = perLayerEmbeddingBytes;
     }
 
     public int BatchTokens { get; }
@@ -121,7 +125,10 @@ public sealed record LocalModelRunRecipe
     public SpeculativeDecodingMode SpeculativeDecoding { get; }
     public int SpeculativeDraftMaxTokens { get; }
     public ModelSamplingPreset Sampling { get; }
-    /// <summary>The independently pinned draft checkpoint, set only for <see cref="SpeculativeDecodingMode.DraftDFlash"/>.</summary>
+    /// <summary>
+    /// The independently pinned draft checkpoint: the drafter for <see cref="SpeculativeDecodingMode.DraftDFlash"/>,
+    /// or an MTP head shipped as its own file. Null when the MTP head is embedded in the target weights.
+    /// </summary>
     public PinnedArtifact? DraftWeights { get; }
     /// <summary>Attention layers in the drafter, using the target's KV head geometry.</summary>
     public int DraftAttentionLayerCount { get; }
@@ -133,10 +140,16 @@ public sealed record LocalModelRunRecipe
     public int? DraftGpuLayers { get; }
     /// <summary>The independently pinned multimodal projector (mmproj) that lets the model read images, or null for text-only recipes.</summary>
     public PinnedArtifact? VisionProjector { get; }
+    /// <summary>
+    /// Size of the per-layer (n-gram) embedding table that llama-server reads from disk on
+    /// demand instead of keeping resident, or zero when the model has none. These bytes are
+    /// downloaded but never occupy GPU memory.
+    /// </summary>
+    public long PerLayerEmbeddingBytes { get; }
 }
 
 /// <summary>The reasoning effort vocabulary verified for a managed model template.</summary>
-public enum LocalModelReasoningProfile { Unspecified, Qwen38, QwenOnOff }
+public enum LocalModelReasoningProfile { Unspecified, Qwen38, QwenOnOff, Qwen4 }
 
 /// <summary>A downloadable GGUF model and its deterministic llama-server recipe.</summary>
 public sealed record LocalModelInfo(
@@ -154,7 +167,14 @@ public sealed record LocalModelInfo(
     long MinimumSystemMemoryBytes = 0,
     long MinimumFreeDiskBytes = 0,
     LocalCustomModelRecipe? CustomRecipe = null,
-    LocalModelReasoningProfile ReasoningProfile = LocalModelReasoningProfile.Unspecified);
+    LocalModelReasoningProfile ReasoningProfile = LocalModelReasoningProfile.Unspecified)
+{
+    /// <summary>
+    /// The remaining files of a split GGUF (split 2 onward), in order. llama-server finds
+    /// them next to <see cref="Weights"/> by name, so they must share its source and directory.
+    /// </summary>
+    public ImmutableArray<PinnedArtifact> WeightShards { get; init; } = [];
+}
 
 /// <summary>The capacity-sensitive settings selected for one model launch.</summary>
 public sealed record LocalInferenceRunProfile
@@ -200,6 +220,7 @@ public static partial class LocalModelCatalog
     public const string Bonsai2ModelId = "bonsai-2-27b-ptq1-0";
     public const string NemotronBoltModelId = "nemotron-3.5-bolt-74b-a9b-24gb";
     public const string Qwen38_27BModelId = "qwen3.8-27b-mtp-ud-q4-k-m";
+    public const string Qwen4_35BModelId = "qwen4-35b-a3b-mtp-q4-k-m";
     public const string Qwen35BModelId = "qwen3.6-35b-a3b-mtp-q4-k-m";
     public const string Qwen27BModelId = "qwen3.6-27b-mtp-q4-k-m";
     /// <summary>
@@ -207,7 +228,10 @@ public static partial class LocalModelCatalog
     /// Qwen3.5 9B receipt keeps resolving and launching across upgrade.
     /// </summary>
     public const string Qwen9BModelId = "qwen3.5-9b-mtp-q4-k-m";
-    /// <summary>RTX Spark 48GB-SKU recipe. Never offered on the generic dGPU path; see <c>RtxSparkInferenceSelector</c>.</summary>
+    /// <summary>
+    /// Former RTX Spark 48GB-SKU recipe, now replaced there by <see cref="Qwen4_35BModelId"/>.
+    /// Never offered on the generic dGPU path.
+    /// </summary>
     public const string Qwen35B_Q4KSModelId = "qwen3.6-35b-a3b-mtp-ud-q4-k-s";
     /// <summary>
     /// Retired from new installs: the 2026-09-30 recipe set replaced this quantization
@@ -215,7 +239,10 @@ public static partial class LocalModelCatalog
     /// managed receipt keeps resolving and launching across upgrade.
     /// </summary>
     public const string Qwen35B_IQ4XSModelId = "qwen3.6-35b-a3b-mtp-ud-iq4-xs";
-    /// <summary>RTX Spark 128GB-SKU default recipe. Never offered on the generic dGPU path; see <c>RtxSparkInferenceSelector</c>.</summary>
+    /// <summary>
+    /// Former RTX Spark 128GB-SKU recipe, now replaced there by <see cref="Qwen4_35BModelId"/>.
+    /// Never offered on the generic dGPU path.
+    /// </summary>
     public const string Qwen38_27B_DFlashModelId = "qwen3.8-27b-dflash-ud-q4-k-m";
     public const int NativeContextTokens = 262_144;
     public const int IntermediateContextTokens = 196_608;
@@ -236,6 +263,10 @@ public static partial class LocalModelCatalog
     private static readonly HuggingFaceRevisionSource s_qwen38_27BSource = new(
         "unsloth/Qwen3.8-27B-GGUF",
         "313447f257f7ebde0b968e4778feef774546ed81");
+
+    private static readonly HuggingFaceRevisionSource s_qwen4_35BSource = new(
+        "ggml-org/Qwen4-35B-A3B-GGUF",
+        "a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11");
 
     private static readonly HuggingFaceRevisionSource s_qwen35BSource = new(
         "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
@@ -271,11 +302,69 @@ public static partial class LocalModelCatalog
                     fullAttentionLayerCount: 16,
                     keyValueHeadCount: 4,
                     temperature: 1.0),
-                IsDefault: true,
+                IsDefault: false,
                 IsExplicitAlternative: false,
                 SupportsVision: false,
                 RecommendationPriority: 400,
                 ReasoningProfile: LocalModelReasoningProfile.Qwen38),
+            // ggml-org publishes Qwen4 as three splits. The first holds only metadata,
+            // the second includes the n-gram embedding table, which llama-server reads
+            // from disk on demand.
+            new LocalModelInfo(
+                Qwen4_35BModelId,
+                "Qwen4 35B-A3B (Q4_K_M)",
+                "Qwen4",
+                "Q4_K_M",
+                ModelArtifact(
+                    Qwen4_35BModelId,
+                    s_qwen4_35BSource,
+                    "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+                    10_948_032,
+                    "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"),
+                Recipe(
+                    fullAttentionLayerCount: 10,
+                    keyValueHeadCount: 2,
+                    temperature: 1.0,
+                    microBatchTokens: 2_048,
+                    speculativeDraftMaxTokens: 2,
+                    draftWeights: ModelArtifact(
+                        "qwen4-35b-a3b-mtp-q8-0",
+                        s_qwen4_35BSource,
+                        "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+                        2_006_806_176,
+                        "26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2"),
+                    perLayerEmbeddingBytes: 11_520_258_048,
+                    visionProjector: ModelArtifact(
+                        "qwen4-35b-a3b-mmproj-q8-0",
+                        s_qwen4_35BSource,
+                        "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                        614_194_208,
+                        "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")),
+                IsDefault: true,
+                IsExplicitAlternative: false,
+                SupportsVision: true,
+                RecommendationPriority: 500,
+                // Holds the 35.5 GB download in the cache. The compatibility copy of
+                // the metadata-only first split is 11 MB.
+                MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
+                ReasoningProfile: LocalModelReasoningProfile.Qwen4)
+            {
+                WeightShards =
+                [
+                    ModelArtifact(
+                        "qwen4-35b-a3b-q4-k-m-split-2",
+                        s_qwen4_35BSource,
+                        "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+                        27_989_660_224,
+                        "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"),
+                    ModelArtifact(
+                        "qwen4-35b-a3b-q4-k-m-split-3",
+                        s_qwen4_35BSource,
+                        "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+                        4_897_230_240,
+                        "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"),
+                ],
+            },
             new LocalModelInfo(
                 Qwen35BModelId,
                 "Qwen3.6 35B-A3B (UD-Q4_K_M)",
@@ -467,7 +556,9 @@ public static partial class LocalModelCatalog
                     ? CreateRtxSpark48GbProfiles(model)
                     : string.Equals(model.Id, NemotronBoltModelId, StringComparison.Ordinal)
                         ? CreateNemotronBoltProfiles()
-                        : CreateProfiles(model))))
+                        : string.Equals(model.Id, Qwen4_35BModelId, StringComparison.Ordinal)
+                            ? CreateQwen4Profiles(model)
+                            : CreateProfiles(model))))
             .Concat(s_legacyModels
                 .Select(model => (model, profiles: Array.AsReadOnly(
                     // The retired 48GB-SKU quantization was only ever installed at that
@@ -595,14 +686,25 @@ public static partial class LocalModelCatalog
     }
 
     /// <summary>
+    /// The bytes llama-server keeps resident for this recipe: every downloaded byte except
+    /// the per-layer embedding table it reads from disk on demand. Use this for GPU capacity.
+    /// </summary>
+    public static long GpuResidentSizeBytes(LocalModelInfo model) =>
+        TotalDownloadSizeBytes(model) - model.Recipe.PerLayerEmbeddingBytes;
+
+    /// <summary>
     /// The recipe's additional pinned artifacts beyond its primary weights, in the
     /// fixed order every acquirer, manifest, and launch path must agree on. Today that
-    /// is the DFlash draft checkpoint, then the vision projector, each when the recipe pins one.
+    /// is the draft checkpoint (DFlash drafter or separate MTP head), the weight shards, then
+    /// the vision projector, each when the model pins one. The draft stays first and the
+    /// projector last because launch paths find them by those positions.
     /// </summary>
     public static ImmutableArray<PinnedArtifact> AdditionalArtifacts(LocalModelInfo model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        return [.. new[] { model.Recipe.DraftWeights, model.Recipe.VisionProjector }.OfType<PinnedArtifact>()];
+        return [.. new[] { model.Recipe.DraftWeights }.OfType<PinnedArtifact>(),
+            .. model.WeightShards,
+            .. new[] { model.Recipe.VisionProjector }.OfType<PinnedArtifact>()];
     }
 
     private static LocalInferenceRunProfile[] CreateProfiles(LocalModelInfo model) =>
@@ -634,12 +736,27 @@ public static partial class LocalModelCatalog
         Profile(model, RtxSpark48GbContextTokens, KvCachePrecision.F16),
     ];
 
+    // Qwen4's workspace reserves are measured on an RTX PRO 6000 with llama-server b13075,
+    // the 2,048-token micro-batch and the vision projector loaded: each context filled to
+    // within 8,192 tokens, then an image request. Each reserve keeps at least half a GiB
+    // above that peak. The 196K and 262K Q8_0 tiers are left out: they would fit a 32 GB
+    // card's total memory but not the memory Windows leaves free on it.
+    private static LocalInferenceRunProfile[] CreateQwen4Profiles(LocalModelInfo model) =>
+    [
+        Profile(model, NativeContextTokens, KvCachePrecision.F16, 13L * 512 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.F16, 4L * 1024 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 9L * 512 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.F16, 3L * 1024 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 3L * 1024 * 1024 * 1024),
+    ];
+
     private static LocalInferenceRunProfile Profile(
         LocalModelInfo model,
         int contextTokens,
-        KvCachePrecision precision)
+        KvCachePrecision precision,
+        long? workspaceReserveBytes = null)
     {
-        long workspaceBytes = contextTokens switch
+        long workspaceBytes = workspaceReserveBytes ?? contextTokens switch
         {
             NativeContextTokens => RuntimeWorkspaceReserveBytes,
             IntermediateContextTokens => IntermediateContextWorkspaceReserveBytes,
@@ -681,7 +798,9 @@ public static partial class LocalModelCatalog
         int microBatchTokens = 4_096,
         SpeculativeDecodingMode speculativeDecoding = SpeculativeDecodingMode.DraftMtp,
         int speculativeDraftMaxTokens = 3,
-        PinnedArtifact? draftWeights = null) =>
+        PinnedArtifact? draftWeights = null,
+        long perLayerEmbeddingBytes = 0,
+        PinnedArtifact? visionProjector = null) =>
         new(
             batchTokens: batchTokens,
             microBatchTokens: microBatchTokens,
@@ -700,5 +819,7 @@ public static partial class LocalModelCatalog
                 MinP: 0.0,
                 RepetitionPenalty: 1.0,
                 PresencePenalty: 0.0),
-            draftWeights: draftWeights);
+            draftWeights: draftWeights,
+            visionProjector: visionProjector,
+            perLayerEmbeddingBytes: perLayerEmbeddingBytes);
 }

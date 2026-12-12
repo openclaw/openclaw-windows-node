@@ -91,6 +91,17 @@ public sealed record LocalAiModelEvidence
         new(LocalAiModelAvailabilityState.NotInstalled, now);
 }
 
+/// <summary>
+/// Identifies a runtime detail that clients present from their own localized resources.
+/// <see cref="LocalAiRuntimeSnapshot.Detail"/> keeps the English text for logs and fallback.
+/// </summary>
+public enum LocalAiRuntimeDetailCode
+{
+    None,
+    /// <summary>The model's split weight files are not side by side under their pinned names.</summary>
+    SplitWeightsNotColocated,
+}
+
 /// <summary>Publishes the Local AI runtime state, endpoint, process identity, and verified model evidence.</summary>
 public sealed record LocalAiRuntimeSnapshot(
     LocalAiRuntimeState State,
@@ -111,6 +122,9 @@ public sealed record LocalAiRuntimeSnapshot(
 {
     /// <summary>False only when the runtime confirmed publication or terminal route cleanup.</summary>
     public bool GatewayRouteRequiresResolution { get; init; } = true;
+
+    /// <summary>Set only when <see cref="Detail"/> is exactly the detail this code names.</summary>
+    public LocalAiRuntimeDetailCode DetailCode { get; init; }
 
     public static LocalAiRuntimeSnapshot Initial(Uri endpoint, DateTimeOffset now) =>
         new(
