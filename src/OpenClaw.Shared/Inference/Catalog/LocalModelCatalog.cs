@@ -325,7 +325,7 @@ public static partial class LocalModelCatalog
                     fullAttentionLayerCount: 10,
                     keyValueHeadCount: 2,
                     temperature: 1.0,
-                    microBatchTokens: 1_024,
+                    microBatchTokens: 2_048,
                     speculativeDraftMaxTokens: 2,
                     draftWeights: ModelArtifact(
                         "qwen4-35b-a3b-mtp-q8-0",
@@ -736,18 +736,18 @@ public static partial class LocalModelCatalog
         Profile(model, RtxSpark48GbContextTokens, KvCachePrecision.F16),
     ];
 
-    // Qwen4's 1,024-token micro-batch needs far smaller compute buffers than the shared
-    // reserves assume. Its workspace is measured: at most 2.2 GiB at 131K and 1.2 GiB at
-    // 64K on an RTX 5090, and 4.6 GiB at 262K on RTX Spark, where pinned host buffers
-    // share the same memory. The 196K and 262K Q8_0 tiers are left out: they would fit a
-    // 32 GB card's total memory but not the memory Windows leaves free on it.
+    // Qwen4's workspace reserves are measured on an RTX PRO 6000 with llama-server b13075,
+    // the 2,048-token micro-batch and the vision projector loaded: each context filled to
+    // within 8,192 tokens, then an image request. Each reserve keeps at least half a GiB
+    // above that peak. The 196K and 262K Q8_0 tiers are left out: they would fit a 32 GB
+    // card's total memory but not the memory Windows leaves free on it.
     private static LocalInferenceRunProfile[] CreateQwen4Profiles(LocalModelInfo model) =>
     [
-        Profile(model, NativeContextTokens, KvCachePrecision.F16, 11L * 512 * 1024 * 1024),
-        Profile(model, ReducedContextTokens, KvCachePrecision.F16, 3L * 1024 * 1024 * 1024),
-        Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 3L * 1024 * 1024 * 1024),
-        Profile(model, MinimumContextTokens, KvCachePrecision.F16, 2L * 1024 * 1024 * 1024),
-        Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 2L * 1024 * 1024 * 1024),
+        Profile(model, NativeContextTokens, KvCachePrecision.F16, 13L * 512 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.F16, 4L * 1024 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 9L * 512 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.F16, 3L * 1024 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 3L * 1024 * 1024 * 1024),
     ];
 
     private static LocalInferenceRunProfile Profile(

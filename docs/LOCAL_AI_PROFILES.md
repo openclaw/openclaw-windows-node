@@ -128,11 +128,12 @@ from disk, so GPU accounting leaves it out: the GPU-resident weights are about
 23.4 GB. All splits must sit side by side under their original names in the
 Hugging Face cache, or Local AI refuses to start.
 
-The recipe uses MTP with two draft tokens, a 1,024-token micro-batch and one
+The recipe uses MTP with two draft tokens, a 2,048-token micro-batch and one
 parallel request. A 32 GB GPU gets 131,072 context tokens with F16 KV; 24 GB GPUs
-keep Qwen3.8 27B. Its workspace reserves come from peak memory measured on an RTX
-5090, RTX Spark and RTX PRO 6000, because the shared reserves overstate its needs
-by 2 GiB or more.
+keep Qwen3.8 27B, because even the smallest profile needs more than 24 GiB. Its
+workspace reserves come from peak memory measured on an RTX PRO 6000 with
+llama.cpp b13075 and the vision projector loaded, filling each context and then
+answering an image request.
 
 The download is about 35.5 GB, plus an 11 MB compatibility copy of the first
 split. Setup asks for 34 GiB free on each destination, or 68 GiB when the runtime
