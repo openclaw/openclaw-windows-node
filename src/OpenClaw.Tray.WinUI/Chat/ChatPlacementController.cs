@@ -145,7 +145,24 @@ internal sealed class ChatPlacementController(
     internal void MarkCreatedSession(string sessionKey)
     {
         if (string.IsNullOrWhiteSpace(sessionKey)) return;
-        lock (_gate) _knownCreatedSessionKeys.Add(sessionKey);
+        bool shownDraftCreated;
+        lock (_gate)
+            shownDraftCreated = _knownCreatedSessionKeys.Add(sessionKey) && _draft?.GatewaySessionKey == sessionKey;
+        // The shown draft has its Gateway session now. The composer declares it by that key and stops reporting it
+        // as a new chat, also while the history or the model update before its first message is pending.
+        if (shownDraftCreated)
+            Notify();
+    }
+
+    internal void MarkDraftSessionRemoved(ChatDraft draft)
+    {
+        bool shownDraft;
+        lock (_gate)
+            shownDraft = ReferenceEquals(_draft, draft);
+        // The shown draft's Gateway session was removed; the draft keeps its text and creates a session again on the
+        // next send. The composer stops declaring the removed session and reports the draft as a new chat again.
+        if (shownDraft)
+            Notify();
     }
 
     internal bool IsKnownCreatedSession(string sessionKey)
@@ -542,10 +559,17 @@ internal sealed class ChatPlacementController(
         var preparationConfirmed = false;
         try
         {
+            // A placement on another machine is dispatched after the Gateway created the session, which can take a
+            // while; the composer declares the created session meanwhile.
             await gateway.PrepareAsync(threadId, agent, selection, epoch, operation.Token,
-                token => WaitForCurrentHistoryAsync(generation, epoch, token)).ConfigureAwait(false);
+                token => WaitForCurrentHistoryAsync(generation, epoch, token),
+                sessionCreated: () =>
+                {
+                    draft?.SetPlacementSessionCreated(true);
+                    Notify();
+                }).ConfigureAwait(false);
             draft?.RememberGatewaySessionKey(threadId);
-            lock (_gate) _knownCreatedSessionKeys.Add(threadId);
+            MarkCreatedSession(threadId);
             preparationConfirmed = true;
             lock (_gate)
             {

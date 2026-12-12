@@ -306,4 +306,204 @@ public sealed class ChatComposerSessionTests
         session.ApplyInputs(MakeInputs("retired-thread"));
         Assert.Equal(new[] { "initial-default", "fallback-thread", "selected-thread" }, observed);
     }
+
+    [Fact]
+    public void ViewedChat_FollowsTheShownThread_AndIsANewChatDraftsGatewaySessionOnceCreated()
+    {
+        // The projection reports the thread id the composer renders, nothing for a new-chat draft the Gateway
+        // has not created, and then the created session, also once the first message is accepted: the
+        // Gateway knows no draft key, so the declaration never falls back to it before the promoted chat renders.
+        var observed = new List<ViewedChat?>();
+        using var temp = new TempDirectory();
+        var dispatcher = new RecordingUiDispatcher();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
+        using var session = factory.Create(new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null, ViewedChatChanged: observed.Add), false);
+        var draft = ChatDraft.Create("work");
+        ChatComposerInputs Shown(string threadId, string agentId, ChatDraft? placementDraft = null) =>
+            MakeInputs(threadId) with
+            {
+                CurrentThread = new ChatThread
+                {
+                    Id = threadId,
+                    Title = threadId,
+                    AgentId = agentId,
+                    Status = ChatThreadStatus.Running,
+                    Activity = ChatActivity.Idle,
+                },
+                PlacementDraft = placementDraft,
+                PlacementTargetIsNew = placementDraft is not null,
+            };
+
+        session.ApplyInputs(Shown("agent:main:main", "main"));
+        session.ApplyInputs(Shown("agent:main:main", "main"));
+        session.ApplyInputs(Shown(draft.Key, "work", draft));
+        Assert.Null(session.ViewedChat);
+        draft.RememberGatewaySessionKey("agent:work:created");
+        session.ApplyInputs(Shown(draft.Key, "work", draft));
+        draft.MarkCompleted();
+        session.ApplyInputs(Shown(draft.Key, "work", draft));
+        session.ApplyInputs(Shown("agent:work:created", "work"));
+        session.Dispose();
+        session.ApplyInputs(Shown("agent:main:retired", "main"));
+
+        Assert.Equal(
+            new ViewedChat?[] { new("agent:main:main", "main"), null, new("agent:work:created", "work") },
+            observed);
+    }
+
+    [Fact]
+    public void NewChat_IsTheUncreatedDraftsAgentAndPickedModel_UntilTheGatewayCreatesIt()
+    {
+        // sessions.newChat.shown carries the agent and only a picked model (ChatDraft.Project leaves the
+        // model null for the agent's default), as the web UI's new-chat page does.
+        var changes = 0;
+        using var temp = new TempDirectory();
+        var dispatcher = new RecordingUiDispatcher();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
+        using var session = factory.Create(new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null, DeclarationChanged: () => changes++), false);
+        var draft = ChatDraft.Create("work");
+        ChatComposerInputs Shown(string threadId, string? agentId, string? model, ChatDraft? placementDraft) =>
+            MakeInputs(threadId) with
+            {
+                CurrentThread = new ChatThread
+                {
+                    Id = threadId,
+                    Title = threadId,
+                    AgentId = agentId,
+                    Model = model,
+                    Status = ChatThreadStatus.Running,
+                    Activity = ChatActivity.Idle,
+                },
+                PlacementDraft = placementDraft,
+                PlacementTargetIsNew = placementDraft is not null,
+            };
+
+        session.ApplyInputs(Shown("agent:main:main", "main", "llama-cpp/qwen3", null));
+        Assert.Null(session.NewChat);
+        session.ApplyInputs(Shown(draft.Key, "work", null, draft));
+        Assert.Equal(new ShownNewChat(draft.Key, NewChatTarget.Create("work")!), session.NewChat);
+        session.ApplyInputs(Shown(draft.Key, "work", null, draft));
+        session.ApplyInputs(Shown(draft.Key, "work", "llama-cpp/qwen3", draft));
+        Assert.Equal(NewChatTarget.Create("work", "llama-cpp/qwen3"), session.NewChat?.Target);
+        session.ApplyInputs(Shown(draft.Key, null, "llama-cpp/qwen3", draft));
+        Assert.Null(session.NewChat);
+        session.ApplyInputs(Shown(draft.Key, "work", "llama-cpp/qwen3", draft));
+        draft.MarkCompleted();
+        session.ApplyInputs(Shown(draft.Key, "work", "llama-cpp/qwen3", draft));
+        Assert.Null(session.NewChat);
+
+        Assert.Equal(5, changes);
+    }
+
+    [Fact]
+    public void DraftTheGatewayCreated_IsDeclaredByItsSessionKey_AndNoLongerReportedAsANewChat()
+    {
+        // sessions.create succeeded but the first message was not accepted (or not yet): the chat exists, so
+        // it is declared with sessions.viewers.set under its Gateway key, not reported as a new chat.
+        using var composer = new DraftComposer();
+        var draft = ChatDraft.Create("work");
+
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
+        Assert.Equal(NewChatTarget.Create("work", "llama-cpp/qwen3"), composer.Session.NewChat?.Target);
+        Assert.Null(composer.Session.ViewedChat);
+        draft.RememberGatewaySessionKey("agent:work:created");
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
+
+        Assert.Null(composer.Session.NewChat);
+        Assert.Equal(new ViewedChat("agent:work:created", "work"), composer.Session.ViewedChat);
+    }
+
+    [Fact]
+    public void ShowsListedChat_IsAListedConversationOrADraft_AndBecomingListedReSyncsWithoutARender()
+    {
+        // The chat page waits for this after a switch to another saved Gateway. A compose-only selection the provider
+        // does not list (a pending selection, or the compose target before its first message) is not listed.
+        var rendered = new List<ViewedChat?>();
+        var resyncs = 0;
+        using var temp = new TempDirectory();
+        var dispatcher = new RecordingUiDispatcher();
+        using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
+        using var session = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore()).Create(
+            new FakeChatDataProviderForComposerTests(),
+            new ChatComposerHostActions(null, null, null, null,
+                ViewedChatChanged: rendered.Add, DeclarationChanged: () => resyncs++), false);
+        Assert.False(session.ShowsListedChat);
+
+        session.ApplyInputs(MakeInputs("agent:main:pending") with { PlacementTargetIsNew = true });
+        Assert.False(session.ShowsListedChat);
+        Assert.Equal(0, resyncs);
+        session.ApplyInputs(MakeInputs("agent:main:pending"));
+        Assert.True(session.ShowsListedChat);
+        Assert.Equal(1, resyncs);
+        Assert.Single(rendered);
+
+        session.ApplyInputs(MakeInputs("agent:main:other") with { PlacementTargetIsNew = true });
+        Assert.False(session.ShowsListedChat);
+        // A draft the Gateway created reports no new chat, so only its render re-syncs.
+        var draft = ChatDraft.Create(null, useGatewayDefaultAgent: true);
+        draft.RememberGatewaySessionKey("agent:main:created");
+        session.ApplyInputs(DraftInputs(draft.Key, "main", null, draft));
+        Assert.True(session.ShowsListedChat);
+        Assert.Equal(1, resyncs);
+        Assert.Equal(3, rendered.Count);
+    }
+
+    [Fact]
+    public void DraftThatLeavesItsAgentToTheGateway_IsANewChatOnTheGatewaysDefaultAgent()
+    {
+        // Its projected thread carries the displayed chat's agent ("work"), not the one the Gateway will pick, so
+        // the target names none: ChatNewChatSignal names the default agent of the connection it reports on.
+        using var composer = new DraftComposer();
+        var draft = ChatDraft.Create(null, useGatewayDefaultAgent: true);
+
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", null, draft));
+        Assert.Equal(new ShownNewChat(draft.Key, NewChatTarget.ForGatewayDefaultAgent()), composer.Session.NewChat);
+        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
+
+        Assert.Equal(NewChatTarget.ForGatewayDefaultAgent("llama-cpp/qwen3"), composer.Session.NewChat?.Target);
+        Assert.Null(composer.Session.ViewedChat);
+    }
+
+    private static ChatComposerInputs DraftInputs(string threadId, string? agentId, string? model, ChatDraft? draft) =>
+        MakeInputs(threadId) with
+        {
+            CurrentThread = new ChatThread
+            {
+                Id = threadId,
+                Title = threadId,
+                AgentId = agentId,
+                Model = model,
+                Status = ChatThreadStatus.Running,
+                Activity = ChatActivity.Idle,
+            },
+            PlacementDraft = draft,
+            PlacementTargetIsNew = draft is not null,
+        };
+
+    private sealed class DraftComposer : IDisposable
+    {
+        private readonly TempDirectory _temp = new();
+        private readonly SettingsStore _store;
+
+        public DraftComposer()
+        {
+            var dispatcher = new RecordingUiDispatcher();
+            _store = new SettingsStore(new SettingsManager(_temp.Path), dispatcher);
+            Session = new ChatComposerFactory(dispatcher, _store, new SandboxStatusStore()).Create(
+                new FakeChatDataProviderForComposerTests(), new ChatComposerHostActions(null, null, null, null), false);
+        }
+
+        public ChatComposerSession Session { get; }
+
+        public void Dispose()
+        {
+            Session.Dispose();
+            _store.Dispose();
+            _temp.Dispose();
+        }
+    }
 }

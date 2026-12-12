@@ -474,6 +474,30 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
+    public void LocalDraft_IsReportedAsANewChat_OnlyWhileItWouldRunOnThisGateway()
+    {
+        // sessions.newChat.shown loads a model on the Gateway host, which a chat placed on another machine
+        // never runs (the web UI reports nothing for a remote placement). Choosing a location does not
+        // re-project the composer inputs, so the session follows the placement's own change event.
+        using var context = new Context();
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs() with
+        {
+            PlacementRequiresCreation = true,
+            PlacementDraft = draft
+        });
+        var shownHere = new ShownNewChat(Key, NewChatTarget.Create("main")!);
+        Assert.Equal(shownHere, context.Session.NewChat);
+
+        context.Placement.SelectEnvironment("node:windows");
+        Assert.Null(context.Session.NewChat);
+
+        context.Placement.SelectEnvironment("local:gateway");
+        Assert.Equal(shownHere, context.Session.NewChat);
+    }
+
+    [Fact]
     public async Task LocalDraft_SelectionSurvivesNavigationAndReconnectWithoutChangingOtherSessions()
     {
         using var context = new Context();
@@ -988,6 +1012,176 @@ public sealed class ChatPlacementControllerTests
         Assert.Empty(context.Port.LocalErrors);
         Assert.Empty(context.PromotedSessions);
         Assert.Empty(createdSessions);
+    }
+
+    [Fact]
+    public async Task CreatedDraftWhoseFirstSendIsRefused_IsDeclaredWithoutNewInputs()
+    {
+        // sessions.create succeeded and chat.send was refused. Only the composer re-renders (its inputs are not
+        // projected again), but the chat exists now: the composer declares it by its Gateway key and asks the host
+        // to re-sync. That is no newly rendered conversation, so it is not reported as one.
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementDraft = draft
+        });
+        Assert.Null(context.Session.ViewedChat);
+        var rendered = context.RenderedChats.Count;
+        var declarations = context.DeclarationChanges;
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(false);
+        context.Vm.SetDraft("refused first message");
+
+        Assert.False(await context.Composer.SendAsync());
+
+        Assert.Equal("agent:main:gateway-default", draft.GatewaySessionKey);
+        Assert.False(draft.IsCompleted);
+        Assert.Equal(new ViewedChat("agent:main:gateway-default", "main"), context.Session.ViewedChat);
+        Assert.Null(context.Session.NewChat);
+        Assert.Equal(rendered, context.RenderedChats.Count);
+        Assert.Equal(declarations + 1, context.DeclarationChanges);
+    }
+
+    [Fact]
+    public async Task RemovingTheSessionOfARefusedDraft_EndsItsDeclaration_AndReportsTheDraftAsANewChatAgain()
+    {
+        // The Gateway-default location: sessions.create succeeded and the first message was refused, so the draft
+        // is declared by its Gateway key. Deleting that session (sidebar or Sessions page) keeps the draft and its
+        // text, and the next send creates another session. Nothing projects the composer's inputs again, yet the
+        // removed session must not stay declared, and the draft is a new chat again.
+        using var context = new Context(targetIsNew: false, initialLoad: () =>
+            Task.FromException<ChatPlacementCatalog>(new InvalidOperationException("catalog unavailable")));
+        var gatewayDefaultOnly = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Placement.Changed += () =>
+        {
+            if (context.Placement.State.GatewayDefaultOnly) gatewayDefaultOnly.TrySetResult();
+        };
+        var draft = ChatDraft.Create("main");
+        context.Composer.RegisterDraft(draft);
+        var inputs = Inputs(draft.Key) with { PlacementRequiresCreation = true, PlacementDraft = draft };
+        context.Session.ApplyInputs(inputs);
+        await gatewayDefaultOnly.Task.WaitAsync(DiscoveryTimeout);
+        context.Session.ApplyInputs(inputs with { CurrentThread = draft.Project(inputs.CurrentThread) });
+        var shownNewChat = context.Session.NewChat;
+        Assert.NotNull(shownNewChat);
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(false);
+        context.Vm.SetDraft("keep this after removal");
+        Assert.False(await context.Composer.SendAsync());
+        Assert.Equal("agent:main:gateway-default", context.Session.ViewedChat?.SessionKey);
+        Assert.Null(context.Session.NewChat);
+        var rendered = context.RenderedChats.Count;
+        var declarations = context.DeclarationChanges;
+
+        context.Composer.DiscardConversationDraft("agent:main:gateway-default");
+
+        Assert.Null(draft.GatewaySessionKey);
+        Assert.Equal("keep this after removal", context.Vm.Draft);
+        Assert.Null(context.Session.ViewedChat);
+        Assert.Equal(shownNewChat, context.Session.NewChat);
+        Assert.Equal(rendered, context.RenderedChats.Count);
+        Assert.Equal(declarations + 1, context.DeclarationChanges);
+    }
+
+    [Fact]
+    public async Task CreatedDraft_IsNoLongerANewChat_WhileItsModelUpdateIsPending()
+    {
+        // The Gateway-default location: sessions.create succeeded and the picked model is applied before the first
+        // message. The chat exists from that point, so the composer declares it by its Gateway key and stops
+        // reporting a new chat, without waiting for the model update or new inputs.
+        using var context = new Context(targetIsNew: false, initialLoad: () =>
+            Task.FromException<ChatPlacementCatalog>(new InvalidOperationException("catalog unavailable")));
+        var gatewayDefaultOnly = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Placement.Changed += () =>
+        {
+            if (context.Placement.State.GatewayDefaultOnly) gatewayDefaultOnly.TrySetResult();
+        };
+        var draft = ChatDraft.Create("main");
+        context.Composer.RegisterDraft(draft);
+        var inputs = Inputs(draft.Key) with { PlacementRequiresCreation = true, PlacementDraft = draft };
+        context.Session.ApplyInputs(inputs);
+        await gatewayDefaultOnly.Task.WaitAsync(DiscoveryTimeout);
+        context.Composer.SetModel("fixture/model");
+        context.Session.ApplyInputs(inputs with { CurrentThread = draft.Project(inputs.CurrentThread) });
+        Assert.NotNull(context.Session.NewChat);
+        var declarations = context.DeclarationChanges;
+        context.Vm.SetDraft("first message");
+        context.Port.PatchDraftOptionsGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var sending = context.Composer.SendAsync();
+        try
+        {
+            Assert.Equal("agent:main:gateway-default", draft.GatewaySessionKey);
+            Assert.Equal(1, context.Port.PatchDraftOptionsCallCount);
+            Assert.Equal(0, context.Port.SendMessageCallCount);
+            Assert.Null(context.Session.NewChat);
+            Assert.Equal("agent:main:gateway-default", context.Session.ViewedChat?.SessionKey);
+            Assert.Equal(declarations + 1, context.DeclarationChanges);
+        }
+        finally
+        {
+            context.Port.PatchDraftOptionsGate.TrySetResult();
+            await sending;
+        }
+    }
+
+    [Fact]
+    public async Task PreparedDraft_IsNoLongerANewChat_WhileItsHistoryIsPending()
+    {
+        // A chosen location: the Gateway created and placed the session and published it before its history loaded,
+        // so the first message waits for that history. The chat exists from the moment it was created.
+        using var context = new Context();
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        var inputs = Inputs() with { PlacementRequiresCreation = true, PlacementDraft = draft };
+        context.Session.ApplyInputs(inputs);
+        Assert.Equal(new ShownNewChat(Key, NewChatTarget.Create("main")!), context.Session.NewChat);
+        var published = inputs with
+        {
+            PlacementTargetIsNew = false, PlacementHistoryReady = false, ShowPlacementPickers = false
+        };
+        context.Gateway.Prepare = _ =>
+        {
+            context.Session.ApplyInputs(published);
+            return Task.CompletedTask;
+        };
+        var declarations = context.DeclarationChanges;
+        context.Vm.SetDraft("first message");
+
+        var sending = context.Composer.SendAsync();
+        try
+        {
+            Assert.False(sending.IsCompleted);
+            Assert.Equal(Key, draft.GatewaySessionKey);
+            Assert.Equal(0, context.Port.SendMessageCallCount);
+            Assert.Null(context.Session.NewChat);
+            Assert.Equal(new ViewedChat(Key, "main"), context.Session.ViewedChat);
+            Assert.Equal(declarations + 1, context.DeclarationChanges);
+
+            context.Session.ApplyInputs(published with { PlacementHistoryReady = true });
+            Assert.True(await sending);
+            Assert.Equal(1, context.Port.SendMessageCallCount);
+        }
+        finally
+        {
+            context.Session.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ProjectionReportsTheChatItRenders_ThoughThePlacementChangesFirst()
+    {
+        // Placement.ApplyInputs raises Placement.Changed inline, before the projection reports what it renders.
+        // A rendered answer ends a navigation request, so that change must not reach the host as a re-sync.
+        using var context = new Context();
+
+        context.Session.ApplyInputs(Inputs("agent:main:other"));
+
+        Assert.Equal(new ViewedChat?[] { new(Key, "main"), new("agent:main:other", "main") }, context.RenderedChats);
+        Assert.Equal(0, context.DeclarationChanges);
     }
 
     [Fact]
@@ -2047,6 +2241,95 @@ public sealed class ChatPlacementControllerTests
         }
     }
 
+    [Fact]
+    public async Task RemotePlacement_DeclaresTheCreatedSession_WhileItIsDispatched()
+    {
+        // sessions.create confirmed the session and sessions.dispatch can take a while on the other machine. Meanwhile
+        // the draft is shown as that session, also when the user opens another chat and comes back before any message.
+        var dispatch = new TaskCompletionSource<System.Text.Json.JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wire = new GatewayChatPlacementClient(() => 7L, (method, _, _, _) =>
+        {
+            if (method == "sessions.dispatch")
+            {
+                dispatching.TrySetResult();
+                return dispatch.Task;
+            }
+            object result = method switch
+            {
+                "projects.list" => new { projects = Array.Empty<object>() },
+                "agents.list" => new { agents = new[] { new { id = "main", workspace = "/fixture" } } },
+                "environments.list" => new
+                {
+                    environments = new object[]
+                    {
+                        new { id = "local:gateway", type = "local", status = "available" },
+                        new { id = "node:windows", type = "node", status = "available", sessionHost = true,
+                            workerSlots = new { available = 1 } }
+                    }
+                },
+                "sessions.describe" => new { session = (object?)null },
+                "sessions.create" => new { key = Key, ok = true },
+                _ => throw new InvalidOperationException(method)
+            };
+            return Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(result));
+        });
+        using var context = new Context(placementGateway: wire);
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs() with { PlacementDraft = draft, PlacementRequiresCreation = true });
+        context.Placement.SelectEnvironment("node:windows");
+        Assert.Equal("node:windows", context.Placement.State.Selection?.Environment.Id);
+        context.Vm.SetDraft("first message");
+        var sending = context.Composer.SendAsync();
+        try
+        {
+            await dispatching.Task.WaitAsync(DiscoveryTimeout);
+            Assert.Equal(0, context.Port.SendMessageCallCount);
+            Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+
+            context.Session.ApplyInputs(Inputs("agent:main:second") with
+            {
+                PlacementTargetIsNew = false, ShowPlacementPickers = false
+            });
+            context.Session.ApplyInputs(Inputs() with
+            {
+                PlacementDraft = draft, PlacementTargetIsNew = false, ShowPlacementPickers = false
+            });
+            Assert.False(dispatch.Task.IsCompleted);
+            Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+            Assert.Equal(Key, ChatVisibilityPolicy.DeclaredChat(true, Key, context.Session.ViewedChat,
+                context.Composer.FindDraft, "main")?.SessionKey);
+            Assert.Null(context.Session.NewChat);
+        }
+        finally
+        {
+            dispatch.TrySetResult(System.Text.Json.JsonSerializer.SerializeToElement(
+                new { ok = true, key = Key, placement = new { state = "active" } }));
+            await sending.WaitAsync(DiscoveryTimeout);
+        }
+    }
+
+    [Fact]
+    public void RemovedSession_OfADraftBeingDispatched_IsNoLongerDeclared()
+    {
+        using var context = new Context();
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        draft.SetPlacementSessionCreated(true);
+        context.Session.ApplyInputs(Inputs() with { PlacementDraft = draft });
+        Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+        var declarations = context.DeclarationChanges;
+
+        context.Composer.DiscardConversationDraft(Key);
+
+        Assert.Null(draft.ViewedSessionKey);
+        Assert.Null(context.Session.ViewedChat);
+        // Nothing projects the composer's inputs again and the draft's new-chat state is unchanged, so only the
+        // viewed chat ending asks the host to re-sync.
+        Assert.Equal(declarations + 1, context.DeclarationChanges);
+    }
+
     private sealed class Context : IDisposable
     {
         private readonly TempDirectory _settingsDirectory = new();
@@ -2058,6 +2341,8 @@ public sealed class ChatPlacementControllerTests
         internal ChatComposerController Composer { get; }
         internal ChatComposerSession Session { get; }
         internal List<(string DraftKey, string SessionKey)> PromotedSessions { get; } = [];
+        internal List<ViewedChat?> RenderedChats { get; } = [];
+        internal int DeclarationChanges { get; private set; }
         internal Action<string>? SessionCreated { get; set; }
         internal Action<string, string>? SessionPromoted { get; set; }
 
@@ -2065,7 +2350,8 @@ public sealed class ChatPlacementControllerTests
             bool targetIsNew = true,
             TimeProvider? timeProvider = null,
             Func<Task<ChatPlacementCatalog>>? initialLoad = null,
-            bool showPlacementPickers = true)
+            bool showPlacementPickers = true,
+            IChatPlacementGateway? placementGateway = null)
         {
             Gateway.Load = initialLoad;
             var dispatcher = new RecordingUiDispatcher();
@@ -2077,9 +2363,11 @@ public sealed class ChatPlacementControllerTests
                 {
                     PromotedSessions.Add((draftKey, sessionKey));
                     SessionPromoted?.Invoke(draftKey, sessionKey);
-                });
+                },
+                ViewedChatChanged: RenderedChats.Add,
+                DeclarationChanged: () => DeclarationChanges++);
             Vm = new(dispatcher, false);
-            Placement = new(Gateway, dispatcher, timeProvider);
+            Placement = new(placementGateway ?? Gateway, dispatcher, timeProvider);
             Composer = new(Vm, Port, actions, Placement);
             Session = new(Vm, Composer, actions, _settingsStore, new SandboxStatusStore(), Placement);
             Session.ApplyInputs(Inputs() with
@@ -2125,7 +2413,8 @@ public sealed class ChatPlacementControllerTests
         }
 
         public async Task PrepareAsync(string sessionKey, string agentId, ChatPlacementSelection selection,
-            long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null)
+            long connectionEpoch, CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeMutation = null,
+            Action? sessionCreated = null)
         {
             if (beforeMutation is not null)
                 await beforeMutation(cancellationToken);

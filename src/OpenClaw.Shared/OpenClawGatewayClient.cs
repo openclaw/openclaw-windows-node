@@ -2154,11 +2154,13 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     /// <summary>
     /// One monotonic budget covers send-queue admission and the reply wait. Expiry or cancellation
     /// before the frame write starts is reported as not sent; afterwards the outcome is unknown and
-    /// the request is never resent. A frame write already in progress is bounded by the transport.
+    /// the request is never resent. A frame write already in progress is bounded by the transport,
+    /// unless <paramref name="boundWriteWait"/> is set: then the caller stops waiting for that write
+    /// too, and the frame still finishes on the transport.
     /// </summary>
     internal async Task<JsonElement> SendBoundedRequestOnConnectionAsync(
         string method, object? parameters, long connectionEpoch, TimeSpan budget,
-        TimeProvider timeProvider, CancellationToken cancellationToken)
+        TimeProvider timeProvider, CancellationToken cancellationToken, bool boundWriteWait = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(budget, TimeSpan.Zero);
         using var deadline = new CancellationTokenSource(budget, timeProvider);
@@ -2190,11 +2192,12 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             GenerationBoundSendOutcome sendOutcome;
             try
             {
-                // Awaited without WaitAsync: the transport outcome reports whether the write started.
-                sendOutcome = await SendRawWithOutcomeAsync(
-                        SerializeRequest(requestId, method, parameters),
-                        connectionGeneration,
-                        requestToken)
+                var frame = SerializeRequest(requestId, method, parameters);
+                // Not WaitAsync: the transport outcome reports whether the write started. A bounded wait may
+                // leave a write in progress, which then finishes on the transport.
+                sendOutcome = await (boundWriteWait
+                        ? SendRawWithBoundedWaitAsync(frame, connectionGeneration, requestToken)
+                        : SendRawWithOutcomeAsync(frame, connectionGeneration, requestToken))
                     .ConfigureAwait(false);
             }
             catch (System.Net.WebSockets.WebSocketException ex)
@@ -2207,9 +2210,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 throw new GatewayRequestNotSentException(deadline.IsCancellationRequested
                     ? $"{method} could not be sent before its deadline."
                     : $"Gateway connection changed before {method} could be sent.");
+            // A bounded wait also ends unconfirmed when a token fires during the write.
             if (sendOutcome == GenerationBoundSendOutcome.Unconfirmed && !pending.Task.IsCompleted)
-                throw new GatewayRequestOutcomeUnknownException(
-                    method, GatewayRequestOutcomeUnknownReason.ConnectionLost);
+                throw new GatewayRequestOutcomeUnknownException(method, boundWriteWait
+                    ? EndedBy()
+                    : GatewayRequestOutcomeUnknownReason.ConnectionLost);
 
             try
             {
@@ -2217,18 +2222,21 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             }
             catch (OperationCanceledException ex)
             {
-                var reason = deadline.IsCancellationRequested
-                    ? GatewayRequestOutcomeUnknownReason.DeadlineExpired
-                    : cancellationToken.IsCancellationRequested
-                        ? GatewayRequestOutcomeUnknownReason.Cancelled
-                        : GatewayRequestOutcomeUnknownReason.ConnectionLost;
-                throw new GatewayRequestOutcomeUnknownException(method, reason, ex);
+                throw new GatewayRequestOutcomeUnknownException(method, EndedBy(), ex);
             }
         }
         finally
         {
             _pendingRequests.TryRemove(pending.Handle);
         }
+
+        // What ended the wait: the deadline, else the caller, else the connection (lost, or the client disposed).
+        GatewayRequestOutcomeUnknownReason EndedBy() =>
+            deadline.IsCancellationRequested
+                ? GatewayRequestOutcomeUnknownReason.DeadlineExpired
+                : cancellationToken.IsCancellationRequested
+                    ? GatewayRequestOutcomeUnknownReason.Cancelled
+                    : GatewayRequestOutcomeUnknownReason.ConnectionLost;
     }
 
     private async Task<JsonElement> SendResponseRequestAsync(

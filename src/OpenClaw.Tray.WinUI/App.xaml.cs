@@ -176,6 +176,10 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     /// <summary>Exposes the active chat data and speech coordinators to the hosted chat surface.</summary>
     public OpenClawTray.Chat.OpenClawChatDataProvider? ChatProvider => _chatCoordinator?.Provider;
     public OpenClawTray.Chat.OpenClawChatCoordinator? ChatSpeech => _chatCoordinator;
+    /// <summary>Declares the conversations on screen to the operator connection; windows report what they show.</summary>
+    internal OpenClawTray.Chat.ChatSessionViewers? ChatSessionViewers => _chatCoordinator?.SessionViewers;
+    /// <summary>Reports a new chat on screen before it exists to the operator connection; windows report what they show.</summary>
+    internal OpenClawTray.Chat.ChatNewChatSignal? ChatNewChatSignal => _chatCoordinator?.NewChatSignal;
     /// <summary>
     /// Raised after the tray-wide settings have been saved (either via the
     /// SettingsPage Save button or a direct toggle from the tray menu).

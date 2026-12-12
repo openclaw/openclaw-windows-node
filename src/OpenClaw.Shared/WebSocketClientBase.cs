@@ -1044,9 +1044,52 @@ public abstract class WebSocketClientBase : IDisposable
         await SendRawWithOutcomeAsync(message, expectedConnectionGeneration, cancellationToken)
             .ConfigureAwait(false) == GenerationBoundSendOutcome.Sent;
 
-    protected virtual async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
+    protected virtual Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
         string message,
         long expectedConnectionGeneration,
+        CancellationToken cancellationToken) =>
+        SendGenerationBoundFrameAsync(message, expectedConnectionGeneration, writeStarted: null, cancellationToken);
+
+    /// <summary>
+    /// Sends like <see cref="SendRawWithOutcomeAsync(string, long, CancellationToken)"/>, but the caller also
+    /// stops waiting when <paramref name="cancellationToken"/> fires during the write. The frame still finishes
+    /// on the transport, the result is <see cref="GenerationBoundSendOutcome.Unconfirmed"/>, and a later fault
+    /// of that write is observed here.
+    /// </summary>
+    protected async Task<GenerationBoundSendOutcome> SendRawWithBoundedWaitAsync(
+        string message,
+        long expectedConnectionGeneration,
+        CancellationToken cancellationToken)
+    {
+        var writeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var send = SendGenerationBoundFrameAsync(message, expectedConnectionGeneration, writeStarted, cancellationToken);
+        // Until the write starts, the transport honors the token itself and reports NotSent.
+        if (await Task.WhenAny(send, writeStarted.Task).ConfigureAwait(false) == send)
+            return await send.ConfigureAwait(false);
+        try
+        {
+            return await send.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = send.ContinueWith(
+                static write => { _ = write.Exception; },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return GenerationBoundSendOutcome.Unconfirmed;
+        }
+    }
+
+    /// <summary>
+    /// Writes one text frame while the captured generation owns the transport. The token applies until the
+    /// write starts, which completes <paramref name="writeStarted"/> when one is given; the frame then
+    /// finishes on the transport.
+    /// </summary>
+    protected virtual async Task<GenerationBoundSendOutcome> SendGenerationBoundFrameAsync(
+        string message,
+        long expectedConnectionGeneration,
+        TaskCompletionSource? writeStarted,
         CancellationToken cancellationToken)
     {
         var transportCancellation = _cts.Token;
@@ -1084,6 +1127,7 @@ public abstract class WebSocketClientBase : IDisposable
                 linkedCancellation.Token.ThrowIfCancellationRequested();
                 // A caller may leave the queue, but aborting a partial frame closes the shared socket.
                 sendStarted = true;
+                writeStarted?.TrySetResult();
                 await ws.SendAsync(
                         buffer.AsMemory(0, written),
                         WebSocketMessageType.Text,

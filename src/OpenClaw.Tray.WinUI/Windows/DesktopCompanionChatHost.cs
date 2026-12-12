@@ -1,5 +1,8 @@
 // Hosts the shared Reactor chat inside the lobster bubble. Call OpenAsync for
 // the dedicated conversation or a notification session, and Hide when dismissed.
+// The conversation the open bubble shows is declared to the Gateway as on screen
+// (sessions.viewers.set through ChatSessionViewers) until it is hidden or closed, and
+// reported as focused (ReportFocused) when the companion window is activated.
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -26,6 +29,8 @@ internal sealed class DesktopCompanionChatHost : IDisposable
     private readonly StackPanel _recovery;
     private readonly App? _app;
     private MountedReactorChat? _dedicatedChat, _replyChat;
+    // The mount the open bubble shows; null while it loads, after Hide and once closed.
+    private MountedReactorChat? _shownChat;
     private OpenClawChatDataProvider? _provider;
     private CancellationTokenSource? _opening;
     private DesktopCompanionInputPrompt? _inputPrompt;
@@ -144,7 +149,9 @@ internal sealed class DesktopCompanionChatHost : IDisposable
                         if (dedicated) _dedicatedSessions.Select(gatewayId, key);
                         else _replyKey = key;
                     },
-                    beginModal: _presentation.BeginModal);
+                    beginModal: _presentation.BeginModal,
+                    onViewedChatChanged: _ => ReportShownChat(),
+                    onDeclarationChanged: ReportShownChat);
                 mounted = _window.MountReactorChat(target, provider, composer,
                     initialThreadId: sessionKey, agentRosterSource: _app.AppState, compact: true);
                 if (dedicated) _dedicatedChat = mounted;
@@ -153,6 +160,8 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             mounted.SetHostVisible(true);
             target.Visibility = Visibility.Visible;
             _recovery.Visibility = Visibility.Collapsed;
+            _shownChat = mounted;
+            ReportShownChat();
             mounted.FocusInput();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -184,7 +193,16 @@ internal sealed class DesktopCompanionChatHost : IDisposable
         _opening?.Cancel();
         _dedicatedChat?.SetHostVisible(false);
         _replyChat?.SetHostVisible(false);
+        _shownChat = null;
+        ReportShownChat();
     }
+
+    /// <summary>Reports that the user returned to the conversation the open bubble shows: its window was activated.</summary>
+    public void ReportFocused() => _app?.ChatSessionViewers?.Focus(this);
+
+    // Declares the shown mount's conversation, or none. Its first projection can run inside MountReactorChat,
+    // before the mount is shown, so a rendered conversation is reported again here once it is.
+    private void ReportShownChat() => _app?.ChatSessionViewers?.Show(this, _shownChat?.ViewedChat);
 
     private bool IsCurrentInput(MountedReactorChat? mounted, int generation) =>
         !_disposed && _visible && generation == _inputGeneration && mounted is not null &&

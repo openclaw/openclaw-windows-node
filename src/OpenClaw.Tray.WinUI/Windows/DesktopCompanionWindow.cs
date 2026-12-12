@@ -83,6 +83,7 @@ public sealed class DesktopCompanionWindow : WindowEx, IDesktopCompanionView
         _bubbleHost.SizeChanged += OnBubbleSizeChanged;
         AppWindow.Changed += OnAppWindowChanged;
         AppWindow.Closing += OnAppWindowClosing;
+        Activated += OnActivated;
         _host.OnRenderComplete = (_, _, _) =>
         {
             if (_closed) return;
@@ -459,6 +460,13 @@ public sealed class DesktopCompanionWindow : WindowEx, IDesktopCompanionView
         _ = _chat.OpenAsync(sessionKey);
     }
 
+    // Activating the window with its quick chat on screen returns the user to that chat; deactivation reports nothing.
+    private void OnActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (!_closed && args.WindowActivationState != WindowActivationState.Deactivated)
+            _chat.ReportFocused();
+    }
+
     private void ActivateForInput()
     {
         Activate();
@@ -608,6 +616,7 @@ public sealed class DesktopCompanionWindow : WindowEx, IDesktopCompanionView
         _visibilityTransition = null;
         AppWindow.Changed -= OnAppWindowChanged;
         AppWindow.Closing -= OnAppWindowClosing;
+        Activated -= OnActivated;
         _bubbleTimer.Stop();
         _bubbleTimer.Tick -= OnBubbleTimeout;
         _frameMonitor.Dispose();

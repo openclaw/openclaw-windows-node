@@ -96,6 +96,11 @@ public interface IOperatorGatewayClient
     bool IsAgentsListUnsupported => false;
     /// <summary>Authenticated transport epoch, used to bind a mutation across an asynchronous dialog.</summary>
     long? SessionMutationConnectionEpoch => null;
+    /// <summary>
+    /// The agent the Gateway gives a chat created without one, from this connection's hello-ok; null before
+    /// hello-ok, when the Gateway does not say, and when it requires each new chat to name its agent.
+    /// </summary>
+    string? DefaultAgentId => null;
 
     // ─── Connection events (from WebSocketClientBase) ───
     event EventHandler<ConnectionStatus>? StatusChanged;
@@ -212,6 +217,24 @@ public interface IOperatorGatewayClient
     /// </summary>
     Task<JsonElement> SendBoundedRequestOnConnectionAsync(string method, object? parameters, long connectionEpoch, TimeSpan budget, CancellationToken cancellationToken = default)
         => Task.FromException<JsonElement>(new NotSupportedException("Bounded connection-bound requests are not supported by this gateway client."));
+    /// <summary>
+    /// Replaces the chats this connection says it shows (<c>sessions.viewers.set</c>) on the captured
+    /// connection. Throws <see cref="NotSupportedException"/> without sending when the Gateway does not offer it.
+    /// </summary>
+    Task DeclareSessionViewersAsync(SessionViewerDeclaration declaration, long connectionEpoch, CancellationToken cancellationToken = default)
+        => Task.FromException(new NotSupportedException("Session viewer presence is not supported by this gateway client."));
+    /// <summary>
+    /// Says the user focused chats this connection shows (<c>sessions.viewers.focused</c>) on the captured
+    /// connection. Throws <see cref="NotSupportedException"/> without sending when the Gateway does not offer it.
+    /// </summary>
+    Task ReportSessionViewersFocusedAsync(SessionViewerDeclaration focused, long connectionEpoch, CancellationToken cancellationToken = default)
+        => Task.FromException(new NotSupportedException("Session viewer focus is not supported by this gateway client."));
+    /// <summary>
+    /// Says this connection shows a new chat that does not exist yet (<c>sessions.newChat.shown</c>) on the
+    /// captured connection. Throws <see cref="NotSupportedException"/> without sending when the Gateway does not offer it.
+    /// </summary>
+    Task ReportNewChatShownAsync(NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default)
+        => Task.FromException(new NotSupportedException("New-chat signals are not supported by this gateway client."));
     /// <summary>Connection-bound request that also stops waiting when the caller cancels; the timeout still applies.</summary>
     Task<JsonElement> SendWizardRequestOnConnectionAsync(
         string method, object? parameters, long connectionEpoch, int timeoutMs, CancellationToken cancellationToken)
