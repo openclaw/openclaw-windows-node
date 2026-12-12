@@ -297,6 +297,51 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.False(configured.GetProperty("thinkingLevelMap").TryGetProperty("high", out _));
     }
 
+    private static LocalAiResolvedInstall Qwen4Install()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        var manifest = ValidManifest() with
+        {
+            ModelCatalogId = model.Id,
+            ModelAlias = model.Id,
+            ModelAsset = new LocalAiAssetReceipt
+            {
+                FileName = Path.GetFileName(model.Weights.RelativePath),
+                SourceUrl = model.Weights.DownloadUri.AbsoluteUri,
+                SizeBytes = model.Weights.SizeBytes,
+                Sha256 = model.Weights.Sha256.Value,
+            },
+        };
+        return new LocalAiResolvedInstall(manifest, "llama-server", "model.gguf",
+            new Uri("http://127.0.0.1:28765/v1"));
+    }
+
+    [Fact]
+    public void Qwen4Provider_SendsOnlyTheEffortsItsTemplateAccepts()
+    {
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(Qwen4Install()));
+        JsonElement configured = provider.RootElement.GetProperty("models")[0];
+        JsonElement compat = configured.GetProperty("compat");
+        Assert.Equal(new[] { "none", "low", "high", "xhigh" },
+            compat.GetProperty("supportedReasoningEfforts").EnumerateArray().Select(value => value.GetString()).ToArray());
+        Assert.Equal("none", compat.GetProperty("reasoningEffortMap").GetProperty("off").GetString());
+        JsonElement levels = configured.GetProperty("thinkingLevelMap");
+        Assert.Equal(JsonValueKind.Null, levels.GetProperty("minimal").ValueKind);
+        Assert.Equal("high", levels.GetProperty("medium").GetString());
+        Assert.False(levels.TryGetProperty("off", out _));
+        Assert.False(levels.TryGetProperty("high", out _));
+    }
+
+    [Fact]
+    public void Qwen4LegacyProvider_DisablesReasoningEffortWithoutLevelMapping()
+    {
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildLegacyProviderJson(Qwen4Install()));
+        JsonElement model = provider.RootElement.GetProperty("models")[0];
+        JsonElement compat = model.GetProperty("compat");
+        Assert.False(compat.GetProperty("supportsReasoningEffort").GetBoolean());
+        Assert.False(model.TryGetProperty("thinkingLevelMap", out _));
+    }
+
     [Fact]
     public async Task Manifest_OmitsLegacyHardwareProfileIdFromNewWrites()
     {
