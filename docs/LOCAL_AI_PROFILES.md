@@ -129,14 +129,14 @@ follows an NVIDIA RTX Spark llama.cpp recipe from
 
 | Model | Recipe | Where it is offered |
 | --- | --- | --- |
-| Inkling 2 Mini (UD-IQ3_XXS) | `16gb/iq3-xxs/vision-base` | The default and only model offered on the 32 GB RTX Spark and on discrete GPUs too small for the higher-priority Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). |
+| Inkling 2 Mini (UD-IQ3_XXS) | `16gb/iq3-xxs/vision-base` | The default on the 32 GB RTX Spark and on discrete GPUs too small for the higher-priority Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). Other models that qualify there stay in the list. |
 | Inkling 2 Mini (UD-Q4_K_XL) | `24gb/q4-k-xl/vision-base` | An additional choice, never a default, on 24 GB or larger discrete GPUs and 48 GB or larger RTX Spark. |
 
-Where UD-IQ3_XXS is the only model offered, a model already configured on the
-PC stays in the list while it still qualifies, so the list shows the model
-setup will keep. Elsewhere the model list shows one Inkling 2 Mini choice per
-PC: where UD-Q4_K_XL fits, UD-IQ3_XXS is listed only when it is that PC's
-default or its configured model. Both models include a vision projector. Both
+Adding Inkling removes no model from the list: every model that qualifies on a
+PC stays a choice. The list shows one Inkling 2 Mini choice per PC where it can:
+where UD-Q4_K_XL fits, UD-IQ3_XXS is listed only when it is that PC's default or
+its configured model. On the 32 GB RTX Spark, whose memory is shared with
+Windows, UD-Q4_K_XL is not listed unless it is the configured model. Both models include a vision projector. Both
 run the recipe's 131,072-token context with Q8_0 KV cache, and fall back to
 65,536 tokens when GPU memory cannot hold the larger context.
 

@@ -1029,11 +1029,11 @@ public sealed class LocalAiPageViewModelTests
     }
 
     /// <summary>
-    /// With a driver that supports CUDA 13.5, a fresh 32 GB Spark lists its SKU default,
-    /// Inkling 2 Mini (UD-IQ3_XXS), as the only and recommended model.
+    /// With a driver that supports CUDA 13.5, a fresh 32 GB Spark recommends its SKU default,
+    /// Inkling 2 Mini (UD-IQ3_XXS), and keeps the other models that qualify as choices.
     /// </summary>
     [Fact]
-    public async Task Spark32Gb_WithCuda135Driver_RecommendsInkling2MiniAsTheOnlyModel()
+    public async Task Spark32Gb_WithCuda135Driver_RecommendsInkling2Mini()
     {
         const long gib = 1024L * 1024 * 1024;
         HostHardwareInfo hardware = Create32GbSparkHardware(cudaMinorVersion: 5) with
@@ -1049,9 +1049,11 @@ public sealed class LocalAiPageViewModelTests
 
             Assert.True(viewModel.IsLocalAiAvailable);
             Assert.Null(viewModel.LocalAiUnavailableReason);
-            var option = Assert.Single(viewModel.ModelOptions);
+            var option = Assert.Single(viewModel.ModelOptions, candidate => candidate.IsRecommended);
             Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, option.ModelId);
-            Assert.True(option.IsRecommended);
+            Assert.True(viewModel.ModelOptions.Count > 1);
+            Assert.DoesNotContain(viewModel.ModelOptions,
+                other => other.ModelId == LocalModelCatalog.Inkling2MiniQ4KXlModelId);
             Assert.Equal(LocalModelCatalog.ReducedContextTokens, option.ContextTokens);
             Assert.Equal(KvCachePrecision.Q8_0, option.KeyCachePrecision);
         }
