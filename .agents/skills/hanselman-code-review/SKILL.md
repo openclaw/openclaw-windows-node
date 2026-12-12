@@ -1,11 +1,12 @@
 ---
 name: hanselman-code-review
-description: "Adversarial dual-model code review that runs two AI models in parallel, cross-references findings, and produces a consensus severity table with fix confidence ratings. Use when asked for a thorough code review, adversarial review, dual-model review, confidence-rated review, or 'Hanselman review'."
+description: "Adversarial multi-model code review that runs two AI models in parallel by default (or three when a three-model panel is requested), cross-references findings, and produces a consensus severity table with fix confidence ratings. Use when asked for a thorough code review, adversarial review, dual-model or three-model review, confidence-rated review, or 'Hanselman review'."
 ---
 
 # Hanselman Adversarial Code Review Skill
 
-Run a rigorous, adversarial code review using two AI models in parallel.
+Run a rigorous, adversarial code review using two AI models in parallel by
+default, or three AI models when a three-model review is requested.
 Cross-reference their findings to separate signal from noise, producing a
 consensus severity table with fix confidence ratings.
 
@@ -15,18 +16,19 @@ Invoke this skill when the user asks for:
 
 - A thorough or deep code review
 - An adversarial review
-- A dual-model review
+- A dual-model or three-model review
 - A "Hanselman review"
 - A confidence-rated review
 - Cross-model validation of code changes
 
 ## Philosophy
 
-Single-model reviews have blind spots. Two models reviewing independently
+Single-model reviews have blind spots. Multiple models reviewing independently
 surface different classes of issues: security, correctness, and edge cases.
 Cross-reference their findings:
 
-- **HIGH consensus** (both models flag it): strong evidence; verify the issue.
+- **HIGH consensus** (two or more models flag it; note unanimous 3/3 vs 2/3 in
+  a three-model review): strong evidence; verify the issue.
 - **LOW consensus** (only one model flags it): may be noise; use judgment.
 - **Disputed** (a model flags it but evidence contradicts it): investigate
   before acting.
@@ -54,10 +56,11 @@ unchanged and only the models changed, focus both reviewers on those findings
 and high-risk decisions. State the delta scope and retain missing runtime-proof
 gates.
 
-### Step 2: Launch Two Parallel Reviews
+### Step 2: Launch Parallel Reviews
 
-Launch two `rubber-duck` agents via the app-native `task` tool in **background**
-mode with different models. No standalone model CLI is required.
+Launch `rubber-duck` agents via the app-native `task` tool in **background**
+mode with different models. No standalone model CLI is required. Use two agents
+by default, and add Agent 3 when running a three-model review.
 
 **Agent 1: Claude Opus 5.5**
 
@@ -72,39 +75,53 @@ task({
 })
 ```
 
-**Agent 2: GPT-6 Astra**
+**Agent 2: GPT-6.3 Astra**
 
 ```javascript
 task({
   name: "astra-review",
   agent_type: "rubber-duck",
   mode: "background",
-  model: "gpt-6-astra",
+  model: "gpt-6.3-astra",
   context_tier: "long_context",
   reasoning_effort: "high",
   prompt: "<same context + code + review instructions>"
 })
 ```
 
-Both agents receive the **exact same prompt** so findings are comparable.
+**Agent 3 (three-model review): Gemini 4 Neon**
+
+```javascript
+task({
+  name: "neon-review",
+  agent_type: "rubber-duck",
+  mode: "background",
+  model: "gemini-4-neon",
+  reasoning_effort: "high",
+  prompt: "<same context + code + review instructions>"
+})
+```
+
+All agents receive the **exact same prompt** so findings are comparable.
 Include the full file contents or diff, project context, exact revisions,
 constraints, and the severity definitions below.
 
-### Step 3: Wait for Both to Complete
+### Step 3: Wait for All Reviewers to Complete
 
 Use the background interval for independent work. Wait for each completion
 notification, then read its result with `read_agent`; do not poll. Reconcile
-both completed reviews before publishing a consensus.
+all completed reviews before publishing a consensus.
 
-A completed Hanselman review requires valid output from both requested models
-on the same revision. If either reviewer fails, is unavailable, or returns an
+A completed Hanselman review requires valid output from every requested model
+on the same revision. If any reviewer fails, is unavailable, or returns an
 incomplete assessment, report the review as incomplete. Preserve any completed
 output as advisory evidence, but do not build a consensus table or substitute a
 different model without the user's approval.
 
 ### Step 4: Cross-Reference and Build the Consensus Table
 
-Create a SQL table to track findings:
+Create a SQL table to track findings (include `neon_severity TEXT` for
+three-model reviews):
 
 ```sql
 CREATE TABLE IF NOT EXISTS review_findings (
@@ -112,6 +129,7 @@ CREATE TABLE IF NOT EXISTS review_findings (
     issue TEXT NOT NULL,
     opus_severity TEXT,
     astra_severity TEXT,
+    neon_severity TEXT,
     consensus TEXT NOT NULL,
     fix_confidence INTEGER NOT NULL
 );
@@ -124,8 +142,9 @@ different model.
 
 For each finding:
 
-1. Check whether the other model found the same or a similar issue.
-2. Assign consensus: both flagged it is `HIGH`; one flagged it is `LOW`;
+1. Check whether the other model(s) found the same or a similar issue.
+2. Assign consensus: two or more models flagging it is `HIGH` (note unanimous
+   3/3 vs 2/3 in three-model reviews); one model flagging it is `LOW`;
    evidence contradicting a finding is `LOW (disputed)`.
 3. Verify it against the actual code, dependency contract, and tests.
 4. Assign fix confidence:
@@ -138,18 +157,19 @@ For each finding:
 
 State the exact reviewed head and base, actual model IDs, context tiers, and
 reasoning effort before the finding tables. Do not describe an incomplete or
-stale run as clean.
+stale run as clean. Include a `Gemini 4 Neon` column when running a
+three-model review.
 
-**Both Models Agree: HIGH consensus**
+**Models Agree: HIGH consensus**
 
-| Issue | Opus 5.5 | GPT-6 Astra | Fix Confidence |
-|-------|----------|-------------|----------------|
+| Issue | Opus 5.5 | GPT-6.3 Astra | Fix Confidence |
+|-------|----------|---------------|----------------|
 | Description of issue | SEVERITY | SEVERITY | XX% |
 
 **Only One Model Flagged: LOW consensus**
 
-| Issue | Opus 5.5 | GPT-6 Astra | Fix Confidence |
-|-------|----------|-------------|----------------|
+| Issue | Opus 5.5 | GPT-6.3 Astra | Fix Confidence |
+|-------|----------|---------------|----------------|
 | Description of issue | SEVERITY or not flagged | SEVERITY or not flagged | XX% |
 
 Use `not flagged` when a model did not identify the issue.
@@ -197,9 +217,10 @@ For each issue, include:
 ## Model Selection
 
 The default pairing is **Claude Opus 5.5** (`claude-opus-5.5`) and
-**GPT-6 Astra** (`gpt-6-astra`, `context_tier: "long_context"`), both with
-`reasoning_effort: "high"`. Different model families provide independent
-perspectives on the same evidence.
+**GPT-6.3 Astra** (`gpt-6.3-astra`, `context_tier: "long_context"`), both with
+`reasoning_effort: "high"`. When running a three-model review, add
+**Gemini 4 Neon** (`gemini-4-neon`, `reasoning_effort: "high"`). Different
+model families provide independent perspectives on the same evidence.
 
 Use the tool's supported `long_context` value, not an invented model name or
 model-name suffix. Do not assume a numeric context-window size. Preserve the
