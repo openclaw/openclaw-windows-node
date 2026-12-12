@@ -203,6 +203,61 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     [Fact]
+    public async Task ModelInstall_RangeResumeSucceedsWhenLeftoverStageCannotBeRemoved()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, modelBytes[..4]);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes[4..]);
+            content.Headers.ContentRange = new ContentRangeHeaderValue(4, modelBytes.Length - 1, modelBytes.Length);
+            return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyFailAbandonedCleanup = () =>
+            throw new IOException("The leftover incoming file is open without sharing.");
+
+        HuggingFaceModelInstallResult result = await installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None);
+
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
+    }
+
+    [Fact]
+    public async Task ModelInstall_FreshPublicationRejectionDeletesTheNewFile()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, _) = ResolveModelPaths(temp.Path, component, model);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(modelBytes) }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyBeforePublicationCheck = () =>
+            throw new InvalidDataException("The published directory changed.");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None));
+
+        Assert.False(File.Exists(modelPath));
+    }
+
+    [Fact]
     public async Task ModelInstall_RejectedStageClaimKeepsPartial()
     {
         using var temp = new TempDirectory();

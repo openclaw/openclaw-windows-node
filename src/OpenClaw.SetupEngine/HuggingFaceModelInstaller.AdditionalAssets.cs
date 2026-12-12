@@ -220,7 +220,8 @@ internal sealed partial class HuggingFaceModelInstaller
         }
         catch (InvalidDataException)
         {
-            partial?.Commit();
+            if (partialExistedBeforeInstall)
+                partial?.Commit();
             partial?.Dispose();
             partial = null;
             staged?.Dispose();

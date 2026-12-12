@@ -125,6 +125,8 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
     internal Action? TestOnlyBeforePublicationCheck { get; set; }
 
+    internal Action? TestOnlyFailAbandonedCleanup { get; set; }
+
     internal Func<Exception>? TestOnlyStageClaimFailure { get; set; }
 
     internal Action<FileStream>? TestOnlyFailBufferedStageWrite { get; set; }
@@ -433,7 +435,8 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         }
         catch (InvalidDataException)
         {
-            partial?.Commit();
+            if (partialExistedBeforeInstall)
+                partial?.Commit();
             partial?.Dispose();
             partial = null;
             staged?.Dispose();
@@ -643,12 +646,14 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 }
             }
 
+            DiscardAbandonedIncoming(directory, artifact);
             resumeOffset = 0;
             partial.SetLength(0);
             hash.GetHashAndReset();
         }
 
-        DiscardAbandonedIncoming(directory, artifact);
+        if (append)
+            DiscardAbandonedIncoming(directory, artifact);
         long expectedBodyBytes = artifact.SizeBytes - resumeOffset;
         if (response.Content.Headers.ContentLength is { } contentLength && contentLength != expectedBodyBytes)
         {
@@ -725,22 +730,30 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         Report(progress, completed, artifact.SizeBytes);
     }
 
-    private static void DiscardAbandonedIncoming(
+    private void DiscardAbandonedIncoming(
         LocalAiManifestMigration.SafeCacheDirectory directory,
         PinnedArtifact artifact)
     {
-        LocalAiManifestMigration.CacheMigrationFile? existing = directory.TryOpenExisting(IncomingStageName(artifact));
-        if (existing is null)
-            return;
-
         try
         {
-            existing.DiscardWithoutFlush();
+            TestOnlyFailAbandonedCleanup?.Invoke();
+            LocalAiManifestMigration.CacheMigrationFile? existing =
+                directory.TryOpenExisting(IncomingStageName(artifact));
+            if (existing is null)
+                return;
+
+            try
+            {
+                existing.DiscardWithoutFlush();
+            }
+            catch
+            {
+                existing.Dispose();
+            }
         }
         catch
         {
-            existing.Dispose();
-            throw;
+            // A leftover stage must not stop a response that can be saved.
         }
     }
 
