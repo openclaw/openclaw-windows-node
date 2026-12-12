@@ -238,164 +238,126 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 "The Hugging Face cache destination has no parent directory.");
         string destinationFileName = Path.GetFileName(modelPath);
         string partialFileName = Path.GetFileName(partialPath);
-        LocalAiManifestMigration.SafeCacheDirectory? directory = null;
-        LocalAiManifestMigration.CacheMigrationFile? partial = null;
-        LocalAiManifestMigration.CacheMigrationFile? staged = null;
-        bool partialExistedBeforeInstall = false;
         HuggingFaceModelInstallDisposition disposition = HuggingFaceModelInstallDisposition.Downloaded;
-        void ReleaseAfterFailedPublish()
-        {
-            partial?.Commit();
-            partial?.Dispose();
-            partial = null;
-            staged?.Dispose();
-            staged = null;
-        }
 
-        try
-        {
-            directory = LocalAiManifestMigration.SafeCacheDirectory.OpenOrCreate(
-                cacheRoot,
-                destinationDirectory);
-            partial = directory.TryOpenExisting(partialFileName);
-            partialExistedBeforeInstall = partial is not null;
+        return await RunModelCacheTransactionAsync(
+            cacheRoot,
+            destinationDirectory,
+            partialFileName,
+            async transaction =>
+            {
+                LocalAiManifestMigration.CacheMigrationFile? partial = transaction.Partial;
+                bool partialVerified = partial is not null &&
+                    partial.Stream.Length == model.Weights.SizeBytes &&
+                    await VerifyOpenFileAsync(
+                            partial.Stream,
+                            model.Weights,
+                            progress,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                if (partial is not null &&
+                    partial.Stream.Length >= model.Weights.SizeBytes &&
+                    !partialVerified)
+                {
+                    partial.Stream.SetLength(0);
+                    partial.Stream.Position = 0;
+                }
 
-            bool partialVerified = partial is not null &&
-                partial.Stream.Length == model.Weights.SizeBytes &&
-                await VerifyOpenFileAsync(
-                        partial.Stream,
+                if (!partialVerified)
+                {
+                    partial ??= transaction.Directory.CreateNew(partialFileName);
+                    transaction.Partial = partial;
+                    if (partial.Stream.Length == 0 &&
+                        await TryCopyVerifiedBlobAsync(
+                                cacheRoot,
+                                source.RepositoryId,
+                                model.Weights,
+                                partial.Stream,
+                                progress,
+                                cancellationToken)
+                            .ConfigureAwait(false))
+                    {
+                        disposition = HuggingFaceModelInstallDisposition.ReusedVerified;
+                    }
+                    else
+                    {
+                        transaction.Staged = await DownloadAndVerifyAsync(
+                                model.Weights,
+                                partial,
+                                transaction.Directory,
+                                progress,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                LocalAiManifestMigration.CacheMigrationFile activePartial = transaction.Staged ?? partial
+                    ?? throw new HuggingFaceModelInstallException(
+                        "The Hugging Face cache partial was not created.");
+                if (!HuggingFaceHubCache.TryGetSnapshotPaths(
+                        cacheRoot,
+                        source.RepositoryId,
+                        source.RevisionSha,
+                        model.Weights.RelativePath,
+                        out string revalidatedModelPath,
+                        out string revalidatedPartialPath,
+                        out pathError) ||
+                    !string.Equals(modelPath, revalidatedModelPath, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(partialPath, revalidatedPartialPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new HuggingFaceModelInstallException(
+                        string.IsNullOrWhiteSpace(pathError)
+                            ? "The Local AI model paths changed before promotion."
+                            : pathError);
+                }
+
+                if (!await VerifyOpenFileAsync(
+                        activePartial.Stream,
                         model.Weights,
+                        progress,
+                        cancellationToken).ConfigureAwait(false))
+                {
+                    throw new HuggingFaceModelInstallException(
+                        "The Hugging Face cache partial does not match the pinned model.");
+                }
+
+                string legacyModelPath = string.Empty;
+                bool legacyCreatedThisRun = false;
+                CachePublication publication = await PublishVerifiedCacheFileAsync(
+                        transaction,
+                        activePartial,
+                        destinationFileName,
+                        cacheRoot,
+                        modelPath,
+                        model.Weights.SizeBytes,
+                        expectedSha256,
+                        async winner =>
+                        {
+                            (legacyModelPath, legacyCreatedThisRun) = await EnsureLegacyCompatibilityCopyAsync(
+                                    localDataDirectory,
+                                    component,
+                                    model,
+                                    winner,
+                                    progress,
+                                    cancellationToken)
+                                .ConfigureAwait(false);
+                        },
                         progress,
                         cancellationToken)
                     .ConfigureAwait(false);
-            if (partial is not null &&
-                partial.Stream.Length >= model.Weights.SizeBytes &&
-                !partialVerified)
-            {
-                partial.Stream.SetLength(0);
-                partial.Stream.Position = 0;
-            }
-
-            if (!partialVerified)
-            {
-                partial ??= directory.CreateNew(partialFileName);
-                if (partial.Stream.Length == 0 &&
-                    await TryCopyVerifiedBlobAsync(
-                            cacheRoot,
-                            source.RepositoryId,
-                            model.Weights,
-                            partial.Stream,
-                            progress,
-                            cancellationToken)
-                        .ConfigureAwait(false))
+                if (publication == CachePublication.ReusedWinner)
                 {
-                    disposition = HuggingFaceModelInstallDisposition.ReusedVerified;
-                }
-                else
-                {
-                    staged = await DownloadAndVerifyAsync(
-                            model.Weights,
-                            partial,
-                            directory,
-                            progress,
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                }
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            LocalAiManifestMigration.CacheMigrationFile activePartial = staged ?? partial
-                ?? throw new HuggingFaceModelInstallException(
-                    "The Hugging Face cache partial was not created.");
-            if (!HuggingFaceHubCache.TryGetSnapshotPaths(
-                    cacheRoot,
-                    source.RepositoryId,
-                    source.RevisionSha,
-                    model.Weights.RelativePath,
-                    out string revalidatedModelPath,
-                    out string revalidatedPartialPath,
-                    out pathError) ||
-                !string.Equals(modelPath, revalidatedModelPath, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(partialPath, revalidatedPartialPath, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new HuggingFaceModelInstallException(
-                    string.IsNullOrWhiteSpace(pathError)
-                        ? "The Local AI model paths changed before promotion."
-                        : pathError);
-            }
-
-            if (!await VerifyOpenFileAsync(
-                    activePartial.Stream,
-                    model.Weights,
-                    progress,
-                    cancellationToken).ConfigureAwait(false))
-            {
-                throw new HuggingFaceModelInstallException(
-                    "The Hugging Face cache partial does not match the pinned model.");
-            }
-
-            try
-            {
-                activePartial.Promote(destinationFileName);
-            }
-            catch (IOException ex)
-            {
-                if (staged is not null)
-                    ReleaseAfterFailedPublish();
-                else
-                {
-                    if (partialExistedBeforeInstall)
-                        activePartial.Commit();
-                    activePartial.Dispose();
-                    partial = null;
-                }
-                await using FileStream? winner =
-                    await HuggingFaceHubCache.TryOpenVerifiedCacheFileAsync(
-                            cacheRoot,
-                            modelPath,
-                            model.Weights.SizeBytes,
-                            expectedSha256,
-                            new VerificationProgress(this, progress, model.Weights.SizeBytes),
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                if (winner is null)
-                {
-                    throw new HuggingFaceModelInstallException(
-                        "The Hugging Face cache destination changed before promotion.",
-                        ex);
+                    return new HuggingFaceModelInstallResult(
+                        modelPath,
+                        cacheRoot,
+                        HuggingFaceModelInstallDisposition.ReusedVerified,
+                        CreatedThisRun: false,
+                        legacyModelPath,
+                        legacyCreatedThisRun);
                 }
 
-                (string legacyModelPath, bool legacyCreatedThisRun) =
-                    await EnsureLegacyCompatibilityCopyAsync(
-                            localDataDirectory,
-                            component,
-                            model,
-                            winner,
-                            progress,
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                return new HuggingFaceModelInstallResult(
-                    modelPath,
-                    cacheRoot,
-                    HuggingFaceModelInstallDisposition.ReusedVerified,
-                    CreatedThisRun: false,
-                    legacyModelPath,
-                    legacyCreatedThisRun);
-            }
-
-            if (partialExistedBeforeInstall && staged is null)
-                activePartial.Commit();
-            TestOnlyBeforePublicationCheck?.Invoke();
-            directory.RequirePromotedFile(activePartial.Stream.SafeFileHandle, destinationFileName);
-            activePartial.Commit();
-            if (staged is not null)
-            {
-                partial!.Dispose();
-                partial = staged;
-                staged = null;
-            }
-            (string createdLegacyModelPath, bool createdLegacyThisRun) =
-                await EnsureLegacyCompatibilityCopyAsync(
+                (legacyModelPath, legacyCreatedThisRun) = await EnsureLegacyCompatibilityCopyAsync(
                         localDataDirectory,
                         component,
                         model,
@@ -403,52 +365,14 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                         progress,
                         cancellationToken)
                     .ConfigureAwait(false);
-            return new HuggingFaceModelInstallResult(
-                modelPath,
-                cacheRoot,
-                disposition,
-                CreatedThisRun: true,
-                createdLegacyModelPath,
-                createdLegacyThisRun);
-        }
-        catch (OperationCanceledException)
-        {
-            partial?.Commit();
-            staged?.Dispose();
-            staged = null;
-            throw;
-        }
-        catch (Exception exception) when (
-            exception is IOException or HttpRequestException or TransientHuggingFaceModelInstallException)
-        {
-            ReleaseAfterFailedPublish();
-            throw;
-        }
-        catch (HuggingFaceModelInstallException) when (partialExistedBeforeInstall)
-        {
-            // A later run can truncate and retry a non-resumable complete partial.
-            // Preserve bytes that existed before this setup transaction.
-            partial?.Commit();
-            staged?.Dispose();
-            staged = null;
-            throw;
-        }
-        catch (InvalidDataException)
-        {
-            if (partialExistedBeforeInstall)
-                partial?.Commit();
-            partial?.Dispose();
-            partial = null;
-            staged?.Dispose();
-            staged = null;
-            throw;
-        }
-        finally
-        {
-            staged?.Dispose();
-            partial?.Dispose();
-            directory?.Dispose();
-        }
+                return new HuggingFaceModelInstallResult(
+                    modelPath,
+                    cacheRoot,
+                    disposition,
+                    CreatedThisRun: true,
+                    legacyModelPath,
+                    legacyCreatedThisRun);
+            }).ConfigureAwait(false);
     }
 
     /// <summary>Removes transaction-owned compatibility copies without deleting shared cache artifacts.</summary>
