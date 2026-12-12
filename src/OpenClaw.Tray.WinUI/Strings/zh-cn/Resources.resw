@@ -6479,6 +6479,10 @@
   <data name="DefaultModelPage_CustomProviderApiKey.Header" xml:space="preserve"><value>API 密钥（OpenAI 兼容端点可选）</value></data>
   <data name="DefaultModelPage_CustomProviderModels.Header" xml:space="preserve"><value>模型 ID</value></data>
   <data name="DefaultModelPage_CustomProviderModelsField.PlaceholderText" xml:space="preserve"><value>model-a, model-b</value></data>
+  <data name="DefaultModelPage_CustomModelsDiscovering" xml:space="preserve"><value>正在检查此端点的模型...</value></data>
+  <data name="DefaultModelPage_CustomModelsFoundFormat" xml:space="preserve"><value>在此端点找到的模型数：{0}。如有需要，请编辑列表。</value></data>
+  <data name="DefaultModelPage_CustomModelsEmpty" xml:space="preserve"><value>此端点未列出任何模型。请手动输入模型 ID。</value></data>
+  <data name="DefaultModelPage_CustomModelsFailed" xml:space="preserve"><value>无法从此端点列出模型。请手动输入模型 ID。</value></data>
   <data name="DefaultModelPage_AddCustomProviderButton.Content" xml:space="preserve"><value>添加提供商</value></data>
   <data name="DefaultModelPage_ProviderConnectedFormat" xml:space="preserve"><value>{0}（已连接）</value></data>
   <data name="DefaultModelPage_ProviderCatalogLoading" xml:space="preserve"><value>正在加载提供商...</value></data>

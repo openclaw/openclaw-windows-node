@@ -61,6 +61,7 @@ internal static class AppServiceRegistration
         services.AddSingleton<SandboxStatusStore>();
         services.AddSingleton<IPermissionsPageRuntimeSource, PermissionsPageRuntimeSource>();
         services.AddSingleton<IHostHardwareProbe, CudaHostHardwareProbe>();
+        services.AddSingleton<ICustomEndpointModelLister, CustomEndpointModelLister>();
 
         // Container-owned navigation lifetime manager (disposed with the root provider).
         services.AddSingleton<NavigationScopeManager>();

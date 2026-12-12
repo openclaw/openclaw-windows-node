@@ -6479,6 +6479,10 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="DefaultModelPage_CustomProviderApiKey.Header" xml:space="preserve"><value>Clé API (facultative pour les points compatibles OpenAI)</value></data>
   <data name="DefaultModelPage_CustomProviderModels.Header" xml:space="preserve"><value>ID des modèles</value></data>
   <data name="DefaultModelPage_CustomProviderModelsField.PlaceholderText" xml:space="preserve"><value>model-a, model-b</value></data>
+  <data name="DefaultModelPage_CustomModelsDiscovering" xml:space="preserve"><value>Recherche des modèles sur ce point de terminaison...</value></data>
+  <data name="DefaultModelPage_CustomModelsFoundFormat" xml:space="preserve"><value>Modèles trouvés sur ce point de terminaison : {0}. Modifiez la liste si nécessaire.</value></data>
+  <data name="DefaultModelPage_CustomModelsEmpty" xml:space="preserve"><value>Ce point de terminaison n'a répertorié aucun modèle. Saisissez les ID de modèle manuellement.</value></data>
+  <data name="DefaultModelPage_CustomModelsFailed" xml:space="preserve"><value>Impossible de répertorier les modèles de ce point de terminaison. Saisissez les ID de modèle manuellement.</value></data>
   <data name="DefaultModelPage_AddCustomProviderButton.Content" xml:space="preserve"><value>Ajouter le fournisseur</value></data>
   <data name="DefaultModelPage_ProviderConnectedFormat" xml:space="preserve"><value>{0} (connecté)</value></data>
   <data name="DefaultModelPage_ProviderCatalogLoading" xml:space="preserve"><value>Chargement des fournisseurs...</value></data>

@@ -380,6 +380,7 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\DefaultModelGatewayWrite.cs" Link="Services\DefaultModelGatewayWrite.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\GatewayFileAccessPolicySync.cs" Link="Services\GatewayFileAccessPolicySync.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\ModelProviderGatewayService.cs" Link="Services\ModelProviderGatewayService.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\CustomEndpointModelLister.cs" Link="Services\CustomEndpointModelLister.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Presentation\AppNotificationInfoBarPresenter.cs" Link="Presentation\AppNotificationInfoBarPresenter.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Presentation\InboxProjection.cs" Link="Presentation\InboxProjection.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Presentation\InboxGatewayItems.cs" Link="Presentation\InboxGatewayItems.cs" />

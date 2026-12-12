@@ -6551,6 +6551,10 @@ Open Channels in the web dashboard.</value>
   <data name="DefaultModelPage_CustomProviderApiKey.Header" xml:space="preserve"><value>API key (optional for OpenAI-compatible)</value></data>
   <data name="DefaultModelPage_CustomProviderModels.Header" xml:space="preserve"><value>Model IDs</value></data>
   <data name="DefaultModelPage_CustomProviderModelsField.PlaceholderText" xml:space="preserve"><value>model-a, model-b</value></data>
+  <data name="DefaultModelPage_CustomModelsDiscovering" xml:space="preserve"><value>Checking this endpoint for models...</value></data>
+  <data name="DefaultModelPage_CustomModelsFoundFormat" xml:space="preserve"><value>Models found at this endpoint: {0}. Edit the list if needed.</value></data>
+  <data name="DefaultModelPage_CustomModelsEmpty" xml:space="preserve"><value>This endpoint did not list any models. Enter model IDs manually.</value></data>
+  <data name="DefaultModelPage_CustomModelsFailed" xml:space="preserve"><value>Could not list models from this endpoint. Enter model IDs manually.</value></data>
   <data name="DefaultModelPage_AddCustomProviderButton.Content" xml:space="preserve"><value>Add provider</value></data>
   <data name="DefaultModelPage_ProviderConnectedFormat" xml:space="preserve"><value>{0} (connected)</value></data>
   <data name="DefaultModelPage_ProviderCatalogLoading" xml:space="preserve"><value>Loading providers...</value></data>
