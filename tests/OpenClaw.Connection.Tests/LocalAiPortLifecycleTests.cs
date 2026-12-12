@@ -297,8 +297,7 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.False(configured.GetProperty("thinkingLevelMap").TryGetProperty("high", out _));
     }
 
-    [Fact]
-    public void Qwen4Provider_SendsOnlyTheEffortsItsTemplateAccepts()
+    private static LocalAiResolvedInstall Qwen4Install()
     {
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
         var manifest = ValidManifest() with
@@ -313,10 +312,14 @@ public sealed partial class LocalAiPortLifecycleTests
                 Sha256 = model.Weights.Sha256.Value,
             },
         };
-        var install = new LocalAiResolvedInstall(manifest, "llama-server", "model.gguf",
+        return new LocalAiResolvedInstall(manifest, "llama-server", "model.gguf",
             new Uri("http://127.0.0.1:28765/v1"));
+    }
 
-        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(install));
+    [Fact]
+    public void Qwen4Provider_SendsOnlyTheEffortsItsTemplateAccepts()
+    {
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(Qwen4Install()));
         JsonElement configured = provider.RootElement.GetProperty("models")[0];
         JsonElement compat = configured.GetProperty("compat");
         Assert.Equal(new[] { "none", "low", "high", "xhigh" },
@@ -327,6 +330,16 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.Equal("high", levels.GetProperty("medium").GetString());
         Assert.False(levels.TryGetProperty("off", out _));
         Assert.False(levels.TryGetProperty("high", out _));
+    }
+
+    [Fact]
+    public void Qwen4LegacyProvider_DisablesReasoningEffortWithoutLevelMapping()
+    {
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildLegacyProviderJson(Qwen4Install()));
+        JsonElement model = provider.RootElement.GetProperty("models")[0];
+        JsonElement compat = model.GetProperty("compat");
+        Assert.False(compat.GetProperty("supportsReasoningEffort").GetBoolean());
+        Assert.False(model.TryGetProperty("thinkingLevelMap", out _));
     }
 
     [Fact]
