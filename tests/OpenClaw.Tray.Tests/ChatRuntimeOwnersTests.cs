@@ -136,6 +136,212 @@ public sealed class ChatConversationStateTests
     }
 
     [Fact]
+    public void Reset_EndBeforeEcho_DoesNotLeaveTheTurnActive()
+    {
+        var state = new ChatConversationState(
+            ConnectionStatus.Connected,
+            lastChatState: null,
+            seedModels: null);
+        var context = new ChatProjectionContext("main", HasHandshakeSnapshot: true);
+        state.Load([new SessionInfo { Key = "main", IsMain = true }], context);
+        state.ResetThread("main", context);
+        var sentAt = DateTimeOffset.UtcNow;
+        state.AdmitMessage(
+            "main",
+            "hello",
+            "hello",
+            "nonce-reset",
+            attachments: null,
+            sentAt,
+            context);
+        Assert.True(state.Snapshot(context).Timelines["main"].TurnActive);
+
+        var when = sentAt.AddSeconds(2).ToUnixTimeMilliseconds();
+        using var startDoc = JsonDocument.Parse("""{"phase":"start"}""");
+        using var endDoc = JsonDocument.Parse("""{"phase":"end"}""");
+        var start = new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = "new-run",
+            Ts = when,
+            Data = startDoc.RootElement.Clone(),
+        };
+        var end = new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = "new-run",
+            Ts = when + 1,
+            Data = endDoc.RootElement.Clone(),
+        };
+
+        Assert.False(state.ProcessAgentEvent(start, "main", context).Process);
+        Assert.False(state.ProcessAgentEvent(end, "main", context).Process);
+        var gate = state.GateIncomingChatMessage(
+            new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = when + 2,
+            },
+            context);
+
+        Assert.Equal("end", gate.OpenedLifecycle?.CompletionPhase);
+        Assert.False(gate.OpenedLifecycle!.SettledSnapshot!.Timelines["main"].TurnActive);
+        Assert.False(state.Snapshot(context).Timelines["main"].TurnActive);
+
+        var replay = state.ProcessAgentEvent(start, "main", context);
+        Assert.False(replay.Process);
+        Assert.False(state.Snapshot(context).Timelines["main"].TurnActive);
+    }
+
+    [Fact]
+    public void Reset_TerminalBeforeEcho_ReleasesTheQueuedFollowUp()
+    {
+        var state = new ChatConversationState(
+            ConnectionStatus.Connected,
+            lastChatState: null,
+            seedModels: null);
+        var context = new ChatProjectionContext("main", HasHandshakeSnapshot: true);
+        state.Load([new SessionInfo { Key = "main", IsMain = true }], context);
+        state.ResetThread("main", context);
+        var sentAt = DateTimeOffset.UtcNow;
+        var hello = state.AdmitMessage(
+            "main",
+            "hello",
+            "hello",
+            "nonce-reset-queued",
+            attachments: null,
+            sentAt,
+            context);
+        Assert.False(hello!.Queued);
+        var followUp = state.AdmitMessage(
+            "main",
+            "next",
+            "next",
+            "nonce-reset-queued-next",
+            attachments: null,
+            sentAt.AddMilliseconds(1),
+            context);
+        Assert.True(followUp!.Queued);
+
+        var when = sentAt.AddSeconds(2).ToUnixTimeMilliseconds();
+        using var startDoc = JsonDocument.Parse("""{"phase":"start"}""");
+        using var endDoc = JsonDocument.Parse("""{"phase":"end"}""");
+        Assert.False(state.ProcessAgentEvent(new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = "new-run",
+            Ts = when,
+            Data = startDoc.RootElement.Clone(),
+        }, "main", context).Process);
+        Assert.False(state.ProcessAgentEvent(new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = "new-run",
+            Ts = when + 1,
+            Data = endDoc.RootElement.Clone(),
+        }, "main", context).Process);
+
+        var gate = state.GateIncomingChatMessage(
+            new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = when + 2,
+            },
+            context);
+        Assert.Equal("end", gate.OpenedLifecycle?.CompletionPhase);
+        Assert.Equal("new-run", gate.OpenedLifecycle?.CompletedRunId);
+        Assert.False(gate.OpenedLifecycle!.SettledSnapshot!.Timelines["main"].TurnActive);
+
+        var started = state.TryStartNextQueuedSend(
+            "main",
+            requireConnected: true,
+            context);
+        Assert.Equal("next", started.Dispatch?.Request.Text);
+    }
+
+    [Theory]
+    [InlineData("end")]
+    [InlineData("error")]
+    public void Reset_EndBeforeStart_ReturnsTheSettledSnapshotAndRejectsReplay(string phase)
+    {
+        var state = new ChatConversationState(
+            ConnectionStatus.Connected,
+            lastChatState: null,
+            seedModels: null);
+        var context = new ChatProjectionContext("main", HasHandshakeSnapshot: true);
+        state.Load([new SessionInfo { Key = "main", IsMain = true }], context);
+        state.ResetThread("main", context);
+        var sentAt = DateTimeOffset.UtcNow;
+        state.AdmitMessage(
+            "main",
+            "hello",
+            "hello",
+            "nonce-reset-end-first",
+            attachments: null,
+            sentAt,
+            context);
+
+        var when = sentAt.AddSeconds(2).ToUnixTimeMilliseconds();
+        using var startDoc = JsonDocument.Parse("""{"phase":"start"}""");
+        using var endDoc = JsonDocument.Parse($$"""{"phase":"{{phase}}"}""");
+        var end = new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = "new-run",
+            Ts = when,
+            Data = endDoc.RootElement.Clone(),
+        };
+        var start = new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = "new-run",
+            Ts = when + 1,
+            Data = startDoc.RootElement.Clone(),
+        };
+
+        Assert.False(state.ProcessAgentEvent(end, "main", context).Process);
+        state.GateIncomingChatMessage(
+            new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = when + 2,
+            },
+            context);
+        var opened = state.ProcessAgentEvent(start, "main", context);
+
+        Assert.True(opened.Process);
+        Assert.Equal(phase, opened.CompletionPhase);
+        Assert.Equal("new-run", opened.CompletedRunId);
+        Assert.NotEmpty(opened.Snapshots);
+        Assert.False(opened.Snapshots[^1].Timelines["main"].TurnActive);
+        Assert.False(state.Snapshot(context).Timelines["main"].TurnActive);
+
+        var replay = state.ProcessAgentEvent(new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = "new-run",
+            Ts = when + 3,
+            Data = startDoc.RootElement.Clone(),
+        }, "main", context);
+        Assert.False(replay.Process);
+        Assert.Empty(replay.Snapshots);
+        Assert.False(state.Snapshot(context).Timelines["main"].TurnActive);
+    }
+
+    [Fact]
     public async Task HistoryGeneration_WaitsForLoaderActivation()
     {
         var state = new ChatConversationState(
