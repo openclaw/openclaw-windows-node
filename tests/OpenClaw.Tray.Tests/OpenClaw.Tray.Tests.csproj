@@ -194,6 +194,7 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\ProfileCompletionService.cs" Link="Services\ProfileCompletionService.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\ProfileAutoFillCoordinator.cs" Link="Services\ProfileAutoFillCoordinator.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\Logger.cs" Link="Services\Logger.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\TraceLogForwarder.cs" Link="Services\TraceLogForwarder.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\DiagnosticsJsonlService.cs" Link="Services\DiagnosticsJsonlService.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\DiagnosticsExportSanitizer.cs" Link="Services\DiagnosticsExportSanitizer.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\DiagnosticsLogTailReader.cs" Link="Services\DiagnosticsLogTailReader.cs" />
