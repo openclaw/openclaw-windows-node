@@ -31,7 +31,12 @@ public sealed class A2UICanvasSurfaceLayoutTests
             keptText = new TextBlock { Text = "kept surface" };
             kept = new ScrollViewer { Content = keptText };
             var dropped = new ScrollViewer { Content = new TextBlock { Text = "dropped surface" } };
-            tabView = new TabView { IsAddTabButtonVisible = false };
+            tabView = new TabView
+            {
+                IsAddTabButtonVisible = false,
+                Width = 320,
+                Height = 240,
+            };
             var keptTab = new TabViewItem { Header = "kept", Content = kept, Tag = "kept" };
             var droppedTab = new TabViewItem { Header = "dropped", Content = dropped, Tag = "dropped" };
             tabs["kept"] = keptTab;
@@ -41,28 +46,33 @@ public sealed class A2UICanvasSurfaceLayoutTests
             host = new ContentControl();
             _ui.Container.Children.Add(tabView);
             _ui.Container.Children.Add(host);
+            tabView.ApplyTemplate();
             tabView.SelectedItem = keptTabSelected ? keptTab : droppedTab;
+            // A zero slot never parents the selected scroller. Measure it directly
+            // so the shared content presenter has a layout pass to claim it.
+            var slot = new Windows.Foundation.Size(320, 240);
+            tabView.Measure(slot);
+            tabView.Arrange(new Windows.Foundation.Rect(0, 0, 320, 240));
             _ui.Container.UpdateLayout();
         });
-        await _ui.YieldToRenderAsync();
         if (keptTabSelected)
         {
-            // TabView parents the selected scroller on a later layout pass.
-            // One yield is not always enough.
             for (var attempt = 0; attempt < 8; attempt++)
             {
                 var attached = false;
-                await _ui.RunOnUIAsync(() =>
-                {
-                    _ui.Container.UpdateLayout();
-                    attached = VisualTreeHelper.GetParent(kept) is not null;
-                });
+                await _ui.RunOnUIAsync(() => attached = VisualTreeHelper.GetParent(kept) is not null);
                 if (attached)
                 {
                     break;
                 }
 
                 await _ui.YieldToRenderAsync();
+                await _ui.RunOnUIAsync(() =>
+                {
+                    tabView.Measure(new Windows.Foundation.Size(320, 240));
+                    tabView.Arrange(new Windows.Foundation.Rect(0, 0, 320, 240));
+                    _ui.Container.UpdateLayout();
+                });
             }
         }
 
