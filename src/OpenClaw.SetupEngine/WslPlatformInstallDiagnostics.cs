@@ -20,6 +20,17 @@ internal static class WslPlatformInstallDiagnostics
         "  Or, in elevated PowerShell: wsl --install --no-distribution" + Environment.NewLine +
         "Reboot if Windows asks for one.";
 
+    public static string DescribeTimeout(bool stopped)
+    {
+        var observed = stopped
+            ? "WSL platform install did not finish before the deadline. Setup stopped waiting."
+            : "WSL platform install did not finish before the deadline. The elevated installer may still be running. Let that installer finish before you run setup again.";
+        var next = stopped
+            ? "Install WSL yourself, then run setup again."
+            : "If that installer does not finish, install WSL yourself, then run setup again.";
+        return observed + Environment.NewLine + next + Environment.NewLine + Environment.NewLine + SelfInstallInstructions;
+    }
+
     public static string DescribeFailure(int exitCode, GitHubApiQuota? quota)
     {
         string reason = quota is { IsExhausted: true }

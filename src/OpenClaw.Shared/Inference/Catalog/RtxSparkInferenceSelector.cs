@@ -38,6 +38,23 @@ internal static class RtxSparkInferenceSelector
         return totalBytes switch
         {
             _ when totalBytes < s_boundary32_48 => null, // 32GB SKU: no local AI recommended
+            _ => Recipe(LocalModelCatalog.Qwen4_35BModelId),
+        };
+    }
+
+    /// <summary>
+    /// Returns the pick this SKU recommended before Qwen4, or null for the 32GB SKU.
+    /// Installs of that model recorded this profile and GPU binding, so selecting the
+    /// model again must reproduce them for repair and runtime upgrades to match.
+    /// </summary>
+    internal static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectFormerDefault(GpuInfo sparkGpu)
+    {
+        ArgumentNullException.ThrowIfNull(sparkGpu);
+        long totalBytes = LocalInferenceQualificationPolicy.GetEffectiveTotalMemoryBytes(sparkGpu);
+
+        return totalBytes switch
+        {
+            _ when totalBytes < s_boundary32_48 => null,
             _ when totalBytes < s_boundary48_64 => Recipe(LocalModelCatalog.Qwen35B_Q4KSModelId),
             _ when totalBytes < s_boundary64_128 => Recipe(LocalModelCatalog.Qwen38_27BModelId, ReducedQ8_0ProfileId),
             _ => Recipe(LocalModelCatalog.Qwen38_27B_DFlashModelId),

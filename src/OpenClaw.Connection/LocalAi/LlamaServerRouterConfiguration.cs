@@ -86,7 +86,7 @@ public static class LlamaServerRouterConfiguration
         LocalModelInfo model = installedPlan.Model;
         LocalInferenceRunProfile profile = installedPlan.Profile;
         string? draftModelPath = ResolveDraftModelPath(manifest, model, verifiedDraftModelPath);
-        // The projector is the last additional asset, after the draft checkpoint.
+        // The projector is the last additional asset, after the draft checkpoint and weight shards.
         string? visionProjectorPath = model.Recipe.VisionProjector is null
             ? null
             : verifiedVisionProjectorPath ?? manifest.AdditionalModelPathsOrEmpty[^1];
@@ -201,6 +201,35 @@ public static class LlamaServerRouterConfiguration
     }
 
     /// <summary>
+    /// Fails unless every split of the model's weights is a sibling of the first split under
+    /// its pinned file name. llama-server derives the other split paths from the first one,
+    /// so a split resolved elsewhere, such as a hub-cache blob, would not be found.
+    /// <paramref name="additionalPaths"/> follows <see cref="LocalModelCatalog.AdditionalArtifacts"/>.
+    /// </summary>
+    internal static void ValidateSplitWeightsColocated(
+        LocalModelInfo model,
+        string modelPath,
+        IReadOnlyList<string> additionalPaths)
+    {
+        if (model.WeightShards.IsEmpty)
+            return;
+        string? directory = Path.GetDirectoryName(modelPath);
+        bool colocated = HasPinnedName(modelPath, model.Weights);
+        int first = model.Recipe.DraftWeights is null ? 0 : 1;
+        for (int index = 0; colocated && index < model.WeightShards.Length; index++)
+        {
+            colocated = first + index < additionalPaths.Count &&
+                string.Equals(Path.GetDirectoryName(additionalPaths[first + index]), directory, StringComparison.OrdinalIgnoreCase) &&
+                HasPinnedName(additionalPaths[first + index], model.WeightShards[index]);
+        }
+        if (!colocated)
+            throw new SplitWeightsNotColocatedException();
+
+        static bool HasPinnedName(string path, PinnedArtifact artifact) =>
+            string.Equals(Path.GetFileName(path), artifact.RelativePath.Split('/')[^1], StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// The DFlash draft checkpoint's path for the preset. Prefers the handle-resolved
     /// physical path supplied by the caller that verified and still holds the file, so a
     /// snapshot-link replacement cannot change the identity llama-server opens. Falls
@@ -263,6 +292,13 @@ public static class LlamaServerRouterConfiguration
         preset.AppendLine("main-gpu = 0");
         preset.AppendLine("fit = off");
         preset.AppendLine("load-mode = dio");
+        if (recipe.PerLayerEmbeddingBytes > 0)
+        {
+            // Direct I/O turns llama.cpp's automatic lazy mode off, so ask for it explicitly
+            // and keep the table in mapped CPU memory, read row by row from disk.
+            preset.AppendLine("lazy-mode = on");
+            preset.AppendLine("override-tensor = per_layer_token_embd=CPU");
+        }
         if (recipe.PromptCacheMiB is { } cacheMiB)
             preset.Append("cache-ram = ").AppendLine(Invariant(cacheMiB));
         if (recipe.MaximumContextCheckpoints is { } checkpoints)
@@ -271,6 +307,8 @@ public static class LlamaServerRouterConfiguration
         {
             case SpeculativeDecodingMode.DraftMtp:
                 preset.AppendLine("spec-type = draft-mtp");
+                if (draftModelPath is not null)
+                    preset.Append("spec-draft-model = ").AppendLine(draftModelPath);
                 preset.Append("spec-draft-n-max = ").AppendLine(Invariant(recipe.SpeculativeDraftMaxTokens));
                 preset.AppendLine("spec-draft-backend-sampling = true");
                 break;
@@ -303,3 +341,12 @@ public static class LlamaServerRouterConfiguration
     private static string Invariant<T>(T value) where T : IFormattable =>
         value.ToString(null, CultureInfo.InvariantCulture);
 }
+
+/// <summary>
+/// Thrown when a model's split weight files cannot be loaded because they are not side by side
+/// under their pinned names. The runtime publishes it as
+/// <see cref="LocalAiRuntimeDetailCode.SplitWeightsNotColocated"/> so clients can localize it.
+/// </summary>
+public sealed class SplitWeightsNotColocatedException() : IOException(
+    "The model's split weight files aren't stored together, so llama-server can't load them. " +
+    "Delete the model's snapshot folder in the Hugging Face cache, then run Local AI setup again.");

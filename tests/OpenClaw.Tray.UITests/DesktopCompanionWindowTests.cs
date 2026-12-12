@@ -26,6 +26,54 @@ namespace OpenClaw.Tray.UITests;
 public sealed class DesktopCompanionWindowTests(UIThreadFixture ui)
 {
     [Fact]
+    public async Task SeasonalHat_FollowsDecemberWithoutReplacingMascotOrReplayingNotification()
+    {
+        await ui.ResetContainerAsync();
+        await ui.RunOnUIAsync(async () =>
+        {
+            var presentation = new DesktopCompanionPresentation();
+            using var host = new ReactorHostControl();
+            var props = new DesktopCompanionSurfaceProps(presentation, _ => { });
+            host.Mount(_ => Microsoft.UI.Reactor.Factories.Component<DesktopCompanionSurface, DesktopCompanionSurfaceProps>(props));
+            ui.Container.Children.Add(host);
+            try
+            {
+                OnboardingMascot? mascot = null;
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => (mascot = TestSupport.FindDescendants<OnboardingMascot>(host).SingleOrDefault())?.IsLoaded == true,
+                    "seasonal desktop mascot mounted");
+                mascot!.IsAnimationEnabled = false;
+                presentation.UpdateSeason(new DateTime(2026, 11, 30));
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => mascot.Accessory == OnboardingMascotAccessory.None, "non-December desktop headwear");
+                presentation.Present(new() { Title = "Holiday", Message = "Keep this notification." });
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => mascot.Mood == OnboardingMascotMood.Happy, "desktop notification mood");
+                var revision = presentation.Revision;
+                var notification = presentation.Notification;
+                foreach (var (date, expected) in new[]
+                {
+                    (new DateTime(2026, 11, 30, 23, 59, 59), OnboardingMascotAccessory.None),
+                    (new DateTime(2026, 12, 1), OnboardingMascotAccessory.SantaHat),
+                    (new DateTime(2026, 12, 31, 23, 59, 59), OnboardingMascotAccessory.SantaHat),
+                    (new DateTime(2027, 1, 1), OnboardingMascotAccessory.None),
+                })
+                {
+                    presentation.UpdateSeason(date);
+                    await TestSupport.WaitForRenderedConditionAsync(
+                        () => mascot.Accessory == expected, $"desktop headwear for {date:O}");
+                    Assert.Same(mascot, Assert.Single(TestSupport.FindDescendants<OnboardingMascot>(host)));
+                    Assert.False(mascot.IsAnimationEnabled);
+                    Assert.Equal(revision, presentation.Revision);
+                    Assert.Same(notification, presentation.Notification);
+                    Assert.Equal(OnboardingMascotMood.Happy, mascot.Mood);
+                }
+            }
+            finally { ui.Container.Children.Clear(); }
+        });
+    }
+
+    [Fact]
     public Task AutomaticHide_ClosesBubbleButRetainsMountedMascotAndDesktopAnchor() =>
         WithWindowAsync(async window =>
         {

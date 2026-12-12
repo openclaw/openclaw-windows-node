@@ -36,12 +36,17 @@ public class NemotronBoltRuntimeTests
     }
 
     [Fact]
-    public void ExplicitBolt_ReusesBytePinnedStableCudaDependency()
+    public void ExplicitBolt_ReusesBytePinnedCuda134Dependency()
     {
+        // Bolt's b11700 build targets CUDA 13.4, which the b11320 release published.
+        // Its pin must keep that release's URL rather than follow the stable runtime.
         var runtime = Assert.IsType<LlamaRuntimeVariant>(LlamaRuntimeCatalog.Find(RuntimeArchitecture.Arm64, BoltFamily));
-        var stable = LlamaRuntimeCatalog.Find(RuntimeArchitecture.Arm64)!;
+        var cuda134 = Assert.IsType<LlamaRuntimeVariant>(LlamaRuntimeCatalog.FindInstalled("b11320-cuda13-arm64"));
 
-        Assert.Equal(stable.Artifacts.Single(a => a.Role == ArtifactRole.RuntimeDependency),
-            runtime.Artifacts.Single(a => a.Role == ArtifactRole.RuntimeDependency));
+        PinnedArtifact dependency = runtime.Artifacts.Single(a => a.Role == ArtifactRole.RuntimeDependency);
+        Assert.Equal(cuda134.Artifacts.Single(a => a.Role == ArtifactRole.RuntimeDependency), dependency);
+        Assert.Equal(
+            "https://github.com/ggml-org/llama.cpp/releases/download/b11320/cudart-llama-bin-win-cuda-13.4-arm64.zip",
+            dependency.DownloadUri.AbsoluteUri);
     }
 }

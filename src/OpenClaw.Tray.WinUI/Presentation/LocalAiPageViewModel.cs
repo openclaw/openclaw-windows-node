@@ -108,6 +108,12 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
     public string Endpoint => _runtimeSnapshot.Endpoint.ToString();
     public string? ProcessId => _runtimeSnapshot.ProcessId?.ToString();
     public string? EngineDetail => _runtimeSnapshot.Detail;
+    /// <summary>Native resource for a runtime detail the client localizes; null to show <see cref="EngineDetail"/>.</summary>
+    public string? EngineDetailResourceKey => _runtimeSnapshot.DetailCode switch
+    {
+        LocalAiRuntimeDetailCode.SplitWeightsNotColocated => "LocalAiPage_Engine_SplitWeightsNotColocated",
+        _ => null,
+    };
     public string? ModelName => _installedPlan?.Model.DisplayName ??
         LocalModelCatalog.FindInstalled(_runtimeSnapshot.ModelId)?.DisplayName ??
         _runtimeSnapshot.ModelId;
