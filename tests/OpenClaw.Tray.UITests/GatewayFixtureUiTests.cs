@@ -50,6 +50,245 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
+    public async Task SharedFolders_ConfirmGlobalRemovalAndKeepPolicyCardsIndependentOfMessageContext()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+
+            AutomationElement? SharedCard(string name) => FindHub(run).FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "ChatSharedFolder"))
+                .Cast<AutomationElement>().FirstOrDefault(card => card.Current.Name.StartsWith(name + ": ", StringComparison.Ordinal));
+
+            async Task CaptureComposerAsync(string name, bool narrow)
+            {
+                System.Windows.Rect? previous = null;
+                AutomationElement[]? ready = null;
+                await WaitUiAsync(run, () =>
+                {
+                    var window = FindHub(run);
+                    var scope = FindById(run, "ChatFolderScope");
+                    var grant = FindById(run, "ChatGrantFolderAccess");
+                    var input = FindById(run, "ChatComposerInput");
+                    var warning = FindById(run, "ChatFoldersRuntimeWarning");
+                    var overflow = FindById(run, "ChatFoldersOverflow");
+                    var rail = FindById(run, "ChatAttachmentRail");
+                    if (scope is null || grant is null || input is null || warning is null || overflow is null || rail is null)
+                        return false;
+                    AutomationElement[] controls = [scope, grant, input, warning, overflow];
+                    if (controls.Any(control => control.Current.IsOffscreen ||
+                        !NativeUiOwnership.IsOwnedDescendant(window, control, run.AppProcessId)))
+                        return false;
+                    var bounds = input.Current.BoundingRectangle;
+                    var stable = previous is { } prior && Math.Abs(bounds.Top - prior.Top) < 1 &&
+                        Math.Abs(bounds.Width - prior.Width) < 1;
+                    previous = bounds;
+                    if (!stable) return false;
+                    var scale = OwnedWindowCapture.OwnedDpiScale(run, window);
+                    Assert.InRange((bounds.Top - scope.Current.BoundingRectangle.Top) / scale, 0, narrow ? 160 : 96);
+                    Assert.True(bounds.Left <= scope.Current.BoundingRectangle.Left);
+                    Assert.True(grant.Current.BoundingRectangle.Right <= bounds.Right + 1);
+                    Assert.InRange(grant.Current.BoundingRectangle.Height / scale, 24, 36);
+                    Assert.False(grant.Current.IsEnabled);
+                    Assert.Equal("All chats", scope.Current.Name);
+                    Assert.Equal("System tools are off", warning.Current.Name);
+                    Assert.Equal("+3 more", overflow.Current.Name);
+                    Assert.Null(FindById(run, "ChatFoldersSettings"));
+                    var chips = window.FindAll(TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.AutomationIdProperty, "ChatSharedFolder"))
+                        .Cast<AutomationElement>().Where(control => !control.Current.IsOffscreen).ToArray();
+                    Assert.Equal(2, chips.Length);
+                    Assert.Contains(chips, chip => chip.Current.Name.Contains("Read & write", StringComparison.Ordinal));
+                    Assert.Contains(chips, chip => chip.Current.Name.Contains("Read only", StringComparison.Ordinal));
+                    Assert.All(chips, chip => Assert.DoesNotContain(
+                        chip.FindAll(TreeScope.Descendants, new PropertyCondition(
+                            AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>(),
+                        text => text.Current.Name.Contains("Read", StringComparison.Ordinal)));
+                    Assert.All(chips, chip => Assert.False(chip.TryGetCurrentPattern(InvokePattern.Pattern, out _)));
+                    Assert.All(chips, chip => Assert.Single(chip.FindAll(TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+                        .Cast<AutomationElement>()));
+                    Assert.Contains(rail.FindAll(TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.AutomationIdProperty, "ChatSharedFolder"))
+                        .Cast<AutomationElement>(), card => card.GetRuntimeId().SequenceEqual(chips[0].GetRuntimeId()));
+                    ready = controls.Concat(chips).ToArray();
+                    return true;
+                }, "compact shared permissions arranged inside the native composer");
+                Assert.NotNull(ready);
+                OwnedWindowCapture.Save(run, FindHub(run), name, ready);
+            }
+
+            await CaptureComposerAsync("access-cards-existing-light.png", narrow: false);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "WorkspaceSessionsAdd"), "new conversation action");
+            await WaitUiAsync(run, () => FindById(run, "ChatWelcomeAgent") is not null &&
+                FindById(run, "ChatComposerInput") is { } input &&
+                ((ValuePattern)input.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.Length == 0,
+                "empty unsent new conversation");
+            await CaptureComposerAsync("access-cards-new-light.png", narrow: false);
+            var window = FindHub(run);
+            var scale = OwnedWindowCapture.OwnedDpiScale(run, window);
+            OwnedWindowCapture.ResizeOwnedPixels(run, window, (int)(1000 * scale), (int)(800 * scale));
+            await CaptureComposerAsync("access-cards-narrow-light.png", narrow: true);
+            AutomationElement? remove = null;
+            await WaitUiAsync(run, () => (remove = FindButton(run, "Remove shared access to Documents")) is { Current.IsEnabled: true },
+                "shared access X remains accessible without pointer hover");
+            remove!.SetFocus();
+            await WaitUiAsync(run, () => (remove = FindButton(run, "Remove shared access to Documents")) is { Current.HasKeyboardFocus: true },
+                "keyboard focus reveals the removal X");
+            OwnedWindowCapture.Save(run, FindHub(run), "access-cards-focused-remove.png", [remove!]);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "ChatFolderContexts"), "separate message path menu");
+            var documents = Path.Combine(run.Profile.RunDirectory, "Workspace", "Documents");
+            await InvokeWhenEnabledAsync(run, () => FindButton(run,
+                    documents + ": Read & write · Has exceptions. Include folder path when sending"),
+                "include a path without changing shared access");
+            await WaitUiAsync(run, () =>
+                FindButton(run, documents + ": Read & write · Has exceptions. Remove from message (keep shared access)") is not null &&
+                FindById(run, "ChatComposerInput") is { } cleanInput &&
+                ((ValuePattern)cleanInput.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.Length == 0,
+                "message context is separate from unchanged policy cards and the clean editor");
+            Assert.NotNull(SharedCard("Documents"));
+            Assert.Null(SharedCard("Private"));
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "ChatFoldersRuntimeWarning"), "folder access explanation");
+            await WaitUiAsync(run, () => FindById(run, "ChatFoldersRuntimeReason") is { } reason &&
+                reason.TryGetCurrentPattern(TextPattern.Pattern, out var text) &&
+                ((TextPattern)text).DocumentRange.GetText(-1) == "System tools are off. Commands cannot run on this node." &&
+                FindById(run, "ChatFoldersSystemToolsSettings") is
+                    { Current.Name: "Manage in System tools", Current.IsEnabled: true },
+                "tools-off explanation does not claim unsupported Windows");
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "ChatFoldersSystemToolsSettings"),
+                "manage System tools opens Permissions, not Sandbox");
+            AutomationElement? systemTools = null;
+            System.Windows.Rect? previousToolsBounds = null;
+            await WaitUiAsync(run, () =>
+            {
+                systemTools = window.FindAll(TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.NameProperty, "System tools"))
+                    .Cast<AutomationElement>().FirstOrDefault(control =>
+                        control.TryGetCurrentPattern(TogglePattern.Pattern, out _));
+                if (systemTools is not { Current.IsOffscreen: false, Current.HasKeyboardFocus: true }) return false;
+                var bounds = systemTools.Current.BoundingRectangle;
+                var stable = previousToolsBounds is { } prior &&
+                    Math.Abs(bounds.Top - prior.Top) < 1 && Math.Abs(bounds.Left - prior.Left) < 1;
+                previousToolsBounds = bounds;
+                return stable && window.Current.BoundingRectangle.Contains(bounds);
+            }, "actual System tools toggle revealed and focused in Permissions");
+            Assert.Equal(ToggleState.Off, ((TogglePattern)systemTools!.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState);
+            Assert.Null(FindById(run, "SandboxAddFolderButton"));
+            OwnedWindowCapture.Save(run, window, "settings-restored-system-tools.png", [systemTools!]);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "SettingsBack"), "return to the originating composer");
+            await WaitUiAsync(run, () => FindById(run, "ChatFolderContexts") is { Current.Name: "Message folder paths (1)" } &&
+                SharedCard("Documents") is not null, "Permissions navigation preserves draft context and shared access");
+            var settingsPath = Path.Combine(run.Profile.DataDirectory, "settings.json");
+            IReadOnlyList<SandboxCustomFolder> SavedFolders() =>
+                SettingsData.FromJson(File.ReadAllText(settingsPath))?.SandboxCustomFolders
+                    ?? throw new InvalidDataException("The fixture's persisted folder policy is missing.");
+            var originalPolicy = SavedFolders()
+                .Select(folder => (folder.Path, folder.Access)).ToArray();
+            await InvokeWhenEnabledAsync(run, () => FindButton(run, "Remove shared access to Documents"), "request shared subtree removal");
+            AutomationElement? confirm = null;
+            await WaitUiAsync(run, () => FindText(run, "Remove folder access?") is not null &&
+                (confirm = FindButton(run, "Remove access")) is { Current.IsEnabled: true } &&
+                FindText(run, "The agent will lose access to this folder and its subfolders across all chats on this Windows node.") is not null,
+                "explicit confirmation names the shared subtree before any write");
+            Assert.Equal(originalPolicy, SavedFolders()
+                .Select(folder => (folder.Path, folder.Access)).ToArray());
+            OwnedWindowCapture.Save(run, FindHub(run), "access-cards-remove-warning.png", [confirm!]);
+            await InvokeWhenEnabledAsync(run, () => FindButton(run, "Cancel"), "cancel removal");
+            await WaitUiAsync(run, () => FindText(run, "Remove folder access?") is null &&
+                FindButton(run, "Remove shared access to Documents") is { Current.IsEnabled: true },
+                "cancel preserves the shared card");
+            Assert.Equal(originalPolicy, SavedFolders()
+                .Select(folder => (folder.Path, folder.Access)).ToArray());
+            Assert.Null(FindById(run, "ChatFolderAccessUpdated"));
+            AutomationElement? updated = null;
+            try
+            {
+                await InvokeWhenEnabledAsync(run, () => FindButton(run, "Remove shared access to Documents"), "request removal again");
+                await InvokeWhenEnabledAsync(run, () => FindButton(run, "Remove access"), "confirm removal of only fixture-owned permissions");
+                await WaitUiAsync(run, () => (updated = FindById(run, "ChatFolderAccessUpdated")) is { Current.IsEnabled: true } &&
+                    SharedCard("Documents") is null && SharedCard("Project") is null &&
+                    FindById(run, "ChatFolderContexts") is { Current.Name: "Message folder paths (1)" },
+                    "revoked folders vanish from policy cards even while draft context retains the path");
+                var persisted = SavedFolders();
+                Assert.Equal(SandboxFolderAccess.NoAccess, Assert.Single(persisted, folder => folder.Path == documents).Access);
+                Assert.DoesNotContain(persisted, folder => folder.Path == Path.Combine(documents, "Project"));
+            }
+            catch
+            {
+                DumpSessionsUia(run, "folder-revoke-failure-uia.json");
+                OwnedWindowCapture.Save(run, window, "folder-revoke-failure.png", []);
+                throw;
+            }
+            OwnedWindowCapture.Save(run, FindHub(run), "access-cards-after-revoke.png", [updated!]);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "ChatFolderContexts"), "inspect retained message path independently of access");
+            await WaitUiAsync(run, () => FindText(run, "No saved access. Sending this path does not grant access.") is not null &&
+                FindButton(run, documents + ": No access. Remove from message (keep shared access)") is not null &&
+                SharedCard("Documents") is null, "revoked path remains truthful in the separate message menu");
+            OwnedWindowCapture.Save(run, FindHub(run), "access-cards-revoked-context.png", []);
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "ChatFolderAccessUpdated"), "Sandbox updated navigation");
+            await WaitUiAsync(run, () => FindById(run, "SandboxAddFolderButton") is not null,
+                "Sandbox controls loaded");
+            AutomationElement? focusedAccess = null;
+            System.Windows.Rect? previousRevealBounds = null;
+            string revealDiagnostic = "access selector unavailable";
+            try
+            {
+                await WaitUiAsync(run, () =>
+                {
+                    focusedAccess = window.FindFirst(TreeScope.Descendants, new AndCondition(
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox),
+                        new PropertyCondition(AutomationElement.NameProperty, "Access for " + documents)));
+                    if (focusedAccess is null) return false;
+                    revealDiagnostic = $"name={focusedAccess.Current.Name}, offscreen={focusedAccess.Current.IsOffscreen}, " +
+                        $"focus={focusedAccess.Current.HasKeyboardFocus}";
+                    if (focusedAccess.Current.IsOffscreen || !focusedAccess.Current.HasKeyboardFocus) return false;
+                    var bounds = focusedAccess.Current.BoundingRectangle;
+                    var ownerBounds = window.Current.BoundingRectangle;
+                    var stable = previousRevealBounds is { } previousBounds &&
+                        Math.Abs(bounds.Top - previousBounds.Top) < 1 &&
+                        Math.Abs(bounds.Height - previousBounds.Height) < 1;
+                    previousRevealBounds = bounds;
+                    if (!stable || !ownerBounds.Contains(bounds)) return false;
+                    var selected = ((SelectionPattern)focusedAccess.GetCurrentPattern(SelectionPattern.Pattern)).Current.GetSelection();
+                    return selected.Length == 1 && selected[0].Current.Name == "No access";
+                }, "original Sandbox page scrolls to and focuses the changed boundary's existing access selector");
+            }
+            finally
+            {
+                output.WriteLine(revealDiagnostic);
+                OwnedWindowCapture.Save(run, window, "settings-restored-sandbox-reveal-state.png", []);
+            }
+            Assert.Null(FindById(run, "SandboxFolderRevoke"));
+            Assert.Null(FindById(run, "SandboxFolderEditStatus"));
+            Assert.DoesNotContain(window.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>(),
+                text => text.Current.Name.StartsWith("The access selector edits this boundary", StringComparison.Ordinal));
+            var finalSettings = SettingsData.FromJson(File.ReadAllText(settingsPath))!;
+            Assert.False(finalSettings.NodeSystemRunEnabled);
+            Assert.False(finalSettings.EnableNodeMode);
+            OwnedWindowCapture.Save(run, window, "settings-restored-sandbox-changed-path.png", [focusedAccess!]);
+        }, configureProfile: profile =>
+        {
+            var path = Path.Combine(profile.DataDirectory, "settings.json");
+            var settings = SettingsData.FromJson(File.ReadAllText(path))!;
+            settings.SystemRunFilesystemScope = SystemRunFilesystemScope.SelectedFolders;
+            settings.SandboxCustomFolders =
+            [
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace", "Documents"), Access = SandboxFolderAccess.ReadWrite },
+                new() { Path = Path.Combine(profile.RunDirectory, "Design lab"), Access = SandboxFolderAccess.ReadOnly },
+                new() { Path = Path.Combine(profile.RunDirectory, "Reports"), Access = SandboxFolderAccess.ReadWrite },
+                // This parent requires a persisted deny on revoke, so View can reveal its retained boundary.
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace"), Access = SandboxFolderAccess.ReadWrite },
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace", "Documents", "Private"), Access = SandboxFolderAccess.NoAccess },
+                new() { Path = Path.Combine(profile.RunDirectory, "Workspace", "Documents", "Project"), Access = SandboxFolderAccess.ReadWrite },
+            ];
+            foreach (var folder in settings.SandboxCustomFolders) Directory.CreateDirectory(folder.Path);
+            File.WriteAllText(path, settings.ToJson());
+        });
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
     public async Task HomeSidebar_CustomizeDoesNotNavigate_AndHomeRestoresCanonicalConversation()
     {
         await WithAppAsync(async run =>

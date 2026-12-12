@@ -20,15 +20,23 @@ public sealed partial class SandboxPage : Page
     private bool _suppress = true;
     private bool _dialogOpen;
     private bool _probeInFlight;
+    private string? _folderEditError;
     private MxcAvailability? _availability;
     private MxcRequestContext? _folderContext;
     private NodeService? _cleanupSource;
+    private ISettingsStore? _settingsStore;
+    private SandboxFolderAccessService? FolderAccess => CurrentApp.Services?.GetRequiredService<SandboxFolderAccessService>();
     public ObservableCollection<CustomFolderRow> CustomFolders { get; } = new();
 
     public SandboxPage()
     {
         InitializeComponent();
         CustomFoldersList.ItemsSource = CustomFolders;
+        CustomFoldersList.ContainerContentChanging += (_, _) =>
+        {
+            if (FolderAccess?.RequestedRevealPath is not null)
+                DispatcherQueue.TryEnqueue(RevealRequestedFolder);
+        };
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
     }
@@ -36,16 +44,35 @@ public sealed partial class SandboxPage : Page
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
         _cleanupSource = CurrentApp.ActiveNodeService;
+        _settingsStore = CurrentApp.Services?.GetRequiredService<ISettingsStore>();
+        if (_settingsStore is not null) _settingsStore.Changed += OnFolderPolicyChanged;
+        if (FolderAccess is { } folders)
+        {
+            folders.RevealRequested += RevealRequestedFolder;
+            folders.ContextChanged += OnFolderContextChanged;
+        }
         if (_cleanupSource is not null) _cleanupSource.UploadCleanupChanged += OnUploadCleanupChanged;
         UpdateUploadCleanup();
+        RevealRequestedFolder();
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         if (_cleanupSource is not null) _cleanupSource.UploadCleanupChanged -= OnUploadCleanupChanged;
         _cleanupSource = null;
+        if (_settingsStore is not null) _settingsStore.Changed -= OnFolderPolicyChanged;
+        _settingsStore = null;
+        if (FolderAccess is { } folders)
+        {
+            folders.RevealRequested -= RevealRequestedFolder;
+            folders.ContextChanged -= OnFolderContextChanged;
+        }
     }
 
+    private void OnFolderPolicyChanged(object? sender, SettingsChangedEventArgs args) =>
+        DispatcherQueue.TryEnqueue(() => { if (IsLoaded) LoadFolders(); });
+    private void OnFolderContextChanged() =>
+        DispatcherQueue.TryEnqueue(() => { if (IsLoaded) { LoadFolders(); UpdateStatus(); } });
     private void OnUploadCleanupChanged() => DispatcherQueue.TryEnqueue(UpdateUploadCleanup);
     private void UpdateUploadCleanup() => UploadCleanupWarning.IsOpen = _cleanupSource?.UploadCleanupBlockedReason is not null;
 
@@ -61,10 +88,8 @@ public sealed partial class SandboxPage : Page
         _probeInFlight = true;
         try
         {
-            var result = await Task.Run(() => (Availability: MxcAvailability.Probe(),
-                Folders: MxcRequestContext.Capture(SettingsManager.SettingsDirectoryPath)));
-            _availability = result.Availability;
-            _folderContext = result.Folders;
+            _availability = await Task.Run(() => MxcAvailability.Probe());
+            if (FolderAccess is { } folderAccess) await folderAccess.RefreshAsync();
         }
         catch (Exception ex)
         {
@@ -140,10 +165,10 @@ public sealed partial class SandboxPage : Page
             SandboxStatusSubtext.Text = L(_availability is null ? "SandboxPage_CheckingText" :
                 _availability.CanRunSystemRunSandbox ? "SandboxPage_StatusOnSubtext" : "SandboxPage_StatusUnavailableBlockedSubtext");
         }
-        FolderStatus.Text = _folderContext is null
+        FolderStatus.Text = _folderEditError ?? (_folderContext is null
             ? L(_availability is null ? "SandboxPage_CheckingUserFolders" : "SandboxPage_FolderUnavailable")
             : userFiles && _folderContext.UserFolders.Any(f => f.Name == "OneDrive" && f.Path is null && f.Error is null)
-                ? L("SandboxPage_OneDriveNotIncluded") : "";
+                ? L("SandboxPage_OneDriveNotIncluded") : "");
         FolderStatus.Visibility = FolderStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         UnavailableActionBar.IsOpen = unsupported || resolutionFailed || _availability is { CanRunSystemRunSandbox: false };
         UnavailableActionBar.Title = L(unsupported ? "SandboxPage_WindowsCompatibilityTitle" :
@@ -270,16 +295,46 @@ public sealed partial class SandboxPage : Page
     private void LoadFolders()
     {
         if (CurrentApp.Settings is not { } settings) return;
+        _folderContext = FolderAccess?.ResolvedContext;
         var wasSuppressed = _suppress;
         _suppress = true;
         try
         {
             CustomFolders.Clear();
-            foreach (var folder in MxcFolderPermissions.Resolve(settings.SnapshotSystemRunSettings(), _folderContext))
+            var data = _settingsStore?.Current.SandboxFolders.ToData() ?? settings.SnapshotSystemRunSettings();
+            foreach (var folder in MxcFolderPermissions.Resolve(data, _folderContext))
                 CustomFolders.Add(new(folder));
             RefreshCustomFoldersUi();
+            RevealRequestedFolder();
         }
         finally { _suppress = wasSuppressed; }
+    }
+
+    private void RevealRequestedFolder()
+    {
+        if (!IsLoaded || _probeInFlight || _availability is null ||
+            FolderAccess is not { RequestedRevealPath: { } path } service) return;
+        var target = CustomFolders.FirstOrDefault(row => MxcFolderPermissions.SamePath(row.Permission.Path, path)) ??
+            CustomFolders.Where(row => SandboxPathRules.Within(path, row.Permission.Path))
+                .OrderByDescending(row => row.Permission.Path.Length).FirstOrDefault();
+        if (target is null) return;
+        CustomFoldersList.ScrollIntoView(target);
+        if (CustomFoldersList.ContainerFromItem(target) is DependencyObject container &&
+            FindFolderAccess(container, target) is { } combo)
+        {
+            combo.StartBringIntoView();
+            if (combo.Focus(FocusState.Programmatic))
+                service.CompleteReveal();
+        }
+    }
+
+    private static ComboBox? FindFolderAccess(DependencyObject element, CustomFolderRow row)
+    {
+        if (element is ComboBox combo && ReferenceEquals(combo.DataContext, row)) return combo;
+        for (var index = 0; index < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(element); index++)
+            if (FindFolderAccess(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(element, index), row) is { } found)
+                return found;
+        return null;
     }
 
     private void RefreshCustomFoldersUi()
@@ -307,14 +362,14 @@ public sealed partial class SandboxPage : Page
             CustomFoldersList.Focus(FocusState.Programmatic);
             return;
         }
-        if (CurrentApp.Settings is { } settings)
-            settings.SandboxCustomFolders = settings.SandboxCustomFolders.Append(
-                new SandboxCustomFolder { Path = folder.Path, Access = SandboxFolderAccess.ReadOnly }).ToList();
-        Save();
-        LoadFolders();
+        RunFolderEdit(() => FolderAccess!.SetAccess(folder.Path, SandboxFolderAccess.ReadOnly));
     }
 
-    private void OnFolderAccessLoaded(object sender, RoutedEventArgs e) => InitializeFolderAccess((ComboBox)sender);
+    private void OnFolderAccessLoaded(object sender, RoutedEventArgs e)
+    {
+        InitializeFolderAccess((ComboBox)sender);
+        RevealRequestedFolder();
+    }
     private void OnFolderAccessDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) =>
         InitializeFolderAccess((ComboBox)sender);
 
@@ -347,14 +402,27 @@ public sealed partial class SandboxPage : Page
     }
     private void SetFolderAccess(CustomFolderRow row, SandboxFolderAccess access)
     {
-        if (CurrentApp.Settings is not { } settings) return;
-        var edited = MxcFolderPermissions.Edit(settings.SnapshotSystemRunSettings(), row.Permission, access);
-        settings.SandboxDocumentsAccess = edited.SandboxDocumentsAccess;
-        settings.SandboxDesktopAccess = edited.SandboxDesktopAccess;
-        settings.SandboxDownloadsAccess = edited.SandboxDownloadsAccess;
-        settings.SandboxCustomFolders = edited.SandboxCustomFolders ?? [];
-        Save();
+        // The Settings selector edits one boundary; composer removal edits the subtree.
+        RunFolderEdit(() => FolderAccess!.SetAccess(row.Permission.Path, access));
+    }
+
+    private void RunFolderEdit(Action edit)
+    {
+        try
+        {
+            if (FolderAccess?.IsReady != true)
+                throw new InvalidOperationException(L("SharedFolders_RuntimeRequired"));
+            edit();
+            _folderEditError = null;
+        }
+        catch (Exception ex)
+        {
+            new AppLogger().Warn($"[mxc] operation=folder-edit-failed error={ex.GetType().Name}");
+            _folderEditError = LocalizationHelper.Format("SharedFolders_Failed", ex.Message);
+        }
         LoadFolders();
+        UpdatePresetHighlight();
+        UpdateStatus();
     }
     private void OnClipboardChanged(object sender, SelectionChangedEventArgs e)
     {

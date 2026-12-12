@@ -45,7 +45,7 @@ public class ReactorSlashCommandSourceContractTests
 
         AssertInOrder(
             controller,
-            "ChatLifecycleCommandParser.TryParse(message, attachments.Count > 0, out var command)",
+            "ChatLifecycleCommandParser.TryParse(message, attachments.Count > 0 || hasFolderContext, out var command)",
             "ChatLifecycleCommandExecutionPolicy.ShouldQueue(command)",
             "_port.ExecuteLifecycleCommandAsync(threadId, command)",
             "_port.SendMessageAsync(");

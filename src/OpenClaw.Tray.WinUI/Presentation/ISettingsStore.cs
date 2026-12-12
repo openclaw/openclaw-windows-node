@@ -65,6 +65,8 @@ public sealed class SettingsChangedEventArgs : EventArgs
 /// </summary>
 public interface ISettingsEditor
 {
+    /// <summary>Compare-and-swap only folder fields; other settings and launch epochs retain their existing owner.</summary>
+    void SetSandboxFolders(string expectedFingerprint, SettingsData folders);
     void ApplySystemRunPreset(OpenClaw.Shared.SystemRunAccessPreset preset);
     bool AutoStart { set; }
     bool GlobalHotkeyEnabled { set; }
@@ -132,6 +134,7 @@ public sealed record SettingsSnapshot
         Version = version,
         SystemRunFilesystemScope = data.SystemRunFilesystemScope,
         SystemRunPolicyFingerprint = MxcRequestBuilder.Fingerprint(data),
+        SandboxFolders = SandboxFolderSettings.FromData(data),
         AutoStart = data.AutoStart,
         GlobalHotkeyEnabled = data.GlobalHotkeyEnabled,
         UseLegacyWebChat = data.UseLegacyWebChat,
@@ -184,6 +187,7 @@ public sealed record SettingsSnapshot
 
     public OpenClaw.Shared.SystemRunFilesystemScope? SystemRunFilesystemScope { get; init; }
     public string SystemRunPolicyFingerprint { get; init; } = "";
+    public SandboxFolderSettings SandboxFolders { get; init; } = new();
     public long Version { get; init; }
     public bool AutoStart { get; init; }
     public bool GlobalHotkeyEnabled { get; init; }
@@ -247,4 +251,26 @@ public sealed record SettingsSnapshot
 
     public WorkspaceHomeTab HomeTabFor(string? gatewayId) =>
         WorkspaceHomeTabs.Parse(HomeTabByGateway.TryGetValue(PinnedPages.ScopeKey(gatewayId), out var tag) ? tag : null);
+}
+
+/// <summary>Immutable folder-only presentation snapshot. ToData returns a detached editing value.</summary>
+public sealed record SandboxFolderSettings
+{
+    public SystemRunFilesystemScope? Scope { get; init; }
+    public SandboxFolderAccess? Documents { get; init; }
+    public SandboxFolderAccess? Desktop { get; init; }
+    public SandboxFolderAccess? Downloads { get; init; }
+    public ImmutableArray<(string Path, SandboxFolderAccess Access)> Custom { get; init; } = [];
+    internal static SandboxFolderSettings FromData(SettingsData data) => new()
+    {
+        Scope = data.SystemRunFilesystemScope, Documents = data.SandboxDocumentsAccess,
+        Desktop = data.SandboxDesktopAccess, Downloads = data.SandboxDownloadsAccess,
+        Custom = (data.SandboxCustomFolders ?? []).Select(folder => (folder.Path, folder.Access)).ToImmutableArray(),
+    };
+    public SettingsData ToData() => new()
+    {
+        SystemRunFilesystemScope = Scope, SandboxDocumentsAccess = Documents,
+        SandboxDesktopAccess = Desktop, SandboxDownloadsAccess = Downloads,
+        SandboxCustomFolders = Custom.Select(folder => new SandboxCustomFolder { Path = folder.Path, Access = folder.Access }).ToList(),
+    };
 }

@@ -10651,4 +10651,38 @@
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>采珠中</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>咔嚓中</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>浮出水面中</value></data>
+  <data name="SharedFolders_Title" xml:space="preserve"><value>已保存的文件夹权限</value></data>
+  <data name="SharedFolders_AllChats" xml:space="preserve"><value>所有聊天</value></data>
+  <data name="SharedFolders_Unavailable" xml:space="preserve"><value>文件夹访问不可用</value></data>
+  <data name="SharedFolders_Updated" xml:space="preserve"><value>沙盒已更新 · 查看</value></data>
+  <data name="SharedFolders_RemoveTitle" xml:space="preserve"><value>移除文件夹访问权限？</value></data>
+  <data name="SharedFolders_RemoveBody" xml:space="preserve"><value>代理将失去此 Windows 节点上所有聊天中对此文件夹及其子文件夹的访问权限。</value></data>
+  <data name="SharedFolders_RemoveLimitations" xml:space="preserve"><value>正在运行的命令不会停止。先前访问的内容和之前的写入无法撤销。</value></data>
+  <data name="SharedFolders_RemoveConfirm" xml:space="preserve"><value>移除访问权限</value></data>
+  <data name="SharedFolders_RemoveNamed" xml:space="preserve"><value>移除对 {0} 的共享访问权限</value></data>
+  <data name="SharedFolders_ConfirmationRequired" xml:space="preserve"><value>移除文件夹访问权限需要在聊天窗口中确认。</value></data>
+  <data name="SharedFolders_MessagePaths" xml:space="preserve"><value>消息中的文件夹路径（{0}）</value></data>
+  <data name="SharedFolders_ContextNoAccess" xml:space="preserve"><value>未保存访问权限。发送此路径不会授予访问权限。</value></data>
+  <data name="SharedFolders_ContextHeading" xml:space="preserve"><value>文件夹上下文（此 Windows 节点上的路径，不上传内容）：</value></data>
+  <data name="SharedFolders_ToolsOff" xml:space="preserve"><value>系统工具已关闭</value></data>
+  <data name="SharedFolders_ContextIncluded" xml:space="preserve"><value>发送消息时将包含此文件夹路径。不上传文件夹内容。</value></data>
+  <data name="SharedFolders_IncludeContext" xml:space="preserve"><value>发送时包含文件夹路径</value></data>
+  <data name="SharedFolders_RemoveContext" xml:space="preserve"><value>从消息中移除（保留共享访问权限）</value></data>
+  <data name="SharedFolders_Error" xml:space="preserve"><value>无法更新文件夹访问</value></data>
+  <data name="SharedFolders_ShortScope" xml:space="preserve"><value>读写访问权限 · 适用于此 Windows 节点上的所有聊天</value></data>
+  <data name="SharedFolders_Grant" xml:space="preserve"><value>授予文件夹访问权限&#x2026;</value></data>
+  <data name="SharedFolders_GrantWrite" xml:space="preserve"><value>授予读写权限</value></data>
+  <data name="SharedFolders_Manage" xml:space="preserve"><value>在沙盒设置中管理</value></data>
+  <data name="SharedFolders_ManageSystemTools" xml:space="preserve"><value>在 System tools 中管理</value></data>
+  <data name="SharedFolders_SettingsUnavailable" xml:space="preserve"><value>无法打开 System tools 设置。请在设置中打开“权限”以查看 System tools。</value></data>
+  <data name="SharedFolders_Scope" xml:space="preserve"><value>新文件夹将获得读写权限。适用于此 Windows 节点上的所有聊天和代理，不适用于其他电脑。选择后将添加未发送的草稿引用。现有的限制保持不变。</value></data>
+  <data name="SharedFolders_Inherited" xml:space="preserve"><value>{0}，继承自 {1}</value></data>
+  <data name="SharedFolders_Exceptions" xml:space="preserve"><value>包含例外规则</value></data>
+  <data name="SharedFolders_More" xml:space="preserve"><value>另有 {0} 个</value></data>
+  <data name="SharedFolders_SavedOnly" xml:space="preserve"><value>已保存供后续适用的节点操作使用的策略。每项操作都会单独验证；保存的权限不代表运行环境可用。</value></data>
+  <data name="SharedFolders_RuntimeRequired" xml:space="preserve"><value>授予文件夹权限需要经过验证的 Windows 沙盒支持并启用系统工具。请检查沙盒设置。</value></data>
+  <data name="SharedFolders_Revoke" xml:space="preserve"><value>在所有聊天中撤销对此文件夹及其子文件夹的访问权限</value></data>
+  <data name="SharedFolders_Revoked" xml:space="preserve"><value>已在此节点的所有聊天中撤销对此文件夹及其子文件夹的后续访问权限。先前复制的内容可能仍然保留。正在运行的命令不会停止，先前的写入不会撤销。</value></data>
+  <data name="SharedFolders_Removed" xml:space="preserve"><value>已删除或拒绝的嵌套授权：&#10;{0}</value></data>
+  <data name="SharedFolders_Failed" xml:space="preserve"><value>无法保存或验证文件夹访问权限：{0}</value></data>
 </root>

@@ -141,6 +141,8 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatDraft.cs" Link="Chat\ChatDraft.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatPlacementController.cs" Link="Chat\ChatPlacementController.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatComposerSession.cs" Link="Chat\ChatComposerSession.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatFolderAccessController.cs" Link="Chat\ChatFolderAccessController.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Presentation\SandboxFolderAccessService.cs" Link="Presentation\SandboxFolderAccessService.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\IChatComposerFactory.cs" Link="Chat\IChatComposerFactory.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\ChatComposerFactory.cs" Link="Chat\ChatComposerFactory.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Chat\AskOpenClawConversation.cs" Link="Chat\AskOpenClawConversation.cs" />

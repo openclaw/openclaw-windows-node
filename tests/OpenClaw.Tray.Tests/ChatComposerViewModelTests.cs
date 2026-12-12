@@ -20,6 +20,39 @@ namespace OpenClaw.Tray.Tests;
 /// </summary>
 public sealed class ChatComposerViewModelTests
 {
+    [Fact]
+    public void FolderReferencePickerTargetsOriginDraftDeduplicatesAndCannotRestoreDiscardedDraft()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs(thread: MakeThread("first")));
+        var append = vm.CreateFolderReferenceAppender();
+        vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("second")));
+        append(@"D:\Work");
+        append(@"d:\work\");
+        Assert.Equal("", vm.Draft);
+        vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("first")));
+        Assert.Equal("", vm.Draft);
+        Assert.Equal(@"D:\Work", Assert.Single(vm.PendingFolderReferences));
+        var stale = vm.CreateFolderReferenceAppender();
+        vm.DiscardConversationDraft("first");
+        stale(@"D:\Late");
+        Assert.Equal("", vm.Draft);
+        Assert.Empty(vm.PendingFolderReferences);
+    }
+
+    [Fact]
+    public void FolderContextOnlyDraftRetainsMountAndRemovingReferenceDoesNotEditUserText()
+    {
+        using var vm = new ChatComposerViewModel(new RecordingUiDispatcher(), false);
+        vm.ApplyInputs(MakeInputs());
+        vm.CreateFolderReferenceAppender()(@"D:\Work");
+        Assert.True(vm.CanSend);
+        Assert.True(vm.HasUnsentConversationContent);
+        vm.SetDraft(@"My existing path: D:\Work");
+        vm.RemoveFolderReference(@"d:\WORK\");
+        Assert.Empty(vm.PendingFolderReferences);
+        Assert.Equal(@"My existing path: D:\Work", vm.Draft);
+    }
     private const string ReentrancyTimeoutVariable = "OPENCLAW_TRAY_TEST_REENTRANCY_TIMEOUT_SECONDS";
     // Hang guard for one event-driven step. A deadlocked drain never completes, so a
     // generous bound does not weaken these checks; it only absorbs scheduling latency.

@@ -10651,4 +10651,38 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Recherche de perles</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Claquement de pinces</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Remontée à la surface</value></data>
+  <data name="SharedFolders_Title" xml:space="preserve"><value>Autorisations de dossier enregistrées</value></data>
+  <data name="SharedFolders_AllChats" xml:space="preserve"><value>Toutes les conversations</value></data>
+  <data name="SharedFolders_Unavailable" xml:space="preserve"><value>Accès aux dossiers indisponible</value></data>
+  <data name="SharedFolders_Updated" xml:space="preserve"><value>Sandbox mis à jour · Voir</value></data>
+  <data name="SharedFolders_RemoveTitle" xml:space="preserve"><value>Supprimer l’accès au dossier ?</value></data>
+  <data name="SharedFolders_RemoveBody" xml:space="preserve"><value>L’agent perdra l’accès à ce dossier et à ses sous-dossiers dans toutes les conversations sur ce nœud Windows.</value></data>
+  <data name="SharedFolders_RemoveLimitations" xml:space="preserve"><value>Les commandes en cours ne seront pas arrêtées. Le contenu déjà consulté et les écritures antérieures ne peuvent pas être annulés.</value></data>
+  <data name="SharedFolders_RemoveConfirm" xml:space="preserve"><value>Supprimer l’accès</value></data>
+  <data name="SharedFolders_RemoveNamed" xml:space="preserve"><value>Supprimer l’accès partagé à {0}</value></data>
+  <data name="SharedFolders_ConfirmationRequired" xml:space="preserve"><value>La suppression de l’accès au dossier nécessite une confirmation dans la fenêtre de conversation.</value></data>
+  <data name="SharedFolders_MessagePaths" xml:space="preserve"><value>Chemins de dossiers du message ({0})</value></data>
+  <data name="SharedFolders_ContextNoAccess" xml:space="preserve"><value>Aucun accès enregistré. Envoyer ce chemin n’accorde aucun accès.</value></data>
+  <data name="SharedFolders_ContextHeading" xml:space="preserve"><value>Contexte des dossiers (chemins sur ce nœud Windows, sans transfert du contenu) :</value></data>
+  <data name="SharedFolders_ToolsOff" xml:space="preserve"><value>Les outils système sont désactivés</value></data>
+  <data name="SharedFolders_ContextIncluded" xml:space="preserve"><value>Le chemin de ce dossier accompagne votre message à l’envoi. Aucun contenu du dossier n’est transféré.</value></data>
+  <data name="SharedFolders_IncludeContext" xml:space="preserve"><value>Inclure le chemin du dossier à l’envoi</value></data>
+  <data name="SharedFolders_RemoveContext" xml:space="preserve"><value>Retirer du message (conserver l’accès partagé)</value></data>
+  <data name="SharedFolders_Error" xml:space="preserve"><value>Impossible de modifier l’accès aux dossiers</value></data>
+  <data name="SharedFolders_ShortScope" xml:space="preserve"><value>Accès en lecture et écriture · Toutes les conversations sur ce nœud Windows</value></data>
+  <data name="SharedFolders_Grant" xml:space="preserve"><value>Autoriser un dossier&#x2026;</value></data>
+  <data name="SharedFolders_GrantWrite" xml:space="preserve"><value>Autoriser la lecture et l’écriture</value></data>
+  <data name="SharedFolders_Manage" xml:space="preserve"><value>Gérer dans les paramètres Sandbox</value></data>
+  <data name="SharedFolders_ManageSystemTools" xml:space="preserve"><value>Gérer dans System tools</value></data>
+  <data name="SharedFolders_SettingsUnavailable" xml:space="preserve"><value>Impossible d’ouvrir les paramètres System tools. Ouvrez Autorisations dans les paramètres pour consulter System tools.</value></data>
+  <data name="SharedFolders_Scope" xml:space="preserve"><value>Lecture et écriture pour les nouveaux dossiers. S’applique à toutes les conversations et à tous les agents de ce nœud Windows, pas aux autres PC. La sélection ajoute une référence au brouillon sans l’envoyer. Les restrictions existantes sont conservées.</value></data>
+  <data name="SharedFolders_Inherited" xml:space="preserve"><value>{0}, hérité de {1}</value></data>
+  <data name="SharedFolders_Exceptions" xml:space="preserve"><value>Avec exceptions</value></data>
+  <data name="SharedFolders_More" xml:space="preserve"><value>+{0} autres</value></data>
+  <data name="SharedFolders_SavedOnly" xml:space="preserve"><value>Règle enregistrée pour les prochaines opérations concernées du nœud. Chaque opération est vérifiée séparément ; l’accès enregistré ne garantit pas la disponibilité de l’environnement d’exécution.</value></data>
+  <data name="SharedFolders_RuntimeRequired" xml:space="preserve"><value>L’accès aux dossiers nécessite un bac à sable Windows vérifié et des outils système activés. Consultez les paramètres Sandbox.</value></data>
+  <data name="SharedFolders_Revoke" xml:space="preserve"><value>Révoquer l’accès à ce dossier et à ses sous-dossiers dans toutes les conversations</value></data>
+  <data name="SharedFolders_Revoked" xml:space="preserve"><value>L’accès futur à ce dossier et à ses sous-dossiers est révoqué pour toutes les conversations de ce nœud. Le contenu déjà copié peut subsister. Les commandes en cours ne sont pas arrêtées et les écritures antérieures ne sont pas annulées.</value></data>
+  <data name="SharedFolders_Removed" xml:space="preserve"><value>Autorisations imbriquées supprimées ou refusées :&#10;{0}</value></data>
+  <data name="SharedFolders_Failed" xml:space="preserve"><value>Impossible d’enregistrer ou de vérifier l’accès au dossier : {0}</value></data>
 </root>

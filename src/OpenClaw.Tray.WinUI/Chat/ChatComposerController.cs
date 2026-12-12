@@ -284,7 +284,14 @@ internal sealed partial class ChatComposerController : IDisposable
         var thread = inputs.CurrentThread;
         var draft = _vm.Draft;
         var attachments = _vm.PendingAttachments;
+        var folders = _vm.PendingFolderReferences;
         var message = ChatComposerSubmissionPolicy.NormalizeMessage(draft);
+        if (folders.Count > 0)
+        {
+            var context = LocalizationHelper.GetString("SharedFolders_ContextHeading") + "\n" + string.Join("\n", folders);
+            // Gateway slash-command normalization also requires an ordinary-text prefix.
+            message = message.Length == 0 ? context : context + "\n\n" + message;
+        }
         if ((message.Length == 0 && attachments.Count == 0)
             || _vm.SlashDisplay.IsLoading
             || inputs.ConnectionState != "connected")
@@ -303,11 +310,12 @@ internal sealed partial class ChatComposerController : IDisposable
             sendStarted = true;
             generationAtStart = _generation;
             var submittedRevision = _vm.DraftRevision;
-            var submission = _vm.PrepareSubmission(submittedRevision, attachments);
+            var submission = _vm.PrepareSubmission(submittedRevision, attachments, folders);
             try
             {
                 accepted = await SendCoreAsync(
-                    thread.Id, thread.Title, message, attachments, submission.Take).ConfigureAwait(true);
+                    thread.Id, thread.Title, message, attachments, submission.Take,
+                    hasFolderContext: folders.Count > 0).ConfigureAwait(true);
                 if (accepted && !_disposed)
                     submission.Take();
                 return accepted;
@@ -387,7 +395,8 @@ internal sealed partial class ChatComposerController : IDisposable
         string? displayName,
         string message,
         IReadOnlyList<ChatAttachment> attachments,
-        Action? onAdmitted = null)
+        Action? onAdmitted = null,
+        bool hasFolderContext = false)
     {
         if (_disposed)
             return false;
@@ -435,7 +444,7 @@ internal sealed partial class ChatComposerController : IDisposable
         if (draft is not null)
             _placement?.ReportDraftSendStatus(draft.Key, null);
         if (_port.SupportsNativeLifecycle
-            && ChatLifecycleCommandParser.TryParse(message, attachments.Count > 0, out var command))
+            && ChatLifecycleCommandParser.TryParse(message, attachments.Count > 0 || hasFolderContext, out var command))
         {
             if (draft is not null)
             {

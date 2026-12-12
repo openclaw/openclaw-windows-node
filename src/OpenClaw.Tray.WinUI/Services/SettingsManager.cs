@@ -754,7 +754,14 @@ public class SettingsManager
     internal SettingsSnapshot CapturePresentationSnapshot()
     {
         lock (_saveLock)
-            return SettingsSnapshot.FromData(ToSettingsData(), _saveVersion);
+        {
+            var policy = SandboxPolicies.Capture();
+            return SettingsSnapshot.FromData(ToSettingsData(), _saveVersion) with
+            {
+                SandboxFolders = SandboxFolderSettings.FromData(policy.Settings),
+                SystemRunPolicyFingerprint = policy.Fingerprint,
+            };
+        }
     }
 
     private void PersistAndNotify(Action? edit)

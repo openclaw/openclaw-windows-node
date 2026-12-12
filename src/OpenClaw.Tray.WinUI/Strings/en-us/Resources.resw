@@ -10722,4 +10722,38 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="Chat_Run_Phrase_pearling" xml:space="preserve"><value>Pearling</value></data>
   <data name="Chat_Run_Phrase_snapping" xml:space="preserve"><value>Snapping</value></data>
   <data name="Chat_Run_Phrase_surfacing" xml:space="preserve"><value>Surfacing</value></data>
+  <data name="SharedFolders_Title" xml:space="preserve"><value>Saved folder permissions</value></data>
+  <data name="SharedFolders_AllChats" xml:space="preserve"><value>All chats</value></data>
+  <data name="SharedFolders_Unavailable" xml:space="preserve"><value>Folder access unavailable</value></data>
+  <data name="SharedFolders_Updated" xml:space="preserve"><value>Sandbox updated · View</value></data>
+  <data name="SharedFolders_RemoveTitle" xml:space="preserve"><value>Remove folder access?</value></data>
+  <data name="SharedFolders_RemoveBody" xml:space="preserve"><value>The agent will lose access to this folder and its subfolders across all chats on this Windows node.</value></data>
+  <data name="SharedFolders_RemoveLimitations" xml:space="preserve"><value>Already-running commands will not stop. Previously accessed content and earlier writes cannot be undone.</value></data>
+  <data name="SharedFolders_RemoveConfirm" xml:space="preserve"><value>Remove access</value></data>
+  <data name="SharedFolders_RemoveNamed" xml:space="preserve"><value>Remove shared access to {0}</value></data>
+  <data name="SharedFolders_ConfirmationRequired" xml:space="preserve"><value>Folder access removal requires confirmation in the chat window.</value></data>
+  <data name="SharedFolders_MessagePaths" xml:space="preserve"><value>Message folder paths ({0})</value></data>
+  <data name="SharedFolders_ContextNoAccess" xml:space="preserve"><value>No saved access. Sending this path does not grant access.</value></data>
+  <data name="SharedFolders_ContextHeading" xml:space="preserve"><value>Folder context (paths on this Windows node, no contents uploaded):</value></data>
+  <data name="SharedFolders_ToolsOff" xml:space="preserve"><value>System tools are off</value></data>
+  <data name="SharedFolders_ContextIncluded" xml:space="preserve"><value>This folder path accompanies your message when you send. No folder contents are uploaded.</value></data>
+  <data name="SharedFolders_IncludeContext" xml:space="preserve"><value>Include folder path when sending</value></data>
+  <data name="SharedFolders_RemoveContext" xml:space="preserve"><value>Remove from message (keep shared access)</value></data>
+  <data name="SharedFolders_Error" xml:space="preserve"><value>Folder access could not be updated</value></data>
+  <data name="SharedFolders_ShortScope" xml:space="preserve"><value>Read &amp; write access · Across all chats on this Windows node</value></data>
+  <data name="SharedFolders_Grant" xml:space="preserve"><value>Grant folder access&#x2026;</value></data>
+  <data name="SharedFolders_GrantWrite" xml:space="preserve"><value>Grant Read &amp; write</value></data>
+  <data name="SharedFolders_Manage" xml:space="preserve"><value>Manage in Sandbox settings</value></data>
+  <data name="SharedFolders_ManageSystemTools" xml:space="preserve"><value>Manage in System tools</value></data>
+  <data name="SharedFolders_SettingsUnavailable" xml:space="preserve"><value>System tools settings could not be opened. Open Permissions in Settings to review System tools.</value></data>
+  <data name="SharedFolders_Scope" xml:space="preserve"><value>Read &amp; write access for new folders. Applies across all chats and agents on this Windows node, not other PCs. Selection adds an unsent draft reference. Existing restrictions stay unchanged.</value></data>
+  <data name="SharedFolders_Inherited" xml:space="preserve"><value>{0} via {1}</value></data>
+  <data name="SharedFolders_Exceptions" xml:space="preserve"><value>Has exceptions</value></data>
+  <data name="SharedFolders_More" xml:space="preserve"><value>+{0} more</value></data>
+  <data name="SharedFolders_SavedOnly" xml:space="preserve"><value>Saved policy for subsequent applicable node operations. Each operation is admitted separately; saved access does not prove runtime availability.</value></data>
+  <data name="SharedFolders_RuntimeRequired" xml:space="preserve"><value>Folder grants require verified Windows sandbox support and System tools enabled. Check Sandbox settings.</value></data>
+  <data name="SharedFolders_Revoke" xml:space="preserve"><value>Revoke access to this folder and its subfolders across all chats</value></data>
+  <data name="SharedFolders_Revoked" xml:space="preserve"><value>Future access to this folder and its subfolders revoked across all chats on this node. Previously copied content may remain. Already-running commands are not stopped; prior writes are not undone.</value></data>
+  <data name="SharedFolders_Removed" xml:space="preserve"><value>Nested grants removed or denied:&#10;{0}</value></data>
+  <data name="SharedFolders_Failed" xml:space="preserve"><value>Folder access could not be saved or verified: {0}</value></data>
 </root>
