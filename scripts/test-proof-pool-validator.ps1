@@ -448,7 +448,8 @@ try {
         '& "C:\Program Files\MSVS\vstest.console.exe" .\artifacts\Example.Tests.dll',
         "Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'",
         "Start-Process .\tools\vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'",
-        "pwsh -NoProfile -Command `"Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'`""
+        "pwsh -NoProfile -Command `"Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'`"",
+        "& (Get-Command ('do'+'tnet')) test"
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
         $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
