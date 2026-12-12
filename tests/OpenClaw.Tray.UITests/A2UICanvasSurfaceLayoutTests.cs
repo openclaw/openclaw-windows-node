@@ -45,6 +45,26 @@ public sealed class A2UICanvasSurfaceLayoutTests
             _ui.Container.UpdateLayout();
         });
         await _ui.YieldToRenderAsync();
+        if (keptTabSelected)
+        {
+            // TabView parents the selected scroller on a later layout pass.
+            // One yield is not always enough.
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                var attached = false;
+                await _ui.RunOnUIAsync(() =>
+                {
+                    _ui.Container.UpdateLayout();
+                    attached = VisualTreeHelper.GetParent(kept) is not null;
+                });
+                if (attached)
+                {
+                    break;
+                }
+
+                await _ui.YieldToRenderAsync();
+            }
+        }
 
         await _ui.RunOnUIAsync(() =>
         {
