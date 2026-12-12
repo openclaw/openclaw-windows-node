@@ -141,9 +141,11 @@ public static class AutoStartManager
     /// <remarks>
     /// See <see cref="AutoStartReconciliation.ResolveAfterFailedChangeAsync"/> for the
     /// policy. Unpackaged builds read the registry, scheduled task and installer Startup
-    /// shortcut directly after a failed On. A failed Off keeps Off even when the shortcut,
-    /// Run key or task survived, so a later settings save cannot register a logon task;
-    /// later saves retry the removal and launch reconciliation retries the shortcut.
+    /// shortcut directly after a failed On. A failed Off stays Off when the logon task
+    /// and Run key are gone, even if the installer shortcut survived, so a later save
+    /// retries that shortcut and does not register a task. A task or Run key that is
+    /// still present stays On, so Settings does not show Off while Windows still starts
+    /// the app. Turning the toggle off again retries removal.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {
@@ -160,7 +162,9 @@ public static class AutoStartManager
                     requested,
                     IsUnpackagedRegistrationPresent,
                     () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName));
-                if (!requested)
+                if (!requested && enabled)
+                    Logger.Warn($"Windows startup is still registered. Turn Start with Windows off again to retry removal: {failure.Message}");
+                else if (!requested)
                     Logger.Warn($"Keeping auto-start off; the next settings save retries startup cleanup and the next launch retries the installer shortcut: {failure.Message}");
                 return enabled;
             });
