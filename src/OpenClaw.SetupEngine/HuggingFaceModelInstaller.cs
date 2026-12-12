@@ -533,6 +533,20 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                     $"The Hugging Face response declared {declaredLength} bytes; expected {artifact.SizeBytes} bytes.");
             }
 
+            // A 200 with no length is not proof of a full file. Verify the body
+            // beside the partial so a short response cannot erase resume progress.
+            if (response.Content.Headers.ContentLength is null && resumeOffset > 0)
+            {
+                await ReplaceVerifiedPartialFromUnlengthedBodyAsync(
+                        artifact,
+                        partial,
+                        response,
+                        progress,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
             resumeOffset = 0;
             partial.SetLength(0);
             hash.GetHashAndReset();
@@ -588,6 +602,91 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         }
 
         Report(progress, completed, artifact.SizeBytes);
+    }
+
+    private async Task ReplaceVerifiedPartialFromUnlengthedBodyAsync(
+        PinnedArtifact artifact,
+        FileStream partial,
+        HttpResponseMessage response,
+        IProgress<HuggingFaceModelInstallProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        string incomingPath = partial.Name + ".incoming-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await using var incoming = new FileStream(
+                incomingPath,
+                FileMode.CreateNew,
+                FileAccess.ReadWrite,
+                FileShare.None,
+                BufferSize,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            var buffer = new byte[BufferSize];
+            long completed = 0;
+            long lastReported = 0;
+            Report(progress, completed, artifact.SizeBytes);
+            while (true)
+            {
+                int read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+
+                completed += read;
+                if (completed > artifact.SizeBytes)
+                {
+                    throw new HuggingFaceModelInstallException(
+                        "The Hugging Face response exceeded the pinned model size.");
+                }
+
+                hash.AppendData(buffer, 0, read);
+                await incoming.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                if (completed - lastReported >= ProgressIntervalBytes)
+                {
+                    Report(progress, completed, artifact.SizeBytes);
+                    lastReported = completed;
+                }
+            }
+
+            await incoming.FlushAsync(cancellationToken).ConfigureAwait(false);
+            incoming.Flush(flushToDisk: true);
+            if (completed != artifact.SizeBytes)
+            {
+                throw new HuggingFaceModelInstallException(
+                    $"The Hugging Face response contained {completed} bytes; expected {artifact.SizeBytes} bytes.");
+            }
+
+            string actualHash = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Convert.FromHexString(actualHash),
+                    Convert.FromHexString(artifact.Sha256.Value)))
+            {
+                throw new HuggingFaceModelInstallException(
+                    "The Hugging Face model SHA-256 digest did not match its pin.");
+            }
+
+            incoming.Position = 0;
+            partial.SetLength(0);
+            partial.Position = 0;
+            await incoming.CopyToAsync(partial, BufferSize, cancellationToken).ConfigureAwait(false);
+            await partial.FlushAsync(cancellationToken).ConfigureAwait(false);
+            partial.Flush(flushToDisk: true);
+            Report(progress, completed, artifact.SizeBytes);
+        }
+        finally
+        {
+            if (File.Exists(incomingPath))
+            {
+                try
+                {
+                    File.Delete(incomingPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
     }
 
     private static async Task HashExistingPartialAsync(
