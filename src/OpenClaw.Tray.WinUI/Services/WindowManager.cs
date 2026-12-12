@@ -77,6 +77,13 @@ internal sealed class WindowManager : IWindowManager
     private ConnectionStatusWindow? _connectionStatusWindow;
     private SetupWindow? _setupWindow;
     private OpenClaw.SetupEngine.UI.SetupReadyWindow? _readyWindow;
+    private int _openReadyWindows;
+
+    /// <summary>True while a setup completion window holds a readiness proof bound to the Gateway config revision.</summary>
+    public bool IsNativeSetupCompletionOpen => Volatile.Read(ref _openReadyWindows) > 0;
+
+    /// <summary>Raised on the UI thread after a setup completion window closes.</summary>
+    public event EventHandler? NativeSetupCompletionClosed;
     private OpenClaw.SetupEngine.UI.SetupLoadingWindow? _restartProgressWindow;
     private Func<CancellationToken, Task<SetupVerifiedNativeRoute>>? _readyVerification;
     private SetupReadyObservation? _readyObservation;
@@ -309,9 +316,18 @@ internal sealed class WindowManager : IWindowManager
         }
         _readyProof = proof;
         _readyVerification = verify;
-        var ready = EnsureReadyWindow();
-        ready.ShowPreparing();
-        ready.Activate();
+        var created = _readyWindow is not { IsClosed: false };
+        try
+        {
+            var ready = EnsureReadyWindow();
+            ready.ShowPreparing();
+            ready.Activate();
+        }
+        catch (Exception error) when (created && error is COMException or InvalidOperationException)
+        {
+            CloseUnpresentedReadyWindow();
+            throw;
+        }
         return Task.CompletedTask;
     }
 
@@ -320,10 +336,24 @@ internal sealed class WindowManager : IWindowManager
     public void ShowNativeSetupStartupProgress()
     {
         if (_isShuttingDown) return;
+        var created = _readyWindow is not { IsClosed: false };
         try { EnsureReadyWindow().Activate(); }
         catch (Exception error) when (error is COMException or InvalidOperationException)
         {
             Logger.Warn($"Early setup progress could not be shown ({error.GetType().Name}). Handoff will retry presentation.");
+            if (created) CloseUnpresentedReadyWindow();
+        }
+    }
+
+    // A completion window that never appeared cannot be closed by the user, yet it would hold the
+    // Gateway file-policy write deferral (IsNativeSetupCompletionOpen) until the app exits.
+    private void CloseUnpresentedReadyWindow()
+    {
+        if (_readyWindow is not { IsClosed: false } window) return;
+        try { window.Close(); }
+        catch (Exception error) when (error is COMException or InvalidOperationException)
+        {
+            Logger.Warn($"Unpresented setup completion window could not be closed ({error.GetType().Name}).");
         }
     }
 
@@ -406,15 +436,20 @@ internal sealed class WindowManager : IWindowManager
             gatewayId => _callbacks.GetGatewayRegistry()?.GetById(gatewayId),
             collectLogs: ShowSetupDiagnosticsAsync);
         _readyWindow = ready;
+        Interlocked.Increment(ref _openReadyWindows);
         ObserveMainWindowVisibility(ready);
         ready.Closed += (_, _) =>
         {
-            if (!ReferenceEquals(_readyWindow, ready)) return;
-            _readyObservation?.Dispose();
-            _readyObservation = null;
-            _readyWindow = null;
-            _readyProof = null;
-            _readyVerification = null;
+            Interlocked.Decrement(ref _openReadyWindows);
+            if (ReferenceEquals(_readyWindow, ready))
+            {
+                _readyObservation?.Dispose();
+                _readyObservation = null;
+                _readyWindow = null;
+                _readyProof = null;
+                _readyVerification = null;
+            }
+            NativeSetupCompletionClosed?.Invoke(this, EventArgs.Empty);
         };
         _callbacks.ApplyTheme(ready);
         return ready;

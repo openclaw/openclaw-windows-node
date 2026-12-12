@@ -1135,11 +1135,15 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         _connectionManager.OperatorClientChanged += OnOperatorClientChanged;
         _connectionManager.StateChanged += OnManagerStateChanged;
         var fileAccessConnection = _connectionManager;
+        var fileAccessWindows = _windowManager;
         _gatewayFileAccessSync = new GatewayFileAccessPolicySync(
             () => GatewayClient,
             () => fileAccessConnection.CurrentSnapshot,
             () => _nodeService?.FileCommandsEnforceSandbox(),
-            appLogger);
+            appLogger,
+            isWriteDeferred: () => fileAccessWindows?.IsNativeSetupCompletionOpen == true);
+        if (fileAccessWindows is not null)
+            fileAccessWindows.NativeSetupCompletionClosed += (_, _) => _gatewayFileAccessSync?.RequestSync();
         _localAiGatewayLifecycle.Attach(_connectionManager, _localAiRuntime);
         _gatewayDirectConnectService = new GatewayDirectConnectService(
             _connectionManager,
