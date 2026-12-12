@@ -965,7 +965,13 @@ Focused `CompleteVerifiedAsync` retains isolated ownership through its explicit
 restart and replaces the separate CLI health connection with `health {}` on
 `NativeGatewaySetupConnection`. After the runtime-owned restart, per-handshake
 provenance checks, typed startup retries and health share the remaining admission
-budget. Restart retains its existing bound and outer completion deadline. Exact-model
+budget. Operator admission and `health.ok` do not establish core startup readiness:
+when authenticated `health {}` reports `coreReady`, finalization polls until it
+is true. False remains pending within that same deadline; a non-boolean value
+rejects finalization. Gateways that predate the field (for example `2026.11.1`)
+keep the prior contract, where exact-model verification alone decides
+availability. Restart retains its
+existing bound and outer completion deadline. Exact-model
 verification keeps its existing bound and must use the same authenticated
 generation as health; reconciliation cannot replace that generation before
 publication. Configuration, selected model, agent, session and signing identity
