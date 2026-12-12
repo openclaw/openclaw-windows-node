@@ -16,8 +16,7 @@ public sealed record LlamaRuntimeVariant
         IReadOnlyList<PinnedArtifact> artifacts,
         string? releaseTag = null,
         IReadOnlyList<LlamaRuntimeFile>? requiredFiles = null,
-        string family = "llama.cpp",
-        bool requiresDriverCudaMinorVersion = false)
+        string family = "llama.cpp")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(cudaVersion);
@@ -42,21 +41,12 @@ public sealed record LlamaRuntimeVariant
         ReleaseTag = releaseTag ?? LlamaRuntimeCatalog.ReleaseTag;
         RequiredFiles = requiredFiles ?? [];
         Family = family;
-        RequiresDriverCudaMinorVersion = requiresDriverCudaMinorVersion;
     }
 
     public string Id { get; }
     public string Family { get; }
     public Architecture Architecture { get; }
     public Version CudaVersion { get; }
-    /// <summary>
-    /// True when the display driver must report at least this runtime's CUDA
-    /// <c>major.minor</c>, not just its major version. A runtime built against a newer
-    /// CUDA minor than the driver supports fails when llama-server loads it, so such a
-    /// runtime is gated before install. The runtimes pinned before CUDA 13.5 were
-    /// qualified on the major version alone and keep that rule.
-    /// </summary>
-    public bool RequiresDriverCudaMinorVersion { get; }
     public IReadOnlyList<PinnedArtifact> Artifacts { get; }
     public IReadOnlyList<LlamaRuntimeFile> RequiredFiles { get; }
     /// <summary>

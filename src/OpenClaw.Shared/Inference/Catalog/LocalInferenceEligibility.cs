@@ -28,11 +28,6 @@ public enum LocalInferenceEligibilityFailureCode
     InsufficientSystemMemory = 6,
     InsufficientDiskSpace = 7,
     ModelNotQualifiedForDevice = 8,
-    /// <summary>
-    /// The driver supports the runtime's CUDA major version but an older minor version
-    /// than the runtime was built against. Updating the NVIDIA driver resolves it.
-    /// </summary>
-    DriverCudaVersionTooOld = 9,
 }
 
 /// <summary>Reports eligibility, the selected plan when available, and capacity evidence for presentation.</summary>
@@ -111,13 +106,9 @@ public static class LocalInferenceEligibility
             if (installed.CanInstall)
                 return installed;
         }
-        // Both failures are about the default recipe, not about the device: the SKU has
-        // no recommendation, or the recommended recipe's runtime needs a newer driver
-        // than the one installed. A model configured earlier may still run as it is.
-        bool onlyTheDefaultIsUnavailable =
-            device.SelectionFailureCode == LocalInferenceSelectionFailureCode.NotRecommendedForSku ||
-            device.FailureCode == LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;
-        if (device.CanInstall || !onlyTheDefaultIsUnavailable || string.IsNullOrWhiteSpace(configuredModelId))
+        if (device.CanInstall ||
+            device.SelectionFailureCode != LocalInferenceSelectionFailureCode.NotRecommendedForSku ||
+            string.IsNullOrWhiteSpace(configuredModelId))
         {
             return device;
         }
@@ -288,8 +279,7 @@ public static class LocalInferenceEligibility
                 freeMemoryBytes);
         }
 
-        DriverCudaSupport cudaSupport = LocalInferenceQualificationPolicy.GetDriverCudaSupport(gpu, runtime);
-        if (cudaSupport == DriverCudaSupport.MajorTooLow)
+        if (gpu.CudaMajorVersion < runtime.CudaVersion.Major)
         {
             return UnsupportedCandidate(
                 gpu,
@@ -303,20 +293,6 @@ public static class LocalInferenceEligibility
             return UnsupportedCandidate(
                 gpu,
                 LocalInferenceEligibilityFailureCode.InsufficientGpuMemory,
-                totalMemoryBytes,
-                freeMemoryBytes);
-        }
-
-        // Checked after capacity: a driver update is only worth asking for on a GPU
-        // that can hold the model once it is updated.
-        if (cudaSupport != DriverCudaSupport.Supported)
-        {
-            return UnsupportedCandidate(
-                gpu,
-                // An unread minor version is a missing fact, not proof of an old driver.
-                cudaSupport == DriverCudaSupport.MinorUnknown
-                    ? LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete
-                    : LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld,
                 totalMemoryBytes,
                 freeMemoryBytes);
         }

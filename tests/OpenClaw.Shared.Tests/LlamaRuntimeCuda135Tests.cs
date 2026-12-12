@@ -1,16 +1,13 @@
-using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
 using RuntimeArchitecture = System.Runtime.InteropServices.Architecture;
 
 namespace OpenClaw.Shared.Tests;
 
 /// <summary>
-/// Pins the CUDA 13.5 llama.cpp runtime family that Inkling 2 Mini runs on, and the
-/// CUDA driver version the probe reports for its major.minor gate.
+/// Pins the CUDA 13.5 llama.cpp runtime family that Inkling 2 Mini runs on.
 /// </summary>
 public class LlamaRuntimeCuda135Tests
 {
-    private const long GiB = 1024L * 1024 * 1024;
     private const string Family = LlamaRuntimeCatalog.Cuda135RuntimeFamily;
     private const string ReleaseCommit = "c0bdc415ba4e845d6d26dc952148a2be50bd4201";
 
@@ -30,7 +27,6 @@ public class LlamaRuntimeCuda135Tests
         Assert.Equal("llama.cpp-cuda13.5", runtime.Family);
         Assert.Equal("b13075", runtime.ReleaseTag);
         Assert.Equal(new Version(13, 5), runtime.CudaVersion);
-        Assert.True(runtime.RequiresDriverCudaMinorVersion);
         Assert.Same(runtime, LlamaRuntimeCatalog.FindInstalled(runtime.Id));
         Assert.DoesNotContain(runtime, LlamaRuntimeCatalog.Variants);
     }
@@ -116,7 +112,7 @@ public class LlamaRuntimeCuda135Tests
     }
 
     [Fact]
-    public void ExistingRuntimes_AreUnchangedAndGateOnTheCudaMajorVersionOnly()
+    public void ExistingRuntimes_AreUnchanged()
     {
         Assert.Equal(LlamaRuntimeCatalog.X64RuntimeId, LlamaRuntimeCatalog.Find(RuntimeArchitecture.X64)!.Id);
         Assert.Equal(LlamaRuntimeCatalog.Arm64RuntimeId, LlamaRuntimeCatalog.Find(RuntimeArchitecture.Arm64)!.Id);
@@ -135,11 +131,7 @@ public class LlamaRuntimeCuda135Tests
             LlamaRuntimeCatalog.FindInstalled("b10655-cuda13-x64")!,
             LlamaRuntimeCatalog.FindInstalled("b11026-cuda13-arm64")!,
         ];
-        Assert.All(existing, runtime =>
-        {
-            Assert.False(runtime.RequiresDriverCudaMinorVersion, runtime.Id);
-            Assert.NotEqual(Family, runtime.Family);
-        });
+        Assert.All(existing, runtime => Assert.NotEqual(Family, runtime.Family));
         Assert.All(LlamaRuntimeCatalog.Variants, runtime => Assert.Equal(LlamaRuntimeCatalog.ReleaseTag, runtime.ReleaseTag));
     }
 
@@ -149,64 +141,6 @@ public class LlamaRuntimeCuda135Tests
         Assert.Equal(
             new[] { LocalModelCatalog.Inkling2MiniIq3XxsModelId, LocalModelCatalog.Inkling2MiniQ4KXlModelId },
             LocalModelCatalog.Models.Where(model => model.RuntimeFamily == Family).Select(model => model.Id));
-    }
-
-    [Theory]
-    [InlineData(13050, 13, 5)]
-    [InlineData(13040, 13, 4)]
-    [InlineData(13000, 13, 0)]
-    [InlineData(12080, 12, 8)]
-    [InlineData(14010, 14, 1)]
-    public void ParseCudaDriverVersion_SplitsMajorAndMinor(int encoded, int major, int minor)
-    {
-        Assert.Equal((major, minor), NvcudaDriver.ParseCudaDriverVersion(encoded));
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    [InlineData(int.MinValue)]
-    public void ParseCudaDriverVersion_RejectsANonPositiveVersion(int encoded)
-    {
-        Assert.Null(NvcudaDriver.ParseCudaDriverVersion(encoded));
-    }
-
-    [Fact]
-    public void Probe_CopiesTheDriverMajorAndMinorVersionOntoEveryGpu()
-    {
-        var reader = new VersionedCudaDeviceReader { DeviceCount = 2, CudaVersion = (13, 5) };
-
-        HostHardwareInfo hardware = new CudaHostHardwareProbe(reader).Probe();
-
-        Assert.Equal(2, hardware.Gpus.Count);
-        Assert.All(hardware.Gpus, gpu =>
-        {
-            Assert.Equal(13, gpu.CudaMajorVersion);
-            Assert.Equal(5, gpu.CudaMinorVersion);
-        });
-    }
-
-    [Fact]
-    public void Probe_CopiesTheDriverVersionOntoAnUnidentifiedGpu()
-    {
-        var reader = new VersionedCudaDeviceReader { CudaVersion = (13, 5), HasDeviceHandle = false };
-
-        GpuInfo gpu = Assert.Single(new CudaHostHardwareProbe(reader).Probe().Gpus);
-
-        Assert.Equal(CudaHostHardwareProbe.UnidentifiedGpuName, gpu.Name);
-        Assert.Equal(13, gpu.CudaMajorVersion);
-        Assert.Equal(5, gpu.CudaMinorVersion);
-    }
-
-    [Fact]
-    public void Probe_UnreadableDriverVersionLeavesBothPartsUnknown()
-    {
-        var reader = new VersionedCudaDeviceReader { CudaVersion = null };
-
-        GpuInfo gpu = Assert.Single(new CudaHostHardwareProbe(reader).Probe().Gpus);
-
-        Assert.Null(gpu.CudaMajorVersion);
-        Assert.Null(gpu.CudaMinorVersion);
     }
 
     private static void AssertReleaseArtifact(PinnedArtifact artifact, string file, long size, string sha)
@@ -221,26 +155,5 @@ public class LlamaRuntimeCuda135Tests
         Assert.Equal(
             $"https://github.com/ggml-org/llama.cpp/releases/download/b13075/{file}",
             artifact.DownloadUri.AbsoluteUri);
-    }
-
-    private sealed class VersionedCudaDeviceReader : ICudaDeviceReader
-    {
-        public int DeviceCount { get; init; } = 1;
-        public (int Major, int Minor)? CudaVersion { get; init; }
-        public bool HasDeviceHandle { get; init; } = true;
-
-        public CudaDriverAvailability TryInitialize() => CudaDriverAvailability.Ready;
-
-        public int? TryReadDeviceCount() => DeviceCount;
-
-        public (int Major, int Minor)? TryReadCudaVersion() => CudaVersion;
-
-        public int? TryReadDeviceHandle(int ordinal) => HasDeviceHandle ? ordinal : null;
-
-        public string? TryReadDeviceName(int device) => "NVIDIA GeForce RTX 5080";
-
-        public string? TryReadDeviceUuid(int device) => $"GPU-versioned-{device}";
-
-        public (long FreeBytes, long TotalBytes)? TryReadMemoryInfo(int device) => (16 * GiB, 16 * GiB);
     }
 }

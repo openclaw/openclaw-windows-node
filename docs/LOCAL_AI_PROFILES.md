@@ -9,7 +9,7 @@ apply to every local model provider you can configure on a Gateway.
 | Component | Managed support |
 | --- | --- |
 | Windows architecture | A cataloged native runtime for x64 or ARM64, with a model profile offered for that architecture. Some profiles, including experimental Bonsai 2, are x64-only. |
-| GPU and driver | A compatible NVIDIA GPU with a working driver that exposes the required CUDA capability. Inkling 2 Mini's runtime needs a driver with CUDA 13.5 support. Having an NVIDIA GPU alone does not guarantee that a model fits. |
+| GPU and driver | A compatible NVIDIA GPU with a working driver that exposes the required CUDA capability. Having an NVIDIA GPU alone does not guarantee that a model fits. |
 | Intel Arc, AMD and other non-NVIDIA GPUs | Not supported by this managed setup. Installing an NVIDIA driver does not add support for these GPUs. |
 | CPU-only or Vulkan execution | No managed fallback is provided. |
 | Memory and disk | Enough GPU memory, system RAM and installation space for the selected model and context profile. These requirements vary by profile; the Bonsai figures below are not universal Local AI minimums. |
@@ -27,10 +27,7 @@ and try setup again. A failed or incomplete probe is different from unsupported
 hardware: when Companion cannot read required GPU, memory or disk facts, it
 keeps **Recheck** available rather than treating the result as definitive.
 Resolve the reported problem and recheck; memory or disk shortages need the
-specific resources named by the explanation. When a model's runtime needs a
-newer CUDA version than the installed NVIDIA driver supports, the explanation
-names the model and the CUDA version. Update the NVIDIA driver, then use
-**Recheck**. This is a driver update, not unsupported hardware.
+specific resources named by the explanation.
 
 ## Installing managed Local AI
 
@@ -81,8 +78,8 @@ CUDA facts determine GPU capacity. Free VRAM indicates a busy GPU and never
 causes an automatic model downgrade. Unknown required facts remain retryable.
 Existing installed receipts do not require download space again. Explicit model
 requests and installed receipts are not silently switched to another model.
-RTX Spark keeps its per-adapter SKU recommendations; with a CUDA 13.5 driver
-the 32 GB SKU recommends [Inkling 2 Mini](#inkling-2-mini-profiles).
+RTX Spark keeps its per-adapter SKU recommendations; the 32 GB SKU recommends
+[Inkling 2 Mini](#inkling-2-mini-profiles).
 
 ## Changing the model
 
@@ -167,14 +164,7 @@ So both reserves hold. The larger reserve keeps more room for a discrete GPU
 that also drives the display, so a 16 GB card runs 65,536 tokens, while the
 32 GB RTX Spark and 24 GB cards run 131,072.
 
-Inkling 2 Mini runs on the [CUDA 13.5 runtime](#cuda-135-runtime), so it
-needs an NVIDIA driver that supports CUDA 13.5. With
-a driver that supports only an older CUDA 13 version, such as 13.4, the model
-is not offered and the PC keeps the defaults and model list it had before
-Inkling 2 Mini: a 16 GB discrete GPU defaults to Bonsai 2, and the 32 GB RTX
-Spark has no recommended model (a discrete GPU beside it gets its own default).
-Explicitly choosing Inkling 2 Mini on such a driver explains that the NVIDIA
-driver needs an update.
+Inkling 2 Mini runs on the [CUDA 13.5 runtime](#cuda-135-runtime).
 
 ## CUDA 13.5 runtime
 
@@ -184,9 +174,11 @@ for discrete GPUs, ARM64 for RTX Spark. The runtime of the other catalog models
 (b11320) predates Inkling 2 Mini's architecture, and those models keep their
 existing runtimes. b13075 is the release the v0.76 Inkling 2 Mini recipe names.
 
-A model on this runtime needs an NVIDIA driver that supports CUDA 13.5. With an
-older driver, the model is not offered, and an explicit request explains that
-the NVIDIA driver needs an update. A separate CUDA Toolkit is still not
+This build runs on any NVIDIA driver Local AI already supports. Under CUDA
+minor version compatibility, CUDA 13.x applications run on drivers 580 and
+newer (see the CUDA 13.5 release notes), and Local AI already requires a driver
+615 or newer with CUDA 13 support. Inkling 2 Mini therefore qualifies like any
+other model, with no extra driver check. A separate CUDA Toolkit is still not
 required.
 
 ## Experimental Bonsai 2 profile

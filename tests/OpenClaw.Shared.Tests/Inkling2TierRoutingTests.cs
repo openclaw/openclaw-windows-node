@@ -78,66 +78,6 @@ public class Inkling2TierRoutingTests
         Assert.Null(result.Plan);
     }
 
-    [Theory]
-    [InlineData(4)]
-    [InlineData(null)]
-    public void Spark32GbSkuOnADriverBelowCuda135_HasNoRecommendationAsBeforeInkling(int? cudaMinor)
-    {
-        // Without the recipe's runtime, the 32 GB SKU keeps its earlier behavior: no
-        // recommended model, and a picker that lists everything that qualifies.
-        HostHardwareInfo hardware = Host(RuntimeArchitecture.Arm64, Spark(30, cudaMinor));
-
-        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
-        LocalInferenceEligibilityResult availability =
-            LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, configuredModelId: null);
-
-        Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
-        Assert.Equal(LocalInferenceSelectionFailureCode.NotRecommendedForSku, result.SelectionFailureCode);
-        Assert.Null(result.Plan);
-        Assert.False(availability.CanInstall);
-        Assert.Equal(LocalInferenceSelectionFailureCode.NotRecommendedForSku, availability.SelectionFailureCode);
-        string[] offered = OfferedModelIds(hardware);
-        Assert.NotEmpty(offered);
-        Assert.Equal(QualifyingModelIds(hardware), offered);
-        Assert.DoesNotContain(offered, LocalModelCatalog.IsInkling2Mini);
-    }
-
-    [Fact]
-    public void Spark32GbSkuBesideADiscreteGpuOnACuda134Driver_DefaultsToTheDiscreteGpusGenericPick()
-    {
-        HostHardwareInfo hardware = Host(
-            RuntimeArchitecture.Arm64,
-            Spark(30, cudaMinor: 4),
-            Discrete(32 * GiB, cudaMinor: 4, stableId: "GPU-5090"));
-        LocalInferencePlan? discreteOnly = LocalInferenceSelector
-            .Select(Host(RuntimeArchitecture.Arm64, Discrete(32 * GiB, cudaMinor: 4, stableId: "GPU-5090")))
-            .Plan;
-
-        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
-
-        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, discreteOnly?.Model.Id);
-        Assert.Equal(discreteOnly?.Model.Id, result.Plan?.Model.Id);
-        Assert.Equal(discreteOnly?.Profile.Id, result.Plan?.Profile.Id);
-        Assert.Null(result.Plan?.BoundGpuStableId);
-        Assert.Equal("GPU-5090", result.SelectedGpu?.StableId);
-        Assert.Equal(QualifyingModelIds(hardware), OfferedModelIds(hardware));
-    }
-
-    [Fact]
-    public void Spark32GbSkuOnACuda134Driver_KeepsAConfiguredModelThatStillRuns()
-    {
-        HostHardwareInfo hardware = Host(RuntimeArchitecture.Arm64, Spark(30, cudaMinor: 4));
-
-        LocalInferenceEligibilityResult result = LocalInferenceEligibility.EvaluateForConfiguredAvailability(
-            hardware,
-            LocalModelCatalog.Qwen27BModelId);
-
-        Assert.True(result.CanInstall);
-        Assert.Equal(LocalModelCatalog.Qwen27BModelId, result.Plan?.Model.Id);
-        Assert.Equal(LlamaRuntimeCatalog.Arm64RuntimeId, result.Plan?.Runtime.Id);
-    }
-
     [Fact]
     public void Discrete16GiB_DefaultsToIq3XxsAtTheReducedProfile()
     {
@@ -153,31 +93,17 @@ public class Inkling2TierRoutingTests
     }
 
     [Fact]
-    public void Discrete16GiBOnACuda134Driver_FallsBackToBonsai()
+    public void Arm64NonSparkGpuWhereNothingFits_FallsBackToTheSmallestDownloadWithTheMemoryReason()
     {
-        LocalInferenceEligibilityResult result =
-            LocalInferenceEligibility.Evaluate(Host(RuntimeArchitecture.X64, Discrete(16 * GiB, cudaMinor: 4)));
-
-        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, result.Plan?.Model.Id);
-    }
-
-    [Theory]
-    [InlineData(8)]
-    [InlineData(16)]
-    public void Arm64NonSparkGpuOnACuda134DriverWhereNothingFits_KeepsTheFallbackFromBeforeInkling(long totalGiB)
-    {
-        // On ARM64 Inkling 2 Mini UD-IQ3_XXS is the smallest download, but a driver below
-        // CUDA 13.5 cannot load its runtime. The no-fit fallback must not name it (which
-        // would also turn the 16 GiB reason into a driver update): it stays the smallest
-        // model the driver can run, with the GPU memory reason.
+        // On ARM64 (no Bonsai) Inkling 2 Mini UD-IQ3_XXS is the smallest download, so the
+        // unchanged no-fit fallback names it, with the GPU memory reason.
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
-            Host(RuntimeArchitecture.Arm64, Discrete(totalGiB * GiB, cudaMinor: 4)));
+            Host(RuntimeArchitecture.Arm64, Discrete(8 * GiB)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
         Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientGpuMemory, result.FailureCode);
-        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
-        Assert.Equal(LlamaRuntimeCatalog.Arm64RuntimeId, result.Plan?.Runtime.Id);
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Cuda135Arm64RuntimeId, result.Plan?.Runtime.Id);
     }
 
     [Fact]
@@ -317,19 +243,6 @@ public class Inkling2TierRoutingTests
     }
 
     [Fact]
-    public void OfferedOnDiscrete16GiBOnACuda134Driver_IsEverythingThatQualifiesWithBonsaiAsTheDefault()
-    {
-        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(16 * GiB, cudaMinor: 4));
-
-        string[] offered = OfferedModelIds(hardware);
-
-        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, LocalInferenceSelector.Select(hardware).Plan?.Model.Id);
-        Assert.Equal(QualifyingModelIds(hardware), offered);
-        Assert.Contains(LocalModelCatalog.Bonsai2ModelId, offered);
-        Assert.DoesNotContain(offered, LocalModelCatalog.IsInkling2Mini);
-    }
-
-    [Fact]
     public void Discrete20GiB_DefaultsToIq3XxsBecauseQwen38DoesNotFit()
     {
         // 20 GB workstation cards (RTX 4000 Ada, RTX A4500) cannot hold Qwen3.8 27B either.
@@ -413,16 +326,6 @@ public class Inkling2TierRoutingTests
     {
         string[] offered = OfferedModelIds(Host(RuntimeArchitecture.X64, Discrete(12 * GiB)));
 
-        Assert.DoesNotContain(LocalModelCatalog.Inkling2MiniIq3XxsModelId, offered);
-        Assert.DoesNotContain(LocalModelCatalog.Inkling2MiniQ4KXlModelId, offered);
-    }
-
-    [Fact]
-    public void OfferedOnACuda134Driver_ListsNoInkling()
-    {
-        string[] offered = OfferedModelIds(Host(RuntimeArchitecture.X64, Discrete(24 * GiB, cudaMinor: 4)));
-
-        Assert.Contains(LocalModelCatalog.Qwen38_27BModelId, offered);
         Assert.DoesNotContain(LocalModelCatalog.Inkling2MiniIq3XxsModelId, offered);
         Assert.DoesNotContain(LocalModelCatalog.Inkling2MiniQ4KXlModelId, offered);
     }

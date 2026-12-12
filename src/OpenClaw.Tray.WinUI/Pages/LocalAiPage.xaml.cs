@@ -351,13 +351,6 @@ public sealed partial class LocalAiPage : Page
                 reason.MinimumDriverVersion),
         LocalInferenceUnavailableReasonKind.CudaCapabilityTooLow =>
             LocalizationHelper.GetString("LocalAi_Reason_CudaCapabilityTooLow"),
-        // Without the runtime's CUDA version the specific message cannot be stated
-        // accurately, so that case falls through to the generic reason.
-        LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld when reason.RequiredCudaVersion is { } cudaVersion =>
-            LocalizationHelper.Format(
-                "LocalAi_Reason_DriverCudaVersionTooOld",
-                reason.ModelDisplayName ?? LocalizationHelper.GetString("LocalAi_Reason_UnknownModelName"),
-                cudaVersion),
         _ => LocalizationHelper.GetString("LocalAi_Reason_Generic"),
     };
 

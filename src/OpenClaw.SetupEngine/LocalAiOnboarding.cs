@@ -136,16 +136,12 @@ public sealed record LocalAiOnboardingSnapshot(
     }
 
     private static string Reason(LocalInferenceEligibilityResult result) =>
-        LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result) switch
+        LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result).Kind switch
         {
-            { Kind: LocalInferenceUnavailableReasonKind.NoNvidiaGpu } => "LocalAi_Reason_NoNvidiaGpu",
-            { Kind: LocalInferenceUnavailableReasonKind.RuntimeUnavailable } => "LocalAi_Reason_RuntimeUnavailable",
-            { Kind: LocalInferenceUnavailableReasonKind.UnknownModel } => "LocalAi_Reason_UnknownModel",
-            { Kind: LocalInferenceUnavailableReasonKind.CudaCapabilityTooLow } => "LocalAi_Reason_CudaCapabilityTooLow",
-            // Same rule as the setup page: the driver-update message names the runtime's CUDA
-            // version, so without that fact it is the generic reason.
-            { Kind: LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld, RequiredCudaVersion: not null } =>
-                "LocalAi_Reason_DriverCudaVersionTooOld",
+            LocalInferenceUnavailableReasonKind.NoNvidiaGpu => "LocalAi_Reason_NoNvidiaGpu",
+            LocalInferenceUnavailableReasonKind.RuntimeUnavailable => "LocalAi_Reason_RuntimeUnavailable",
+            LocalInferenceUnavailableReasonKind.UnknownModel => "LocalAi_Reason_UnknownModel",
+            LocalInferenceUnavailableReasonKind.CudaCapabilityTooLow => "LocalAi_Reason_CudaCapabilityTooLow",
             _ => "LocalAi_Reason_Generic",
         };
 }

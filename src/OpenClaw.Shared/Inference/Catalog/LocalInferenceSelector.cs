@@ -139,7 +139,7 @@ public static class LocalInferenceSelector
         GpuInfo? sparkGpu = FindRtxSpark(hardware);
         var sparkPick = sparkGpu is null
             ? null
-            : SelectRtxSparkDefault(hardware, sparkGpu);
+            : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
         LocalInferenceModelSelectionOrigin modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Explicit;
         if (string.IsNullOrWhiteSpace(requestedModelId))
         {
@@ -215,26 +215,6 @@ public static class LocalInferenceSelector
         hardware.NvidiaGpus.FirstOrDefault(
             gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
 
-    /// <summary>
-    /// The Spark SKU recommendation, or null when its runtime pins a CUDA minor version this
-    /// driver does not report (the 32 GB SKU's Inkling 2 Mini recipe needs CUDA 13.5). That
-    /// SKU then behaves as before the recipe existed: no Spark recommendation, so a discrete
-    /// GPU beside it still gets its generic default. Recipes on runtimes that only need the
-    /// CUDA major version keep their pick and report an old driver through eligibility.
-    /// </summary>
-    private static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectRtxSparkDefault(
-        HostHardwareInfo hardware,
-        GpuInfo sparkGpu)
-    {
-        var pick = RtxSparkInferenceSelector.SelectDefault(sparkGpu);
-        if (pick is not { } recommended)
-            return null;
-        LlamaRuntimeVariant? runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, recommended.Model.RuntimeFamily);
-        bool needsNewerDriver = runtime is { RequiresDriverCudaMinorVersion: true } &&
-            LocalInferenceQualificationPolicy.GetDriverCudaSupport(sparkGpu, runtime) != DriverCudaSupport.Supported;
-        return needsNewerDriver ? null : pick;
-    }
-
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(
         HostHardwareInfo hardware,
         LlamaRuntimeVariant runtime)
@@ -261,24 +241,13 @@ public static class LocalInferenceSelector
                 return (candidateRuntime, candidate, profile);
         }
 
-        // Nothing fits. A runtime that pins a CUDA minor version no GPU's driver reports
-        // (Inkling 2 Mini's CUDA 13.5 build) is left out, so an old driver gets the same
-        // fallback, and the same failure reason, as before that runtime existed.
         LocalModelInfo fallback = genericDefaultCandidates
-            .Where(model => LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily) is { } candidateRuntime &&
-                DriverCanLoadMinorPinnedRuntime(hardware, candidateRuntime))
+            .Where(model => LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily) is not null)
             .OrderBy(LocalModelCatalog.TotalDownloadSizeBytes)
             .First();
         return (LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, fallback.RuntimeFamily)!,
             fallback, LocalModelCatalog.GetProfiles(fallback)[^1]);
     }
-
-    // Runtimes qualified on the CUDA major version alone always pass: their fallback has
-    // never depended on the driver.
-    private static bool DriverCanLoadMinorPinnedRuntime(HostHardwareInfo hardware, LlamaRuntimeVariant runtime) =>
-        !runtime.RequiresDriverCudaMinorVersion ||
-        hardware.NvidiaGpus.Any(gpu =>
-            LocalInferenceQualificationPolicy.GetDriverCudaSupport(gpu, runtime) == DriverCudaSupport.Supported);
 
     private static LocalInferenceRunProfile? SelectBestFittingProfile(
         HostHardwareInfo hardware,
@@ -287,16 +256,6 @@ public static class LocalInferenceSelector
         bool installed = false) =>
         LocalModelCatalog.GetProfiles(model).FirstOrDefault(profile =>
             new LocalManagedInferenceProfile(runtime, model, profile).Fits(hardware, installed));
-}
-
-/// <summary>How the display driver's CUDA version compares with a runtime's requirement.</summary>
-internal enum DriverCudaSupport
-{
-    Supported = 0,
-    MajorTooLow = 1,
-    /// <summary>The runtime needs the driver's minor version and the probe could not read it.</summary>
-    MinorUnknown = 2,
-    MinorTooLow = 3,
 }
 
 internal static class LocalInferenceQualificationPolicy
@@ -330,26 +289,7 @@ internal static class LocalInferenceQualificationPolicy
         ArgumentNullException.ThrowIfNull(gpu);
         ArgumentNullException.ThrowIfNull(runtime);
         return HasCompleteFacts(gpu) &&
-            GetDriverCudaSupport(gpu, runtime) == DriverCudaSupport.Supported;
-    }
-
-    /// <summary>
-    /// Compares the CUDA version the display driver reports with the one the runtime was
-    /// built against. Every runtime needs the driver's major version. Only a runtime that
-    /// sets <see cref="LlamaRuntimeVariant.RequiresDriverCudaMinorVersion"/> also needs the
-    /// minor version, and for it an unread minor version never counts as supported.
-    /// </summary>
-    internal static DriverCudaSupport GetDriverCudaSupport(GpuInfo gpu, LlamaRuntimeVariant runtime)
-    {
-        if (gpu.CudaMajorVersion < runtime.CudaVersion.Major)
-            return DriverCudaSupport.MajorTooLow;
-        if (!runtime.RequiresDriverCudaMinorVersion || gpu.CudaMajorVersion > runtime.CudaVersion.Major)
-            return DriverCudaSupport.Supported;
-        if (gpu.CudaMinorVersion is not { } minorVersion)
-            return DriverCudaSupport.MinorUnknown;
-        return minorVersion < runtime.CudaVersion.Minor
-            ? DriverCudaSupport.MinorTooLow
-            : DriverCudaSupport.Supported;
+            gpu.CudaMajorVersion >= runtime.CudaVersion.Major;
     }
 
     public static long GetRequiredMemoryBytes(

@@ -167,10 +167,7 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         (_isAvailabilityKnown && !_isLocalAiAvailable) || _hasAvailabilityProbeError || IsCheckingAvailability;
     public bool IsSetupAvailable => !_isAvailabilityKnown || _isLocalAiAvailable;
     public bool CanRecheckAvailability =>
-        // Freeing disk space or updating the NVIDIA driver happens outside the app.
-        (_hasAvailabilityProbeError || _localAiUnavailableReason?.Kind is
-            LocalInferenceUnavailableReasonKind.InsufficientDiskSpace or
-            LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld) &&
+        (_hasAvailabilityProbeError || _localAiUnavailableReason?.Kind == LocalInferenceUnavailableReasonKind.InsufficientDiskSpace) &&
         _availabilityCancellation is null && !IsBusy;
     public LocalInferenceUnavailableReason? LocalAiUnavailableReason => _localAiUnavailableReason;
     public LocalInferenceProfileRecommendation? ProfileRecommendation { get; private set; }
@@ -494,10 +491,9 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
             // deprecated, or oversized model) must not report the device itself as unavailable
             // and block retry-setup from switching to a compatible catalog model.
             //
-            // The exceptions are a SKU with no recommended default, and a default whose runtime
-            // needs a newer NVIDIA driver (Inkling 2 Mini on a driver without CUDA 13.5). Neither
-            // says whether this device can run what is already installed, so the
-            // managed-install receipt is taken into account: an installed
+            // The one exception is a SKU that has no recommended default at all (an RTX Spark
+            // below 32 GB). That says nothing about whether this device can run what is already
+            // installed, so the managed-install receipt is taken into account: an installed
             // model that still qualifies keeps this entry point available, which is what lets
             // Retry Setup reach the manifest-aware recovery path and model switching stay enabled.
             // A machine with no managed receipt still reports unavailable, and a receipt whose
@@ -795,9 +791,9 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         OnPropertyChanged(null);
         // Availability reads the managed-install receipt (see RefreshAvailabilityAsync), which the
         // runtime refresh may only publish after that read has already happened. Recomputing when
-        // the model id changes is what keeps a first visit correct: otherwise a device whose
-        // default is unavailable and whose receipt arrives late stays pinned at that default's
-        // failure, with Retry Setup and Change Model disabled, until the page is left and reopened.
+        // the model id changes is what keeps a first visit correct: otherwise a Spark with no SKU
+        // recommendation whose receipt arrives late stays pinned at NotRecommendedForSku, with Retry
+        // Setup and Change Model disabled and Recheck unavailable, until the page is left and reopened.
         if (IsActive && !string.Equals(previousModelId, snapshot.ModelId, StringComparison.Ordinal))
             StartAvailabilityRefresh();
     }

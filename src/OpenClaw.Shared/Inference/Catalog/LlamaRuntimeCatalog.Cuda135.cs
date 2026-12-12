@@ -2,8 +2,9 @@
 // Pins the llama.cpp runtime family built against CUDA 13.5, for the catalog models that need
 // a newer llama.cpp than the stable runtime: Inkling 2 Mini (the `inkling2_loop`
 // architecture). It is a separate family, so every earlier model keeps its own pinned
-// runtime untouched. This is the first cataloged runtime built against CUDA 13.5;
-// see LlamaRuntimeVariant.RequiresDriverCudaMinorVersion for the driver gate that comes with it.
+// runtime untouched. Under CUDA minor version compatibility a CUDA 13.x build runs on any
+// driver that supports CUDA 13 (>= 580), which every PC qualifying for Local AI already has
+// (LocalInferenceEligibility.MinimumNvidiaDriverVersion), so it needs no extra driver check.
 // Usage:
 //   LlamaRuntimeVariant? runtime = LlamaRuntimeCatalog.Find(architecture, LlamaRuntimeCatalog.Cuda135RuntimeFamily);
 //   LlamaRuntimeVariant? installed = LlamaRuntimeCatalog.FindInstalled(receipt.RuntimeId);
@@ -23,8 +24,7 @@ public static partial class LlamaRuntimeCatalog
     public const string Cuda135X64RuntimeId = "b13075-cuda13.5-x64";
     public const string Cuda135Arm64RuntimeId = "b13075-cuda13.5-arm64";
 
-    // Upstream publishes no CUDA 13.4 Windows build after b12588, so this family
-    // needs a driver that reports CUDA 13.5 or newer.
+    // Upstream publishes no CUDA 13.4 Windows build after b12588.
     private static readonly Version s_cuda135Version = new(13, 5);
 
     private static readonly GitHubReleaseSource s_cuda135Source = new(
@@ -92,8 +92,7 @@ public static partial class LlamaRuntimeCatalog
             Array.AsReadOnly(new[] { runtimeBinary, runtimeDependency }),
             releaseTag: Cuda135ReleaseTag,
             requiredFiles: requiredFiles,
-            family: Cuda135RuntimeFamily,
-            requiresDriverCudaMinorVersion: true);
+            family: Cuda135RuntimeFamily);
 
     private static PinnedArtifact Cuda135Artifact(
         string id,

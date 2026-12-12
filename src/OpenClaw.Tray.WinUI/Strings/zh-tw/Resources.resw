@@ -6524,7 +6524,6 @@
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>{0} 需要 {1} 的 GPU 記憶體,用於模型權重、KV 快取和執行階段工作區。OpenClaw 偵測到 {2}。</value></data>
   <data name="LocalAi_Reason_DriverTooOld" xml:space="preserve"><value>偵測到 NVIDIA 驅動程式 {0}。本機 AI 需要 {1} 或更新版本。</value></data>
   <data name="LocalAi_Reason_CudaCapabilityTooLow" xml:space="preserve"><value>NVIDIA 驅動程式不支援 CUDA 13。不需要另外安裝 CUDA Toolkit。</value></data>
-  <data name="LocalAi_Reason_DriverCudaVersionTooOld" xml:space="preserve"><value>{0} 需要支援 CUDA {1} 的 NVIDIA 驅動程式。請更新 NVIDIA 驅動程式，然後再試一次。</value></data>
   <data name="LocalAi_Reason_Generic" xml:space="preserve"><value>OpenClaw 無法驗證此系統上的本機 AI 要求。</value></data>
   <data name="LocalAi_Reason_UnknownModelName" xml:space="preserve"><value>所選模型</value></data>
   <data name="LocalAi_Reason_UnknownDriverVersion" xml:space="preserve"><value>未知</value></data>
