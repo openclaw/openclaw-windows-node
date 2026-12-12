@@ -194,9 +194,9 @@ Inkling 2 Mini runs on the [CUDA 13.5 runtime](#cuda-135-runtime).
 
 Inkling 2 Mini runs on a pinned llama.cpp runtime, official release b13075
 (commit `c0bdc415ba4e845d6d26dc952148a2be50bd4201`) built for CUDA 13.5: x64
-for discrete GPUs, ARM64 for RTX Spark. The runtime of the other catalog models
-(b11320) predates Inkling 2 Mini's architecture, and those models keep their
-existing runtimes. b13075 is the release the v0.76 Inkling 2 Mini recipe names.
+for discrete GPUs, ARM64 for RTX Spark. b13075 is the release the v0.76 Inkling
+2 Mini recipe names. The other catalog models keep their existing runtime
+(b13001).
 
 This build runs on any NVIDIA driver Local AI already supports. Under CUDA
 minor version compatibility, CUDA 13.x applications run on drivers 580 and

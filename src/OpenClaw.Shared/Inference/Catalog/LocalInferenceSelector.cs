@@ -136,16 +136,28 @@ public static class LocalInferenceSelector
         if (!hardware.HasNvidiaGpu)
             return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.NoNvidiaGpu);
 
+        LocalModelInfo? model;
+        LocalInferenceRunProfile profile;
+        LocalInferenceModelSelectionOrigin modelSelectionOrigin;
+        string? boundGpuStableId = null;
         GpuInfo? sparkGpu = FindRtxSpark(hardware);
         var sparkPick = sparkGpu is null
             ? null
             : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
-        LocalInferenceModelSelectionOrigin modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Explicit;
         if (string.IsNullOrWhiteSpace(requestedModelId))
         {
-            modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Default;
             var defaultSparkPick = sparkGpu is null ? null : SelectSparkDefaultWithinHostResources(hardware, runtime, sparkGpu, sparkPick);
-            if (defaultSparkPick is null)
+            if (defaultSparkPick is not null)
+            {
+                // Bind the plan to this adapter: the SKU table answers "what should
+                // THIS Spark run", so the recipe is only valid on the Spark that
+                // produced it, never on some other GPU eligibility might rank higher.
+                (model, profile) = defaultSparkPick.Value;
+                // The recipe runs on its model's runtime (Inkling 2 Mini needs the CUDA 13.5 build).
+                runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily) ?? runtime;
+                boundGpuStableId = sparkGpu!.StableId;
+            }
+            else
             {
                 // Either no Spark, or a Spark SKU with no recommended model. In the
                 // latter case the Spark is excluded rather than failing the whole
@@ -162,51 +174,43 @@ public static class LocalInferenceSelector
                         LocalInferenceSelectionFailureCode.NotRecommendedForSku);
                 }
 
-                (LlamaRuntimeVariant genericRuntime, LocalModelInfo genericModel, LocalInferenceRunProfile genericProfile) =
-                    SelectDefaultModelAndProfile(genericHardware, runtime);
-                return LocalInferenceSelectionResult.Selected(
-                    new LocalInferencePlan(genericRuntime, genericModel, genericProfile, modelSelectionOrigin));
+                (runtime, model, profile) = SelectDefaultModelAndProfile(genericHardware, runtime);
             }
 
-            // The SKU recommendation resolves exactly like the same id requested
-            // explicitly below: the recipe's own runtime family, its pinned profile
-            // and the binding to this Spark.
-            requestedModelId = defaultSparkPick.Value.Model.Id;
-        }
-
-        LocalModelInfo? model = includeRetiredInstalledModel
-            ? LocalModelCatalog.FindInstalled(requestedModelId)
-            : LocalModelCatalog.Find(requestedModelId);
-        if (model is null)
-            return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.UnknownModel);
-        runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
-        if (runtime is null)
-            return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
-
-        LocalInferenceRunProfile profile;
-        string? boundGpuStableId = null;
-        var formerSparkPick = sparkGpu is null ? null : RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu);
-        if (new[] { sparkPick, formerSparkPick }.FirstOrDefault(pick =>
-                string.Equals(pick?.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase)) is { } recommended)
-        {
-            // Setup persists the recommended model id and passes it back here, so
-            // the SKU's own recommendation arrives as an explicit request. Re-deriving
-            // its profile through the generic fit-test would silently discard the
-            // pinned profile the SKU table specifies (the 64 GB tier's reduced context
-            // is not the largest that merely fits) and drop the adapter binding.
-            // Bind the plan to this adapter: the SKU table answers "what should
-            // THIS Spark run", so the recipe is only valid on the Spark that
-            // produced it, never on some other GPU eligibility might rank higher.
-            // A request for any other model is a real user override and still uses
-            // the generic fit-test below. The SKU's former recommendation is matched
-            // too, so existing installs of it keep their recorded profile.
-            profile = recommended.Profile;
-            boundGpuStableId = sparkGpu!.StableId;
+            modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Default;
         }
         else
         {
-            profile = SelectBestFittingProfile(hardware, runtime, model, includeRetiredInstalledModel) ??
-                LocalModelCatalog.GetProfiles(model)[^1];
+            model = includeRetiredInstalledModel
+                ? LocalModelCatalog.FindInstalled(requestedModelId)
+                : LocalModelCatalog.Find(requestedModelId);
+            if (model is null)
+                return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.UnknownModel);
+            runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
+            if (runtime is null)
+                return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
+            var formerSparkPick = sparkGpu is null ? null : RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu);
+            if (new[] { sparkPick, formerSparkPick }.FirstOrDefault(pick =>
+                    string.Equals(pick?.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase)) is { } recommended)
+            {
+                // Setup persists the recommended model id and passes it back here, so
+                // the SKU's own recommendation arrives as an explicit request. Re-deriving
+                // its profile through the generic fit-test would silently discard the
+                // pinned profile the SKU table specifies (the 64 GB tier's reduced context
+                // is not the largest that merely fits) and drop the adapter binding.
+                // A request for any other model is a real user override and still uses
+                // the generic fit-test below. The SKU's former recommendation is matched
+                // too, so existing installs of it keep their recorded profile.
+                profile = recommended.Profile;
+                boundGpuStableId = sparkGpu!.StableId;
+            }
+            else
+            {
+                profile = SelectBestFittingProfile(hardware, runtime, model, includeRetiredInstalledModel) ??
+                    LocalModelCatalog.GetProfiles(model)[^1];
+            }
+
+            modelSelectionOrigin = LocalInferenceModelSelectionOrigin.Explicit;
         }
 
         return LocalInferenceSelectionResult.Selected(

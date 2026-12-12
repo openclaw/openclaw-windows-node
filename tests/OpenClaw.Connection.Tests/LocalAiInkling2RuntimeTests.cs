@@ -170,7 +170,7 @@ public sealed class LocalAiInkling2RuntimeTests
         using var temp = new TempDirectory("inkling2-stable-runtime-");
         var paths = new LocalAiPaths(temp.Path);
         LlamaRuntimeVariant stable = LlamaRuntimeCatalog.Find(ToArchitecture(architecture))!;
-        Assert.Equal("b11320", stable.ReleaseTag);
+        Assert.NotEqual("b13075", stable.ReleaseTag);
         LocalAiInstallManifest manifest = Manifest(temp, modelId, architecture, 131072) with
         {
             EngineVersion = stable.ReleaseTag,

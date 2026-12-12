@@ -289,6 +289,7 @@ explains when it chooses a smaller profile. Windows x64 NVIDIA GPUs with 8 GiB
 VRAM can use the experimental Bonsai 2 27B profile. Inkling 2 Mini, with
 vision, is the default and only model on 16 GB discrete NVIDIA GPUs and the
 32 GB RTX Spark, and an option on 24 GB or larger discrete GPUs and 48 GB or
-larger RTX Spark.
+larger RTX Spark. It uses the llama.cpp b13075 build for CUDA 13.5, which runs
+on any driver Local AI already requires (615 or newer, with CUDA 13).
 See
 [profile requirements and verified sources](docs/LOCAL_AI_PROFILES.md).
