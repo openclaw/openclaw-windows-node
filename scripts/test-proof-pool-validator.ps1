@@ -464,6 +464,22 @@ try {
             -ExpectedMessage "must use kind 'proof-test'"
     }
 
+    $ordinaryHostCommands = @(
+        "Get-Command signtool.exe",
+        "& (Get-Date)",
+        "Write-Output ('file'+'name')"
+    )
+    for ($index = 0; $index -lt $ordinaryHostCommands.Count; $index++) {
+        $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
+        $inventory.pools[0].authoritativeCommands[0].command =
+            $ordinaryHostCommands[$index]
+        $ordinaryHostPath = Join-Path $tempRoot "ordinary-host-command-$index.json"
+        Write-JsonFile -Value $inventory -Path $ordinaryHostPath
+        Assert-AcceptedByAllModes `
+            -Name "ordinary host command $index" `
+            -TestInventoryPath $ordinaryHostPath
+    }
+
     $repositoryScriptBypasses = @(
         @{
             Name = "semicolon after repository script"
