@@ -282,22 +282,6 @@
   <data name="ActivityCloseButton.Content" xml:space="preserve">
     <value>Close</value>
   </data>
-  <!-- ==================== NotificationHistoryWindow.xaml ==================== -->
-  <!-- Header -->
-  <data name="NotificationHistoryTitle.Text" xml:space="preserve">
-    <value>📋 Notification History</value>
-  </data>
-  <!-- Empty state -->
-  <data name="NotificationEmptyText.Text" xml:space="preserve">
-    <value>No notifications yet</value>
-  </data>
-  <!-- Buttons -->
-  <data name="NotificationClearAllButton.Content" xml:space="preserve">
-    <value>Clear All</value>
-  </data>
-  <data name="NotificationCloseButton.Content" xml:space="preserve">
-    <value>Close</value>
-  </data>
   <!-- ==================== Runtime strings (C# code) ==================== -->
   <!-- Window titles -->
   <data name="WindowTitle_Settings" xml:space="preserve">
@@ -308,9 +292,6 @@
   </data>
   <data name="WindowTitle_ActivityStream" xml:space="preserve">
     <value>Activity Stream: OpenClaw Tray</value>
-  </data>
-  <data name="WindowTitle_NotificationHistory" xml:space="preserve">
-    <value>Notification History: OpenClaw Tray</value>
   </data>
   <data name="WindowTitle_WebChat" xml:space="preserve">
     <value>OpenClaw Chat</value>
@@ -422,9 +403,6 @@
   </data>
   <data name="Menu_ActivityStream" xml:space="preserve">
     <value>Activity Stream...</value>
-  </data>
-  <data name="Menu_NotificationHistory" xml:space="preserve">
-    <value>Notification History...</value>
   </data>
   <data name="Menu_RunHealthCheck" xml:space="preserve">
     <value>Run Health Check</value>

@@ -260,18 +260,6 @@
   <data name="ActivityCloseButton.Content" xml:space="preserve">
     <value>Sluiten</value>
   </data>
-  <data name="NotificationHistoryTitle.Text" xml:space="preserve">
-    <value>📋 Meldingsgeschiedenis</value>
-  </data>
-  <data name="NotificationEmptyText.Text" xml:space="preserve">
-    <value>Nog geen meldingen</value>
-  </data>
-  <data name="NotificationClearAllButton.Content" xml:space="preserve">
-    <value>Alles wissen</value>
-  </data>
-  <data name="NotificationCloseButton.Content" xml:space="preserve">
-    <value>Sluiten</value>
-  </data>
   <data name="WindowTitle_Settings" xml:space="preserve">
     <value>Instellingen: OpenClaw Tray</value>
   </data>
@@ -281,9 +269,6 @@
   </data>
   <data name="WindowTitle_ActivityStream" xml:space="preserve">
     <value>Activiteitenstroom: OpenClaw Tray</value>
-  </data>
-  <data name="WindowTitle_NotificationHistory" xml:space="preserve">
-    <value>Meldingsgeschiedenis: OpenClaw Tray</value>
   </data>
   <data name="WindowTitle_WebChat" xml:space="preserve">
     <value>OpenClaw-chatgesprek</value>
@@ -391,9 +376,6 @@
   </data>
   <data name="Menu_ActivityStream" xml:space="preserve">
     <value>Activiteitenstroom...</value>
-  </data>
-  <data name="Menu_NotificationHistory" xml:space="preserve">
-    <value>Meldingsgeschiedenis...</value>
   </data>
   <data name="Menu_RunHealthCheck" xml:space="preserve">
     <value>Statuscontrole uitvoeren</value>
