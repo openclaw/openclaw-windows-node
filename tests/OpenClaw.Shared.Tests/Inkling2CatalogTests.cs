@@ -101,7 +101,10 @@ public class Inkling2CatalogTests
         Assert.Equal(LlamaRuntimeCatalog.Cuda135RuntimeFamily, model.RuntimeFamily);
         Assert.Equal(LocalModelReasoningProfile.Qwen38, model.ReasoningProfile);
         Assert.Equal(0, model.MinimumSystemMemoryBytes);
-        Assert.Equal(0, model.MinimumFreeDiskBytes);
+        // Per destination: the weights and projector rounded up to whole GiB.
+        long download = LocalModelCatalog.TotalDownloadSizeBytes(model);
+        Assert.InRange(model.MinimumFreeDiskBytes, download, download + GiB);
+        Assert.Equal(0, model.MinimumFreeDiskBytes % GiB);
     }
 
     [Fact]

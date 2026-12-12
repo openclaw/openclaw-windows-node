@@ -91,7 +91,8 @@ public static partial class LocalModelCatalog
         // The 16 GB recipe caps each image at 256 tokens; the 24 GB recipe leaves the
         // projector's own limit.
         imageMaxTokens: 256,
-        Inkling2MiniIq3XxsRecommendationPriority);
+        Inkling2MiniIq3XxsRecommendationPriority,
+        minimumFreeDiskBytes: 12L * 1024 * 1024 * 1024);
 
     private static LocalModelInfo CreateInkling2MiniQ4KXl() => CreateInkling2Mini(
         Inkling2MiniQ4KXlModelId,
@@ -111,7 +112,8 @@ public static partial class LocalModelCatalog
         batchTokens: 256,
         microBatchTokens: 256,
         imageMaxTokens: null,
-        recommendationPriority: 0);
+        recommendationPriority: 0,
+        minimumFreeDiskBytes: 18L * 1024 * 1024 * 1024);
 
     private static LocalModelInfo CreateInkling2Mini(
         string id,
@@ -121,7 +123,8 @@ public static partial class LocalModelCatalog
         int batchTokens,
         int microBatchTokens,
         int? imageMaxTokens,
-        int recommendationPriority) => new(
+        int recommendationPriority,
+        long minimumFreeDiskBytes) => new(
         id,
         $"Inkling 2 Mini ({quantization})",
         "Inkling 2",
@@ -164,7 +167,11 @@ public static partial class LocalModelCatalog
         // The embedded chat template (tokenizer.chat_template) maps reasoning_effort
         // through none, minimal, low, medium, high, xhigh and max and rejects anything
         // else. The Qwen3.8 vocabulary (none, low, medium, high) is a subset of that.
-        ReasoningProfile: LocalModelReasoningProfile.Qwen38);
+        ReasoningProfile: LocalModelReasoningProfile.Qwen38,
+        // Free space per destination for a fresh install: the weights and projector rounded
+        // up to whole GiB. Setup keeps the cached download and a copy next to the runtime, so
+        // the floor doubles when they share a volume; installed receipts are exempt.
+        MinimumFreeDiskBytes: minimumFreeDiskBytes);
 
     /// <summary>True for either Inkling 2 Mini quantization.</summary>
     internal static bool IsInkling2Mini(string? id) =>

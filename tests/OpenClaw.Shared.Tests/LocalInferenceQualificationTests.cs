@@ -684,9 +684,7 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalInferenceEligibilityFailureCode.None, result.FailureCode);
-        // Inkling 2 Mini (UD-IQ3_XXS) is the 16 GiB default, at its 65,536-token profile.
-        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
-        Assert.Equal("ctx-65536-q8_0", result.Plan?.Profile.Id);
+        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, result.Plan?.Model.Id);
         Assert.DoesNotContain(LocalModelCatalog.Models, model => model.Id == "qwen3.5-9b-mtp-q4-k-m");
     }
 

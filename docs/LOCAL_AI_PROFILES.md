@@ -159,7 +159,10 @@ setup will keep. Elsewhere the model list shows one Inkling 2 Mini choice per
 PC: where UD-Q4_K_XL fits, UD-IQ3_XXS is listed only when it is that PC's
 default or its configured model. Both models include a vision projector. Both
 run the recipe's 131,072-token context with Q8_0 KV cache, and fall back to
-65,536 tokens when GPU memory cannot hold the larger context.
+65,536 tokens when GPU memory cannot hold the larger context. A fresh install
+asks for 12 GiB (UD-IQ3_XXS) or 18 GiB (UD-Q4_K_XL) free on each destination,
+or twice that when the runtime and Hugging Face cache share a volume. Without
+that space, a discrete GPU is offered the model it would get without Inkling.
 
 The launch settings follow the recipes: batch 512 and microbatch 256 for
 UD-IQ3_XXS, batch and microbatch 256 for UD-Q4_K_XL, no saved-prompt cache,
@@ -200,9 +203,10 @@ for discrete GPUs, ARM64 for RTX Spark. b13075 is the release the v0.76 Inkling
 
 This build runs on any NVIDIA driver Local AI already supports. Under CUDA
 minor version compatibility, CUDA 13.x applications run on drivers 580 and
-newer (see the CUDA 13.5 release notes), and Local AI already requires a driver
-615 or newer with CUDA 13 support. Inkling 2 Mini therefore qualifies like any
-other model, with no extra driver check. A separate CUDA Toolkit is still not
+newer (see the CUDA 13.5 release notes), and Local AI already checks that the
+driver supports CUDA 13 (driver 615 or newer is the recommended version, not a
+setup check). Inkling 2 Mini therefore qualifies like any other model, with no
+extra driver check. A separate CUDA Toolkit is still not
 required.
 
 ## Experimental Bonsai 2 profile

@@ -93,6 +93,37 @@ public class Inkling2TierRoutingTests
     }
 
     [Fact]
+    public void Discrete16GiBWithoutDiskForInkling_FallsBackToBonsaiAndListsIt()
+    {
+        // Cache and runtime share a volume with 20 GiB free: Bonsai needs 2 x 8 GiB, but the
+        // Inkling download and its runtime copy need 2 x 12 GiB.
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, Discrete(16 * GiB)) with
+        {
+            LocalAiDiskSpace = new LocalAiDiskSpaceInfo(20 * GiB, 20 * GiB, SharesVolume: true),
+        };
+
+        Assert.Equal(
+            LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Inkling2MiniIq3XxsModelId).FailureCode);
+        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, LocalInferenceEligibility.Evaluate(hardware).Plan?.Model.Id);
+        Assert.Contains(LocalModelCatalog.Bonsai2ModelId, OfferedModelIds(hardware));
+    }
+
+    [Fact]
+    public void Spark32GbSkuWithoutDiskForInkling_ReportsInsufficientDiskSpace()
+    {
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.Arm64, Spark(30)) with
+        {
+            LocalAiDiskSpace = new LocalAiDiskSpaceInfo(20 * GiB, 20 * GiB, SharesVolume: true),
+        };
+
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
+
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, result.FailureCode);
+    }
+
+    [Fact]
     public void Arm64NonSparkGpuWhereNothingFits_FallsBackToTheSmallestDownloadWithTheMemoryReason()
     {
         // On ARM64 (no Bonsai) Inkling 2 Mini UD-IQ3_XXS is the smallest download, so the

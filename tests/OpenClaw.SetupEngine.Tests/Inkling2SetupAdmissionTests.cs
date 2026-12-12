@@ -24,7 +24,7 @@ public class Inkling2SetupAdmissionTests
         var context = CreateContext(config, logger, temp);
         var hardware = new HostHardwareInfo(RuntimeArchitecture.X64, 64L << 30, 48L << 30,
             [new GpuInfo(GpuVendor.Nvidia, "NVIDIA GeForce RTX 5080", 16L << 30, 16L << 30,
-                DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-discrete")], false);
+                DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-discrete")], false, AmpleDisk);
 
         var result = await new PreflightLocalAiHardwareStep(new FixedProbe(hardware)).ExecuteAsync(context, CancellationToken.None);
 
@@ -73,7 +73,10 @@ public class Inkling2SetupAdmissionTests
     private static HostHardwareInfo Spark32Gb() =>
         new(RuntimeArchitecture.Arm64, 32L << 30, 20L << 30,
             [new GpuInfo(GpuVendor.Nvidia, SparkName, 30L << 30, 28L << 30,
-                CudaMajorVersion: 13, StableId: "GPU-spark")], false);
+                CudaMajorVersion: 13, StableId: "GPU-spark")], false, AmpleDisk);
+
+    // The Inkling recipes need free disk for a fresh install; only the GPU decides here.
+    private static LocalAiDiskSpaceInfo AmpleDisk => new(500L << 30, 500L << 30, false);
 
     private sealed class FixedProbe(HostHardwareInfo hardware) : IHostHardwareProbe
     {
