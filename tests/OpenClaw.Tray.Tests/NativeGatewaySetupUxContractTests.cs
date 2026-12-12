@@ -117,6 +117,7 @@ public sealed class NativeGatewaySetupUxContractTests
         {
             ["en-us"] = "{0} min",
             ["fr-fr"] = "{0} min",
+            ["it-it"] = "{0} min",
             ["nl-nl"] = "{0} min",
             ["pt-br"] = "{0} min",
             ["zh-cn"] = "{0} 分钟",

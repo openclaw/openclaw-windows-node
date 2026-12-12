@@ -624,6 +624,7 @@ public class LocalizationValidationTests
     private static readonly HashSet<string> LatinScriptLocales = new(StringComparer.OrdinalIgnoreCase)
     {
         "fr-fr",
+        "it-it",
         "nl-nl",
         "pt-br",
     };
@@ -663,6 +664,110 @@ public class LocalizationValidationTests
         ["Automations_Session_Named"] = ["fr-fr"],
         ["Automations_State_Active"] = ["fr-fr"],
         ["Automations_Unit_Minutes"] = ["fr-fr"],
+    };
+
+    /// <summary>
+    /// Keys whose Italian value is correctly identical to English: technical loanwords in everyday
+    /// Italian UI use (Chat, Gateway, Sandbox, Token, Dashboard, Desktop, File, Privacy, Online...),
+    /// compact units and format-only strings. it-it is added to the locales allowed to keep the
+    /// English value for these keys.
+    /// </summary>
+    private static readonly HashSet<string> ItalianIdenticalResourceKeys = new(StringComparer.Ordinal)
+    {
+        "A2UI_CanvasTitle",
+        "AppNotification_ExecApprovalPending_UnknownChatLabel",
+        "AskOpenClaw_No",
+        "Automations_DeliveryMode_Webhook",
+        "Automations_Duration_Hours",
+        "Automations_Duration_Milliseconds",
+        "Automations_Duration_Minutes",
+        "Automations_Duration_Seconds",
+        "Automations_Field_Payload",
+        "Automations_Field_Prompt",
+        "Automations_Notice_JobMessage",
+        "Automations_Payload_Script",
+        "Automations_Relative_Hours",
+        "Automations_Relative_Minutes",
+        "Automations_Review_SummaryEnd",
+        "Automations_Review_SummaryJoin",
+        "Automations_Schedule_WithTimezone",
+        "ChatPageHomeToolTip.Content",
+        "Chat_AssistantMedia_Audio",
+        "Chat_AssistantMedia_File",
+        "Chat_AssistantMedia_Video",
+        "Chat_ContextUsage_Input",
+        "Chat_ContextUsage_Output",
+        "Chat_Panel_Dashboard",
+        "Chat_Panel_File",
+        "Chat_Placement_Offline",
+        "Chat_Run_ElapsedHours",
+        "Chat_Run_ElapsedMinutes",
+        "Chat_Run_ElapsedSeconds",
+        "ConfigPage_EditorLabel.Text",
+        "ConfigPage_StatusValidationErrorMessageFormat",
+        "ConfigPage_TabViewItem_34.Text",
+        "ConnectionPage_AuthModeBootstrap",
+        "ConnectionPage_ClientSingular",
+        "ConnectionPage_PreviewGateway",
+        "ConnectionPage_PreviewToken",
+        "ConnectionPage_TopologyLAN",
+        "ConnectionStatusWindow_SharedGatewayToken.Header",
+        "Dashboards_Progress_StepAccessibleFormat",
+        "Dashboards_Widget_KindPlugin",
+        "DebugPage_StatusGatewayFormat",
+        "DebugPage_TextBlock_8.Text",
+        "HubWindow_NavigationViewItemHeader_87.Content",
+        "HubWindow_NavigationViewItem_79.Content",
+        "HubWindow_NavigationViewItem_82.Content",
+        "HubWindow_NavigationViewItem_Sandbox.Content",
+        "Inbox_AgeHoursFormat",
+        "Inbox_AgeMinutesFormat",
+        "Inbox_ApprovalHostGateway",
+        "Inbox_ApprovalHostSandbox",
+        "LocalAiPage_EndpointLabel.Text",
+        "Migration_StoreNo",
+        "NotificationsPage_MetadataGateway",
+        "NotificationsPage_MetadataSandbox",
+        "Onboarding_Steps_ItemName",
+        "PermissionsPage_McpEndpointLabel.Text",
+        "SandboxPage_Desktop.Text",
+        "Search_Dashboard",
+        "Search_Group_Dashboard",
+        "SessionSubtitle_Account",
+        "SessionTitle_Heartbeat",
+        "SessionTitle_ThreadGeneric",
+        "SessionsHub_KindThread",
+        "SessionsHub_WorktreeBranch",
+        "SessionsHub_WorktreeColRepo",
+        "SessionsHub_WorktreeOwnerWorkboard",
+        "SettingsMcpEndpointLabel.Text",
+        "SettingsPage_AppInfoDashboard.Content",
+        "SettingsPage_AppInfoLabel_Runtime.Text",
+        "SettingsPage_AppInfoLabel_Windows.Text",
+        "SettingsPage_Chat.Text",
+        "SettingsPage_Privacy.Text",
+        "SettingsPrivacyHeader.Text",
+        "SettingsShell_BackToAppKeyHint",
+        "SettingsTokenTextBox.Header",
+        "Settings_PrivacyHeader",
+        "Systems_Age_Hours",
+        "Systems_Age_Minutes",
+        "Systems_Age_Seconds",
+        "Systems_Capability_Browser",
+        "Systems_Capability_Canvas",
+        "Systems_Desktop",
+        "Systems_Duration_Minutes",
+        "Systems_Field_Hardware",
+        "Systems_Kind_Worker",
+        "Systems_Number_0",
+        "Systems_Status_Offline",
+        "Systems_Status_Online",
+        "UrlApproval_HostFormat",
+        "Usage_Detail_InputOutput",
+        "Usage_Providers_CreditsFormat",
+        "Usage_RangeCaptionFormat",
+        "WindowTitle_Canvas",
+        "WorkspaceShell_Home",
     };
 
     private static bool IsInvariantOrDeferred(string key, string value) =>
@@ -859,7 +964,7 @@ public class LocalizationValidationTests
     public void AllSupportedLocaleDirectories_Exist()
     {
         var stringsDir = GetStringsDirectory();
-        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
+        string[] expected = ["en-us", "fr-fr", "it-it", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
 
         foreach (var locale in expected)
         {
@@ -1359,6 +1464,8 @@ public class LocalizationValidationTests
                 };
                 if (AutomationsIdenticalLocales.TryGetValue(key, out var automationsLocales))
                     naturalLoanwordLocales = automationsLocales;
+                if (ItalianIdenticalResourceKeys.Contains(key))
+                    naturalLoanwordLocales = [.. naturalLoanwordLocales, "it-it"];
                 if (naturalLoanwordLocales.Length > 0 &&
                     identicalLocales.Order().SequenceEqual(naturalLoanwordLocales.Order()))
                     continue;
