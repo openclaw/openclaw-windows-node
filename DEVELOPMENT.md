@@ -1269,6 +1269,7 @@ Direct `dotnet build` without the script will fail with "WindowsAppSDKSelfContai
 |----------|---------|
 | `OPENCLAW_FORCE_ONBOARDING=1` | Show onboarding wizard even if a token already exists |
 | `OPENCLAW_SKIP_UPDATE_CHECK=1` | Skip the update dialog (useful during testing) |
+| `OPENCLAW_UPDATE_DOWNLOAD_TIMEOUT=120` | Portable update download inactivity deadline in whole seconds (default 600): the download is canceled after this long without new bytes, and each new byte restarts the wait |
 | `OPENCLAW_LANGUAGE=fr-fr` | Override UI language (validated: en-us, fr-fr, nl-nl, pt-br, zh-cn, zh-tw) |
 | `OPENCLAW_GATEWAY_PORT=19001` | Override default gateway port for local dev |
 | `OPENCLAW_NATIVE_GATEWAY_START_TIMEOUT=600` | Native Gateway startup budget in whole seconds (30-3600, default 300) |
