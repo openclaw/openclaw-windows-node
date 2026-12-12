@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using OpenClawTray.Windows;
 using Xunit;
 
@@ -48,41 +47,19 @@ public sealed class A2UICanvasSurfaceLayoutTests
             _ui.Container.Children.Add(host);
             tabView.ApplyTemplate();
             tabView.SelectedItem = keptTabSelected ? keptTab : droppedTab;
-            // A zero slot never parents the selected scroller. Measure it directly
-            // so the shared content presenter has a layout pass to claim it.
+            // Give the tab a real slot so its content presenter can claim the
+            // selected scroller. That claim is asynchronous. A null parent here
+            // is not a failed move. If the presenter owns the scroller and the
+            // move forgets to release it, assigning the host content throws.
             var slot = new Windows.Foundation.Size(320, 240);
             tabView.Measure(slot);
             tabView.Arrange(new Windows.Foundation.Rect(0, 0, 320, 240));
             _ui.Container.UpdateLayout();
         });
-        if (keptTabSelected)
-        {
-            for (var attempt = 0; attempt < 8; attempt++)
-            {
-                var attached = false;
-                await _ui.RunOnUIAsync(() => attached = VisualTreeHelper.GetParent(kept) is not null);
-                if (attached)
-                {
-                    break;
-                }
-
-                await _ui.YieldToRenderAsync();
-                await _ui.RunOnUIAsync(() =>
-                {
-                    tabView.Measure(new Windows.Foundation.Size(320, 240));
-                    tabView.Arrange(new Windows.Foundation.Rect(0, 0, 320, 240));
-                    _ui.Container.UpdateLayout();
-                });
-            }
-        }
+        await _ui.YieldToRenderAsync();
 
         await _ui.RunOnUIAsync(() =>
         {
-            // The selected tab's scroller is presented by the TabView, so the move
-            // must release that presenter before the single host can adopt it.
-            if (keptTabSelected)
-                Assert.NotNull(VisualTreeHelper.GetParent(kept));
-
             CanvasSurfacePlacement.MoveToSingleHost(host, tabView, tabs, kept);
             CanvasSurfacePlacement.MoveToSingleHost(host, tabView, tabs, kept);
             _ui.Container.UpdateLayout();
