@@ -79,6 +79,7 @@ internal sealed partial class HuggingFaceModelInstaller
         string partialFileName = Path.GetFileName(partialPath);
         LocalAiManifestMigration.SafeCacheDirectory? directory = null;
         LocalAiManifestMigration.CacheMigrationFile? partial = null;
+        LocalAiManifestMigration.CacheMigrationFile? staged = null;
         bool partialExistedBeforeInstall = false;
         HuggingFaceModelInstallDisposition disposition = HuggingFaceModelInstallDisposition.Downloaded;
         try
@@ -108,13 +109,14 @@ internal sealed partial class HuggingFaceModelInstaller
                 }
                 else
                 {
-                    await DownloadAndVerifyAsync(artifact, partial.Stream, progress, cancellationToken)
+                    staged = await DownloadAndVerifyAsync(
+                            artifact, partial, directory, progress, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            LocalAiManifestMigration.CacheMigrationFile activePartial = partial
+            LocalAiManifestMigration.CacheMigrationFile activePartial = staged ?? partial
                 ?? throw new HuggingFaceModelInstallException("The Hugging Face cache partial was not created.");
             if (!HuggingFaceHubCache.TryGetSnapshotPaths(
                     cacheRoot,
@@ -169,30 +171,44 @@ internal sealed partial class HuggingFaceModelInstaller
                     modelPath, cacheRoot, HuggingFaceModelInstallDisposition.ReusedVerified, CreatedThisRun: false);
             }
 
-            if (partialExistedBeforeInstall)
+            if (partialExistedBeforeInstall && staged is null)
                 activePartial.Commit();
             directory.RequirePromotedFile(activePartial.Stream.SafeFileHandle, destinationFileName);
             activePartial.Commit();
+            if (staged is not null)
+            {
+                partial!.Dispose();
+                partial = staged;
+                staged = null;
+            }
             return new HuggingFaceAdditionalAssetInstallResult(modelPath, cacheRoot, disposition, CreatedThisRun: true);
         }
         catch (OperationCanceledException)
         {
             partial?.Commit();
+            staged?.Dispose();
+            staged = null;
             throw;
         }
         catch (Exception exception) when (
             exception is IOException or HttpRequestException or TransientHuggingFaceModelInstallException)
         {
             partial?.Commit();
+            staged?.Commit();
+            staged?.Dispose();
+            staged = null;
             throw;
         }
         catch (HuggingFaceModelInstallException) when (partialExistedBeforeInstall)
         {
             partial?.Commit();
+            staged?.Dispose();
+            staged = null;
             throw;
         }
         finally
         {
+            staged?.Dispose();
             partial?.Dispose();
             directory?.Dispose();
         }

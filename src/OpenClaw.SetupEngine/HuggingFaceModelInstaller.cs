@@ -230,6 +230,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         string partialFileName = Path.GetFileName(partialPath);
         LocalAiManifestMigration.SafeCacheDirectory? directory = null;
         LocalAiManifestMigration.CacheMigrationFile? partial = null;
+        LocalAiManifestMigration.CacheMigrationFile? staged = null;
         bool partialExistedBeforeInstall = false;
         HuggingFaceModelInstallDisposition disposition = HuggingFaceModelInstallDisposition.Downloaded;
         try
@@ -273,9 +274,10 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 }
                 else
                 {
-                    await DownloadAndVerifyAsync(
+                    staged = await DownloadAndVerifyAsync(
                             model.Weights,
-                            partial.Stream,
+                            partial,
+                            directory,
                             progress,
                             cancellationToken)
                         .ConfigureAwait(false);
@@ -283,7 +285,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            LocalAiManifestMigration.CacheMigrationFile activePartial = partial
+            LocalAiManifestMigration.CacheMigrationFile activePartial = staged ?? partial
                 ?? throw new HuggingFaceModelInstallException(
                     "The Hugging Face cache partial was not created.");
             if (!HuggingFaceHubCache.TryGetSnapshotPaths(
@@ -357,10 +359,16 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                     legacyCreatedThisRun);
             }
 
-            if (partialExistedBeforeInstall)
+            if (partialExistedBeforeInstall && staged is null)
                 activePartial.Commit();
             directory.RequirePromotedFile(activePartial.Stream.SafeFileHandle, destinationFileName);
             activePartial.Commit();
+            if (staged is not null)
+            {
+                partial!.Dispose();
+                partial = staged;
+                staged = null;
+            }
             (string createdLegacyModelPath, bool createdLegacyThisRun) =
                 await EnsureLegacyCompatibilityCopyAsync(
                         localDataDirectory,
@@ -381,12 +389,17 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         catch (OperationCanceledException)
         {
             partial?.Commit();
+            staged?.Dispose();
+            staged = null;
             throw;
         }
         catch (Exception exception) when (
             exception is IOException or HttpRequestException or TransientHuggingFaceModelInstallException)
         {
             partial?.Commit();
+            staged?.Commit();
+            staged?.Dispose();
+            staged = null;
             throw;
         }
         catch (HuggingFaceModelInstallException) when (partialExistedBeforeInstall)
@@ -394,10 +407,13 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
             // A later run can truncate and retry a non-resumable complete partial.
             // Preserve bytes that existed before this setup transaction.
             partial?.Commit();
+            staged?.Dispose();
+            staged = null;
             throw;
         }
         finally
         {
+            staged?.Dispose();
             partial?.Dispose();
             directory?.Dispose();
         }
@@ -451,9 +467,10 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         CleanupLegacyCompatibilityPartials(localDataDirectory, legacyModelPath);
     }
 
-    private async Task DownloadAndVerifyAsync(
+    private async Task<LocalAiManifestMigration.CacheMigrationFile?> DownloadAndVerifyAsync(
         PinnedArtifact artifact,
-        FileStream partial,
+        LocalAiManifestMigration.CacheMigrationFile partialFile,
+        LocalAiManifestMigration.SafeCacheDirectory directory,
         IProgress<HuggingFaceModelInstallProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -461,13 +478,13 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         {
             try
             {
-                await DownloadAndVerifyAttemptAsync(
+                return await DownloadAndVerifyAttemptAsync(
                         artifact,
-                        partial,
+                        partialFile,
+                        directory,
                         progress,
                         cancellationToken)
                     .ConfigureAwait(false);
-                return;
             }
             catch (Exception exception) when (
                 exception is IOException or HttpRequestException or TransientHuggingFaceModelInstallException &&
@@ -480,12 +497,14 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         }
     }
 
-    private async Task DownloadAndVerifyAttemptAsync(
+    private async Task<LocalAiManifestMigration.CacheMigrationFile?> DownloadAndVerifyAttemptAsync(
         PinnedArtifact artifact,
-        FileStream partial,
+        LocalAiManifestMigration.CacheMigrationFile partialFile,
+        LocalAiManifestMigration.SafeCacheDirectory directory,
         IProgress<HuggingFaceModelInstallProgress>? progress,
         CancellationToken cancellationToken)
     {
+        FileStream partial = partialFile.Stream;
         long resumeOffset = partial.Length;
         if (resumeOffset < 0 || resumeOffset >= artifact.SizeBytes)
         {
@@ -533,18 +552,31 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                     $"The Hugging Face response declared {declaredLength} bytes; expected {artifact.SizeBytes} bytes.");
             }
 
-            // A 200 with no length is not proof of a full file. Verify the body
-            // beside the partial so a short response cannot erase resume progress.
             if (response.Content.Headers.ContentLength is null && resumeOffset > 0)
             {
-                await ReplaceVerifiedPartialFromUnlengthedBodyAsync(
-                        artifact,
-                        partial,
-                        response,
-                        progress,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                return;
+                LocalAiManifestMigration.CacheMigrationFile staged = directory.CreateNew(
+                    "openclaw-incoming-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    using var stagedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                    await WriteAndVerifyBodyAsync(
+                            artifact,
+                            staged.Stream,
+                            source,
+                            stagedHash,
+                            startingOffset: 0,
+                            progress,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                    return staged;
+                }
+                catch
+                {
+                    staged.Dispose();
+                    throw;
+                }
             }
 
             resumeOffset = 0;
@@ -559,10 +591,30 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 $"The Hugging Face response declared {contentLength} bytes; expected {expectedBodyBytes} bytes.");
         }
 
-        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        partial.Position = resumeOffset;
+        await using Stream body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await WriteAndVerifyBodyAsync(
+                artifact,
+                partial,
+                body,
+                hash,
+                resumeOffset,
+                progress,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return null;
+    }
 
-        long completed = resumeOffset;
+    private async Task WriteAndVerifyBodyAsync(
+        PinnedArtifact artifact,
+        FileStream destination,
+        Stream source,
+        IncrementalHash hash,
+        long startingOffset,
+        IProgress<HuggingFaceModelInstallProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        destination.Position = startingOffset;
+        long completed = startingOffset;
         long lastReported = completed;
         Report(progress, completed, artifact.SizeBytes);
         var buffer = new byte[BufferSize];
@@ -574,10 +626,13 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
             completed += read;
             if (completed > artifact.SizeBytes)
-                throw new HuggingFaceModelInstallException("The Hugging Face response exceeded the pinned model size.");
-            hash.AppendData(buffer, 0, read);
-            await partial.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            {
+                throw new HuggingFaceModelInstallException(
+                    "The Hugging Face response exceeded the pinned model size.");
+            }
 
+            hash.AppendData(buffer, 0, read);
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             if (completed - lastReported >= ProgressIntervalBytes)
             {
                 Report(progress, completed, artifact.SizeBytes);
@@ -585,8 +640,8 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
             }
         }
 
-        await partial.FlushAsync(cancellationToken).ConfigureAwait(false);
-        partial.Flush(flushToDisk: true);
+        await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+        destination.Flush(flushToDisk: true);
         if (completed != artifact.SizeBytes)
         {
             throw new HuggingFaceModelInstallException(
@@ -598,95 +653,11 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 Convert.FromHexString(actualHash),
                 Convert.FromHexString(artifact.Sha256.Value)))
         {
-            throw new HuggingFaceModelInstallException("The Hugging Face model SHA-256 digest did not match its pin.");
+            throw new HuggingFaceModelInstallException(
+                "The Hugging Face model SHA-256 digest did not match its pin.");
         }
 
         Report(progress, completed, artifact.SizeBytes);
-    }
-
-    private async Task ReplaceVerifiedPartialFromUnlengthedBodyAsync(
-        PinnedArtifact artifact,
-        FileStream partial,
-        HttpResponseMessage response,
-        IProgress<HuggingFaceModelInstallProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        string incomingPath = partial.Name + ".incoming-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            await using var incoming = new FileStream(
-                incomingPath,
-                FileMode.CreateNew,
-                FileAccess.ReadWrite,
-                FileShare.None,
-                BufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var buffer = new byte[BufferSize];
-            long completed = 0;
-            long lastReported = 0;
-            Report(progress, completed, artifact.SizeBytes);
-            while (true)
-            {
-                int read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-                if (read == 0)
-                    break;
-
-                completed += read;
-                if (completed > artifact.SizeBytes)
-                {
-                    throw new HuggingFaceModelInstallException(
-                        "The Hugging Face response exceeded the pinned model size.");
-                }
-
-                hash.AppendData(buffer, 0, read);
-                await incoming.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                if (completed - lastReported >= ProgressIntervalBytes)
-                {
-                    Report(progress, completed, artifact.SizeBytes);
-                    lastReported = completed;
-                }
-            }
-
-            await incoming.FlushAsync(cancellationToken).ConfigureAwait(false);
-            incoming.Flush(flushToDisk: true);
-            if (completed != artifact.SizeBytes)
-            {
-                throw new HuggingFaceModelInstallException(
-                    $"The Hugging Face response contained {completed} bytes; expected {artifact.SizeBytes} bytes.");
-            }
-
-            string actualHash = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
-            if (!CryptographicOperations.FixedTimeEquals(
-                    Convert.FromHexString(actualHash),
-                    Convert.FromHexString(artifact.Sha256.Value)))
-            {
-                throw new HuggingFaceModelInstallException(
-                    "The Hugging Face model SHA-256 digest did not match its pin.");
-            }
-
-            incoming.Position = 0;
-            partial.SetLength(0);
-            partial.Position = 0;
-            await incoming.CopyToAsync(partial, BufferSize, cancellationToken).ConfigureAwait(false);
-            await partial.FlushAsync(cancellationToken).ConfigureAwait(false);
-            partial.Flush(flushToDisk: true);
-            Report(progress, completed, artifact.SizeBytes);
-        }
-        finally
-        {
-            if (File.Exists(incomingPath))
-            {
-                try
-                {
-                    File.Delete(incomingPath);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-        }
     }
 
     private static async Task HashExistingPartialAsync(

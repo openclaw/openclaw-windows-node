@@ -2,8 +2,12 @@ using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using OpenClaw.Connection.LocalAi;
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
@@ -157,6 +161,83 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
         Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
         Assert.False(File.Exists(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_RealHttpsLengthlessResponsePreservesPartialAndStagesInCache()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        string work = Path.Combine(temp.Path, "work");
+        Directory.CreateDirectory(work);
+        string previousDirectory = Environment.CurrentDirectory;
+        Environment.CurrentDirectory = work;
+        try
+        {
+            await using var endpoint = await LengthlessHttpsEndpoint.StartAsync(new byte[] { 1, 2 });
+            using HttpClient client = endpoint.CreateClient();
+
+            await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+                CreateModelInstaller(client, temp.Path).InstallAsync(
+                    temp.Path,
+                    component,
+                    model,
+                    progress: null,
+                    CancellationToken.None));
+
+            Assert.Contains("Range: bytes=4-", endpoint.RequestText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Content-Length:", endpoint.ResponseHead, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+            Assert.Empty(Directory.GetFileSystemEntries(work));
+            Assert.DoesNotContain(
+                Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
+                path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Environment.CurrentDirectory = previousDirectory;
+        }
+    }
+
+    [Fact]
+    public async Task ModelInstall_RealHttpsLengthlessMatchingBodyInstallsFromCache()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, modelBytes[..4]);
+        string work = Path.Combine(temp.Path, "work");
+        Directory.CreateDirectory(work);
+        string previousDirectory = Environment.CurrentDirectory;
+        Environment.CurrentDirectory = work;
+        try
+        {
+            await using var endpoint = await LengthlessHttpsEndpoint.StartAsync(modelBytes);
+            using HttpClient client = endpoint.CreateClient();
+
+            HuggingFaceModelInstallResult result = await CreateModelInstaller(client, temp.Path)
+                .InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None);
+
+            Assert.Contains("Range: bytes=4-", endpoint.RequestText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Content-Length:", endpoint.ResponseHead, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+            Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
+            Assert.False(File.Exists(partialPath));
+            Assert.Empty(Directory.GetFileSystemEntries(work));
+        }
+        finally
+        {
+            Environment.CurrentDirectory = previousDirectory;
+        }
     }
 
     [Fact]
@@ -2341,6 +2422,144 @@ public sealed class LocalAiInstallRecoveryTests
                 Sha256 = artifact.Sha256.Value,
             }).ToImmutableArray(),
         };
+    }
+
+    private sealed class LengthlessHttpsEndpoint : IAsyncDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly X509Certificate2 _certificate;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _accept;
+        private readonly byte[] _body;
+
+        private LengthlessHttpsEndpoint(TcpListener listener, X509Certificate2 certificate, byte[] body)
+        {
+            _listener = listener;
+            _certificate = certificate;
+            _body = body;
+            _accept = AcceptAsync();
+        }
+
+        public string RequestText { get; private set; } = "";
+
+        public string ResponseHead { get; private set; } = "";
+
+        public static async Task<LengthlessHttpsEndpoint> StartAsync(byte[] body)
+        {
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=huggingface.co",
+                rsa,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName("huggingface.co");
+            request.CertificateExtensions.Add(names.Build());
+            using X509Certificate2 ephemeral = request.CreateSelfSigned(
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddDays(2));
+            X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
+                ephemeral.Export(X509ContentType.Pfx),
+                password: null,
+                X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var endpoint = new LengthlessHttpsEndpoint(listener, certificate, body);
+            await Task.Yield();
+            return endpoint;
+        }
+
+        public HttpClient CreateClient()
+        {
+            int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            string thumbprint = _certificate.Thumbprint;
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                ConnectCallback = async (context, cancellationToken) =>
+                {
+                    var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                    await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, port), cancellationToken)
+                        .ConfigureAwait(false);
+                    return new NetworkStream(socket, ownsSocket: true);
+                },
+            };
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                certificate is X509Certificate2 presented &&
+                string.Equals(presented.Thumbprint, thumbprint, StringComparison.OrdinalIgnoreCase);
+            return new HttpClient(handler)
+            {
+                DefaultRequestVersion = HttpVersion.Version11,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            try
+            {
+                await _accept.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            _certificate.Dispose();
+            _stop.Dispose();
+        }
+
+        private async Task AcceptAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+
+                using (client)
+                await using (var ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false))
+                {
+                    await ssl.AuthenticateAsServerAsync(_certificate).ConfigureAwait(false);
+                    using var reader = new StreamReader(ssl, leaveOpen: true);
+                    var head = new StringBuilder();
+                    while (true)
+                    {
+                        string? line = await reader.ReadLineAsync(_stop.Token).ConfigureAwait(false);
+                        if (line is null || line.Length == 0)
+                            break;
+                        head.AppendLine(line);
+                    }
+
+                    RequestText = head.ToString();
+                    string chunk = Convert.ToHexString(new byte[] { (byte)_body.Length }).TrimStart('0');
+                    if (chunk.Length == 0)
+                        chunk = "0";
+                    string response =
+                        "HTTP/1.1 200 OK\r\n" +
+                        "Transfer-Encoding: chunked\r\n" +
+                        "Connection: close\r\n" +
+                        "\r\n" +
+                        chunk + "\r\n";
+                    ResponseHead = response[..response.IndexOf("\r\n\r\n", StringComparison.Ordinal)];
+                    byte[] prefix = Encoding.ASCII.GetBytes(response);
+                    await ssl.WriteAsync(prefix).ConfigureAwait(false);
+                    await ssl.WriteAsync(_body).ConfigureAwait(false);
+                    await ssl.WriteAsync(Encoding.ASCII.GetBytes("\r\n0\r\n\r\n")).ConfigureAwait(false);
+                    await ssl.FlushAsync().ConfigureAwait(false);
+                }
+            }
+        }
     }
 
     private static LocalModelInfo CreateModel(byte[] bytes, string relativePath = "model.gguf")
