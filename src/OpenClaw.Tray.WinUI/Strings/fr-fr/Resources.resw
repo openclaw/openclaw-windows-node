@@ -5642,6 +5642,9 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="CommandCenter_GatewayConnectionError" xml:space="preserve">
     <value>Gateway connection error</value>
   </data>
+  <data name="AppNotification_LegacyIdentityCopyFailed" xml:space="preserve">
+    <value>Impossible de copier l'identité d'appareil enregistrée dans cette passerelle. Le démarrage ne s'est pas connecté avec un jeton plus faible. Ouvrez Connexion et réappairez cette passerelle avec un nouveau code de configuration.</value>
+  </data>
   <data name="CommandCenter_GatewayHealthStale" xml:space="preserve">
     <value>Gateway health is stale</value>
   </data>

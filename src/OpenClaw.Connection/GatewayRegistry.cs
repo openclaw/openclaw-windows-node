@@ -536,10 +536,7 @@ public sealed class GatewayRegistry
     }
 
     private static bool IsLoopbackHost(string host) =>
-        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-        host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-        host.Equals("::1", StringComparison.OrdinalIgnoreCase) ||
-        host.Equals("[::1]", StringComparison.OrdinalIgnoreCase);
+        GatewayRecordEditing.IsStandardLoopbackAlias(host);
 
     /// <summary>
     /// Migrate credentials from legacy SettingsManager fields to GatewayRecord.
@@ -689,7 +686,10 @@ public sealed class GatewayRegistry
                     Directory.CreateDirectory(newIdentityDir);
                 var dest = Path.Combine(newIdentityDir, "device-key-ed25519.json");
                 if (!File.Exists(dest))
+                {
                     File.Copy(legacyIdentity, dest, overwrite: false);
+                    LegacyStartupDeviceToken.StampBoundUrl(newIdentityDir, gatewayUrl);
+                }
                 logger?.Info($"[Registry] Identity file copied to {newIdentityDir}");
             }
             catch (Exception ex)

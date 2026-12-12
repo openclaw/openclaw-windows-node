@@ -27,12 +27,15 @@ internal sealed record SetupNativeNavigationRequest(SetupNativeCompletion Comple
             throw new SetupNativeConnectionUnavailableException();
         RequireCurrent(active, snapshot.GatewayId, client.MainSessionKey,
             client.IsConnectedToGateway && snapshot.OperatorState == RoleConnectionState.Connected);
-        if (registry is null || string.IsNullOrWhiteSpace(client.AuthenticatedSigningDeviceId) ||
-            SetupCompletionAuthority.CaptureIdentity(registry.GetIdentityDirectory(Completion.Verification.GatewayId),
-                client.AuthenticatedSigningDeviceId) != Completion.Verification.IdentityBinding)
+        if (registry is null || active is null || string.IsNullOrWhiteSpace(client.AuthenticatedSigningDeviceId))
+            throw new SetupNativeOwnershipException();
+        var identityDirectory = LegacyStartupDeviceToken.SelectIdentityDirectory(
+            registry, Completion.Verification.GatewayId, active.Url);
+        if (SetupCompletionAuthority.CaptureIdentity(identityDirectory, client.AuthenticatedSigningDeviceId)
+            != Completion.Verification.IdentityBinding)
             throw new SetupNativeOwnershipException();
         SetupCompletionAuthority.RequirePersistedIdentity(
-            registry.GetIdentityDirectory(Completion.Verification.GatewayId), Completion.Verification.IdentityBinding);
+            identityDirectory, Completion.Verification.IdentityBinding);
         if (!ReferenceEquals(client, manager.OperatorClient) ||
             manager.CurrentSnapshot.GatewayId != snapshot.GatewayId ||
             manager.CurrentSnapshot.OperatorState != RoleConnectionState.Connected ||
