@@ -28,7 +28,7 @@ internal sealed partial class HuggingFaceModelInstaller
 
         public LocalAiManifestMigration.CacheMigrationFile? Staged { get; set; }
 
-        public bool PartialExistedBeforeInstall { get; init; }
+        public bool PartialExistedBeforeInstall { get; set; }
 
         public void ReleaseAfterFailedPublish()
         {
@@ -75,13 +75,9 @@ internal sealed partial class HuggingFaceModelInstaller
         {
             LocalAiManifestMigration.SafeCacheDirectory directory =
                 LocalAiManifestMigration.SafeCacheDirectory.OpenOrCreate(cacheRoot, destinationDirectory);
-            LocalAiManifestMigration.CacheMigrationFile? partial = directory.TryOpenExisting(partialFileName);
-            transaction = new ModelCacheTransaction
-            {
-                Directory = directory,
-                Partial = partial,
-                PartialExistedBeforeInstall = partial is not null,
-            };
+            transaction = new ModelCacheTransaction { Directory = directory };
+            transaction.Partial = directory.TryOpenExisting(partialFileName);
+            transaction.PartialExistedBeforeInstall = transaction.Partial is not null;
             return await body(transaction).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

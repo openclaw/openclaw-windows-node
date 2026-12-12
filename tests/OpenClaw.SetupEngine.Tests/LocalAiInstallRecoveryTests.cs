@@ -110,6 +110,48 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     [Fact]
+    public async Task ModelInstall_LockedPartialReleasesCacheDirectory()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        string destinationDirectory = Path.GetDirectoryName(partialPath)!;
+        Directory.CreateDirectory(destinationDirectory);
+        await File.WriteAllBytesAsync(partialPath, modelBytes[..4]);
+        using (new FileStream(partialPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            using var client = new HttpClient(new DelegateHandler(_ =>
+                throw new InvalidOperationException("A locked partial must fail before the download.")));
+
+            await Assert.ThrowsAsync<IOException>(() =>
+                CreateModelInstaller(client, temp.Path).InstallAsync(
+                    temp.Path,
+                    component,
+                    model,
+                    progress: null,
+                    CancellationToken.None));
+        }
+
+        const FileOptions backupSemantics = (FileOptions)0x02000000; // FILE_FLAG_BACKUP_SEMANTICS
+        using var destination = File.OpenHandle(
+            destinationDirectory,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.None,
+            backupSemantics);
+        using var cacheRoot = File.OpenHandle(
+            CacheRoot(temp.Path),
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.None,
+            backupSemantics);
+        Assert.False(destination.IsInvalid);
+        Assert.False(cacheRoot.IsInvalid);
+    }
+
+    [Fact]
     public async Task ModelInstall_FullResponseWithoutLengthPreservesPartial()
     {
         using var temp = new TempDirectory();
