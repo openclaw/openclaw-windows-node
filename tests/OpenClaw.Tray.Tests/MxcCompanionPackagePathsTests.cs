@@ -34,6 +34,48 @@ public sealed class MxcCompanionPackagePathsTests
         new[] { "Roaming", "Local" }.Select(folder =>
             Path.Combine(local, "Packages", package.FamilyName, "LocalCache", folder, leaf)).ToArray();
 
+    private static string[] Runtime(MxcCompanionPackage package, string local = Local) =>
+        new[] { "Runs", "FileWorkerCache" }.Select(folder =>
+            Path.Combine(local, "Packages", package.FamilyName, "LocalCache", "Local", "OpenClawMxc", folder)).ToArray();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScratchRoot_UsesCurrentPackagePhysicalCache(bool development)
+    {
+        var package = development ? Dev : Store;
+        Assert.Equal(Path.Combine(Local, "Packages", package.FamilyName, "LocalCache", "Local", "OpenClawMxc", "Runs"),
+            MxcCompanionPackagePaths.ScratchRoot(package, Local));
+    }
+
+    [Fact]
+    public void ScratchRoot_RejectsUnexpectedIdentityOrPath()
+    {
+        Assert.Throws<InvalidOperationException>(() => MxcCompanionPackagePaths.ScratchRoot(
+            Store with { Publisher = Dev.Publisher }, Local));
+        Assert.Throws<InvalidOperationException>(() => MxcCompanionPackagePaths.ScratchRoot(
+            Store with { FamilyName = @"..\foreign" }, Local));
+        Assert.Throws<InvalidOperationException>(() => MxcCompanionPackagePaths.ScratchRoot(Store, @"C:\"));
+        Assert.Throws<InvalidOperationException>(() => MxcCompanionPackagePaths.ScratchRoot(Store, "relative"));
+    }
+
+    [Fact]
+    public void SelectScratchRoot_KeepsOverrideAndFallsBackWhenPackageLookupFails()
+    {
+        var failures = new List<Exception>();
+        var packaged = MxcCompanionPackagePaths.ScratchRoot(Store, Local);
+
+        Assert.Equal(packaged, MxcCompanionPackagePaths.SelectScratchRoot(null, () => packaged, failures.Add));
+        Assert.Equal(packaged, MxcCompanionPackagePaths.SelectScratchRoot(" ", () => packaged, failures.Add));
+        Assert.Null(MxcCompanionPackagePaths.SelectScratchRoot(@"D:\fixture-local",
+            () => throw new InvalidOperationException("The override must skip package lookup."), failures.Add));
+        Assert.Empty(failures);
+
+        var error = new InvalidOperationException("The current package is not a supported Companion.");
+        Assert.Null(MxcCompanionPackagePaths.SelectScratchRoot(null, () => throw error, failures.Add));
+        Assert.Same(error, Assert.Single(failures));
+    }
+
     [Fact]
     public void EmptyInventory_PreservesDefaultProtectionWithoutRequiringAPackageOrLocalPath()
     {
@@ -62,8 +104,21 @@ public sealed class MxcCompanionPackagePathsTests
             Dev with { IsResourcePackage = true },
         ];
 
-        Assert.Equal(Context.ProtectedPaths, MxcCompanionPackagePaths.Capture(
-            Context, () => inventory, () => Local).ProtectedPaths);
+        var snapshot = MxcCompanionPackagePaths.Capture(Context, () => inventory, () => Local);
+
+        Assert.Equal(Context.ProtectedPaths, snapshot.ProtectedPaths);
+        Assert.Empty(snapshot.ExecutorPrivatePaths);
+    }
+
+    [Fact]
+    public void BothRegistrations_KeepEachPackageExecutorRuntimePrivateButNotProtected()
+    {
+        var existing = Path.Combine(Local, "OpenClawMxc", "Runs");
+        var snapshot = MxcCompanionPackagePaths.Capture(Context with { ExecutorPrivatePaths = [existing] },
+            () => [Store, Dev, Dev], () => Local);
+
+        Assert.Equal(new[] { existing }.Concat(Runtime(Store)).Concat(Runtime(Dev)), snapshot.ExecutorPrivatePaths);
+        Assert.DoesNotContain(snapshot.ProtectedPaths, path => path.Contains(@"\OpenClawMxc", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -194,11 +249,14 @@ public sealed class MxcCompanionPackagePathsTests
         var command = new CommandRequest { Argv = [Path.Combine(Environment.SystemDirectory, "whoami.exe")] };
 
         var request = MxcRequestBuilder.Build(command, new(), settings, scratch, snapshot);
+        // The missing Dev runtime is denied at its first missing ancestor, never created.
+        var runtime = Runtime(Store, local).Append(Path.GetDirectoryName(Runtime(Dev, local)[0])!);
 
-        Assert.Equal(leaves.Prepend(settings).Order(), request.Filesystem!.DeniedPaths.Order());
+        Assert.Equal(leaves.Concat(runtime).Prepend(settings).Order(), request.Filesystem!.DeniedPaths.Order());
         Assert.Equal(scratch, Assert.Single(request.Filesystem.ReadwritePaths));
         Assert.Null(request.Environment);
         Assert.All(leaves, leaf => Assert.False(Directory.Exists(leaf)));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(Runtime(Dev, local)[0])));
         Assert.Throws<NotSupportedException>(() => MxcRequestBuilder.Build(command,
             new() { SandboxCustomFolders = [new() { Path = leaves[0], Access = SandboxFolderAccess.ReadWrite }] },
             settings, scratch, snapshot));
@@ -246,11 +304,16 @@ public sealed class MxcCompanionPackagePathsTests
         Assert.Contains("_settings?.SandboxPolicies", node[factoryStart..factoryEnd]);
         Assert.Contains("_sandboxExecutor ??= new NodeSandboxExecutor(", node[factoryStart..factoryEnd]);
         Assert.Contains("return new MxcCommandRunner(_sandboxExecutor)", node[factoryStart..factoryEnd]);
+        Assert.Contains("scratchRoot: MxcCompanionPackagePaths.SelectScratchRoot(", node[factoryStart..factoryEnd]);
+        Assert.Contains("MxcWindowsRequestContext.GetPackagedScratchRoot,", node[factoryStart..factoryEnd]);
+        Assert.DoesNotContain("GetPackagedScratchRoot()", node[factoryStart..factoryEnd]);
         var adapter = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "MxcWindowsRequestContext.cs"));
         Assert.Contains("new PackageManager().FindPackagesForUser(string.Empty)", adapter);
         Assert.Contains("MxcRequestContext.Capture(settingsDirectory), EnumeratePackages, UnredirectedLocalAppData", adapter);
         Assert.Contains("KF_FLAG_NO_PACKAGE_REDIRECTION = 0x00010000", adapter);
-        Assert.DoesNotContain("Package.Current", adapter);
+        var inventoryStart = adapter.IndexOf("private static IEnumerable<MxcCompanionPackage> EnumeratePackages()", StringComparison.Ordinal);
+        Assert.True(inventoryStart >= 0);
+        Assert.DoesNotContain("Package.Current", adapter[inventoryStart..]);
         var runner = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Shared", "Mxc", "NodeSandboxExecutor.cs"));
         Assert.DoesNotContain("Windows.Management.Deployment", runner);
         Assert.DoesNotContain("PackageManager", runner);
