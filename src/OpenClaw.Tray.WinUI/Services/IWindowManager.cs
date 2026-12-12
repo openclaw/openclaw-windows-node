@@ -56,6 +56,8 @@ internal interface IWindowManager
     void FailNativeSetupStartupProgress();
     void SettleDeferredNativeSetupPresentation(SetupHandoffAcquisitionStatus status, Action retry);
     IDisposable BeginNativeSetupPresentation();
+    bool IsNativeSetupCompletionOpen { get; }
+    event EventHandler? NativeSetupCompletionClosed;
     void FinishNativeLaunchPresentation();
     void ShowSetupRestartProgress();
     void ReportSetupShutdownProgress(OpenClaw.SetupEngine.SetupLoadingStep step);

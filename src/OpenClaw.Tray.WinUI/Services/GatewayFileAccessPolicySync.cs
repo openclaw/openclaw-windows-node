@@ -23,6 +23,8 @@ internal enum GatewayFileAccessSyncStatus
     MigrationRequired,
     PendingApplication,
     Failed,
+    // Not settled: a later request writes once the deferral ends.
+    Deferred,
 }
 
 /// <summary>
@@ -51,6 +53,7 @@ internal sealed class GatewayFileAccessPolicySync
     private readonly Func<GatewayConnectionSnapshot> _getSnapshot;
     private readonly Func<bool?> _nodeEnforcesSandbox;
     private readonly IOpenClawLogger _logger;
+    private readonly Func<bool> _isWriteDeferred;
     private readonly object _gate = new();
     private bool _pending;
     private bool _running;
@@ -65,18 +68,22 @@ internal sealed class GatewayFileAccessPolicySync
 
     /// <param name="nodeEnforcesSandbox">True when file commands run inside the Node Sandbox, false when they
     /// run uncontained, null when that is not known yet (node service not ready or a failed probe).</param>
+    /// <param name="isWriteDeferred">True while the config revision must not change, such as while setup
+    /// completion holds a readiness proof bound to it. The caller requests a new pass when it ends.</param>
     public GatewayFileAccessPolicySync(
         Func<IOperatorGatewayClient?> getClient,
         Func<GatewayConnectionSnapshot> getSnapshot,
         Func<bool?> nodeEnforcesSandbox,
         IOpenClawLogger logger,
-        Func<TimeSpan, Task>? delay = null)
+        Func<TimeSpan, Task>? delay = null,
+        Func<bool>? isWriteDeferred = null)
     {
         _getClient = getClient ?? throw new ArgumentNullException(nameof(getClient));
         _getSnapshot = getSnapshot ?? throw new ArgumentNullException(nameof(getSnapshot));
         _nodeEnforcesSandbox = nodeEnforcesSandbox ?? throw new ArgumentNullException(nameof(nodeEnforcesSandbox));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _delay = delay ?? (interval => Task.Delay(interval));
+        _isWriteDeferred = isWriteDeferred ?? (() => false);
     }
 
     /// <summary>Latest outcome, for diagnostics and tests; non-success outcomes are logged, not shown in the UI.</summary>
@@ -166,7 +173,13 @@ internal sealed class GatewayFileAccessPolicySync
         }
         try
         {
-            return await ApplyAsync(client, epoch, gatewayId, nodeId).ConfigureAwait(false) is { } status ? Settle(status) : null;
+            var applied = await ApplyAsync(client, epoch, gatewayId, nodeId).ConfigureAwait(false);
+            return applied switch
+            {
+                null => null,
+                GatewayFileAccessSyncStatus.Deferred => applied,
+                { } status => Settle(status),
+            };
         }
         catch (Exception ex)
         {
@@ -263,6 +276,12 @@ internal sealed class GatewayFileAccessPolicySync
             // A rejected write is not replayed; the read-back only recognizes one that was persisted.
             if (readBackOnly)
                 return GatewayFileAccessSyncStatus.Failed;
+            // Checked immediately before the write, because setup completion can begin during the read.
+            if (_isWriteDeferred())
+            {
+                _logger.Info("[file-policy] Deferred while setup completion verifies the Gateway configuration");
+                return GatewayFileAccessSyncStatus.Deferred;
+            }
 
             ConfigPatchResult result;
             try
@@ -395,7 +414,8 @@ internal sealed class GatewayFileAccessPolicySync
             if (_status == status) return;
             _status = status;
         }
-        if (status is not GatewayFileAccessSyncStatus.Synced and not GatewayFileAccessSyncStatus.NotApplicable)
+        if (status is not GatewayFileAccessSyncStatus.Synced and not GatewayFileAccessSyncStatus.NotApplicable
+            and not GatewayFileAccessSyncStatus.Deferred)
             _logger.Warn($"[file-policy] Gateway file access sync status={status}");
     }
 
