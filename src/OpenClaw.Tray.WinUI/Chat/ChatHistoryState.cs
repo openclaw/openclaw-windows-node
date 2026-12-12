@@ -252,6 +252,15 @@ internal sealed class ChatHistoryState
                 ? target with { ToolResultDiffFacts = facts } : target;
     }
 
+    // A repeated message with its own Gateway identity is distinct, even with the same text and time.
+    private static bool HasConflictingMessageIdentity(ChatEntryMetadata? live, ChatEntryMetadata? history) =>
+        (live?.GatewayMessageId is { Length: > 0 } liveId &&
+         history?.GatewayMessageId is { Length: > 0 } historyId &&
+         !string.Equals(liveId, historyId, StringComparison.Ordinal)) ||
+        (live?.OpenClawSeq is { } liveSeq &&
+         history?.OpenClawSeq is { } historySeq &&
+         liveSeq != historySeq);
+
     internal static (ChatTimelineState Timeline, Dictionary<string, ChatEntryMetadata> Metadata)
         PrependOlderPage(ChatHistoryRebuildPlan plan, ChatTimelineState prior,
             IReadOnlyDictionary<string, ChatEntryMetadata> priorMetadata)
@@ -290,7 +299,9 @@ internal sealed class ChatHistoryState
             }
             if (detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
                 existing.Kind == entry.Kind && existing.Text == entry.Text &&
-                priorMetadata.TryGetValue(existing.Id, out var existingDetail) && existingDetail.Timestamp == timestamp))
+                priorMetadata.TryGetValue(existing.Id, out var existingDetail) &&
+                existingDetail.Timestamp == timestamp &&
+                !HasConflictingMessageIdentity(existingDetail, detail)))
                 continue;
             var id = $"e{nextId++}";
             entries.Add(entry with { Id = id });
@@ -334,14 +345,6 @@ internal sealed class ChatHistoryState
             right.ToolCallId is { Length: > 0 } rightCallId &&
             right.ToolRunId is { Length: > 0 } rightRunId &&
             (leftCallId != rightCallId || leftRunId != rightRunId);
-        // A repeated message with its own Gateway identity is distinct, even with the same text and time.
-        static bool HasConflictingMessageIdentity(ChatEntryMetadata? live, ChatEntryMetadata? history) =>
-            (live?.GatewayMessageId is { Length: > 0 } liveId &&
-             history?.GatewayMessageId is { Length: > 0 } historyId &&
-             !string.Equals(liveId, historyId, StringComparison.Ordinal)) ||
-            (live?.OpenClawSeq is { } liveSeq &&
-             history?.OpenClawSeq is { } historySeq &&
-             liveSeq != historySeq);
 
         var contentTimestamps = new Dictionary<string, List<(long Timestamp, ChatTimelineItem Entry)>>(
             StringComparer.Ordinal);

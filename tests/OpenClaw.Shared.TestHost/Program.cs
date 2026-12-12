@@ -120,6 +120,19 @@ if (args is ["-xjf", var fixtureArchive, "-C", var fixtureDestination, "--strip-
     return 0;
 }
 
+// Fake ssh for SshTunnelService tests: own the -L 127.0.0.1:<port> forward until killed.
+if (args is ["-o", "BatchMode=yes", ..]
+    && Array.IndexOf(args, "-L") is var forwardIndex and >= 0
+    && forwardIndex + 1 < args.Length
+    && args[forwardIndex + 1].Split(':') is ["127.0.0.1", var forwardPortText, ..]
+    && int.TryParse(forwardPortText, out var forwardPort))
+{
+    var forwardListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, forwardPort);
+    forwardListener.Start();
+    await Task.Delay(TimeSpan.FromSeconds(60)); // test-timing-exception: fake ssh lifetime ceiling; the service kills it on Stop
+    return 0;
+}
+
 if (args.Length != 1)
 {
     Console.Error.WriteLine(

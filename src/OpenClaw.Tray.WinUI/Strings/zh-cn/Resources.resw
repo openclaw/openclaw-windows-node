@@ -3294,17 +3294,11 @@
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>需要执行批准</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>已请求命令批准</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>在此 Windows 伴侣上运行以下命令需要获得批准。允许一次以继续，始终允许以记住此命令，或拒绝以取消。</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>“允许一次”仅适用于此请求。“始终允许”会在可能时保存一条精确的允许规则。</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>已为 {1} 提交批准 {0}。</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>正在连接到网关…</value>
@@ -5222,6 +5216,66 @@
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>如果使用 SSH 隧道：确认其已启动。</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway 需要处理</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>检查存储的数据之前，此 Gateway 包无法启动。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>此 Gateway 无法启动的原因</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>已存储数据的架构版本低于此网关软件包要求的版本。请先收集网关诊断信息，再尝试修复。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>存储的数据由较新版本的 Gateway 包写入。请先更新 OpenClaw，再启动此 Gateway。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Gateway 无法验证存储数据的版本。它尚未尝试更改数据。</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Gateway 无法安全确定所需的数据操作。此结果不支持自动修复。请运行 clawctl collect-logs 创建本地诊断归档。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>查看主机记录</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>此检查只读取已保存的主机记录，不会检查网关是否正在运行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>此网关软件包不支持读取主机记录。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>会话已记录，但未找到网关记录。未检查实时状态。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>已记录会话和一次网关启动，但这并不表示网关当前正在运行。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>已记录会话和之前观测到的网关状态。未检查实时状态。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>软件包正忙。请稍后再查看记录。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>软件包没有可供检查的就绪会话。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>网关记录与当前会话不匹配。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>软件包无法读取已保存的网关记录。请运行 clawctl collect-logs 创建本地诊断归档。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>无法确认主机记录。请重试。如果仍然失败，请运行 clawctl collect-logs 创建本地诊断归档。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>已保存的设置：网关自动启动已开启。</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>已保存的设置：网关自动启动已关闭。</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>SSH 隧道已断开。</value>
   </data>
@@ -5291,6 +5345,12 @@
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>此已保存的网关地址无法打开仪表板。请编辑已保存的网关，并使用 http、https、ws 或 wss 地址。</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>未打开仪表板，因为网关更改正在进行中，或者 SSH 隧道仍在使用此地址。请稍后重试。</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>此已保存的网关使用的 SSH 隧道未处于活动状态，因此未打开仪表板。请先连接到此网关。</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>连接失败</value>
   </data>
@@ -5308,9 +5368,6 @@
   </data>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>令牌：{0}</value>
-  </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>按“开始扫描”以在您的网络上查找网关。</value>
   </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>正在扫描您的网络…</value>
@@ -5332,9 +5389,6 @@
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>添加</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>选择上方发现的网关进行连接。</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>移除网关？</value>
@@ -5689,6 +5743,30 @@
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>过期的配置哈希</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>列表中的隐藏值</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>这些列表包含会移动到其他位置或无法区分的隐藏值：{0}。网关按位置恢复隐藏值，因此保存可能会把已存储的机密关联到错误的条目。你的编辑已保留。请删除这些列表中的所有隐藏值，再重新输入要保留的值，或放弃更改。</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>此网关版本无法从这些列表中删除条目。你的编辑已保留。请更新网关，然后重新保存。</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>这些列表在你编辑后已在网关上更改，或包含无法比较的隐藏值：{0}。你的编辑已保留，但现在保存可能会删除在其他地方添加的条目。请打开你进行编辑的部分，选择“重置部分”，然后重新编辑这些列表。你在其他部分中的编辑会保留。</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>请分别保存这些列表更改：{0}。从其中一个列表中删除条目会替换每个条目中的该列表，从而撤销合并到其他条目中的更改。你的编辑已保留。请放弃对这些列表的其他更改，保存删除操作，然后重新进行这些更改。</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>请先修复重复的 ID 再保存：{0}。删除条目会替换整个列表，而替换后的列表不会检查是否有条目共用同一个 ID。你的编辑已保留。请为每个条目设置唯一的 ID，然后再次保存。</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>无法从此页面保存这些列表：{0}。网关可能会以不同方式解析这些列表路径（例如设置名称包含点号、方括号或首尾空格），因此可能会替换错误的列表，或不替换任何列表。你的编辑已保留。请撤销对这些列表的删除，然后再次保存。</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>这些未保存的更改是针对另一个网关所做的，而不是当前连接的网关，因此未保存。你的编辑已保留。请重新连接到该网关后保存，或放弃这些更改。</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>保存失败</value>
