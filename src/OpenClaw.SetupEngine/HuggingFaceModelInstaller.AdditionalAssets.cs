@@ -218,12 +218,12 @@ internal sealed partial class HuggingFaceModelInstaller
             staged = null;
             throw;
         }
-        catch (InvalidDataException) when (staged is not null)
+        catch (InvalidDataException)
         {
             partial?.Commit();
             partial?.Dispose();
             partial = null;
-            staged.Dispose();
+            staged?.Dispose();
             staged = null;
             throw;
         }

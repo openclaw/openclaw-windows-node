@@ -173,6 +173,67 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     [Fact]
+    public async Task ModelInstall_RangeResumeRemovesInterruptedStage()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        string stagePath = Path.Combine(
+            Path.GetDirectoryName(partialPath)!,
+            HuggingFaceModelInstaller.IncomingStageName(model.Weights));
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        await File.WriteAllBytesAsync(stagePath, new byte[1024]);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes[4..]);
+            content.Headers.ContentRange = new ContentRangeHeaderValue(4, modelBytes.Length - 1, modelBytes.Length);
+            return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+        }));
+
+        HuggingFaceModelInstallResult result = await CreateModelInstaller(client, temp.Path)
+            .InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None);
+
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
+        Assert.False(File.Exists(stagePath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_RejectedStageClaimKeepsPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyStageClaimFailure = () =>
+            new InvalidDataException("The incoming model file is a reparse point.");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None));
+
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
     public async Task ModelInstall_FullResponseWithoutLengthAcceptsMatchingBody()
     {
         using var temp = new TempDirectory();

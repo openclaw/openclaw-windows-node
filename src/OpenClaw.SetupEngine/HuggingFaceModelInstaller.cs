@@ -125,7 +125,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
     internal Action? TestOnlyBeforePublicationCheck { get; set; }
 
-    internal Func<IOException>? TestOnlyStageClaimFailure { get; set; }
+    internal Func<Exception>? TestOnlyStageClaimFailure { get; set; }
 
     internal Action<FileStream>? TestOnlyFailBufferedStageWrite { get; set; }
 
@@ -431,12 +431,12 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
             staged = null;
             throw;
         }
-        catch (InvalidDataException) when (staged is not null)
+        catch (InvalidDataException)
         {
             partial?.Commit();
             partial?.Dispose();
             partial = null;
-            staged.Dispose();
+            staged?.Dispose();
             staged = null;
             throw;
         }
@@ -583,18 +583,32 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
             if (response.Content.Headers.ContentLength is null && resumeOffset > 0)
             {
+                LocalAiManifestMigration.CacheMigrationFile? claimed = null;
                 LocalAiManifestMigration.CacheMigrationFile staged;
                 try
                 {
                     if (TestOnlyStageClaimFailure is { } claimFailure)
                         throw claimFailure();
                     string stageName = IncomingStageName(artifact);
-                    staged = directory.TryOpenExisting(stageName) ?? directory.CreateNew(stageName);
-                    staged.Stream.SetLength(0);
+                    claimed = directory.TryOpenExisting(stageName) ?? directory.CreateNew(stageName);
+                    claimed.Stream.SetLength(0);
+                    staged = claimed;
                 }
-                catch (IOException ex) when (IsCacheDiskFull(ex))
+                catch (Exception ex)
                 {
-                    throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex);
+                    if (claimed is not null)
+                    {
+                        Exception? cleanup = TryDiscardStage(claimed);
+                        if (cleanup is not null)
+                            ex.Data["StageCleanup"] = cleanup.ToString();
+                    }
+
+                    if (ex is IOException io && IsCacheDiskFull(io))
+                    {
+                        throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex);
+                    }
+
+                    throw;
                 }
 
                 try
@@ -634,6 +648,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
             hash.GetHashAndReset();
         }
 
+        DiscardAbandonedIncoming(directory, artifact);
         long expectedBodyBytes = artifact.SizeBytes - resumeOffset;
         if (response.Content.Headers.ContentLength is { } contentLength && contentLength != expectedBodyBytes)
         {
@@ -708,6 +723,25 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         }
 
         Report(progress, completed, artifact.SizeBytes);
+    }
+
+    private static void DiscardAbandonedIncoming(
+        LocalAiManifestMigration.SafeCacheDirectory directory,
+        PinnedArtifact artifact)
+    {
+        LocalAiManifestMigration.CacheMigrationFile? existing = directory.TryOpenExisting(IncomingStageName(artifact));
+        if (existing is null)
+            return;
+
+        try
+        {
+            existing.DiscardWithoutFlush();
+        }
+        catch
+        {
+            existing.Dispose();
+            throw;
+        }
     }
 
     internal static string IncomingStageName(PinnedArtifact artifact)
