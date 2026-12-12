@@ -680,6 +680,26 @@ internal sealed class WindowManager : IWindowManager
         }
     }
 
+    /// <summary>
+    /// Recovers a disconnected surface. An open setup window for unfinished Gateway
+    /// onboarding is restored instead of Connection settings, whose empty-registry
+    /// guidance offers a different (WSL) setup path. See <see cref="ConnectionRecoveryPolicy"/>.
+    /// </summary>
+    public void ShowConnectionRecovery()
+    {
+        if (_isShuttingDown) return;
+        if (_setupWindow is { IsClosed: false } setupWindow &&
+            ConnectionRecoveryPolicy.ShouldResumeSetup(
+                setupWindowOpen: true,
+                requiresSetup: _callbacks.RequiresSetup(),
+                hasActiveGateway: _callbacks.GetGatewayRegistry()?.GetActive() is not null))
+        {
+            setupWindow.BringToFrontForSetupLaunch();
+            return;
+        }
+        ShowHub("connection");
+    }
+
     /// <summary>Shows onboarding and starts at its initial Gateway setup milestone.</summary>
     public async Task ShowOnboardingAsync()
     {

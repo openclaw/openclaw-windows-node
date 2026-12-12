@@ -385,6 +385,7 @@
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Presentation\InboxGatewayItems.cs" Link="Presentation\InboxGatewayItems.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\InboxGatewaySource.cs" Link="Services\InboxGatewaySource.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\InboxFeed.cs" Link="Services\InboxFeed.cs" />
+    <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Services\ConnectionRecoveryPolicy.cs" Link="Services\ConnectionRecoveryPolicy.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Presentation\AppServiceContext.cs" Link="Presentation\AppServiceContext.cs" />
     <Compile Include="..\..\src\OpenClaw.Tray.WinUI\Presentation\AppServiceRegistration.cs" Link="Presentation\AppServiceRegistration.cs" />
   </ItemGroup>
