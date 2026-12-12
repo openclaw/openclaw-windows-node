@@ -1131,12 +1131,40 @@ internal static class LocalAiManifestMigration
             if (_disposed)
                 return;
 
-            if (_deleteOnDispose && !_handle.IsClosed)
-                SetDeleteDisposition(_handle);
-            _deleteOnDispose = false;
-            _disposed = true;
-            if (!_handle.IsClosed)
-                _handle.Dispose();
+            Exception? markError = null;
+            try
+            {
+                if (_deleteOnDispose && !_handle.IsClosed)
+                    SetDeleteDisposition(_handle);
+            }
+            catch (Exception ex)
+            {
+                markError = ex;
+            }
+            finally
+            {
+                _deleteOnDispose = false;
+                _disposed = true;
+            }
+
+            try
+            {
+                if (!_handle.IsClosed)
+                    _handle.Dispose();
+            }
+            catch (Exception close) when (markError is not null)
+            {
+                throw new IOException(
+                    "The incoming model file could not be marked for deletion, and its handle could not be closed.",
+                    new AggregateException(markError, close));
+            }
+
+            if (markError is not null)
+            {
+                throw new IOException(
+                    "The incoming model file could not be marked for deletion.",
+                    markError);
+            }
         }
 
         public void Dispose()

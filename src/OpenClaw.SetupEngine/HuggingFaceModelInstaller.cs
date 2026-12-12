@@ -615,13 +615,19 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 }
                 catch (IOException ex) when (IsCacheDiskFull(ex))
                 {
-                    staged.DiscardWithoutFlush();
-                    throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex);
+                    throw new HuggingFaceModelInstallException(
+                        CacheDiskFullMessage,
+                        CombineStageCleanup(staged, ex));
                 }
-                catch
+                catch (Exception ex)
                 {
-                    staged.DiscardWithoutFlush();
-                    throw;
+                    Exception? cleanup = TryDiscardStage(staged);
+                    if (cleanup is null)
+                        throw;
+                    throw new AggregateException(
+                        "The incoming model file could not be marked for deletion.",
+                        ex,
+                        cleanup);
                 }
             }
 
@@ -704,6 +710,27 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
         }
 
         Report(progress, completed, artifact.SizeBytes);
+    }
+
+    private static Exception CombineStageCleanup(
+        LocalAiManifestMigration.CacheMigrationFile staged,
+        Exception original)
+    {
+        Exception? cleanup = TryDiscardStage(staged);
+        return cleanup is null ? original : new AggregateException(original, cleanup);
+    }
+
+    private static Exception? TryDiscardStage(LocalAiManifestMigration.CacheMigrationFile staged)
+    {
+        try
+        {
+            staged.DiscardWithoutFlush();
+            return null;
+        }
+        catch (Exception cleanup)
+        {
+            return cleanup;
+        }
     }
 
     private static bool IsCacheDiskFull(IOException exception)
