@@ -1091,6 +1091,7 @@ internal static class LocalAiManifestMigration
     internal sealed class CacheMigrationFile : IAsyncDisposable, IDisposable
     {
         private readonly SafeCacheDirectory _directory;
+        private readonly SafeFileHandle _handle;
         private bool _deleteOnDispose = true;
         private bool _disposed;
 
@@ -1100,6 +1101,7 @@ internal static class LocalAiManifestMigration
             SafeCacheDirectory directory)
         {
             _directory = directory;
+            _handle = handle;
             Stream = new FileStream(handle, access, CopyBufferSize, isAsync: false);
         }
 
@@ -1117,6 +1119,31 @@ internal static class LocalAiManifestMigration
 
             SetDeleteDisposition(Stream.SafeFileHandle);
             _deleteOnDispose = false;
+        }
+
+        /// <summary>
+        /// Marks the file for deletion on the handle captured at creation.
+        /// Reading <see cref="FileStream.SafeFileHandle"/> would flush buffered
+        /// bytes first, and that flush throws when the cache is full.
+        /// </summary>
+        public void DiscardWithoutFlush()
+        {
+            if (_disposed || !_deleteOnDispose)
+                return;
+
+            SetDeleteDisposition(_handle);
+            _deleteOnDispose = false;
+            try
+            {
+                Stream.Dispose();
+            }
+            catch (IOException)
+            {
+                if (!_handle.IsClosed)
+                    _handle.Dispose();
+            }
+
+            _disposed = true;
         }
 
         public void Dispose()

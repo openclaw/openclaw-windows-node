@@ -121,11 +121,13 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
     private const int ProgressIntervalBytes = 4 * 1024 * 1024;
     private const int MaximumDownloadAttempts = 4;
     private const string CacheDiskFullMessage =
-        "The model cache does not have room for the downloaded file while the saved partial remains. Free disk space and run setup again.";
+        "The model cache does not have room for the downloaded file while the saved partial remains. Free disk space and retry the download.";
 
     internal Action? TestOnlyBeforePublicationCheck { get; set; }
 
     internal Func<IOException>? TestOnlyStageClaimFailure { get; set; }
+
+    internal Func<IOException>? TestOnlyFailStagedWrite { get; set; }
 
     private readonly HttpClient _httpClient;
     private readonly Func<TimeSpan, CancellationToken, Task> _retryDelay;
@@ -599,6 +601,8 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                     using var stagedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                     await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken)
                         .ConfigureAwait(false);
+                    if (TestOnlyFailStagedWrite is { } failWrite)
+                        throw failWrite();
                     await WriteAndVerifyBodyAsync(
                             artifact,
                             staged.Stream,
@@ -612,7 +616,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 }
                 catch (IOException ex) when (IsCacheDiskFull(ex))
                 {
-                    staged.Dispose();
+                    staged.DiscardWithoutFlush();
                     throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex);
                 }
                 catch
