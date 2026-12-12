@@ -8,7 +8,7 @@ public class Qwen4CatalogTests
     private const long PerLayerEmbeddingBytes = 11_520_258_048;
 
     [Fact]
-    public void Qwen4_PinsAllWeightSplitsAndTheSeparateMtpHead()
+    public void Qwen4_PinsAllWeightSplitsTheMtpHeadAndTheVisionProjector()
     {
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
 
@@ -17,7 +17,9 @@ public class Qwen4CatalogTests
             ["Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf"],
             model.WeightShards.Select(shard => shard.RelativePath).ToArray());
         Assert.Equal("mtp-Qwen4-35B-A3B-Q8_0.gguf", model.Recipe.DraftWeights?.RelativePath);
-        Assert.Equal(10_948_032 + 27_989_660_224 + 4_897_230_240 + 2_006_806_176,
+        Assert.Equal("mmproj-Qwen4-35B-A3B-Q8_0.gguf", model.Recipe.VisionProjector?.RelativePath);
+        Assert.True(model.SupportsVision);
+        Assert.Equal(10_948_032 + 27_989_660_224 + 4_897_230_240 + 2_006_806_176 + 614_194_208,
             LocalModelCatalog.TotalDownloadSizeBytes(model));
     }
 

@@ -333,12 +333,18 @@ public static partial class LocalModelCatalog
                         "mtp-Qwen4-35B-A3B-Q8_0.gguf",
                         2_006_806_176,
                         "26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2"),
-                    perLayerEmbeddingBytes: 11_520_258_048),
+                    perLayerEmbeddingBytes: 11_520_258_048,
+                    visionProjector: ModelArtifact(
+                        "qwen4-35b-a3b-mmproj-q8-0",
+                        s_qwen4_35BSource,
+                        "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                        614_194_208,
+                        "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")),
                 IsDefault: true,
                 IsExplicitAlternative: false,
-                SupportsVision: false,
+                SupportsVision: true,
                 RecommendationPriority: 500,
-                // Holds the 34.9 GB download in the cache. The compatibility copy of
+                // Holds the 35.5 GB download in the cache. The compatibility copy of
                 // the metadata-only first split is 11 MB.
                 MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
                 ReasoningProfile: LocalModelReasoningProfile.Qwen4)
@@ -793,7 +799,8 @@ public static partial class LocalModelCatalog
         SpeculativeDecodingMode speculativeDecoding = SpeculativeDecodingMode.DraftMtp,
         int speculativeDraftMaxTokens = 3,
         PinnedArtifact? draftWeights = null,
-        long perLayerEmbeddingBytes = 0) =>
+        long perLayerEmbeddingBytes = 0,
+        PinnedArtifact? visionProjector = null) =>
         new(
             batchTokens: batchTokens,
             microBatchTokens: microBatchTokens,
@@ -813,5 +820,6 @@ public static partial class LocalModelCatalog
                 RepetitionPenalty: 1.0,
                 PresencePenalty: 0.0),
             draftWeights: draftWeights,
+            visionProjector: visionProjector,
             perLayerEmbeddingBytes: perLayerEmbeddingBytes);
 }
