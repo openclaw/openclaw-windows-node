@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using OpenClaw.Shared;
 using OpenClawTray.Helpers;
 using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Windows.ApplicationModel;
 
@@ -224,44 +225,42 @@ public static class AutoStartManager
         // Outside the legacy best-effort catch so fixture refusals cannot look successful.
         ThrowIfFixtureMutation();
 
+        if (!enable)
+        {
+            DeleteRunKey();
+            var taskName = AppIdentity.StartupTaskName;
+            AutoStartSettingsApplier.DisableUnpackaged(
+                () => WindowsStartupTaskRegistration.Unregister(taskName),
+                () => WindowsStartupTaskRegistration.InspectStrict(taskName, null),
+                QueryUnpackagedRunValue, StartupDirectory, AppIdentity.DisplayName);
+            Logger.Info("Auto-start disabled");
+            return;
+        }
+
         try
         {
-            if (enable)
-            {
-                var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
-                if (WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName))
-                {
-                    DeleteRunKey();
-                    Logger.Info("Auto-start enabled via scheduled task");
-                    return;
-                }
-
-                using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
-                if (key == null)
-                {
-                    Logger.Warn($"Auto-start registry key unavailable: HKCU\\{RegistryKey}");
-                    return;
-                }
-
-                key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
-                Logger.Info("Auto-start enabled");
-            }
-            else
+            var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
+            if (WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName))
             {
                 DeleteRunKey();
-                WindowsStartupTaskRegistration.Unregister(AppIdentity.StartupTaskName);
-                Logger.Info("Auto-start disabled");
+                Logger.Info("Auto-start enabled via scheduled task");
+                return;
             }
+
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
+            if (key == null)
+            {
+                Logger.Warn($"Auto-start registry key unavailable: HKCU\\{RegistryKey}");
+                return;
+            }
+
+            key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
+            Logger.Info("Auto-start enabled");
         }
         catch (Exception ex)
         {
             Logger.Error($"Failed to set auto-start: {ex.Message}");
         }
-
-        // Outside the best-effort catch: a shortcut that remains still launches the app, so
-        // the failure reaches the caller, which keeps Off; later saves and launches retry it.
-        if (!enable)
-            InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName);
     }
 
     private static bool IsPackagedAutoStartEnabled()
@@ -336,6 +335,18 @@ public static class AutoStartManager
             },
             state is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy);
     }
+
+    private static int QueryUnpackagedRunValue()
+    {
+        // GetValue can return null on query errors. Ask for the status without reading value data.
+        const uint rrfRtAny = 0x0000ffff, rrfNoExpand = 0x10000000;
+        return RegGetValueW((nint)(int)RegistryHive.CurrentUser, RegistryKey, AppName,
+            rrfRtAny | rrfNoExpand, 0, 0, 0);
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int RegGetValueW(nint hkey, string subKey, string value, uint flags,
+        nint type, nint data, nint dataSize);
 
     private static void DeleteRunKey()
     {

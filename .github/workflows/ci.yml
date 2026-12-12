@@ -1313,8 +1313,22 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         $ErrorActionPreference = 'Stop'
-        $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the latest stable release.' }
+        # Fork pulls run in the fork repository, which does not publish
+        # Companion releases. The stable archive is on the parent repo.
+        $releaseRepo = $env:GITHUB_REPOSITORY
+        $releaseJson = gh api "repos/$releaseRepo/releases/latest"
+        if ($LASTEXITCODE -ne 0) {
+          $parent = gh api "repos/$releaseRepo" --jq .parent.full_name
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace("$parent") -or "$parent" -eq 'null') {
+            throw 'Cannot resolve the latest stable release.'
+          }
+
+          $releaseRepo = "$parent".Trim()
+          $releaseJson = gh api "repos/$releaseRepo/releases/latest"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the latest stable release.' }
+        }
+
+        $release = $releaseJson | ConvertFrom-Json
         $assets = @($release.assets | Where-Object { $_.name -match '^OpenClawTray-[^/\\]+-win-x64\.zip$' })
         if ($assets.Count -ne 1 -or $assets[0].digest -notmatch '^sha256:[a-fA-F0-9]{64}$') {
           throw 'Latest stable must have one x64 portable archive with a published SHA256 digest.'

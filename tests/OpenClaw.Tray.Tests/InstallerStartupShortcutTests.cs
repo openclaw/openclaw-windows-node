@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using OpenClaw.Shared;
 using OpenClawTray.Services;
 
 namespace OpenClaw.Tray.Tests;
@@ -265,17 +267,64 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(StartupTaskInspection.Unknown, 2)]
+    [InlineData(StartupTaskInspection.Different, 2)]
+    [InlineData(StartupTaskInspection.Absent, 0)] // Value still present.
+    [InlineData(StartupTaskInspection.Absent, 5)] // ERROR_ACCESS_DENIED is not not-found.
+    [InlineData(null, 2)]
+    public void SettingsDisable_UnconfirmedRemovalRefusesAfterShortcutCleanup(
+        StartupTaskInspection? taskAfterDelete, int runValueStatus)
+    {
+        var shortcut = WriteShortcut();
+        var deleteAttempted = false;
+        var error = Assert.Throws<AutoStartRefusedException>(() =>
+            AutoStartSettingsApplier.DisableUnpackaged(
+                () => deleteAttempted = true,
+                () => taskAfterDelete ?? throw new COMException("Task Scheduler unavailable"),
+                () => runValueStatus, _startupDirectory, Name));
+
+        Assert.False(error.IsDurable);
+        Assert.True(deleteAttempted);
+        Assert.False(File.Exists(shortcut));
+    }
+
+    [Theory]
+    [InlineData(true, 2)] // Missing Run value.
+    [InlineData(false, 3)] // Missing Run key.
+    public void SettingsDisable_RemovesTheTaskOrAcceptsConfirmedAbsence(bool initiallyPresent, int runValueStatus)
+    {
+        var shortcut = WriteShortcut();
+        var present = initiallyPresent;
+        var deleteAttempted = false;
+        var inspectedAfterDelete = false;
+        AutoStartSettingsApplier.DisableUnpackaged(
+            () => { deleteAttempted = true; present = false; },
+            () =>
+            {
+                inspectedAfterDelete = deleteAttempted;
+                return present ? StartupTaskInspection.Different : StartupTaskInspection.Absent;
+            },
+            () => runValueStatus, _startupDirectory, Name);
+
+        Assert.True(deleteAttempted);
+        Assert.True(inspectedAfterDelete);
+        Assert.False(present);
+        Assert.False(File.Exists(shortcut));
+    }
+
     [Fact]
     public void AutoStartManager_ReportsShortcutFailuresAndKeepsCleanupIndependent()
     {
         var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Services", "AutoStartManager.cs"));
 
-        // Settings: removal outside the catch that logs and swallows, so a failure reaches the caller.
+        // The WinUI adapter must use strict inspection outside the catch that swallows failures.
         var settings = MethodBody(source, "private static void SetUnpackagedAutoStart(bool enable)");
-        var swallow = settings.LastIndexOf("catch (Exception ex)", StringComparison.Ordinal);
-        var remove = settings.IndexOf("InstallerStartupShortcut.Remove(", StringComparison.Ordinal);
-        Assert.True(swallow >= 0 && remove > swallow, "Shortcut removal must run after the best-effort catch.");
+        var beforeBestEffort = settings.ReplaceLineEndings("\n").Split("\n        try", 2)[0];
+        Assert.Contains("WindowsStartupTaskRegistration.Unregister(taskName)", beforeBestEffort);
+        Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(taskName, null)", beforeBestEffort);
+        Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", beforeBestEffort);
 
         // Display read-back must see a surviving shortcut.
         Assert.Contains("InstallerStartupShortcut.Exists(",

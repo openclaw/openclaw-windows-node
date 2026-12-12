@@ -7,6 +7,36 @@ namespace OpenClawTray.Services;
 
 internal static class AutoStartSettingsApplier
 {
+    internal static void DisableUnpackaged(Action unregisterTask, Func<StartupTaskInspection> inspectTask,
+        Func<int> queryRunValue, string startupDirectory, string displayName)
+    {
+        void RemoveRegistration()
+        {
+            unregisterTask();
+            try
+            {
+                if (inspectTask() == StartupTaskInspection.Absent)
+                {
+                    const int errorFileNotFound = 2, errorPathNotFound = 3;
+                    var status = queryRunValue();
+                    if (status is errorFileNotFound or errorPathNotFound)
+                        return;
+                    if (status != 0)
+                        Logger.Warn($"Failed to query the auto-start Run value: Windows error {status}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Failed to inspect Windows auto-start registration: {ex.Message}");
+            }
+
+            throw new AutoStartRefusedException(
+                "Windows could not confirm removal of the startup Run value and logon task. Retry the startup preference.");
+        }
+
+        InstallerStartupShortcut.RemoveAfter(RemoveRegistration, startupDirectory, displayName);
+    }
+
     internal static async Task ApplyExplicitAsync(SemaphoreSlim mutationGate, bool requested,
         Func<bool> readPreference, Func<bool, Task> apply, CancellationToken ct)
     {
