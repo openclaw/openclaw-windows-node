@@ -149,7 +149,7 @@ token limit) apply to every managed model.
 
 The 131,072-token profile reserves 3 GiB of GPU memory beyond the weights and
 the KV cache, and the 65,536-token profile reserves 2 GiB. Both models were
-measured on a 32 GB RTX Spark (ARM64, driver 621.47, no display on that
+measured on a 48 GB RTX Spark (ARM64, driver 621.47, no display on that
 memory) with the official b13075 runtime and Companion's own generated launch
 settings (Q8_0 KV, one context checkpoint), as GPU memory in use above idle
 (302 MiB) after a chat, image, 9K-token prompt and tool call:
