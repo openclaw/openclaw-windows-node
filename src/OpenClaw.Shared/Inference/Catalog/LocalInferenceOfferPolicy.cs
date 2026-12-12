@@ -2,8 +2,9 @@
 // Narrows the catalog models that qualify on a PC down to the ones its model pickers list.
 // Qualification (LocalInferenceEligibility) answers "can this model run here"; this policy
 // answers "should it be shown as a choice", so an explicit request for a model that is not
-// listed is still evaluated on its own merits. The model already configured on the PC stays
-// listed while it qualifies, so a picker always shows the user's real choice.
+// listed is still evaluated on its own merits. Every model that qualifies stays listed; the
+// policy only picks which Inkling 2 Mini quantization a PC lists. The model already
+// configured on the PC is always kept, so a picker always shows the user's real choice.
 // Usage:
 //   IReadOnlyList<LocalInferencePlan> offered =
 //       LocalInferenceOfferPolicy.Apply(hardware, qualifyingPlans, configuredModelId);
@@ -23,45 +24,29 @@ internal static class LocalInferenceOfferPolicy
         ArgumentNullException.ThrowIfNull(hardware);
         ArgumentNullException.ThrowIfNull(qualifying);
 
-        LocalInferencePlan? defaultPlan = LocalInferenceSelector.Select(hardware).Plan;
-        string? defaultModelId = defaultPlan?.Model.Id;
-        // Narrow only to a default that is itself listed. When it does not qualify (an old
-        // driver for its runtime), the PC keeps every choice it could already run.
-        if (qualifying.Any(plan => IsModel(plan, defaultModelId)) && OffersOnlyDefault(hardware, defaultPlan!))
-        {
-            return qualifying
-                .Where(plan => IsModel(plan, defaultModelId) || IsModel(plan, configuredModelId))
-                .ToArray();
-        }
+        string? defaultModelId = LocalInferenceSelector.Select(hardware).Plan?.Model.Id;
 
-        // One Inkling 2 Mini choice per PC: where the larger quantization qualifies, the
-        // smaller one is listed only if it is this PC's default or its configured model.
-        bool largerInklingQualifies = qualifying.Any(
+        // On the 32 GB RTX Spark memory is shared with Windows, so UD-Q4_K_XL passes the
+        // fit-test against the CUDA-visible total without really fitting: it is not listed
+        // there. The models that SKU already listed stay.
+        bool listLargerInkling = !IsSharedMemory32GbSparkOnly(hardware);
+        // One Inkling 2 Mini choice per PC: where the larger quantization is listed, the
+        // smaller one is listed only if it is this PC's default.
+        bool largerInklingListed = listLargerInkling && qualifying.Any(
             plan => IsModel(plan, LocalModelCatalog.Inkling2MiniQ4KXlModelId));
+
         return qualifying
-            .Where(plan => !largerInklingQualifies ||
-                !IsModel(plan, LocalModelCatalog.Inkling2MiniIq3XxsModelId) ||
-                IsModel(plan, defaultModelId) ||
-                IsModel(plan, configuredModelId))
+            .Where(plan => IsModel(plan, configuredModelId) || IsModel(plan, defaultModelId) ||
+                (IsModel(plan, LocalModelCatalog.Inkling2MiniQ4KXlModelId)
+                    ? listLargerInkling
+                    : !IsModel(plan, LocalModelCatalog.Inkling2MiniIq3XxsModelId) || !largerInklingListed))
             .ToArray();
     }
 
-    // The 32 GB RTX Spark lists only its recipe; a discrete GPU beside it keeps the generic
-    // choices it could already run. On a discrete GPU, Inkling 2 Mini UD-IQ3_XXS becomes the
-    // default only where no higher-priority recipe fits (16 to 20 GiB cards), and there it is
-    // the only choice too.
-    private static bool OffersOnlyDefault(HostHardwareInfo hardware, LocalInferencePlan defaultPlan)
-    {
-        if (LocalInferenceSelector.FindRtxSpark(hardware) is { } sparkGpu &&
-            RtxSparkInferenceSelector.OffersOnlyDefault(sparkGpu) &&
-            hardware.NvidiaGpus.All(gpu => gpu.IsRtxSpark))
-        {
-            return true;
-        }
-
-        return defaultPlan.BoundGpuStableId is null &&
-            IsModel(defaultPlan, LocalModelCatalog.Inkling2MiniIq3XxsModelId);
-    }
+    private static bool IsSharedMemory32GbSparkOnly(HostHardwareInfo hardware) =>
+        LocalInferenceSelector.FindRtxSpark(hardware) is { } sparkGpu &&
+        RtxSparkInferenceSelector.Is32GbSku(sparkGpu) &&
+        hardware.NvidiaGpus.All(gpu => gpu.IsRtxSpark);
 
     private static bool IsModel(LocalInferencePlan plan, string? modelId) =>
         string.Equals(plan.Model.Id, modelId, StringComparison.OrdinalIgnoreCase);

@@ -3,7 +3,8 @@
 // recipes (NVIDIA/local-ai-inference-recipes v0.76, models/thinkingmachines/inkling-2-mini): the
 // UD-IQ3_XXS quantization for a 16 GB memory budget and UD-Q4_K_XL for a 24 GB one, both with
 // a vision projector. Tier routing lives in RtxSparkInferenceSelector (32 GB RTX Spark default),
-// RecommendationPriority (16 GB discrete default) and LocalInferenceOfferPolicy (picker options).
+// RecommendationPriority (16 GB discrete default) and LocalInferenceOfferPolicy (which Inkling
+// quantization a picker lists; every other qualifying model stays listed).
 // Usage:
 //   LocalModelInfo? model = LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId);
 //   var profiles = LocalModelCatalog.GetProfiles(model!);
