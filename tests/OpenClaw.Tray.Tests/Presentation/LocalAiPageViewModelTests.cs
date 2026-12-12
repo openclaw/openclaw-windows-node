@@ -1072,11 +1072,11 @@ public sealed class LocalAiPageViewModelTests
     }
 
     /// <summary>
-    /// A fresh 32 GB Spark recommends its SKU default, Inkling 2 Mini (UD-IQ3_XXS), and keeps
-    /// the other models that qualify as choices.
+    /// A fresh 32 GB Spark lists its SKU default, Inkling 2 Mini (UD-IQ3_XXS), as the only
+    /// and recommended model.
     /// </summary>
     [Fact]
-    public async Task Spark32Gb_RecommendsInkling2Mini()
+    public async Task Spark32Gb_RecommendsInkling2MiniAsTheOnlyModel()
     {
         const long gib = 1024L * 1024 * 1024;
         HostHardwareInfo hardware = Create32GbSparkHardware() with
@@ -1092,11 +1092,9 @@ public sealed class LocalAiPageViewModelTests
 
             Assert.True(viewModel.IsLocalAiAvailable);
             Assert.Null(viewModel.LocalAiUnavailableReason);
-            var option = Assert.Single(viewModel.ModelOptions, candidate => candidate.IsRecommended);
+            var option = Assert.Single(viewModel.ModelOptions);
             Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, option.ModelId);
-            Assert.True(viewModel.ModelOptions.Count > 1);
-            Assert.DoesNotContain(viewModel.ModelOptions,
-                other => other.ModelId == LocalModelCatalog.Inkling2MiniQ4KXlModelId);
+            Assert.True(option.IsRecommended);
             Assert.Equal(LocalModelCatalog.ReducedContextTokens, option.ContextTokens);
             Assert.Equal(KvCachePrecision.Q8_0, option.KeyCachePrecision);
         }

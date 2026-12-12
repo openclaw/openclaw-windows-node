@@ -69,10 +69,11 @@ internal static class RtxSparkInferenceSelector
     }
 
     /// <summary>
-    /// True for the 32GB SKU. Memory is shared with Windows there, so a recipe can pass the
-    /// generic capacity fit-test against the CUDA-visible total without really fitting.
+    /// True for the 32GB SKU, whose recommended recipe is the only model offered. Memory is
+    /// shared with Windows there, so the larger recipes that pass the generic capacity
+    /// fit-test against the CUDA-visible total are not options on this SKU.
     /// </summary>
-    internal static bool Is32GbSku(GpuInfo sparkGpu)
+    internal static bool OffersOnlyDefault(GpuInfo sparkGpu)
     {
         ArgumentNullException.ThrowIfNull(sparkGpu);
         long totalBytes = LocalInferenceQualificationPolicy.GetEffectiveTotalMemoryBytes(sparkGpu);
