@@ -127,7 +127,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
     internal Func<IOException>? TestOnlyStageClaimFailure { get; set; }
 
-    internal Func<IOException>? TestOnlyFailStagedWrite { get; set; }
+    internal Action<FileStream>? TestOnlyFailBufferedStageWrite { get; set; }
 
     private readonly HttpClient _httpClient;
     private readonly Func<TimeSpan, CancellationToken, Task> _retryDelay;
@@ -601,8 +601,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                     using var stagedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                     await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken)
                         .ConfigureAwait(false);
-                    if (TestOnlyFailStagedWrite is { } failWrite)
-                        throw failWrite();
+                    TestOnlyFailBufferedStageWrite?.Invoke(staged.Stream);
                     await WriteAndVerifyBodyAsync(
                             artifact,
                             staged.Stream,
@@ -621,7 +620,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 }
                 catch
                 {
-                    staged.Dispose();
+                    staged.DiscardWithoutFlush();
                     throw;
                 }
             }

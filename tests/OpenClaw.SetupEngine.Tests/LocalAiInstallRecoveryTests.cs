@@ -330,8 +330,11 @@ public sealed class LocalAiInstallRecoveryTests
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }));
         HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
-        installer.TestOnlyFailStagedWrite = () => new IOException(
-            "There is not enough space on the disk. (Win32 error 112).");
+        installer.TestOnlyFailBufferedStageWrite = stream =>
+        {
+            stream.Write(new byte[8192]);
+            throw new IOException("There is not enough space on the disk. (Win32 error 112).");
+        };
 
         HuggingFaceModelInstallException error = await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
             installer.InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None));

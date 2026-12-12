@@ -1128,22 +1128,15 @@ internal static class LocalAiManifestMigration
         /// </summary>
         public void DiscardWithoutFlush()
         {
-            if (_disposed || !_deleteOnDispose)
+            if (_disposed)
                 return;
 
-            SetDeleteDisposition(_handle);
+            if (_deleteOnDispose && !_handle.IsClosed)
+                SetDeleteDisposition(_handle);
             _deleteOnDispose = false;
-            try
-            {
-                Stream.Dispose();
-            }
-            catch (IOException)
-            {
-                if (!_handle.IsClosed)
-                    _handle.Dispose();
-            }
-
             _disposed = true;
+            if (!_handle.IsClosed)
+                _handle.Dispose();
         }
 
         public void Dispose()
