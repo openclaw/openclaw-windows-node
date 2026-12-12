@@ -686,8 +686,11 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             string? draftModelPath = GetRuntimeDraftModelPath();
             if (draftModelPath is not null)
                 draftModelPath = ResolveChildProcessPath(draftModelPath);
-            // The projector is the last additional asset, after the draft checkpoint.
-            string? projectorPath = LlamaServerRouterConfiguration.ResolveInstalledPlan(install).Model.Recipe.VisionProjector is null
+            LocalModelInfo model = LlamaServerRouterConfiguration.ResolveInstalledPlan(install).Model;
+            LlamaServerRouterConfiguration.ValidateSplitWeightsColocated(model, _runtimeModelPath,
+                [.. _verifiedAdditionalAssets.Select(asset => ResolveChildProcessPath(asset.ResolvedPath))]);
+            // The projector is the last additional asset, after the draft checkpoint and weight shards.
+            string? projectorPath = model.Recipe.VisionProjector is null
                 ? null
                 : ResolveChildProcessPath(_verifiedAdditionalAssets[^1].ResolvedPath);
             LlamaServerRouterLaunchPlan launchPlan = LlamaServerRouterConfiguration.BuildForVerifiedRuntime(
@@ -744,7 +747,10 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             return await FailStartupAsync(
                     LocalAiRuntimeState.Failed,
                     Sanitize(ex.Message),
-                    install)
+                    install,
+                    detailCode: ex is SplitWeightsNotColocatedException
+                        ? LocalAiRuntimeDetailCode.SplitWeightsNotColocated
+                        : LocalAiRuntimeDetailCode.None)
                 .ConfigureAwait(false);
         }
 
@@ -1498,7 +1504,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         LocalAiRuntimeState state,
         string detail,
         LocalAiResolvedInstall? routeToWithdraw = null,
-        bool stopUnsafeListener = false)
+        bool stopUnsafeListener = false,
+        LocalAiRuntimeDetailCode detailCode = LocalAiRuntimeDetailCode.None)
     {
         bool withdrawalFailed = routeToWithdraw is not null &&
             !await WithdrawRouteAsync(routeToWithdraw, "after a failed start").ConfigureAwait(false);
@@ -1522,7 +1529,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             return PublishTerminalCleanupFailure(
                 $"{detail} The Local AI route could not be safely disabled.");
         }
-        return Publish(state, LocalAiOwnership.None, detail);
+        // The code applies only when the published detail is exactly the one it names.
+        return Publish(state, LocalAiOwnership.None, detail, detailCode: detailCode);
     }
 
     private async Task CancelStartupAsync(
@@ -2010,7 +2018,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         string? detail,
         int? processId = null,
         DateTimeOffset? processStartedAtUtc = null,
-        LocalAiModelAvailabilityState modelState = LocalAiModelAvailabilityState.Unknown)
+        LocalAiModelAvailabilityState modelState = LocalAiModelAvailabilityState.Unknown,
+        LocalAiRuntimeDetailCode detailCode = LocalAiRuntimeDetailCode.None)
     {
         DateTimeOffset now = _platform.UtcNow;
         if (state == LocalAiRuntimeState.NotInstalled)
@@ -2034,6 +2043,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             _install?.Manifest.DraftValueCachePrecision)
         {
             GatewayRouteRequiresResolution = _gatewayRouteRequiresResolution,
+            DetailCode = detailCode,
         };
         lock (_snapshotGate)
             _snapshot = value;

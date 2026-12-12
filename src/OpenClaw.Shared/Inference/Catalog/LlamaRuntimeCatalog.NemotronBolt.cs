@@ -5,7 +5,8 @@ namespace OpenClaw.Shared.Inference.Catalog;
 public static partial class LlamaRuntimeCatalog
 {
     // Bolt uses upstream LiLiCorr support for the public drafter tensor names.
-    // Keep its runtime pin independent from the stable runtime used by other models.
+    // Keep its runtime pin independent from the stable runtime used by other models,
+    // including the CUDA 13.4 dependency that only the b11320 release publishes.
     public const string NemotronBoltRuntimeFamily = "nemotron-bolt-lilicorr";
     public const string NemotronBoltSourceCommitSha = "23f7aabc16c72f6f707dba227251c35d7bd1ed96";
     public const string NemotronBoltReleaseTag = "b11700";
@@ -27,7 +28,7 @@ public static partial class LlamaRuntimeCatalog
             new PinnedArtifact(
                 "cudart-b11320-cuda13-arm64",
                 ArtifactRole.RuntimeDependency,
-                new GitHubReleaseSource("ggml-org/llama.cpp", ReleaseTag, ReleaseCommitSha),
+                new GitHubReleaseSource("ggml-org/llama.cpp", LegacyB11320ReleaseTag, LegacyB11320ReleaseCommitSha),
                 "cudart-llama-bin-win-cuda-13.4-arm64.zip",
                 153_262_407,
                 new Sha256Digest("642dcde8805b3e3165ca710a5443b3b4044b27d96bd3ee3132473988c9bcb774"),

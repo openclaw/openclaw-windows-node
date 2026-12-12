@@ -438,6 +438,25 @@ public sealed class OnboardingAiPageTests(UIThreadFixture ui, ITestOutputHelper 
         });
     }
 
+    [Fact]
+    public async Task SettledErrorWithoutRejection_ShowsGatewayCauseWithoutCompletionOrAutomaticRetry()
+    {
+        const string cause = "Synthetic provider CLI was not found on PATH.";
+        await WithPageAsync(async (page, transport, completed) =>
+        {
+            transport.UnclassifiedActivationError = cause;
+            await InvokeChoiceAsync(page);
+            await WaitAsync(() => Assert.IsType<InfoBar>(GetDialog(page).FindName("DialogError")).IsOpen);
+            var message = Assert.IsType<InfoBar>(GetDialog(page).FindName("DialogError")).Message;
+            Assert.Contains(cause, message);
+            // The cause is a diagnostic only: the attempt is still presented as unconfirmed.
+            Assert.Contains("not confirmed", message);
+            Assert.Equal(0, completed());
+            Assert.Equal(1, transport.MethodCalls.Count(method => method == "openclaw.setup.activate.start"));
+            Assert.DoesNotContain("openclaw.setup.verify", transport.MethodCalls);
+        });
+    }
+
     [Theory]
     [InlineData(ElementTheme.Light, 720)]
     [InlineData(ElementTheme.Dark, 720)]
@@ -2580,6 +2599,8 @@ public sealed class OnboardingAiPageTests(UIThreadFixture ui, ITestOutputHelper 
         public JsonElement LastActivation { get; private set; }
         public bool FailActivation { get; set; }
         public bool RejectActivation { get; set; }
+        /// <summary>Settles activation as a Gateway error that carries no rejection receipt.</summary>
+        public string? UnclassifiedActivationError { get; set; }
         public bool HoldActivation { get; set; }
         public bool HoldAnswer { get; set; }
         public string? AnswerError { get; set; }
@@ -2713,6 +2734,12 @@ public sealed class OnboardingAiPageTests(UIThreadFixture ui, ITestOutputHelper 
                         sessionId = LastActivation.GetProperty("sessionId").GetString(),
                         done = true, status = "error",
                         activationRejection = new { disposition = "rejected-before-promotion", status = "auth" },
+                    }));
+                if (UnclassifiedActivationError is { } activationError)
+                    return Task.FromResult(JsonSerializer.SerializeToElement(new
+                    {
+                        sessionId = LastActivation.GetProperty("sessionId").GetString(),
+                        done = true, status = "error", error = activationError,
                     }));
                 return Task.FromResult(JsonSerializer.SerializeToElement(new
                 {
