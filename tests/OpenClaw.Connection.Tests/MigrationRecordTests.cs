@@ -484,16 +484,17 @@ public sealed class MigrationRecordTests
         })
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
+        // The install folder is not the generated-data root, so the script writes its
+        // log beside the local data directory instead of into the install folder.
+        var diagnosticLog = Path.Combine(record.Binding.LocalDirectory, "uninstall-gateway-wsl.log");
         // The lock-contention cases decide and exit in well under a second, so this budget is
         // not sized for the script's work. It absorbs the runner stalling on the small log and
         // result files the failure path creates, which has timed out a correct exit-2 run at
         // the default deadline.
-        await AssertScriptExitAsync(process, expectedExit,
-            Path.Combine(record.Binding.InstallDirectory, "uninstall-gateway-wsl.log"),
-            TimeSpan.FromSeconds(120));
+        await AssertScriptExitAsync(process, expectedExit, diagnosticLog, TimeSpan.FromSeconds(120));
         Assert.Equal("{\"testSentinel\":true}", File.ReadAllText(sentinel));
-        Assert.DoesNotContain("Starting local gateway cleanup", File.ReadAllText(
-            Path.Combine(record.Binding.InstallDirectory, "uninstall-gateway-wsl.log")));
+        Assert.False(File.Exists(Path.Combine(record.Binding.InstallDirectory, "uninstall-gateway-wsl.log")));
+        Assert.DoesNotContain("Starting local gateway cleanup", File.ReadAllText(diagnosticLog));
         parentLock?.Dispose();
         using var releasedLock = new FileStream(Path.Combine(directory, "prepare.lock"),
             FileMode.Open, FileAccess.ReadWrite, FileShare.None);
