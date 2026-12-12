@@ -33,18 +33,25 @@ public class Qwen4CatalogTests
             LocalModelCatalog.GpuResidentSizeBytes(model));
     }
 
-    // The disk floor applies to each destination, and twice over when the Hugging Face
-    // cache and the runtime share a volume. It must hold the whole download in the cache,
-    // and with the compatibility copy of the first split when they share a volume.
+    // The cache floor holds the whole download. The runtime destination holds the runtime
+    // and the compatibility copy of the first split, which is only metadata, so a shared
+    // volume needs the cache floor plus that, not twice the cache floor.
     [Fact]
     public void Qwen4_ReservesDiskForTheDownloadAndCompatibilityCopy()
     {
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        var profile = new LocalManagedInferenceProfile(
+            LlamaRuntimeCatalog.Find(System.Runtime.InteropServices.Architecture.X64, model.RuntimeFamily)!,
+            model,
+            LocalModelCatalog.GetProfiles(model)[0]);
         long download = LocalModelCatalog.TotalDownloadSizeBytes(model);
 
         Assert.True(model.MinimumFreeDiskBytes >= download);
-        Assert.True(new LocalAiDiskSpaceInfo(0, 0, SharesVolume: true).RequiredBytes(model.MinimumFreeDiskBytes) >=
-            download + model.Weights.SizeBytes);
+        Assert.True(profile.MinimumRuntimeDiskBytes >= model.Weights.SizeBytes);
+        Assert.True(profile.MinimumRuntimeDiskBytes <= 3L * 1024 * 1024 * 1024);
+        Assert.Equal(model.MinimumFreeDiskBytes + profile.MinimumRuntimeDiskBytes,
+            new LocalAiDiskSpaceInfo(0, 0, SharesVolume: true)
+                .RequiredBytes(profile.MinimumRuntimeDiskBytes, model.MinimumFreeDiskBytes));
     }
 
     [Fact]
