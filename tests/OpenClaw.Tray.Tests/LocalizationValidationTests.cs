@@ -742,27 +742,6 @@ public class LocalizationValidationTests
         Assert.False(string.IsNullOrWhiteSpace(resources["LocalAiPage_RequirementsLink.Content"]));
     }
 
-    [Theory]
-    [InlineData("en-us", "Update the NVIDIA driver")]
-    [InlineData("fr-fr", "Mettez à jour le pilote NVIDIA")]
-    [InlineData("nl-nl", "Werk het NVIDIA-stuurprogramma bij")]
-    [InlineData("pt-br", "Atualize o driver NVIDIA")]
-    [InlineData("zh-cn", "请更新 NVIDIA 驱动")]
-    [InlineData("zh-tw", "請更新 NVIDIA 驅動程式")]
-    public void LocalAi_DriverCudaVersionReason_NamesModelAndCudaVersionAndAsksForDriverUpdate(
-        string locale, string updateAdvice)
-    {
-        // The setup page and the Local AI page format this as (model name, CUDA version such
-        // as "13.5"). A driver update fixes it, so the copy must ask for one in every locale.
-        var resources = LoadResw(Path.Combine(GetStringsDirectory(), locale, "Resources.resw"));
-        var reason = resources["LocalAi_Reason_DriverCudaVersionTooOld"];
-        Assert.Contains("{0}", reason);
-        Assert.Contains("CUDA {1}", reason);
-        Assert.DoesNotContain("{2}", reason);
-        Assert.Contains(updateAdvice, reason);
-        Assert.DoesNotContain("—", reason);
-    }
-
     [Fact]
     public void AccessibilityNames_ExistInEveryLocale()
     {

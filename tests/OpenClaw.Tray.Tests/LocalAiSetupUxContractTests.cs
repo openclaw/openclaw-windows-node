@@ -330,8 +330,7 @@ public sealed class LocalAiSetupUxContractTests
     /// and the same model would still work once the GPU frees up.
     ///
     /// The "is Local AI unavailable" gate additionally honours an already configured model.
-    /// A SKU with no recommended default, or a default whose runtime needs a newer NVIDIA
-    /// driver (Inkling 2 Mini without CUDA 13.5), is a statement about what to
+    /// A SKU with no recommended default (an RTX Spark below 32 GB) is a statement about what to
     /// install by default, not about what the device can run, so a configured selection that
     /// still passes the capacity fit-test keeps Local AI available on a setup rerun.
     /// </summary>
@@ -467,52 +466,6 @@ public sealed class LocalAiSetupUxContractTests
     }
 
     /// <summary>
-    /// A driver update happens outside setup, so the setup page must keep its recheck
-    /// affordance for the driver reason, and both pages must format that reason with the
-    /// model name and the runtime's CUDA version. The control has no unit seam, so this is
-    /// a source contract.
-    /// </summary>
-    [Fact]
-    public void DriverCudaVersionReason_IsRecheckableInSetupAndFormattedWithModelAndCudaVersion()
-    {
-        string root = TestRepositoryPaths.GetRepositoryRoot();
-        string setupSource = Normalize(File.ReadAllText(Path.Combine(
-            root, "src", "OpenClaw.SetupEngine.UI", "Controls", "LocalAiSetupControl.xaml.cs")));
-        string hubPageSource = Normalize(File.ReadAllText(Path.Combine(
-            root, "src", "OpenClaw.Tray.WinUI", "Pages", "LocalAiPage.xaml.cs")));
-
-        Assert.Contains(
-            "private static bool IsFixedOutsideSetup(LocalInferenceEligibilityFailureCode failureCode) => " +
-            "failureCode is LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or " +
-            "LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;",
-            setupSource);
-        Assert.Contains(
-            "hardwareReason = DescribeLocalAiUnavailable(availability); " +
-            "canRecheckHardware = IsFixedOutsideSetup(availability.FailureCode);",
-            setupSource);
-        // A recovery-pinned install (Inkling 2 Mini after a driver rollback below CUDA 13.5)
-        // fails on its own model while the device default still runs; it needs Recheck too.
-        Assert.Matches(
-            @"if \(_localAiRecoveryModelPinned && !eligibility\.CanInstall\) \{ (// [^\n]*? )?" +
-            @"hardwareReason = DescribeLocalAiUnavailable\(eligibility\); " +
-            @"canRecheckHardware = IsFixedOutsideSetup\(eligibility\.FailureCode\); \}",
-            setupSource);
-        Assert.Contains(
-            "LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld when reason.RequiredCudaVersion is { } cudaVersion => " +
-            "SetupLocalization.Format( \"LocalAi_Reason_DriverCudaVersionTooOld\", " +
-            "reason.ModelDisplayName ?? SetupLocalization.GetString(\"LocalAi_Reason_UnknownModelName\"), cudaVersion),",
-            setupSource);
-        Assert.Contains(
-            "LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld when reason.RequiredCudaVersion is { } cudaVersion => " +
-            "LocalizationHelper.Format( \"LocalAi_Reason_DriverCudaVersionTooOld\", " +
-            "reason.ModelDisplayName ?? LocalizationHelper.GetString(\"LocalAi_Reason_UnknownModelName\"), cudaVersion),",
-            hubPageSource);
-
-        static string Normalize(string source) =>
-            string.Join(' ', source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-    }
-
-    /// <summary>
     /// Where the offer policy hides a model (an Inkling 2 Mini quantization), the saved model
     /// must stay listed while it qualifies, or the picker shows the default while the
     /// configuration keeps another model. The control has no unit seam, so this is a source
@@ -573,7 +526,6 @@ public sealed class LocalAiSetupUxContractTests
             "LocalAi_Reason_InsufficientGpuMemory",
             "LocalAi_Reason_DriverTooOld",
             "LocalAi_Reason_CudaCapabilityTooLow",
-            "LocalAi_Reason_DriverCudaVersionTooOld",
             "LocalAi_Reason_Generic",
             "LocalAi_Reason_UnknownModelName",
             "LocalAi_Reason_UnknownDriverVersion",

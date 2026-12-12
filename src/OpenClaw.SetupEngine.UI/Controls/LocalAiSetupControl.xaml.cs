@@ -134,7 +134,7 @@ public sealed partial class LocalAiSetupControl : UserControl
             if (!availability.CanInstall || availability.Plan is null || availability.SelectedGpu is null)
             {
                 hardwareReason = DescribeLocalAiUnavailable(availability);
-                canRecheckHardware = IsFixedOutsideSetup(availability.FailureCode);
+                canRecheckHardware = availability.FailureCode == LocalInferenceEligibilityFailureCode.InsufficientDiskSpace;
             }
             else
             {
@@ -187,12 +187,7 @@ public sealed partial class LocalAiSetupControl : UserControl
                         _localAiHardware,
                         _config.LocalAi.SelectedModelId);
                 if (_localAiRecoveryModelPinned && !eligibility.CanInstall)
-                {
-                    // The installed model can fail on its own while the device default runs,
-                    // e.g. Inkling 2 Mini after a driver rollback below CUDA 13.5.
                     hardwareReason = DescribeLocalAiUnavailable(eligibility);
-                    canRecheckHardware = IsFixedOutsideSetup(eligibility.FailureCode);
-                }
             }
         }
         catch (Exception ex)
@@ -359,13 +354,6 @@ public sealed partial class LocalAiSetupControl : UserControl
         UpdatePrimaryButtonState();
     }
 
-    // Freeing disk space or updating the NVIDIA driver happens outside setup, so these
-    // reasons offer Recheck, which probes the hardware again.
-    private static bool IsFixedOutsideSetup(LocalInferenceEligibilityFailureCode failureCode) =>
-        failureCode is
-            LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or
-            LocalInferenceEligibilityFailureCode.DriverCudaVersionTooOld;
-
     /// <summary>Maps Local AI eligibility diagnostics to the localized reason displayed by the setup surface.</summary>
     internal static string DescribeLocalAiUnavailable(LocalInferenceEligibilityResult eligibility)
     {
@@ -399,13 +387,6 @@ public sealed partial class LocalAiSetupControl : UserControl
                     reason.MinimumDriverVersion),
             LocalInferenceUnavailableReasonKind.CudaCapabilityTooLow =>
                 SetupLocalization.GetString("LocalAi_Reason_CudaCapabilityTooLow"),
-            // Without the runtime's CUDA version the specific message cannot be stated
-            // accurately, so that case falls through to the generic reason.
-            LocalInferenceUnavailableReasonKind.DriverCudaVersionTooOld when reason.RequiredCudaVersion is { } cudaVersion =>
-                SetupLocalization.Format(
-                    "LocalAi_Reason_DriverCudaVersionTooOld",
-                    reason.ModelDisplayName ?? SetupLocalization.GetString("LocalAi_Reason_UnknownModelName"),
-                    cudaVersion),
             _ => SetupLocalization.GetString("LocalAi_Reason_Generic"),
         };
     }
