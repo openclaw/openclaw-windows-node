@@ -10503,6 +10503,15 @@
   <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>人员：{0}。</value></data>
   <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>另外 {0} 位参与者</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>此对话暂无可用的面板。</value></data>
+  <data name="Update_Store_Checking" xml:space="preserve"><value>正在检查 Microsoft Store 中的应用更新...</value></data>
+  <data name="Update_Store_Installing" xml:space="preserve"><value>正在等待 Microsoft Store 更新应用。Windows 将请求许可，并可能重启应用。请在同意前保存工作。</value></data>
+  <data name="Update_Store_Current" xml:space="preserve"><value>Microsoft Store 中没有适用于此安装的更新。</value></data>
+  <data name="Update_Store_Completed" xml:space="preserve"><value>Microsoft Store 报告更新已完成。请重新打开应用以使用更新后的版本。</value></data>
+  <data name="Update_Store_Canceled" xml:space="preserve"><value>Microsoft Store 更新已取消。已下载的文件可能会保留，供以后更新使用。</value></data>
+  <data name="Update_Store_Failed" xml:space="preserve"><value>Microsoft Store 无法完成更新操作。请打开 Microsoft Store 并查看“下载和更新”以了解详情。</value></data>
+  <data name="Update_Store_Unknown" xml:space="preserve"><value>无法确认 Microsoft Store 操作的结果。Windows 仍可能完成已请求的更新。请查看 Microsoft Store 中的“下载和更新”。</value></data>
+  <data name="Update_Store_Unsupported" xml:space="preserve"><value>此开发包或旁加载包不支持在应用内通过 Store 更新。请通过原始安装来源更新。</value></data>
+  <data name="Update_Store_Busy" xml:space="preserve"><value>先前的 Microsoft Store 操作仍在进行中。未请求其他更新。请查看 Microsoft Store 中的“下载和更新”。</value></data>
   <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>无法验证已保存的本地 AI 路由。请保留端点并协调原 Gateway 的配置。</value></data>
   <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Gateway 拒绝了本地 AI 提供程序配置，未写入任何内容。请更新 OpenClaw Gateway 后重试。</value></data>
   <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>Gateway 无法确认它接受哪种本地 AI 配置，未写入任何内容。请重新连接 Gateway 后重试。</value></data>

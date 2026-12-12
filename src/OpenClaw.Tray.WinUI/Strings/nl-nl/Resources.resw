@@ -10504,6 +10504,15 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>Personen: {0}.</value></data>
   <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>Nog {0} deelnemers</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Er zijn nog geen panelen beschikbaar voor dit gesprek.</value></data>
+  <data name="Update_Store_Checking" xml:space="preserve"><value>Microsoft Store wordt gecontroleerd op app-updates...</value></data>
+  <data name="Update_Store_Installing" xml:space="preserve"><value>Wachten tot Microsoft Store de app bijwerkt. Windows vraagt om toestemming en kan de app opnieuw starten. Sla uw werk op voordat u akkoord gaat.</value></data>
+  <data name="Update_Store_Current" xml:space="preserve"><value>Microsoft Store heeft geen update beschikbaar voor deze installatie.</value></data>
+  <data name="Update_Store_Completed" xml:space="preserve"><value>Microsoft Store meldt dat de update is voltooid. Open de app opnieuw om de bijgewerkte versie te gebruiken.</value></data>
+  <data name="Update_Store_Canceled" xml:space="preserve"><value>De Microsoft Store-update is geannuleerd. Gedownloade bestanden kunnen beschikbaar blijven voor een latere update.</value></data>
+  <data name="Update_Store_Failed" xml:space="preserve"><value>Microsoft Store kon de updatebewerking niet voltooien. Open Microsoft Store en bekijk Downloads en updates voor meer informatie.</value></data>
+  <data name="Update_Store_Unknown" xml:space="preserve"><value>De Microsoft Store-bewerking kon niet worden bevestigd. Windows kan een al aangevraagde update nog voltooien. Bekijk Downloads en updates in Microsoft Store.</value></data>
+  <data name="Update_Store_Unsupported" xml:space="preserve"><value>Dit ontwikkelingspakket of sideload-pakket ondersteunt geen Store-updates vanuit de app. Werk het bij via de oorspronkelijke installatiebron.</value></data>
+  <data name="Update_Store_Busy" xml:space="preserve"><value>Een eerdere Microsoft Store-bewerking wordt nog uitgevoerd. Er is geen extra update aangevraagd. Bekijk Downloads en updates in Microsoft Store.</value></data>
   <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>De opgeslagen route voor Lokale AI kon niet worden geverifieerd. Behoud het eindpunt en herstel de oorspronkelijke Gateway.</value></data>
   <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>De Gateway heeft de providerconfiguratie voor Lokale AI geweigerd; er is niets weggeschreven. Werk de OpenClaw Gateway bij en probeer het opnieuw.</value></data>
   <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>De Gateway kon niet bevestigen welke configuratie voor Lokale AI hij accepteert; er is niets weggeschreven. Maak opnieuw verbinding met de Gateway en probeer het opnieuw.</value></data>
