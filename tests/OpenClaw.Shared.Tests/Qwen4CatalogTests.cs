@@ -8,15 +8,17 @@ public class Qwen4CatalogTests
     private const long PerLayerEmbeddingBytes = 11_520_258_048;
 
     [Fact]
-    public void Qwen4_PinsBothWeightSplitsAndTheSeparateMtpHead()
+    public void Qwen4_PinsAllWeightSplitsAndTheSeparateMtpHead()
     {
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
 
-        Assert.Equal("UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf", model.Weights.RelativePath);
-        Assert.Equal("UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf",
-            Assert.Single(model.WeightShards).RelativePath);
-        Assert.Equal("MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", model.Recipe.DraftWeights?.RelativePath);
-        Assert.Equal(22_655_508_576 + 11_520_258_240 + 2_006_805_984, LocalModelCatalog.TotalDownloadSizeBytes(model));
+        Assert.Equal("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", model.Weights.RelativePath);
+        Assert.Equal(
+            ["Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf"],
+            model.WeightShards.Select(shard => shard.RelativePath).ToArray());
+        Assert.Equal("mtp-Qwen4-35B-A3B-Q8_0.gguf", model.Recipe.DraftWeights?.RelativePath);
+        Assert.Equal(10_948_032 + 27_989_660_224 + 4_897_230_240 + 2_006_806_176,
+            LocalModelCatalog.TotalDownloadSizeBytes(model));
     }
 
     [Fact]
@@ -53,13 +55,15 @@ public class Qwen4CatalogTests
             LocalModelCatalog.GetProfiles(model).Select(profile => profile.Id).ToArray());
     }
 
-    // Peak GPU memory llama-server used on an RTX 5090 with the recipe, filling each
-    // context to within 8,192 tokens.
+    // Peak GPU memory llama-server b13001 used on an RTX PRO 6000 with the ggml-org
+    // recipe and the app's preset settings, filling each context to within 8,192 tokens.
     [Theory]
-    [InlineData("ctx-131072-f16", 29_770_121_216)]
-    [InlineData("ctx-131072-q8_0", 28_622_979_072)]
-    [InlineData("ctx-65536-f16", 27_423_408_128)]
-    public void Qwen4Profiles_KeepHalfAGibibyteAboveMeasuredRtx5090Peaks(string profileId, long measuredBytes)
+    [InlineData("ctx-262144-f16", 32_982_958_080)]
+    [InlineData("ctx-131072-f16", 28_279_046_144)]
+    [InlineData("ctx-131072-q8_0", 27_134_001_152)]
+    [InlineData("ctx-65536-f16", 25_934_430_208)]
+    [InlineData("ctx-65536-q8_0", 25_393_364_992)]
+    public void Qwen4Profiles_KeepHalfAGibibyteAboveMeasuredPeaks(string profileId, long measuredBytes)
     {
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
         LocalInferenceRunProfile profile = LocalModelCatalog.FindProfile(model, profileId)!;
