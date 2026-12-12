@@ -139,7 +139,41 @@ Download and install WebView2 from [Microsoft](https://developer.microsoft.com/m
 - Make sure the OpenClaw gateway process is running.
 - Check Windows Firewall - if your gateway runs on a different machine, allow inbound traffic on port 18789.
 - See the log at `%LOCALAPPDATA%\OpenClawTray\openclaw-tray.log` for connection errors.
-- For easy-button setup, repair, or remove failures, start with `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.txt`; Copilot CLI/debugging tools can use `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.jsonl`.
+- For local setup failures, see [Local setup fails](#local-setup-fails).
+
+### Local setup fails
+
+In the setup window, select **Open log file** to show the current run's log in
+File Explorer. On the native Gateway setup page, it is inside **Detailed
+activity** and is hidden when setup could not create a log file. On the setup
+progress page, select **Show details** first.
+
+To find setup logs yourself, open `%APPDATA%\OpenClawTray\Logs\Setup`. This is
+the roaming profile, not `%LOCALAPPDATA%`. `<utc>` is the run's UTC start time
+in `yyyyMMdd-HHmmss` format.
+
+| Setup route | Log file |
+|---|---|
+| Native Gateway setup | `native-setup-<utc>.jsonl` |
+| Setup progress page (WSL Gateway setup and Local AI model downloads) | `setup-engine-<utc>.jsonl`, unless a setup log path is configured, for example with `OPENCLAW_SETUP_LOG_PATH` |
+
+The folder is different in these cases:
+
+- Dev builds use `%APPDATA%\OpenClawTray-Dev\Logs\Setup`.
+- A Companion started with `OPENCLAW_TRAY_DATA_DIR` uses
+  `<OPENCLAW_TRAY_DATA_DIR>\Logs\Setup`.
+- For MSIX installs, Windows can redirect the folder to
+  `%LOCALAPPDATA%\Packages\<CompanionPackageFamilyName>\LocalCache\Roaming\OpenClawTray\Logs\Setup`
+  (`OpenClawTray-Dev` for Dev). **Open log file** resolves the redirected
+  location for you.
+
+Older easy-button setup builds wrote `easy-setup-latest.txt`,
+`easy-setup-latest.jsonl` and per-run `setup-*.jsonl` traces under
+`%LOCALAPPDATA%\OpenClawTray\Logs\Setup`. Current setup does not create these
+files, so their absence does not mean setup never ran.
+
+Copy any logs you need before uninstalling Companion. Uninstall cleanup can
+remove its `Logs` folders.
 
 ### Need to inspect or edit the managed WSL gateway
 
@@ -160,7 +194,7 @@ See [issue #81](https://github.com/openclaw/openclaw-windows-node/issues/81) for
 - Make sure you paste the **entire** setup code - it's a single base64url-encoded string.
 - Check for accidental leading/trailing whitespace.
 - The code must be from a compatible gateway version. Try entering the gateway URL and token manually instead.
-- If the easy-button setup flow generated the code, check `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.txt` for the failing phase and next action.
+- If local setup generated the code, check its [setup log](#local-setup-fails) for the failed step.
 
 ### Connection test fails
 
@@ -168,7 +202,6 @@ See [issue #81](https://github.com/openclaw/openclaw-windows-node/issues/81) for
 - Check that your token is valid and hasn't expired.
 - If the gateway is on another machine, ensure Windows Firewall allows traffic on the gateway port.
 - See the log at `%LOCALAPPDATA%\OpenClawTray\openclaw-tray.log` for detailed error messages.
-- Easy-button setup diagnostics keep per-run JSONL traces at `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\setup-*.jsonl` and update `easy-setup-latest.txt`/`.jsonl` after each run.
 
 ### Wizard shows "offline"
 
