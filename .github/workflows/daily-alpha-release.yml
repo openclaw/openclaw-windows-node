@@ -7,7 +7,6 @@ on:
     - cron: '0 22 * * *'
 
 permissions:
-  actions: write
   contents: write
 
 concurrency:
@@ -211,12 +210,26 @@ jobs:
 
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      # GitHub starts no workflow_run follow-ups for runs dispatched with
+      # GITHUB_TOKEN, so the App token lets the completed alpha build request
+      # its Store Development flight publication.
+      - name: Mint release build dispatch token
+        if: steps.pacific_schedule.outputs.run == 'true' && steps.previous_release.outputs.changed == 'true'
+        id: dispatch-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: 2729701
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: openclaw
+          repositories: openclaw-windows-node
+          permission-actions: write
+
       - name: Dispatch validated release build
         if: steps.pacific_schedule.outputs.run == 'true' && steps.previous_release.outputs.changed == 'true'
         shell: bash
         env:
           ALPHA_TAG: ${{ steps.alpha_tag.outputs.tag }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.dispatch-token.outputs.token }}
         run: |
           set -euo pipefail
           gh workflow run ci.yml --ref "$ALPHA_TAG"
