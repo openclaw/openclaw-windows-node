@@ -214,7 +214,11 @@ public static class LocalAiGatewayProviderDefinition
             // meaningful and must remain in the serialized configuration.
             JsonObject configuredModel = (JsonObject)((JsonArray)provider["models"]!)[0]!;
             JsonObject compat = (JsonObject)configuredModel["compat"]!;
-            compat.Remove("supportsReasoningEffort");
+            // Without the level map, older Gateways would forward "medium" to Qwen4.
+            if (legacy && model.ReasoningProfile == LocalModelReasoningProfile.Qwen4)
+                compat["supportsReasoningEffort"] = false;
+            else
+                compat.Remove("supportsReasoningEffort");
             compat.Remove("supportedReasoningEfforts");
             compat.Remove("reasoningEffortMap");
             configuredModel.Remove("thinkingLevelMap");
