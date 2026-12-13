@@ -64,6 +64,13 @@ internal static class SetupStartupPolicy
         return requested && shortcutExists();
     }
 
+    /// <summary>
+    /// A task query counts as still registered unless it confirms the task is gone.
+    /// Unknown and a failed query are not absence: storing Off would hide a logon task.
+    /// </summary>
+    public static bool TaskQueryStillRegistered(StartupTaskInspection? inspection) =>
+        inspection is not StartupTaskInspection.Absent;
+
     public static async Task ApplyClassicPreferenceAsync(bool? preference, Func<bool, Task> apply, Func<Task> warn)
     {
         if (preference is not { } enabled) return;

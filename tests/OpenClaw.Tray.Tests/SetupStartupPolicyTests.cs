@@ -27,6 +27,19 @@ public sealed class SetupStartupPolicyTests
     }
 
     [Theory]
+    [InlineData(StartupTaskInspection.Unknown, true)]
+    [InlineData(StartupTaskInspection.Different, true)]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, true)]
+    [InlineData(StartupTaskInspection.Absent, false)]
+    public void FailedOff_UnconfirmedTaskQueryStaysOn(StartupTaskInspection inspection, bool staysOn)
+    {
+        Assert.Equal(inspection is not StartupTaskInspection.Absent,
+            SetupStartupPolicy.TaskQueryStillRegistered(inspection));
+        Assert.Equal(staysOn, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+            false, () => SetupStartupPolicy.TaskQueryStillRegistered(inspection), () => false));
+    }
+
+    [Theory]
     [InlineData(StartupTaskInspection.Absent)]
     [InlineData(StartupTaskInspection.Different)]
     [InlineData(StartupTaskInspection.Unknown)]

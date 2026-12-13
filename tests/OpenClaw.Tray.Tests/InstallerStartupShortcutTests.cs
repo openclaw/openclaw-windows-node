@@ -335,6 +335,10 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(\n                    requested,\n                    IsUnpackagedRegistrationPresent,",
             failed.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("IsAutoStartEnabled", failed);
+        var present = MethodBody(source, "private static bool IsUnpackagedRegistrationPresent()");
+        Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null)", present);
+        Assert.Contains("SetupStartupPolicy.TaskQueryStillRegistered(", present);
+        Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", present);
 
         // Setup: Run-key and task cleanup must not depend on the shortcut removal.
         var setup = MethodBody(source, "public static Task ApplySetupPreferenceAsync(bool enable)");

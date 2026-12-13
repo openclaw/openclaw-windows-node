@@ -49,11 +49,22 @@ public static class AutoStartManager
             if (key?.GetValue(AppName) != null)
                 return true;
         }
-        catch
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
         {
+            // A failed Run-key read is not proof the value is gone.
+            return true;
         }
 
-        return WindowsStartupTaskRegistration.Exists(AppIdentity.StartupTaskName);
+        try
+        {
+            return SetupStartupPolicy.TaskQueryStillRegistered(
+                WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or UnauthorizedAccessException
+            or IOException or System.ComponentModel.Win32Exception)
+        {
+            return true;
+        }
     }
 
     private static string StartupDirectory =>
