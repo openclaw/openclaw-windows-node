@@ -206,6 +206,64 @@ public sealed class SingleFlightDownloadTests
     }
 
     [Fact]
+    public async Task JoiningWhileTheLastWaiterStops_DoesNotInheritThatCancellation()
+    {
+        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var firstHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawStoppingJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        SingleFlightDownload.TestOnlyBeforeStop = releaseStop.Task;
+        SingleFlightDownload.TestOnlyStopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyStoppingJoinObserved = () => sawStoppingJoin.TrySetResult();
+
+        Task Start(CancellationToken token)
+        {
+            var attempt = Interlocked.Increment(ref attempts);
+            if (attempt == 1)
+            {
+                started.TrySetResult();
+                return firstHold.Task.WaitAsync(token);
+            }
+
+            secondStarted.TrySetResult();
+            return new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+        }
+
+        try
+        {
+            using var firstCaller = new CancellationTokenSource();
+            var first = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, firstCaller.Token, TimeSpan.FromMinutes(30));
+            await started.Task.WaitAsync(StepTimeout);
+            var cancel = Task.Run(firstCaller.Cancel);
+            await SingleFlightDownload.TestOnlyStopEntered!.Task.WaitAsync(StepTimeout);
+
+            using var secondCaller = new CancellationTokenSource();
+            var second = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, secondCaller.Token, TimeSpan.FromMinutes(30));
+            await sawStoppingJoin.Task.WaitAsync(StepTimeout);
+            releaseStop.TrySetResult();
+            await cancel.WaitAsync(StepTimeout);
+            await secondStarted.Task.WaitAsync(StepTimeout);
+
+            Assert.False(secondCaller.IsCancellationRequested);
+            Assert.False(second.IsCompleted);
+            Assert.Equal(2, Volatile.Read(ref attempts));
+            firstHold.TrySetCanceled();
+        }
+        finally
+        {
+            releaseStop.TrySetResult();
+            SingleFlightDownload.TestOnlyBeforeStop = null;
+            SingleFlightDownload.TestOnlyStopEntered = null;
+            SingleFlightDownload.TestOnlyStoppingJoinObserved = null;
+        }
+    }
+
+    [Fact]
     public async Task FailedSharedOperation_IsRemovedSoRetryCanStart()
     {
         var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);

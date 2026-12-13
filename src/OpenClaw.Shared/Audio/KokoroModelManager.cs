@@ -40,6 +40,18 @@ public sealed class KokoroModelManager
     private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DownloadProgressBroadcast> ProgressByPack = new(StringComparer.Ordinal);
 
+    private static readonly AsyncLocal<Action<long>?> BytesWritten = new();
+
+    /// <summary>
+    /// Proofs observe bytes the shared transfer writes after a waiter returns.
+    /// Production leaves this unset.
+    /// </summary>
+    internal static Action<long>? TestOnlyBytesWritten
+    {
+        get => BytesWritten.Value;
+        set => BytesWritten.Value = value;
+    }
+
     private static readonly string[] ChineseVoiceIds =
     [
         "zf_001", "zf_002", "zf_003", "zf_004", "zf_005", "zf_006", "zf_007", "zf_008", "zf_017", "zf_018",
@@ -234,6 +246,7 @@ public sealed class KokoroModelManager
                         await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
                         downloaded += bytesRead;
                         progress?.Report((downloaded, pack.TotalSizeBytes));
+                        TestOnlyBytesWritten?.Invoke(downloaded);
                     }
                 }
 

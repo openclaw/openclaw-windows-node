@@ -24,6 +24,58 @@ internal static class SingleFlightDownload
         set => CleanupHold.Value = value;
     }
 
+    private static readonly AsyncLocal<TaskCompletionSource?> AfterCleanup = new();
+
+    /// <summary>
+    /// Set when the download task finishes, including its cleanup. Proofs use
+    /// it to see that the install directory settled before they delete the fixture.
+    /// </summary>
+    internal static TaskCompletionSource? TestOnlyAfterCleanup
+    {
+        get => AfterCleanup.Value;
+        set => AfterCleanup.Value = value;
+    }
+
+    private static readonly AsyncLocal<TimeProvider?> Clock = new();
+
+    /// <summary>
+    /// Proofs supply a manual clock so the transfer deadline starts only when
+    /// the test advances it. Production leaves this unset.
+    /// </summary>
+    internal static TimeProvider? TestOnlyTimeProvider
+    {
+        get => Clock.Value;
+        set => Clock.Value = value;
+    }
+
+    private static readonly AsyncLocal<Task?> BeforeStop = new();
+
+    /// <summary>
+    /// Blocks after the flight is marked stopping and before its token is
+    /// canceled. Proofs use it to show a new caller does not join that flight.
+    /// </summary>
+    internal static Task? TestOnlyBeforeStop
+    {
+        get => BeforeStop.Value;
+        set => BeforeStop.Value = value;
+    }
+
+    private static readonly AsyncLocal<TaskCompletionSource?> StopEntered = new();
+
+    internal static TaskCompletionSource? TestOnlyStopEntered
+    {
+        get => StopEntered.Value;
+        set => StopEntered.Value = value;
+    }
+
+    private static readonly AsyncLocal<Action?> StoppingJoin = new();
+
+    internal static Action? TestOnlyStoppingJoinObserved
+    {
+        get => StoppingJoin.Value;
+        set => StoppingJoin.Value = value;
+    }
+
     public static async Task RunAsync(
         ConcurrentDictionary<string, Lazy<Task>> inFlight,
         string key,
@@ -45,7 +97,8 @@ internal static class SingleFlightDownload
                     var token = linkTransfer ? flight.Token : CancellationToken.None;
                     var work = startDownload(token)
                         ?? Task.FromException(new InvalidOperationException("Download factory returned null."));
-                    return TestOnlyCleanupHold is null ? work : HoldCleanupAsync(work);
+                    var observe = TestOnlyCleanupHold is not null || TestOnlyAfterCleanup is not null;
+                    return observe ? HoldCleanupAsync(work) : work;
                 }
                 catch (Exception ex)
                 {
@@ -63,7 +116,7 @@ internal static class SingleFlightDownload
             }
 
             Flights.TryGetValue(lazy, out var active);
-            if (!ownsFlight && (active is null || active.IsStopping))
+            if (!ownsFlight && active is null)
             {
                 if (await PreviousTransferFinishedAsync(lazy.Value, waitCancellationToken).ConfigureAwait(false))
                     return;
@@ -71,26 +124,11 @@ internal static class SingleFlightDownload
             }
 
             CancellationTokenRegistration registration = default;
-            if (linkTransfer && active is not null)
+            if (linkTransfer && active is not null && !active.TryJoin(waitCancellationToken, out registration))
             {
-                Interlocked.Increment(ref active.Waiters);
-                if (active.IsStopping)
-                {
-                    Interlocked.Decrement(ref active.Waiters);
-                    if (await PreviousTransferFinishedAsync(lazy.Value, waitCancellationToken).ConfigureAwait(false))
-                        return;
-                    continue;
-                }
-
-                if (waitCancellationToken.CanBeCanceled)
-                {
-                    registration = waitCancellationToken.UnsafeRegister(static state =>
-                    {
-                        var shared = (SharedFlight)state!;
-                        if (Interlocked.Decrement(ref shared.Waiters) == 0)
-                            shared.BeginStop();
-                    }, active);
-                }
+                if (await PreviousTransferFinishedAsync(lazy.Value, waitCancellationToken).ConfigureAwait(false))
+                    return;
+                continue;
             }
 
             Task task;
@@ -159,6 +197,7 @@ internal static class SingleFlightDownload
         }
         finally
         {
+            TestOnlyAfterCleanup?.TrySetResult();
             var hold = TestOnlyCleanupHold;
             if (hold is not null)
                 await hold.ConfigureAwait(false);
@@ -167,22 +206,91 @@ internal static class SingleFlightDownload
 
     private sealed class SharedFlight : IDisposable
     {
+        private readonly object _gate = new();
         private readonly CancellationTokenSource _cts = new();
-        private readonly Timer? _timer;
+        private readonly ITimer? _deadline;
+        private int _waiters;
         private int _stopping;
-        public int Waiters;
         public CancellationToken Token => _cts.Token;
         public bool IsStopping => Volatile.Read(ref _stopping) != 0;
 
         public SharedFlight(TimeSpan? operationTimeout)
         {
             if (operationTimeout is { } timeout && timeout > TimeSpan.Zero)
-                _timer = new Timer(_ => BeginStop(), null, timeout, Timeout.InfiniteTimeSpan);
+            {
+                var clock = TestOnlyTimeProvider ?? TimeProvider.System;
+                _deadline = clock.CreateTimer(
+                    static state => ((SharedFlight)state!).BeginStop(),
+                    this,
+                    timeout,
+                    Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        /// <summary>
+        /// Admits one waiter, or refuses when this flight is already stopping.
+        /// The stopping flag and the zero-waiter transition share one lock.
+        /// </summary>
+        public bool TryJoin(CancellationToken callerToken, out CancellationTokenRegistration registration)
+        {
+            registration = default;
+            lock (_gate)
+            {
+                if (IsStopping)
+                {
+                    TestOnlyStoppingJoinObserved?.Invoke();
+                    return false;
+                }
+
+                _waiters++;
+            }
+
+            if (callerToken.CanBeCanceled)
+            {
+                registration = callerToken.UnsafeRegister(
+                    static state => ((SharedFlight)state!).Leave(),
+                    this);
+            }
+
+            return true;
+        }
+
+        private void Leave()
+        {
+            var stop = false;
+            lock (_gate)
+            {
+                if (IsStopping)
+                    return;
+                _waiters--;
+                if (_waiters != 0)
+                    return;
+                Volatile.Write(ref _stopping, 1);
+                stop = true;
+            }
+
+            if (!stop)
+                return;
+
+            TestOnlyStopEntered?.TrySetResult();
+            TestOnlyBeforeStop?.GetAwaiter().GetResult();
+            CancelFlight();
         }
 
         public void BeginStop()
         {
-            Volatile.Write(ref _stopping, 1);
+            lock (_gate)
+            {
+                if (IsStopping)
+                    return;
+                Volatile.Write(ref _stopping, 1);
+            }
+
+            CancelFlight();
+        }
+
+        private void CancelFlight()
+        {
             try
             {
                 _cts.Cancel();
@@ -194,7 +302,7 @@ internal static class SingleFlightDownload
 
         public void Dispose()
         {
-            _timer?.Dispose();
+            _deadline?.Dispose();
             _cts.Dispose();
         }
     }
