@@ -24,6 +24,8 @@ public sealed class WhisperModelManager
     // page's status-only check) doesn't bypass the lock.
     private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
 
+    internal static WhisperModelInfo? TestOnlyModel { get; set; }
+
     /// <summary>
     /// Known Whisper model definitions.
     ///
@@ -193,6 +195,13 @@ public sealed class WhisperModelManager
 
     private static WhisperModelInfo FindModel(string modelName)
     {
+        if (TestOnlyModel is { } testOnly &&
+            (string.Equals(testOnly.Name, modelName, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(testOnly.FileName, modelName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return testOnly;
+        }
+
         foreach (var m in AvailableModels)
         {
             if (string.Equals(m.Name, modelName, StringComparison.OrdinalIgnoreCase))

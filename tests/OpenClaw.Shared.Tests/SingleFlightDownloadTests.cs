@@ -52,10 +52,12 @@ public sealed class SingleFlightDownloadTests
         }
 
         using var callerCts = new CancellationTokenSource();
-        var canceledWaiter = SingleFlightDownload.RunAsync(inFlight, "asset", Start, callerCts.Token);
+        var canceledWaiter = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, callerCts.Token, TimeSpan.FromMinutes(30));
         await WaitUntilAsync(() => Volatile.Read(ref started) == 1);
 
-        var continuingWaiter = SingleFlightDownload.RunAsync(inFlight, "asset", Start);
+        var continuingWaiter = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, default, TimeSpan.FromMinutes(30));
         callerCts.Cancel();
 
         await Assert.ThrowsAsync<TaskCanceledException>(() => canceledWaiter);
@@ -84,12 +86,77 @@ public sealed class SingleFlightDownloadTests
         }
 
         using var callerCts = new CancellationTokenSource();
-        var waiter = SingleFlightDownload.RunAsync(inFlight, "asset", Start, callerCts.Token);
+        var waiter = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, callerCts.Token, TimeSpan.FromMinutes(30));
         await started.Task;
         callerCts.Cancel();
 
         await Assert.ThrowsAsync<TaskCanceledException>(() => waiter);
         await WaitUntilAsync(() => sharedToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task CancelingTheOnlyWaiter_WithoutTransferTimeout_LeavesTheTransferRunning()
+    {
+        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken sharedToken = default;
+
+        Task Start(CancellationToken token)
+        {
+            sharedToken = token;
+            started.TrySetResult();
+            return release.Task;
+        }
+
+        using var callerCts = new CancellationTokenSource();
+        var waiter = SingleFlightDownload.RunAsync(inFlight, "asset", Start, callerCts.Token);
+        await started.Task;
+        callerCts.Cancel();
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() => waiter);
+        Assert.False(sharedToken.CanBeCanceled);
+        release.SetResult();
+        await WaitUntilAsync(() => inFlight.IsEmpty);
+    }
+
+    [Fact]
+    public async Task RetryAfterTheTransferStops_StartsAFreshDownload()
+    {
+        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var firstRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        CancellationToken? secondToken = null;
+
+        Task Start(CancellationToken token)
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                started.TrySetResult();
+                return firstRelease.Task.WaitAsync(token);
+            }
+
+            secondToken = token;
+            return Task.CompletedTask;
+        }
+
+        using var callerCts = new CancellationTokenSource();
+        var first = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, callerCts.Token, TimeSpan.FromMinutes(30));
+        await started.Task;
+        callerCts.Cancel();
+        await Assert.ThrowsAsync<TaskCanceledException>(() => first);
+
+        var retry = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, default, TimeSpan.FromMinutes(30));
+        firstRelease.TrySetResult();
+        await retry;
+
+        Assert.Equal(2, Volatile.Read(ref attempts));
+        Assert.True(secondToken?.CanBeCanceled);
+        Assert.False(secondToken!.Value.IsCancellationRequested);
     }
 
     [Fact]

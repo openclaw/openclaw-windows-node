@@ -430,8 +430,16 @@ public sealed class PiperVoiceManager
         }
     }
 
+    internal static PiperVoiceInfo? TestOnlyVoice { get; set; }
+
     private static PiperVoiceInfo FindVoice(string voiceId)
     {
+        if (TestOnlyVoice is { } testOnly &&
+            string.Equals(testOnly.VoiceId, voiceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return testOnly;
+        }
+
         foreach (var v in AvailableVoices)
         {
             if (string.Equals(v.VoiceId, voiceId, StringComparison.OrdinalIgnoreCase))
