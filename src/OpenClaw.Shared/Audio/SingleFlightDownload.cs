@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,8 +8,6 @@ namespace OpenClaw.Shared.Audio;
 
 internal static class SingleFlightDownload
 {
-    private static readonly ConditionalWeakTable<Lazy<Task>, SharedFlight> Flights = new();
-
     /// <summary>
     /// Proofs set this to keep a stopping transfer incomplete until they
     /// release it. Production leaves it null. The wait does not cancel cleanup.
@@ -76,8 +73,21 @@ internal static class SingleFlightDownload
         set => StoppingJoin.Value = value;
     }
 
+    /// <summary>One asset's shared task and the lifetime that belongs to it.</summary>
+    internal sealed class DownloadFlight
+    {
+        internal DownloadFlight(SharedFlight state, Lazy<Task> work)
+        {
+            State = state;
+            Work = work;
+        }
+
+        internal SharedFlight State { get; }
+        internal Lazy<Task> Work { get; }
+    }
+
     public static async Task RunAsync(
-        ConcurrentDictionary<string, Lazy<Task>> inFlight,
+        ConcurrentDictionary<string, DownloadFlight> inFlight,
         string key,
         Func<CancellationToken, Task> startDownload,
         CancellationToken waitCancellationToken = default,
@@ -89,81 +99,143 @@ internal static class SingleFlightDownload
 
         while (true)
         {
-            var flight = new SharedFlight(linkTransfer ? operationTimeout : null);
-            var candidate = new Lazy<Task>(() =>
+            ThrowIfCallerCanceled(waitCancellationToken);
+            if (inFlight.TryGetValue(key, out var existing))
             {
-                try
-                {
-                    var token = linkTransfer ? flight.Token : CancellationToken.None;
-                    var work = startDownload(token)
-                        ?? Task.FromException(new InvalidOperationException("Download factory returned null."));
-                    var observe = TestOnlyCleanupHold is not null || TestOnlyAfterCleanup is not null;
-                    return observe ? HoldCleanupAsync(work) : work;
-                }
-                catch (Exception ex)
-                {
-                    return Task.FromException(ex);
-                }
-            }, LazyThreadSafetyMode.ExecutionAndPublication);
-
-            Flights.Add(candidate, flight);
-            var lazy = inFlight.GetOrAdd(key, candidate);
-            var ownsFlight = ReferenceEquals(lazy, candidate);
-            if (!ownsFlight)
-            {
-                Flights.Remove(candidate);
-                flight.Dispose();
-            }
-
-            Flights.TryGetValue(lazy, out var active);
-            if (!ownsFlight && active is null)
-            {
-                if (await PreviousTransferFinishedAsync(lazy.Value, waitCancellationToken).ConfigureAwait(false))
+                if (await JoinExistingAsync(existing, linkTransfer, waitCancellationToken).ConfigureAwait(false))
                     return;
                 continue;
             }
 
-            CancellationTokenRegistration registration = default;
-            if (linkTransfer && active is not null && !active.TryJoin(waitCancellationToken, out registration))
+            ThrowIfCallerCanceled(waitCancellationToken);
+            DownloadFlight? created = null;
+            var flight = inFlight.GetOrAdd(key, _ => created = CreateFlight(linkTransfer, operationTimeout, startDownload));
+            if (!ReferenceEquals(flight, created))
             {
-                if (await PreviousTransferFinishedAsync(lazy.Value, waitCancellationToken).ConfigureAwait(false))
+                if (await JoinExistingAsync(flight, linkTransfer, waitCancellationToken).ConfigureAwait(false))
                     return;
                 continue;
             }
 
-            Task task;
-            try
-            {
-                task = lazy.Value;
-            }
-            catch
-            {
-                registration.Dispose();
-                inFlight.TryRemove(new KeyValuePair<string, Lazy<Task>>(key, lazy));
-                throw;
-            }
-
-            _ = task.ContinueWith(
-                _ =>
-                {
-                    registration.Dispose();
-                    inFlight.TryRemove(new KeyValuePair<string, Lazy<Task>>(key, lazy));
-                    if (ownsFlight && active is not null)
-                    {
-                        Flights.Remove(lazy);
-                        active.Dispose();
-                    }
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-
-            if (waitCancellationToken.CanBeCanceled)
-                await task.WaitAsync(waitCancellationToken).ConfigureAwait(false);
-            else
-                await task.ConfigureAwait(false);
+            await OwnFlightAsync(inFlight, key, flight, linkTransfer, waitCancellationToken).ConfigureAwait(false);
             return;
         }
+    }
+
+    private static void ThrowIfCallerCanceled(CancellationToken callerToken)
+    {
+        if (callerToken.IsCancellationRequested)
+            throw new OperationCanceledException(callerToken);
+    }
+
+    private static DownloadFlight CreateFlight(
+        bool linkTransfer,
+        TimeSpan? operationTimeout,
+        Func<CancellationToken, Task> startDownload)
+    {
+        var state = new SharedFlight(linkTransfer ? operationTimeout : null);
+        var work = new Lazy<Task>(() =>
+        {
+            try
+            {
+                var token = linkTransfer ? state.Token : CancellationToken.None;
+                var download = startDownload(token)
+                    ?? Task.FromException(new InvalidOperationException("Download factory returned null."));
+                var observe = TestOnlyCleanupHold is not null || TestOnlyAfterCleanup is not null;
+                return observe ? HoldCleanupAsync(download) : download;
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
+        }, LazyThreadSafetyMode.ExecutionAndPublication);
+        return new DownloadFlight(state, work);
+    }
+
+    private static async Task<bool> JoinExistingAsync(
+        DownloadFlight existing,
+        bool linkTransfer,
+        CancellationToken callerToken)
+    {
+        if (!linkTransfer)
+        {
+            await existing.Work.Value.WaitAsync(callerToken).ConfigureAwait(false);
+            return true;
+        }
+
+        if (existing.State.IsStopping)
+        {
+            TestOnlyStoppingJoinObserved?.Invoke();
+            return await PreviousTransferFinishedAsync(existing.Work.Value, callerToken).ConfigureAwait(false);
+        }
+
+        if (existing.State.TryJoin(callerToken, out var registration))
+        {
+            try
+            {
+                await existing.Work.Value.WaitAsync(callerToken).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                registration.Dispose();
+            }
+        }
+
+        return await PreviousTransferFinishedAsync(existing.Work.Value, callerToken).ConfigureAwait(false);
+    }
+
+    private static async Task OwnFlightAsync(
+        ConcurrentDictionary<string, DownloadFlight> inFlight,
+        string key,
+        DownloadFlight flight,
+        bool linkTransfer,
+        CancellationToken callerToken)
+    {
+        CancellationTokenRegistration registration = default;
+        if (linkTransfer && !flight.State.TryJoin(callerToken, out registration))
+        {
+            inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
+            flight.State.Dispose();
+            throw new OperationCanceledException(callerToken);
+        }
+
+        if (callerToken.IsCancellationRequested)
+        {
+            registration.Dispose();
+            inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
+            flight.State.Dispose();
+            throw new OperationCanceledException(callerToken);
+        }
+
+        Task task;
+        try
+        {
+            task = flight.Work.Value;
+        }
+        catch
+        {
+            registration.Dispose();
+            inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
+            flight.State.Dispose();
+            throw;
+        }
+
+        _ = task.ContinueWith(
+            _ =>
+            {
+                registration.Dispose();
+                inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
+                flight.State.Dispose();
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        if (callerToken.CanBeCanceled)
+            await task.WaitAsync(callerToken).ConfigureAwait(false);
+        else
+            await task.ConfigureAwait(false);
     }
 
     /// <summary>
@@ -183,6 +255,10 @@ internal static class SingleFlightDownload
         catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception) when (callerToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(callerToken);
         }
         catch (Exception)
         {
@@ -205,7 +281,7 @@ internal static class SingleFlightDownload
         }
     }
 
-    private sealed class SharedFlight : IDisposable
+    internal sealed class SharedFlight : IDisposable
     {
         private readonly object _gate = new();
         private readonly CancellationTokenSource _cts = new();

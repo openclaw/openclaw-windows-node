@@ -18,7 +18,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task ConcurrentCallers_StartOnlyOneSharedOperation()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = 0;
 
@@ -45,7 +45,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task CancelingOneWaiter_DoesNotCancelSharedOperation()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = 0;
         CancellationToken sharedToken = default;
@@ -80,7 +80,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task CancelingTheOnlyWaiter_CancelsTheSharedOperation()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken sharedToken = default;
 
@@ -104,7 +104,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task CancelingTheOnlyWaiter_WithoutTransferTimeout_LeavesTheTransferRunning()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken sharedToken = default;
@@ -130,7 +130,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task RetryAfterTheTransferStops_StartsAFreshDownload()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var firstRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var attempts = 0;
@@ -168,7 +168,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task CancelingARetryDuringCleanup_DoesNotStartAnotherDownload()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var firstHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var attempts = 0;
@@ -208,7 +208,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task JoiningWhileTheLastWaiterStops_DoesNotInheritThatCancellation()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var firstHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -272,7 +272,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task RetryAfterAStoppedFlightSucceeds_DoesNotStartAnotherDownload()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var firstResult = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sawStoppingJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -316,7 +316,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task RetryAfterAStoppedFlightFails_StartsAFreshDownload()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var firstResult = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sawStoppingJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -358,9 +358,43 @@ public sealed class SingleFlightDownloadTests
     }
 
     [Fact]
+    public async Task CanceledRetryAfterAStoppedFlightFails_DoesNotStartAReplacement()
+    {
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
+        var firstResult = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+
+        Task Start(CancellationToken _)
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                started.TrySetResult();
+                return firstResult.Task;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        using var firstCaller = new CancellationTokenSource();
+        var first = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, firstCaller.Token, TimeSpan.FromMinutes(30));
+        await started.Task.WaitAsync(StepTimeout);
+        firstCaller.Cancel();
+        await Assert.ThrowsAsync<TaskCanceledException>(() => first);
+        firstResult.TrySetException(new InvalidOperationException("layout"));
+
+        using var retryCaller = new CancellationTokenSource();
+        retryCaller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            SingleFlightDownload.RunAsync(inFlight, "asset", Start, retryCaller.Token, TimeSpan.FromMinutes(30)));
+        Assert.Equal(1, Volatile.Read(ref attempts));
+    }
+
+    [Fact]
     public async Task FailedSharedOperation_IsRemovedSoRetryCanStart()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var attempts = 0;
 
         Task Start(CancellationToken _)
@@ -383,7 +417,7 @@ public sealed class SingleFlightDownloadTests
     [Fact]
     public async Task SynchronousFactoryFailure_IsRemovedSoRetryCanStart()
     {
-        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
         var attempts = 0;
 
         Task Start(CancellationToken _)

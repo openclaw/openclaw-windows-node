@@ -22,7 +22,7 @@ public sealed class WhisperModelManager
     // model would otherwise both write the same .tmp file. Static so an
     // additional manager instance constructed elsewhere (e.g. the Settings
     // page's status-only check) doesn't bypass the lock.
-    private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
 
     internal static WhisperModelInfo? TestOnlyModel { get; set; }
 

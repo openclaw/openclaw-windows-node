@@ -17,11 +17,15 @@ using OpenClaw.Shared;
 using OpenClaw.Shared.Audio;
 using OpenClaw.TestSupport;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace OpenClaw.Shared.Tests;
 
 public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
 {
+    private readonly ITestOutputHelper _output;
+
+    public VoiceDownloadHttpProofTests(ITestOutputHelper output) => _output = output;
     // Hang guard for one event-driven step. It only absorbs scheduling delay.
     private static readonly TimeSpan StepTimeout =
         int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_VOICE_DOWNLOAD_STEP_TIMEOUT_SECONDS"), out var stepSeconds) && stepSeconds > 0
@@ -392,7 +396,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     [Fact]
     public async Task Piper_CancelOneOfTwo_LetsTheOtherInstall()
     {
-        var archive = CreateVoiceArchive();
+        var archive = await CreateVoiceArchiveAsync();
         UsePiper(archive);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _server.OnRequest = async (stream, _, ct) =>
@@ -440,7 +444,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     [Fact]
     public async Task Piper_RetryAfterCancel_Installs()
     {
-        var archive = CreateVoiceArchive();
+        var archive = await CreateVoiceArchiveAsync();
         UsePiper(archive);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _server.OnRequest = async (stream, request, ct) =>
@@ -478,7 +482,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     [Fact]
     public async Task Piper_CanceledRetry_DoesNotStartAnotherDownload()
     {
-        var archive = CreateVoiceArchive();
+        var archive = await CreateVoiceArchiveAsync();
         UsePiper(archive);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -594,7 +598,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     [Fact]
     public async Task Piper_CancelDuringExtraction_DoesNotStartASecondExtractor()
     {
-        var archive = CreateVoiceArchive();
+        var archive = await CreateVoiceArchiveAsync();
         PiperVoiceManager.TestOnlyVoice = new PiperVoiceInfo(
             "proof-extract",
             "Proof",
@@ -678,7 +682,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     [Fact]
     public async Task Piper_LiveRetryAfterExtractorFault_StartsAFreshDownload()
     {
-        var archive = CreateVoiceArchive();
+        var archive = await CreateVoiceArchiveAsync();
         PiperVoiceManager.TestOnlyVoice = new PiperVoiceInfo(
             "proof-fault",
             "Proof",
@@ -827,9 +831,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             throw new InvalidOperationException($"Partial file was still present: {Path.GetFileName(path)}");
     }
 
-    private static readonly string TracePath = Path.Combine(Path.GetTempPath(), "oc-voice-proof-trace.txt");
-
-    private static void Trace(string line) => File.AppendAllText(TracePath, line + Environment.NewLine);
+    private void Trace(string line) => _output.WriteLine(line);
 
     private string PiperTemp() =>
         Path.Combine(_root, "models", "piper", "proof-voice", "proof-voice.tar.bz2.tmp");
@@ -927,7 +929,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         };
     }
 
-    private byte[] CreateVoiceArchive()
+    private async Task<byte[]> CreateVoiceArchiveAsync()
     {
         var source = Path.Combine(_root, "voice-src");
         var packed = Path.Combine(source, "proof-voice");
@@ -936,16 +938,22 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(packed, "tokens.txt"), "a");
         File.WriteAllText(Path.Combine(packed, "espeak-ng-data", "phontab"), "b");
         var archivePath = Path.Combine(_root, "voice.tar.bz2");
-        using var tar = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        var startInfo = new ProcessStartInfo
         {
-            FileName = "tar.exe",
-            ArgumentList = { "-a", "-c", "-f", archivePath, "-C", source, "proof-voice" },
+            FileName = "tar",
+            RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
-        }) ?? throw new InvalidOperationException("tar.exe did not start.");
-        tar.WaitForExit();
-        if (tar.ExitCode != 0)
-            throw new InvalidOperationException($"tar.exe exited {tar.ExitCode}.");
+        };
+        startInfo.ArgumentList.Add("-cjf");
+        startInfo.ArgumentList.Add(archivePath);
+        startInfo.ArgumentList.Add("-C");
+        startInfo.ArgumentList.Add(source);
+        startInfo.ArgumentList.Add("proof-voice");
+        using var tar = Process.Start(startInfo) ?? throw new InvalidOperationException("tar did not start.");
+        var result = await BoundedProcessWait.WaitAsync(tar, StepTimeout);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"tar exited {result.ExitCode}: {result.StandardError}");
         return File.ReadAllBytes(archivePath);
     }
 

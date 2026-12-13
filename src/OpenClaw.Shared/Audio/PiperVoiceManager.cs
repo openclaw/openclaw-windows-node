@@ -41,7 +41,7 @@ public sealed class PiperVoiceManager
     // from two callers (e.g. UI and a programmatic caller). Static so two
     // PiperVoiceManager instances over the same data directory still
     // coalesce against the same in-flight task.
-    private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Curated catalog of Piper voices we offer in the UI. Each entry is

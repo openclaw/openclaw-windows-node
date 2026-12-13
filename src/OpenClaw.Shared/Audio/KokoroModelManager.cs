@@ -37,7 +37,7 @@ public sealed class KokoroModelManager
 
     // Static so two managers over the same data directory coalesce against the
     // same in-flight download. Ordinal: pack ids are fixed catalog keys.
-    private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DownloadProgressBroadcast> ProgressByPack = new(StringComparer.Ordinal);
 
     private static readonly AsyncLocal<Action<long>?> BytesWritten = new();
