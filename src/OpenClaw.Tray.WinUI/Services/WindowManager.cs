@@ -72,6 +72,8 @@ internal sealed class WindowManager : IWindowManager
     private readonly WindowManagerCallbacks _callbacks;
     private readonly HashSet<Window> _mainWindows = [];
     private Window? _keepAliveWindow;
+    private readonly WindowsSessionEndingSignal _sessionEnding = new();
+    private WinUIEx.Messaging.WindowMessageMonitor? _sessionMonitor;
     private WorkspaceWindow? _workspaceWindow;
     private Window? _lastActiveMainWindow;
     private ConnectionStatusWindow? _connectionStatusWindow;
@@ -147,6 +149,8 @@ internal sealed class WindowManager : IWindowManager
     public XamlRoot? RuntimeAnchorXamlRoot =>
         _isShuttingDown ? null : (_keepAliveWindow?.Content as FrameworkElement)?.XamlRoot;
 
+    public ISessionEndingSignal SessionEnding => _sessionEnding;
+
     public XamlRoot? SetupXamlRoot =>
         _isShuttingDown ? null : (_setupWindow?.Content as FrameworkElement)?.XamlRoot;
 
@@ -169,6 +173,10 @@ internal sealed class WindowManager : IWindowManager
         {
             Content = new Grid(),
         };
+        _sessionMonitor = new WinUIEx.Messaging.WindowMessageMonitor(_keepAliveWindow);
+        _sessionMonitor.WindowMessageReceived += (_, args) =>
+            _sessionEnding.ObserveWindowMessage(args.Message.MessageId, args.Message.WParam != 0,
+                unchecked((uint)args.Message.LParam));
         _callbacks.ApplyTheme(_keepAliveWindow);
         // This anchor is never activated. Hidden windows do not need shell switcher registration.
         _keepAliveWindow.AppWindow.MoveAndResize(
@@ -1205,6 +1213,9 @@ internal sealed class WindowManager : IWindowManager
     private async Task CloseOwnedWindowsAsync()
     {
         List<Exception>? failures = null;
+        // Detach on the HWND thread before an awaited window cleanup can fail.
+        _sessionMonitor?.Dispose();
+        _sessionMonitor = null;
 
         if (_workspaceWindow is not null)
         {

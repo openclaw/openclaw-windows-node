@@ -1,12 +1,51 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using OpenClawTray.Services;
+using System.Runtime.InteropServices;
 
 namespace OpenClaw.Tray.UITests;
 
 [Collection(UICollection.Name)]
 public sealed class WindowManagerRuntimeAnchorTests(UIThreadFixture ui)
 {
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint SendMessageW(nint hwnd, uint message, nuint wParam, nint lParam);
+
+    [Fact]
+    public async Task RuntimeAnchor_ReportsSessionEndRequestsAndCancellationWithoutVetoing()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            Window? anchor = null;
+            var manager = CreateManager(window => anchor = window);
+            try
+            {
+                manager.InitializeRuntimeAnchor();
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(Assert.IsType<Window>(anchor));
+                Assert.NotEqual(0, hwnd);
+                var signal = manager.SessionEnding;
+                var waiting = signal.WhenSessionEnding;
+                Assert.False(signal.IsSessionEnding);
+
+                // WinUIEx retains the monitor through a weak handle; the window owner must keep it alive.
+                GC.Collect();
+                // Target only this fixture's hidden HWND, never HWND_BROADCAST or a system shutdown API.
+                Assert.NotEqual(0, SendMessageW(hwnd, 0x0011, 0, 0)); // WM_QUERYENDSESSION
+                Assert.True(waiting.IsCompletedSuccessfully);
+                SendMessageW(hwnd, 0x0016, 0, 0); // WM_ENDSESSION(FALSE)
+                Assert.False(signal.IsSessionEnding);
+                var next = signal.WhenSessionEnding;
+                SendMessageW(hwnd, 0x0011, 0, 0);
+                Assert.True(next.IsCompletedSuccessfully);
+                SendMessageW(hwnd, 0x0016, 0, 0);
+            }
+            finally
+            {
+                await manager.CloseForShutdownAsync();
+            }
+        });
+    }
+
     [Fact]
     public async Task RuntimeAnchor_IsHiddenReusedAndClosedWithoutOpeningAHub()
     {
