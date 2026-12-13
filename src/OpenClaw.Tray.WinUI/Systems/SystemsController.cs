@@ -117,6 +117,8 @@ internal sealed class SystemsController : IDisposable
     private CancellationTokenSource _connection;
     private readonly CancellationTokenSource _lifetime = new();
     private SystemsInventorySnapshot? _snapshot;
+    // A push or a finished inventory is newer than a measurement that already started.
+    private int _snapshotGeneration;
     private SystemsInputs _inputs = new();
     private CancellationTokenSource? _inventoryCts;
     private bool _inventoryPending;
@@ -165,7 +167,7 @@ internal sealed class SystemsController : IDisposable
         if (gatewayChanged)
         {
             // Another Gateway's machines must never mix with this one's last-known inventory.
-            _snapshot = null;
+            StoreSnapshot(null);
             next = next with
             {
                 HasLoaded = false,
@@ -216,7 +218,7 @@ internal sealed class SystemsController : IDisposable
     {
         if (_snapshot is null || !_inputs.Connected)
             return;
-        _snapshot = _snapshot with { Nodes = nodes, Errors = _snapshot.Errors with { Nodes = null } };
+        StoreSnapshot(_snapshot with { Nodes = nodes, Errors = _snapshot.Errors with { Nodes = null } });
         PublishRows();
     }
 
@@ -414,7 +416,7 @@ internal sealed class SystemsController : IDisposable
             if (snapshot.Errors.SystemInfo is not null)
                 snapshot = snapshot with { SystemInfo = previous.SystemInfo, SystemInfoSampledAt = previous.SystemInfoSampledAt };
         }
-        _snapshot = snapshot;
+        StoreSnapshot(snapshot);
         var rows = Project();
         var initial = !State.HasLoaded;
         Publish(State with
@@ -447,26 +449,27 @@ internal sealed class SystemsController : IDisposable
         _measurementsPending = true;
         var token = _connection.Token;
         var epoch = State.ConnectionEpoch;
+        var generation = _snapshotGeneration;
         try
         {
             if (host)
             {
                 var info = await gateway.ReadSystemInfoAsync(token).ConfigureAwait(true);
-                if (_snapshot is null || epoch != State.ConnectionEpoch)
+                if (!MeasurementApplies(epoch, generation) || _snapshot is not { } currentHost)
                     return;
-                _snapshot = _snapshot with
+                _snapshot = currentHost with
                 {
-                    SystemInfo = info?.Info ?? _snapshot.SystemInfo,
-                    SystemInfoSampledAt = info?.SampledAt ?? _snapshot.SystemInfoSampledAt,
-                    Errors = _snapshot.Errors with { SystemInfo = null },
+                    SystemInfo = info?.Info ?? currentHost.SystemInfo,
+                    SystemInfoSampledAt = info?.SampledAt ?? currentHost.SystemInfoSampledAt,
+                    Errors = currentHost.Errors with { SystemInfo = null },
                 };
             }
             else
             {
                 var nodes = await gateway.ReadNodesAsync(token).ConfigureAwait(true);
-                if (_snapshot is null || epoch != State.ConnectionEpoch)
+                if (!MeasurementApplies(epoch, generation) || _snapshot is not { } currentNodes)
                     return;
-                _snapshot = _snapshot with { Nodes = nodes, Errors = _snapshot.Errors with { Nodes = null } };
+                _snapshot = currentNodes with { Nodes = nodes, Errors = currentNodes.Errors with { Nodes = null } };
             }
             PublishRows();
         }
@@ -475,11 +478,11 @@ internal sealed class SystemsController : IDisposable
         }
         catch (Exception ex)
         {
-            if (_snapshot is not null && epoch == State.ConnectionEpoch)
+            if (MeasurementApplies(epoch, generation) && _snapshot is { } current)
             {
-                _snapshot = _snapshot with
+                _snapshot = current with
                 {
-                    Errors = host ? _snapshot.Errors with { SystemInfo = ex.Message } : _snapshot.Errors with { Nodes = ex.Message },
+                    Errors = host ? current.Errors with { SystemInfo = ex.Message } : current.Errors with { Nodes = ex.Message },
                 };
                 PublishRows();
             }
@@ -502,6 +505,16 @@ internal sealed class SystemsController : IDisposable
         _connection.Dispose();
         _lifetime.Dispose();
         Changed = null;
+    }
+
+    private bool MeasurementApplies(int epoch, int generation) =>
+        _snapshot is not null && epoch == State.ConnectionEpoch && generation == _snapshotGeneration;
+
+    /// <summary>Stores a replacement snapshot and retires measurements that started before it.</summary>
+    private void StoreSnapshot(SystemsInventorySnapshot? snapshot)
+    {
+        _snapshotGeneration++;
+        _snapshot = snapshot;
     }
 
     private void PublishRows() =>
