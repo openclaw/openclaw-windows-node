@@ -217,7 +217,11 @@ public static class LocalInferenceSelector
             new LocalInferencePlan(runtime, model, profile, modelSelectionOrigin, boundGpuStableId));
     }
 
-    /// <summary>Falls back to the SKU's former pick when the host cannot hold the Spark default.</summary>
+    /// <summary>
+    /// Falls back to the SKU's former pick when the host cannot hold the Spark default. Without one,
+    /// another NVIDIA GPU takes over through the generic path; a Spark-only host keeps the pick so
+    /// eligibility reports why it cannot install.
+    /// </summary>
     private static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectSparkDefaultWithinHostResources(
         HostHardwareInfo hardware,
         LlamaRuntimeVariant runtime,
@@ -230,7 +234,8 @@ public static class LocalInferenceSelector
         if (new LocalManagedInferenceProfile(pickRuntime, pick.Model, pick.Profile)
                 .CheckHostResources(hardware, installed: false) == LocalInferenceEligibilityFailureCode.None)
             return pick;
-        return RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu) ?? pick;
+        return RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu)
+            ?? (hardware.NvidiaGpus.Any(gpu => !gpu.IsRtxSpark) ? null : pick);
     }
 
     /// <summary>The RTX Spark adapter whose SKU table drives default selection, if this host has one.</summary>

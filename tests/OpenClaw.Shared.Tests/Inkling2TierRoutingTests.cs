@@ -124,6 +124,27 @@ public class Inkling2TierRoutingTests
     }
 
     [Fact]
+    public void Spark32GbSkuWithoutDiskForInklingBesideADiscreteGpu_FallsBackToTheDiscreteGpusDefault()
+    {
+        // 20 GiB free on a shared volume cannot hold Inkling (2 x 12 GiB). The Spark SKU has no
+        // former pick, so the discrete GPU gets the default it would get without the Spark.
+        var lowDisk = new LocalAiDiskSpaceInfo(20 * GiB, 20 * GiB, SharesVolume: true);
+        HostHardwareInfo hardware = Host(
+            RuntimeArchitecture.Arm64,
+            Spark(30),
+            Discrete(24 * GiB)) with { LocalAiDiskSpace = lowDisk };
+        HostHardwareInfo discreteOnly = Host(RuntimeArchitecture.Arm64, Discrete(24 * GiB)) with { LocalAiDiskSpace = lowDisk };
+
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware);
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalInferenceSelector.Select(discreteOnly).Plan?.Model.Id, result.Plan?.Model.Id);
+        Assert.NotEqual(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.NotEqual(SparkId, result.Plan?.BoundGpuStableId);
+    }
+
+    [Fact]
     public void Arm64NonSparkGpuWhereNothingFits_FallsBackToTheSmallestDownloadWithTheMemoryReason()
     {
         // On ARM64 (no Bonsai) Inkling 2 Mini UD-IQ3_XXS is the smallest download, so the
