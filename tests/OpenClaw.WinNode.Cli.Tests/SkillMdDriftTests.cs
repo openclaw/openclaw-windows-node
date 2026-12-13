@@ -102,6 +102,7 @@ public class SkillMdDriftTests
             new CanvasCapability(NullLogger.Instance),
             new DeviceCapability(NullLogger.Instance, provider),
             new FileCapability(NullLogger.Instance, null!),
+            new OpenClaw.Connection.NodeMcpCapability(new(false, "", "", [])),
             new LocationCapability(NullLogger.Instance),
             new ScreenCapability(NullLogger.Instance),
             new SttCapability(NullLogger.Instance),

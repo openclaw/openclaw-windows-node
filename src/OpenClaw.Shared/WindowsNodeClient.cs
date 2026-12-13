@@ -1008,9 +1008,16 @@ public class WindowsNodeClient : WebSocketClientBase
         var responseId = root.TryGetProperty("id", out var idProp)
             ? idProp.GetString()
             : null;
-        if (_progressRequests.TryTake(responseId, out var progress) && progress is ApprovalRequestResolution ack)
+        if (_progressRequests.TryTake(responseId, out var progress))
         {
-            ack.TryComplete(root.TryGetProperty("ok", out var accepted) && accepted.ValueKind == JsonValueKind.True);
+            var ok = root.TryGetProperty("ok", out var accepted) && accepted.ValueKind == JsonValueKind.True;
+            if (progress is ApprovalRequestResolution ack)
+                ack.TryComplete(ok);
+            else if (progress is WizardRequestResolution inventory)
+                inventory.TryComplete(ok && root.TryGetProperty("payload", out var body) && body.ValueKind == JsonValueKind.Object &&
+                    body.TryGetProperty("nodeId", out var node) && node.ValueKind == JsonValueKind.String &&
+                    node.GetString() == FullDeviceId && body.TryGetProperty("tools", out var tools) &&
+                    tools.ValueKind == JsonValueKind.Array ? tools.Clone() : default);
             return;
         }
         var pendingConnectRequestId = Volatile.Read(ref _pendingConnectRequestId);
@@ -1177,11 +1184,11 @@ public class WindowsNodeClient : WebSocketClientBase
 
     private Timer? _hostStatsTimer;
 
-    internal Func<Func<object[], CancellationToken, Task<bool>>, CancellationToken, Task>? PublishPluginToolsAsync { get; set; }
+    internal Func<Func<object[], CancellationToken, Task<JsonElement>>, CancellationToken, Task>? PublishPluginToolsAsync { get; set; }
     private CancellationTokenSource? _pluginToolsLifetime;
 
     private async Task PublishToolsAsync(
-        Func<Func<object[], CancellationToken, Task<bool>>, CancellationToken, Task> publish,
+        Func<Func<object[], CancellationToken, Task<JsonElement>>, CancellationToken, Task> publish,
         long generation, CancellationToken ct)
     {
         try
@@ -1190,12 +1197,13 @@ public class WindowsNodeClient : WebSocketClientBase
             {
                 const string method = "node.pluginTools.update";
                 var id = Guid.NewGuid().ToString("N");
-                var pending = _progressRequests.RegisterApproval(id, method);
+                var pending = _progressRequests.RegisterWizard(id, method);
                 try
                 {
                     var frame = JsonSerializer.Serialize(new { type = "req", id, method, @params = new { tools } });
-                    return await SendRawAsync(frame, generation, token).ConfigureAwait(false)
-                        && await pending.Task.WaitAsync(ProgressAckTimeout, token).ConfigureAwait(false);
+                    if (!await SendRawAsync(frame, generation, token).ConfigureAwait(false))
+                        return default;
+                    return await pending.Task.WaitAsync(ProgressAckTimeout, token).ConfigureAwait(false);
                 }
                 finally { _progressRequests.TryRemove(pending.Handle); }
             }, ct).ConfigureAwait(false);

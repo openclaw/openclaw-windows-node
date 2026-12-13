@@ -10,34 +10,50 @@ using OpenClaw.Shared;
 
 namespace OpenClaw.Connection;
 
-internal sealed record NodeMcpServer(string Name, Uri Endpoint, string ProtectedBearer, string[] AllowTools);
+internal sealed record NodeMcpServer(string Name, Uri Endpoint, string ProtectedBearer, string[] AllowTools, int ProcessId, long StartedUtcTicks);
 
-internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string DeviceId, NodeMcpServer[] Servers)
+internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string DeviceId, NodeMcpServer[] Servers, bool AllowLocalMcp = false)
 {
+    private sealed record Filter(string[] Include);
+    private sealed record Server(Uri Url, Filter ToolFilter, bool Enabled = true);
+    private sealed record Mcp(Dictionary<string, Server> Servers);
+    private sealed record Host(Mcp Mcp);
+    private sealed record Pin(string ProtectedBearer, int ProcessId, long StartedUtcTicks);
+    private sealed record Config(bool Enabled, string GatewayUrl, string DeviceId, Host NodeHost,
+        Dictionary<string, Pin> Windows, bool AllowLocalMcp = false);
+
     internal static NodeMcpSettings? Read(string identityPath, string gatewayUrl, string deviceId)
     {
         var path = Path.Combine(identityPath, "node-mcp.json");
         if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(identityPath) || !File.Exists(path))
             return null;
 
-        var config = JsonSerializer.Deserialize<NodeMcpSettings>(File.ReadAllText(path),
+        var config = JsonSerializer.Deserialize<Config>(File.ReadAllText(path),
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow });
         if (config is not { Enabled: true } || config.GatewayUrl != gatewayUrl || config.DeviceId != deviceId ||
             string.IsNullOrWhiteSpace(deviceId) || !Uri.TryCreate(gatewayUrl, UriKind.Absolute, out var gateway) ||
             !(gateway.Scheme == "wss" || gateway.Scheme == "ws" && gateway.IsLoopback))
             return null;
 
-        if (config.Servers is not { Length: > 0 and <= 8 })
+        if (config.NodeHost?.Mcp?.Servers is not { Count: > 0 and <= 8 } servers || config.Windows is null)
             throw new InvalidDataException();
 
         HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
-        foreach (var server in config.Servers)
+        List<NodeMcpServer> active = [];
+        foreach (var (name, entry) in servers)
         {
-            if (server?.Endpoint is not { IsAbsoluteUri: true, Scheme: "http", Host: "127.0.0.1",
+            if (entry is { Enabled: false })
+                continue;
+            if (entry?.ToolFilter?.Include is null || !config.Windows.TryGetValue(name, out var pin) || pin is null)
+                throw new InvalidDataException();
+            var server = new NodeMcpServer(name, entry.Url, pin.ProtectedBearer, entry.ToolFilter.Include,
+                pin.ProcessId, pin.StartedUtcTicks);
+            active.Add(server);
+            if (server.Endpoint is not { IsAbsoluteUri: true, Scheme: "http", Host: "127.0.0.1",
                     UserInfo: "", Query: "", Fragment: "", Port: > 0 } ||
                 string.IsNullOrWhiteSpace(server.Name) || !Regex.IsMatch(server.Name, @"\A[A-Za-z][A-Za-z0-9_-]{0,30}\z") ||
-                !names.Add(server.Name) || string.IsNullOrWhiteSpace(server.ProtectedBearer) ||
+                server.ProcessId <= 4 || server.StartedUtcTicks <= 0 || !names.Add(server.Name) || string.IsNullOrWhiteSpace(server.ProtectedBearer) ||
                 server.AllowTools is not { Length: > 0 and <= 32 })
                 throw new InvalidDataException();
             foreach (var tool in server.AllowTools)
@@ -47,21 +63,22 @@ internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string D
                     throw new InvalidDataException();
             }
         }
-        return config;
+        return active.Count == 0 ? null : new(true, gatewayUrl, deviceId, active.ToArray(), config.AllowLocalMcp);
     }
 }
 
 internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? callTimeout = null) : INodeCapability
 {
     internal const string Command = "mcp.tools.call.v1";
+    internal bool AllowLocalMcp => settings.AllowLocalMcp;
     public string Category => "mcp";
     public IReadOnlyList<string> Commands { get; } = [Command];
     public bool CanHandle(string command) => command == Command;
 
-    private sealed record Catalog(HashSet<(string Server, string Tool)> Allowed, CancellationToken Lifetime, Task<bool> Accepted);
+    private sealed record Catalog(HashSet<(string Server, string Tool)> Allowed, CancellationToken Lifetime, Task<HashSet<(string, string)>> Accepted);
     private Catalog? _catalog;
 
-    internal async Task PublishAsync(Func<object[], CancellationToken, Task<bool>> publish, CancellationToken lifetime)
+    internal async Task PublishAsync(Func<object[], CancellationToken, Task<JsonElement>> publish, CancellationToken lifetime)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -106,24 +123,50 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         }
         lifetime.ThrowIfCancellationRequested();
         // An invocation can arrive immediately behind the ACK on the receive loop.
-        var accepted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var accepted = new TaskCompletionSource<HashSet<(string, string)>>(TaskCreationOptions.RunContinuationsAsynchronously);
         Volatile.Write(ref _catalog, new Catalog(allowed, lifetime, accepted.Task));
         try
         {
-            accepted.SetResult(await publish(tools.ToArray(), lifetime));
+            var effective = await publish(tools.ToArray(), lifetime);
+            var approved = new HashSet<(string, string)>();
+            if (effective.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var descriptor in effective.EnumerateArray())
+                {
+                    if (descriptor.ValueKind != JsonValueKind.Object ||
+                        !descriptor.TryGetProperty("mcp", out var mcp) || mcp.ValueKind != JsonValueKind.Object ||
+                        !mcp.TryGetProperty("server", out var server) || server.ValueKind != JsonValueKind.String ||
+                        !mcp.TryGetProperty("tool", out var tool) || tool.ValueKind != JsonValueKind.String)
+                        continue;
+                    var target = (server.GetString()!, tool.GetString()!);
+                    if (allowed.Contains(target) && Matches(descriptor, "pluginId", "node-mcp") &&
+                        Matches(descriptor, "command", Command) && Matches(descriptor, "name", $"{target.Item1}_{target.Item2}"))
+                        approved.Add(target);
+                }
+            }
+            accepted.SetResult(approved);
         }
         finally
         {
-            accepted.TrySetResult(false);
+            accepted.TrySetResult([]);
         }
     }
+
+    private static bool Matches(JsonElement descriptor, string key, string expected) =>
+        descriptor.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() == expected;
 
     public Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request) =>
         ExecuteAsync(request, CancellationToken.None);
 
     public async Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request, CancellationToken cancellationToken)
     {
-        NodeInvokeResponse Fail(string code) => new() { Id = request.Id, Error = code, ErrorCode = code };
+        NodeInvokeResponse Fail(string code) => new() { Id = request.Id, ErrorCode = code, Error = code switch
+        {
+            "TIMEOUT" => "MCP timed out. Check the local server before retrying.",
+            "MCP_TOOL_ERROR" => "Check the local MCP server identity, credentials and response.",
+            "PERMISSION_DENIED" => "Check the local tool filter and the Gateway accepted catalog.",
+            _ => code
+        } };
         var args = request.Args;
         if (request.Command != Command || args.ValueKind != JsonValueKind.Object ||
             !args.TryGetProperty("server", out var name) || name.ValueKind != JsonValueKind.String ||
@@ -140,7 +183,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         timeout.CancelAfter(callTimeout ?? TimeSpan.FromSeconds(120));
         try
         {
-            if (!await catalog.Accepted.WaitAsync(timeout.Token))
+            if (!(await catalog.Accepted.WaitAsync(timeout.Token)).Contains(target) || !ReferenceEquals(catalog, Volatile.Read(ref _catalog)))
                 return Fail("PERMISSION_DENIED");
 
             var server = settings.Servers.Single(s => s.Name == target.Item1);
@@ -204,7 +247,8 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         {
             AllowAutoRedirect = false,
             UseCookies = false,
-            UseProxy = false
+            UseProxy = false,
+            ConnectCallback = (_, token) => NodeMcpPeer.ConnectAsync(server, token)
         }));
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
         var transport = new HttpClientTransport(new HttpClientTransportOptions

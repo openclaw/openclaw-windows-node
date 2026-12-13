@@ -498,6 +498,9 @@ if (!(Test-Path (Join-Path $dir 'device-key-ed25519.json')) -or (Test-Path $file
 }
 $url = Read-Host 'Exact Gateway URL (wss or loopback ws)'
 $id = Read-Host 'Full node device ID'
+$owner = Get-Process -Id ([int](Read-Host 'PID of the trusted desktop MCP server'))
+$owner | Select-Object Id, Path, StartTime
+if ((Read-Host 'Verified the application, path and start time? Type yes') -ne 'yes') { throw 'Cancelled' }
 $token = Read-Host 'MCP bearer token' -AsSecureString
 try {
     $bytes = [Text.Encoding]::UTF8.GetBytes([Net.NetworkCredential]::new('', $token).Password)
@@ -511,13 +514,21 @@ try {
     enabled = $true
     gatewayUrl = $url
     deviceId = $id
-    servers = @(@{
-        name = 'demo'
-        endpoint = 'http://127.0.0.1:18412/v1/mcp'
-        protectedBearer = [Convert]::ToBase64String($protected)
-        allowTools = @('status')
-    })
-} | ConvertTo-Json -Depth 6 | Out-File $file -Encoding utf8 -NoClobber
+    allowLocalMcp = $false
+    nodeHost = @{ mcp = @{ servers = @{
+        demo = @{
+            url = 'http://127.0.0.1:18412/v1/mcp'
+            toolFilter = @{ include = @('status') }
+        }
+    } } }
+    windows = @{
+        demo = @{
+            processId = $owner.Id
+            startedUtcTicks = $owner.StartTime.ToUniversalTime().Ticks
+            protectedBearer = [Convert]::ToBase64String($protected)
+        }
+    }
+} | ConvertTo-Json -Depth 10 | Out-File $file -Encoding utf8 -NoClobber
 ```
 
 3. Restart the Hub to reload the file. Check the same node in the Gateway
@@ -538,9 +549,20 @@ Discovery has a shared 15-second budget. Calls have a 120-second limit and
 respect earlier node cancellation. Disconnect invalidates the catalog.
 
 Protect the directory from other writers. DPAPI protects the stored credential
-under the current Windows user. It does not authenticate the process listening
-on the loopback port. A local server sees the bearer token and controls its
+under the current Windows user. Before writing HTTP bytes on each connection,
+Hub verifies that the accepted Windows TCP socket belongs to the pinned PID
+and process start time. Select the actual server process, not its launcher.
+After restarting that process, verify its identity again, update both pin
+fields and restart Hub. HTTP.sys and proxies are unsupported. A pin cannot
+protect against compromise of the approved process or Windows account. A local server sees the bearer token and controls its
 schema and output. An external MCP server runs with its own permissions.
 Hub exec approvals and MXC isolation for `system.run` do not sandbox that
-server. Do not allow arbitrary command, proxy or file-access tools. The local
-MCP server does not expose this Gateway-only dispatch path.
+server. Do not allow arbitrary command, proxy or file-access tools. Only the intersection of exact local tool names and the Gateway's effective
+catalog is callable. Empty or missing acknowledgements grant no access.
+This uses a subset of Core's nodeHost.mcp.servers syntax. No wildcards,
+stdio, custom headers, or arbitrary endpoints are supported.
+
+Local MCP dispatch is off by default. Setting allowLocalMcp to true separately
+authorizes authenticated local MCP clients to invoke the same accepted tools
+while the node is connected. This does not grant those clients Gateway roles.
+Only opt in if all local MCP clients are trusted for those tools.

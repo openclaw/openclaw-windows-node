@@ -20,7 +20,16 @@ public sealed class NodeMcpTests
 
     private static NodeMcpSettings Settings(Uri endpoint, string token = Secret) =>
         new(true, Gateway, "device", [new("demo", endpoint, Convert.ToBase64String(
-            ProtectedData.Protect(Encoding.UTF8.GetBytes(token), null, DataProtectionScope.CurrentUser)), ["status"])]);
+            ProtectedData.Protect(Encoding.UTF8.GetBytes(token), null, DataProtectionScope.CurrentUser)), ["status"], Environment.ProcessId, System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks)]);
+
+    private static string Config(NodeMcpSettings settings) => JsonSerializer.Serialize(new
+    {
+        settings.Enabled, settings.GatewayUrl, settings.DeviceId, settings.AllowLocalMcp,
+        nodeHost = new { mcp = new { servers = settings.Servers.ToDictionary(s => s.Name,
+            s => new { url = s.Endpoint, toolFilter = new { include = s.AllowTools } }) } },
+        windows = settings.Servers.ToDictionary(s => s.Name,
+            s => new { s.ProtectedBearer, s.ProcessId, s.StartedUtcTicks })
+    }, Web);
 
     private static NodeInvokeRequest Request(string tool = "status") => new()
     {
@@ -37,15 +46,15 @@ public sealed class NodeMcpTests
         var settings = Settings(new Uri("http://127.0.0.1:18412/v1/mcp"));
         NodeMcpSettings? Read() => NodeMcpSettings.Read(temp.Path, Gateway, "device");
         Assert.Null(Read());
-        File.WriteAllText(path, JsonSerializer.Serialize(settings with { Enabled = false }, Web));
+        File.WriteAllText(path, Config(settings with { Enabled = false }));
         Assert.Null(Read());
-        File.WriteAllText(path, JsonSerializer.Serialize(settings, Web));
+        File.WriteAllText(path, Config(settings));
         Assert.Null(NodeMcpSettings.Read(temp.Path, Gateway, "another"));
         Assert.Null(NodeMcpSettings.Read(temp.Path, "wss://other.example.test", "device"));
         Assert.NotNull(Read());
         foreach (var uri in new[] { "http://example.test", "http://127.0.0.1/?token=x", "http://user@127.0.0.1/" })
         {
-            File.WriteAllText(path, JsonSerializer.Serialize(Settings(new Uri(uri)), Web));
+            File.WriteAllText(path, Config(Settings(new Uri(uri))));
             Assert.Throws<InvalidDataException>(() => Read());
         }
     }
@@ -57,7 +66,7 @@ public sealed class NodeMcpTests
         using var lifetime = new CancellationTokenSource();
         var capability = new NodeMcpCapability(Settings(server.Url));
         Assert.False((await capability.ExecuteAsync(Request())).Ok);
-        await capability.PublishAsync((_, _) => Task.FromResult(false), lifetime.Token);
+        await capability.PublishAsync((_, _) => Task.FromResult(default(JsonElement)), lifetime.Token);
         Assert.False((await capability.ExecuteAsync(Request())).Ok);
         await capability.PublishAsync((tools, _) =>
         {
@@ -67,7 +76,7 @@ public sealed class NodeMcpTests
             Assert.Equal("demo_status", descriptor.GetProperty("name").GetString());
             Assert.Equal(NodeMcpCapability.Command, descriptor.GetProperty("command").GetString());
             Assert.Equal("status", descriptor.GetProperty("mcp").GetProperty("tool").GetString());
-            return Task.FromResult(true);
+            return Task.FromResult(JsonSerializer.SerializeToElement(tools));
         }, lifetime.Token);
         Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request("other"))).ErrorCode);
         var result = await capability.ExecuteAsync(Request());
@@ -81,7 +90,7 @@ public sealed class NodeMcpTests
         lifetime.Cancel();
         Assert.False((await capability.ExecuteAsync(Request())).Ok);
         server.EchoSecret = false;
-        await capability.PublishAsync((tools, _) => Task.FromResult(tools.Length == 1), CancellationToken.None);
+        await capability.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), CancellationToken.None);
         Assert.True((await capability.ExecuteAsync(Request())).Ok);
     }
 
@@ -94,10 +103,10 @@ public sealed class NodeMcpTests
         var capability = new NodeMcpCapability(Settings(server.Url));
         var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var publication = capability.PublishAsync((_, _) =>
+        var publication = capability.PublishAsync(async (tools, _) =>
         {
             sent.SetResult();
-            return ack.Task;
+            return await ack.Task ? JsonSerializer.SerializeToElement(tools) : default;
         }, CancellationToken.None);
         await sent.Task.WaitAsync(HangGuard);
         var pending = capability.ExecuteAsync(Request());
@@ -107,6 +116,49 @@ public sealed class NodeMcpTests
         await publication.WaitAsync(HangGuard);
         Assert.Equal(approved, (await pending.WaitAsync(HangGuard)).Ok);
         Assert.Equal(approved ? 1 : 0, server.Calls);
+    }
+
+    [Fact]
+    public async Task SuccessfulEmptyInventoryDoesNotAuthorizeDirectInvocation()
+    {
+        using var server = new MockMcp();
+        var capability = new NodeMcpCapability(Settings(server.Url));
+        await capability.PublishAsync((tools, _) =>
+        {
+            Assert.Single(tools);
+            return Task.FromResult(JsonSerializer.SerializeToElement(Array.Empty<object>()));
+        }, CancellationToken.None);
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        Assert.Equal(0, server.Calls);
+    }
+
+    [Fact]
+    public async Task HttpSysSocketDoesNotMatchThePinnedUserProcess()
+    {
+        using var server = new MockMcp();
+        var config = Settings(server.HttpSysUrl);
+        await new NodeMcpCapability(config).PublishAsync((tools, _) =>
+        {
+            Assert.Empty(tools);
+            return Task.FromResult(default(JsonElement));
+        }, CancellationToken.None);
+        Assert.Equal(0, server.Requests);
+    }
+
+    [Fact]
+    public async Task ReusedProcessIdWithDifferentStartTimeReceivesNoBearer()
+    {
+        using var server = new MockMcp();
+        var config = Settings(server.Url);
+        using var other = System.Diagnostics.Process.GetProcessById(Environment.ProcessId);
+        config.Servers[0] = config.Servers[0] with { StartedUtcTicks = other.StartTime.ToUniversalTime().Ticks - 1 };
+        await new NodeMcpCapability(config).PublishAsync((tools, _) =>
+        {
+            Assert.Empty(tools);
+            return Task.FromResult(default(JsonElement));
+        }, CancellationToken.None);
+        Assert.False(server.Rejected);
+        Assert.Equal(0, server.Requests);
     }
 
     [Fact]
@@ -120,7 +172,7 @@ public sealed class NodeMcpTests
             await capability.PublishAsync((tools, _) =>
             {
                 Assert.Empty(tools);
-                return Task.FromResult(true);
+                return Task.FromResult(JsonSerializer.SerializeToElement(tools));
             }, CancellationToken.None);
             Assert.False((await capability.ExecuteAsync(Request())).Ok);
         }
@@ -135,7 +187,7 @@ public sealed class NodeMcpTests
     {
         using var server = new MockMcp { Stall = true };
         var capability = new NodeMcpCapability(Settings(server.Url), TimeSpan.Zero);
-        await capability.PublishAsync((tools, _) => Task.FromResult(tools.Length == 1), CancellationToken.None);
+        await capability.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), CancellationToken.None);
         var result = await capability.ExecuteAsync(Request()).WaitAsync(HangGuard);
         Assert.Equal("TIMEOUT", result.ErrorCode);
     }
@@ -145,12 +197,48 @@ public sealed class NodeMcpTests
     {
         using var server = new MockMcp { Stall = true };
         var capability = new NodeMcpCapability(Settings(server.Url));
-        await capability.PublishAsync((tools, _) => Task.FromResult(tools.Length == 1), CancellationToken.None);
+        await capability.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), CancellationToken.None);
         using var stop = new CancellationTokenSource();
         var pending = capability.ExecuteAsync(Request(), stop.Token);
         await server.Received.Task.WaitAsync(HangGuard);
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(HangGuard));
+    }
+
+    [Fact]
+    public async Task LocalDispatchRequiresOptInAndEffectiveInventory()
+    {
+        using var server = new MockMcp();
+        using var temp = new TempDirectory();
+        var config = Settings(server.Url);
+        foreach (var enabled in new[] { false, true })
+        {
+            using var client = new WindowsNodeClient(Gateway, "fixture", temp.Path, NullLogger.Instance);
+            var capability = new NodeMcpCapability(config with { AllowLocalMcp = enabled });
+            client.RegisterCapability(capability);
+            var bridge = new OpenClaw.Shared.Mcp.McpToolBridge(() =>
+                NodeConnector.LocalMcpDispatch(client) is { } dispatch ? [dispatch] : []);
+            var list = await bridge.HandleRequestAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+            Assert.Equal(enabled, list!.Contains(NodeMcpCapability.Command));
+            async Task<bool> Call(string tool)
+            {
+                var response = await bridge.HandleRequestAsync(JsonSerializer.Serialize(new
+                {
+                    jsonrpc = "2.0", id = 2, method = "tools/call",
+                    @params = new { name = NodeMcpCapability.Command, arguments = Request(tool).Args }
+                }));
+                using var doc = JsonDocument.Parse(response!);
+                return doc.RootElement.TryGetProperty("result", out var result) && !result.GetProperty("isError").GetBoolean();
+            }
+            Assert.False(await Call("status"));
+            using var lifetime = new CancellationTokenSource();
+            await capability.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), lifetime.Token);
+            Assert.Equal(enabled, await Call("status"));
+            Assert.False(await Call("other"));
+            lifetime.Cancel();
+            Assert.False(await Call("status"));
+        }
+        Assert.Equal(1, server.Calls);
     }
 
     [Fact]
@@ -200,7 +288,7 @@ public sealed class NodeMcpTests
             if (pass == 0)
             {
                 var settings = Settings(mock.Url) with { GatewayUrl = url, DeviceId = device! };
-                File.WriteAllText(Path.Combine(root.Path, "node-mcp.json"), JsonSerializer.Serialize(settings, Web));
+                File.WriteAllText(Path.Combine(root.Path, "node-mcp.json"), Config(settings));
             }
             else
             {
@@ -211,7 +299,7 @@ public sealed class NodeMcpTests
                 });
                 var update = await Receive("node.pluginTools.update");
                 Assert.Single(update.GetProperty("params").GetProperty("tools").EnumerateArray());
-                await Send(new { type = "res", id = update.GetProperty("id"), ok = true, payload = new { } });
+                await Send(new { type = "res", id = update.GetProperty("id"), ok = true, payload = new { nodeId = device, tools = update.GetProperty("params").GetProperty("tools") } });
                 await Send(new
                 {
                     type = "event", @event = "node.invoke.request",
@@ -229,7 +317,10 @@ public sealed class NodeMcpTests
     private sealed class MockMcp : IDisposable
     {
         private readonly HttpListener _http = new();
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        public int Requests { get; private set; }
         public Uri Url { get; }
+        public Uri HttpSysUrl { get; }
         public bool Rejected;
         public bool EchoSecret;
         public bool Stall;
@@ -244,7 +335,37 @@ public sealed class NodeMcpTests
             port.Stop();
             _http.Prefixes.Add(Url.AbsoluteUri);
             _http.Start();
+            _listener.Start();
+            HttpSysUrl = Url;
+            int httpPort = Url.Port;
+            Url = new UriBuilder(Url) { Port = ((IPEndPoint)_listener.LocalEndpoint).Port }.Uri;
+            _ = ForwardAsync(httpPort);
             _ = ServeAsync();
+        }
+
+        // HTTP.sys owns HttpListener sockets. Use a user-mode test endpoint to exercise PID checks.
+        private async Task ForwardAsync(int port)
+        {
+            try
+            {
+                while (true)
+                    _ = CopyAsync(await _listener.AcceptTcpClientAsync(), port);
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { }
+        }
+
+        private static async Task CopyAsync(TcpClient incoming, int port)
+        {
+            using var source = incoming;
+            using var destination = new TcpClient();
+            try
+            {
+                await destination.ConnectAsync(IPAddress.Loopback, port);
+                var a = source.GetStream();
+                var b = destination.GetStream();
+                await await Task.WhenAny(a.CopyToAsync(b), b.CopyToAsync(a));
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException) { }
         }
 
         private async Task ServeAsync()
@@ -254,6 +375,7 @@ public sealed class NodeMcpTests
                 while (_http.IsListening)
                 {
                     var ctx = await _http.GetContextAsync();
+                    Requests++;
                     var response = ctx.Response;
                     if (ctx.Request.Headers["Authorization"] != $"Bearer {Secret}")
                     {
@@ -321,6 +443,6 @@ public sealed class NodeMcpTests
             catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { }
         }
 
-        public void Dispose() => _http.Close();
+        public void Dispose() { _listener.Stop(); _http.Close(); }
     }
 }

@@ -54,6 +54,8 @@ public sealed class NodeConnector : INodeConnector, INodeConnectorTelemetryEvent
         bool useV2Signature = false) =>
         ConnectAsync(gatewayUrl, credential, identityPath, useV2Signature, CancellationToken.None);
 
+    public static INodeCapability? LocalMcpDispatch(WindowsNodeClient? client) =>
+        client?.Capabilities.OfType<NodeMcpCapability>().SingleOrDefault(c => c.AllowLocalMcp);
     public async Task ConnectAsync(
         string gatewayUrl,
         GatewayCredential credential,
