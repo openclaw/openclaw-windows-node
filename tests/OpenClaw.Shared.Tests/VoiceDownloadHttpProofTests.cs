@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Security;
@@ -33,7 +35,10 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     {
         AllowedAssetDownload.TestTransport = null;
         WhisperModelManager.TestOnlyModel = null;
+        WhisperModelManager.TestOnlyOperationTimeout = null;
         PiperVoiceManager.TestOnlyVoice = null;
+        PiperVoiceManager.TestOnlyOperationTimeout = null;
+        SingleFlightDownload.TestOnlyCleanupHold = null;
         await _server.DisposeAsync();
         if (Directory.Exists(_root))
             Directory.Delete(_root, recursive: true);
@@ -46,23 +51,51 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var payload = Encoding.ASCII.GetBytes("whisper-held");
         UseWhisper(payload);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _server.OnRequest = async (stream, _) =>
-        {
-            await WriteHeadersAsync(stream, payload.Length);
-            await stream.WriteAsync(payload.AsMemory(0, 4));
-            await release.Task;
-            await stream.WriteAsync(payload.AsMemory(4));
-        };
+        HoldAfterPrefix(payload, 4, release);
         var manager = new WhisperModelManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var download = manager.DownloadModelAsync("proof", progress: null, cts.Token);
-        await _server.WaitForRequestAsync();
-        cts.Cancel();
+        var tmp = Path.Combine(_root, "models", "proof.bin.tmp");
+        await WaitForPartialAsync(tmp, 4);
 
+        Assert.False(release.Task.IsCompleted);
+        cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-        Assert.False(File.Exists(Path.Combine(_root, "models", "proof.bin.tmp")));
+        await WaitUntilMissingAsync(tmp);
         Assert.False(File.Exists(Path.Combine(_root, "models", "proof.bin")));
         release.TrySetResult();
+    }
+
+    [Fact]
+    public async Task Whisper_Deadline_RemovesThePartialFile()
+    {
+        var payload = Encoding.ASCII.GetBytes("whisper-deadline-body");
+        UseWhisper(payload);
+        WhisperModelManager.TestOnlyOperationTimeout = TimeSpan.FromSeconds(8);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var extraWrite = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        HoldAfterPrefix(payload, 4, release, extraWrite);
+        var manager = new WhisperModelManager(_root, NullLogger.Instance);
+        using var cts = new CancellationTokenSource();
+        var download = manager.DownloadModelAsync("proof", progress: null, cts.Token);
+        var tmp = Path.Combine(_root, "models", "proof.bin.tmp");
+        try
+        {
+            await WaitForPartialAsync(tmp, 4);
+            Assert.False(cts.IsCancellationRequested);
+            Assert.False(release.Task.IsCompleted);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.False(cts.IsCancellationRequested);
+            await WaitUntilMissingAsync(tmp);
+            Assert.False(File.Exists(Path.Combine(_root, "models", "proof.bin")));
+            release.TrySetResult();
+            Assert.NotNull(await extraWrite.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            WhisperModelManager.TestOnlyOperationTimeout = null;
+            release.TrySetResult();
+        }
     }
 
     [Fact]
@@ -71,10 +104,10 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var payload = Encoding.ASCII.GetBytes("whisper-shared");
         UseWhisper(payload);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _server.OnRequest = async (stream, _) =>
+        _server.OnRequest = async (stream, _, ct) =>
         {
             await WriteHeadersAsync(stream, payload.Length);
-            await release.Task;
+            await release.Task.WaitAsync(ct);
             await stream.WriteAsync(payload);
         };
         var manager = new WhisperModelManager(_root, NullLogger.Instance);
@@ -99,7 +132,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         UseWhisper(payload);
         var extra = new byte[payload.Length + 1];
         payload.CopyTo(extra, 0);
-        _server.OnRequest = (stream, _) => WriteBodyAsync(stream, extra);
+        _server.OnRequest = (stream, _, _) => WriteBodyAsync(stream, extra);
         var manager = new WhisperModelManager(_root, NullLogger.Instance);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -116,13 +149,14 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var payload = Encoding.ASCII.GetBytes("whisper-retry");
         UseWhisper(payload);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _server.OnRequest = async (stream, request) =>
+        _server.OnRequest = async (stream, request, ct) =>
         {
             if (request == 1)
             {
                 await WriteHeadersAsync(stream, payload.Length);
                 await stream.WriteAsync(payload.AsMemory(0, 4));
-                await hold.Task;
+                await stream.FlushAsync();
+                await hold.Task.WaitAsync(ct);
                 return;
             }
 
@@ -131,14 +165,69 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var manager = new WhisperModelManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var first = manager.DownloadModelAsync("proof", progress: null, cts.Token);
-        await _server.WaitForRequestAsync();
+        var tmp = Path.Combine(_root, "models", "proof.bin.tmp");
+        await WaitForPartialAsync(tmp, 4);
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-        Assert.False(File.Exists(Path.Combine(_root, "models", "proof.bin.tmp")));
+        await WaitUntilMissingAsync(tmp);
+        Assert.Equal(1, _server.Requests);
 
         await manager.DownloadModelAsync("proof", progress: null, CancellationToken.None);
         Assert.Equal(2, _server.Requests);
         Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(_root, "models", "proof.bin")));
+    }
+
+    [Fact]
+    public async Task Whisper_CanceledRetry_DoesNotStartAnotherDownload()
+    {
+        var payload = Encoding.ASCII.GetBytes("whisper-retry-cancel");
+        UseWhisper(payload);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyCleanupHold = cleanup.Task;
+        _server.OnRequest = async (stream, request, ct) =>
+        {
+            if (request == 1)
+            {
+                await WriteHeadersAsync(stream, payload.Length);
+                await stream.WriteAsync(payload.AsMemory(0, 4));
+                await stream.FlushAsync();
+                await hold.Task.WaitAsync(ct);
+                return;
+            }
+
+            await WriteBodyAsync(stream, payload);
+        };
+        var manager = new WhisperModelManager(_root, NullLogger.Instance);
+        using var firstCaller = new CancellationTokenSource();
+        var first = manager.DownloadModelAsync("proof", progress: null, firstCaller.Token);
+        var tmp = Path.Combine(_root, "models", "proof.bin.tmp");
+        try
+        {
+            await WaitForPartialAsync(tmp, 4);
+            firstCaller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+            using var retryCaller = new CancellationTokenSource();
+            var retry = manager.DownloadModelAsync("proof", progress: null, retryCaller.Token);
+            retryCaller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => retry.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(1, _server.Requests);
+            Assert.False(cleanup.Task.IsCompleted);
+
+            SingleFlightDownload.TestOnlyCleanupHold = null;
+            cleanup.TrySetResult();
+            Assert.Equal(1, _server.Requests);
+            await manager.DownloadModelAsync("proof", progress: null, CancellationToken.None);
+            Assert.Equal(2, _server.Requests);
+            Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(_root, "models", "proof.bin")));
+        }
+        finally
+        {
+            SingleFlightDownload.TestOnlyCleanupHold = null;
+            cleanup.TrySetResult();
+            hold.TrySetResult();
+        }
     }
 
     [Fact]
@@ -147,21 +236,78 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var archive = Encoding.ASCII.GetBytes("piper-held-archive");
         UsePiper(archive);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _server.OnRequest = async (stream, _) =>
-        {
-            await WriteHeadersAsync(stream, archive.Length);
-            await stream.WriteAsync(archive.AsMemory(0, 4));
-            await release.Task;
-        };
+        HoldAfterPrefix(archive, 4, release);
         var manager = new PiperVoiceManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var download = manager.DownloadVoiceAsync("proof-voice", progress: null, cts.Token);
-        await _server.WaitForRequestAsync();
-        cts.Cancel();
+        var tmp = PiperTemp();
+        await WaitForPartialAsync(tmp, 4);
 
+        Assert.False(release.Task.IsCompleted);
+        cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-        Assert.False(File.Exists(Path.Combine(_root, "models", "piper", "proof-voice", "proof-voice.tar.bz2.tmp")));
+        await WaitUntilMissingAsync(tmp);
+        Assert.False(manager.IsVoiceDownloaded("proof-voice"));
         release.TrySetResult();
+    }
+
+    [Fact]
+    public async Task Piper_Deadline_RemovesThePartialArchive()
+    {
+        var archive = Encoding.ASCII.GetBytes("piper-deadline-body");
+        UsePiper(archive);
+        PiperVoiceManager.TestOnlyOperationTimeout = TimeSpan.FromSeconds(8);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var extraWrite = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        HoldAfterPrefix(archive, 4, release, extraWrite);
+        var manager = new PiperVoiceManager(_root, NullLogger.Instance);
+        using var cts = new CancellationTokenSource();
+        var download = manager.DownloadVoiceAsync("proof-voice", progress: null, cts.Token);
+        var tmp = PiperTemp();
+        try
+        {
+            await WaitForPartialAsync(tmp, 4);
+            Assert.False(cts.IsCancellationRequested);
+            Assert.False(release.Task.IsCompleted);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.False(cts.IsCancellationRequested);
+            await WaitUntilMissingAsync(tmp);
+            Assert.False(manager.IsVoiceDownloaded("proof-voice"));
+            release.TrySetResult();
+            Assert.NotNull(await extraWrite.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            PiperVoiceManager.TestOnlyOperationTimeout = null;
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task Piper_CancelOneOfTwo_LetsTheOtherInstall()
+    {
+        var archive = CreateVoiceArchive();
+        UsePiper(archive);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.OnRequest = async (stream, _, ct) =>
+        {
+            await WriteHeadersAsync(stream, archive.Length);
+            await release.Task.WaitAsync(ct);
+            await stream.WriteAsync(archive);
+        };
+        var manager = new PiperVoiceManager(_root, NullLogger.Instance);
+        using var cts = new CancellationTokenSource();
+        var canceled = manager.DownloadVoiceAsync("proof-voice", progress: null, cts.Token);
+        await _server.WaitForRequestAsync();
+        var kept = manager.DownloadVoiceAsync("proof-voice", progress: null, CancellationToken.None);
+        cts.Cancel();
+        release.TrySetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
+        await kept;
+        Assert.Equal(1, _server.Requests);
+        Assert.True(manager.IsVoiceDownloaded("proof-voice"));
+        Assert.False(File.Exists(PiperTemp()));
     }
 
     [Fact]
@@ -171,14 +317,16 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         UsePiper(archive);
         var extra = new byte[archive.Length + 1];
         archive.CopyTo(extra, 0);
-        _server.OnRequest = (stream, _) => WriteBodyAsync(stream, extra);
+        _server.OnRequest = (stream, _, _) => WriteBodyAsync(stream, extra);
         var manager = new PiperVoiceManager(_root, NullLogger.Instance);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             manager.DownloadVoiceAsync("proof-voice", progress: null, CancellationToken.None));
 
         Assert.Contains("pinned size", ex.Message, StringComparison.Ordinal);
-        Assert.False(Directory.Exists(Path.Combine(_root, "voices", "proof-voice", "espeak-ng-data")));
+        Assert.False(manager.IsVoiceDownloaded("proof-voice"));
+        Assert.False(File.Exists(PiperOnnx()));
+        Assert.False(File.Exists(PiperTemp()));
     }
 
     [Fact]
@@ -187,13 +335,14 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var archive = CreateVoiceArchive();
         UsePiper(archive);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _server.OnRequest = async (stream, request) =>
+        _server.OnRequest = async (stream, request, ct) =>
         {
             if (request == 1)
             {
                 await WriteHeadersAsync(stream, archive.Length);
                 await stream.WriteAsync(archive.AsMemory(0, 4));
-                await hold.Task;
+                await stream.FlushAsync();
+                await hold.Task.WaitAsync(ct);
                 return;
             }
 
@@ -202,9 +351,12 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var manager = new PiperVoiceManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var first = manager.DownloadVoiceAsync("proof-voice", progress: null, cts.Token);
-        await _server.WaitForRequestAsync();
+        var tmp = PiperTemp();
+        await WaitForPartialAsync(tmp, 4);
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        await WaitUntilMissingAsync(tmp);
+        Assert.Equal(1, _server.Requests);
 
         await manager.DownloadVoiceAsync("proof-voice", progress: null, CancellationToken.None);
         Assert.Equal(2, _server.Requests);
@@ -212,34 +364,161 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Piper_CanceledRetry_DoesNotStartAnotherDownload()
+    {
+        var archive = CreateVoiceArchive();
+        UsePiper(archive);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyCleanupHold = cleanup.Task;
+        _server.OnRequest = async (stream, request, ct) =>
+        {
+            if (request == 1)
+            {
+                await WriteHeadersAsync(stream, archive.Length);
+                await stream.WriteAsync(archive.AsMemory(0, 4));
+                await stream.FlushAsync();
+                await hold.Task.WaitAsync(ct);
+                return;
+            }
+
+            await WriteBodyAsync(stream, archive);
+        };
+        var manager = new PiperVoiceManager(_root, NullLogger.Instance);
+        using var firstCaller = new CancellationTokenSource();
+        var first = manager.DownloadVoiceAsync("proof-voice", progress: null, firstCaller.Token);
+        var tmp = PiperTemp();
+        try
+        {
+            await WaitForPartialAsync(tmp, 4);
+            firstCaller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+            using var retryCaller = new CancellationTokenSource();
+            var retry = manager.DownloadVoiceAsync("proof-voice", progress: null, retryCaller.Token);
+            retryCaller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => retry.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(1, _server.Requests);
+            Assert.False(cleanup.Task.IsCompleted);
+
+            SingleFlightDownload.TestOnlyCleanupHold = null;
+            cleanup.TrySetResult();
+            Assert.Equal(1, _server.Requests);
+            await manager.DownloadVoiceAsync("proof-voice", progress: null, CancellationToken.None);
+            Assert.Equal(2, _server.Requests);
+            Assert.True(manager.IsVoiceDownloaded("proof-voice"));
+        }
+        finally
+        {
+            SingleFlightDownload.TestOnlyCleanupHold = null;
+            cleanup.TrySetResult();
+            hold.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task Kokoro_CancelOnlyWaiter_LeavesTheTransferRunning()
     {
-        var stillOpen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _server.OnRequest = async (stream, _) =>
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callerDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var extraWrite = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.OnRequest = async (stream, _, ct) =>
         {
             await WriteHeadersAsync(stream, 32);
-            await stream.WriteAsync(new byte[] { 1, 2, 3, 4 });
-            await stillOpen.Task;
+            await stream.WriteAsync(new byte[] { 1, 2, 3, 4 }, ct);
+            await stream.FlushAsync(ct);
+            ready.TrySetResult();
+            await callerDone.Task.WaitAsync(ct);
             try
             {
-                await stream.WriteAsync(new byte[] { 5 });
-                await stream.FlushAsync();
+                await stream.WriteAsync(new byte[] { 5 }, ct);
+                await stream.FlushAsync(ct);
+                extraWrite.TrySetResult(null);
             }
             catch (Exception ex)
             {
-                stillOpen.TrySetException(ex);
+                extraWrite.TrySetResult(ex);
             }
         };
         var manager = new KokoroModelManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var download = manager.DownloadPackAsync("v1.1-en-zh", progress: null, cts.Token);
-        await _server.WaitForRequestAsync();
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-        await Task.Delay(200);
-        stillOpen.TrySetResult();
-        Assert.False(stillOpen.Task.IsFaulted);
+        callerDone.TrySetResult();
+        var writeError = await extraWrite.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(writeError);
     }
+
+    private void HoldAfterPrefix(
+        byte[] payload,
+        int sent,
+        TaskCompletionSource release,
+        TaskCompletionSource<Exception?>? extraWrite = null)
+    {
+        _server.OnRequest = async (stream, _, ct) =>
+        {
+            await WriteHeadersAsync(stream, payload.Length);
+            await stream.WriteAsync(payload.AsMemory(0, sent), ct);
+            await stream.FlushAsync(ct);
+            await release.Task.WaitAsync(ct);
+            if (extraWrite is null)
+                return;
+
+            try
+            {
+                using var probeLimit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                probeLimit.CancelAfter(TimeSpan.FromSeconds(2));
+                var probe = new byte[256 * 1024];
+                await stream.WriteAsync(probe, probeLimit.Token);
+                await stream.FlushAsync(probeLimit.Token);
+                extraWrite.TrySetResult(null);
+            }
+            catch (Exception ex)
+            {
+                extraWrite.TrySetResult(ex);
+            }
+        };
+    }
+
+    private static async Task WaitForPartialAsync(string path, long minimumBytes)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(path))
+            {
+                var length = new FileInfo(path).Length;
+                if (length >= minimumBytes)
+                    return;
+            }
+
+            await Task.Delay(20);
+        }
+
+        var actual = File.Exists(path) ? new FileInfo(path).Length : -1;
+        throw new TimeoutException($"Partial file length was {actual}, needed {minimumBytes}.");
+    }
+
+    private static async Task WaitUntilMissingAsync(string path)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!File.Exists(path))
+                return;
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException($"Partial file was still present at {path}.");
+    }
+
+    private string PiperTemp() =>
+        Path.Combine(_root, "models", "piper", "proof-voice", "proof-voice.tar.bz2.tmp");
+
+    private string PiperOnnx() =>
+        Path.Combine(_root, "models", "piper", "proof-voice", "proof-voice.onnx");
 
     private void UseWhisper(byte[] payload)
     {
@@ -305,9 +584,14 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     {
         private readonly X509Certificate2 _certificate;
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly List<TcpClient> _clients = new();
+        private readonly List<Task> _handlers = new();
+        private readonly object _connectionLock = new();
         private readonly TaskCompletionSource _firstRequest = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Task? _acceptLoop;
         private int _requests;
-        public Func<Stream, int, Task> OnRequest { get; set; } = (_, _) => Task.CompletedTask;
+        public Func<Stream, int, CancellationToken, Task> OnRequest { get; set; } = (_, _, _) => Task.CompletedTask;
         public int Requests => Volatile.Read(ref _requests);
 
         public AssetHttpsServer()
@@ -326,7 +610,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         public Task StartAsync()
         {
             _listener.Start();
-            _ = AcceptLoopAsync();
+            _acceptLoop = AcceptLoopAsync();
             return Task.CompletedTask;
         }
 
@@ -354,14 +638,31 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
 
         public async ValueTask DisposeAsync()
         {
+            _stop.Cancel();
             _listener.Stop();
+            TcpClient[] clients;
+            Task[] handlers;
+            lock (_connectionLock)
+            {
+                clients = _clients.ToArray();
+                handlers = _handlers.ToArray();
+            }
+
+            foreach (var client in clients)
+                client.Close();
+
+            if (_acceptLoop is not null)
+                handlers = handlers.Append(_acceptLoop).ToArray();
+            await Task.WhenAll(handlers).WaitAsync(TimeSpan.FromSeconds(5));
+
             if (_certificate.GetRSAPrivateKey() is RSACng key)
             {
                 key.Key.Delete();
                 key.Dispose();
             }
+
             _certificate.Dispose();
-            await Task.CompletedTask;
+            _stop.Dispose();
         }
 
         private async Task AcceptLoopAsync()
@@ -373,16 +674,17 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
                 {
                     client = await _listener.AcceptTcpClientAsync();
                 }
-                catch (ObjectDisposedException)
-                {
-                    return;
-                }
-                catch (SocketException)
+                catch (Exception) when (_stop.IsCancellationRequested)
                 {
                     return;
                 }
 
-                _ = HandleAsync(client);
+                var handler = HandleAsync(client);
+                lock (_connectionLock)
+                {
+                    _clients.Add(client);
+                    _handlers.Add(handler);
+                }
             }
         }
 
@@ -398,21 +700,26 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
                     var read = 0;
                     while (read < 4 || Encoding.ASCII.GetString(buffer, 0, read).Contains("\r\n\r\n", StringComparison.Ordinal) == false)
                     {
-                        var n = await ssl.ReadAsync(buffer.AsMemory(read));
+                        var n = await ssl.ReadAsync(buffer.AsMemory(read), _stop.Token);
                         if (n == 0)
                             return;
                         read += n;
+                        if (read == buffer.Length)
+                            return;
                     }
 
                     var request = Interlocked.Increment(ref _requests);
                     if (request == 1)
                         _firstRequest.TrySetResult();
-                    await OnRequest(ssl, request);
+                    await OnRequest(ssl, request, _stop.Token);
                 }
                 catch (IOException)
                 {
                 }
                 catch (ObjectDisposedException)
+                {
+                }
+                catch (OperationCanceledException)
                 {
                 }
             }

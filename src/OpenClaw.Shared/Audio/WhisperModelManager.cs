@@ -27,6 +27,17 @@ public sealed class WhisperModelManager
     internal static WhisperModelInfo? TestOnlyModel { get; set; }
 
     /// <summary>
+    /// Proofs shorten the same operation timeout the download passes to the
+    /// shared transfer. Production leaves this unset and uses 30 minutes.
+    /// </summary>
+    internal static TimeSpan? TestOnlyOperationTimeout { get; set; }
+
+    private static TimeSpan DownloadOperationTimeout() =>
+        TestOnlyOperationTimeout is { } timeout && timeout > TimeSpan.Zero
+            ? timeout
+            : TimeSpan.FromMinutes(30);
+
+    /// <summary>
     /// Known Whisper model definitions.
     ///
     /// SECURITY — pinned SHA-256 hashes (lowercase hex) verified against
@@ -101,7 +112,7 @@ public sealed class WhisperModelManager
             key,
             token => DownloadModelCoreAsync(info, destPath, progress, token),
             cancellationToken,
-            TimeSpan.FromMinutes(30));
+            DownloadOperationTimeout());
     }
 
     private async Task DownloadModelCoreAsync(
@@ -126,7 +137,7 @@ public sealed class WhisperModelManager
 
         try
         {
-            using var httpClient = AllowedAssetDownload.CreateClient(TimeSpan.FromMinutes(30));
+            using var httpClient = AllowedAssetDownload.CreateClient(DownloadOperationTimeout());
             using var response = await AllowedAssetDownload.GetAsync(httpClient, info.DownloadUrl, cancellationToken);
             response.EnsureSuccessStatusCode();
 

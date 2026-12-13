@@ -160,6 +160,46 @@ public sealed class SingleFlightDownloadTests
     }
 
     [Fact]
+    public async Task CancelingARetryDuringCleanup_DoesNotStartAnotherDownload()
+    {
+        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var firstHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+
+        Task Start(CancellationToken token)
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                started.TrySetResult();
+                return firstHold.Task;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        using var firstCaller = new CancellationTokenSource();
+        var first = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, firstCaller.Token, TimeSpan.FromMinutes(30));
+        await started.Task;
+        firstCaller.Cancel();
+        await Assert.ThrowsAsync<TaskCanceledException>(() => first);
+
+        using var retryCaller = new CancellationTokenSource();
+        var retry = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, retryCaller.Token, TimeSpan.FromMinutes(30));
+        retryCaller.Cancel();
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() => retry.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(firstHold.Task.IsCompleted);
+        Assert.Equal(1, Volatile.Read(ref attempts));
+
+        firstHold.TrySetCanceled();
+        await WaitUntilAsync(() => inFlight.IsEmpty);
+        Assert.Equal(1, Volatile.Read(ref attempts));
+    }
+
+    [Fact]
     public async Task FailedSharedOperation_IsRemovedSoRetryCanStart()
     {
         var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);

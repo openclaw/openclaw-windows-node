@@ -167,7 +167,7 @@ public sealed class PiperVoiceManager
             key,
             token => DownloadVoiceCoreAsync(info, progress, token),
             cancellationToken,
-            TimeSpan.FromMinutes(10));
+            DownloadOperationTimeout());
     }
 
     private async Task DownloadVoiceCoreAsync(
@@ -195,7 +195,7 @@ public sealed class PiperVoiceManager
         {
             Directory.CreateDirectory(voiceDir);
             File.WriteAllText(installMarkerPath, string.Empty);
-            using var httpClient = AllowedAssetDownload.CreateClient(TimeSpan.FromMinutes(10));
+            using var httpClient = AllowedAssetDownload.CreateClient(DownloadOperationTimeout());
             using var response = await AllowedAssetDownload.GetAsync(httpClient, info.DownloadUrl, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
@@ -431,6 +431,17 @@ public sealed class PiperVoiceManager
     }
 
     internal static PiperVoiceInfo? TestOnlyVoice { get; set; }
+
+    /// <summary>
+    /// Proofs shorten the same operation timeout the download passes to the
+    /// shared transfer. Production leaves this unset and uses 10 minutes.
+    /// </summary>
+    internal static TimeSpan? TestOnlyOperationTimeout { get; set; }
+
+    private static TimeSpan DownloadOperationTimeout() =>
+        TestOnlyOperationTimeout is { } timeout && timeout > TimeSpan.Zero
+            ? timeout
+            : TimeSpan.FromMinutes(10);
 
     private static PiperVoiceInfo FindVoice(string voiceId)
     {

@@ -35,6 +35,9 @@ internal static class BoundedDownload
             }
 
             await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+            // The accepted prefix has to reach disk before the next read so a
+            // canceled caller can observe the partial file it is about to remove.
+            await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
             progress?.Report((downloaded, total));
         }
     }

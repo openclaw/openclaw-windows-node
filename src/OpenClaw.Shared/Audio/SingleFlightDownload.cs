@@ -11,6 +11,19 @@ internal static class SingleFlightDownload
 {
     private static readonly ConditionalWeakTable<Lazy<Task>, SharedFlight> Flights = new();
 
+    /// <summary>
+    /// Proofs set this to keep a stopping transfer incomplete until they
+    /// release it. Production leaves it null. The wait does not cancel cleanup.
+    /// AsyncLocal so one proof cannot hold another test's download.
+    /// </summary>
+    private static readonly AsyncLocal<Task?> CleanupHold = new();
+
+    internal static Task? TestOnlyCleanupHold
+    {
+        get => CleanupHold.Value;
+        set => CleanupHold.Value = value;
+    }
+
     public static async Task RunAsync(
         ConcurrentDictionary<string, Lazy<Task>> inFlight,
         string key,
@@ -30,8 +43,9 @@ internal static class SingleFlightDownload
                 try
                 {
                     var token = linkTransfer ? flight.Token : CancellationToken.None;
-                    return startDownload(token)
+                    var work = startDownload(token)
                         ?? Task.FromException(new InvalidOperationException("Download factory returned null."));
+                    return TestOnlyCleanupHold is null ? work : HoldCleanupAsync(work);
                 }
                 catch (Exception ex)
                 {
@@ -51,15 +65,9 @@ internal static class SingleFlightDownload
             Flights.TryGetValue(lazy, out var active);
             if (!ownsFlight && (active is null || active.IsStopping))
             {
-                try
-                {
-                    await lazy.Value.ConfigureAwait(false);
+                if (await PreviousTransferFinishedAsync(lazy.Value, waitCancellationToken).ConfigureAwait(false))
                     return;
-                }
-                catch (OperationCanceledException)
-                {
-                    continue;
-                }
+                continue;
             }
 
             CancellationTokenRegistration registration = default;
@@ -69,15 +77,9 @@ internal static class SingleFlightDownload
                 if (active.IsStopping)
                 {
                     Interlocked.Decrement(ref active.Waiters);
-                    try
-                    {
-                        await lazy.Value.ConfigureAwait(false);
+                    if (await PreviousTransferFinishedAsync(lazy.Value, waitCancellationToken).ConfigureAwait(false))
                         return;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        continue;
-                    }
+                    continue;
                 }
 
                 if (waitCancellationToken.CanBeCanceled)
@@ -123,6 +125,43 @@ internal static class SingleFlightDownload
             else
                 await task.ConfigureAwait(false);
             return;
+        }
+    }
+
+    /// <summary>
+    /// Waits until the previous transfer finishes. The caller token stops only
+    /// this wait. A canceled caller does not start a replacement and does not
+    /// cancel the transfer that is still cleaning up.
+    /// </summary>
+    /// <returns>True when that transfer completed and the caller should return.</returns>
+    private static async Task<bool> PreviousTransferFinishedAsync(Task previous, CancellationToken callerToken)
+    {
+        try
+        {
+            await previous.WaitAsync(callerToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task HoldCleanupAsync(Task work)
+    {
+        try
+        {
+            await work.ConfigureAwait(false);
+        }
+        finally
+        {
+            var hold = TestOnlyCleanupHold;
+            if (hold is not null)
+                await hold.ConfigureAwait(false);
         }
     }
 
