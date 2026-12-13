@@ -73,6 +73,26 @@ internal static class SingleFlightDownload
         set => StoppingJoin.Value = value;
     }
 
+    private static readonly AsyncLocal<TaskCompletionSource?> ObserveEntered = new();
+
+    internal static TaskCompletionSource? TestOnlyObserveEntered
+    {
+        get => ObserveEntered.Value;
+        set => ObserveEntered.Value = value;
+    }
+
+    private static readonly AsyncLocal<Task?> BeforeObserve = new();
+
+    /// <summary>
+    /// Blocks after the flight is visible and before its work starts.
+    /// Proofs use it to show a stopping retry does not run the factory.
+    /// </summary>
+    internal static Task? TestOnlyBeforeObserve
+    {
+        get => BeforeObserve.Value;
+        set => BeforeObserve.Value = value;
+    }
+
     /// <summary>One asset's shared task and the lifetime that belongs to it.</summary>
     internal sealed class DownloadFlight
     {
@@ -185,24 +205,36 @@ internal static class SingleFlightDownload
             return true;
         }
 
-        if (existing.State.IsStopping)
-        {
-            TestOnlyStoppingJoinObserved?.Invoke();
-            return await PreviousTransferFinishedAsync(existing.Work.Value, callerToken).ConfigureAwait(false);
-        }
+        if (existing.State.IsStopping || !existing.State.TryJoin(callerToken, out var waiter))
+            return await WaitForStoppingTransferAsync(existing, callerToken).ConfigureAwait(false);
 
-        if (existing.State.TryJoin(callerToken, out var waiter))
+        try
         {
-            try
-            {
-                var task = ObserveWork(inFlight, key, existing);
-                await task.WaitAsync(callerToken).ConfigureAwait(false);
-                return true;
-            }
-            finally
-            {
-                waiter!.Release();
-            }
+            var task = ObserveWork(inFlight, key, existing);
+            await task.WaitAsync(callerToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            waiter!.Release();
+        }
+    }
+
+    /// <summary>
+    /// A stopping flight is not joined. Work that has not started is left for
+    /// its owner to abandon. Touching the lazy task here would run the factory
+    /// with no cleanup owner.
+    /// </summary>
+    private static async Task<bool> WaitForStoppingTransferAsync(
+        DownloadFlight existing,
+        CancellationToken callerToken)
+    {
+        TestOnlyStoppingJoinObserved?.Invoke();
+        if (!existing.State.IsWorkStarted)
+        {
+            await existing.State.Decision.WaitAsync(callerToken).ConfigureAwait(false);
+            if (!existing.State.IsWorkStarted)
+                return false;
         }
 
         return await PreviousTransferFinishedAsync(existing.Work.Value, callerToken).ConfigureAwait(false);
@@ -215,6 +247,17 @@ internal static class SingleFlightDownload
         SharedFlight.Waiter? waiter,
         CancellationToken callerToken)
     {
+        if (callerToken.IsCancellationRequested)
+        {
+            waiter?.Release();
+            AbandonIfUnused(inFlight, key, flight);
+            throw new OperationCanceledException(callerToken);
+        }
+
+        TestOnlyObserveEntered?.TrySetResult();
+        var beforeObserve = TestOnlyBeforeObserve;
+        if (beforeObserve is not null)
+            await beforeObserve.ConfigureAwait(false);
         if (callerToken.IsCancellationRequested)
         {
             waiter?.Release();
@@ -321,6 +364,8 @@ internal static class SingleFlightDownload
         private int _workStarted;
         private int _cleanupClaimed;
         private int _stopping;
+        private readonly TaskCompletionSource _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public CancellationToken Token => _cts.Token;
         public bool IsStopping => Volatile.Read(ref _stopping) != 0;
 
@@ -336,10 +381,22 @@ internal static class SingleFlightDownload
                 Timeout.InfiniteTimeSpan);
         }
 
+        public Task Decision => _decision.Task;
+
+        public bool IsWorkStarted
+        {
+            get
+            {
+                lock (_gate)
+                    return _workStarted != 0;
+            }
+        }
+
         public void MarkWorkStarted()
         {
             lock (_gate)
                 _workStarted = 1;
+            _decision.TrySetResult();
         }
 
         public bool CanAbandon()
@@ -369,10 +426,7 @@ internal static class SingleFlightDownload
             lock (_gate)
             {
                 if (IsStopping)
-                {
-                    TestOnlyStoppingJoinObserved?.Invoke();
                     return false;
-                }
 
                 _waiters++;
             }
@@ -428,6 +482,7 @@ internal static class SingleFlightDownload
 
         public void Dispose()
         {
+            _decision.TrySetResult();
             _deadline?.Dispose();
             _cts.Dispose();
         }

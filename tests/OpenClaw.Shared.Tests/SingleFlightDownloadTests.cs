@@ -421,6 +421,48 @@ public sealed class SingleFlightDownloadTests
     }
 
     [Fact]
+    public async Task StoppingRetryBeforeWorkStarts_DoesNotRunTheFactory()
+    {
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawStopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        SingleFlightDownload.TestOnlyObserveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyBeforeObserve = release.Task;
+        SingleFlightDownload.TestOnlyStoppingJoinObserved = () => sawStopping.TrySetResult();
+
+        Task Start(CancellationToken _)
+        {
+            Interlocked.Increment(ref attempts);
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            using var publisher = new CancellationTokenSource();
+            var first = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, publisher.Token, TimeSpan.FromMinutes(30));
+            await SingleFlightDownload.TestOnlyObserveEntered!.Task.WaitAsync(StepTimeout);
+            publisher.Cancel();
+            var retry = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, CancellationToken.None, TimeSpan.FromMinutes(30));
+            await sawStopping.Task.WaitAsync(StepTimeout);
+            Assert.Equal(0, Volatile.Read(ref attempts));
+            release.TrySetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            await retry.WaitAsync(StepTimeout);
+            Assert.Equal(1, Volatile.Read(ref attempts));
+        }
+        finally
+        {
+            release.TrySetResult();
+            SingleFlightDownload.TestOnlyObserveEntered = null;
+            SingleFlightDownload.TestOnlyBeforeObserve = null;
+            SingleFlightDownload.TestOnlyStoppingJoinObserved = null;
+        }
+    }
+
+    [Fact]
     public async Task FailedSharedOperation_IsRemovedSoRetryCanStart()
     {
         var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
