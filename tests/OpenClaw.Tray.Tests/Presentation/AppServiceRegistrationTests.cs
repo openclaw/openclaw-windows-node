@@ -109,6 +109,44 @@ public sealed class AppServiceRegistrationTests
     }
 
     [Theory]
+    [InlineData(0x80000001u, true)]  // CLOSEAPP | LOGOFF
+    [InlineData(0xC0000001u, true)]  // CLOSEAPP | LOGOFF | CRITICAL
+    [InlineData(0x40000001u, false)] // CLOSEAPP | CRITICAL
+    public void SessionEndingSignal_RestartManagerQueryOnlySignalsWhenLoggingOff(uint reason, bool expected)
+    {
+        var windows = new WindowsSessionEndingSignal();
+        var waiting = windows.WhenSessionEnding;
+
+        windows.ObserveWindowMessage(0x0011, false, reason);
+
+        Assert.Equal(expected, waiting.IsCompletedSuccessfully);
+        Assert.Equal(expected, ((ISessionEndingSignal)windows).IsSessionEnding);
+    }
+
+    [Fact]
+    public void SessionEndingSignal_AppOnlyCancellationDoesNotCancelSessionShutdown()
+    {
+        var windows = new WindowsSessionEndingSignal();
+        windows.ObserveWindowMessage(0x0011, false, 0);
+        windows.ObserveWindowMessage(0x0016, false, 1); // only servicing was canceled
+
+        Assert.True(((ISessionEndingSignal)windows).IsSessionEnding);
+    }
+
+    [Fact]
+    public void SessionEndingSignal_ConfirmationWakesWaitersEvenWithoutAPriorQuery()
+    {
+        var windows = new WindowsSessionEndingSignal();
+        var waiting = windows.WhenSessionEnding;
+        Assert.False(waiting.IsCompleted);
+
+        windows.ObserveWindowMessage(0x0016, true, 0);
+
+        Assert.True(waiting.IsCompletedSuccessfully);
+        Assert.True(((ISessionEndingSignal)windows).IsSessionEnding);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void SessionEndingSignal_CanBeSubstitutedWithoutAWindowsSession(bool ending)
