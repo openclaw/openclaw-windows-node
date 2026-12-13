@@ -212,6 +212,7 @@ public sealed class SingleFlightDownloadTests
         var firstHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sawStoppingJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var attempts = 0;
@@ -229,7 +230,7 @@ public sealed class SingleFlightDownloadTests
             }
 
             secondStarted.TrySetResult();
-            return new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+            return secondHold.Task;
         }
 
         try
@@ -253,10 +254,15 @@ public sealed class SingleFlightDownloadTests
             Assert.False(second.IsCompleted);
             Assert.Equal(2, Volatile.Read(ref attempts));
             firstHold.TrySetCanceled();
+            secondHold.TrySetResult();
+            await second.WaitAsync(StepTimeout);
+            await WaitUntilAsync(() => inFlight.IsEmpty);
         }
         finally
         {
             releaseStop.TrySetResult();
+            firstHold.TrySetCanceled();
+            secondHold.TrySetResult();
             SingleFlightDownload.TestOnlyBeforeStop = null;
             SingleFlightDownload.TestOnlyStopEntered = null;
             SingleFlightDownload.TestOnlyStoppingJoinObserved = null;

@@ -172,6 +172,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         Assert.Contains("pinned size", ex.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(_root, "models", "proof.bin")));
         Assert.False(File.Exists(Path.Combine(_root, "models", "proof.bin.tmp")));
+        Trace("whisper oversized rejected, no install and no temporary file");
     }
 
     [Fact]
@@ -264,6 +265,64 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             SingleFlightDownload.TestOnlyCleanupHold = null;
             cleanup.TrySetResult();
             hold.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task Whisper_LiveRetryAfterStop_StartsOnlyAfterCleanup()
+    {
+        var payload = Encoding.ASCII.GetBytes("whisper-live-retry");
+        UseWhisper(payload);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyBeforeStop = releaseStop.Task;
+        SingleFlightDownload.TestOnlyStopEntered = entered;
+        SingleFlightDownload.TestOnlyStoppingJoinObserved = () => sawJoin.TrySetResult();
+        _server.OnRequest = async (stream, request, ct) =>
+        {
+            if (request == 1)
+            {
+                await WriteHeadersAsync(stream, payload.Length);
+                await stream.WriteAsync(payload.AsMemory(0, 4));
+                await stream.FlushAsync();
+                await hold.Task.WaitAsync(ct);
+                return;
+            }
+
+            await WriteBodyAsync(stream, payload);
+        };
+        var manager = new WhisperModelManager(_root, NullLogger.Instance);
+        using var firstCaller = new CancellationTokenSource();
+        var (progress, downloaded) = WhenDownloaded(4);
+        var first = manager.DownloadModelAsync("proof", progress, firstCaller.Token);
+        var tmp = Path.Combine(_root, "models", "proof.bin.tmp");
+        try
+        {
+            await WaitForPartialAsync(tmp, downloaded, 4);
+            var cancel = Task.Run(firstCaller.Cancel);
+            await entered.Task.WaitAsync(StepTimeout);
+            Assert.Equal(1, _server.Requests);
+            var second = manager.DownloadModelAsync("proof", progress: null, CancellationToken.None);
+            await sawJoin.Task.WaitAsync(StepTimeout);
+            Assert.Equal(1, _server.Requests);
+            Assert.False(second.IsCompleted);
+            Trace("whisper live retry entered after stop, still 1 request");
+            releaseStop.TrySetResult();
+            await cancel.WaitAsync(StepTimeout);
+            await second.WaitAsync(StepTimeout);
+            Assert.Equal(2, _server.Requests);
+            Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(_root, "models", "proof.bin")));
+            Trace("whisper live retry installed on request 2 after cleanup");
+        }
+        finally
+        {
+            releaseStop.TrySetResult();
+            hold.TrySetResult();
+            SingleFlightDownload.TestOnlyBeforeStop = null;
+            SingleFlightDownload.TestOnlyStopEntered = null;
+            SingleFlightDownload.TestOnlyStoppingJoinObserved = null;
         }
     }
 
@@ -375,6 +434,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         Assert.False(manager.IsVoiceDownloaded("proof-voice"));
         Assert.False(File.Exists(PiperOnnx()));
         Assert.False(File.Exists(PiperTemp()));
+        Trace("piper oversized rejected, no install and no temporary archive");
     }
 
     [Fact]
@@ -476,10 +536,11 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var callerDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var extraWrite = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var measured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         const int continuedBytes = 100_000;
         _server.OnRequest = async (stream, _, ct) =>
         {
-            await WriteHeadersAsync(stream, 4 + continuedBytes);
+            await WriteHeadersAsync(stream, continuedBytes + 100_000);
             await stream.WriteAsync(new byte[] { 1, 2, 3, 4 }, ct);
             await stream.FlushAsync(ct);
             ready.TrySetResult();
@@ -489,6 +550,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
                 await stream.WriteAsync(new byte[continuedBytes], ct);
                 await stream.FlushAsync(ct);
                 extraWrite.TrySetResult(null);
+                await measured.Task.WaitAsync(ct);
             }
             catch (Exception ex)
             {
@@ -501,22 +563,32 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             if (count >= 81_920)
                 grew.TrySetResult();
         };
+        var cleaned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyAfterCleanup = cleaned;
         var manager = new KokoroModelManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var download = manager.DownloadPackAsync("v1.1-en-zh", progress: null, cts.Token);
-        await ready.Task.WaitAsync(StepTimeout);
-        cts.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-        var modelTmp = manager.GetModelPath("v1.1-en-zh") + ".tmp";
-        var before = PartialLength(modelTmp);
-        callerDone.TrySetResult();
-        await grew.Task.WaitAsync(StepTimeout);
-        var after = new FileInfo(modelTmp).Length;
-        var writeError = await extraWrite.Task.WaitAsync(StepTimeout);
-        Assert.Null(writeError);
-        Assert.True(after >= 81_920);
-        Assert.True(after > before);
-        Trace($"kokoro model tmp grew to {after} after the waiter returned");
+        try
+        {
+            await ready.Task.WaitAsync(StepTimeout);
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+            callerDone.TrySetResult();
+            await grew.Task.WaitAsync(StepTimeout);
+            var modelTmp = manager.GetModelPath("v1.1-en-zh") + ".tmp";
+            var length = new FileInfo(modelTmp).Length;
+            Assert.True(File.Exists(modelTmp));
+            Assert.True(length >= 81_920);
+            Trace($"kokoro model tmp {length} while the response was still open");
+            measured.TrySetResult();
+            await cleaned.Task.WaitAsync(StepTimeout);
+        }
+        finally
+        {
+            measured.TrySetResult();
+            callerDone.TrySetResult();
+            KokoroModelManager.TestOnlyBytesWritten = null;
+        }
     }
 
     [Fact]
@@ -590,12 +662,14 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             if (pid > 0)
             {
                 KillProcess(pid);
-                Trace($"piper extractor {pid} exited");
+                Assert.False(IsProcessRunning(pid));
+                Trace($"piper extractor {pid} has exited");
             }
 
             await cleaned.Task.WaitAsync(StepTimeout);
             Assert.False(Directory.Exists(pidDir));
-            Trace("piper extract directory removed");
+            Assert.False(File.Exists(Path.Combine(pidDir, "proof-extract.onnx")));
+            Trace("piper install directory stayed removed");
         }
     }
 
