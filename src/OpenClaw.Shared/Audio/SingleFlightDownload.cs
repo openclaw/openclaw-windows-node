@@ -93,17 +93,43 @@ internal static class SingleFlightDownload
         set => BeforeObserve.Value = value;
     }
 
-    /// <summary>One asset's shared task and the lifetime that belongs to it.</summary>
+    /// <summary>One asset's shared download and the lifetime that belongs to it.</summary>
     internal sealed class DownloadFlight
     {
-        internal DownloadFlight(SharedFlight state, Lazy<Task> work)
+        private readonly Func<CancellationToken, Task> _startDownload;
+        private readonly bool _linkTransfer;
+
+        internal DownloadFlight(
+            SharedFlight state,
+            Func<CancellationToken, Task> startDownload,
+            bool linkTransfer)
         {
             State = state;
-            Work = work;
+            _startDownload = startDownload;
+            _linkTransfer = linkTransfer;
         }
 
         internal SharedFlight State { get; }
-        internal Lazy<Task> Work { get; }
+
+        /// <summary>
+        /// Runs the factory once. Only the caller that stored this flight's outcome
+        /// may call it.
+        /// </summary>
+        internal Task InvokeFactory()
+        {
+            try
+            {
+                var token = _linkTransfer ? State.Token : CancellationToken.None;
+                var download = _startDownload(token)
+                    ?? Task.FromException(new InvalidOperationException("Download factory returned null."));
+                var observe = TestOnlyCleanupHold is not null || TestOnlyAfterCleanup is not null;
+                return observe ? HoldCleanupAsync(download) : download;
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
+        }
     }
 
     public static async Task RunAsync(
@@ -171,25 +197,7 @@ internal static class SingleFlightDownload
     private static DownloadFlight CreateFlight(
         bool linkTransfer,
         Func<CancellationToken, Task> startDownload)
-    {
-        var state = new SharedFlight();
-        var work = new Lazy<Task>(() =>
-        {
-            try
-            {
-                var token = linkTransfer ? state.Token : CancellationToken.None;
-                var download = startDownload(token)
-                    ?? Task.FromException(new InvalidOperationException("Download factory returned null."));
-                var observe = TestOnlyCleanupHold is not null || TestOnlyAfterCleanup is not null;
-                return observe ? HoldCleanupAsync(download) : download;
-            }
-            catch (Exception ex)
-            {
-                return Task.FromException(ex);
-            }
-        }, LazyThreadSafetyMode.ExecutionAndPublication);
-        return new DownloadFlight(state, work);
-    }
+        => new(new SharedFlight(), startDownload, linkTransfer);
 
     private static async Task<bool> JoinExistingAsync(
         ConcurrentDictionary<string, DownloadFlight> inFlight,
@@ -288,16 +296,7 @@ internal static class SingleFlightDownload
         if (!flight.State.TryStoreOutcome(outcome.Task))
             return flight.State.Outcome;
 
-        Task work;
-        try
-        {
-            work = flight.Work.Value;
-        }
-        catch (Exception ex)
-        {
-            work = Task.FromException(ex);
-        }
-
+        var work = flight.InvokeFactory();
         _ = CompleteAfterRetireAsync(inFlight, key, flight, work, outcome);
         flight.State.SignalStarted();
         return outcome.Task;
@@ -393,8 +392,6 @@ internal static class SingleFlightDownload
         private readonly CancellationTokenSource _cts = new();
         private ITimer? _deadline;
         private int _waiters;
-        private int _workStarted;
-        private int _cleanupClaimed;
         private int _stopping;
         private Task? _outcome;
         private readonly TaskCompletionSource _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -421,7 +418,7 @@ internal static class SingleFlightDownload
             get
             {
                 lock (_gate)
-                    return _workStarted != 0;
+                    return _outcome is not null;
             }
         }
 
@@ -434,14 +431,16 @@ internal static class SingleFlightDownload
             }
         }
 
+        /// <summary>
+        /// Records the one outcome for this flight. The caller that wins invokes
+        /// the factory. Everyone else waits for that outcome.
+        /// </summary>
         public bool TryStoreOutcome(Task outcome)
         {
             lock (_gate)
             {
-                if (_cleanupClaimed != 0)
+                if (_outcome is not null)
                     return false;
-                _cleanupClaimed = 1;
-                _workStarted = 1;
                 _outcome = outcome;
                 return true;
             }
@@ -452,7 +451,7 @@ internal static class SingleFlightDownload
         public bool CanAbandon()
         {
             lock (_gate)
-                return _workStarted == 0 && _waiters == 0;
+                return _outcome is null && _waiters == 0;
         }
 
         /// <summary>

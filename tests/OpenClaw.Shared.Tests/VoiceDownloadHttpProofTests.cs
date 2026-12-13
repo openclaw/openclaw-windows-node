@@ -953,7 +953,9 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         startInfo.ArgumentList.Add("-C");
         startInfo.ArgumentList.Add(source);
         startInfo.ArgumentList.Add("proof-voice");
-        using var tar = Process.Start(startInfo) ?? throw new InvalidOperationException("tar did not start.");
+        // BoundedProcessWait owns tar, including after this wait returns, so a
+        // delayed kill worker can still terminate it. Do not dispose it here.
+        var tar = Process.Start(startInfo) ?? throw new InvalidOperationException("tar did not start.");
         var result = await BoundedProcessWait.WaitAsync(tar, StepTimeout);
         if (result.ExitCode != 0)
             throw new InvalidOperationException($"tar exited {result.ExitCode}: {result.StandardError}");
