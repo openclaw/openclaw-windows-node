@@ -222,7 +222,14 @@ public sealed class PiperVoiceManager
             await VerifyHashAsync(tarballPath, info.Sha256, info.VoiceId, cancellationToken);
 
             _logger.Info($"Extracting Piper voice '{info.VoiceId}'");
-            await ExtractTarBz2Async(tarballPath, voiceDir, cancellationToken).ConfigureAwait(false);
+            // The archive is verified. tar keeps its own lifetime from here.
+            // Canceling the download must not kill that process, or a retry
+            // can write the same directory while the old extractor is still running.
+            await ExtractTarBz2Async(
+                TestOnlyExtractionArchive ?? tarballPath,
+                voiceDir,
+                CancellationToken.None,
+                TestOnlyExtractorFileName ?? "tar").ConfigureAwait(false);
 
             // Verify the extraction produced the files we expect; if not,
             // tear the half-extracted dir down so a retry starts clean.
@@ -437,6 +444,14 @@ public sealed class PiperVoiceManager
     /// shared transfer. Production leaves this unset and uses 10 minutes.
     /// </summary>
     internal static TimeSpan? TestOnlyOperationTimeout { get; set; }
+
+    /// <summary>
+    /// Proofs replace tar after the archive hash is verified. Production
+    /// leaves both unset and extracts the verified archive with tar.
+    /// </summary>
+    internal static string? TestOnlyExtractorFileName { get; set; }
+
+    internal static string? TestOnlyExtractionArchive { get; set; }
 
     private static TimeSpan DownloadOperationTimeout() =>
         TestOnlyOperationTimeout is { } timeout && timeout > TimeSpan.Zero

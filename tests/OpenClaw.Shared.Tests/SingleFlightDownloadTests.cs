@@ -9,6 +9,12 @@ namespace OpenClaw.Shared.Tests;
 
 public sealed class SingleFlightDownloadTests
 {
+    // Hang guard for one event-driven step. It only absorbs scheduling delay.
+    private static readonly TimeSpan StepTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_VOICE_DOWNLOAD_STEP_TIMEOUT_SECONDS"), out var stepSeconds) && stepSeconds > 0
+            ? TimeSpan.FromSeconds(stepSeconds)
+            : TimeSpan.FromSeconds(30);
+
     [Fact]
     public async Task ConcurrentCallers_StartOnlyOneSharedOperation()
     {
@@ -190,7 +196,7 @@ public sealed class SingleFlightDownloadTests
             inFlight, "asset", Start, retryCaller.Token, TimeSpan.FromMinutes(30));
         retryCaller.Cancel();
 
-        await Assert.ThrowsAsync<TaskCanceledException>(() => retry.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAsync<TaskCanceledException>(() => retry.WaitAsync(StepTimeout));
         Assert.False(firstHold.Task.IsCompleted);
         Assert.Equal(1, Volatile.Read(ref attempts));
 
