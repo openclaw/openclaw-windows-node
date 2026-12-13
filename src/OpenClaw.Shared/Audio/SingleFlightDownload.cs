@@ -109,14 +109,35 @@ internal static class SingleFlightDownload
 
             ThrowIfCallerCanceled(waitCancellationToken);
             var created = CreateFlight(linkTransfer, startDownload);
+            // Count this caller before the entry is visible. Otherwise another
+            // caller can join, cancel, and stop the flight before this caller
+            // is admitted, and this caller then sees a cancellation it did not request.
+            SharedFlight.Waiter? publisher = null;
+            if (linkTransfer)
+            {
+                if (!created.State.TryJoin(waitCancellationToken, out publisher))
+                {
+                    created.State.Dispose();
+                    throw new OperationCanceledException(waitCancellationToken);
+                }
+
+                if (waitCancellationToken.IsCancellationRequested)
+                {
+                    publisher?.Release();
+                    created.State.Dispose();
+                    throw new OperationCanceledException(waitCancellationToken);
+                }
+            }
+
             if (!inFlight.TryAdd(key, created))
             {
+                publisher?.Release();
                 created.State.Dispose();
                 continue;
             }
 
             created.State.StartDeadline(linkTransfer ? operationTimeout : null);
-            await OwnFlightAsync(inFlight, key, created, linkTransfer, waitCancellationToken).ConfigureAwait(false);
+            await OwnFlightAsync(inFlight, key, created, publisher, waitCancellationToken).ConfigureAwait(false);
             return;
         }
     }
@@ -191,16 +212,9 @@ internal static class SingleFlightDownload
         ConcurrentDictionary<string, DownloadFlight> inFlight,
         string key,
         DownloadFlight flight,
-        bool linkTransfer,
+        SharedFlight.Waiter? waiter,
         CancellationToken callerToken)
     {
-        SharedFlight.Waiter? waiter = null;
-        if (linkTransfer && !flight.State.TryJoin(callerToken, out waiter))
-        {
-            AbandonIfUnused(inFlight, key, flight);
-            throw new OperationCanceledException(callerToken);
-        }
-
         if (callerToken.IsCancellationRequested)
         {
             waiter?.Release();
