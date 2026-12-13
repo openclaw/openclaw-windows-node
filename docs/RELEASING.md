@@ -939,7 +939,10 @@ ownership checks remain active. If the head is already published, it skips;
 it does not replace the release, move the tag, or force a new version.
 
 When there is an eligible new head, the workflow creates or reuses its
-unpublished `vX.Y.Z-alpha.N` tag and dispatches **Build and Test** on that tag.
+unpublished `vX.Y.Z-alpha.N` tag and dispatches **Build and Test** on that tag
+with the release GitHub App token. A `GITHUB_TOKEN` dispatch would start no
+`workflow_run` follow-ups, so the completed alpha could not request its
+[Store Development flight](MICROSOFT_STORE.md#development-flight) publication.
 The full CI Gate and release-signing environment still gate publication.
 The release stays a public pre-release with `make_latest: false`.
 Existing 30-day alpha retention applies to its submission assets too.
