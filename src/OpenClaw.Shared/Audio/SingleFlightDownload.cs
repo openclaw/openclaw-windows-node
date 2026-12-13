@@ -168,8 +168,9 @@ internal static class SingleFlightDownload
 
     /// <summary>
     /// Waits until the previous transfer finishes. The caller token stops only
-    /// this wait. A canceled caller does not start a replacement and does not
-    /// cancel the transfer that is still cleaning up.
+    /// this wait. A successful transfer is reused. A canceled or failed transfer
+    /// lets this caller start again. Canceling this caller does not start a
+    /// replacement and does not cancel the transfer that is still cleaning up.
     /// </summary>
     /// <returns>True when that transfer completed and the caller should return.</returns>
     private static async Task<bool> PreviousTransferFinishedAsync(Task previous, CancellationToken callerToken)
@@ -183,7 +184,7 @@ internal static class SingleFlightDownload
         {
             throw;
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
             return false;
         }

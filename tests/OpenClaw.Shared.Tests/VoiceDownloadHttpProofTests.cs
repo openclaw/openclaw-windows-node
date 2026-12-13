@@ -600,8 +600,10 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             "Proof",
             "en-US",
             "https://huggingface.co/proof/resolve/main/proof.tar.bz2",
-            Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant(),
-            archive.Length);
+            Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant())
+        {
+            ArchiveSizeBytes = archive.Length,
+        };
         PiperVoiceManager.TestOnlyExtractorFileName = FindTestHost();
         PiperVoiceManager.TestOnlyExtractionArchive = "fixture-hold";
         _server.OnRequest = (stream, _, _) => WriteBodyAsync(stream, archive);
@@ -670,6 +672,88 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             Assert.False(Directory.Exists(pidDir));
             Assert.False(File.Exists(Path.Combine(pidDir, "proof-extract.onnx")));
             Trace("piper install directory stayed removed");
+        }
+    }
+
+    [Fact]
+    public async Task Piper_LiveRetryAfterExtractorFault_StartsAFreshDownload()
+    {
+        var archive = CreateVoiceArchive();
+        PiperVoiceManager.TestOnlyVoice = new PiperVoiceInfo(
+            "proof-fault",
+            "Proof",
+            "en-US",
+            "https://huggingface.co/proof/resolve/main/proof.tar.bz2",
+            Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant())
+        {
+            ArchiveSizeBytes = archive.Length,
+        };
+        PiperVoiceManager.TestOnlyExtractorFileName = FindTestHost();
+        PiperVoiceManager.TestOnlyExtractionArchive = "fixture-hold";
+        var sawJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyStoppingJoinObserved = () => sawJoin.TrySetResult();
+        _server.OnRequest = async (stream, request, ct) =>
+        {
+            if (request == 1)
+            {
+                await WriteBodyAsync(stream, archive);
+                return;
+            }
+
+            await WriteBodyAsync(stream, archive);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        };
+        var manager = new PiperVoiceManager(_root, NullLogger.Instance);
+        var pidDir = Path.Combine(_root, "models", "piper", "proof-fault");
+        Directory.CreateDirectory(pidDir);
+        var pidPath = Path.Combine(pidDir, "fixture.pid");
+        var pidSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var pidWatcher = new FileSystemWatcher(pidDir, "fixture.pid")
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.LastWrite,
+            EnableRaisingEvents = true,
+        };
+        FileSystemEventHandler onPid = (_, _) =>
+        {
+            try
+            {
+                if (int.TryParse(File.ReadAllText(pidPath).Trim(), out _))
+                    pidSeen.TrySetResult();
+            }
+            catch (IOException)
+            {
+            }
+        };
+        pidWatcher.Created += onPid;
+        pidWatcher.Changed += onPid;
+        using var cts = new CancellationTokenSource();
+        var download = manager.DownloadVoiceAsync("proof-fault", progress: null, cts.Token);
+        var pid = 0;
+        try
+        {
+            await pidSeen.Task.WaitAsync(StepTimeout);
+            pid = int.Parse((await File.ReadAllTextAsync(pidPath)).Trim());
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+            var retry = manager.DownloadVoiceAsync("proof-fault", progress: null, CancellationToken.None);
+            await sawJoin.Task.WaitAsync(StepTimeout);
+            Assert.Equal(1, _server.Requests);
+            PiperVoiceManager.TestOnlyExtractionArchive = "fixture-exit";
+            KillProcess(pid);
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() => retry);
+            Assert.Equal(2, _server.Requests);
+            Trace("piper live retry after extractor fault started request 2");
+        }
+        finally
+        {
+            pidWatcher.Created -= onPid;
+            pidWatcher.Changed -= onPid;
+            if (pid > 0)
+                KillProcess(pid);
+            PiperVoiceManager.TestOnlyExtractorFileName = null;
+            PiperVoiceManager.TestOnlyExtractionArchive = null;
+            PiperVoiceManager.TestOnlyVoice = null;
+            SingleFlightDownload.TestOnlyStoppingJoinObserved = null;
         }
     }
 
@@ -837,8 +921,10 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             "Proof",
             "en-US",
             "https://huggingface.co/proof/resolve/main/proof.tar.bz2",
-            Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant(),
-            archive.Length);
+            Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant())
+        {
+            ArchiveSizeBytes = archive.Length,
+        };
     }
 
     private byte[] CreateVoiceArchive()

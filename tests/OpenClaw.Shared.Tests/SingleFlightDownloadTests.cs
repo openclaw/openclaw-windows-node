@@ -270,6 +270,94 @@ public sealed class SingleFlightDownloadTests
     }
 
     [Fact]
+    public async Task RetryAfterAStoppedFlightSucceeds_DoesNotStartAnotherDownload()
+    {
+        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var firstResult = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawStoppingJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        SingleFlightDownload.TestOnlyStoppingJoinObserved = () => sawStoppingJoin.TrySetResult();
+
+        Task Start(CancellationToken _)
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                started.TrySetResult();
+                return firstResult.Task;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            using var firstCaller = new CancellationTokenSource();
+            var first = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, firstCaller.Token, TimeSpan.FromMinutes(30));
+            await started.Task.WaitAsync(StepTimeout);
+            firstCaller.Cancel();
+            await Assert.ThrowsAsync<TaskCanceledException>(() => first);
+
+            var second = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, CancellationToken.None, TimeSpan.FromMinutes(30));
+            await sawStoppingJoin.Task.WaitAsync(StepTimeout);
+            firstResult.TrySetResult();
+            await second.WaitAsync(StepTimeout);
+            Assert.Equal(1, Volatile.Read(ref attempts));
+        }
+        finally
+        {
+            firstResult.TrySetResult();
+            SingleFlightDownload.TestOnlyStoppingJoinObserved = null;
+        }
+    }
+
+    [Fact]
+    public async Task RetryAfterAStoppedFlightFails_StartsAFreshDownload()
+    {
+        var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
+        var firstResult = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawStoppingJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        SingleFlightDownload.TestOnlyStoppingJoinObserved = () => sawStoppingJoin.TrySetResult();
+
+        Task Start(CancellationToken _)
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                started.TrySetResult();
+                return firstResult.Task;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        try
+        {
+            using var firstCaller = new CancellationTokenSource();
+            var first = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, firstCaller.Token, TimeSpan.FromMinutes(30));
+            await started.Task.WaitAsync(StepTimeout);
+            firstCaller.Cancel();
+            await Assert.ThrowsAsync<TaskCanceledException>(() => first);
+
+            var second = SingleFlightDownload.RunAsync(
+                inFlight, "asset", Start, CancellationToken.None, TimeSpan.FromMinutes(30));
+            await sawStoppingJoin.Task.WaitAsync(StepTimeout);
+            firstResult.TrySetException(new InvalidOperationException("layout"));
+            await second.WaitAsync(StepTimeout);
+            Assert.Equal(2, Volatile.Read(ref attempts));
+        }
+        finally
+        {
+            firstResult.TrySetException(new InvalidOperationException("layout"));
+            SingleFlightDownload.TestOnlyStoppingJoinObserved = null;
+        }
+    }
+
+    [Fact]
     public async Task FailedSharedOperation_IsRemovedSoRetryCanStart()
     {
         var inFlight = new ConcurrentDictionary<string, Lazy<Task>>(StringComparer.OrdinalIgnoreCase);
