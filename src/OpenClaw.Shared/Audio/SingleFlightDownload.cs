@@ -108,16 +108,15 @@ internal static class SingleFlightDownload
             }
 
             ThrowIfCallerCanceled(waitCancellationToken);
-            DownloadFlight? created = null;
-            var flight = inFlight.GetOrAdd(key, _ => created = CreateFlight(linkTransfer, operationTimeout, startDownload));
-            if (!ReferenceEquals(flight, created))
+            var created = CreateFlight(linkTransfer, startDownload);
+            if (!inFlight.TryAdd(key, created))
             {
-                if (await JoinExistingAsync(flight, linkTransfer, waitCancellationToken).ConfigureAwait(false))
-                    return;
+                created.State.Dispose();
                 continue;
             }
 
-            await OwnFlightAsync(inFlight, key, flight, linkTransfer, waitCancellationToken).ConfigureAwait(false);
+            created.State.StartDeadline(linkTransfer ? operationTimeout : null);
+            await OwnFlightAsync(inFlight, key, created, linkTransfer, waitCancellationToken).ConfigureAwait(false);
             return;
         }
     }
@@ -130,10 +129,9 @@ internal static class SingleFlightDownload
 
     private static DownloadFlight CreateFlight(
         bool linkTransfer,
-        TimeSpan? operationTimeout,
         Func<CancellationToken, Task> startDownload)
     {
-        var state = new SharedFlight(linkTransfer ? operationTimeout : null);
+        var state = new SharedFlight();
         var work = new Lazy<Task>(() =>
         {
             try
@@ -195,19 +193,18 @@ internal static class SingleFlightDownload
         CancellationTokenRegistration registration = default;
         if (linkTransfer && !flight.State.TryJoin(callerToken, out registration))
         {
-            inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
-            flight.State.Dispose();
+            AbandonIfUnused(inFlight, key, flight);
             throw new OperationCanceledException(callerToken);
         }
 
         if (callerToken.IsCancellationRequested)
         {
             registration.Dispose();
-            inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
-            flight.State.Dispose();
+            AbandonIfUnused(inFlight, key, flight);
             throw new OperationCanceledException(callerToken);
         }
 
+        flight.State.MarkWorkStarted();
         Task task;
         try
         {
@@ -216,8 +213,7 @@ internal static class SingleFlightDownload
         catch
         {
             registration.Dispose();
-            inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
-            flight.State.Dispose();
+            AbandonIfUnused(inFlight, key, flight);
             throw;
         }
 
@@ -236,6 +232,17 @@ internal static class SingleFlightDownload
             await task.WaitAsync(callerToken).ConfigureAwait(false);
         else
             await task.ConfigureAwait(false);
+    }
+
+    private static void AbandonIfUnused(
+        ConcurrentDictionary<string, DownloadFlight> inFlight,
+        string key,
+        DownloadFlight flight)
+    {
+        if (!flight.State.CanAbandon())
+            return;
+        inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
+        flight.State.Dispose();
     }
 
     /// <summary>
@@ -285,23 +292,35 @@ internal static class SingleFlightDownload
     {
         private readonly object _gate = new();
         private readonly CancellationTokenSource _cts = new();
-        private readonly ITimer? _deadline;
+        private ITimer? _deadline;
         private int _waiters;
+        private int _workStarted;
         private int _stopping;
         public CancellationToken Token => _cts.Token;
         public bool IsStopping => Volatile.Read(ref _stopping) != 0;
 
-        public SharedFlight(TimeSpan? operationTimeout)
+        public void StartDeadline(TimeSpan? operationTimeout)
         {
-            if (operationTimeout is { } timeout && timeout > TimeSpan.Zero)
-            {
-                var clock = TestOnlyTimeProvider ?? TimeProvider.System;
-                _deadline = clock.CreateTimer(
-                    static state => ((SharedFlight)state!).BeginStop(),
-                    this,
-                    timeout,
-                    Timeout.InfiniteTimeSpan);
-            }
+            if (_deadline is not null || operationTimeout is not { } timeout || timeout <= TimeSpan.Zero)
+                return;
+            var clock = TestOnlyTimeProvider ?? TimeProvider.System;
+            _deadline = clock.CreateTimer(
+                static state => ((SharedFlight)state!).BeginStop(),
+                this,
+                timeout,
+                Timeout.InfiniteTimeSpan);
+        }
+
+        public void MarkWorkStarted()
+        {
+            lock (_gate)
+                _workStarted = 1;
+        }
+
+        public bool CanAbandon()
+        {
+            lock (_gate)
+                return _workStarted == 0 && _waiters == 0;
         }
 
         /// <summary>

@@ -147,7 +147,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var manager = new WhisperModelManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var canceled = manager.DownloadModelAsync("proof", progress: null, cts.Token);
-        await _server.WaitForRequestAsync();
+        await _server.WaitForRequestAsync(canceled);
         var kept = manager.DownloadModelAsync("proof", progress: null, CancellationToken.None);
         cts.Cancel();
         release.TrySetResult();
@@ -408,7 +408,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var manager = new PiperVoiceManager(_root, NullLogger.Instance);
         using var cts = new CancellationTokenSource();
         var canceled = manager.DownloadVoiceAsync("proof-voice", progress: null, cts.Token);
-        await _server.WaitForRequestAsync();
+        await _server.WaitForRequestAsync(canceled);
         var kept = manager.DownloadVoiceAsync("proof-voice", progress: null, CancellationToken.None);
         cts.Cancel();
         release.TrySetResult();
@@ -1028,7 +1028,14 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             };
         }
 
-        public Task WaitForRequestAsync() => _firstRequest.Task;
+        public async Task WaitForRequestAsync(params Task[] downloads)
+        {
+            var request = _firstRequest.Task;
+            var finished = await Task.WhenAny(request, Task.WhenAll(downloads)).WaitAsync(StepTimeout);
+            if (!request.IsCompleted)
+                await finished;
+            await request.WaitAsync(StepTimeout);
+        }
 
         public async ValueTask DisposeAsync()
         {
