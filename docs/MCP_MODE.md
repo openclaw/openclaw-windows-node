@@ -498,7 +498,8 @@ if (!(Test-Path (Join-Path $dir 'device-key-ed25519.json')) -or (Test-Path $file
 }
 $url = Read-Host 'Exact Gateway URL (wss or loopback ws)'
 $id = Read-Host 'Full node device ID'
-$owner = Get-Process -Id ([int](Read-Host 'PID of the trusted desktop MCP server'))
+$serverPid = Read-Host 'PID of the trusted desktop MCP server'
+$owner = Get-Process -Id ([int]$serverPid)
 $owner | Select-Object Id, Path, StartTime
 if ((Read-Host 'Verified the application, path and start time? Type yes') -ne 'yes') { throw 'Cancelled' }
 $token = Read-Host 'MCP bearer token' -AsSecureString
