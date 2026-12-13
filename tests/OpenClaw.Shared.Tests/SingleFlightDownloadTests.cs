@@ -392,6 +392,35 @@ public sealed class SingleFlightDownloadTests
     }
 
     [Fact]
+    public async Task CancelingTheJoinerFirst_StopsTheTransferWhenThePublisherCancels()
+    {
+        var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken transfer = default;
+
+        Task Start(CancellationToken token)
+        {
+            transfer = token;
+            started.TrySetResult();
+            return new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+        }
+
+        using var publisher = new CancellationTokenSource();
+        using var joiner = new CancellationTokenSource();
+        var first = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, publisher.Token, TimeSpan.FromMinutes(30));
+        var second = SingleFlightDownload.RunAsync(
+            inFlight, "asset", Start, joiner.Token, TimeSpan.FromMinutes(30));
+        await started.Task.WaitAsync(StepTimeout);
+        joiner.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
+        Assert.False(transfer.IsCancellationRequested);
+        publisher.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(StepTimeout));
+        Assert.True(transfer.IsCancellationRequested);
+    }
+
+    [Fact]
     public async Task FailedSharedOperation_IsRemovedSoRetryCanStart()
     {
         var inFlight = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>(StringComparer.OrdinalIgnoreCase);

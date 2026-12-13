@@ -102,7 +102,7 @@ internal static class SingleFlightDownload
             ThrowIfCallerCanceled(waitCancellationToken);
             if (inFlight.TryGetValue(key, out var existing))
             {
-                if (await JoinExistingAsync(existing, linkTransfer, waitCancellationToken).ConfigureAwait(false))
+                if (await JoinExistingAsync(inFlight, key, existing, linkTransfer, waitCancellationToken).ConfigureAwait(false))
                     return;
                 continue;
             }
@@ -151,13 +151,16 @@ internal static class SingleFlightDownload
     }
 
     private static async Task<bool> JoinExistingAsync(
+        ConcurrentDictionary<string, DownloadFlight> inFlight,
+        string key,
         DownloadFlight existing,
         bool linkTransfer,
         CancellationToken callerToken)
     {
         if (!linkTransfer)
         {
-            await existing.Work.Value.WaitAsync(callerToken).ConfigureAwait(false);
+            var shared = ObserveWork(inFlight, key, existing);
+            await shared.WaitAsync(callerToken).ConfigureAwait(false);
             return true;
         }
 
@@ -167,16 +170,17 @@ internal static class SingleFlightDownload
             return await PreviousTransferFinishedAsync(existing.Work.Value, callerToken).ConfigureAwait(false);
         }
 
-        if (existing.State.TryJoin(callerToken, out var registration))
+        if (existing.State.TryJoin(callerToken, out var waiter))
         {
             try
             {
-                await existing.Work.Value.WaitAsync(callerToken).ConfigureAwait(false);
+                var task = ObserveWork(inFlight, key, existing);
+                await task.WaitAsync(callerToken).ConfigureAwait(false);
                 return true;
             }
             finally
             {
-                registration.Dispose();
+                waiter!.Release();
             }
         }
 
@@ -190,8 +194,8 @@ internal static class SingleFlightDownload
         bool linkTransfer,
         CancellationToken callerToken)
     {
-        CancellationTokenRegistration registration = default;
-        if (linkTransfer && !flight.State.TryJoin(callerToken, out registration))
+        SharedFlight.Waiter? waiter = null;
+        if (linkTransfer && !flight.State.TryJoin(callerToken, out waiter))
         {
             AbandonIfUnused(inFlight, key, flight);
             throw new OperationCanceledException(callerToken);
@@ -199,39 +203,45 @@ internal static class SingleFlightDownload
 
         if (callerToken.IsCancellationRequested)
         {
-            registration.Dispose();
+            waiter?.Release();
             AbandonIfUnused(inFlight, key, flight);
             throw new OperationCanceledException(callerToken);
         }
 
-        flight.State.MarkWorkStarted();
-        Task task;
         try
         {
-            task = flight.Work.Value;
+            var task = ObserveWork(inFlight, key, flight);
+            if (callerToken.CanBeCanceled)
+                await task.WaitAsync(callerToken).ConfigureAwait(false);
+            else
+                await task.ConfigureAwait(false);
         }
-        catch
+        finally
         {
-            registration.Dispose();
-            AbandonIfUnused(inFlight, key, flight);
-            throw;
+            waiter?.Release();
         }
+    }
+
+    private static Task ObserveWork(
+        ConcurrentDictionary<string, DownloadFlight> inFlight,
+        string key,
+        DownloadFlight flight)
+    {
+        flight.State.MarkWorkStarted();
+        var task = flight.Work.Value;
+        if (!flight.State.TryClaimCleanup())
+            return task;
 
         _ = task.ContinueWith(
             _ =>
             {
-                registration.Dispose();
                 inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
                 flight.State.Dispose();
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-
-        if (callerToken.CanBeCanceled)
-            await task.WaitAsync(callerToken).ConfigureAwait(false);
-        else
-            await task.ConfigureAwait(false);
+        return task;
     }
 
     private static void AbandonIfUnused(
@@ -295,6 +305,7 @@ internal static class SingleFlightDownload
         private ITimer? _deadline;
         private int _waiters;
         private int _workStarted;
+        private int _cleanupClaimed;
         private int _stopping;
         public CancellationToken Token => _cts.Token;
         public bool IsStopping => Volatile.Read(ref _stopping) != 0;
@@ -323,13 +334,24 @@ internal static class SingleFlightDownload
                 return _workStarted == 0 && _waiters == 0;
         }
 
+        public bool TryClaimCleanup()
+        {
+            lock (_gate)
+            {
+                if (_cleanupClaimed != 0)
+                    return false;
+                _cleanupClaimed = 1;
+                return true;
+            }
+        }
+
         /// <summary>
         /// Admits one waiter, or refuses when this flight is already stopping.
         /// The stopping flag and the zero-waiter transition share one lock.
         /// </summary>
-        public bool TryJoin(CancellationToken callerToken, out CancellationTokenRegistration registration)
+        public bool TryJoin(CancellationToken callerToken, out Waiter? waiter)
         {
-            registration = default;
+            waiter = null;
             lock (_gate)
             {
                 if (IsStopping)
@@ -341,13 +363,7 @@ internal static class SingleFlightDownload
                 _waiters++;
             }
 
-            if (callerToken.CanBeCanceled)
-            {
-                registration = callerToken.UnsafeRegister(
-                    static state => ((SharedFlight)state!).Leave(),
-                    this);
-            }
-
+            waiter = new Waiter(this, callerToken);
             return true;
         }
 
@@ -400,6 +416,29 @@ internal static class SingleFlightDownload
         {
             _deadline?.Dispose();
             _cts.Dispose();
+        }
+
+        internal sealed class Waiter
+        {
+            private readonly SharedFlight _flight;
+            private readonly CancellationTokenRegistration _registration;
+            private int _released;
+
+            public Waiter(SharedFlight flight, CancellationToken token)
+            {
+                _flight = flight;
+                if (!token.CanBeCanceled)
+                    return;
+                _registration = token.UnsafeRegister(static state => ((Waiter)state!).Release(), this);
+            }
+
+            public void Release()
+            {
+                if (Interlocked.Exchange(ref _released, 1) != 0)
+                    return;
+                _registration.Dispose();
+                _flight.Leave();
+            }
         }
     }
 }
