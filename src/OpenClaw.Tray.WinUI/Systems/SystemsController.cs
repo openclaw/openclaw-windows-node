@@ -118,7 +118,8 @@ internal sealed class SystemsController : IDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private SystemsInventorySnapshot? _snapshot;
     // A push or a finished inventory is newer than a measurement that already started.
-    private int _snapshotGeneration;
+    private int _nodesGeneration;
+    private int _systemInfoGeneration;
     private SystemsInputs _inputs = new();
     private CancellationTokenSource? _inventoryCts;
     private bool _inventoryPending;
@@ -218,7 +219,9 @@ internal sealed class SystemsController : IDisposable
     {
         if (_snapshot is null || !_inputs.Connected)
             return;
-        StoreSnapshot(_snapshot with { Nodes = nodes, Errors = _snapshot.Errors with { Nodes = null } });
+        StoreSnapshot(
+            _snapshot with { Nodes = nodes, Errors = _snapshot.Errors with { Nodes = null } },
+            retireSystemInfo: false);
         PublishRows();
     }
 
@@ -409,14 +412,27 @@ internal sealed class SystemsController : IDisposable
     private void ApplyInventory(SystemsInventorySnapshot snapshot)
     {
         // A failed node or host read keeps its last-known data; the partial error marks it stale.
+        // Keeping that data does not retire a measurement that is still reading the same section.
+        var retireNodes = true;
+        var retireSystemInfo = true;
         if (_snapshot is { } previous)
         {
             if (snapshot.Errors.Nodes is not null)
+            {
                 snapshot = snapshot with { Nodes = previous.Nodes };
+                retireNodes = false;
+            }
             if (snapshot.Errors.SystemInfo is not null)
-                snapshot = snapshot with { SystemInfo = previous.SystemInfo, SystemInfoSampledAt = previous.SystemInfoSampledAt };
+            {
+                snapshot = snapshot with
+                {
+                    SystemInfo = previous.SystemInfo,
+                    SystemInfoSampledAt = previous.SystemInfoSampledAt,
+                };
+                retireSystemInfo = false;
+            }
         }
-        StoreSnapshot(snapshot);
+        StoreSnapshot(snapshot, retireNodes, retireSystemInfo);
         var rows = Project();
         var initial = !State.HasLoaded;
         Publish(State with
@@ -449,13 +465,13 @@ internal sealed class SystemsController : IDisposable
         _measurementsPending = true;
         var token = _connection.Token;
         var epoch = State.ConnectionEpoch;
-        var generation = _snapshotGeneration;
+        var generation = host ? _systemInfoGeneration : _nodesGeneration;
         try
         {
             if (host)
             {
                 var info = await gateway.ReadSystemInfoAsync(token).ConfigureAwait(true);
-                if (!MeasurementApplies(epoch, generation) || _snapshot is not { } currentHost)
+                if (!MeasurementApplies(epoch, generation, host) || _snapshot is not { } currentHost)
                     return;
                 _snapshot = currentHost with
                 {
@@ -467,7 +483,7 @@ internal sealed class SystemsController : IDisposable
             else
             {
                 var nodes = await gateway.ReadNodesAsync(token).ConfigureAwait(true);
-                if (!MeasurementApplies(epoch, generation) || _snapshot is not { } currentNodes)
+                if (!MeasurementApplies(epoch, generation, host) || _snapshot is not { } currentNodes)
                     return;
                 _snapshot = currentNodes with { Nodes = nodes, Errors = currentNodes.Errors with { Nodes = null } };
             }
@@ -478,7 +494,7 @@ internal sealed class SystemsController : IDisposable
         }
         catch (Exception ex)
         {
-            if (MeasurementApplies(epoch, generation) && _snapshot is { } current)
+            if (MeasurementApplies(epoch, generation, host) && _snapshot is { } current)
             {
                 _snapshot = current with
                 {
@@ -507,13 +523,17 @@ internal sealed class SystemsController : IDisposable
         Changed = null;
     }
 
-    private bool MeasurementApplies(int epoch, int generation) =>
-        _snapshot is not null && epoch == State.ConnectionEpoch && generation == _snapshotGeneration;
+    private bool MeasurementApplies(int epoch, int generation, bool host) =>
+        _snapshot is not null && epoch == State.ConnectionEpoch &&
+        generation == (host ? _systemInfoGeneration : _nodesGeneration);
 
-    /// <summary>Stores a replacement snapshot and retires measurements that started before it.</summary>
-    private void StoreSnapshot(SystemsInventorySnapshot? snapshot)
+    /// <summary>Stores a replacement snapshot and retires measurements for each section it replaces.</summary>
+    private void StoreSnapshot(SystemsInventorySnapshot? snapshot, bool retireNodes = true, bool retireSystemInfo = true)
     {
-        _snapshotGeneration++;
+        if (retireNodes)
+            _nodesGeneration++;
+        if (retireSystemInfo)
+            _systemInfoGeneration++;
         _snapshot = snapshot;
     }
 

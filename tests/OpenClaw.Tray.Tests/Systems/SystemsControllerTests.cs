@@ -737,6 +737,60 @@ public class SystemsControllerTests
     }
 
     [Fact]
+    public async Task LateHostMeasurement_PublishesAfterANodeListUpdate()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo = new TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>();
+            gateway.HeldSystemInfo.SetException(new InvalidOperationException("old host"));
+            await controller.RefreshMeasurementsAsync();
+            Assert.Equal("old host", controller.State.PartialErrors.SystemInfo);
+
+            gateway.HeldSystemInfo = new TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>();
+            var pending = controller.RefreshMeasurementsAsync();
+            controller.UpdateNodes([NamedNode("Later")]);
+
+            gateway.HeldSystemInfo.SetResult((NamedHost("Fresh"), Now));
+            await pending;
+
+            Assert.Equal("Fresh", controller.State.Rows.Single(row => row.Id == "gateway").Name);
+            Assert.Equal("Later", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Null(controller.State.PartialErrors.SystemInfo);
+        }
+    }
+
+    [Fact]
+    public async Task LateHostMeasurement_PublishesWhenInventoryKeptThePreviousHost()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo = new TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>();
+            var pending = controller.RefreshMeasurementsAsync();
+            gateway.Inventory = () => Inventory(Env("gateway", "local"), Env("node:studio")) with
+            {
+                SystemInfo = NamedHost("Ignored"),
+                SystemInfoSampledAt = Now,
+                Errors = new SystemsPartialErrors(SystemInfo: "stale"),
+            };
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo.SetResult((NamedHost("Fresh"), Now));
+            await pending;
+
+            Assert.Equal("Fresh", controller.State.Rows.Single(row => row.Id == "gateway").Name);
+            Assert.Null(controller.State.PartialErrors.SystemInfo);
+        }
+    }
+
+    [Fact]
     public void GatewaySwitch_IsDetectedEvenWithoutAnActiveGatewayInBetween()
     {
         var (controller, _) = Create();
