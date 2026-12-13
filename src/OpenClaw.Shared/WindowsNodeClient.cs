@@ -1163,11 +1163,46 @@ public class WindowsNodeClient : WebSocketClientBase
             RaiseStatusChanged(ConnectionStatus.Connected);
             HandshakeSucceeded?.Invoke(this, EventArgs.Empty);
             if (_isPaired)
+            {
                 StartHostStatsPublishing();
+                if (PublishPluginToolsAsync is { } publish)
+                {
+                    var lifetime = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+                    Interlocked.Exchange(ref _pluginToolsLifetime, lifetime)?.Cancel();
+                    _ = PublishToolsAsync(publish, sourceConnectionGeneration, lifetime.Token);
+                }
+            }
         }
     }
 
     private Timer? _hostStatsTimer;
+
+    internal Func<Func<object[], CancellationToken, Task<bool>>, CancellationToken, Task>? PublishPluginToolsAsync { get; set; }
+    private CancellationTokenSource? _pluginToolsLifetime;
+
+    private async Task PublishToolsAsync(
+        Func<Func<object[], CancellationToken, Task<bool>>, CancellationToken, Task> publish,
+        long generation, CancellationToken ct)
+    {
+        try
+        {
+            await publish(async (tools, token) =>
+            {
+                const string method = "node.pluginTools.update";
+                var id = Guid.NewGuid().ToString("N");
+                var pending = _progressRequests.RegisterApproval(id, method);
+                try
+                {
+                    var frame = JsonSerializer.Serialize(new { type = "req", id, method, @params = new { tools } });
+                    return await SendRawAsync(frame, generation, token).ConfigureAwait(false)
+                        && await pending.Task.WaitAsync(ProgressAckTimeout, token).ConfigureAwait(false);
+                }
+                finally { _progressRequests.TryRemove(pending.Handle); }
+            }, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception) { _logger.Warn("[NODE] Plugin tool publication failed."); }
+    }
 
     /// <summary>Publishes host statistics so the Gateway's Systems inventory can show this machine's resources.</summary>
     private void StartHostStatsPublishing()
@@ -2170,12 +2205,18 @@ public class WindowsNodeClient : WebSocketClientBase
 
     private Action CaptureTransportCleanup()
     {
+        var catalog = Interlocked.Exchange(ref _pluginToolsLifetime, null);
         var cancelInvocations = _activeInvocations.CaptureTransportCancellation();
         var fileInvocations = _fileInvocations.Values.ToArray();
         var drainProgressRequests = _progressRequests.CaptureDrain();
         // Each step runs even when an earlier one throws, so file channels and progress waiters are always released.
         return () =>
         {
+            if (catalog != null)
+            {
+                RunTransportLossCallback(catalog.Cancel, "plugin tool cancellation");
+                catalog.Dispose();
+            }
             RunTransportLossCallback(cancelInvocations, "invocation cancellation");
             foreach (var invocation in fileInvocations)
                 RunTransportLossCallback(invocation.Channel.Abort, "file channel abort");

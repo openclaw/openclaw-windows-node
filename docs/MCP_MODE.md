@@ -471,3 +471,76 @@ For Claude Code, drop this into `.mcp.json` at the repo root or `~/.claude.json`
   }
 }
 ```
+
+## Publish local MCP tools to a paired Gateway
+
+This optional Windows client uses the existing node connection. It is independent
+of the local MCP server described above. No second node or inbound listener is
+needed. The Gateway must enable `gateway.nodes.pluginTools.enabled` and permit
+`mcp.tools.call.v1`. A new command may require operator approval on the same
+device. Review that request before approving it. Never reset pairing to enable it.
+
+1. Choose a trusted, running Streamable HTTP server on IPv4 loopback. Verify the
+   port owner and exact tool names locally. Use a scoped bearer token. Only
+   allow tools you are comfortable authorizing for the paired Gateway.
+2. In Windows PowerShell under the Hub account, create `node-mcp.json` in the
+   active node identity directory alongside `device-key-ed25519.json`. Use the
+   exact Gateway WebSocket URL and full node device ID from your connection
+   and node inventory. Replace the sample tool name with an actual read-only
+   tool. The example uses a sample endpoint and refuses to replace a file.
+
+```powershell
+Add-Type -AssemblyName System.Security
+$dir = Read-Host 'Active node identity directory'
+$file = Join-Path $dir 'node-mcp.json'
+if (!(Test-Path (Join-Path $dir 'device-key-ed25519.json')) -or (Test-Path $file)) {
+    throw 'Check the identity directory and existing settings'
+}
+$url = Read-Host 'Exact Gateway URL (wss or loopback ws)'
+$id = Read-Host 'Full node device ID'
+$token = Read-Host 'MCP bearer token' -AsSecureString
+try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes([Net.NetworkCredential]::new('', $token).Password)
+    $protected = [Security.Cryptography.ProtectedData]::Protect(
+        $bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+} finally {
+    if ($bytes) { [Array]::Clear($bytes, 0, $bytes.Length) }
+    $token.Dispose()
+}
+@{
+    enabled = $true
+    gatewayUrl = $url
+    deviceId = $id
+    servers = @(@{
+        name = 'demo'
+        endpoint = 'http://127.0.0.1:18412/v1/mcp'
+        protectedBearer = [Convert]::ToBase64String($protected)
+        allowTools = @('status')
+    })
+} | ConvertTo-Json -Depth 6 | Out-File $file -Encoding utf8 -NoClobber
+```
+
+3. Restart the Hub to reload the file. Check the same node in the Gateway
+   inventory for `mcp.tools.call.v1` and the published tool (here `demo_status`).
+   Confirm the agent has permission before making a read-only call.
+4. If the command is missing, verify the exact URL, device ID and approvals.
+   If a tool is missing, check the server, credential, allowlist and schema,
+   then reconnect. Discovery runs on each paired handshake. To disable the
+   client, set `enabled` to false and restart the Hub.
+
+The client accepts up to eight named servers and 32 explicit tools each.
+Names start with an ASCII letter and use letters, digits, hyphens or underscores.
+Server names are at most 31 characters. Published names must be unique and
+fit in 64 characters including the separator. Only HTTP on `127.0.0.1` is
+supported. Redirects, proxies, URL credentials, query strings and fragments
+are disabled. Each call opens a fresh session. Stateful tools are unsupported.
+Discovery has a shared 15-second budget. Calls have a 120-second limit and
+respect earlier node cancellation. Disconnect invalidates the catalog.
+
+Protect the directory from other writers. DPAPI protects the stored credential
+under the current Windows user. It does not authenticate the process listening
+on the loopback port. A local server sees the bearer token and controls its
+schema and output. An external MCP server runs with its own permissions.
+Hub exec approvals and MXC isolation for `system.run` do not sandbox that
+server. Do not allow arbitrary command, proxy or file-access tools. The local
+MCP server does not expose this Gateway-only dispatch path.

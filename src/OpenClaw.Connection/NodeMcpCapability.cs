@@ -1,0 +1,220 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using OpenClaw.Shared;
+
+namespace OpenClaw.Connection;
+
+internal sealed record NodeMcpServer(string Name, Uri Endpoint, string ProtectedBearer, string[] AllowTools);
+
+internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string DeviceId, NodeMcpServer[] Servers)
+{
+    internal static NodeMcpSettings? Read(string identityPath, string gatewayUrl, string deviceId)
+    {
+        var path = Path.Combine(identityPath, "node-mcp.json");
+        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(identityPath) || !File.Exists(path))
+            return null;
+
+        var config = JsonSerializer.Deserialize<NodeMcpSettings>(File.ReadAllText(path),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow });
+        if (config is not { Enabled: true } || config.GatewayUrl != gatewayUrl || config.DeviceId != deviceId ||
+            string.IsNullOrWhiteSpace(deviceId) || !Uri.TryCreate(gatewayUrl, UriKind.Absolute, out var gateway) ||
+            !(gateway.Scheme == "wss" || gateway.Scheme == "ws" && gateway.IsLoopback))
+            return null;
+
+        if (config.Servers is not { Length: > 0 and <= 8 })
+            throw new InvalidDataException();
+
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> aliases = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var server in config.Servers)
+        {
+            if (server?.Endpoint is not { IsAbsoluteUri: true, Scheme: "http", Host: "127.0.0.1",
+                    UserInfo: "", Query: "", Fragment: "", Port: > 0 } ||
+                string.IsNullOrWhiteSpace(server.Name) || !Regex.IsMatch(server.Name, @"\A[A-Za-z][A-Za-z0-9_-]{0,30}\z") ||
+                !names.Add(server.Name) || string.IsNullOrWhiteSpace(server.ProtectedBearer) ||
+                server.AllowTools is not { Length: > 0 and <= 32 })
+                throw new InvalidDataException();
+            foreach (var tool in server.AllowTools)
+            {
+                if (string.IsNullOrWhiteSpace(tool) || !Regex.IsMatch(tool, @"\A[A-Za-z][A-Za-z0-9_-]*\z") ||
+                    server.Name.Length + tool.Length > 63 || !aliases.Add($"{server.Name}_{tool}"))
+                    throw new InvalidDataException();
+            }
+        }
+        return config;
+    }
+}
+
+internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? callTimeout = null) : INodeCapability
+{
+    internal const string Command = "mcp.tools.call.v1";
+    public string Category => "mcp";
+    public IReadOnlyList<string> Commands { get; } = [Command];
+    public bool CanHandle(string command) => command == Command;
+
+    private sealed record Catalog(HashSet<(string Server, string Tool)> Allowed, CancellationToken Lifetime, Task<bool> Accepted);
+    private Catalog? _catalog;
+
+    internal async Task PublishAsync(Func<object[], CancellationToken, Task<bool>> publish, CancellationToken lifetime)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var allowed = new HashSet<(string, string)>();
+        List<object> tools = [];
+        foreach (var server in settings.Servers)
+        {
+            if (timeout.IsCancellationRequested)
+                break;
+            try
+            {
+                await WithClientAsync(server, async (client, secret, ct) =>
+                {
+                    var list = await client.ListToolsAsync(cancellationToken: ct);
+                    foreach (var group in list.GroupBy(t => t.Name, StringComparer.Ordinal))
+                    {
+                        if (!server.AllowTools.Contains(group.Key, StringComparer.Ordinal) || group.Count() != 1)
+                            continue;
+                        var tool = group.Single().ProtocolTool;
+                        var schema = tool.InputSchema;
+                        if (schema.ValueKind != JsonValueKind.Object || !schema.TryGetProperty("type", out var type) ||
+                            type.GetString() != "object" || Encoding.UTF8.GetByteCount(schema.GetRawText()) > 16384 ||
+                            ContainsCredential(schema, secret) || !allowed.Add((server.Name, tool.Name)))
+                            continue;
+                        tools.Add(new
+                        {
+                            pluginId = "node-mcp",
+                            name = $"{server.Name}_{tool.Name}",
+                            description = tool.Name,
+                            parameters = schema.Clone(),
+                            command = Command,
+                            mcp = new { server = server.Name, tool = tool.Name }
+                        });
+                    }
+                    return true;
+                }, timeout.Token);
+            }
+            catch (Exception) when (!lifetime.IsCancellationRequested)
+            {
+                // Transport exceptions can include endpoint or response data. Other servers remain usable.
+            }
+        }
+        lifetime.ThrowIfCancellationRequested();
+        // An invocation can arrive immediately behind the ACK on the receive loop.
+        var accepted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _catalog, new Catalog(allowed, lifetime, accepted.Task));
+        try
+        {
+            accepted.SetResult(await publish(tools.ToArray(), lifetime));
+        }
+        finally
+        {
+            accepted.TrySetResult(false);
+        }
+    }
+
+    public Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request) =>
+        ExecuteAsync(request, CancellationToken.None);
+
+    public async Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request, CancellationToken cancellationToken)
+    {
+        NodeInvokeResponse Fail(string code) => new() { Id = request.Id, Error = code, ErrorCode = code };
+        var args = request.Args;
+        if (request.Command != Command || args.ValueKind != JsonValueKind.Object ||
+            !args.TryGetProperty("server", out var name) || name.ValueKind != JsonValueKind.String ||
+            !args.TryGetProperty("tool", out var tool) || tool.ValueKind != JsonValueKind.String ||
+            args.TryGetProperty("arguments", out var input) && input.ValueKind != JsonValueKind.Object)
+            return Fail("INVALID_REQUEST");
+
+        var catalog = Volatile.Read(ref _catalog);
+        var target = (name.GetString()!, tool.GetString()!);
+        if (catalog is null || catalog.Lifetime.IsCancellationRequested || !catalog.Allowed.Contains(target))
+            return Fail("PERMISSION_DENIED");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, catalog.Lifetime);
+        timeout.CancelAfter(callTimeout ?? TimeSpan.FromSeconds(120));
+        try
+        {
+            if (!await catalog.Accepted.WaitAsync(timeout.Token))
+                return Fail("PERMISSION_DENIED");
+
+            var server = settings.Servers.Single(s => s.Name == target.Item1);
+            return await WithClientAsync(server, async (client, secret, ct) =>
+            {
+                var result = await client.CallToolAsync(new CallToolRequestParams
+                {
+                    Name = target.Item2,
+                    Arguments = input.ValueKind == JsonValueKind.Object
+                        ? input.Deserialize<Dictionary<string, JsonElement>>() : null
+                }, ct);
+                var payload = JsonSerializer.SerializeToElement(result);
+                if (ContainsCredential(payload, secret) || Encoding.UTF8.GetByteCount(payload.GetRawText()) > 524288)
+                    return Fail("MCP_TOOL_ERROR");
+                return new NodeInvokeResponse { Id = request.Id, Ok = true, Payload = payload };
+            }, timeout.Token);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || catalog.Lifetime.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return Fail(timeout.IsCancellationRequested ? "TIMEOUT" : "MCP_TOOL_ERROR");
+        }
+    }
+
+    private static bool ContainsCredential(JsonElement value, string secret) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString()!.Contains(secret, StringComparison.Ordinal),
+        JsonValueKind.Array => value.EnumerateArray().Any(v => ContainsCredential(v, secret)),
+        JsonValueKind.Object => value.EnumerateObject().Any(p => p.Name.Contains(secret, StringComparison.Ordinal) ||
+            ContainsCredential(p.Value, secret)),
+        _ => false
+    };
+
+    // Some loopback servers return an unusable HTTP 200 response for chunked POSTs.
+    private sealed class ContentLengthHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Content is { } content && content.Headers.ContentLength is null)
+                await content.LoadIntoBufferAsync(ct);
+            return await base.SendAsync(request, ct);
+        }
+    }
+
+    private static async Task<T> WithClientAsync<T>(NodeMcpServer server,
+        Func<McpClient, string, CancellationToken, Task<T>> action, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException();
+        var bytes = ProtectedData.Unprotect(Convert.FromBase64String(server.ProtectedBearer), null, DataProtectionScope.CurrentUser);
+        string secret;
+        try { secret = Encoding.UTF8.GetString(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+        if (string.IsNullOrWhiteSpace(secret) || secret.Any(char.IsControl))
+            throw new InvalidDataException();
+
+        using var http = new HttpClient(new ContentLengthHandler(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false
+        }));
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = server.Endpoint,
+            TransportMode = HttpTransportMode.StreamableHttp,
+            EnableStandaloneGetStream = false,
+            MaxReconnectionAttempts = 0
+        }, http);
+        await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
+        return await action(client, secret, ct);
+    }
+}
