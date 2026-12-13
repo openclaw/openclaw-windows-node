@@ -222,8 +222,8 @@ internal static class SingleFlightDownload
 
     /// <summary>
     /// A stopping flight is not joined. Work that has not started is left for
-    /// its owner to abandon. Touching the lazy task here would run the factory
-    /// with no cleanup owner.
+    /// its owner to abandon. The awaited outcome faults only after that owner
+    /// removes the slot, so a retry cannot start another factory on the same entry.
     /// </summary>
     private static async Task<bool> WaitForStoppingTransferAsync(
         DownloadFlight existing,
@@ -237,7 +237,7 @@ internal static class SingleFlightDownload
                 return false;
         }
 
-        return await PreviousTransferFinishedAsync(existing.Work.Value, callerToken).ConfigureAwait(false);
+        return await PreviousTransferFinishedAsync(existing.State.Outcome, callerToken).ConfigureAwait(false);
     }
 
     private static async Task OwnFlightAsync(
@@ -284,21 +284,53 @@ internal static class SingleFlightDownload
         string key,
         DownloadFlight flight)
     {
-        flight.State.MarkWorkStarted();
-        var task = flight.Work.Value;
-        if (!flight.State.TryClaimCleanup())
-            return task;
+        var outcome = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!flight.State.TryStoreOutcome(outcome.Task))
+            return flight.State.Outcome;
 
-        _ = task.ContinueWith(
-            _ =>
-            {
-                inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
-                flight.State.Dispose();
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-        return task;
+        Task work;
+        try
+        {
+            work = flight.Work.Value;
+        }
+        catch (Exception ex)
+        {
+            work = Task.FromException(ex);
+        }
+
+        _ = CompleteAfterRetireAsync(inFlight, key, flight, work, outcome);
+        flight.State.SignalStarted();
+        return outcome.Task;
+    }
+
+    /// <summary>
+    /// Removes the flight before any waiter sees a failure. A successful result
+    /// is also published after removal. Waiters already holding this task still
+    /// reuse that success, and a new caller cannot join the retired entry.
+    /// </summary>
+    private static async Task CompleteAfterRetireAsync(
+        ConcurrentDictionary<string, DownloadFlight> inFlight,
+        string key,
+        DownloadFlight flight,
+        Task work,
+        TaskCompletionSource outcome)
+    {
+        Exception? error = null;
+        try
+        {
+            await work.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+        }
+
+        inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
+        flight.State.Dispose();
+        if (error is null)
+            outcome.TrySetResult();
+        else
+            outcome.TrySetException(error);
     }
 
     private static void AbandonIfUnused(
@@ -364,6 +396,7 @@ internal static class SingleFlightDownload
         private int _workStarted;
         private int _cleanupClaimed;
         private int _stopping;
+        private Task? _outcome;
         private readonly TaskCompletionSource _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationToken Token => _cts.Token;
@@ -392,28 +425,34 @@ internal static class SingleFlightDownload
             }
         }
 
-        public void MarkWorkStarted()
+        public Task Outcome
         {
-            lock (_gate)
-                _workStarted = 1;
-            _decision.TrySetResult();
+            get
+            {
+                lock (_gate)
+                    return _outcome ?? throw new InvalidOperationException("Download flight has no outcome.");
+            }
         }
 
-        public bool CanAbandon()
-        {
-            lock (_gate)
-                return _workStarted == 0 && _waiters == 0;
-        }
-
-        public bool TryClaimCleanup()
+        public bool TryStoreOutcome(Task outcome)
         {
             lock (_gate)
             {
                 if (_cleanupClaimed != 0)
                     return false;
                 _cleanupClaimed = 1;
+                _workStarted = 1;
+                _outcome = outcome;
                 return true;
             }
+        }
+
+        public void SignalStarted() => _decision.TrySetResult();
+
+        public bool CanAbandon()
+        {
+            lock (_gate)
+                return _workStarted == 0 && _waiters == 0;
         }
 
         /// <summary>

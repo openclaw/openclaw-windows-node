@@ -321,16 +321,23 @@ public sealed class SingleFlightDownloadTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sawStoppingJoin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var attempts = 0;
+        var secondRanOnTheOriginalFlight = false;
+        SingleFlightDownload.DownloadFlight? original = null;
         SingleFlightDownload.TestOnlyStoppingJoinObserved = () => sawStoppingJoin.TrySetResult();
 
         Task Start(CancellationToken _)
         {
-            if (Interlocked.Increment(ref attempts) == 1)
+            var attempt = Interlocked.Increment(ref attempts);
+            if (attempt == 1)
             {
+                inFlight.TryGetValue("asset", out original);
                 started.TrySetResult();
                 return firstResult.Task;
             }
 
+            secondRanOnTheOriginalFlight = original is not null
+                && inFlight.TryGetValue("asset", out var current)
+                && ReferenceEquals(current, original);
             return Task.CompletedTask;
         }
 
@@ -349,6 +356,7 @@ public sealed class SingleFlightDownloadTests
             firstResult.TrySetException(new InvalidOperationException("layout"));
             await second.WaitAsync(StepTimeout);
             Assert.Equal(2, Volatile.Read(ref attempts));
+            Assert.False(secondRanOnTheOriginalFlight);
         }
         finally
         {
@@ -478,8 +486,8 @@ public sealed class SingleFlightDownloadTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => SingleFlightDownload.RunAsync(inFlight, "asset", Start));
         Assert.Equal("first failure", ex.Message);
+        Assert.True(inFlight.IsEmpty);
 
-        await WaitUntilAsync(() => inFlight.IsEmpty);
         await SingleFlightDownload.RunAsync(inFlight, "asset", Start);
 
         Assert.Equal(2, Volatile.Read(ref attempts));
@@ -504,8 +512,8 @@ public sealed class SingleFlightDownloadTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => SingleFlightDownload.RunAsync(inFlight, "asset", Start));
         Assert.Equal("sync failure", ex.Message);
+        Assert.True(inFlight.IsEmpty);
 
-        await WaitUntilAsync(() => inFlight.IsEmpty);
         await SingleFlightDownload.RunAsync(inFlight, "asset", Start);
 
         Assert.Equal(2, Volatile.Read(ref attempts));

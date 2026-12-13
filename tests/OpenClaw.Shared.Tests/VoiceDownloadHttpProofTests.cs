@@ -893,6 +893,9 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         if (string.IsNullOrWhiteSpace(configuration))
             throw new InvalidOperationException("The test assembly has no configuration.");
 
+        var executableName = OperatingSystem.IsWindows()
+            ? "OpenClaw.Shared.TestHost.exe"
+            : "OpenClaw.Shared.TestHost";
         var hostPath = Path.Combine(
             current.FullName,
             "tests",
@@ -900,7 +903,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             "bin",
             configuration,
             "net10.0",
-            "OpenClaw.Shared.TestHost.exe");
+            executableName);
         if (!File.Exists(hostPath))
             throw new InvalidOperationException($"Process test host was not built: {hostPath}");
         return hostPath;
