@@ -17,7 +17,7 @@ Follow the [new-command checklist](../AGENTS.md#ui-mcp-and-pr-proof).
 
 ## Goals
 
-1. **Single source of truth for capabilities.** A new `INodeCapability` registered with `WindowsNodeClient.RegisterCapability(...)` is reachable via every transport the tray supports. Today: gateway WebSocket and local MCP HTTP. Future transports (named pipe, gRPC, whatever) plug in the same way.
+1. **Capability registration and transport scope.** Most capabilities are shared between the Gateway WebSocket and local MCP HTTP. The proposed exception is `mcp.tools.call.v1`. Only the Gateway can confirm current tool permissions, so the local listener and winnode cannot list or invoke this command. See [node-hosted MCP](#publish-local-mcp-tools-to-a-paired-gateway).
 2. **Local-first development.** Capabilities can be exercised on Windows without standing up an OpenClaw gateway, without an account, without a gateway token, without pairing, and without a tunnel.
 3. **Make MCP clients first-class consumers** of the OpenClaw native node, not afterthoughts. The tooling investment in capabilities (camera consent flows, exec approval policy, canvas WebView2 plumbing) pays off in both directions: agent-via-gateway and agent-via-local-MCP.
 
@@ -315,7 +315,7 @@ With MCP in-process the workflow shortens to:
 
 1. Implement `INodeCapability`.
 2. Wire it into `NodeService.RegisterCapabilities()`.
-3. Restart the tray. The new tool is *immediately* visible to any local MCP client (`tools/list` re-reads the registry every call), and to manual `curl` tests.
+3. Restart the tray and verify the locally registered tool with authenticated `tools/list` and `tools/call`. Gateway-only commands remain unavailable through this transport.
 
 The dev loop for capabilities is now identical to the dev loop for any local HTTP server: edit, restart, hit the endpoint with the local MCP bearer token, observe. No gateway, no agent, no gateway auth.
 

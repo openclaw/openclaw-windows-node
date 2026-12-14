@@ -176,7 +176,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         {
             "TIMEOUT" => "MCP timed out. Check the local server before retrying.",
             "MCP_RESULT_WITHHELD" => "The tool ran but its result was withheld. Check for sensitive or oversized output before retrying.",
-            "MCP_TOOL_ERROR" => "Check the local MCP server identity, credentials and response.",
+            "MCP_TOOL_ERROR" => "Companion could not confirm the MCP call's outcome. Check whether the tool ran before retrying. Verify the local server is running and its process pin and credentials are current.",
             "PERMISSION_DENIED" => "Check the local tool filter and the Gateway accepted catalog.",
             _ => code
         } };
