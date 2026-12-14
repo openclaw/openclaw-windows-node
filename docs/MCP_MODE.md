@@ -485,8 +485,12 @@ device. Review that request before approving it. Never reset pairing to enable i
    allow tools you are comfortable authorizing for the paired Gateway.
 2. In Windows PowerShell under the Hub account, create `node-mcp.json` in the
    active node identity directory alongside `device-key-ed25519.json`. Use the
-   exact Gateway WebSocket URL and full node device ID from your connection
-   and node inventory. Replace the sample tool name with an actual read-only
+   full node device ID from the node inventory. For a direct connection,
+   enter the saved Gateway WebSocket URL. For an SSH tunnel, enter the
+   forwarded node URL `ws://localhost:<localPort>` using the tunnel's local
+   port (for example, `ws://localhost:18789`). If the local port changes,
+   update `gatewayUrl` and restart Hub.
+   Replace the sample tool name with an actual read-only
    tool. The example uses a sample endpoint and refuses to replace a file.
 
 ```powershell
@@ -496,7 +500,7 @@ $file = Join-Path $dir 'node-mcp.json'
 if (!(Test-Path (Join-Path $dir 'device-key-ed25519.json')) -or (Test-Path $file)) {
     throw 'Check the identity directory and existing settings'
 }
-$url = Read-Host 'Exact Gateway URL (wss or loopback ws)'
+$url = Read-Host 'Effective node URL (SSH uses ws://localhost:<localPort>)'
 $id = Read-Host 'Full node device ID'
 $serverPid = Read-Host 'PID of the trusted desktop MCP server'
 $owner = Get-Process -Id ([int]$serverPid)
