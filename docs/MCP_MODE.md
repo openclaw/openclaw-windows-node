@@ -568,7 +568,12 @@ Only use this option for a trusted standalone executable in a protected local
 installation directory. Never pin a shared interpreter, launcher or proxy.
 Any instance of that binary under your account at that exact path can receive
 the token on the configured port. Hub checks the socket owner, Windows user,
-exact path and on-disk SHA-256 before sending HTTP. A restarted server can
+process image path from Windows and on-disk SHA-256 before sending HTTP.
+Hub checks the listener before connecting so hashing a large executable
+does not consume the server's request timeout. The accepted connection
+must still belong to that same live process. Files created or modified
+after launch require a fresh process. Keep the installation directory and
+its ancestors protected against replacement throughout the process lifetime. A restarted server can
 serve the next call without restarting Hub if the tool is still published.
 Reconnect for discovery if the server was offline at handshake. Reverify the
 binary and update its pin after software updates. The hash does not verify

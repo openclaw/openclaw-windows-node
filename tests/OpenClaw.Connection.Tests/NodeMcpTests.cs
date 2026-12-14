@@ -100,6 +100,13 @@ public sealed class NodeMcpTests
         using var server = new MockMcp();
         using var lifetime = new CancellationTokenSource();
         var capability = new NodeMcpCapability(Settings(server.Url));
+        var malformed = await capability.ExecuteAsync(new NodeInvokeRequest
+        {
+            Id = "malformed", Command = NodeMcpCapability.Command,
+            Args = JsonSerializer.SerializeToElement(new { server = "demo", tool = "status", arguments = 1 })
+        });
+        Assert.Equal("INVALID_REQUEST", malformed.ErrorCode);
+        Assert.Contains("arguments", malformed.Error);
         Assert.False((await capability.ExecuteAsync(Request())).Ok);
         await capability.PublishAsync((_, _) => Task.FromResult(default(JsonElement)), lifetime.Token);
         Assert.False((await capability.ExecuteAsync(Request())).Ok);

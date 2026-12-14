@@ -184,6 +184,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
     {
         NodeInvokeResponse Fail(string code) => new() { Id = request.Id, ErrorCode = code, Error = code switch
         {
+            "INVALID_REQUEST" => "Provide server and tool as strings and optional arguments as a JSON object.",
             "TIMEOUT" => "MCP timed out. Check the local server before retrying.",
             "MCP_RESULT_WITHHELD" => "The tool ran but its result was withheld. Check for sensitive or oversized output before retrying.",
             "MCP_TOOL_ERROR" => "Companion could not confirm the MCP call's outcome. Check whether the tool ran before retrying. Verify the local server is running and its process pin and credentials are current.",

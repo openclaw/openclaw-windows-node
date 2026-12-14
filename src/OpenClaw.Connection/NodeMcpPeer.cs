@@ -12,19 +12,22 @@ internal static class NodeMcpPeer
 {
     internal static async ValueTask<Stream> ConnectAsync(NodeMcpServer server, CancellationToken token)
     {
+        int pid = server.ExecutablePath is null ? server.ProcessId : ConnectionOwner(server.Endpoint.Port, null);
+        if (pid <= 4)
+            throw new IOException("Unknown MCP listener.");
+        using var owner = Process.GetProcessById(pid);
+        var trusted = server.ExecutablePath is null
+            ? owner.StartTime.ToUniversalTime().Ticks == server.StartedUtcTicks
+            : await MatchesExecutableAsync(owner, server, token);
+        if (!trusted || owner.HasExited)
+            throw new IOException("MCP listener identity changed.");
+
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         try
         {
             await socket.ConnectAsync(IPAddress.Loopback, server.Endpoint.Port, token);
             var local = (IPEndPoint)socket.LocalEndPoint!;
-            int pid = ConnectionOwner(server.Endpoint.Port, local);
-            if (pid <= 4)
-                throw new IOException("Unknown MCP connection owner.");
-            using var owner = Process.GetProcessById(pid);
-            var trusted = server.ExecutablePath is null
-                ? pid == server.ProcessId && owner.StartTime.ToUniversalTime().Ticks == server.StartedUtcTicks
-                : await MatchesExecutableAsync(owner, server, token);
-            if (!trusted || ConnectionOwner(server.Endpoint.Port, local) != pid || owner.HasExited)
+            if (ConnectionOwner(server.Endpoint.Port, local) != pid || owner.HasExited)
                 throw new IOException("MCP connection owner could not be verified.");
             return new NetworkStream(socket, ownsSocket: true);
         }
@@ -39,8 +42,12 @@ internal static class NodeMcpPeer
     {
         if (!OperatingSystem.IsWindows())
             return false;
-        var path = owner.MainModule?.FileName;
-        if (path is null || !path.Equals(server.ExecutablePath, StringComparison.Ordinal) ||
+        var buffer = new char[32768];
+        int length = buffer.Length;
+        if (!QueryFullProcessImageNameW(owner.SafeHandle, 0, buffer, ref length))
+            return false;
+        var path = new string(buffer, 0, length);
+        if (!path.Equals(server.ExecutablePath, StringComparison.Ordinal) ||
             !OpenProcessToken(owner.SafeHandle, 8, out var accessToken))
             return false;
 
@@ -53,23 +60,33 @@ internal static class NodeMcpPeer
         }
 
         using var image = File.OpenRead(path);
+        var started = owner.StartTime.ToUniversalTime();
+        if (File.GetLastWriteTimeUtc(image.SafeFileHandle) > started ||
+            File.GetCreationTimeUtc(image.SafeFileHandle) > started)
+            return false;
         var hash = await SHA256.HashDataAsync(image, token);
         return Convert.ToHexString(hash).Equals(server.ExecutableSha256, StringComparison.OrdinalIgnoreCase);
     }
 
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, uint flags, [Out] char[] path, ref int length);
+
     [DllImport("advapi32.dll")]
     private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
 
-    private static int ConnectionOwner(int serverPort, IPEndPoint client)
+    private static int ConnectionOwner(int serverPort, IPEndPoint? client)
     {
+        const int ownerPidListeners = 3;
         const int ownerPidConnections = 4;
+        const int listening = 2;
         const int established = 5;
         const int rowSize = 24; // MIB_TCPROW_OWNER_PID has six DWORD fields.
         int size = 0;
         byte[] buffer = [];
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            var result = GetExtendedTcpTable(buffer, ref size, false, (int)AddressFamily.InterNetwork, ownerPidConnections, 0);
+            var result = GetExtendedTcpTable(buffer, ref size, false, (int)AddressFamily.InterNetwork,
+                client is null ? ownerPidListeners : ownerPidConnections, 0);
             if (result == 122)
             {
                 buffer = new byte[size];
@@ -83,10 +100,11 @@ internal static class NodeMcpPeer
             for (int i = 0; i < count; i++)
             {
                 var row = buffer.AsSpan(4 + i * rowSize, rowSize);
-                if (BitConverter.ToInt32(row) == established &&
-                    new IPAddress(row[4..8]).Equals(IPAddress.Loopback) &&
-                    System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(row[8..]) == serverPort &&
-                    new IPAddress(row[12..16]).Equals(client.Address) &&
+                if (!new IPAddress(row[4..8]).Equals(IPAddress.Loopback) ||
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(row[8..]) != serverPort)
+                    continue;
+                if (client is null ? BitConverter.ToInt32(row) == listening :
+                    BitConverter.ToInt32(row) == established && new IPAddress(row[12..16]).Equals(client.Address) &&
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(row[16..]) == client.Port)
                     return BitConverter.ToInt32(row[20..]);
             }
