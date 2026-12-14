@@ -218,7 +218,13 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                     Arguments = input.ValueKind == JsonValueKind.Object
                         ? input.Deserialize<Dictionary<string, JsonElement>>() : null
                 }, ct);
-                var payload = JsonSerializer.SerializeToElement(result);
+                // Top-level _meta belongs to the MCP app, not the Gateway caller.
+                var payload = JsonSerializer.SerializeToElement(new CallToolResult
+                {
+                    Content = result.Content,
+                    StructuredContent = result.StructuredContent,
+                    IsError = result.IsError
+                });
                 if (ContainsCredential(payload, secret) || Encoding.UTF8.GetByteCount(payload.GetRawText()) > 524288)
                     return Fail("MCP_RESULT_WITHHELD");
                 return new NodeInvokeResponse { Id = request.Id, Ok = true, Payload = payload };

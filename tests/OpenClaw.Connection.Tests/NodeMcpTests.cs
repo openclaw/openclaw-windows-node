@@ -260,7 +260,11 @@ public sealed class NodeMcpTests
         Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request("appOnly"))).ErrorCode);
         var result = await capability.ExecuteAsync(Request());
         Assert.True(result.Ok);
-        Assert.True(JsonSerializer.SerializeToElement(result.Payload).GetProperty("isError").GetBoolean());
+        var payload = JsonSerializer.SerializeToElement(result.Payload);
+        Assert.True(payload.GetProperty("isError").GetBoolean());
+        Assert.Equal("answer 42", payload.GetProperty("content")[0].GetProperty("text").GetString());
+        Assert.Equal(42, payload.GetProperty("structuredContent").GetProperty("value").GetInt32());
+        Assert.False(payload.TryGetProperty("_meta", out _));
         Assert.Equal(1, server.Calls);
     }
 
@@ -467,7 +471,13 @@ public sealed class NodeMcpTests
                             Received.TrySetResult();
                             if (Stall) continue;
                             var value = root.GetProperty("params").GetProperty("arguments").GetProperty("value").GetInt32();
-                            result = new { isError = ToolError, content = new[] { new { type = "text", text = EchoSecret ? Secret : $"answer {value}" } } };
+                            result = new
+                            {
+                                isError = ToolError,
+                                content = new[] { new { type = "text", text = EchoSecret ? Secret : $"answer {value}" } },
+                                structuredContent = new { value },
+                                _meta = new { appOnly = "fixture-private" }
+                            };
                             break;
                         default:
                             response.StatusCode = 400;
