@@ -63,8 +63,12 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         // Headless --config setup has no UI receipt hint; a matching stored receipt still
         // exempts an installed catalog model from the fresh-install disk floor.
         string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
+        LocalAiResolvedInstall? receipt = null;
         if (receiptModelId is null && !LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
-            receiptModelId = await TryLoadReceiptModelIdAsync(ctx, ct);
+        {
+            receipt = await TryLoadReceiptAsync(ctx, ct);
+            receiptModelId = receipt?.Manifest.ModelCatalogId;
+        }
         LocalInferenceEligibilityResult eligibility =
             !automatic &&
             string.Equals(
@@ -73,13 +77,13 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
                 StringComparison.OrdinalIgnoreCase)
                 ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId!)
                 : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
-        // An automatic pick keeps the installed catalog model while it still qualifies here, so
-        // an upgrade or rerun never swaps it for a newer fresh default (#1595). Only a machine
-        // with no qualifying install gets the fresh default.
-        if (automatic && !string.IsNullOrWhiteSpace(receiptModelId) &&
+        // An automatic pick keeps the installed catalog model on its recorded profile and GPU while
+        // they still qualify here, so an upgrade or rerun never swaps it for a newer fresh default
+        // (#1595). Only a machine with no qualifying install gets the fresh default.
+        if (automatic && receipt is not null &&
             !LocalModelCatalog.RequiresRecordedProfile(receiptModelId) &&
-            LocalInferenceEligibility.EvaluateInstalled(hardware, receiptModelId) is { CanOffer: true } installedEligibility)
-            eligibility = installedEligibility;
+            EvaluateRecordedPlan(hardware, receipt) is { CanOffer: true } recordedEligibility)
+            eligibility = recordedEligibility;
         // Headless --config setup cannot carry the UI-only receipt hint. The
         // stored receipt owns an installed Bolt or custom recipe and its exact context.
         if (LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
@@ -141,14 +145,31 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
     }
 
     // An unreadable receipt keeps the fresh-install rules; repair owns reporting it.
-    private static async Task<string?> TryLoadReceiptModelIdAsync(SetupContext ctx, CancellationToken ct)
+    private static async Task<LocalAiResolvedInstall?> TryLoadReceiptAsync(SetupContext ctx, CancellationToken ct)
     {
         try
         {
-            var installed = await new LocalAiManifestStore(new LocalAiPaths(ctx.LocalDataDir)).LoadAsync(ct);
-            return installed?.Manifest.ModelCatalogId;
+            return await new LocalAiManifestStore(new LocalAiPaths(ctx.LocalDataDir)).LoadAsync(ct);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    // Requalifies the receipt's model, profile and GPU without reselecting them. The runtime comes
+    // from the catalog, as for any selection, so a pending runtime upgrade still happens.
+    private static LocalInferenceEligibilityResult? EvaluateRecordedPlan(
+        HostHardwareInfo hardware, LocalAiResolvedInstall receipt)
+    {
+        try
+        {
+            LocalInferencePlan recorded = LlamaServerRouterConfiguration.ResolveInstalledPlan(receipt);
+            return LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, recorded.Model.RuntimeFamily) is { } runtime
+                ? LocalInferenceEligibility.EvaluateRecordedProfile(hardware, recorded with { Runtime = runtime })
+                : null;
+        }
+        catch (InvalidDataException)
         {
             return null;
         }

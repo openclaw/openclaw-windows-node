@@ -100,15 +100,19 @@ public class Inkling2SetupAdmissionTests
     //   1. 16 GiB x64, Inkling installed, 20 GiB free on a shared volume (the fresh pick is Bonsai).
     //   2. 16 GiB x64, Bonsai installed by v2026.12.8, ample disk (the fresh pick is Inkling).
     //   3. 32 GB Spark, Inkling installed at 128K, 20 GiB free on a shared volume.
+    //   4. Inkling installed at 64K on the 16 GiB card, then a 24 GiB card is added: the recorded
+    //      profile and GPU stay (a fresh pick would choose the 24 GiB card).
     [Theory]
-    [InlineData(false, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", true)]
-    [InlineData(false, LocalModelCatalog.Bonsai2ModelId, "ctx-8192-f16", false)]
-    [InlineData(true, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0", true)]
+    [InlineData("x64-16gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", true)]
+    [InlineData("x64-16gib", LocalModelCatalog.Bonsai2ModelId, "ctx-8192-f16", false)]
+    [InlineData("spark-32gb", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0", true)]
+    [InlineData("x64-16gib+24gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", false)]
     public async Task Preflight_HeadlessAutomaticRerunKeepsTheInstalledModel(
-        bool spark, string installedModelId, string installedProfileId, bool lowDisk)
+        string tier, string installedModelId, string installedProfileId, bool lowDisk)
     {
         using var temp = new TempDirectory();
         using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
+        bool spark = tier == "spark-32gb";
         RuntimeArchitecture architecture = spark ? RuntimeArchitecture.Arm64 : RuntimeArchitecture.X64;
         string gpuId = spark ? "GPU-spark" : "GPU-discrete";
         LocalAiInstallManifest receipt = await SaveReceiptAsync(temp, installedModelId, architecture, gpuId, installedProfileId);
@@ -118,7 +122,16 @@ public class Inkling2SetupAdmissionTests
         config.LocalAi.Enabled = true;
         var context = CreateContext(config, logger, temp);
         LocalAiDiskSpaceInfo disk = lowDisk ? LowSharedDisk : AmpleDisk;
-        HostHardwareInfo hardware = spark ? Spark32Gb() with { LocalAiDiskSpace = disk } : Discrete16GiB(disk);
+        HostHardwareInfo hardware = tier switch
+        {
+            "spark-32gb" => Spark32Gb() with { LocalAiDiskSpace = disk },
+            "x64-16gib+24gib" => Discrete16GiB(disk) with
+            {
+                Gpus = [.. Discrete16GiB(disk).Gpus, new GpuInfo(GpuVendor.Nvidia, "NVIDIA GeForce RTX 4090",
+                    24L << 30, 24L << 30, DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-added")],
+            },
+            _ => Discrete16GiB(disk),
+        };
 
         var result = await new PreflightLocalAiHardwareStep(new FixedProbe(hardware)).ExecuteAsync(context, CancellationToken.None);
 
