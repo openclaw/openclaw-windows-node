@@ -263,7 +263,7 @@ public sealed class GatewayAiSetupClient(
             if (await ReleaseSettledErrorAsync(ct) is not { } unconfirmed)
                 return;
             if (_expectedModel is null || transport.Generation == _attemptGeneration)
-                throw new InvalidOperationException(unconfirmed);
+                throw new GatewayAiSetupUnconfirmedException(unconfirmed);
         }
         if (transport.Generation != _attemptGeneration && _expectedModel is not null)
         {
@@ -301,7 +301,7 @@ public sealed class GatewayAiSetupClient(
         if (_settledWithoutReceipt)
         {
             if (await ReleaseSettledErrorAsync(ct) is { } unconfirmed)
-                throw new InvalidOperationException(unconfirmed);
+                throw new GatewayAiSetupUnconfirmedException(unconfirmed);
             return;
         }
         EnsureMethod("wizard.cancel");
@@ -321,12 +321,6 @@ public sealed class GatewayAiSetupClient(
         }
     }
 
-    private const string SavedSetupChanged =
-        "The saved AI setup changed during this attempt. Do not start another setup operation.";
-    private const string SavedSetupCannotConfirm =
-        "A model was already configured before this attempt, so the saved AI setup cannot confirm its outcome. " +
-        "Do not start another setup operation.";
-
     /// <summary>
     /// Settles an attempt whose wizard ended with an unclassified Gateway error. The Gateway returns a
     /// terminal result only after its runner stopped and the session was purged, so neither wizard.next
@@ -337,15 +331,15 @@ public sealed class GatewayAiSetupClient(
     /// name cannot show whether that route was rewritten.
     /// </summary>
     /// <returns>Null when the attempt was released; otherwise why it stays uncertain.</returns>
-    private async Task<string?> ReleaseSettledErrorAsync(CancellationToken ct)
+    private async Task<GatewayAiSetupUnconfirmedReason?> ReleaseSettledErrorAsync(CancellationToken ct)
     {
         var after = await ExecuteAsync<GatewayAiSetupDetection>("openclaw.setup.detect", RouteParams(), 40_000, ct);
         ValidateDetection(after);
         if (_before is null || after.SetupComplete != _before.SetupComplete ||
             after.ConfiguredModel != _before.ConfiguredModel)
-            return SavedSetupChanged;
+            return GatewayAiSetupUnconfirmedReason.SavedSetupChanged;
         if (_before.SetupComplete)
-            return SavedSetupCannotConfirm;
+            return GatewayAiSetupUnconfirmedReason.ModelAlreadyConfigured;
         _settledWithoutReceipt = false;
         Phase = GatewayAiSetupPhase.Rejected;
         SessionId = null;

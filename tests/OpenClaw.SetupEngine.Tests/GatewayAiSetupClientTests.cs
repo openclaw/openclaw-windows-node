@@ -258,9 +258,9 @@ public sealed class GatewayAiSetupClientTests
     {
         var (client, transport) = await SettleWithUnclassifiedErrorAsync();
         transport.Replies.Enqueue(Json(Persisted));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+        var error = await Assert.ThrowsAsync<GatewayAiSetupUnconfirmedException>(
             () => refresh ? client.RefreshAsync() : client.CancelAsync());
-        Assert.Contains("changed", error.Message);
+        Assert.Equal(GatewayAiSetupUnconfirmedReason.SavedSetupChanged, error.Reason);
         Assert.Equal(GatewayAiSetupPhase.Uncertain, client.Phase);
         Assert.NotNull(client.SessionId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.DetectAsync());
@@ -283,10 +283,9 @@ public sealed class GatewayAiSetupClientTests
         transport.Replies.Enqueue(Json($$"""{"done":true,"status":"error","error":"{{SettledCause}}"}"""));
         await Assert.ThrowsAsync<InvalidDataException>(() => client.RefreshAsync());
         transport.Replies.Enqueue(Json(configured));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.RefreshAsync());
+        var error = await Assert.ThrowsAsync<GatewayAiSetupUnconfirmedException>(() => client.RefreshAsync());
         // Nothing changed, so the reason must not claim that the saved setup did.
-        Assert.DoesNotContain("changed", error.Message);
-        Assert.Contains("already configured", error.Message);
+        Assert.Equal(GatewayAiSetupUnconfirmedReason.ModelAlreadyConfigured, error.Reason);
         Assert.Equal(GatewayAiSetupPhase.Uncertain, client.Phase);
         Assert.NotNull(client.SessionId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.DetectAsync());

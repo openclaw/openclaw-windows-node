@@ -6629,6 +6629,8 @@ Open Kanalen in het webdashboard.</value>
   <data name="Onboarding_AiSetup_Rejected" xml:space="preserve"><value>De provider kon dit model niet activeren. Vernieuw om opnieuw te kiezen.</value></data>
   <data name="Onboarding_AiSetup_Unsupported" xml:space="preserve"><value>Deze Gateway ondersteunt geen gerichte AI-installatie. Gebruik de klassieke installatie.</value></data>
   <data name="Onboarding_AiSetup_Uncertain" xml:space="preserve"><value>Het resultaat is niet bevestigd. Vernieuw na herstel van de Gateway-verbinding of annuleer de sessie. Er wordt geen nieuwe activering gestart.</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedSavedSetupChanged" xml:space="preserve"><value>Het resultaat is niet bevestigd. De opgeslagen AI-configuratie is tijdens deze poging gewijzigd. Er wordt geen nieuwe activering gestart.</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedModelAlreadyConfigured" xml:space="preserve"><value>Het resultaat is niet bevestigd. Vóór deze poging was al een model geconfigureerd, dus de opgeslagen AI-configuratie kan het resultaat niet bevestigen. Er wordt geen nieuwe activering gestart.</value></data>
   <data name="Onboarding_AiSetup_AdminRequired" xml:space="preserve"><value>AI-installatie vereist een verbonden operator met beheerdersrechten. Voltooi de koppeling en vernieuw.</value></data>
   <data name="Onboarding_AiSetup_Failed" xml:space="preserve"><value>AI-installatie kan niet doorgaan. Controleer de Gateway-verbinding en vernieuw.</value></data>
   <data name="Onboarding_AiSetup_VerificationFailed" xml:space="preserve"><value>De controle van het geselecteerde model is mislukt. De installatie is niet voltooid.</value></data>

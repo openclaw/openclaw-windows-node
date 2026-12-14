@@ -485,6 +485,30 @@ public sealed class OnboardingAiPageTests(UIThreadFixture ui, ITestOutputHelper 
         }, configure: transport => transport.SetupIncomplete = true);
     }
 
+    [Fact]
+    public async Task SettledErrorWithoutRejection_CheckAgainWithAModelAlreadyConfigured_StaysUnconfirmedInCompanionsOwnWords()
+    {
+        await WithPageAsync(async (page, transport, completed) =>
+        {
+            transport.UnclassifiedActivationError = "Synthetic provider CLI was not found on PATH.";
+            await InvokeChoiceAsync(page);
+            var dialog = GetDialog(page);
+            await WaitAsync(() => Assert.IsType<InfoBar>(dialog.FindName("DialogError")).IsOpen &&
+                dialog.IsSecondaryButtonEnabled);
+            Invoke(DialogButton(dialog, "SecondaryButton"));
+            // The fixture's Gateway already had a model, so an unchanged saved setup cannot settle the attempt.
+            await WaitAsync(() => Assert.IsType<InfoBar>(GetDialog(page).FindName("DialogError")).Message
+                .Contains("already configured before this attempt"));
+            var message = Assert.IsType<InfoBar>(GetDialog(page).FindName("DialogError")).Message;
+            Assert.Contains("not confirmed", message);
+            // The explanation is the resource string alone, not the client's English diagnostic.
+            Assert.DoesNotContain("Do not start another setup operation", message);
+            Assert.Equal(0, completed());
+            Assert.Equal(1, transport.MethodCalls.Count(method => method == "openclaw.setup.activate.start"));
+            Assert.DoesNotContain("wizard.cancel", transport.MethodCalls);
+        });
+    }
+
     [Theory]
     [InlineData(ElementTheme.Light, 720)]
     [InlineData(ElementTheme.Dark, 720)]
