@@ -13,6 +13,7 @@ public sealed class WindowManagerRuntimeAnchorTests(UIThreadFixture ui)
 
     [Theory]
     [InlineData(0u)]          // shutdown or restart
+    [InlineData(0x80000000u)] // LOGOFF: ordinary sign-out
     [InlineData(0x00000001u)] // CLOSEAPP: restart or app servicing
     [InlineData(0x40000001u)] // CLOSEAPP | CRITICAL
     [InlineData(0x80000001u)] // CLOSEAPP | LOGOFF
