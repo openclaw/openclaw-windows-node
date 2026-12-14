@@ -317,8 +317,6 @@ public sealed class NodeService : IDisposable, IAsyncDisposable
         lock (_capabilitiesLock)
         {
         _capabilities.Clear();
-        if (OpenClaw.Connection.NodeConnector.LocalMcpDispatch(_nodeClient) is { } dispatch)
-            Register(dispatch);
 
         // System capability (notifications + command execution). The
         // "Run system tools" toggle gates the run/run.prepare commands

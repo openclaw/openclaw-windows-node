@@ -515,7 +515,6 @@ try {
     enabled = $true
     gatewayUrl = $url
     deviceId = $id
-    allowLocalMcp = $false
     nodeHost = @{ mcp = @{ servers = @{
         demo = @{
             url = 'http://127.0.0.1:18412/v1/mcp'
@@ -563,7 +562,6 @@ catalog is callable. Empty or missing acknowledgements grant no access.
 This uses a subset of Core's nodeHost.mcp.servers syntax. No wildcards,
 stdio, custom headers, or arbitrary endpoints are supported.
 
-Local MCP dispatch is off by default. Setting allowLocalMcp to true separately
-authorizes authenticated local MCP clients to invoke the same accepted tools
-while the node is connected. This does not grant those clients Gateway roles.
-Only opt in if all local MCP clients are trusted for those tools.
+Only the Gateway can invoke these tools. The local MCP listener omits the command
+and rejects direct calls because its clients cannot establish current Gateway
+permissions. Tools marked for app-only visibility are excluded even when selected.

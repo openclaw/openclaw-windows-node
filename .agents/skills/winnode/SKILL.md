@@ -213,13 +213,6 @@ Show a Windows toast notification.
 ```
 Returns `{ "sent": true }`. All fields optional except `body` in practice.
 
-### mcp.tools.call.v1
-
-Local discovery requires explicit `allowLocalMcp` and an attached Windows node.
-The paired node resolves `server` and `tool` against its acknowledged catalog
-and accepts an optional `arguments` object. Disconnect invalidates the accepted catalog. Do not send credentials, URLs or headers as arguments.
-See [node-hosted MCP setup](../../../docs/MCP_MODE.md#publish-local-mcp-tools-to-a-paired-gateway).
-
 ### system.run
 Execute canonical argv. Subject to the local exec approval policy at
 `%APPDATA%\OpenClawTray\exec-approvals.json`.

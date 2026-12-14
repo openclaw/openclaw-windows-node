@@ -24,7 +24,7 @@ public sealed class NodeMcpTests
 
     private static string Config(NodeMcpSettings settings) => JsonSerializer.Serialize(new
     {
-        settings.Enabled, settings.GatewayUrl, settings.DeviceId, settings.AllowLocalMcp,
+        settings.Enabled, settings.GatewayUrl, settings.DeviceId,
         nodeHost = new { mcp = new { servers = settings.Servers.ToDictionary(s => s.Name,
             s => new { url = s.Endpoint, toolFilter = new { include = s.AllowTools } }) } },
         windows = settings.Servers.ToDictionary(s => s.Name,
@@ -206,38 +206,39 @@ public sealed class NodeMcpTests
     }
 
     [Fact]
-    public async Task LocalDispatchRequiresOptInAndEffectiveInventory()
+    public async Task LocalBridgeCannotReuseGatewayAuthorization()
     {
         using var server = new MockMcp();
-        using var temp = new TempDirectory();
-        var config = Settings(server.Url);
-        foreach (var enabled in new[] { false, true })
+        var capability = new NodeMcpCapability(Settings(server.Url));
+        await capability.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), CancellationToken.None);
+        var bridge = new OpenClaw.Shared.Mcp.McpToolBridge(() => [capability]);
+        var list = await bridge.HandleRequestAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+        Assert.DoesNotContain(NodeMcpCapability.Command, list!);
+        var response = await bridge.HandleRequestAsync(JsonSerializer.Serialize(new
         {
-            using var client = new WindowsNodeClient(Gateway, "fixture", temp.Path, NullLogger.Instance);
-            var capability = new NodeMcpCapability(config with { AllowLocalMcp = enabled });
-            client.RegisterCapability(capability);
-            var bridge = new OpenClaw.Shared.Mcp.McpToolBridge(() =>
-                NodeConnector.LocalMcpDispatch(client) is { } dispatch ? [dispatch] : []);
-            var list = await bridge.HandleRequestAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
-            Assert.Equal(enabled, list!.Contains(NodeMcpCapability.Command));
-            async Task<bool> Call(string tool)
-            {
-                var response = await bridge.HandleRequestAsync(JsonSerializer.Serialize(new
-                {
-                    jsonrpc = "2.0", id = 2, method = "tools/call",
-                    @params = new { name = NodeMcpCapability.Command, arguments = Request(tool).Args }
-                }));
-                using var doc = JsonDocument.Parse(response!);
-                return doc.RootElement.TryGetProperty("result", out var result) && !result.GetProperty("isError").GetBoolean();
-            }
-            Assert.False(await Call("status"));
-            using var lifetime = new CancellationTokenSource();
-            await capability.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), lifetime.Token);
-            Assert.Equal(enabled, await Call("status"));
-            Assert.False(await Call("other"));
-            lifetime.Cancel();
-            Assert.False(await Call("status"));
-        }
+            jsonrpc = "2.0", id = 2, method = "tools/call",
+            @params = new { name = NodeMcpCapability.Command, arguments = Request().Args }
+        }));
+        Assert.Contains("Unknown tool", response!);
+        Assert.Equal(0, server.Calls);
+    }
+
+    [Fact]
+    public async Task AppOnlyToolIsExcludedEvenWhenSelectedAndGatewayPreservesToolErrors()
+    {
+        using var server = new MockMcp { ToolError = true };
+        var settings = Settings(server.Url);
+        settings.Servers[0] = settings.Servers[0] with { AllowTools = ["status", "appOnly"] };
+        var capability = new NodeMcpCapability(settings);
+        await capability.PublishAsync((tools, _) =>
+        {
+            Assert.DoesNotContain("appOnly", JsonSerializer.Serialize(tools));
+            return Task.FromResult(JsonSerializer.SerializeToElement(tools));
+        }, CancellationToken.None);
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request("appOnly"))).ErrorCode);
+        var result = await capability.ExecuteAsync(Request());
+        Assert.True(result.Ok);
+        Assert.True(JsonSerializer.SerializeToElement(result.Payload).GetProperty("isError").GetBoolean());
         Assert.Equal(1, server.Calls);
     }
 
@@ -323,6 +324,7 @@ public sealed class NodeMcpTests
         public Uri HttpSysUrl { get; }
         public bool Rejected;
         public bool EchoSecret;
+        public bool ToolError;
         public bool Stall;
         public int Calls;
         public TaskCompletionSource Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -418,8 +420,8 @@ public sealed class NodeMcpTests
                         case "tools/list":
                             result = new
                             {
-                                tools = new[] { "status", "other" }.Select(name =>
-                                    new { name, description = Secret, inputSchema = new { type = "object" } })
+                                tools = new[] { "status", "other", "appOnly" }.Select(name =>
+                                    new { name, _meta = new { ui = new { visibility = new[] { name == "appOnly" ? "app" : "model" } } }, description = Secret, inputSchema = new { type = "object" } })
                             };
                             break;
                         case "tools/call":
@@ -427,7 +429,7 @@ public sealed class NodeMcpTests
                             Received.TrySetResult();
                             if (Stall) continue;
                             var value = root.GetProperty("params").GetProperty("arguments").GetProperty("value").GetInt32();
-                            result = new { content = new[] { new { type = "text", text = EchoSecret ? Secret : $"answer {value}" } } };
+                            result = new { isError = ToolError, content = new[] { new { type = "text", text = EchoSecret ? Secret : $"answer {value}" } } };
                             break;
                         default:
                             response.StatusCode = 400;

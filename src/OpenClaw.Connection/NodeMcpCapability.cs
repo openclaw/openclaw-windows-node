@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using ModelContextProtocol.Client;
@@ -12,7 +13,7 @@ namespace OpenClaw.Connection;
 
 internal sealed record NodeMcpServer(string Name, Uri Endpoint, string ProtectedBearer, string[] AllowTools, int ProcessId, long StartedUtcTicks);
 
-internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string DeviceId, NodeMcpServer[] Servers, bool AllowLocalMcp = false)
+internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string DeviceId, NodeMcpServer[] Servers)
 {
     private sealed record Filter(string[] Include);
     private sealed record Server(Uri Url, Filter ToolFilter, bool Enabled = true);
@@ -20,7 +21,7 @@ internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string D
     private sealed record Host(Mcp Mcp);
     private sealed record Pin(string ProtectedBearer, int ProcessId, long StartedUtcTicks);
     private sealed record Config(bool Enabled, string GatewayUrl, string DeviceId, Host NodeHost,
-        Dictionary<string, Pin> Windows, bool AllowLocalMcp = false);
+        Dictionary<string, Pin> Windows);
 
     internal static NodeMcpSettings? Read(string identityPath, string gatewayUrl, string deviceId)
     {
@@ -63,14 +64,13 @@ internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string D
                     throw new InvalidDataException();
             }
         }
-        return active.Count == 0 ? null : new(true, gatewayUrl, deviceId, active.ToArray(), config.AllowLocalMcp);
+        return active.Count == 0 ? null : new(true, gatewayUrl, deviceId, active.ToArray());
     }
 }
 
 internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? callTimeout = null) : INodeCapability
 {
-    internal const string Command = "mcp.tools.call.v1";
-    internal bool AllowLocalMcp => settings.AllowLocalMcp;
+    internal const string Command = OpenClaw.Shared.Mcp.McpToolBridge.GatewayMcpCommand;
     public string Category => "mcp";
     public IReadOnlyList<string> Commands { get; } = [Command];
     public bool CanHandle(string command) => command == Command;
@@ -98,6 +98,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                         if (!server.AllowTools.Contains(group.Key, StringComparer.Ordinal) || group.Count() != 1)
                             continue;
                         var tool = group.Single().ProtocolTool;
+                        if (!VisibleToModel(tool.Meta)) continue;
                         var schema = tool.InputSchema;
                         if (schema.ValueKind != JsonValueKind.Object || !schema.TryGetProperty("type", out var type) ||
                             type.GetString() != "object" || Encoding.UTF8.GetByteCount(schema.GetRawText()) > 16384 ||
@@ -229,6 +230,15 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                 await content.LoadIntoBufferAsync(ct);
             return await base.SendAsync(request, ct);
         }
+    }
+
+    private static bool VisibleToModel(JsonObject? meta)
+    {
+        if (meta?["ui"] is not { } ui) return true;
+        if (ui is not JsonObject metadata) return false;
+        if (!metadata.TryGetPropertyValue("visibility", out var visibility)) return true;
+        return visibility is JsonArray audiences && audiences.Any(a =>
+            a is JsonValue value && value.TryGetValue<string>(out var audience) && audience == "model");
     }
 
     private static async Task<T> WithClientAsync<T>(NodeMcpServer server,

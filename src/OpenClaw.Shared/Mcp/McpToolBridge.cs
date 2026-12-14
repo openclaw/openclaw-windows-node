@@ -24,6 +24,9 @@ public class McpToolBridge
     private const int MaxPendingCancellations = 1_024;
     private const int MaxRecentCompletions = 1_024;
 
+    // Only the Gateway can check current node tool policy on each request.
+    public const string GatewayMcpCommand = "mcp.tools.call.v1";
+
     private readonly Func<IReadOnlyList<INodeCapability>> _capabilityProvider;
     private readonly IOpenClawLogger _logger;
     private readonly string _serverName;
@@ -270,6 +273,7 @@ public class McpToolBridge
         {
             foreach (var cmd in cap.Commands)
             {
+                if (string.Equals(cmd, GatewayMcpCommand, StringComparison.OrdinalIgnoreCase)) continue;
                 tools.Add(new
                 {
                     name = cmd,
@@ -327,8 +331,6 @@ public class McpToolBridge
             "Execute approved canonical argv through MXC on supported Windows. Positively unsupported Windows runs uncontained with a persistent warning; sandbox file/network/clipboard/UI restrictions are not enforced. Unknown/failed probes, missing SDK components, policy or spawn errors never downgrade. Args: command (string[] argv, required), rawCommand (string, optional display metadata), cwd (string, must be inside effective grants when contained; omitted uses private scratch), timeoutMs (int, default 30000). Non-empty custom env is not supported. Shell commands name their wrapper explicitly, for example [\"cmd.exe\",\"/d\",\"/s\",\"/c\",\"echo hello\"]. Contained Balanced reads the OS user profile and resolved redirected personal folders; Open reads/writes that same scope. Protected roots are excluded; whole drives and other users are not granted. External projects and selected write exceptions need explicit Custom grants. Every mode retains approvals, prelaunch revalidation, bounded output and deadlines. Unsupported contained policy or unresolved required roots is a tool error. Exited commands return { stdout, stderr, exitCode, timedOut, success, durationMs }. Cancellation terminates the owned process; settings affect new commands only.",
         ["system.run.prepare"] =
             "Pre-flight a system.run invocation: returns the parsed execution plan (argv, cwd, rawCommand, agentId, sessionKey) without running anything. The gateway uses this to build its approval context before the actual run.",
-        ["mcp.tools.call.v1"] =
-            "Call an explicitly shared tool in the connected node's accepted MCP catalog. Args: server, tool, optional arguments object. Never supply credentials or URLs.",
         ["system.which"] =
             "Resolve executable names to absolute paths by searching PATH (PATHEXT-aware on Windows). Args: bins (string[], required). Returns { bins: { name: resolvedPath, ... } } including only names that were found.",
         ["system.execApprovals.get"] =
@@ -522,7 +524,7 @@ public class McpToolBridge
         INodeCapability? capability = null;
         foreach (var c in caps)
         {
-            if (!c.CanHandle(name)) continue;
+            if (string.Equals(name, GatewayMcpCommand, StringComparison.OrdinalIgnoreCase) || !c.CanHandle(name)) continue;
             capability = c;
             break;
         }
