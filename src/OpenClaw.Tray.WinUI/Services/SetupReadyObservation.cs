@@ -89,7 +89,9 @@ internal sealed class SetupReadyObservation : IDisposable
         if (_disposed) return;
         if (!_binding.ObserveConfiguration(args))
         {
-            ReportInvalidation("the Gateway configuration revision changed after verification");
+            ReportInvalidation(_binding.MatchesConfiguration(args)
+                ? "readiness was already withdrawn; the Gateway configuration revision is unchanged"
+                : "the Gateway configuration revision changed after verification");
             _invalidated();
         }
     }
