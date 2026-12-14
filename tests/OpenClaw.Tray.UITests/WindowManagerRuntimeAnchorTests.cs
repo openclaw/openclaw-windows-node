@@ -17,7 +17,7 @@ public sealed class WindowManagerRuntimeAnchorTests(UIThreadFixture ui)
     [InlineData(0x40000001u)] // CLOSEAPP | CRITICAL
     [InlineData(0x80000001u)] // CLOSEAPP | LOGOFF
     [InlineData(0xC0000001u)] // CLOSEAPP | CRITICAL | LOGOFF
-    public async Task RuntimeAnchor_ReportsSessionEndRequestsAndCancellationWithoutVetoing(uint reason)
+    public async Task RuntimeAnchor_ReportsSessionEndRequestsAndOutcomesWithoutVetoing(uint reason)
     {
         await ui.RunOnUIAsync(async () =>
         {
@@ -45,6 +45,12 @@ public sealed class WindowManagerRuntimeAnchorTests(UIThreadFixture ui)
                 Assert.True(next.IsCompletedSuccessfully);
                 SendMessageW(hwnd, 0x0016, 0, flags);
                 Assert.False(signal.IsSessionEnding);
+
+                var afterCancellation = signal.WhenSessionEnding;
+                Assert.False(afterCancellation.IsCompleted);
+                SendMessageW(hwnd, 0x0016, 1, flags); // WM_ENDSESSION(TRUE)
+                Assert.True(afterCancellation.IsCompletedSuccessfully);
+                Assert.True(signal.IsSessionEnding);
             }
             finally
             {
