@@ -38,6 +38,11 @@ public sealed class AppSurfaceOwnershipContractTests
             "_windowManager?.InitializeRuntimeAnchor()",
             "_trayController.Initialize()");
         AssertInOrder(
+            app,
+            "InitializeTrayIcon();",
+            "InitializeServiceProvider(_windowManager.SessionEnding);",
+            "StartLocalAiRouterInBackground();");
+        AssertInOrder(
             shutdown,
             "\"window manager\"",
             "\"tray menu window\"",
