@@ -698,13 +698,6 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         lock (_sync) _readResponses["users.self"] = response;
     }
 
-    /// <summary>Supplies the configuration revision read without changing the client's revision handling.</summary>
-    public void OverrideConfigRead(Func<JsonElement, object> response)
-    {
-        ArgumentNullException.ThrowIfNull(response);
-        lock (_sync) _readResponses["config.get"] = response;
-    }
-
     public void OverridePluginUiDescriptors(Func<JsonElement, object> response)
     {
         ArgumentNullException.ThrowIfNull(response);

@@ -89,12 +89,16 @@ internal sealed class SetupReadyObservation : IDisposable
         if (_disposed) return;
         if (!_binding.ObserveConfiguration(args))
         {
-            ReportInvalidation(_binding.MatchesConfiguration(args)
-                ? "readiness was already withdrawn; the Gateway configuration revision is unchanged"
-                : "the Gateway configuration revision changed after verification");
+            ReportInvalidation(ConfigurationInvalidationReason(_binding, args));
             _invalidated();
         }
     }
+
+    // A matching revision means another check already withdrew the proof. Any other read cannot confirm it.
+    internal static string ConfigurationInvalidationReason(SetupNativeReadyBinding binding, System.Text.Json.JsonElement config) =>
+        binding.MatchesConfiguration(config)
+            ? "readiness was already withdrawn; the Gateway configuration revision is unchanged"
+            : "the Gateway configuration revision changed or could not be verified";
 
     private void OnConfigurationChanged(object? sender, EventArgs args)
     {

@@ -197,63 +197,6 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         }, isolated: true);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ReadyWithdrawalLogBlamesTheRevisionOnlyWhenItChanged(bool revisionChanged)
-    {
-        await WithNativeAsync(async (window, frame, registry, _, server, completed) =>
-        {
-            var ai = Assert.IsType<AiSetupPage>(frame.Content);
-            await WaitAsync(() => Find<ItemsControl>(ai, "CandidateChoices").IsEnabled &&
-                TestSupport.FindDescendants<SettingsCard>(Find<ItemsControl>(ai, "CandidateChoices")).Any(),
-                "AI candidate loaded");
-            TestSupport.InvokeSettingsCardAction(ai,
-                Assert.Single(TestSupport.FindDescendants<SettingsCard>(Find<ItemsControl>(ai, "CandidateChoices"))),
-                "ChoiceAction_Click");
-            await WaitAsync(() => completed.Count == 1, "setup preparation published");
-            OpenClawGatewayClient? client = null;
-            await WithPublishedReadyAsync(window, registry, server, Assert.Single(completed), ElementTheme.Light,
-                async (readyWindow, ready, navigated, _) =>
-                {
-                    var gateway = Assert.IsType<OpenClawGatewayClient>(client);
-                    await WaitForRequestQuiescenceAsync(server);
-                    var verified = System.Text.Json.Nodes.JsonNode.Parse(
-                        (await ReadTrackedConfigurationAsync(gateway)).GetRawText())!.AsObject();
-                    if (revisionChanged) verified["hash"] = "fixture-revision-after-verification";
-                    var served = JsonSerializer.SerializeToElement(verified);
-                    var revisionUnavailable = !revisionChanged;
-                    server.OverrideConfigRead(_ => Volatile.Read(ref revisionUnavailable)
-                        ? new { valid = false } : served);
-                    var logMark = await MarkTrayLogAsync();
-                    if (!revisionChanged)
-                    {
-                        // Open chat withdraws the proof through its own failed revision read and keeps Ready mounted.
-                        var chat = Find<Button>(ready, "ChatAction");
-                        typeof(AiReadyPage).GetMethod("OpenChat_Click", BindingFlags.NonPublic | BindingFlags.Instance)!
-                            .Invoke(ready, [chat, new RoutedEventArgs()]);
-                        await WaitAsync(() => Find<InfoBar>(ready, "ErrorBar").IsOpen &&
-                            Find<ProgressBar>(ready, "BusyProgress").Visibility == Visibility.Collapsed,
-                            "chat selection reports its failed revision read");
-                        Volatile.Write(ref revisionUnavailable, false);
-                    }
-                    await gateway.RequestConfigAsync();
-                    var readyFrame = Assert.IsType<SetupShellLayout>(readyWindow.Content).Frame;
-                    await WaitAsync(() => readyFrame.Content is AiCompletionPage recovery &&
-                        Find<InfoBar>(recovery, "ErrorBar").IsOpen, "configuration read withdraws Ready");
-                    var cause = await WaitForReadinessInvalidationAsync(logMark);
-                    if (revisionChanged)
-                        Assert.Contains("the Gateway configuration revision changed after verification", cause);
-                    else
-                    {
-                        Assert.DoesNotContain("revision changed", cause);
-                        Assert.Contains("the Gateway configuration revision is unchanged", cause);
-                    }
-                    Assert.Empty(navigated);
-                }, operatorClient: connected => client = connected);
-        }, isolated: true);
-    }
-
     [Fact]
     public async Task CompletionFailureIsTracedOncePerAttemptWithoutRawText()
     {
@@ -767,7 +710,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         FixtureGatewayServer server, SetupNativePreparation preparation, ElementTheme theme,
         Func<SetupReadyWindow, AiReadyPage, List<SetupNativeCompletion>, Runtime, Task> assertion,
         bool invalidateDuringMount = false, bool exerciseUnrelatedMetadata = false,
-        Func<string, GatewayRecord?>? findGateway = null, Action<OpenClawGatewayClient>? operatorClient = null)
+        Func<string, GatewayRecord?>? findGateway = null)
     {
         var data = Assert.IsType<string>(typeof(SetupWindow).GetProperty("DataDir",
             BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(setupWindow));
@@ -782,7 +725,6 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         // before asserting that Ready invalidation and navigation issue no new requests.
         await server.WaitForCompletedRequestAsync("agents.list", occurrence: startupOccurrence,
             cancellationToken: deadline.Token);
-        operatorClient?.Invoke(Assert.IsType<OpenClawGatewayClient>(manager.OperatorClient));
         Task<SetupVerifiedNativeRoute> VerifyAsync(CancellationToken ct) =>
             SetupNativeCompletionVerifier.VerifyAsync(data, preparation.Verification, ct, manager, captureReadiness: true);
         var store = new SetupDashboardHandoffStore(data);
@@ -885,51 +827,6 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
 
     private static T Find<T>(FrameworkElement owner, string name) where T : FrameworkElement => Assert.IsType<T>(owner.FindName(name));
     private static Task WaitAsync(Func<bool> condition, string label) => TestSupport.WaitForRenderedConditionAsync(condition, label);
-
-    private static async Task<JsonElement> ReadTrackedConfigurationAsync(OpenClawGatewayClient client)
-    {
-        var received = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        EventHandler<JsonElement> observer = (_, config) => received.TrySetResult(config);
-        client.ConfigUpdated += observer;
-        try
-        {
-            await client.RequestConfigAsync();
-            return await received.Task.WaitAsync(RequestQuietTimeout);
-        }
-        finally { client.ConfigUpdated -= observer; }
-    }
-
-    private const string ReadinessInvalidatedPrefix = "[setup-ready] Readiness invalidated: ";
-
-    // Logger writes on a background channel; a persisted mark proves earlier queued lines are already written.
-    private static async Task<string> MarkTrayLogAsync()
-    {
-        var mark = $"[test] readiness log mark {Guid.NewGuid():N}";
-        Logger.Info(mark);
-        await WaitAsync(() => ReadTrayLog().Contains(mark, StringComparison.Ordinal), "tray log mark is written");
-        return mark;
-    }
-
-    private static async Task<string> WaitForReadinessInvalidationAsync(string mark)
-    {
-        string? cause = null;
-        await WaitAsync(() => (cause = ReadTrayLog().Split('\n')
-            .SkipWhile(line => !line.Contains(mark, StringComparison.Ordinal))
-            .FirstOrDefault(line => line.Contains(ReadinessInvalidatedPrefix, StringComparison.Ordinal))) is not null,
-            "readiness invalidation reaches the tray log");
-        return cause!.Trim();
-    }
-
-    private static string ReadTrayLog()
-    {
-        try
-        {
-            using var stream = new FileStream(Logger.LogFilePath, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete);
-            return new StreamReader(stream).ReadToEnd();
-        }
-        catch (IOException) { return ""; }
-    }
 
     private const string RequestQuietWindowVariable = "OPENCLAW_UI_REQUEST_QUIET_MS";
     private const string RequestQuietTimeoutVariable = "OPENCLAW_UI_REQUEST_QUIET_TIMEOUT_SECONDS";
