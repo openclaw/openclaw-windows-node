@@ -238,7 +238,7 @@ public sealed class LocalAiModelSwitcherTests
     }
 
     [Fact]
-    public async Task InklingCatalogTarget_PreparesWithItsOwnRuntime()
+    public async Task InklingCatalogTarget_PreparesWithTheStandardRuntime()
     {
         using var fixture = await Fixture.CreateAsync();
 
@@ -247,7 +247,7 @@ public sealed class LocalAiModelSwitcherTests
 
         Assert.False(target.RequiresForce);
         Assert.Equal("inkling-2-mini-ud-q4-k-xl", target.Plan.Model.Id);
-        Assert.Equal("b13075-cuda13.5-x64", target.Plan.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.X64RuntimeId, target.Plan.Runtime.Id);
         Assert.Equal("ctx-131072-q8_0", target.Plan.Profile.Id);
         Assert.Equal(0, fixture.Acquirer.Installs);
         Assert.Empty(fixture.Runtime.Calls);

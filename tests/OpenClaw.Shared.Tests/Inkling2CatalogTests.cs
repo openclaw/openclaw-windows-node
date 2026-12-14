@@ -98,7 +98,8 @@ public class Inkling2CatalogTests
         Assert.True(model.SupportsVision);
         Assert.False(model.IsDefault);
         Assert.True(model.IsExplicitAlternative);
-        Assert.Equal(LlamaRuntimeCatalog.Cuda135RuntimeFamily, model.RuntimeFamily);
+        // The same llama.cpp runtime as every other standard catalog model.
+        Assert.Equal(LlamaRuntimeCatalog.Find(System.Runtime.InteropServices.Architecture.X64)!.Family, model.RuntimeFamily);
         Assert.Equal(LocalModelReasoningProfile.Qwen38, model.ReasoningProfile);
         Assert.Equal(0, model.MinimumSystemMemoryBytes);
         // Per destination: the weights and projector rounded up to whole GiB.

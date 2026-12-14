@@ -164,7 +164,6 @@ public static partial class LocalModelCatalog
         IsExplicitAlternative: true,
         SupportsVision: true,
         RecommendationPriority: recommendationPriority,
-        RuntimeFamily: LlamaRuntimeCatalog.Cuda135RuntimeFamily,
         // The embedded chat template (tokenizer.chat_template) maps reasoning_effort
         // through none, minimal, low, medium, high, xhigh and max and rejects anything
         // else. The Qwen3.8 vocabulary (none, low, medium, high) is a subset of that.

@@ -153,8 +153,6 @@ public static class LocalInferenceSelector
                 // THIS Spark run", so the recipe is only valid on the Spark that
                 // produced it, never on some other GPU eligibility might rank higher.
                 (model, profile) = defaultSparkPick.Value;
-                // The recipe runs on its model's runtime (Inkling 2 Mini needs the CUDA 13.5 build).
-                runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily) ?? runtime;
                 boundGpuStableId = sparkGpu!.StableId;
             }
             else

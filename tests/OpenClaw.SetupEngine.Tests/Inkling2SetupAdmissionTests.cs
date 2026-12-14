@@ -10,7 +10,7 @@ namespace OpenClaw.SetupEngine.Tests;
 /// <summary>
 /// Setup admission for Inkling 2 Mini: the hardware step picks NVIDIA's 16 GB recipe on a
 /// 16 GiB discrete GPU (at the 64K fallback profile) and on the 32 GB RTX Spark (at the
-/// recipe's 128K profile), both on the CUDA 13.5 runtime.
+/// recipe's 128K profile), both on the standard llama.cpp runtime.
 /// </summary>
 public class Inkling2SetupAdmissionTests
 {
@@ -34,7 +34,7 @@ public class Inkling2SetupAdmissionTests
         LocalInferencePlan plan = context.LocalAiEligibility!.Plan!;
         Assert.Equal("inkling-2-mini-ud-iq3-xxs", plan.Model.Id);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Default, plan.ModelSelectionOrigin);
-        Assert.Equal("b13075-cuda13.5-x64", plan.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.X64RuntimeId, plan.Runtime.Id);
         Assert.Equal("ctx-65536-q8_0", plan.Profile.Id);
         Assert.Equal("ctx-65536-q8_0", config.LocalAi.SelectedProfileId);
         Assert.Equal("GPU-discrete", context.LocalAiEligibility.SelectedGpu!.StableId);
@@ -60,7 +60,7 @@ public class Inkling2SetupAdmissionTests
         LocalInferencePlan plan = context.LocalAiEligibility!.Plan!;
         Assert.Equal("inkling-2-mini-ud-iq3-xxs", plan.Model.Id);
         Assert.Equal(expectedOrigin, plan.ModelSelectionOrigin);
-        Assert.Equal("b13075-cuda13.5-arm64", plan.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Arm64RuntimeId, plan.Runtime.Id);
         Assert.Equal("ctx-131072-q8_0", plan.Profile.Id);
         // The SKU recipe is bound to the Spark that produced it.
         Assert.Equal("GPU-spark", plan.BoundGpuStableId);

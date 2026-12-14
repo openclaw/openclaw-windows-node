@@ -109,16 +109,15 @@ public sealed class LocalAiInkling2RuntimeTests
         var paths = new LocalAiPaths(temp.Path);
         LocalAiResolvedInstall install = Resolve(paths, Manifest(temp, modelId, architecture, context));
         string expectedRuntimeId = architecture == "x64"
-            ? "b13075-cuda13.5-x64"
-            : "b13075-cuda13.5-arm64";
+            ? LlamaRuntimeCatalog.X64RuntimeId
+            : LlamaRuntimeCatalog.Arm64RuntimeId;
 
         LocalInferencePlan plan = LlamaServerRouterConfiguration.ResolveInstalledPlan(install);
 
         Assert.Same(LocalModelCatalog.Find(modelId), plan.Model);
         Assert.Equal(expectedRuntimeId, plan.Runtime.Id);
         Assert.Same(LlamaRuntimeCatalog.FindInstalled(expectedRuntimeId), plan.Runtime);
-        Assert.Equal("llama.cpp-cuda13.5", plan.Runtime.Family);
-        Assert.Equal("b13075", plan.Runtime.ReleaseTag);
+        Assert.Equal(LlamaRuntimeCatalog.ReleaseTag, plan.Runtime.ReleaseTag);
         // The recorded profile is kept as is, never re-selected from the catalog.
         Assert.Equal($"ctx-{context}-q8_0", plan.Profile.Id);
         Assert.Equal(context, plan.Profile.ContextTokens);
@@ -160,30 +159,6 @@ public sealed class LocalAiInkling2RuntimeTests
         InvalidDataException error = Assert.Throws<InvalidDataException>(
             () => LlamaServerRouterConfiguration.ResolveInstalledPlan(install));
         Assert.Contains("qualified catalog profile", error.Message, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData(Iq3Xxs, "x64")]
-    [InlineData(Q4KXl, "arm64")]
-    public void Receipt_RejectsTheStableRuntimeFamily(string modelId, string architecture)
-    {
-        using var temp = new TempDirectory("inkling2-stable-runtime-");
-        var paths = new LocalAiPaths(temp.Path);
-        LlamaRuntimeVariant stable = LlamaRuntimeCatalog.Find(ToArchitecture(architecture))!;
-        Assert.NotEqual("b13075", stable.ReleaseTag);
-        LocalAiInstallManifest manifest = Manifest(temp, modelId, architecture, 131072) with
-        {
-            EngineVersion = stable.ReleaseTag,
-            RuntimeId = stable.Id,
-            ExecutablePath = Path.Combine("engines", stable.Id, LlamaRuntimeCatalog.ServerExecutableName),
-            RuntimeAssets = stable.Artifacts.Select(Receipt).ToImmutableArray(),
-        };
-        LocalAiResolvedInstall install = Resolve(paths, manifest);
-
-        InvalidDataException error = Assert.Throws<InvalidDataException>(
-            () => LlamaServerRouterConfiguration.ResolveInstalledPlan(install));
-        Assert.Contains("runtime family", error.Message, StringComparison.Ordinal);
-        Assert.Throws<InvalidDataException>(() => LlamaServerRouterConfiguration.Build(paths, install));
     }
 
     [Theory]

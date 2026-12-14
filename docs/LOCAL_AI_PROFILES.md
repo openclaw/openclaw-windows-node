@@ -196,17 +196,14 @@ So both reserves hold. The larger reserve keeps more room for a discrete GPU
 that also drives the display, so a 16 GB card runs 65,536 tokens, while the
 32 GB RTX Spark and 24 GB cards run 131,072.
 
-Inkling 2 Mini runs on the [CUDA 13.5 runtime](#cuda-135-runtime).
-
-## CUDA 13.5 runtime
-
-Inkling 2 Mini runs on a pinned llama.cpp runtime, official release b13075
-(commit `c0bdc415ba4e845d6d26dc952148a2be50bd4201`) built for CUDA 13.5: x64
-for discrete GPUs, ARM64 for RTX Spark. b13075 is the release NVIDIA's 16 GB
+Inkling 2 Mini runs on the same pinned llama.cpp runtime as the other standard
+catalog models: official release b13075 (commit
+`c0bdc415ba4e845d6d26dc952148a2be50bd4201`) built for CUDA 13.5, x64 for
+discrete GPUs and ARM64 for RTX Spark. b13075 is the release NVIDIA's 16 GB
 recipe names. NVIDIA's 24 GB recipe names a b12949 build with a CUDA 13.4
 preview patch; Local AI runs that recipe on the official b13075 release too,
 and its UD-Q4_K_XL install and inference were checked on that build on an RTX
-Spark. The other catalog models keep their existing runtime (b13001).
+Spark.
 
 Inkling 2 Mini qualifies like any other model, with no extra driver check:
 Local AI checks that the driver supports CUDA 13 (driver 615 or newer is the

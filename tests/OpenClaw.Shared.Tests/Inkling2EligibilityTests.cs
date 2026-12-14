@@ -6,9 +6,8 @@ using RuntimeArchitecture = System.Runtime.InteropServices.Architecture;
 namespace OpenClaw.Shared.Tests;
 
 /// <summary>
-/// Eligibility for the Inkling 2 Mini runtime, which is built against CUDA 13.5 and runs under
-/// CUDA minor version compatibility on any CUDA 13 driver, so it follows the same major-version
-/// rule as every other runtime.
+/// Eligibility for Inkling 2 Mini on the standard llama.cpp runtime, which runs under CUDA minor
+/// version compatibility on any CUDA 13 driver.
 /// </summary>
 public class Inkling2EligibilityTests
 {
@@ -33,8 +32,8 @@ public class Inkling2EligibilityTests
         Assert.Equal(modelId, result.Plan?.Model.Id);
         Assert.Equal(
             architecture == RuntimeArchitecture.Arm64
-                ? LlamaRuntimeCatalog.Cuda135Arm64RuntimeId
-                : LlamaRuntimeCatalog.Cuda135X64RuntimeId,
+                ? LlamaRuntimeCatalog.Arm64RuntimeId
+                : LlamaRuntimeCatalog.X64RuntimeId,
             result.Plan?.Runtime.Id);
     }
 
@@ -44,13 +43,12 @@ public class Inkling2EligibilityTests
     [InlineData(12, false)]
     public void InklingRuntime_NeedsOnlyTheCudaMajorVersion(int cudaMajor, bool expected)
     {
-        LlamaRuntimeVariant runtime = LlamaRuntimeCatalog.Find(RuntimeArchitecture.X64, LlamaRuntimeCatalog.Cuda135RuntimeFamily)!;
+        LlamaRuntimeVariant runtime = LlamaRuntimeCatalog.Find(
+            RuntimeArchitecture.X64,
+            LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId)!.RuntimeFamily)!;
         GpuInfo gpu = Discrete(32 * GiB, cudaMajor);
 
         Assert.Equal(expected, LocalInferenceQualificationPolicy.HasRuntimePrerequisites(gpu, runtime));
-        Assert.Equal(
-            LocalInferenceQualificationPolicy.HasRuntimePrerequisites(gpu, LlamaRuntimeCatalog.Find(RuntimeArchitecture.X64)!),
-            LocalInferenceQualificationPolicy.HasRuntimePrerequisites(gpu, runtime));
     }
 
     [Fact]
@@ -89,7 +87,7 @@ public class Inkling2EligibilityTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
         Assert.Equal("ctx-65536-q8_0", result.Plan?.Profile.Id);
-        Assert.Equal(LlamaRuntimeCatalog.Cuda135X64RuntimeId, result.Plan?.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.X64RuntimeId, result.Plan?.Runtime.Id);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Explicit, result.Plan?.ModelSelectionOrigin);
         Assert.Equal(0, result.RequiredDiskBytes);
     }
@@ -105,7 +103,7 @@ public class Inkling2EligibilityTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal("ctx-131072-q8_0", result.Plan?.Profile.Id);
         Assert.Equal(SparkId, result.Plan?.BoundGpuStableId);
-        Assert.Equal(LlamaRuntimeCatalog.Cuda135Arm64RuntimeId, result.Plan?.Runtime.Id);
+        Assert.Equal(LlamaRuntimeCatalog.Arm64RuntimeId, result.Plan?.Runtime.Id);
     }
 
     private static HostHardwareInfo InklingHost(RuntimeArchitecture architecture, bool spark) =>
