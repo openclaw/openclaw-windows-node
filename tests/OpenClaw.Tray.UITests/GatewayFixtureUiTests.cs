@@ -719,14 +719,23 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 AutomationElementIdentifiers.NotificationEvent, window, TreeScope.Subtree, collect);
             try
             {
+                AutomationElement? confirmation = null;
+                var repeated = false;
                 toggle.Toggle();
-                await WaitUiAsync(run, () => FindById(run, "SavedInfoBar") is { Current.IsOffscreen: false },
-                    "first save confirmation");
-                await WaitUiAsync(run, () => notices.Count >= 1, "first save announcement");
-                Assert.True(setting.Current.HasKeyboardFocus);
-
-                toggle.Toggle();
-                await WaitUiAsync(run, () => notices.Count >= 2, "repeat save announcement");
+                // The confirmation hides after 1.5 seconds. Repeat the save in the
+                // poll that sees it, so the second change lands while it is open.
+                await WaitUiAsync(run, () =>
+                {
+                    confirmation = FindById(run, "SavedInfoBar");
+                    if (confirmation is not { Current.IsOffscreen: false })
+                        return false;
+                    if (!repeated)
+                    {
+                        repeated = true;
+                        toggle.Toggle();
+                    }
+                    return notices.Count >= 2;
+                }, "repeat save while the confirmation stays open");
                 var saved = notices.ToArray();
                 Assert.Equal(2, saved.Length);
                 Assert.Equal("InfoBarOpenedActivityId", saved[0].ActivityId);
@@ -734,7 +743,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
                 Assert.Equal("OpenClawActionResult", saved[1].ActivityId);
                 Assert.Equal(AutomationNotificationKind.ActionCompleted, saved[1].NotificationKind);
                 Assert.True(setting.Current.HasKeyboardFocus);
-                Assert.False(FindById(run, "SavedInfoBar")!.Current.IsOffscreen);
+                Assert.False(confirmation!.Current.IsOffscreen);
             }
             finally
             {
