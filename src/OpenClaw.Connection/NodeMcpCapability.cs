@@ -75,16 +75,51 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
     public IReadOnlyList<string> Commands { get; } = [Command];
     public bool CanHandle(string command) => command == Command;
 
-    private sealed record Catalog(HashSet<(string Server, string Tool)> Allowed, CancellationToken Lifetime, Task<HashSet<(string, string)>> Accepted,
-        Func<CancellationToken, Task<HashSet<(string, string)>>> Refresh);
+    private sealed class Catalog(Dictionary<(string Server, string Tool), object> descriptors,
+        Func<object[], CancellationToken, Task<JsonElement>> publish, CancellationToken lifetime)
+    {
+        private readonly SemaphoreSlim _updates = new(0, 1);
+
+        public async Task PublishInitialAsync()
+        {
+            try { await publish(descriptors.Values.ToArray(), lifetime); }
+            finally { _updates.Release(); }
+        }
+
+        public CancellationToken Lifetime => lifetime;
+
+        public async Task<bool> UpdateAsync(CancellationToken token, (string Server, string Tool) target, bool retire = false)
+        {
+            await _updates.WaitAsync(token);
+            try
+            {
+                if (!descriptors.ContainsKey(target)) return false;
+                if (retire) descriptors.Remove(target);
+                var effective = await publish(descriptors.Values.ToArray(), token);
+                return !retire && effective.ValueKind == JsonValueKind.Array &&
+                    effective.EnumerateArray().Any(d => IsApproved(d, target));
+            }
+            finally
+            {
+                _updates.Release();
+            }
+        }
+
+        private static bool IsApproved(JsonElement descriptor, (string Server, string Tool) target) =>
+            descriptor.ValueKind == JsonValueKind.Object &&
+            Matches(descriptor, "pluginId", "node-mcp") && Matches(descriptor, "command", Command) &&
+            Matches(descriptor, "name", $"{target.Server}_{target.Tool}") &&
+            descriptor.TryGetProperty("mcp", out var mcp) && mcp.ValueKind == JsonValueKind.Object &&
+            Matches(mcp, "server", target.Server) && Matches(mcp, "tool", target.Tool);
+    }
+
     private Catalog? _catalog;
 
     internal async Task PublishAsync(Func<object[], CancellationToken, Task<JsonElement>> publish, CancellationToken lifetime)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        var allowed = new HashSet<(string, string)>();
-        List<object> tools = [];
+        var tools = new Dictionary<(string, string), object>();
         foreach (var server in settings.Servers)
         {
             if (timeout.IsCancellationRequested)
@@ -103,9 +138,9 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                         var schema = tool.InputSchema;
                         if (schema.ValueKind != JsonValueKind.Object || !schema.TryGetProperty("type", out var type) ||
                             type.GetString() != "object" || Encoding.UTF8.GetByteCount(schema.GetRawText()) > 16384 ||
-                            ContainsCredential(schema, secret) || !allowed.Add((server.Name, tool.Name)))
+                            ContainsCredential(schema, secret))
                             continue;
-                        tools.Add(new
+                        tools.Add((server.Name, tool.Name), new
                         {
                             pluginId = "node-mcp",
                             name = $"{server.Name}_{tool.Name}",
@@ -124,40 +159,9 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
             }
         }
         lifetime.ThrowIfCancellationRequested();
-        // An invocation can arrive immediately behind the ACK on the receive loop.
-        var accepted = new TaskCompletionSource<HashSet<(string, string)>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var descriptors = tools.ToArray();
-        async Task<HashSet<(string, string)>> Refresh(CancellationToken token)
-        {
-            var effective = await publish(descriptors, token);
-            var approved = new HashSet<(string, string)>();
-            if (effective.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var descriptor in effective.EnumerateArray())
-                {
-                    if (descriptor.ValueKind != JsonValueKind.Object ||
-                        !descriptor.TryGetProperty("mcp", out var mcp) || mcp.ValueKind != JsonValueKind.Object ||
-                        !mcp.TryGetProperty("server", out var server) || server.ValueKind != JsonValueKind.String ||
-                        !mcp.TryGetProperty("tool", out var tool) || tool.ValueKind != JsonValueKind.String)
-                        continue;
-                    var target = (server.GetString()!, tool.GetString()!);
-                    if (allowed.Contains(target) && Matches(descriptor, "pluginId", "node-mcp") &&
-                        Matches(descriptor, "command", Command) && Matches(descriptor, "name", $"{target.Item1}_{target.Item2}"))
-                        approved.Add(target);
-                }
-            }
-            return approved;
-        }
-
-        Volatile.Write(ref _catalog, new Catalog(allowed, lifetime, accepted.Task, Refresh));
-        try
-        {
-            accepted.SetResult(await Refresh(lifetime));
-        }
-        finally
-        {
-            accepted.TrySetResult([]);
-        }
+        var catalog = new Catalog(tools, publish, lifetime);
+        Volatile.Write(ref _catalog, catalog);
+        await catalog.PublishInitialAsync();
     }
 
     private static bool Matches(JsonElement descriptor, string key, string expected) =>
@@ -171,6 +175,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         NodeInvokeResponse Fail(string code) => new() { Id = request.Id, ErrorCode = code, Error = code switch
         {
             "TIMEOUT" => "MCP timed out. Check the local server before retrying.",
+            "MCP_RESULT_WITHHELD" => "The tool ran but its result was withheld. Check for sensitive or oversized output before retrying.",
             "MCP_TOOL_ERROR" => "Check the local MCP server identity, credentials and response.",
             "PERMISSION_DENIED" => "Check the local tool filter and the Gateway accepted catalog.",
             _ => code
@@ -184,7 +189,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
 
         var catalog = Volatile.Read(ref _catalog);
         var target = (name.GetString()!, tool.GetString()!);
-        if (catalog is null || catalog.Lifetime.IsCancellationRequested || !catalog.Allowed.Contains(target))
+        if (catalog is null || catalog.Lifetime.IsCancellationRequested)
             return Fail("PERMISSION_DENIED");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, catalog.Lifetime);
@@ -192,14 +197,21 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         try
         {
             // A live Gateway can withdraw tools without revoking the node command or closing the socket.
-            if (!(await catalog.Accepted.WaitAsync(timeout.Token)).Contains(target) ||
-                !(await catalog.Refresh(timeout.Token)).Contains(target) ||
+            if (!await catalog.UpdateAsync(timeout.Token, target) ||
                 !ReferenceEquals(catalog, Volatile.Read(ref _catalog)))
                 return Fail("PERMISSION_DENIED");
 
             var server = settings.Servers.Single(s => s.Name == target.Item1);
             return await WithClientAsync(server, async (client, secret, ct) =>
             {
+                var current = await client.ListToolsAsync(cancellationToken: ct);
+                var matches = current.Where(t => t.Name == target.Item2).Take(2).ToArray();
+                if (matches.Length != 1 || !VisibleToModel(matches[0].ProtocolTool.Meta))
+                {
+                    await catalog.UpdateAsync(ct, target, retire: true);
+                    return Fail("PERMISSION_DENIED");
+                }
+
                 var result = await client.CallToolAsync(new CallToolRequestParams
                 {
                     Name = target.Item2,
@@ -208,7 +220,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                 }, ct);
                 var payload = JsonSerializer.SerializeToElement(result);
                 if (ContainsCredential(payload, secret) || Encoding.UTF8.GetByteCount(payload.GetRawText()) > 524288)
-                    return Fail("MCP_TOOL_ERROR");
+                    return Fail("MCP_RESULT_WITHHELD");
                 return new NodeInvokeResponse { Id = request.Id, Ok = true, Payload = payload };
             }, timeout.Token);
         }

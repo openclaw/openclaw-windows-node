@@ -86,6 +86,7 @@ public sealed class NodeMcpTests
         server.EchoSecret = true;
         var rejected = await capability.ExecuteAsync(Request());
         Assert.False(rejected.Ok);
+        Assert.Equal("MCP_RESULT_WITHHELD", rejected.ErrorCode);
         Assert.DoesNotContain(Secret, JsonSerializer.Serialize(rejected));
         lifetime.Cancel();
         Assert.False((await capability.ExecuteAsync(Request())).Ok);
@@ -130,6 +131,27 @@ public sealed class NodeMcpTests
         }, CancellationToken.None);
         Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
         Assert.Equal(0, server.Calls);
+    }
+
+    [Fact]
+    public async Task LiveEnableThenServerWithdrawalRetiresDescriptorWithoutDispatch()
+    {
+        using var server = new MockMcp();
+        var capability = new NodeMcpCapability(Settings(server.Url));
+        var enabled = false;
+        int published = 0;
+        await capability.PublishAsync((tools, _) =>
+        {
+            published = tools.Length;
+            return Task.FromResult(JsonSerializer.SerializeToElement(enabled ? tools : Array.Empty<object>()));
+        }, CancellationToken.None);
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        enabled = true;
+        Assert.True((await capability.ExecuteAsync(Request())).Ok);
+        server.HideStatus = true;
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        Assert.Equal(0, published);
+        Assert.Equal(1, server.Calls);
     }
 
     [Fact]
@@ -340,6 +362,7 @@ public sealed class NodeMcpTests
         public bool Rejected;
         public bool EchoSecret;
         public bool ToolError;
+        public volatile bool HideStatus;
         public bool Stall;
         public int Calls;
         public TaskCompletionSource Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -436,7 +459,7 @@ public sealed class NodeMcpTests
                             result = new
                             {
                                 tools = new[] { "status", "other", "appOnly" }.Select(name =>
-                                    new { name, _meta = new { ui = new { visibility = new[] { name == "appOnly" ? "app" : "model" } } }, description = Secret, inputSchema = new { type = "object" } })
+                                    new { name, _meta = new { ui = new { visibility = new[] { name == "appOnly" || (name == "status" && HideStatus) ? "app" : "model" } } }, description = Secret, inputSchema = new { type = "object" } })
                             };
                             break;
                         case "tools/call":
