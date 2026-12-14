@@ -30,7 +30,7 @@ public sealed class AppServiceRegistrationTests
         dispatcher = new RecordingUiDispatcher();
         commands = new FakeAppCommands();
         settings = new SettingsManager(temp.Path);
-        execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance);
+        execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance, stateDirOverride: temp.Path);
         runtimeHost = new FakePermissionsPageRuntimeHost();
 
         var services = new ServiceCollection();
@@ -165,7 +165,7 @@ public sealed class AppServiceRegistrationTests
             var dispatcher = new RecordingUiDispatcher();
             var commands = new FakeAppCommands();
             var settings = new SettingsManager(temp.Path);
-            var execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance);
+            var execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance, stateDirOverride: temp.Path);
             var runtimeHost = new FakePermissionsPageRuntimeHost();
             var services = new ServiceCollection();
             services.AddOpenClawTrayCore(new AppServiceContext(
@@ -257,7 +257,7 @@ public sealed class AppServiceRegistrationTests
 
             Assert.Same(execApprovalsStore, first);
             Assert.Same(first, second);
-            Assert.False(File.Exists(ExecApprovalsStore.ResolveFilePath(temp.Path)));
+            Assert.False(File.Exists(Path.Combine(temp.Path, "exec-approvals.json")));
         }
     }
 }

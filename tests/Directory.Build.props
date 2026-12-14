@@ -42,6 +42,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="$(MSBuildThisFileDirectory)OpenClawStateIsolation.cs" Link="OpenClawStateIsolation.cs" />
   </ItemGroup>
 
   <!--

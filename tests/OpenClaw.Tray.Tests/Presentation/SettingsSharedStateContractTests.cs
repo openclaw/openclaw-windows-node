@@ -23,7 +23,7 @@ public sealed class SettingsSharedStateContractTests
     {
         var runtimeHost = new FakePermissionsPageRuntimeHost();
         var runtimeSource = new PermissionsPageRuntimeSource(runtimeHost);
-        var execStore = new ExecApprovalsStore(temp.Path, OpenClaw.Shared.NullLogger.Instance);
+        var execStore = new ExecApprovalsStore(temp.Path, OpenClaw.Shared.NullLogger.Instance, stateDirOverride: temp.Path);
         return new PermissionsPageViewModel(store, execStore, new FakeAppCommands(), dispatcher, runtimeSource);
     }
 
