@@ -1207,12 +1207,12 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
             hasDistro: true,
             hasDistroDataDirectory: true,
             distroIsAppOwned: true,
-            managedTailscaleAdministrationUrl: OpenClawTray.AppIdentity.SetupGatewayUrl);
+            managedTailscaleAdministrationUrl: "ws://127.0.0.1:18889");
 
         Assert.Equal(LocalAiSetupRoute.Recovery, resolution.Route);
         Assert.Equal("managed", resolution.RecoveryTarget?.GatewayId);
         Assert.Equal("OpenClawGateway", resolution.RecoveryTarget?.DistroName);
-        Assert.Equal(new Uri(OpenClawTray.AppIdentity.SetupGatewayUrl).Port, resolution.RecoveryTarget?.GatewayPort);
+        Assert.Equal(18889, resolution.RecoveryTarget?.GatewayPort);
         Assert.NotEqual(443, resolution.RecoveryTarget?.GatewayPort);
         Assert.Equal("wss://gateway.tailnet.ts.net", owner.Url);
     }
@@ -1281,7 +1281,7 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
                 hasDistro: true,
                 hasDistroDataDirectory: true,
                 distroIsAppOwned: true,
-                managedTailscaleAdministrationUrl: OpenClawTray.AppIdentity.SetupGatewayUrl).Route);
+                managedTailscaleAdministrationUrl: "ws://127.0.0.1:18889").Route);
     }
 
     [Theory]

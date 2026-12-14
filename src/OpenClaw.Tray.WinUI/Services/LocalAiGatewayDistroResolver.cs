@@ -55,8 +55,9 @@ internal static class LocalAiSetupRoutePolicy
         {
             var owner = owners[0];
             // Tailscale Serve stores wss://*.ts.net. That URL's port is 443, not the
-            // managed listener. Administration uses the setup loopback URL the caller
-            // verified, and does not rewrite the saved Tailscale address.
+            // managed listener. The caller passes the listener port it read from that
+            // gateway. A missing port, or port 443, stays blocked. The saved address
+            // is not rewritten.
             var endpointUrl = HasManagedTailscaleAdministration(owner, managedTailscaleAdministrationUrl)
                 ? managedTailscaleAdministrationUrl!
                 : owner.Url;
