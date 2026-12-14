@@ -697,6 +697,55 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
 
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
+    public async Task Settings_AnnouncesASaveWhileTheConfirmationStaysOpen()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "settings" });
+            var setting = await WaitForElementByIdAsync(run, "SettingsPageShowThinking", "display preference");
+            setting.SetFocus();
+            await WaitUiAsync(run, () => setting.Current.HasKeyboardFocus, "focused preference");
+            var toggle = (TogglePattern)setting.GetCurrentPattern(TogglePattern.Pattern);
+            var window = AppWindows(run).First(candidate => candidate.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "SettingsPageShowThinking")) is not null);
+            var notices = new System.Collections.Concurrent.ConcurrentQueue<NotificationEventArgs>();
+            AutomationEventHandler collect = (_, args) =>
+            {
+                if (args is NotificationEventArgs notice &&
+                    notice.DisplayString.Contains("Saved", StringComparison.Ordinal))
+                    notices.Enqueue(notice);
+            };
+            Automation.AddAutomationEventHandler(
+                AutomationElementIdentifiers.NotificationEvent, window, TreeScope.Subtree, collect);
+            try
+            {
+                toggle.Toggle();
+                await WaitUiAsync(run, () => FindById(run, "SavedInfoBar") is { Current.IsOffscreen: false },
+                    "first save confirmation");
+                await WaitUiAsync(run, () => notices.Count >= 1, "first save announcement");
+                Assert.True(setting.Current.HasKeyboardFocus);
+
+                toggle.Toggle();
+                await WaitUiAsync(run, () => notices.Count >= 2, "repeat save announcement");
+                var saved = notices.ToArray();
+                Assert.Equal(2, saved.Length);
+                Assert.Equal("InfoBarOpenedActivityId", saved[0].ActivityId);
+                Assert.Equal(AutomationNotificationKind.Other, saved[0].NotificationKind);
+                Assert.Equal("OpenClawActionResult", saved[1].ActivityId);
+                Assert.Equal(AutomationNotificationKind.ActionCompleted, saved[1].NotificationKind);
+                Assert.True(setting.Current.HasKeyboardFocus);
+                Assert.False(FindById(run, "SavedInfoBar")!.Current.IsOffscreen);
+            }
+            finally
+            {
+                Automation.RemoveAutomationEventHandler(
+                    AutomationElementIdentifiers.NotificationEvent, window, collect);
+            }
+        });
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
     public async Task SettingsPane_KeepsToggleChoiceAcrossPinnedPagesAndRestart()
     {
         await WithAppAsync(async run =>
