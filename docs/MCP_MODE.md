@@ -552,8 +552,29 @@ Protect the directory from other writers. DPAPI protects the stored credential
 under the current Windows user. Before writing HTTP bytes on each connection,
 Hub verifies that the accepted Windows TCP socket belongs to the pinned PID
 and process start time. Select the actual server process, not its launcher.
-After restarting that process, verify its identity again, update both pin
-fields and restart Hub. HTTP.sys and proxies are unsupported. A pin cannot
+This default authorizes one process lifetime. After a restart, verify its
+identity again, update both fields and restart Hub.
+
+To allow restarts of a dedicated application, replace both `processId` and
+`startedUtcTicks` in the example with the following fields before saving.
+Keep `protectedBearer` unchanged.
+
+```powershell
+executablePath = $owner.Path
+executableSha256 = (Get-FileHash -LiteralPath $owner.Path -Algorithm SHA256).Hash
+```
+
+Only use this option for a trusted standalone executable in a protected local
+installation directory. Never pin a shared interpreter, launcher or proxy.
+Any instance of that binary under your account at that exact path can receive
+the token on the configured port. Hub checks the socket owner, Windows user,
+exact path and on-disk SHA-256 before sending HTTP. A restarted server can
+serve the next call without restarting Hub if the tool is still published.
+Reconnect for discovery if the server was offline at handshake. Reverify the
+binary and update its pin after software updates. The hash does not verify
+loaded scripts, extensions or in-memory changes.
+
+HTTP.sys and proxies are unsupported. A pin cannot
 protect against compromise of the approved process or Windows account. A local server sees the bearer token and controls its
 schema and output. An external MCP server runs with its own permissions.
 Hub exec approvals and MXC isolation for `system.run` do not sandbox that

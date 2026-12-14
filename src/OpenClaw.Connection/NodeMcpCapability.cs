@@ -11,7 +11,8 @@ using OpenClaw.Shared;
 
 namespace OpenClaw.Connection;
 
-internal sealed record NodeMcpServer(string Name, Uri Endpoint, string ProtectedBearer, string[] AllowTools, int ProcessId, long StartedUtcTicks);
+internal sealed record NodeMcpServer(string Name, Uri Endpoint, string ProtectedBearer, string[] AllowTools, int ProcessId, long StartedUtcTicks,
+    string? ExecutablePath = null, string? ExecutableSha256 = null);
 
 internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string DeviceId, NodeMcpServer[] Servers)
 {
@@ -19,7 +20,16 @@ internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string D
     private sealed record Server(Uri Url, Filter ToolFilter, bool Enabled = true);
     private sealed record Mcp(Dictionary<string, Server> Servers);
     private sealed record Host(Mcp Mcp);
-    private sealed record Pin(string ProtectedBearer, int ProcessId, long StartedUtcTicks);
+    private sealed record Pin(string ProtectedBearer, int ProcessId, long StartedUtcTicks,
+        string? ExecutablePath, string? ExecutableSha256)
+    {
+        public bool IsValid() => ExecutablePath is null && ExecutableSha256 is null
+            ? ProcessId > 4 && StartedUtcTicks > 0
+            : ProcessId == 0 && StartedUtcTicks == 0 &&
+              ExecutablePath is not null && Regex.IsMatch(ExecutablePath, @"\A[A-Za-z]:\\") &&
+              ExecutableSha256 is { Length: 64 } && ExecutableSha256.All(char.IsAsciiHexDigit);
+    }
+
     private sealed record Config(bool Enabled, string GatewayUrl, string DeviceId, Host NodeHost,
         Dictionary<string, Pin> Windows);
 
@@ -49,12 +59,12 @@ internal sealed record NodeMcpSettings(bool Enabled, string GatewayUrl, string D
             if (entry?.ToolFilter?.Include is null || !config.Windows.TryGetValue(name, out var pin) || pin is null)
                 throw new InvalidDataException();
             var server = new NodeMcpServer(name, entry.Url, pin.ProtectedBearer, entry.ToolFilter.Include,
-                pin.ProcessId, pin.StartedUtcTicks);
+                pin.ProcessId, pin.StartedUtcTicks, pin.ExecutablePath, pin.ExecutableSha256);
             active.Add(server);
             if (server.Endpoint is not { IsAbsoluteUri: true, Scheme: "http", Host: "127.0.0.1",
                     UserInfo: "", Query: "", Fragment: "", Port: > 0 } ||
                 string.IsNullOrWhiteSpace(server.Name) || !Regex.IsMatch(server.Name, @"\A[A-Za-z][A-Za-z0-9_-]{0,30}\z") ||
-                server.ProcessId <= 4 || server.StartedUtcTicks <= 0 || !names.Add(server.Name) || string.IsNullOrWhiteSpace(server.ProtectedBearer) ||
+                !pin.IsValid() || !names.Add(server.Name) || string.IsNullOrWhiteSpace(server.ProtectedBearer) ||
                 server.AllowTools is not { Length: > 0 and <= 32 })
                 throw new InvalidDataException();
             foreach (var tool in server.AllowTools)

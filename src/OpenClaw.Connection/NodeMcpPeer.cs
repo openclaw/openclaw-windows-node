@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 
 namespace OpenClaw.Connection;
 
@@ -9,15 +12,19 @@ internal static class NodeMcpPeer
 {
     internal static async ValueTask<Stream> ConnectAsync(NodeMcpServer server, CancellationToken token)
     {
-        using var owner = Process.GetProcessById(server.ProcessId);
-        if (owner.StartTime.ToUniversalTime().Ticks != server.StartedUtcTicks)
-            throw new IOException("MCP process identity changed.");
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         try
         {
             await socket.ConnectAsync(IPAddress.Loopback, server.Endpoint.Port, token);
             var local = (IPEndPoint)socket.LocalEndPoint!;
-            if (!OwnsConnection(server.ProcessId, server.Endpoint.Port, local) || owner.HasExited)
+            int pid = ConnectionOwner(server.Endpoint.Port, local);
+            if (pid <= 4)
+                throw new IOException("Unknown MCP connection owner.");
+            using var owner = Process.GetProcessById(pid);
+            var trusted = server.ExecutablePath is null
+                ? pid == server.ProcessId && owner.StartTime.ToUniversalTime().Ticks == server.StartedUtcTicks
+                : await MatchesExecutableAsync(owner, server, token);
+            if (!trusted || ConnectionOwner(server.Endpoint.Port, local) != pid || owner.HasExited)
                 throw new IOException("MCP connection owner could not be verified.");
             return new NetworkStream(socket, ownsSocket: true);
         }
@@ -28,7 +35,32 @@ internal static class NodeMcpPeer
         }
     }
 
-    private static bool OwnsConnection(int pid, int serverPort, IPEndPoint client)
+    private static async Task<bool> MatchesExecutableAsync(Process owner, NodeMcpServer server, CancellationToken token)
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+        var path = owner.MainModule?.FileName;
+        if (path is null || !path.Equals(server.ExecutablePath, StringComparison.Ordinal) ||
+            !OpenProcessToken(owner.SafeHandle, 8, out var accessToken))
+            return false;
+
+        using (accessToken)
+        using (var identity = new WindowsIdentity(accessToken.DangerousGetHandle()))
+        using (var current = WindowsIdentity.GetCurrent())
+        {
+            if (identity.User is null || current.User is null || !current.User.Equals(identity.User))
+                return false;
+        }
+
+        using var image = File.OpenRead(path);
+        var hash = await SHA256.HashDataAsync(image, token);
+        return Convert.ToHexString(hash).Equals(server.ExecutableSha256, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [DllImport("advapi32.dll")]
+    private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
+
+    private static int ConnectionOwner(int serverPort, IPEndPoint client)
     {
         const int ownerPidConnections = 4;
         const int established = 5;
@@ -44,10 +76,10 @@ internal static class NodeMcpPeer
                 continue;
             }
             if (result != 0 || buffer.Length < sizeof(int))
-                return false;
+                return 0;
             int count = BitConverter.ToInt32(buffer);
             if (count > (buffer.Length - 4) / rowSize)
-                return false;
+                return 0;
             for (int i = 0; i < count; i++)
             {
                 var row = buffer.AsSpan(4 + i * rowSize, rowSize);
@@ -56,11 +88,11 @@ internal static class NodeMcpPeer
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(row[8..]) == serverPort &&
                     new IPAddress(row[12..16]).Equals(client.Address) &&
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(row[16..]) == client.Port)
-                    return BitConverter.ToInt32(row[20..]) == pid;
+                    return BitConverter.ToInt32(row[20..]);
             }
             break;
         }
-        return false;
+        return 0;
     }
 
     [DllImport("iphlpapi.dll")]

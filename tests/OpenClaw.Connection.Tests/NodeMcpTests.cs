@@ -28,7 +28,7 @@ public sealed class NodeMcpTests
         nodeHost = new { mcp = new { servers = settings.Servers.ToDictionary(s => s.Name,
             s => new { url = s.Endpoint, toolFilter = new { include = s.AllowTools } }) } },
         windows = settings.Servers.ToDictionary(s => s.Name,
-            s => new { s.ProtectedBearer, s.ProcessId, s.StartedUtcTicks })
+            s => new { s.ProtectedBearer, s.ProcessId, s.StartedUtcTicks, s.ExecutablePath, s.ExecutableSha256 })
     }, Web);
 
     private static NodeInvokeRequest Request(string tool = "status") => new()
@@ -57,6 +57,41 @@ public sealed class NodeMcpTests
             File.WriteAllText(path, Config(Settings(new Uri(uri))));
             Assert.Throws<InvalidDataException>(() => Read());
         }
+    }
+
+    [Fact]
+    public async Task ExecutablePinRequiresBothImageAndPathBeforeSendingHttp()
+    {
+        using var temp = new TempDirectory();
+        using var mock = new MockMcp();
+        var config = Settings(mock.Url);
+        var path = Environment.ProcessPath!;
+        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        var server = config.Servers[0] with { ExecutablePath = path, ExecutableSha256 = hash };
+        NodeMcpSettings Load(NodeMcpServer pin)
+        {
+            File.WriteAllText(Path.Combine(temp.Path, "node-mcp.json"), Config(config with { Servers = [pin] }));
+            return NodeMcpSettings.Read(temp.Path, Gateway, "device")!;
+        }
+
+        Assert.Throws<InvalidDataException>(() => Load(server));
+        server = server with { ProcessId = 0, StartedUtcTicks = 0 };
+        Assert.Throws<InvalidDataException>(() => Load(server with { ExecutableSha256 = null }));
+        foreach (var mismatch in new[] { server with { ExecutablePath = path + ".other" },
+                     server with { ExecutableSha256 = new string('0', 64) } })
+        {
+            await new NodeMcpCapability(Load(mismatch)).PublishAsync((tools, _) =>
+            {
+                Assert.Empty(tools);
+                return Task.FromResult(default(JsonElement));
+            }, CancellationToken.None);
+            Assert.Equal(0, mock.Requests);
+            Assert.False(mock.Rejected);
+        }
+
+        var client = new NodeMcpCapability(Load(server));
+        await client.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), CancellationToken.None);
+        Assert.True((await client.ExecuteAsync(Request())).Ok);
     }
 
     [Fact]
