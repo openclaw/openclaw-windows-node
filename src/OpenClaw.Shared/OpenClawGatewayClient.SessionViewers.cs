@@ -92,8 +92,21 @@ public partial class OpenClawGatewayClient
     /// <see cref="DeclareSessionViewersAsync"/>: <see cref="NotSupportedException"/> without sending when
     /// hello-ok did not advertise the method, and for an "unknown method" reply.
     /// </summary>
-    public async Task ReportNewChatShownAsync(
-        NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default)
+    public Task ReportNewChatShownAsync(
+        NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default) =>
+        SendNewChatShownAsync(target, shown: true, connectionEpoch, cancellationToken);
+
+    /// <summary>
+    /// Says this connection no longer shows the new chat of <paramref name="target"/> it reported
+    /// (<c>sessions.newChat.shown</c> with <c>shown: false</c>, as the web Control UI sends it), so a Gateway does
+    /// not start a model load it queued for it. Sends and fails like <see cref="ReportNewChatShownAsync"/>.
+    /// </summary>
+    public Task ReportNewChatHiddenAsync(
+        NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default) =>
+        SendNewChatShownAsync(target, shown: false, connectionEpoch, cancellationToken);
+
+    private async Task SendNewChatShownAsync(
+        NewChatTarget target, bool shown, long connectionEpoch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (target.AgentId is not { } agentId)
@@ -102,7 +115,9 @@ public partial class OpenClawGatewayClient
             throw new NotSupportedException($"This Gateway does not advertise {NewChatShown.Method}.");
 
         var parameters = new JsonObject { ["agentId"] = agentId };
-        if (target.Model is { } model)
+        if (!shown)
+            parameters["shown"] = false;
+        else if (target.Model is { } model)
             parameters["model"] = model;
         var request = SendBoundedRequestOnConnectionAsync(
             "sessions.newChat.shown", parameters, connectionEpoch, SessionViewerPresence.RequestTimeout,

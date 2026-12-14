@@ -4,13 +4,15 @@
 // - a new chat is reported when it is shown (opened, or shown again after it was hidden), when its window is
 //   activated (the user returned to it) and when its agent or model changes; otherwise the same target is not
 //   reported twice on one connection, and a new connection is told again;
-// - nothing is sent for a hidden window (the owner reports null), to a Gateway whose hello-ok does not
-//   advertise the method, or after an "unknown method" reply on that connection;
+// - nothing is reported for a hidden window (the owner reports null), and nothing is sent to a Gateway
+//   whose hello-ok does not advertise the method, or after an "unknown method" reply on that connection;
 // - one report per dispatcher turn and no retry: when a report fails, the model loads with the first
 //   message, as it did before. Failures are only logged;
 // - a report still on its way is withdrawn as soon as its owner shows another new chat or none, before
 //   the next dispatcher turn: one queued behind another frame is then not sent. A frame already being
 //   written still reaches the Gateway;
+// - once the Gateway accepted a report, it is told once (shown: false) when no owner shows a reported new
+//   chat any more on that connection, so a model load it queued for the page does not start;
 // - a new operator client starts with nothing shown: after a switch to another saved Gateway, what the
 //   owners showed belongs to the previous Gateway, which is never reported to the new one. The Workspace
 //   window shows its new chat again once the chat page shows the new Gateway's conversation.
@@ -46,6 +48,8 @@ public sealed class ChatNewChatSignal : IDisposable
     private readonly Dictionary<object, NewChatTarget> _reported = new(ReferenceEqualityComparer.Instance);
     // Each owner's report on its way. Whoever removes one disposes it, cancelling it first to withdraw it.
     private readonly Dictionary<object, CancellationTokenSource> _pending = new(ReferenceEqualityComparer.Instance);
+    // The last report the Gateway accepted on _epoch, until it is told that no new chat is shown.
+    private NewChatTarget? _accepted;
     private IOperatorGatewayClient? _client;
     private long? _epoch;
     private bool _unsupported;
@@ -178,6 +182,7 @@ public sealed class ChatNewChatSignal : IDisposable
     {
         IOperatorGatewayClient? client;
         long epoch;
+        NewChatTarget? hidden = null;
         List<CancellationTokenSource> withdrawn = [];
         List<(object Owner, NewChatTarget Target, CancellationTokenSource Report, CancellationToken Cancellation)> reports = [];
         lock (_gate)
@@ -192,6 +197,7 @@ public sealed class ChatNewChatSignal : IDisposable
                 // A new connection has been told nothing.
                 _epoch = current;
                 _reported.Clear();
+                _accepted = null;
                 _unsupported = false;
             }
             // An owner that shows nothing is forgotten, so showing it again reports again. This also runs on a
@@ -215,8 +221,16 @@ public sealed class ChatNewChatSignal : IDisposable
                 _pending[owner] = report;
                 reports.Add((owner, target, report, report.Token));
             }
+            // No owner shows a reported new chat any more: the Gateway must not start a load it queued for one.
+            if (_accepted is { } accepted && _reported.Count == 0)
+            {
+                _accepted = null;
+                hidden = accepted;
+            }
         }
         Withdraw(withdrawn);
+        if (hidden is not null)
+            _ = ReportHiddenAsync(client, hidden, epoch);
         foreach (var (owner, target, report, cancellation) in reports)
             _ = ReportAsync(client, owner, target, epoch, report, cancellation);
     }
@@ -250,6 +264,17 @@ public sealed class ChatNewChatSignal : IDisposable
         try
         {
             await client.ReportNewChatShownAsync(target, epoch, cancellation).ConfigureAwait(false);
+            bool hidden = false;
+            lock (_gate)
+            {
+                if (ReferenceEquals(_client, client) && _epoch == epoch)
+                {
+                    _accepted = target;
+                    // Its owner stopped showing it while the reply was on its way.
+                    hidden = !_shown.ContainsKey(owner);
+                }
+            }
+            if (hidden) Schedule();
         }
         catch (NotSupportedException)
         {
@@ -283,6 +308,18 @@ public sealed class ChatNewChatSignal : IDisposable
                           _pending.Remove(owner);
             }
             if (settled) report.Dispose();
+        }
+    }
+
+    private async Task ReportHiddenAsync(IOperatorGatewayClient client, NewChatTarget accepted, long epoch)
+    {
+        try
+        {
+            await client.ReportNewChatHiddenAsync(accepted, epoch).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.Debug($"[NewChatSignal] {NewChatShown.Method} (shown: false) failed ({ex.GetType().Name}); not retried.");
         }
     }
 }

@@ -110,8 +110,8 @@
       "method": "sessions.newChat.shown",
       "kind": "request",
       "windowsUsage": "used",
-      "requestFields": ["agentId", "model"],
-      "notes": "Not on upstream main yet: verified against the Gateway pull request that adds it, at bfee9177d4158e07ecf3feef8bfa3462e7bcda18. packages/gateway-protocol/src/schema/sessions-viewer-presence.ts (closed object: NonEmptyString agentId, optional NonEmptyString model; empty reply), src/gateway/server-methods/sessions-subscriptions.ts and src/gateway/methods/core-descriptors.appended.ts (operator.write, since 2026.12, advertised). Sent only when hello-ok advertises it, as ui/src/pages/new-session/new-chat-preload.ts does; re-verify against main once that pull request merges."
+      "requestFields": ["agentId", "model", "shown"],
+      "notes": "Not on upstream main yet: verified against the Gateway pull request that adds it, at bfee9177d4158e07ecf3feef8bfa3462e7bcda18, and its optional shown flag at 1d9c9d34b39e939df138f9cfd36baf352d4d8acf (shown: false marks the connection's New chat page hidden and starts nothing; sent with agentId only, as the web UI does). packages/gateway-protocol/src/schema/sessions-viewer-presence.ts (closed object: NonEmptyString agentId, optional NonEmptyString model, optional boolean shown; empty reply), src/gateway/server-methods/sessions-subscriptions.ts and src/gateway/methods/core-descriptors.appended.ts (operator.write, since 2026.12, advertised). Sent only when hello-ok advertises it, as ui/src/pages/new-session/new-chat-preload.ts does; re-verify against main once that pull request merges."
     },
     {
       "method": "sessions.create",

@@ -235,6 +235,13 @@ public interface IOperatorGatewayClient
     /// </summary>
     Task ReportNewChatShownAsync(NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default)
         => Task.FromException(new NotSupportedException("New-chat signals are not supported by this gateway client."));
+    /// <summary>
+    /// Says this connection no longer shows the new chat it reported (<c>sessions.newChat.shown</c> with
+    /// <c>shown: false</c>) on the captured connection. Throws <see cref="NotSupportedException"/> without
+    /// sending when the Gateway does not offer it.
+    /// </summary>
+    Task ReportNewChatHiddenAsync(NewChatTarget target, long connectionEpoch, CancellationToken cancellationToken = default)
+        => Task.FromException(new NotSupportedException("New-chat signals are not supported by this gateway client."));
     /// <summary>Connection-bound request that also stops waiting when the caller cancels; the timeout still applies.</summary>
     Task<JsonElement> SendWizardRequestOnConnectionAsync(
         string method, object? parameters, long connectionEpoch, int timeoutMs, CancellationToken cancellationToken)

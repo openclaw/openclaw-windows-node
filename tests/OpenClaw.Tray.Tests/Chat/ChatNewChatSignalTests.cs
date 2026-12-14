@@ -122,6 +122,29 @@ public sealed class ChatNewChatSignalTests
         Assert.Equal(new[] { Main, Main }, harness.Wire.Targets);
     }
 
+    // A Gateway that accepted a report may queue its model load behind another; it starts unless told the page is gone.
+    [Theory]
+    [InlineData(true, true, 1)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    public void HiddenNewChat_IsWithdrawnOnce_OnlyAfterTheGatewayAcceptedItsReport(bool advertised, bool accepted, int withdrawals)
+    {
+        using var harness = new Harness();
+        if (!advertised) harness.Wire.Methods = [SessionViewerPresence.Method];
+        if (!accepted) harness.Wire.Reply = _ => new TaskCompletionSource().Task;
+        harness.Signal.Show(harness.Window, MainOnQwen);
+        harness.Drain();
+
+        harness.Signal.Show(harness.Window, null);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, null);
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+
+        Assert.Equal(withdrawals, harness.Wire.Hidden.Count);
+        Assert.All(harness.Wire.Hidden, call => Assert.Equal((MainOnQwen, 1L), (call.Target, call.Epoch)));
+    }
+
     // A report can wait behind another frame on the socket and be written before the next dispatcher turn.
     [Fact]
     public void ReportOnItsWay_IsWithdrawnBeforeTheNextTurn_WhenItsNewChatIsHidden()
@@ -703,6 +726,8 @@ public class NewChatGatewayProxy : DispatchProxy
     public IReadOnlyList<string> Methods { get; set; } = [SessionViewerPresence.Method, NewChatShown.Method];
     public Func<NewChatCall, Task> Reply { get; set; } = _ => Task.CompletedTask;
     public List<NewChatCall> Calls { get; } = [];
+    /// <summary>The <c>shown: false</c> requests, which always succeed.</summary>
+    public List<NewChatCall> Hidden { get; } = [];
     public IEnumerable<NewChatTarget> Targets => Calls.Select(call => call.Target);
     public int Subscribers => (_status?.GetInvocationList().Length ?? 0) + (_handshake?.GetInvocationList().Length ?? 0);
 
@@ -747,6 +772,9 @@ public class NewChatGatewayProxy : DispatchProxy
                 var call = new NewChatCall((NewChatTarget)args![0]!, (long)args[1]!, (CancellationToken)args[2]!);
                 Calls.Add(call);
                 return Reply(call);
+            case "ReportNewChatHiddenAsync":
+                Hidden.Add(new NewChatCall((NewChatTarget)args![0]!, (long)args[1]!, (CancellationToken)args[2]!));
+                return Task.CompletedTask;
             default: throw new NotSupportedException(method.Name);
         }
     }
