@@ -10,14 +10,10 @@ internal sealed class WindowsSessionEndingSignal : ISessionEndingSignal
     public Task WhenSessionEnding => _ending.Task;
 
     // Called only by the anchor's window procedure, never by a reader.
-    internal void ObserveWindowMessage(uint message, bool endConfirmed, uint reason)
+    internal void ObserveWindowMessage(uint message, bool endConfirmed)
     {
         const uint queryEndSession = 0x0011, endSession = 0x0016;
-        const uint closeApp = 0x1, logoff = 0x80000000;
         if (message != queryEndSession && message != endSession)
-            return;
-        // Restart Manager also sends these messages to close individual apps for servicing.
-        if ((reason & (closeApp | logoff)) == closeApp)
             return;
 
         if (message == queryEndSession || endConfirmed)

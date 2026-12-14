@@ -11,8 +11,13 @@ public sealed class WindowManagerRuntimeAnchorTests(UIThreadFixture ui)
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint SendMessageW(nint hwnd, uint message, nuint wParam, nint lParam);
 
-    [Fact]
-    public async Task RuntimeAnchor_ReportsSessionEndRequestsAndCancellationWithoutVetoing()
+    [Theory]
+    [InlineData(0u)]          // shutdown or restart
+    [InlineData(0x00000001u)] // CLOSEAPP: restart or app servicing
+    [InlineData(0x40000001u)] // CLOSEAPP | CRITICAL
+    [InlineData(0x80000001u)] // CLOSEAPP | LOGOFF
+    [InlineData(0xC0000001u)] // CLOSEAPP | CRITICAL | LOGOFF
+    public async Task RuntimeAnchor_ReportsSessionEndRequestsAndCancellationWithoutVetoing(uint reason)
     {
         await ui.RunOnUIAsync(async () =>
         {
@@ -30,14 +35,16 @@ public sealed class WindowManagerRuntimeAnchorTests(UIThreadFixture ui)
                 // WinUIEx retains the monitor through a weak handle; the window owner must keep it alive.
                 GC.Collect();
                 // Target only this fixture's hidden HWND, never HWND_BROADCAST or a system shutdown API.
-                Assert.NotEqual(0, SendMessageW(hwnd, 0x0011, 0, 0)); // WM_QUERYENDSESSION
+                var flags = unchecked((nint)reason);
+                Assert.NotEqual(0, SendMessageW(hwnd, 0x0011, 0, flags)); // WM_QUERYENDSESSION
                 Assert.True(waiting.IsCompletedSuccessfully);
-                SendMessageW(hwnd, 0x0016, 0, 0); // WM_ENDSESSION(FALSE)
+                SendMessageW(hwnd, 0x0016, 0, flags); // WM_ENDSESSION(FALSE)
                 Assert.False(signal.IsSessionEnding);
                 var next = signal.WhenSessionEnding;
                 SendMessageW(hwnd, 0x0011, 0, 0);
                 Assert.True(next.IsCompletedSuccessfully);
-                SendMessageW(hwnd, 0x0016, 0, 0);
+                SendMessageW(hwnd, 0x0016, 0, flags);
+                Assert.False(signal.IsSessionEnding);
             }
             finally
             {
@@ -66,6 +73,7 @@ public sealed class WindowManagerRuntimeAnchorTests(UIThreadFixture ui)
                 anchor.Closed += (_, _) => closed = true;
                 await manager.CloseForShutdownAsync();
                 Assert.True(closed);
+                Assert.False(manager.SessionEnding.IsSessionEnding);
                 manager.InitializeRuntimeAnchor();
                 Assert.Single(windows);
                 Assert.Null(manager.ActiveHubWindow);

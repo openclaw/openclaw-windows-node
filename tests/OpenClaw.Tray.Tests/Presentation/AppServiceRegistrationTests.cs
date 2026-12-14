@@ -91,46 +91,19 @@ public sealed class AppServiceRegistrationTests
         var firstWait = signal.WhenSessionEnding;
         Assert.False(signal.IsSessionEnding);
 
-        windows.ObserveWindowMessage(0x0011, false, 1); // app-only Restart Manager servicing
-        Assert.False(signal.IsSessionEnding);
-        windows.ObserveWindowMessage(0x0011, false, 0); // WM_QUERYENDSESSION
+        windows.ObserveWindowMessage(0x0011, false); // WM_QUERYENDSESSION
         Assert.True(firstWait.IsCompletedSuccessfully);
         Assert.True(signal.IsSessionEnding);
 
-        windows.ObserveWindowMessage(0x0016, false, 0); // WM_ENDSESSION(FALSE)
+        windows.ObserveWindowMessage(0x0016, false); // WM_ENDSESSION(FALSE)
         Assert.False(signal.IsSessionEnding);
         Assert.True(firstWait.IsCompletedSuccessfully);
         var nextWait = signal.WhenSessionEnding;
-        windows.ObserveWindowMessage(0x0016, false, 0); // duplicate cancel must not strand waiters
-        windows.ObserveWindowMessage(0x0011, false, 0x80000000);
-        windows.ObserveWindowMessage(0x0016, true, 0x80000000);
+        windows.ObserveWindowMessage(0x0016, false); // duplicate cancel must not strand waiters
+        windows.ObserveWindowMessage(0x0011, false);
+        windows.ObserveWindowMessage(0x0016, true);
         Assert.True(nextWait.IsCompletedSuccessfully);
         Assert.True(signal.IsSessionEnding);
-    }
-
-    [Theory]
-    [InlineData(0x80000001u, true)]  // CLOSEAPP | LOGOFF
-    [InlineData(0xC0000001u, true)]  // CLOSEAPP | LOGOFF | CRITICAL
-    [InlineData(0x40000001u, false)] // CLOSEAPP | CRITICAL
-    public void SessionEndingSignal_RestartManagerQueryOnlySignalsWhenLoggingOff(uint reason, bool expected)
-    {
-        var windows = new WindowsSessionEndingSignal();
-        var waiting = windows.WhenSessionEnding;
-
-        windows.ObserveWindowMessage(0x0011, false, reason);
-
-        Assert.Equal(expected, waiting.IsCompletedSuccessfully);
-        Assert.Equal(expected, ((ISessionEndingSignal)windows).IsSessionEnding);
-    }
-
-    [Fact]
-    public void SessionEndingSignal_AppOnlyCancellationDoesNotCancelSessionShutdown()
-    {
-        var windows = new WindowsSessionEndingSignal();
-        windows.ObserveWindowMessage(0x0011, false, 0);
-        windows.ObserveWindowMessage(0x0016, false, 1); // only servicing was canceled
-
-        Assert.True(((ISessionEndingSignal)windows).IsSessionEnding);
     }
 
     [Fact]
@@ -140,7 +113,7 @@ public sealed class AppServiceRegistrationTests
         var waiting = windows.WhenSessionEnding;
         Assert.False(waiting.IsCompleted);
 
-        windows.ObserveWindowMessage(0x0016, true, 0);
+        windows.ObserveWindowMessage(0x0016, true);
 
         Assert.True(waiting.IsCompletedSuccessfully);
         Assert.True(((ISessionEndingSignal)windows).IsSessionEnding);

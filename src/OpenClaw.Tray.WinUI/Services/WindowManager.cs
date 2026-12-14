@@ -174,9 +174,9 @@ internal sealed class WindowManager : IWindowManager
             Content = new Grid(),
         };
         _sessionMonitor = new WinUIEx.Messaging.WindowMessageMonitor(_keepAliveWindow);
+        // ENDSESSION_CLOSEAPP can mean app servicing or a system restart, so don't filter on LParam.
         _sessionMonitor.WindowMessageReceived += (_, args) =>
-            _sessionEnding.ObserveWindowMessage(args.Message.MessageId, args.Message.WParam != 0,
-                unchecked((uint)args.Message.LParam));
+            _sessionEnding.ObserveWindowMessage(args.Message.MessageId, args.Message.WParam != 0);
         _callbacks.ApplyTheme(_keepAliveWindow);
         // This anchor is never activated. Hidden windows do not need shell switcher registration.
         _keepAliveWindow.AppWindow.MoveAndResize(
