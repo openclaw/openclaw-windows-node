@@ -105,7 +105,7 @@ public sealed class NodeMcpTests
         var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var publication = capability.PublishAsync(async (tools, _) =>
         {
-            sent.SetResult();
+            sent.TrySetResult();
             return await ack.Task ? JsonSerializer.SerializeToElement(tools) : default;
         }, CancellationToken.None);
         await sent.Task.WaitAsync(HangGuard);
@@ -306,9 +306,24 @@ public sealed class NodeMcpTests
                     type = "event", @event = "node.invoke.request",
                     payload = new { id = "probe", command = NodeMcpCapability.Command, paramsJSON = Request().Args.GetRawText() }
                 });
+                var refresh = await Receive("node.pluginTools.update");
+                await Send(new { type = "res", id = refresh.GetProperty("id"), ok = true, payload = new { nodeId = device, tools = refresh.GetProperty("params").GetProperty("tools") } });
                 var result = (await Receive("node.invoke.result")).GetProperty("params");
                 Assert.True(result.GetProperty("ok").GetBoolean(), result.ToString());
                 Assert.Contains("answer 42", result.GetProperty("payload").GetRawText());
+
+                var requests = mock.Requests;
+                await Send(new
+                {
+                    type = "event", @event = "node.invoke.request",
+                    payload = new { id = "withdrawn", command = NodeMcpCapability.Command, paramsJSON = Request().Args.GetRawText() }
+                });
+                var withdrawn = await Receive("node.pluginTools.update");
+                await Send(new { type = "res", id = withdrawn.GetProperty("id"), ok = true, payload = new { nodeId = device, tools = Array.Empty<object>() } });
+                var denied = (await Receive("node.invoke.result")).GetProperty("params");
+                Assert.False(denied.GetProperty("ok").GetBoolean());
+                Assert.Contains("PERMISSION_DENIED", denied.GetRawText());
+                Assert.Equal(requests, mock.Requests);
             }
             await connector.DisconnectAsync();
         }

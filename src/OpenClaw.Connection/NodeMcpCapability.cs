@@ -75,7 +75,8 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
     public IReadOnlyList<string> Commands { get; } = [Command];
     public bool CanHandle(string command) => command == Command;
 
-    private sealed record Catalog(HashSet<(string Server, string Tool)> Allowed, CancellationToken Lifetime, Task<HashSet<(string, string)>> Accepted);
+    private sealed record Catalog(HashSet<(string Server, string Tool)> Allowed, CancellationToken Lifetime, Task<HashSet<(string, string)>> Accepted,
+        Func<CancellationToken, Task<HashSet<(string, string)>>> Refresh);
     private Catalog? _catalog;
 
     internal async Task PublishAsync(Func<object[], CancellationToken, Task<JsonElement>> publish, CancellationToken lifetime)
@@ -125,10 +126,10 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         lifetime.ThrowIfCancellationRequested();
         // An invocation can arrive immediately behind the ACK on the receive loop.
         var accepted = new TaskCompletionSource<HashSet<(string, string)>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Volatile.Write(ref _catalog, new Catalog(allowed, lifetime, accepted.Task));
-        try
+        var descriptors = tools.ToArray();
+        async Task<HashSet<(string, string)>> Refresh(CancellationToken token)
         {
-            var effective = await publish(tools.ToArray(), lifetime);
+            var effective = await publish(descriptors, token);
             var approved = new HashSet<(string, string)>();
             if (effective.ValueKind == JsonValueKind.Array)
             {
@@ -145,7 +146,13 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                         approved.Add(target);
                 }
             }
-            accepted.SetResult(approved);
+            return approved;
+        }
+
+        Volatile.Write(ref _catalog, new Catalog(allowed, lifetime, accepted.Task, Refresh));
+        try
+        {
+            accepted.SetResult(await Refresh(lifetime));
         }
         finally
         {
@@ -184,7 +191,10 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         timeout.CancelAfter(callTimeout ?? TimeSpan.FromSeconds(120));
         try
         {
-            if (!(await catalog.Accepted.WaitAsync(timeout.Token)).Contains(target) || !ReferenceEquals(catalog, Volatile.Read(ref _catalog)))
+            // A live Gateway can withdraw tools without revoking the node command or closing the socket.
+            if (!(await catalog.Accepted.WaitAsync(timeout.Token)).Contains(target) ||
+                !(await catalog.Refresh(timeout.Token)).Contains(target) ||
+                !ReferenceEquals(catalog, Volatile.Read(ref _catalog)))
                 return Fail("PERMISSION_DENIED");
 
             var server = settings.Servers.Single(s => s.Name == target.Item1);

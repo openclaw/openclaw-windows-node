@@ -558,7 +558,9 @@ protect against compromise of the approved process or Windows account. A local s
 schema and output. An external MCP server runs with its own permissions.
 Hub exec approvals and MXC isolation for `system.run` do not sandbox that
 server. Do not allow arbitrary command, proxy or file-access tools. Only the intersection of exact local tool names and the Gateway's effective
-catalog is callable. Empty or missing acknowledgements grant no access.
+catalog is callable. Each invocation republishes the discovered descriptors on the
+same connection and requires a fresh effective acknowledgment before contacting
+the local server. Empty or missing acknowledgments grant no access.
 This uses a subset of Core's nodeHost.mcp.servers syntax. No wildcards,
 stdio, custom headers, or arbitrary endpoints are supported.
 
