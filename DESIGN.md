@@ -553,6 +553,9 @@ x-colophon:
           dark: "#000000"
           highContrast: "#000000"
         usage: Text/glyphs on accent fills.
+      sandboxVerifiedBorder:
+        resource: ChatSandboxVerifiedBorderBrush
+        usage: Static 70%-opacity teal/blue/violet/orange spectrum outline for the existing composer Sandbox shield beside Attach and hovered or keyboard-focused shared-folder cards, only while Sandbox status is verified Available. Stops use usagePalette2/1/3/4 at 0/0.3/0.65/1; the shield glyph separately follows the Sandbox accent. High contrast uses opaque SystemColorHighlightColor instead. This is a readiness accent, not proof that a command is contained.
       accentText:
         resource: AccentTextFillColorPrimaryBrush
         themes: { dark: "#99ebff", highContrast: "#ffffff" }

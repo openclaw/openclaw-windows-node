@@ -22,6 +22,13 @@ a folder icon and name, without permission checkmarks, access labels or
 draft-selection colors. Their hover text includes the full path and effective
 access, including parent exceptions; accessibility retains those details.
 Clicking the card does not open a permissions popover.
+**Folders (N)** and its trailing chevron (down when expanded, up when collapsed)
+hide or restore only the shared folder cards
+and their overflow. The disclosure uses subtly rounded, theme-aware corners
+rather than a pill. File and image attachments remain visible. Folders start
+expanded; the app-session preference survives rerenders and chat navigation
+without saving a setting or editing permissions. X remains the confirmed
+global revocation action, never a way to hide a card.
 **Manage in Sandbox settings** opens the finer controls. The scope
 flyout explains node-wide permissions. Status distinguishes tools off,
 checking, failed verification and positively unsupported Windows. Only the
@@ -31,24 +38,18 @@ the actual System tools toggle without changing it.
 **Grant folder access…** opens the native
 Windows folder picker. Selecting a new admissible folder saves Read & write
 access for subsequent applicable operations on this Windows node, across chats
-and agents using it, and adds a local folder-context card to the originating
-draft without editing its text. Only selected context paths accompany an
-explicit Send, as a labeled plain-text block before the message. This ordinary-text
-prefix keeps a context-bearing `/reset` or `/new` message from becoming a Gateway
-lifecycle command. Without folder context, existing slash commands are unchanged.
-Paths are not a Gateway attachment
-type and no folder contents are uploaded. Paths may appear in the sent
-conversation. Failed sends restore context to the originating draft alongside
-its text and attachments. Cancel changes neither policy nor draft.
+and agents using it. Picking or granting access does not change the draft,
+attachments or outgoing message. No folder paths or contents are automatically
+included when sending. User-typed paths and ordinary slash-command confirmation
+behavior remain unchanged. Failed sends retain the existing originating-draft
+restoration for text and attachments. Cancel changes neither policy nor draft.
 Existing Read-only or No access rules never upgrade implicitly; change them in
 Sandbox settings. Inherited access does not create a duplicate grant.
 Shared cards reflect the last successfully committed effective-policy snapshot,
-including after a failed legacy preset save, not draft
-references. Denied folders disappear from the shared rail, even if a draft
-still references their paths. New conversations retain shared permissions,
-not draft context. The separate **Message folder paths** menu selects or removes
-send context without editing permissions. It warns when a retained reference
-has no saved access; sending a path never grants access.
+including after a failed legacy preset save, independently of message text
+and attachments. Denied folders disappear from the shared rail. New conversations
+retain shared permissions. There is no separate message-path selection or
+per-draft folder context; sending a path never grants access.
 
 The card's X is revealed on hover or keyboard focus and remains available to
 touch and accessibility, following the attachment controls. It requests
@@ -59,13 +60,24 @@ Cancel changes nothing. Only confirmation invokes persisted subtree revocation.
 The dialog also notes that running commands, previously accessed content and
 prior writes cannot be undone.
 
-The small **Sandbox updated · View** link appears temporarily only after a persisted policy change and opens
-the real Sandbox page with the affected boundary scrolled into view and its
+The compact **Sandbox updated** text action appears beside the existing Sandbox
+shield/checkmark near Attach, only after a persisted policy change. It opens the real Sandbox page with
+the affected boundary scrolled into view and its
 existing access selector focused. The page retains its original layout and
 boundary-only access controls; it adds no duplicate revoke buttons or success
-row. Selecting an already-granted folder adds context without showing a
-policy-change success. The notice expires after 12 seconds by default
-(`OPENCLAW_FOLDER_UPDATED_NOTICE_SECONDS` overrides its duration).
+row. Selecting an already-granted folder changes neither policy nor draft and
+shows no new policy-change success. Feedback has no timer: it remains in that
+composer until a newer policy change supersedes it or the affected setting is
+opened. Canceling a picker or confirmation does not dismiss it. Failures remain
+visible until a successful change; viewing feedback or hiding folders never
+silently clears an error. There is no separate shield or updated row.
+
+The shield's static spectrum outline and the matching folder-card hover or
+keyboard-focus outline appear only for verified Available status. Tools off,
+checking, unavailable and compatibility states stay neutral and retain their
+status explanation. High contrast replaces the spectrum with an opaque system
+highlight border. This treatment signals readiness, not proof that a command
+has run inside containment.
 
 **Manage in Sandbox settings** uses the same saved policy. More-specific folder
 rules take precedence: granting a parent preserves narrower restrictions, shown
@@ -85,7 +97,7 @@ executor-private, remapping and missing deny-parent guards still apply.
 
 Saved policy is not proof of runtime availability; composer grants require
 verified containment readiness, and each node operation retains its existing
-admission checks. A failed save adds no draft reference. Revocation affects
+admission checks. A failed save changes neither committed access nor draft. Revocation affects
 future applicable access, not previously copied content, prior writes, or
 already-running commands.
 

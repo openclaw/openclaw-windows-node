@@ -44,6 +44,7 @@ internal sealed class SandboxFolderAccessService
     public bool IsReady => ResolvedContext is not null;
     public MxcRequestContext? ResolvedContext { get { lock (_contextGate) return _context; } }
     public bool CanGrant => IsReady && _status.Current.Status == SandboxStatus.Available;
+    public string PolicyFingerprint => _settings.Current.SystemRunPolicyFingerprint;
     public string? RequestedRevealPath { get; private set; }
     public event Action? RevealRequested;
     public void RequestReveal(string path)

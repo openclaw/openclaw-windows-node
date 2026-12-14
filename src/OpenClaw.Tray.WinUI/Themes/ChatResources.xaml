@@ -5,6 +5,12 @@
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Default">
             <SolidColorBrush x:Key="ChatSandboxOnBrush" Color="{ThemeResource SystemAccentColorLight2}" />
+            <LinearGradientBrush x:Key="ChatSandboxVerifiedBorderBrush" StartPoint="0,0" EndPoint="1,1" Opacity="0.7">
+                <GradientStop Color="#038387" Offset="0" />
+                <GradientStop Color="#005FB8" Offset="0.3" />
+                <GradientStop Color="#8764B8" Offset="0.65" />
+                <GradientStop Color="#CA5010" Offset="1" />
+            </LinearGradientBrush>
             <SolidColorBrush x:Key="ChatCanvasBrush" Color="Transparent" />
             <SolidColorBrush x:Key="ChatComposerBrush" Color="{ThemeResource CardBackgroundFillColorDefault}" />
             <SolidColorBrush x:Key="ChatCardBrush" Color="{ThemeResource CardBackgroundFillColorDefault}" />
@@ -81,6 +87,12 @@
             <SolidColorBrush x:Key="ChatPanelTabSelectedBrush" Color="{ThemeResource SubtleFillColorSecondary}" />
             <SolidColorBrush x:Key="ChatPanelTabSelectedTextBrush" Color="{ThemeResource TextFillColorPrimary}" />
             <SolidColorBrush x:Key="ChatSandboxOnBrush" Color="{ThemeResource SystemAccentColorDark1}" />
+            <LinearGradientBrush x:Key="ChatSandboxVerifiedBorderBrush" StartPoint="0,0" EndPoint="1,1" Opacity="0.7">
+                <GradientStop Color="#038387" Offset="0" />
+                <GradientStop Color="#005FB8" Offset="0.3" />
+                <GradientStop Color="#8764B8" Offset="0.65" />
+                <GradientStop Color="#CA5010" Offset="1" />
+            </LinearGradientBrush>
             <SolidColorBrush x:Key="ChatCanvasBrush" Color="Transparent" />
             <SolidColorBrush x:Key="ChatComposerBrush" Color="{ThemeResource CardBackgroundFillColorDefault}" />
             <SolidColorBrush x:Key="ChatCardBrush" Color="{ThemeResource CardBackgroundFillColorDefault}" />
@@ -155,6 +167,7 @@
             <SolidColorBrush x:Key="ChatPanelTabSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="ChatPanelTabSelectedTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
             <SolidColorBrush x:Key="ChatSandboxOnBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ChatSandboxVerifiedBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="ChatCanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="ChatComposerBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="ChatCardBrush" Color="{ThemeResource SystemColorWindowColor}" />

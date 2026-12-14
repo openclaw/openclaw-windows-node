@@ -9,6 +9,7 @@ namespace OpenClaw.Tray.Tests.Presentation;
 /// </summary>
 public sealed class SettingsStoreTests
 {
+    private static readonly TimeSpan FormerUpdatedExpiryObservation = TimeSpan.FromSeconds(13);
     private static readonly TimeSpan FolderContextHangGuard =
         int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_FOLDER_CONTEXT_TEST_TIMEOUT_SECONDS"), out var seconds) && seconds > 0
             ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(60);
@@ -243,6 +244,54 @@ public sealed class SettingsStoreTests
         }
     }
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(@"Please inspect D:\New", true)]
+    [InlineData(@"Please inspect D:\New", false)]
+    public async Task FolderGrantDoesNotChangeDraftOrOutgoingText(string text, bool accepted)
+    {
+        using var store = NewStore(out var settings, out var dispatcher, out var temp);
+        using (temp)
+        using (var vm = new OpenClawTray.Chat.ChatComposerViewModel(dispatcher, false))
+        {
+            settings.SaveOrThrow();
+            vm.ApplyInputs(new("connected", false,
+                new OpenClaw.Chat.ChatThread { Id = "session-1", Title = "Test" },
+                [], null, false, [], null, false, false) { Revision = 1 });
+            vm.ApplySandboxStatus(new(1, SandboxStatus.Available));
+            vm.SetDraft(text);
+            var revision = vm.DraftRevision;
+            var folders = FolderService(store, new());
+            var host = new OpenClawTray.Chat.ChatComposerHostActions(null, null, null, null,
+                FolderPickerRequest: () => Task.FromResult<string?>(@"D:\New"));
+            using var picker = new OpenClawTray.Chat.ChatFolderAccessController(folders, vm, host, dispatcher);
+            await picker.InitializeAsync();
+            await picker.PickAsync();
+
+            Assert.False(picker.HasError);
+            Assert.Equal(text, vm.Draft);
+            Assert.Equal(revision, vm.DraftRevision);
+            Assert.Equal(text.Length > 0, vm.CanSend);
+            Assert.Equal(OpenClaw.Shared.SandboxFolderAccess.ReadWrite,
+                Assert.Single(new SettingsManager(temp.Path).SandboxCustomFolders).Access);
+            var port = new FakeChatComposerRuntimePort
+            {
+                SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            };
+            port.SendMessageGate.SetResult(accepted);
+            using var sender = new OpenClawTray.Chat.ChatComposerController(vm, port, host);
+            Assert.Equal(text.Length > 0 && accepted, await sender.SendAsync());
+            Assert.Equal(text.Length > 0 ? 1 : 0, port.SendMessageCallCount);
+            if (text.Length > 0)
+            {
+                Assert.Equal(text, port.LastSendMessageCall!.Value.Message);
+                Assert.Empty(port.LastSendMessageCall.Value.Attachments);
+            }
+            Assert.Equal(text.Length > 0 && accepted ? "" : text, vm.Draft);
+            Assert.Single(folders.CaptureSnapshot()!.Folders, SandboxFolderAccessService.IsAllowed);
+        }
+    }
+
     [Fact]
     public async Task FolderPickerCancelAndFailedSaveDoNotChangeDraftOrCommittedFolders()
     {
@@ -268,7 +317,6 @@ public sealed class SettingsStoreTests
             Assert.Equal("Unsent", vm.Draft);
             Assert.False(controller.HasError);
             Assert.Null(controller.UpdatedPath);
-            Assert.Empty(vm.PendingFolderReferences);
 
             var otherWriter = new SettingsManager(temp.Path) { NotificationSound = "external edit" };
             otherWriter.SaveOrThrow();
@@ -279,7 +327,6 @@ public sealed class SettingsStoreTests
             Assert.Contains("SharedFolders_Failed", controller.Notice);
             Assert.Equal("Unsent", vm.Draft);
             Assert.Null(controller.UpdatedPath);
-            Assert.Empty(vm.PendingFolderReferences);
             Assert.Empty(store.Current.SandboxFolders.Custom);
             Assert.Equal(before.SystemRunPolicyFingerprint, store.Current.SystemRunPolicyFingerprint);
             Assert.Equal(bytes, File.ReadAllBytes(dataPath));
@@ -288,7 +335,7 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
-    public async Task NativePickerResultCommitsBeforeAddingReferenceAndDisposedResultIsIgnored()
+    public async Task NativePickerResultCommitsAccessAndDisposedResultIsIgnored()
     {
         using var store = NewStore(out var settings, out var dispatcher, out var temp);
         using (temp)
@@ -308,7 +355,6 @@ public sealed class SettingsStoreTests
             await controller.PickAsync();
             Assert.False(controller.HasError);
             Assert.Equal("Keep this draft", vm.Draft);
-            Assert.Equal(@"D:\New", Assert.Single(vm.PendingFolderReferences));
             Assert.Equal(@"D:\New", controller.UpdatedPath);
             controller.OpenSettings(controller.UpdatedPath);
             Assert.Equal(@"D:\New", revealed);
@@ -318,7 +364,6 @@ public sealed class SettingsStoreTests
             await controller.PickAsync();
             Assert.Null(controller.UpdatedPath);
             Assert.Equal(saved, File.ReadAllBytes(Path.Combine(temp.Path, "settings.json")));
-            Assert.Single(vm.PendingFolderReferences);
             var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             selection = pending.Task;
             var picking = controller.PickAsync();
@@ -336,13 +381,12 @@ public sealed class SettingsStoreTests
             pending.SetResult(@"D:\Late");
             await picking;
             Assert.Equal("Keep this draft", vm.Draft);
-            Assert.Equal(@"D:\New", Assert.Single(vm.PendingFolderReferences));
             Assert.Single(store.Current.SandboxFolders.Custom);
         }
     }
 
     [Fact]
-    public async Task SharedFolderRemovalRequiresConfirmationThenRevokesSubtreeWithoutRemovingMessagePaths()
+    public async Task SharedFolderRemovalRequiresConfirmationThenRevokesSubtreeWithoutEditingDraft()
     {
         using var store = NewStore(out var settings, out var dispatcher, out var temp);
         using (temp)
@@ -354,14 +398,14 @@ public sealed class SettingsStoreTests
                 new() { Path = @"D:\Work\Child", Access = OpenClaw.Shared.SandboxFolderAccess.ReadWrite },
             ];
             settings.SaveOrThrow();
-            vm.CreateFolderReferenceAppender()(@"D:\Work\Child");
+            vm.SetDraft(@"Please inspect D:\Work\Child");
+            var revision = vm.DraftRevision;
             var folders = FolderService(store, new());
-            var clock = new OpenClaw.TestSupport.ManualTimeProvider();
             var confirmation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             string? prompted = null;
             var host = new OpenClawTray.Chat.ChatComposerHostActions(null, null, null, null,
                 ConfirmFolderAccessRemovalAsync: path => { prompted = path; return confirmation.Task; });
-            using var controller = new OpenClawTray.Chat.ChatFolderAccessController(folders, vm, host, dispatcher, clock);
+            using var controller = new OpenClawTray.Chat.ChatFolderAccessController(folders, vm, host, dispatcher);
             await controller.InitializeAsync();
             var file = Path.Combine(temp.Path, "settings.json");
             var saved = File.ReadAllBytes(file);
@@ -382,11 +426,22 @@ public sealed class SettingsStoreTests
             Assert.Equal(@"D:\Work", controller.UpdatedPath);
             Assert.Null(folders.Inspect(@"D:\Work\Child").Access);
             Assert.DoesNotContain(store.Current.SandboxFolders.Custom, row => row.Path == @"D:\Work\Child");
-            Assert.Equal(@"D:\Work\Child", Assert.Single(vm.PendingFolderReferences));
+            Assert.Equal(@"Please inspect D:\Work\Child", vm.Draft);
+            Assert.Equal(revision, vm.DraftRevision);
             Assert.DoesNotContain(folders.CaptureSnapshot()!.Folders, SandboxFolderAccessService.IsAllowed);
-            clock.Advance(OpenClawTray.Chat.ChatFolderAccessController.UpdatedNoticeDuration);
+            confirmation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            removing = controller.RevokeAsync(@"D:\Work");
+            confirmation.SetResult(false);
+            await removing;
+            Assert.Equal(@"D:\Work", controller.UpdatedPath);
+            // test-timing-exception: observe past the removed 12-second expiration, not a readiness delay.
+            await Task.Delay(FormerUpdatedExpiryObservation);
+            Assert.Equal(@"D:\Work", controller.UpdatedPath);
+            settings.NotificationSound = "different";
+            settings.SaveOrThrow();
+            Assert.Equal(@"D:\Work", controller.UpdatedPath);
+            folders.SetAccess(@"D:\Replacement", OpenClaw.Shared.SandboxFolderAccess.ReadWrite);
             Assert.Null(controller.UpdatedPath);
-            Assert.Empty(controller.Notice);
         }
     }
 
@@ -416,6 +471,12 @@ public sealed class SettingsStoreTests
             Assert.Null(controller.UpdatedPath);
             Assert.Equal(saved, File.ReadAllBytes(file));
             Assert.Equal(OpenClaw.Shared.SandboxFolderAccess.ReadWrite, folders.Inspect(@"D:\Work").Access);
+            var error = controller.Notice;
+            controller.SetFoldersExpanded(false);
+            await controller.InitializeAsync();
+            controller.OpenSettings();
+            Assert.True(controller.HasError);
+            Assert.Equal(error, controller.Notice);
         }
     }
 

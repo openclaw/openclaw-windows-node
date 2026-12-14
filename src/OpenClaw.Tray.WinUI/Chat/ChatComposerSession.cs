@@ -7,7 +7,7 @@ namespace OpenClawTray.Chat;
 /// <summary>
 /// One transient host-mount bundle: a <see cref="ChatComposerViewModel"/>, a
 /// <see cref="ChatComposerController"/>, and their shared
-/// <see cref="ChatComposerHostActions"/>. Created by the stateless
+/// <see cref="ChatComposerHostActions"/>. Created by the
 /// <see cref="IChatComposerFactory"/> and owned/disposed exactly once by
 /// <see cref="MountedReactorChat"/>. Draft, attachment, focus, popup and voice state
 /// stay mount-local while provider/runtime state survives the Workspace window.
@@ -37,14 +37,15 @@ public sealed class ChatComposerSession : IDisposable
         SandboxStatusStore sandboxStatus,
         ChatPlacementController? placement = null,
         SandboxFolderAccessService? folders = null,
-        IUiDispatcher? dispatcher = null)
+        IUiDispatcher? dispatcher = null,
+        ChatFolderRailState? folderRail = null)
     {
         ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         Controller = controller ?? throw new ArgumentNullException(nameof(controller));
         HostActions = hostActions ?? throw new ArgumentNullException(nameof(hostActions));
         Placement = placement;
         if (folders is not null && dispatcher is not null)
-            FolderAccess = new(folders, viewModel, hostActions, dispatcher);
+            FolderAccess = new(folders, viewModel, hostActions, dispatcher, folderRail);
         _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
         _sandboxStatus = sandboxStatus ?? throw new ArgumentNullException(nameof(sandboxStatus));
         _settingsStore.Changed += OnSettingsChanged;

@@ -1,4 +1,4 @@
-// Shared access cards in the attachment rail. Draft path context is a separate menu.
+// Shared access cards in the attachment rail, sourced only from saved Sandbox policy.
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
@@ -13,7 +13,7 @@ using static Microsoft.UI.Reactor.Factories;
 namespace OpenClawTray.Chat;
 
 internal sealed record ReactorSharedFoldersProps(ChatFolderAccessController Controller,
-    SandboxStatus Status, IReadOnlyList<string> References, Element[] Attachments);
+    SandboxStatus Status, Element[] Attachments);
 
 /// <summary>Renders committed effective access, never draft selection, as shared folder cards.</summary>
 internal sealed class ReactorSharedFolders : Component<ReactorSharedFoldersProps>
@@ -39,6 +39,7 @@ internal sealed class ReactorSharedFolders : Component<ReactorSharedFoldersProps
         var service = controller.Folders;
         var policy = service.CaptureSnapshot();
         var rows = policy?.Folders ?? [];
+        var verified = Props.Status == SandboxStatus.Available;
         string L(string key) => LocalizationHelper.GetString(key);
         Element Manage(string? path = null) => Button(TextBlock(L("SharedFolders_Manage"))
                 .FontSize(12).TextWrapping(TextWrapping.Wrap), () => { CloseFlyouts(); controller.OpenSettings(path); })
@@ -61,29 +62,9 @@ internal sealed class ReactorSharedFolders : Component<ReactorSharedFoldersProps
                     ToolTip: folder.Path + "\n" + status,
                     AccessibleName: name + ": " + status + ". " + L("SharedFolders_AllChats"),
                     AutomationId: "ChatSharedFolder",
-                    CanRemove: controller.CanRevoke && folder.Source?.IsRuntime != true))
+                    CanRemove: controller.CanRevoke && folder.Source?.IsRuntime != true,
+                    VerifiedSandbox: verified))
                 .WithKey("shared-folder:" + folder.Path.ToUpperInvariant());
-        }
-
-        Element Context(MxcFolderAccess folder)
-        {
-            var included = Props.References.Any(path => MxcFolderPermissions.SamePath(path, folder.Path));
-            var action = L(included ? "SharedFolders_RemoveContext" : "SharedFolders_IncludeContext");
-            return Button(VStack(2,
-                    TextBlock(Path.GetFileName(folder.Path)).FontSize(12).TextWrapping(TextWrapping.Wrap),
-                    SandboxFolderAccessService.IsAllowed(folder) ? Empty() :
-                        TextBlock(L("SharedFolders_ContextNoAccess")).FontSize(11).TextWrapping(TextWrapping.Wrap),
-                    TextBlock(action).FontSize(11).TextWrapping(TextWrapping.Wrap)
-                        .Foreground(Theme.Ref("ChatSecondaryTextBrush"))), () =>
-                    {
-                        if (included) controller.RemoveFromMessage(folder.Path);
-                        else controller.IncludeInMessage(folder.Path);
-                    }).SubtleButton().HAlign(HorizontalAlignment.Stretch)
-                .HorizontalContentAlignment(HorizontalAlignment.Left)
-                .ToolTip(folder.Path + "\n" + service.Describe(folder))
-                .AutomationName(folder.Path + ": " + service.Describe(folder) + ". " + action)
-                .AutomationId(included ? "ChatFolderRemoveContext" : "ChatFolderIncludeContext")
-                .WithKey("context:" + folder.Path.ToUpperInvariant());
         }
 
         var allowed = rows.Where(SandboxFolderAccessService.IsAllowed).ToArray();
@@ -97,10 +78,23 @@ internal sealed class ReactorSharedFolders : Component<ReactorSharedFoldersProps
                     TextBlock(L("SharedFolders_SavedOnly")).FontSize(12).TextWrapping(TextWrapping.Wrap),
                     Manage()).Padding(12).MaxWidth(280))
         };
-        cards.AddRange(allowed.Take(2).Select(Folder));
+        var disclosureLabel = LocalizationHelper.Format("SharedFolders_Count", allowed.Length);
+        cards.Add(ToggleButton(HStack(4,
+                TextBlock(disclosureLabel).FontSize(11),
+                TextBlock(controller.FoldersExpanded ? FluentIconCatalog.ChevronDown : FluentIconCatalog.ChevronUp)
+                    .FontFamily(FluentIconCatalog.SymbolThemeFontFamily).FontSize(10)
+                    .AccessibilityView(AccessibilityView.Raw)),
+                controller.FoldersExpanded, expanded => { CloseFlyouts(); controller.SetFoldersExpanded(expanded); })
+            .Set(control => control.Style = (Style)Application.Current.Resources["ChatTaskDisclosureStyle"])
+            .MinHeight(28).Padding(6, 0).ThemedCorner(8)
+            .AutomationName(disclosureLabel + ". " + L("SharedFolders_AllChats"))
+            .ToolTip(L(controller.FoldersExpanded ? "SharedFolders_Hide" : "SharedFolders_Show"))
+            .AutomationId("ChatFoldersToggle"));
+        if (controller.FoldersExpanded)
+            cards.AddRange(allowed.Take(2).Select(Folder));
         cards.AddRange(Props.Attachments);
         var hiddenCount = Math.Max(0, allowed.Length - 2);
-        if (hiddenCount > 0)
+        if (controller.FoldersExpanded && hiddenCount > 0)
             cards.Add(Flyout(Button(TextBlock(LocalizationHelper.Format("SharedFolders_More", hiddenCount))
                     .FontSize(12)).SubtleButton().Padding(8, 4).MinHeight(28)
                     .AutomationName(LocalizationHelper.Format("SharedFolders_More", hiddenCount))
@@ -113,16 +107,6 @@ internal sealed class ReactorSharedFolders : Component<ReactorSharedFoldersProps
                 TextBlock(L("SharedFolders_Grant")).FontSize(12)), () => _ = controller.PickAsync())
             .SubtleButton().Padding(8, 4).MinHeight(28).ToolTip(L("SharedFolders_ShortScope"))
             .AutomationName(L("SharedFolders_Grant")).IsEnabled(controller.CanPick).AutomationId("ChatGrantFolderAccess"));
-        var contexts = allowed.Concat(policy is null ? [] : Props.References.Select(policy.Inspect))
-            .DistinctBy(folder => folder.Path, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (contexts.Length > 0)
-            cards.Add(Flyout(Button(TextBlock(LocalizationHelper.Format("SharedFolders_MessagePaths", Props.References.Count))
-                        .FontSize(11)).SubtleButton().Padding(8, 4).MinHeight(28)
-                    .AutomationId("ChatFolderContexts").ToolTip(L("SharedFolders_ContextIncluded"))
-                    .OnMountAdd(control => anchors.Current["context"] = (Button)control),
-                ScrollViewer(VStack(8,
-                    TextBlock(L("SharedFolders_ContextIncluded")).FontSize(12).TextWrapping(TextWrapping.Wrap),
-                    VStack(4, contexts.Select(Context).ToArray())).Padding(12).MaxWidth(300)).MaxHeight(380)));
         if (Props.Status != SandboxStatus.Available)
         {
             var state = Props.Status switch
@@ -150,13 +134,6 @@ internal sealed class ReactorSharedFolders : Component<ReactorSharedFoldersProps
                 ColumnGap = ChatVisuals.AttachmentChipGap, RowGap = ChatVisuals.AttachmentChipGap,
             }
         };
-        if (controller.UpdatedPath is { } updated)
-            children.Add(Button(TextBlock(L("SharedFolders_Updated")).FontSize(11),
-                    () => { CloseFlyouts(); controller.OpenSettings(updated); }).SubtleButton().Padding(8, 4)
-                .IsEnabled(controller.CanOpenSettings).AutomationName(L("SharedFolders_Updated") +
-                    (string.IsNullOrEmpty(controller.Notice) ? "" : ". " + controller.Notice))
-                .ToolTip(string.IsNullOrEmpty(controller.Notice) ? updated : controller.Notice)
-                .AutomationId("ChatFolderAccessUpdated").LiveRegion(AutomationLiveSetting.Polite));
         if (controller.HasError && !string.IsNullOrEmpty(controller.Notice))
             children.Add(TextBlock(controller.Notice).FontSize(12).TextWrapping(TextWrapping.Wrap)
                 .AutomationId("ChatFolderAccessNotice").LiveRegion(AutomationLiveSetting.Polite));

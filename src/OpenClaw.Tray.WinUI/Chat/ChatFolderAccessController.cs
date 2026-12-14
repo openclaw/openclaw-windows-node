@@ -1,4 +1,4 @@
-// Composer folder workflow. Example: await PickAsync() saves before appending to the captured draft.
+// Shared folder workflow. Example: await PickAsync() saves access without changing the draft.
 using OpenClaw.Shared;
 using OpenClaw.Shared.Mxc;
 using OpenClawTray.Helpers;
@@ -14,12 +14,8 @@ internal sealed class ChatFolderAccessController : IDisposable
     private readonly ChatComposerViewModel _draft;
     private readonly ChatComposerHostActions _host;
     private readonly IUiDispatcher _dispatcher;
-    private readonly TimeProvider _clock;
-    private ITimer? _noticeTimer;
-    private long _noticeVersion;
-    internal static readonly TimeSpan UpdatedNoticeDuration =
-        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_FOLDER_UPDATED_NOTICE_SECONDS"), out var seconds) && seconds > 0
-            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(12);
+    private readonly ChatFolderRailState _rail;
+    private string _policyFingerprint;
     private bool _disposed;
     public bool Busy { get; private set; }
     public string Notice { get; private set; } = "";
@@ -27,6 +23,8 @@ internal sealed class ChatFolderAccessController : IDisposable
     public event Action? Changed;
     public SandboxFolderAccessService Folders => _folders;
     public string? UpdatedPath { get; private set; }
+    public long Revision { get; private set; }
+    public bool FoldersExpanded => _rail.Expanded;
     public bool CanGrant => _folders.CanGrant && _draft.SandboxStatus == SandboxStatus.Available;
     public bool CanPick => !Busy && CanGrant && _host.FolderPickerRequest is not null;
     public bool CanOpenSettings => _host.SandboxSettingsNavigation is not null;
@@ -34,24 +32,37 @@ internal sealed class ChatFolderAccessController : IDisposable
     public bool CanRevoke => !Busy && _host.ConfirmFolderAccessRemovalAsync is not null;
 
     public ChatFolderAccessController(SandboxFolderAccessService folders, ChatComposerViewModel draft,
-        ChatComposerHostActions host, IUiDispatcher dispatcher, TimeProvider? clock = null)
+        ChatComposerHostActions host, IUiDispatcher dispatcher, ChatFolderRailState? rail = null)
     {
         _folders = folders; _draft = draft; _host = host; _dispatcher = dispatcher;
-        _clock = clock ?? TimeProvider.System;
+        _rail = rail ?? new();
+        _policyFingerprint = folders.PolicyFingerprint;
+        _rail.Changed += Notify;
         folders.Changed += OnPolicyChanged;
         folders.ContextChanged += Notify;
     }
 
     private void OnPolicyChanged(object? sender, SettingsChangedEventArgs args)
     {
-        ClearNotice();
+        if (_policyFingerprint != args.Snapshot.SystemRunPolicyFingerprint)
+        {
+            _policyFingerprint = args.Snapshot.SystemRunPolicyFingerprint;
+            UpdatedPath = null;
+            if (!HasError) Notice = "";
+        }
         Notify();
     }
     private void Notify()
     {
         if (_disposed) return;
-        if (_dispatcher.HasThreadAccess) Changed?.Invoke();
-        else _dispatcher.TryEnqueue(() => { if (!_disposed) Changed?.Invoke(); });
+        void Publish() { if (!_disposed) { ++Revision; Changed?.Invoke(); } }
+        if (_dispatcher.HasThreadAccess) Publish();
+        else _dispatcher.TryEnqueue(Publish);
+    }
+
+    public void SetFoldersExpanded(bool expanded)
+    {
+        if (!_disposed) _rail.SetExpanded(expanded);
     }
 
     public Task InitializeAsync() => RunAsync(() => _folders.EnsureReadyAsync());
@@ -59,7 +70,6 @@ internal sealed class ChatFolderAccessController : IDisposable
     public Task PickAsync()
     {
         if (!CanPick) return Task.CompletedTask;
-        var append = _draft.CreateFolderReferenceAppender();
         return RunAsync(async () =>
         {
             var path = await _host.FolderPickerRequest!();
@@ -68,7 +78,6 @@ internal sealed class ChatFolderAccessController : IDisposable
                 throw new InvalidOperationException(LocalizationHelper.GetString("SharedFolders_RuntimeRequired"));
             var access = _folders.Select(path, out var changed);
             if (_disposed) return;
-            append(access.Path);
             if (changed) ShowUpdated(access.Path);
         });
     }
@@ -80,43 +89,29 @@ internal sealed class ChatFolderAccessController : IDisposable
         if (!await _host.ConfirmFolderAccessRemovalAsync(path) || _disposed) return;
         var removed = _folders.Revoke(path, out var changed);
         if (changed) ShowUpdated(MxcFolderPermissions.NormalizePath(path));
-        Notice = !changed ? "" : LocalizationHelper.GetString("SharedFolders_Revoked") +
-            (removed.Count == 0 ? "" : "\n" + LocalizationHelper.Format("SharedFolders_Removed", string.Join("\n", removed)));
+        if (changed)
+            Notice = LocalizationHelper.GetString("SharedFolders_Revoked") +
+                (removed.Count == 0 ? "" : "\n" + LocalizationHelper.Format("SharedFolders_Removed", string.Join("\n", removed)));
     });
-
-    private void ClearNotice()
-    {
-        ++_noticeVersion;
-        _noticeTimer?.Dispose();
-        _noticeTimer = null;
-        Notice = "";
-        UpdatedPath = null;
-    }
 
     private void ShowUpdated(string path)
     {
-        ClearNotice();
+        HasError = false;
+        Notice = "";
         UpdatedPath = path;
-        var version = _noticeVersion;
-        _noticeTimer = _clock.CreateTimer(_ =>
-        {
-            void Expire()
-            {
-                if (_disposed || version != _noticeVersion) return;
-                ClearNotice();
-                Notify();
-            }
-            if (_dispatcher.HasThreadAccess) Expire();
-            else _dispatcher.TryEnqueue(Expire);
-        }, null, UpdatedNoticeDuration, Timeout.InfiniteTimeSpan);
     }
 
-    public void IncludeInMessage(string path) => _draft.CreateFolderReferenceAppender()(path);
-    public void RemoveFromMessage(string path) => _draft.RemoveFolderReference(path);
     public void OpenSettings(string? path = null)
     {
         if (path is not null) _folders.RequestReveal(path);
         _host.SandboxSettingsNavigation?.Invoke();
+        if (_host.SandboxSettingsNavigation is not null &&
+            (path is null || string.Equals(path, UpdatedPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            UpdatedPath = null;
+            if (!HasError) Notice = "";
+            Notify();
+        }
     }
 
     public Task OpenSystemToolsAsync() => RunAsync(async () =>
@@ -129,7 +124,7 @@ internal sealed class ChatFolderAccessController : IDisposable
     private async Task RunAsync(Func<Task> action)
     {
         if (Busy || _disposed) return;
-        Busy = true; HasError = false; ClearNotice(); Notify();
+        Busy = true; Notify();
         try { await action(); }
         catch (Exception ex)
         {
@@ -143,9 +138,22 @@ internal sealed class ChatFolderAccessController : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        ClearNotice();
+        _rail.Changed -= Notify;
         _folders.Changed -= OnPolicyChanged;
         _folders.ContextChanged -= Notify;
         Changed = null;
+    }
+}
+
+/// <summary>App-session disclosure preference, shared by factory-created composers without saving policy.</summary>
+internal sealed class ChatFolderRailState
+{
+    public bool Expanded { get; private set; } = true;
+    public event Action? Changed;
+    public void SetExpanded(bool expanded)
+    {
+        if (Expanded == expanded) return;
+        Expanded = expanded;
+        Changed?.Invoke();
     }
 }

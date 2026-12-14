@@ -15,6 +15,7 @@ internal sealed class ChatComposerFactory(
     private readonly IUiDispatcher _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
     private readonly ISettingsStore _settingsStore = settingsStore ?? throw new ArgumentNullException(nameof(settingsStore));
     private readonly SandboxStatusStore _sandboxStatus = sandboxStatus ?? throw new ArgumentNullException(nameof(sandboxStatus));
+    private readonly ChatFolderRailState _folderRail = new();
 
     public ChatComposerSession Create(
         IChatDataProvider provider,
@@ -29,6 +30,6 @@ internal sealed class ChatComposerFactory(
         var placement = provider.PlacementGateway is { } gateway
             ? new ChatPlacementController(gateway, _dispatcher) : null;
         var controller = new ChatComposerController(viewModel, port, hostActions, placement);
-        return new ChatComposerSession(viewModel, controller, hostActions, _settingsStore, _sandboxStatus, placement, folders, _dispatcher);
+        return new ChatComposerSession(viewModel, controller, hostActions, _settingsStore, _sandboxStatus, placement, folders, _dispatcher, _folderRail);
     }
 }
