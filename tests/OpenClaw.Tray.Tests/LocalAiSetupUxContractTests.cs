@@ -466,10 +466,9 @@ public sealed class LocalAiSetupUxContractTests
     }
 
     /// <summary>
-    /// Where the offer policy hides a model (an Inkling 2 Mini quantization), the saved model
-    /// must stay listed while it qualifies, or the picker shows the default while the
-    /// configuration keeps another model. The control has no unit seam, so this is a source
-    /// contract; the policy itself is covered in Inkling2TierRoutingTests.
+    /// The saved model must stay listed while it qualifies, even where the offer policy hides it
+    /// (an Inkling 2 Mini quantization). The control has no unit seam, so this is a source
+    /// contract; LocalInferenceQualificationTests covers the policy.
     /// </summary>
     [Fact]
     public void LocalAiModelPicker_PassesTheSavedModelToTheOfferPolicy()

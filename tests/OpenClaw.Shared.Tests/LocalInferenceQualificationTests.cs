@@ -325,11 +325,11 @@ public class LocalInferenceQualificationTests
     // "Gb48" case below almost exactly.
     [Theory]
     [InlineData(16, null)] // below the smallest shipping SKU: no local AI recommended
-    [InlineData(30, LocalModelCatalog.Inkling2MiniIq3XxsModelId)] // 32GB SKU -> Inkling 2 Mini (UD-IQ3_XXS)
+    [InlineData(30, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0")] // 32GB SKU -> Inkling 2 Mini (UD-IQ3_XXS)
     [InlineData(45, LocalModelCatalog.Qwen4_35BModelId)] // 48GB SKU
     [InlineData(62, LocalModelCatalog.Qwen4_35BModelId)] // 64GB SKU
     [InlineData(120, LocalModelCatalog.Qwen4_35BModelId)] // 128GB SKU
-    public void Evaluate_RoutesRtxSparkByFixedSkuTable(long totalGiB, string? expectedModelId)
+    public void Evaluate_RoutesRtxSparkByFixedSkuTable(long totalGiB, string? expectedModelId, string? expectedProfileId = null)
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB, totalGiB)));
@@ -345,6 +345,8 @@ public class LocalInferenceQualificationTests
         {
             Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
             Assert.Equal(expectedModelId, result.Plan?.Model.Id);
+            if (expectedProfileId is not null)
+                Assert.Equal(expectedProfileId, result.Plan?.Profile.Id);
         }
     }
 
@@ -525,6 +527,7 @@ public class LocalInferenceQualificationTests
     }
 
     [Theory]
+    [InlineData(30)]
     [InlineData(45)]
     [InlineData(62)]
     [InlineData(120)]
@@ -753,6 +756,81 @@ public class LocalInferenceQualificationTests
         Assert.DoesNotContain(LocalModelCatalog.Models, model => model.Id == "qwen3.5-9b-mtp-q4-k-m");
     }
 
+    // Cards that hold neither Qwen4 nor Inkling 2 Mini (UD-Q4_K_XL) default to NVIDIA's 16 GB
+    // recipe: at its 65,536-token fallback on 16 GiB and at the recipe's 131,072 on 20 GiB.
+    [Theory]
+    [InlineData(16, "ctx-65536-q8_0")]
+    [InlineData(20, "ctx-131072-q8_0")]
+    public void Evaluate_UnsetModelPicksInkling2MiniIq3XxsOn16And20GiBCards(long totalGiB, string profileId)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA arbitrary adapter", "GPU-inkling", totalGiB, totalGiB)));
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.Equal(profileId, result.Plan?.Profile.Id);
+        Assert.Equal(LocalInferenceModelSelectionOrigin.Default, result.Plan?.ModelSelectionOrigin);
+    }
+
+    // A fresh install keeps the cached download and copies the single-file weights next to the
+    // runtime, so each destination needs the floor and a shared volume twice it. An installed
+    // receipt needs no free space.
+    [Theory]
+    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 12)]
+    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 18)]
+    public void Evaluate_Inkling2MiniFreshInstallNeedsItsDiskFloorOnEachDestination(string modelId, long floorGiB)
+    {
+        HostHardwareInfo hardware =
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
+        LocalInferenceEligibilityFailureCode FreshInstall(long freeBytes, bool sharesVolume) =>
+            LocalInferenceEligibility.Evaluate(
+                hardware with { LocalAiDiskSpace = new(freeBytes, freeBytes, sharesVolume) }, modelId).FailureCode;
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(floorGiB * GiB, sharesVolume: false));
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(floorGiB * GiB - 1, sharesVolume: false));
+        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(2 * floorGiB * GiB, sharesVolume: true));
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(2 * floorGiB * GiB - 1, sharesVolume: true));
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, LocalInferenceEligibility.EvaluateInstalled(
+            hardware with { LocalAiDiskSpace = new(GiB, GiB, true) }, modelId).Status);
+    }
+
+    // Pickers list every qualifying model but only one Inkling 2 Mini quantization: UD-IQ3_XXS
+    // gives way where UD-Q4_K_XL is listed, and a 32 GB Spark alone (memory shared with Windows)
+    // does not list UD-Q4_K_XL. The host's default and the configured model are always kept.
+    [Theory]
+    [InlineData(16, 0, null, null)]
+    [InlineData(24, 0, null, LocalModelCatalog.Inkling2MiniIq3XxsModelId)]
+    [InlineData(24, 0, LocalModelCatalog.Inkling2MiniIq3XxsModelId, null)]
+    [InlineData(32, 0, null, LocalModelCatalog.Inkling2MiniIq3XxsModelId)]
+    [InlineData(0, 30, null, LocalModelCatalog.Inkling2MiniQ4KXlModelId)]
+    [InlineData(0, 30, LocalModelCatalog.Inkling2MiniQ4KXlModelId, null)]
+    [InlineData(32, 30, null, null)]
+    [InlineData(0, 45, null, LocalModelCatalog.Inkling2MiniIq3XxsModelId)]
+    public void OfferedPlans_ListOneInklingQuantizationBesideEveryOtherQualifyingModel(
+        long discreteGiB, long sparkGiB, string? configuredModelId, string? hiddenModelId)
+    {
+        var gpus = new List<GpuInfo>();
+        if (sparkGiB > 0)
+            gpus.Add(Gpu("NVIDIA RTX Spark N1X", "GPU-spark", sparkGiB, sparkGiB));
+        if (discreteGiB > 0)
+            gpus.Add(Gpu("NVIDIA GeForce RTX 5090", "GPU-discrete", discreteGiB, discreteGiB));
+        HostHardwareInfo hardware = Hardware(
+            sparkGiB > 0 ? RuntimeArchitecture.Arm64 : RuntimeArchitecture.X64, gpus.ToArray());
+        string[] qualifying = LocalModelCatalog.Models
+            .Where(model => LocalInferenceEligibility.Evaluate(hardware, model.Id) is { CanOffer: true, Plan: not null })
+            .Select(model => model.Id)
+            .ToArray();
+
+        string[] offered = LocalInferenceEligibility
+            .OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id), configuredModelId)
+            .Select(plan => plan.Model.Id)
+            .ToArray();
+
+        if (hiddenModelId is not null)
+            Assert.Contains(hiddenModelId, qualifying);
+        Assert.Equal(qualifying.Where(id => id != hiddenModelId), offered);
+    }
+
     [Fact]
     public void Evaluate_Removed16GiBModelIdIsUnknown()
     {
@@ -969,6 +1047,35 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(SpeculativeDecodingMode.DraftMtp, model.Recipe.SpeculativeDecoding);
         Assert.Equal(2, model.Recipe.SpeculativeDraftMaxTokens);
+    }
+
+    /// <summary>
+    /// NVIDIA's Inkling 2 Mini recipes (16 GB budget UD-IQ3_XXS, 24 GB budget UD-Q4_K_XL): each
+    /// pins its vision projector and runs 131,072 tokens of Q8_0 KV with a 65,536-token fallback.
+    /// </summary>
+    [Theory]
+    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 512, 256, 256, "mmproj-Inkling-2-Mini-Q8_0.gguf")]
+    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 256, 256, null, "mmproj-BF16.gguf")]
+    public void Inkling2MiniRecipes_UseNvidiasLaunchSettings(
+        string modelId, int batch, int microBatch, int? imageMaxTokens, string projectorFile)
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(modelId)!;
+        LocalModelRunRecipe recipe = model.Recipe;
+
+        Assert.Equal((batch, microBatch, 1), (recipe.BatchTokens, recipe.MicroBatchTokens, recipe.ParallelRequests));
+        Assert.Equal(projectorFile, recipe.VisionProjector?.RelativePath);
+        Assert.True(model.SupportsVision);
+        Assert.Equal(imageMaxTokens, recipe.ImageMaxTokens);
+        Assert.True(recipe.BackendSampling);
+        Assert.Equal(0, recipe.PromptCacheMiB);
+        Assert.Equal(1, recipe.MaximumContextCheckpoints);
+        Assert.Equal(SpeculativeDecodingMode.None, recipe.SpeculativeDecoding);
+        Assert.Equal(LocalModelReasoningProfile.Qwen38, model.ReasoningProfile);
+        IReadOnlyList<LocalInferenceRunProfile> profiles = LocalModelCatalog.GetProfiles(model);
+        Assert.Equal(new[] { "ctx-131072-q8_0", "ctx-65536-q8_0" }, profiles.Select(profile => profile.Id));
+        Assert.Equal(new[] { 131_072, 65_536 }, profiles.Select(profile => profile.ContextTokens));
+        Assert.All(profiles, profile => Assert.Equal(
+            (KvCachePrecision.Q8_0, KvCachePrecision.Q8_0), (profile.KeyCachePrecision, profile.ValueCachePrecision)));
     }
 
     /// <summary>

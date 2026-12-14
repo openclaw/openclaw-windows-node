@@ -346,7 +346,7 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
         var configPath = directory.Combine("setup.json");
         File.WriteAllText(configPath, JsonSerializer.Serialize(new SetupConfig()));
         var hardware = InklingTierHardware(tier);
-        var configured = ConfiguredModelId(tier);
+        var expected = ExpectedInkling(tier);
         await ui.RunOnUIAsync(async () =>
         {
             var resources = OnboardingWindowsFlowTests.LoadProgressResources(
@@ -358,7 +358,7 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
                 window = OnboardingNativeProof.CreateWindow(() => new SetupWindow(configPath: configPath,
                     dataDir: directory.Combine("data"), localDataDir: directory.Combine("local"), commandLineArgs: []));
                 window.AccessDraft.Config.NativeLocalAiAcquisition = true;
-                window.AccessDraft.Config.LocalAi.SelectedModelId = configured;
+                window.AccessDraft.Config.LocalAi.SelectedModelId = expected.ConfiguredId;
                 FitWindow(window);
                 var probeField = typeof(SetupWindow).GetField("_localAiHardwareProbe", BindingFlags.NonPublic | BindingFlags.Instance)!;
                 probeField.SetValue(window, Activator.CreateInstance(probeField.FieldType,
@@ -371,30 +371,26 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
                 await OnboardingNativeProof.ApplyThemeSurfaceAsync(root, theme);
                 var page = Assert.IsAssignableFrom<Page>(frame.Content);
                 var control = Assert.IsType<LocalAiSetupControl>(page.FindName("LocalAiOptions"));
-                var toggle = Assert.IsType<ToggleSwitch>(control.FindName("LocalAiToggle"));
                 var selector = Assert.IsType<ComboBox>(control.FindName("LocalAiModelSelector"));
                 var progress = Assert.IsType<ProgressRing>(control.FindName("LocalAiAvailabilityProgressRing"));
                 await TestSupport.WaitForRenderedConditionAsync(
                     () => control.IsLoaded && !progress.IsActive && selector.SelectedItem is ComboBoxItem,
                     "Inkling tier onboarding model list");
-                toggle.IsOn = true;
+                Assert.IsType<ToggleSwitch>(control.FindName("LocalAiToggle")).IsOn = true;
                 Assert.True(selector.IsEnabled);
 
-                // Setup lists every offered model, keeping the saved one; with nothing saved it
-                // saves the recommendation first, which is already listed.
+                // Setup lists every offered model and keeps the saved one; with nothing saved it saves
+                // the recommendation, shown by name without its quantization.
+                var selectedId = expected.ConfiguredId ?? expected.Id;
                 var items = selector.Items.OfType<ComboBoxItem>().ToArray();
-                var listedIds = items.Select(item => item.Tag as string).ToArray();
-                Assert.Equal(OfferedModelIds(hardware, configured ?? RecommendedInklingId(tier)), listedIds);
-                AssertOtherModelsListed(tier, listedIds);
-                // Setup shows the model name without its quantization; the tag is the tier's Inkling id.
+                Assert.True(items.Length > 1);
+                Assert.Equal(OfferedModelIds(hardware, selectedId), items.Select(item => item.Tag as string));
                 var recommended = Assert.Single(items,
                     item => (item.Content as string)?.EndsWith(" (Recommended)", StringComparison.Ordinal) == true);
-                Assert.Equal(RecommendedInklingId(tier), recommended.Tag as string);
+                Assert.Equal(expected.Id, recommended.Tag as string);
                 var recommendedText = Assert.IsType<string>(recommended.Content);
                 Assert.StartsWith("Inkling 2 Mini (", recommendedText);
-                Assert.EndsWith($", {InklingContext(tier)}, Q8_0 KV) (Recommended)", recommendedText);
-
-                var selectedId = configured ?? RecommendedInklingId(tier);
+                Assert.EndsWith($", {expected.Context}, Q8_0 KV) (Recommended)", recommendedText);
                 Assert.Equal(selectedId, Assert.IsType<ComboBoxItem>(selector.SelectedItem).Tag as string);
                 Assert.Equal(selectedId, window.AccessDraft.Config.LocalAi.SelectedModelId);
 
@@ -409,14 +405,13 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
                 else
                 {
                     Assert.Equal(Visibility.Visible, fallback.Visibility);
-                    Assert.Contains($"Setup can use {InklingDisplayName(tier)} with {InklingContextTokensText(tier)} context tokens",
-                        fallback.Text);
+                    Assert.Contains($"Setup can use {expected.Name} with {expected.Tokens} context tokens", fallback.Text);
                     OnboardingNativeProof.ActivateOwned(window);
                     await OnboardingNativeProof.AssertNativeLabelAfterWpfLoadAsync(
                         WinRT.Interop.WindowNative.GetWindowHandle(window), fallback.Text);
-                    labels = ConfiguredModelLabel(tier) is { } configuredLabel
-                        ? [configuredLabel, $"{InklingContextTokensText(tier)} context tokens"]
-                        : ["2 Mini", InklingContext(tier), "Recommended", $"{InklingContextTokensText(tier)} context tokens"];
+                    labels = expected.ConfiguredLabel is { } configuredLabel
+                        ? [configuredLabel, $"{expected.Tokens} context tokens"]
+                        : ["2 Mini", expected.Context, "Recommended", $"{expected.Tokens} context tokens"];
                 }
                 await CaptureInklingTierAsync(window, page, "onboarding", tier, theme, labels, items);
             }
@@ -448,11 +443,10 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
         OnboardingNativeProof.AssertIsolatedRoots();
         await ui.ResetContainerAsync();
         var hardware = InklingTierHardware(tier);
+        var expected = ExpectedInkling(tier);
         // The page lists models only once one is installed: the recommendation setup installed,
         // or the Bonsai 2 or Qwen3.8 27B install that predates Inkling.
-        LocalInferencePlan installed = (ConfiguredModelId(tier) is { } configured
-            ? LocalInferenceEligibility.Evaluate(hardware, configured)
-            : LocalInferenceEligibility.Evaluate(hardware)).Plan
+        LocalInferencePlan installed = LocalInferenceEligibility.Evaluate(hardware, expected.ConfiguredId).Plan
             ?? throw new InvalidOperationException($"The {tier} fixture has no installable plan.");
         await ui.RunOnUIAsync(async () =>
         {
@@ -483,125 +477,34 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
                 Assert.True(viewModel.HasInstalledModel);
                 Assert.Equal(Visibility.Visible, Assert.IsType<StackPanel>(page.FindName("ChangeModelPanel")).Visibility);
 
-                // The installed model first, then every offered model.
-                string[] expectedIds = [installed.Model.Id, .. OfferedModelIds(hardware, null)
-                    .Where(id => !string.Equals(id, installed.Model.Id, StringComparison.OrdinalIgnoreCase))];
-                Assert.Equal(expectedIds, viewModel.ModelOptions.Select(option => option.ModelId));
+                // The installed model first and selected, then every offered model.
                 var items = selector.Items.OfType<ComboBoxItem>().ToArray();
-                var listedIds = items.Select(item => item.Tag as string).ToArray();
-                Assert.Equal(expectedIds, listedIds);
-                AssertOtherModelsListed(tier, listedIds);
+                Assert.True(items.Length > 1);
+                string[] expectedIds = [installed.Model.Id, .. OfferedModelIds(hardware, null).Where(id => id != installed.Model.Id)];
+                Assert.Equal(expectedIds, items.Select(item => item.Tag as string));
                 Assert.Equal(installed.Model.Id, Assert.IsType<ComboBoxItem>(selector.SelectedItem).Tag as string);
-
                 var recommended = Assert.Single(viewModel.ModelOptions, option => option.IsRecommended);
-                Assert.Equal(RecommendedInklingId(tier), recommended.ModelId);
-                Assert.Equal(InklingContext(tier) == "128K" ? 131_072 : 65_536, recommended.ContextTokens);
-                Assert.Equal(installed.Model.Id, Assert.Single(viewModel.ModelOptions, option => option.IsCurrent).ModelId);
+                Assert.Equal(expected.Id, recommended.ModelId);
+                Assert.Equal(expected.ConfiguredId is null, recommended.IsCurrent);
                 // "(current)" takes precedence over "(recommended)" when the recommendation is installed.
-                var inklingText = Assert.IsType<string>(Assert.Single(items,
-                    item => item.Tag as string == RecommendedInklingId(tier)).Content);
-                Assert.StartsWith($"{InklingDisplayName(tier)} (", inklingText);
-                Assert.EndsWith($", {InklingContext(tier)} context, Q8_0 KV) " +
-                    (ConfiguredModelId(tier) is null ? "(current)" : "(recommended)"), inklingText);
-                if (ConfiguredModelId(tier) is { } configuredId)
-                {
-                    Assert.False(recommended.IsCurrent);
-                    Assert.EndsWith(" (current)", Assert.IsType<string>(Assert.Single(items,
-                        item => item.Tag as string == configuredId).Content));
-                }
-                else
-                    Assert.True(recommended.IsCurrent);
+                string Text(string id) => Assert.IsType<string>(Assert.Single(items, item => item.Tag as string == id).Content);
+                Assert.StartsWith($"{expected.Name} (", Text(expected.Id));
+                Assert.EndsWith($", {expected.Context} context, Q8_0 KV) " +
+                    (expected.ConfiguredId is null ? "(current)" : "(recommended)"), Text(expected.Id));
+                if (expected.ConfiguredId is { } configuredId)
+                    Assert.EndsWith(" (current)", Text(configuredId));
 
                 var fallback = page.FindName("LocalAiProfileSelectionText") as TextBlock;
-                if (tier == InklingTier.Spark32Gb)
-                    Assert.False(fallback is { Visibility: Visibility.Visible });
-                else
-                {
-                    Assert.NotNull(fallback);
-                    Assert.Equal(Visibility.Visible, fallback.Visibility);
-                    Assert.Contains($"Setup can use {InklingDisplayName(tier)} with {InklingContextTokensText(tier)} context tokens",
-                        fallback.Text);
-                }
+                Assert.Equal(tier != InklingTier.Spark32Gb, fallback is { Visibility: Visibility.Visible });
+                if (tier != InklingTier.Spark32Gb)
+                    Assert.Contains($"Setup can use {expected.Name} with {expected.Tokens} context tokens", fallback!.Text);
 
                 selector.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
                 page.UpdateLayout();
                 await OnboardingNativeProof.NextCompositionAsync();
                 // The selector is width-limited, so only the start of each name is a reliable OCR anchor.
-                string[] labels = ConfiguredModelLabel(tier) is { } configuredLabel ? [configuredLabel] : ["2 Mini"];
+                string[] labels = expected.ConfiguredLabel is { } configuredLabel ? [configuredLabel] : ["2 Mini"];
                 await CaptureInklingTierAsync(ui.TestWindow, page, "settings", tier, theme, labels, items);
-            }
-            finally
-            {
-                ui.Container.Children.Clear();
-                ui.TestWindow.AppWindow.Resize(originalSize);
-                ui.TestWindow.AppWindow.Move(originalPosition);
-            }
-        });
-    }
-
-    // A PC that already runs Bonsai 2 on a 16 GiB card keeps it: Settings lists it as the
-    // current selection beside the Inkling recommendation instead of dropping it.
-    [Theory]
-    [InlineData(ElementTheme.Light)]
-    [InlineData(ElementTheme.Dark)]
-    public async Task LocalAiPage_KeepsAnInstalledBonsaiOnThe16GiBTier(ElementTheme theme)
-    {
-        OnboardingNativeProof.AssertIsolatedRoots();
-        await ui.ResetContainerAsync();
-        var hardware = InklingTierHardware(InklingTier.Discrete16GiB);
-        LocalInferencePlan installed = LocalInferenceEligibility.EvaluateInstalled(hardware, LocalModelCatalog.Bonsai2ModelId).Plan
-            ?? throw new InvalidOperationException("Bonsai 2 does not qualify on the 16 GiB fixture.");
-        await ui.RunOnUIAsync(async () =>
-        {
-            var originalSize = ui.TestWindow.AppWindow.Size;
-            var originalPosition = ui.TestWindow.AppWindow.Position;
-            FitWindow(ui.TestWindow);
-            var now = DateTimeOffset.UtcNow;
-            var runtime = new InertRuntime
-            {
-                Snapshot = new(LocalAiRuntimeState.Stopped, LocalAiOwnership.None,
-                    new Uri("http://127.0.0.1:18080"), "fixture", installed.Model.Id,
-                    new(LocalAiModelAvailabilityState.Verified, now, new string('a', 64), 1),
-                    null, null, null, now) { GatewayRouteRequiresResolution = false },
-            };
-            using var viewModel = new LocalAiPageViewModel(runtime, new InertGateway(), new InertCommands(),
-                new WinUIDispatcher(ui.Dispatcher), new FixedHardwareProbe(hardware), new InertSwitcher(installed));
-            var page = new LocalAiPage { DataContext = viewModel };
-            ui.Container.Children.Add(page);
-            try
-            {
-                viewModel.Activate(null);
-                await OnboardingNativeProof.ApplyThemeSurfaceAsync(ui.Container, theme);
-                var selector = Assert.IsType<ComboBox>(page.FindName("LocalAiModelSelector"));
-                await TestSupport.WaitForRenderedConditionAsync(
-                    () => page.IsLoaded && viewModel.IsAvailabilityKnown && viewModel.ModelOptions.Count > 0 &&
-                        selector.SelectedItem is ComboBoxItem,
-                    "16 GiB Local AI model list with Bonsai installed");
-
-                // Bonsai stays listed and selected as the current model; Inkling is the recommendation.
-                Assert.Equal(
-                    new[] { LocalModelCatalog.Bonsai2ModelId, LocalModelCatalog.Inkling2MiniIq3XxsModelId }.Order(),
-                    viewModel.ModelOptions.Select(option => option.ModelId).Order());
-                var bonsai = Assert.Single(viewModel.ModelOptions, option => option.ModelId == LocalModelCatalog.Bonsai2ModelId);
-                Assert.True(bonsai.IsCurrent);
-                Assert.True(Assert.Single(viewModel.ModelOptions,
-                    option => option.ModelId == LocalModelCatalog.Inkling2MiniIq3XxsModelId).IsRecommended);
-                var items = selector.Items.OfType<ComboBoxItem>().ToArray();
-                var selected = Assert.IsType<ComboBoxItem>(selector.SelectedItem);
-                Assert.Equal(LocalModelCatalog.Bonsai2ModelId, selected.Tag as string);
-                Assert.EndsWith("(current)", Assert.IsType<string>(selected.Content));
-
-                selector.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
-                page.UpdateLayout();
-                await OnboardingNativeProof.NextCompositionAsync();
-                OnboardingNativeProof.ActivateOwned(ui.TestWindow);
-                using (await OnboardingNativeProof.CaptureAsync(ui.TestWindow,
-                    $"inkling-tier-settings-Discrete16GiB-bonsai-kept-{theme}", output, ["Bonsai"],
-                    new { surface = "settings", tier = InklingTier.Discrete16GiB.ToString(), theme = theme.ToString(),
-                        syntheticHardware = true, installed = installed.Model.Id,
-                        listed = items.Select(item => item.Content?.ToString()).ToArray() },
-                    requiredContent: page)) { }
-                OnboardingNativeProof.AssertSourceUnchanged();
             }
             finally
             {
@@ -689,91 +592,45 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    /// <summary>The Inkling 2 Mini tiers the capture tests cover.</summary>
-    public enum InklingTier
+    /// <summary>
+    /// The Inkling 2 Mini capture tiers: 16 and 24 GiB x64 discrete GPUs and a 32 GB RTX Spark with
+    /// nothing chosen, and the 16 and 24 GiB cards with Bonsai 2 or Qwen3.8 27B already chosen.
+    /// </summary>
+    public enum InklingTier { Discrete16GiB, Discrete24GiB, Spark32Gb, Bonsai16GiB, Qwen24GiB }
+
+    /// <summary>A tier's recommended Inkling id, name and context, and the model already chosen there (with its OCR anchor).</summary>
+    private sealed record InklingExpectation(string Id, string Name, string Context, string Tokens,
+        string? ConfiguredId = null, string? ConfiguredLabel = null);
+
+    // The 32 GB Spark and 24 GiB cards run the recipe's 131,072 tokens; 16 GiB cards the 65,536 fallback.
+    private static InklingExpectation ExpectedInkling(InklingTier tier) => tier switch
     {
-        /// <summary>A 16 GiB x64 discrete GPU with nothing chosen yet.</summary>
-        Discrete16GiB,
-        /// <summary>A 24 GiB x64 discrete GPU with nothing chosen yet: Inkling 2 Mini (UD-Q4_K_XL) is the default.</summary>
-        Discrete24GiB,
-        /// <summary>A 32 GB RTX Spark (ARM64) with nothing chosen yet.</summary>
-        Spark32Gb,
-        /// <summary>A 16 GiB x64 discrete GPU whose configured or installed model is Bonsai 2.</summary>
-        Bonsai16GiB,
-        /// <summary>A 24 GiB x64 discrete GPU whose configured or installed model is Qwen3.8 27B.</summary>
-        Qwen24GiB,
+        InklingTier.Spark32Gb => new(LocalModelCatalog.Inkling2MiniIq3XxsModelId, "Inkling 2 Mini (UD-IQ3_XXS)", "128K", "131,072"),
+        InklingTier.Discrete24GiB => new(LocalModelCatalog.Inkling2MiniQ4KXlModelId, "Inkling 2 Mini (UD-Q4_K_XL)", "128K", "131,072"),
+        InklingTier.Qwen24GiB => new(LocalModelCatalog.Inkling2MiniQ4KXlModelId, "Inkling 2 Mini (UD-Q4_K_XL)", "128K", "131,072",
+            LocalModelCatalog.Qwen38_27BModelId, "Qwen3.8"),
+        InklingTier.Bonsai16GiB => new(LocalModelCatalog.Inkling2MiniIq3XxsModelId, "Inkling 2 Mini (UD-IQ3_XXS)", "64K", "65,536",
+            LocalModelCatalog.Bonsai2ModelId, "Bonsai 2"),
+        _ => new(LocalModelCatalog.Inkling2MiniIq3XxsModelId, "Inkling 2 Mini (UD-IQ3_XXS)", "64K", "65,536"),
+    };
+
+    // Ample system memory and disk, so only the GPU decides. A 32 GB Spark reports about 30 GiB of CUDA-visible memory.
+    private static HostHardwareInfo InklingTierHardware(InklingTier tier)
+    {
+        bool spark = tier == InklingTier.Spark32Gb;
+        long gib = spark ? 30 : tier is InklingTier.Discrete24GiB or InklingTier.Qwen24GiB ? 24 : 16;
+        string name = spark ? "NVIDIA RTX Spark N1X" : gib == 24 ? "Synthetic RTX 4090" : "Synthetic RTX 5080";
+        return new(spark ? Architecture.Arm64 : Architecture.X64, 64L << 30, 48L << 30,
+            [new GpuInfo(GpuVendor.Nvidia, name, gib << 30, gib << 30,
+                DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "synthetic-inkling-proof")],
+            false, new LocalAiDiskSpaceInfo(500L << 30, 500L << 30, false));
     }
-
-    // Ample system memory and disk, as in the shared Inkling tests, so only the GPU decides.
-    private static HostHardwareInfo InklingTierHardware(InklingTier tier) => new(
-        tier == InklingTier.Spark32Gb ? Architecture.Arm64 : Architecture.X64,
-        64L << 30, 48L << 30,
-        [tier switch
-        {
-            // A 32 GB Spark reports about 30 GiB of CUDA-visible memory, as in the shared Inkling tests.
-            InklingTier.Spark32Gb => new GpuInfo(GpuVendor.Nvidia, "NVIDIA RTX Spark N1X", 30L << 30, 30L << 30,
-                DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "synthetic-spark-proof"),
-            InklingTier.Discrete24GiB or InklingTier.Qwen24GiB => new GpuInfo(GpuVendor.Nvidia, "Synthetic RTX 4090", 24L << 30, 24L << 30,
-                DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "synthetic-inkling-proof"),
-            _ => new GpuInfo(GpuVendor.Nvidia, "Synthetic RTX 5080", 16L << 30, 16L << 30,
-                DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "synthetic-inkling-proof"),
-        }],
-        false,
-        new LocalAiDiskSpaceInfo(500L << 30, 500L << 30, false));
-
-    private static string? ConfiguredModelId(InklingTier tier) => tier switch
-    {
-        InklingTier.Bonsai16GiB => LocalModelCatalog.Bonsai2ModelId,
-        InklingTier.Qwen24GiB => LocalModelCatalog.Qwen38_27BModelId,
-        _ => null,
-    };
-
-    // OCR anchor for the configured model's name in the selector.
-    private static string? ConfiguredModelLabel(InklingTier tier) => tier switch
-    {
-        InklingTier.Bonsai16GiB => "Bonsai 2",
-        InklingTier.Qwen24GiB => "Qwen3.8",
-        _ => null,
-    };
-
-    private static bool Is24GiB(InklingTier tier) => tier is InklingTier.Discrete24GiB or InklingTier.Qwen24GiB;
-
-    // The 24 GiB card defaults to NVIDIA's 24 GB recipe; the other tiers to the 16 GB one.
-    private static string RecommendedInklingId(InklingTier tier) => Is24GiB(tier)
-        ? LocalModelCatalog.Inkling2MiniQ4KXlModelId
-        : LocalModelCatalog.Inkling2MiniIq3XxsModelId;
-
-    private static string InklingDisplayName(InklingTier tier) => Is24GiB(tier)
-        ? "Inkling 2 Mini (UD-Q4_K_XL)"
-        : "Inkling 2 Mini (UD-IQ3_XXS)";
-
-    // The 32 GB Spark and the 24 GiB card run the recipe's 131,072 tokens; 16 GiB cards the 65,536 fallback.
-    private static string InklingContext(InklingTier tier) =>
-        tier == InklingTier.Spark32Gb || Is24GiB(tier) ? "128K" : "64K";
-
-    private static string InklingContextTokensText(InklingTier tier) => InklingContext(tier) == "128K" ? "131,072" : "65,536";
 
     private static string[] OfferedModelIds(HostHardwareInfo hardware, string? configuredModelId) =>
         LocalInferenceEligibility
             .OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id), configuredModelId)
             .Select(plan => plan.Model.Id)
             .ToArray();
-
-    private static void AssertOtherModelsListed(InklingTier tier, IReadOnlyCollection<string?> listedIds)
-    {
-        Assert.True(listedIds.Count > 1, $"Only {string.Join(", ", listedIds)} was listed.");
-        // One Inkling quantization per PC: the tier's recommendation.
-        string recommended = RecommendedInklingId(tier);
-        Assert.Contains(recommended, listedIds);
-        Assert.DoesNotContain(recommended == LocalModelCatalog.Inkling2MiniQ4KXlModelId
-            ? LocalModelCatalog.Inkling2MiniIq3XxsModelId
-            : LocalModelCatalog.Inkling2MiniQ4KXlModelId, listedIds);
-        if (tier != InklingTier.Spark32Gb)
-            Assert.Contains(LocalModelCatalog.Bonsai2ModelId, listedIds);
-        // The former 24 GiB default stays a choice beside Inkling.
-        if (Is24GiB(tier))
-            Assert.Contains(LocalModelCatalog.Qwen38_27BModelId, listedIds);
-    }
 
     private async Task CaptureInklingTierAsync(Window window, FrameworkElement content, string surface,
         InklingTier tier, ElementTheme theme, string[] labels, IEnumerable<ComboBoxItem> listed)

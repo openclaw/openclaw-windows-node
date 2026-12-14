@@ -342,6 +342,59 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.False(model.TryGetProperty("thinkingLevelMap", out _));
     }
 
+    // Inkling 2 Mini's preset carries NVIDIA's recipe flags; backend-sampling and image-max-tokens
+    // are written only for recipes that set them.
+    [Theory]
+    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 65536, 512, "256")]
+    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 131072, 256, null)]
+    public void Inkling2MiniPreset_UsesTheRecipeLaunchSettings(string modelId, int context, int batch, string? imageMaxTokens)
+    {
+        using var temp = new TempDirectory("inkling2-preset-");
+        var paths = new LocalAiPaths(temp.Path);
+        LocalModelInfo model = LocalModelCatalog.Find(modelId)!;
+        ImmutableArray<PinnedArtifact> additional = LocalModelCatalog.AdditionalArtifacts(model);
+        var source = (HuggingFaceRevisionSource)model.Weights.Source;
+        string cache = temp.Combine("hf");
+        string Snapshot(PinnedArtifact artifact)
+        {
+            var origin = (HuggingFaceRevisionSource)artifact.Source;
+            Assert.True(HuggingFaceHubCache.TryGetSnapshotPaths(cache, origin.RepositoryId, origin.RevisionSha,
+                artifact.RelativePath, out var path, out _, out var error), error);
+            return path;
+        }
+        static LocalAiAssetReceipt Receipt(PinnedArtifact artifact) => new()
+        {
+            FileName = Path.GetFileName(artifact.RelativePath), SourceUrl = artifact.DownloadUri.AbsoluteUri,
+            SizeBytes = artifact.SizeBytes, Sha256 = artifact.Sha256.Value,
+        };
+        LocalAiResolvedInstall install = new LocalAiManifestStore(paths).ResolveAndValidate(ValidManifest() with
+        {
+            SchemaVersion = LocalAiInstallManifest.AdditionalAssetsSchemaVersion,
+            ModelCatalogId = model.Id, ModelAlias = model.Id, ModelId = source.RepositoryId + "@" + source.RevisionSha,
+            ModelPath = Path.Combine("models", model.Weights.RelativePath), ModelAsset = Receipt(model.Weights),
+            ModelCacheRoot = cache, CachedModelPath = Snapshot(model.Weights),
+            AdditionalModelAssets = additional.Select(Receipt).ToImmutableArray(),
+            AdditionalModelPaths = additional.Select(Snapshot).ToImmutableArray(),
+            ContextLength = context,
+        });
+
+        string[] preset = LlamaServerRouterConfiguration.Build(paths, install).PresetContent.Split(Environment.NewLine);
+
+        Assert.Contains($"mmproj = {install.Manifest.AdditionalModelPathsOrEmpty[^1]}", preset);
+        Assert.Contains($"ctx-size = {context}", preset);
+        Assert.Contains("cache-type-k = q8_0", preset);
+        Assert.Contains("cache-type-v = q8_0", preset);
+        Assert.Contains($"batch-size = {batch}", preset);
+        Assert.Contains("ubatch-size = 256", preset);
+        Assert.Contains("cache-ram = 0", preset);
+        Assert.Contains("ctx-checkpoints = 1", preset);
+        Assert.Contains("backend-sampling = true", preset);
+        if (imageMaxTokens is null)
+            Assert.DoesNotContain(preset, line => line.StartsWith("image-max-tokens", StringComparison.Ordinal));
+        else
+            Assert.Contains($"image-max-tokens = {imageMaxTokens}", preset);
+    }
+
     [Fact]
     public async Task Manifest_OmitsLegacyHardwareProfileIdFromNewWrites()
     {
