@@ -120,20 +120,6 @@ public sealed class NodeMcpTests
     }
 
     [Fact]
-    public async Task SuccessfulEmptyInventoryDoesNotAuthorizeDirectInvocation()
-    {
-        using var server = new MockMcp();
-        var capability = new NodeMcpCapability(Settings(server.Url));
-        await capability.PublishAsync((tools, _) =>
-        {
-            Assert.Single(tools);
-            return Task.FromResult(JsonSerializer.SerializeToElement(Array.Empty<object>()));
-        }, CancellationToken.None);
-        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
-        Assert.Equal(0, server.Calls);
-    }
-
-    [Fact]
     public async Task LiveEnableThenServerWithdrawalRetiresDescriptorWithoutDispatch()
     {
         using var server = new MockMcp();
@@ -145,7 +131,10 @@ public sealed class NodeMcpTests
             published = tools.Length;
             return Task.FromResult(JsonSerializer.SerializeToElement(enabled ? tools : Array.Empty<object>()));
         }, CancellationToken.None);
+        Assert.Equal(1, published);
+        var requests = server.Requests;
         Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        Assert.Equal(requests, server.Requests);
         enabled = true;
         Assert.True((await capability.ExecuteAsync(Request())).Ok);
         server.HideStatus = true;

@@ -7,7 +7,6 @@ namespace OpenClaw.Connection;
 
 internal static class NodeMcpPeer
 {
-    // Pin the owner of the established reverse tuple, not the listener observed before connect.
     internal static async ValueTask<Stream> ConnectAsync(NodeMcpServer server, CancellationToken token)
     {
         using var owner = Process.GetProcessById(server.ProcessId);

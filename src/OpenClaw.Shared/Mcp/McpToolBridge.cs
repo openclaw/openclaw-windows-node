@@ -24,7 +24,6 @@ public class McpToolBridge
     private const int MaxPendingCancellations = 1_024;
     private const int MaxRecentCompletions = 1_024;
 
-    // Only the Gateway can check current node tool policy on each request.
     public const string GatewayMcpCommand = "mcp.tools.call.v1";
 
     private readonly Func<IReadOnlyList<INodeCapability>> _capabilityProvider;

@@ -155,7 +155,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
             }
             catch (Exception) when (!lifetime.IsCancellationRequested)
             {
-                // Transport exceptions can include endpoint or response data. Other servers remain usable.
+                continue;
             }
         }
         lifetime.ThrowIfCancellationRequested();
@@ -196,7 +196,6 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         timeout.CancelAfter(callTimeout ?? TimeSpan.FromSeconds(120));
         try
         {
-            // A live Gateway can withdraw tools without revoking the node command or closing the socket.
             if (!await catalog.UpdateAsync(timeout.Token, target) ||
                 !ReferenceEquals(catalog, Volatile.Read(ref _catalog)))
                 return Fail("PERMISSION_DENIED");
@@ -218,7 +217,6 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                     Arguments = input.ValueKind == JsonValueKind.Object
                         ? input.Deserialize<Dictionary<string, JsonElement>>() : null
                 }, ct);
-                // Top-level _meta belongs to the MCP app, not the Gateway caller.
                 var payload = JsonSerializer.SerializeToElement(new CallToolResult
                 {
                     Content = result.Content,
@@ -249,8 +247,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         _ => false
     };
 
-    // Some loopback servers return an unusable HTTP 200 response for chunked POSTs.
-    private sealed class ContentLengthHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    private sealed class BufferUnknownLengthContentHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -281,7 +278,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         if (string.IsNullOrWhiteSpace(secret) || secret.Any(char.IsControl))
             throw new InvalidDataException();
 
-        using var http = new HttpClient(new ContentLengthHandler(new SocketsHttpHandler
+        using var http = new HttpClient(new BufferUnknownLengthContentHandler(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false,
