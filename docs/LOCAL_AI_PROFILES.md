@@ -170,7 +170,9 @@ run the recipe's 131,072-token context with Q8_0 KV cache, and fall back to
 65,536 tokens when GPU memory cannot hold the larger context. A fresh install
 asks for 12 GiB (UD-IQ3_XXS) or 18 GiB (UD-Q4_K_XL) free on each destination,
 or twice that when the runtime and Hugging Face cache share a volume. Without
-that space, a discrete GPU is offered the model it would get without Inkling.
+that space, a discrete GPU is offered the model it would get without Inkling,
+except that a GPU large enough for Qwen4 35B-A3B, on a disk with room for
+UD-Q4_K_XL but not for Qwen4, is offered UD-Q4_K_XL.
 A PC that already has a qualifying model installed keeps it when setup runs
 again: a 24 GB GPU set up with Qwen3.8 27B before Inkling became its default
 keeps Qwen3.8 27B.
