@@ -228,6 +228,12 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                     Arguments = input.ValueKind == JsonValueKind.Object
                         ? input.Deserialize<Dictionary<string, JsonElement>>() : null
                 }, ct);
+                foreach (var block in result.Content)
+                {
+                    block.Meta = null;
+                    if (block is EmbeddedResourceBlock embedded)
+                        embedded.Resource.Meta = null;
+                }
                 var payload = JsonSerializer.SerializeToElement(new CallToolResult
                 {
                     Content = result.Content,

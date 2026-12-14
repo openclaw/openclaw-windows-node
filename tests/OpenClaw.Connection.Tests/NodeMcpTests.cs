@@ -296,6 +296,8 @@ public sealed class NodeMcpTests
         Assert.Equal("answer 42", payload.GetProperty("content")[0].GetProperty("text").GetString());
         Assert.Equal(42, payload.GetProperty("structuredContent").GetProperty("value").GetInt32());
         Assert.False(payload.TryGetProperty("_meta", out _));
+        Assert.False(payload.GetProperty("content")[0].TryGetProperty("_meta", out _));
+        Assert.Equal("tool-data", payload.GetProperty("structuredContent").GetProperty("_meta").GetString());
         Assert.Equal(1, server.Calls);
     }
 
@@ -368,6 +370,10 @@ public sealed class NodeMcpTests
                 var result = (await Receive("node.invoke.result")).GetProperty("params");
                 Assert.True(result.GetProperty("ok").GetBoolean(), result.ToString());
                 Assert.Contains("answer 42", result.GetProperty("payload").GetRawText());
+                Assert.DoesNotContain("block-private", result.GetRawText());
+                var resource = result.GetProperty("payload").GetProperty("content")[1].GetProperty("resource");
+                Assert.Equal("ready", resource.GetProperty("text").GetString());
+                Assert.False(resource.TryGetProperty("_meta", out _));
 
                 var requests = mock.Requests;
                 await Send(new
@@ -505,8 +511,16 @@ public sealed class NodeMcpTests
                             result = new
                             {
                                 isError = ToolError,
-                                content = new[] { new { type = "text", text = EchoSecret ? Secret : $"answer {value}" } },
-                                structuredContent = new { value },
+                                content = new object[]
+                                {
+                                    new { type = "text", text = EchoSecret ? Secret : $"answer {value}", _meta = new { ui = "block-private" } },
+                                    new
+                                    {
+                                        type = "resource",
+                                        resource = new { uri = "test://demo/status", text = "ready", _meta = new { ui = "resource-private" } }
+                                    }
+                                },
+                                structuredContent = new { value, _meta = "tool-data" },
                                 _meta = new { appOnly = "fixture-private" }
                             };
                             break;
