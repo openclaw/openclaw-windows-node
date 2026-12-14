@@ -451,6 +451,38 @@ public class LocalInferenceQualificationTests
         Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
     }
 
+    // With separate volumes, the message must name the volume that is short and its own
+    // requirement, not ask for the cache's 34 GiB on a runtime volume that needs about 2 GiB.
+    [Theory]
+    [InlineData(1, 40, false, LocalAiDiskShortfall.RuntimeVolume, "LocalAi_Reason_InsufficientDiskSpace_Runtime")]
+    [InlineData(40, 10, false, LocalAiDiskShortfall.ModelCacheVolume, "LocalAi_Reason_InsufficientDiskSpace_ModelCache")]
+    [InlineData(1, 10, false, LocalAiDiskShortfall.BothVolumes, "LocalAi_Reason_InsufficientDiskSpace")]
+    [InlineData(20, 20, true, LocalAiDiskShortfall.SharedVolume, "LocalAi_Reason_InsufficientDiskSpace")]
+    public void Evaluate_SparkDiskShortfallNamesTheVolumeThatIsShort(
+        long runtimeFreeGiB, long cacheFreeGiB, bool sharesVolume, LocalAiDiskShortfall shortfall, string resourceKey)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB: 62, freeGiB: 62)) with
+            { LocalAiDiskSpace = new(runtimeFreeGiB * GiB, cacheFreeGiB * GiB, sharesVolume) });
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, result.FailureCode);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+        Assert.Equal(shortfall, result.DiskShortfall);
+        LocalInferenceUnavailableReason reason = LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result);
+        Assert.Equal(resourceKey, reason.InsufficientDiskSpaceResourceKey);
+
+        const long runtimeFloor = 10_948_032 + 2 * GiB;
+        (long required, long available) = shortfall switch
+        {
+            LocalAiDiskShortfall.RuntimeVolume => (runtimeFloor, runtimeFreeGiB * GiB),
+            LocalAiDiskShortfall.ModelCacheVolume => (34 * GiB, cacheFreeGiB * GiB),
+            LocalAiDiskShortfall.SharedVolume => (34 * GiB + runtimeFloor, runtimeFreeGiB * GiB),
+            _ => (34 * GiB, Math.Min(runtimeFreeGiB, cacheFreeGiB) * GiB),
+        };
+        Assert.Equal(required, result.RequiredDiskBytes);
+        Assert.Equal(available, result.AvailableDiskBytes);
+    }
+
     // An unreadable disk is not a shortfall. Keeping Qwen4 reports the missing fact instead.
     [Fact]
     public void Evaluate_SparkWithUnreadableDiskReportsIncompleteFactsForQwen4()
