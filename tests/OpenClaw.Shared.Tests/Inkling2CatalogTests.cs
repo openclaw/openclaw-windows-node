@@ -109,13 +109,15 @@ public class Inkling2CatalogTests
     }
 
     [Fact]
-    public void RecommendationPriorities_PlaceIq3BetweenBonsaiAndQwen27BAndKeepQ4OutOfDefaults()
+    public void RecommendationPriorities_PlaceIq3BetweenBonsaiAndQwen27BAndQ4BetweenQwen38AndQwen4()
     {
         Assert.Equal(150, Iq3.RecommendationPriority);
         Assert.True(LocalModelCatalog.Find(LocalModelCatalog.Bonsai2ModelId)!.RecommendationPriority < Iq3.RecommendationPriority);
         Assert.True(Iq3.RecommendationPriority < LocalModelCatalog.Find(LocalModelCatalog.Qwen27BModelId)!.RecommendationPriority);
-        // Priority 0 plus IsExplicitAlternative keeps Q4_K_XL out of the generic default pick.
-        Assert.Equal(0, Q4.RecommendationPriority);
+        // Q4_K_XL wins over Qwen3.8 27B where Qwen4 does not fit, and gives way to Qwen4 where it does.
+        Assert.Equal(450, Q4.RecommendationPriority);
+        Assert.True(LocalModelCatalog.Find(LocalModelCatalog.Qwen38_27BModelId)!.RecommendationPriority < Q4.RecommendationPriority);
+        Assert.True(Q4.RecommendationPriority < LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!.RecommendationPriority);
     }
 
     [Theory]

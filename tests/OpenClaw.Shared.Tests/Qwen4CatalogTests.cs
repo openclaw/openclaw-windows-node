@@ -65,7 +65,7 @@ public class Qwen4CatalogTests
     }
 
     // Even the smallest profile needs more than a 24 GB card's whole memory, so 24 GB
-    // GPUs keep Qwen3.8 27B.
+    // GPUs default to Inkling 2 Mini (UD-Q4_K_XL).
     [Fact]
     public void Qwen4_DoesNotFitA24GbGpu()
     {

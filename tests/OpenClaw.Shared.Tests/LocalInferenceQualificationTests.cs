@@ -705,10 +705,10 @@ public class LocalInferenceQualificationTests
                 Precision: KvCachePrecision.F16,
                 RequiredBytes: 31_246_338_144L),
             (TotalBytes: 24 * GiB, FreeBytes: 24 * GiB,
-                ModelId: LocalModelCatalog.Qwen38_27BModelId,
-                ContextTokens: LocalModelCatalog.MinimumContextTokens,
-                Precision: KvCachePrecision.F16,
-                RequiredBytes: 25_322_810_272L),
+                ModelId: LocalModelCatalog.Inkling2MiniQ4KXlModelId,
+                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                Precision: KvCachePrecision.Q8_0,
+                RequiredBytes: 23_774_493_344L),
         };
         foreach (var testCase in cases)
         {

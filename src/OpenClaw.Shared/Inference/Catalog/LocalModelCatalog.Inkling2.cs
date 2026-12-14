@@ -3,8 +3,8 @@
 // recipes (NVIDIA/local-ai-inference-recipes v0.77, models/thinkingmachines/inkling-2-mini): the
 // UD-IQ3_XXS quantization for a 16 GB memory budget and UD-Q4_K_XL for a 24 GB one, both with
 // a vision projector. Tier routing lives in RtxSparkInferenceSelector (32 GB RTX Spark default),
-// RecommendationPriority (16 GB discrete default) and LocalInferenceOfferPolicy (which Inkling
-// quantization a picker lists; every other qualifying model stays listed).
+// RecommendationPriority (16 GB and 24 GB discrete defaults) and LocalInferenceOfferPolicy (which
+// Inkling quantization a picker lists; every other qualifying model stays listed).
 // Usage:
 //   LocalModelInfo? model = LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId);
 //   var profiles = LocalModelCatalog.GetProfiles(model!);
@@ -16,7 +16,10 @@ public static partial class LocalModelCatalog
 {
     /// <summary>NVIDIA's 16 GB-budget recipe: the default on 16 GB discrete GPUs and the 32 GB RTX Spark SKU.</summary>
     public const string Inkling2MiniIq3XxsModelId = "inkling-2-mini-ud-iq3-xxs";
-    /// <summary>NVIDIA's 24 GB-budget recipe: an explicit option wherever it fits, never a default.</summary>
+    /// <summary>
+    /// NVIDIA's 24 GB-budget recipe: the default on 24 GB discrete GPUs and an option wherever
+    /// else it fits.
+    /// </summary>
     public const string Inkling2MiniQ4KXlModelId = "inkling-2-mini-ud-q4-k-xl";
 
     /// <summary>
@@ -24,6 +27,13 @@ public static partial class LocalModelCatalog
     /// higher-priority Qwen recipes picks Inkling 2 Mini while larger cards keep their default.
     /// </summary>
     internal const int Inkling2MiniIq3XxsRecommendationPriority = 150;
+
+    /// <summary>
+    /// Sits between Qwen3.8 27B (400) and Qwen4 35B-A3B (500), so a discrete GPU that cannot
+    /// hold Qwen4 picks UD-Q4_K_XL wherever it fits (24 GB cards, which picked Qwen3.8 27B
+    /// before), while Qwen4 stays the default on larger cards. RTX Spark keeps its SKU table.
+    /// </summary>
+    internal const int Inkling2MiniQ4KXlRecommendationPriority = 450;
 
     /// <summary>The recipe's profile: 131,072 tokens with Q8_0 KV.</summary>
     internal const string Inkling2MiniRecipeProfileId = "ctx-131072-q8_0";
@@ -113,7 +123,7 @@ public static partial class LocalModelCatalog
         batchTokens: 256,
         microBatchTokens: 256,
         imageMaxTokens: null,
-        recommendationPriority: 0,
+        Inkling2MiniQ4KXlRecommendationPriority,
         minimumFreeDiskBytes: 18L * 1024 * 1024 * 1024);
 
     private static LocalModelInfo CreateInkling2Mini(

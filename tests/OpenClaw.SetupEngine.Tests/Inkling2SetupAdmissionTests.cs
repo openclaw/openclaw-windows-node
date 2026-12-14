@@ -104,6 +104,8 @@ public class Inkling2SetupAdmissionTests
     //      profile and GPU stay (a fresh pick would choose the 24 GiB card).
     //   5. As 4, with the config naming the installed model.
     //   6. As 1, with a receipt that records the legacy "cuda:" GPU ID; reconciliation migrates it.
+    //   7. 24 GiB x64, Qwen3.8 27B installed when it was this tier's default (the fresh pick is
+    //      Inkling UD-Q4_K_XL).
     [Theory]
     [InlineData("x64-16gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", true)]
     [InlineData("x64-16gib", LocalModelCatalog.Bonsai2ModelId, "ctx-8192-f16", false)]
@@ -111,6 +113,7 @@ public class Inkling2SetupAdmissionTests
     [InlineData("x64-16gib+24gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", false)]
     [InlineData("x64-16gib+24gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", false, true)]
     [InlineData("x64-16gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", true, false, true)]
+    [InlineData("x64-24gib", LocalModelCatalog.Qwen38_27BModelId, "ctx-65536-f16", false)]
     public async Task Preflight_HeadlessAutomaticRerunKeepsTheInstalledModel(
         string tier, string installedModelId, string installedProfileId, bool lowDisk,
         bool namesInstalledModel = false, bool legacyGpuId = false)
@@ -137,6 +140,11 @@ public class Inkling2SetupAdmissionTests
             {
                 Gpus = [.. Discrete16GiB(disk).Gpus, new GpuInfo(GpuVendor.Nvidia, "NVIDIA GeForce RTX 4090",
                     24L << 30, 24L << 30, DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-added")],
+            },
+            "x64-24gib" => Discrete16GiB(disk) with
+            {
+                Gpus = [new GpuInfo(GpuVendor.Nvidia, "NVIDIA GeForce RTX 4090", 24L << 30, 24L << 30,
+                    DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-discrete")],
             },
             _ => Discrete16GiB(disk),
         };
