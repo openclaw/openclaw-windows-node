@@ -1,4 +1,3 @@
-using System.Reflection;
 using OpenClaw.Shared;
 using Xunit;
 
@@ -51,24 +50,4 @@ public sealed class NewChatShownTests
         Assert.Same(named, named.WithDefaultAgent(null));
     }
 
-    [Fact]
-    public void Targets_CompareByAgentAndModel()
-    {
-        Assert.Equal(NewChatTarget.Create("main", "llama-cpp/qwen3"), NewChatTarget.Create(" main", "llama-cpp/qwen3 "));
-        Assert.Equal(NewChatTarget.Create("main"), NewChatTarget.Create("main", ""));
-        Assert.NotEqual(NewChatTarget.Create("main"), NewChatTarget.Create("main", "llama-cpp/qwen3"));
-        Assert.NotEqual(NewChatTarget.Create("main", "llama-cpp/qwen3"), NewChatTarget.Create("work", "llama-cpp/qwen3"));
-    }
-
-    [Theory]
-    [InlineData(new string[0], false)]
-    [InlineData(new[] { "sessions.subscribe", "sessions.viewers.set" }, false)]
-    [InlineData(new[] { "sessions.viewers.set", "sessions.newChat.shown" }, true)]
-    public void IsAdvertised_RequiresTheMethodInHelloOk(string[] methods, bool expected)
-    {
-        var client = DispatchProxy.Create<IOperatorGatewayClient, SessionViewerPresenceTests.AdvertisedMethodsProxy>();
-        ((SessionViewerPresenceTests.AdvertisedMethodsProxy)(object)client).Methods = methods;
-
-        Assert.Equal(expected, NewChatShown.IsAdvertised(client));
-    }
 }

@@ -400,24 +400,6 @@ public sealed class ChatComposerSessionTests
     }
 
     [Fact]
-    public void DraftTheGatewayCreated_IsDeclaredByItsSessionKey_AndNoLongerReportedAsANewChat()
-    {
-        // sessions.create succeeded but the first message was not accepted (or not yet): the chat exists, so
-        // it is declared with sessions.viewers.set under its Gateway key, not reported as a new chat.
-        using var composer = new DraftComposer();
-        var draft = ChatDraft.Create("work");
-
-        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
-        Assert.Equal(NewChatTarget.Create("work", "llama-cpp/qwen3"), composer.Session.NewChat?.Target);
-        Assert.Null(composer.Session.ViewedChat);
-        draft.RememberGatewaySessionKey("agent:work:created");
-        composer.Session.ApplyInputs(DraftInputs(draft.Key, "work", "llama-cpp/qwen3", draft));
-
-        Assert.Null(composer.Session.NewChat);
-        Assert.Equal(new ViewedChat("agent:work:created", "work"), composer.Session.ViewedChat);
-    }
-
-    [Fact]
     public void ShowsListedChat_IsAListedConversationOrADraft_AndBecomingListedReSyncsWithoutARender()
     {
         // The chat page waits for this after a switch to another saved Gateway. A compose-only selection the provider

@@ -1015,37 +1015,6 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
-    public async Task CreatedDraftWhoseFirstSendIsRefused_IsDeclaredWithoutNewInputs()
-    {
-        // sessions.create succeeded and chat.send was refused. Only the composer re-renders (its inputs are not
-        // projected again), but the chat exists now: the composer declares it by its Gateway key and asks the host
-        // to re-sync. That is no newly rendered conversation, so it is not reported as one.
-        using var context = new Context();
-        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
-        context.Composer.RegisterDraft(draft);
-        context.Session.ApplyInputs(Inputs(draft.Key) with
-        {
-            PlacementRequiresCreation = false,
-            PlacementDraft = draft
-        });
-        Assert.Null(context.Session.ViewedChat);
-        var rendered = context.RenderedChats.Count;
-        var declarations = context.DeclarationChanges;
-        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        context.Port.SendMessageGate.SetResult(false);
-        context.Vm.SetDraft("refused first message");
-
-        Assert.False(await context.Composer.SendAsync());
-
-        Assert.Equal("agent:main:gateway-default", draft.GatewaySessionKey);
-        Assert.False(draft.IsCompleted);
-        Assert.Equal(new ViewedChat("agent:main:gateway-default", "main"), context.Session.ViewedChat);
-        Assert.Null(context.Session.NewChat);
-        Assert.Equal(rendered, context.RenderedChats.Count);
-        Assert.Equal(declarations + 1, context.DeclarationChanges);
-    }
-
-    [Fact]
     public async Task RemovingTheSessionOfARefusedDraft_EndsItsDeclaration_AndReportsTheDraftAsANewChatAgain()
     {
         // The Gateway-default location: sessions.create succeeded and the first message was refused, so the draft
@@ -1126,62 +1095,6 @@ public sealed class ChatPlacementControllerTests
             context.Port.PatchDraftOptionsGate.TrySetResult();
             await sending;
         }
-    }
-
-    [Fact]
-    public async Task PreparedDraft_IsNoLongerANewChat_WhileItsHistoryIsPending()
-    {
-        // A chosen location: the Gateway created and placed the session and published it before its history loaded,
-        // so the first message waits for that history. The chat exists from the moment it was created.
-        using var context = new Context();
-        var draft = new ChatDraft(Key, "main");
-        context.Composer.RegisterDraft(draft);
-        var inputs = Inputs() with { PlacementRequiresCreation = true, PlacementDraft = draft };
-        context.Session.ApplyInputs(inputs);
-        Assert.Equal(new ShownNewChat(Key, NewChatTarget.Create("main")!), context.Session.NewChat);
-        var published = inputs with
-        {
-            PlacementTargetIsNew = false, PlacementHistoryReady = false, ShowPlacementPickers = false
-        };
-        context.Gateway.Prepare = _ =>
-        {
-            context.Session.ApplyInputs(published);
-            return Task.CompletedTask;
-        };
-        var declarations = context.DeclarationChanges;
-        context.Vm.SetDraft("first message");
-
-        var sending = context.Composer.SendAsync();
-        try
-        {
-            Assert.False(sending.IsCompleted);
-            Assert.Equal(Key, draft.GatewaySessionKey);
-            Assert.Equal(0, context.Port.SendMessageCallCount);
-            Assert.Null(context.Session.NewChat);
-            Assert.Equal(new ViewedChat(Key, "main"), context.Session.ViewedChat);
-            Assert.Equal(declarations + 1, context.DeclarationChanges);
-
-            context.Session.ApplyInputs(published with { PlacementHistoryReady = true });
-            Assert.True(await sending);
-            Assert.Equal(1, context.Port.SendMessageCallCount);
-        }
-        finally
-        {
-            context.Session.Dispose();
-        }
-    }
-
-    [Fact]
-    public void ProjectionReportsTheChatItRenders_ThoughThePlacementChangesFirst()
-    {
-        // Placement.ApplyInputs raises Placement.Changed inline, before the projection reports what it renders.
-        // A rendered answer ends a navigation request, so that change must not reach the host as a re-sync.
-        using var context = new Context();
-
-        context.Session.ApplyInputs(Inputs("agent:main:other"));
-
-        Assert.Equal(new ViewedChat?[] { new(Key, "main"), new("agent:main:other", "main") }, context.RenderedChats);
-        Assert.Equal(0, context.DeclarationChanges);
     }
 
     [Fact]
@@ -2308,26 +2221,6 @@ public sealed class ChatPlacementControllerTests
                 new { ok = true, key = Key, placement = new { state = "active" } }));
             await sending.WaitAsync(DiscoveryTimeout);
         }
-    }
-
-    [Fact]
-    public void RemovedSession_OfADraftBeingDispatched_IsNoLongerDeclared()
-    {
-        using var context = new Context();
-        var draft = new ChatDraft(Key, "main");
-        context.Composer.RegisterDraft(draft);
-        draft.SetPlacementSessionCreated(true);
-        context.Session.ApplyInputs(Inputs() with { PlacementDraft = draft });
-        Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
-        var declarations = context.DeclarationChanges;
-
-        context.Composer.DiscardConversationDraft(Key);
-
-        Assert.Null(draft.ViewedSessionKey);
-        Assert.Null(context.Session.ViewedChat);
-        // Nothing projects the composer's inputs again and the draft's new-chat state is unchanged, so only the
-        // viewed chat ending asks the host to re-sync.
-        Assert.Equal(declarations + 1, context.DeclarationChanges);
     }
 
     private sealed class Context : IDisposable

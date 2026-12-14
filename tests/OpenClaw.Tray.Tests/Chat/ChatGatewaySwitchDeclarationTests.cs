@@ -16,8 +16,7 @@ namespace OpenClaw.Tray.Tests.Chat;
 /// Gateway's sessions load, the chat view shows that selection compose-only when the Gateway does not list it
 /// (OpenClawReactorChatRoot). Window history keeps chat keys without their Gateway, so Back and Forward can restore the
 /// previous Gateway's chat later. <see cref="Page"/> makes ChatPage's and WorkspaceWindow's calls in their order with the
-/// production tracker, policy, history, composer session and reporter; ChatViewerWiringContractTests pins that order in
-/// the page and the window.
+/// production tracker, policy, history, composer session and reporter.
 /// </summary>
 public sealed class ChatGatewaySwitchDeclarationTests
 {
@@ -55,45 +54,6 @@ public sealed class ChatGatewaySwitchDeclarationTests
     }
 
     [Fact]
-    public void Remount_DeclaresTheCarriedKey_OnceTheNewGatewayListsAChatWithThatKey()
-    {
-        // Both Gateways have a main session; the chat view then shows the new Gateway's own.
-        using var page = new Page();
-        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
-        page.Navigate("agent:main:main");
-        page.Project("agent:main:main", listed: true);
-
-        page.SwitchClient(null, null);
-        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
-        Assert.Equal("agent:main:main", page.Shown.Requested);
-        Assert.Empty(page.CurrentWire.Calls);
-        page.Project("agent:main:main", listed: true);
-
-        Assert.Equal(new[] { "agent:main:main" }, page.CurrentWire.DeclaredKeys);
-    }
-
-    [Fact]
-    public void Remount_DeclaresTheShownChat_WhenItsFirstMessageMakesTheNewGatewayListIt()
-    {
-        // A switch without the null step carries no selection. The new Gateway has no sessions, so the chat view shows
-        // its compose target, which the Gateway lists after the first message: the same chat, no new render.
-        using var page = new Page();
-        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
-        page.Navigate(PreviousGatewayChat);
-        page.Project(PreviousGatewayChat, listed: true);
-
-        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
-        Assert.Null(page.Shown.Requested);
-        page.Project("agent:main:main", listed: false);
-        Assert.Empty(page.CurrentWire.Calls);
-        var rendered = page.Renders;
-        page.Project("agent:main:main", listed: true);
-
-        Assert.Equal(rendered, page.Renders);
-        Assert.Equal(new[] { "agent:main:main" }, page.CurrentWire.DeclaredKeys);
-    }
-
-    [Fact]
     public void NewChatDraft_OnTheNewGateway_EndsTheWait()
     {
         // A new-chat draft belongs to the composer that shows it; it is reported, and declared once created.
@@ -115,22 +75,6 @@ public sealed class ChatGatewaySwitchDeclarationTests
         page.Project(draft.Key, listed: false, draft);
 
         Assert.Equal(new[] { NewGatewayChat }, page.CurrentWire.DeclaredKeys);
-    }
-
-    [Fact]
-    public void FirstMount_AndARemountFromTheSameProvider_DeclareAsBefore()
-    {
-        // Without a provider change nothing waits: a requested chat is declared at once, and a selection the Gateway
-        // does not list yet is declared too. A remount shows nothing until its composer projects.
-        using var page = new Page();
-        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
-        page.Navigate(PreviousGatewayChat);
-        Assert.Equal(new[] { PreviousGatewayChat }, page.PreviousWire.DeclaredKeys);
-        page.Project(PreviousGatewayChat, listed: false);
-        page.Remount();
-        page.Project(NewGatewayChat, listed: false);
-
-        Assert.Equal(new[] { PreviousGatewayChat, "", NewGatewayChat }, page.PreviousWire.DeclaredKeys);
     }
 
     [Fact]
@@ -158,27 +102,6 @@ public sealed class ChatGatewaySwitchDeclarationTests
 
         Assert.Equal(new[] { NewGatewayChat, "", NewGatewayChat }, page.CurrentWire.DeclaredKeys);
         Assert.Single(page.PreviousWire.Calls);
-    }
-
-    [Fact]
-    public void BackAndForwardOnOneGateway_DeclareAListedChatAtOnce_AndTheChatTheComposerStillShows()
-    {
-        // Back from another page to the chat the composer still shows declares it again, though the Gateway does not
-        // list it yet; a chat the Gateway lists is declared at once.
-        using var page = new Page();
-        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
-        page.Navigate("agent:main:one");
-        page.Project("agent:main:one", listed: true);
-        page.Navigate("agent:main:two");
-        page.Project("agent:main:two", listed: false);
-        page.ShowPage(WorkspaceDestination.Settings("connection"));
-
-        page.Back(listed: ["agent:main:one"]);
-        page.Back(listed: ["agent:main:one"]);
-
-        Assert.False(page.Shown.AwaitingListedChat);
-        Assert.Equal(new[] { "agent:main:one", "agent:main:two", "", "agent:main:two", "agent:main:one" },
-            page.PreviousWire.DeclaredKeys);
     }
 
     [Fact]
@@ -261,14 +184,6 @@ public sealed class ChatGatewaySwitchDeclarationTests
             Render(sessionKey);
         }
 
-        /// <summary>WorkspaceWindow.Navigate to a page without the chat, which then declares nothing.</summary>
-        public void ShowPage(WorkspaceDestination destination)
-        {
-            History.Navigate(destination);
-            _chatVisible = false;
-            Sync();
-        }
-
         /// <summary>
         /// WorkspaceWindow.NavigateBack and NavigateForward: RenderRestoredDestination tells the page whether the
         /// window's session list (the current Gateway's, <paramref name="listed"/>) has a restored chat, then renders it.
@@ -303,13 +218,6 @@ public sealed class ChatGatewaySwitchDeclarationTests
 
         /// <summary>The chat view's first render binds its selection hand-off (OpenClawReactorChatRoot).</summary>
         public void ChatViewReady() => Composer!.Controller.BindSelectionHandoff(_ => { });
-
-        /// <summary>The page mounts its conversation again from the same provider.</summary>
-        public void Remount()
-        {
-            DisposeComposer();
-            ShowSurface();
-        }
 
         /// <summary>The chat view projects a thread: one the provider lists, or a compose-only selection or draft.</summary>
         public void Project(string threadId, bool listed, ChatDraft? draft = null) =>

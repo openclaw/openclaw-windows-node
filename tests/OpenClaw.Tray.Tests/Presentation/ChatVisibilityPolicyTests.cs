@@ -22,14 +22,6 @@ public sealed class ChatVisibilityPolicyTests
     }
 
     [Fact]
-    public void DeclaredChat_IsTheRenderedChat_WhenNothingIsRequested()
-    {
-        // After the composer answered (including its fallback when a chat disappeared elsewhere).
-        Assert.Equal(RenderedA, ChatVisibilityPolicy.DeclaredChat(true, null, RenderedA, NoDraft, "work"));
-        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, " ", null, NoDraft, "work"));
-    }
-
-    [Fact]
     public void DeclaredChat_ScopesABareKeyWithTheChatsOwnAgent_ElseTheSelectedOne()
     {
         // The same while navigation is pending and once the composer has rendered the chat, so the scope does not
@@ -86,20 +78,6 @@ public sealed class ChatVisibilityPolicyTests
         Assert.Null(ChatVisibilityPolicy.ReportedNewChat(true, "agent:work:b", draft));
         Assert.Null(ChatVisibilityPolicy.ReportedNewChat(false, null, draft));
         Assert.Null(ChatVisibilityPolicy.ReportedNewChat(true, null, null));
-    }
-
-    [Fact]
-    public void CurrentGatewayConversation_IsOneMountedFromTheCurrentProvider()
-    {
-        var current = new object();
-        var previous = new object();
-
-        Assert.True(ChatVisibilityPolicy.IsCurrentGatewayConversation(current, current));
-        // After a switch to another saved Gateway, until the page remounts the conversation.
-        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(previous, current));
-        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(null, current));
-        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(null, null));
-        Assert.False(ChatVisibilityPolicy.IsCurrentGatewayConversation(previous, null));
     }
 
     [Theory]

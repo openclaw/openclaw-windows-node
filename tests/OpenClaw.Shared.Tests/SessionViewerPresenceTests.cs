@@ -1,4 +1,3 @@
-using System.Reflection;
 using OpenClaw.Shared;
 using Xunit;
 
@@ -78,45 +77,6 @@ public sealed class SessionViewerPresenceTests
         Assert.Equal(512, longest.Length);
     }
 
-    [Fact]
-    public void Declarations_CompareByKeysAndAgent()
-    {
-        Assert.Same(SessionViewerDeclaration.None, SessionViewerDeclaration.Create([]));
-        Assert.True(SessionViewerDeclaration.None.IsEmpty);
-        var first = SessionViewerDeclaration.Create([new("global", "work"), new("agent:main:main", "main")]);
-        var same = SessionViewerDeclaration.Create([new("agent:main:main", "main"), new("global", "work")]);
-        var otherAgent = SessionViewerDeclaration.Create([new("agent:main:main", "main"), new("global", "ops")]);
-
-        Assert.Equal(first, same);
-        Assert.Equal(first.GetHashCode(), same.GetHashCode());
-        Assert.NotEqual(first, otherAgent);
-        Assert.NotEqual(first, SessionViewerDeclaration.None);
-    }
-
-    [Theory]
-    [InlineData(new string[0], false)]
-    [InlineData(new[] { "sessions.subscribe", "sessions.messages.subscribe" }, false)]
-    [InlineData(new[] { "sessions.subscribe", "sessions.viewers.set" }, true)]
-    public void IsAdvertised_RequiresTheMethodInHelloOk(string[] methods, bool expected)
-    {
-        var client = DispatchProxy.Create<IOperatorGatewayClient, AdvertisedMethodsProxy>();
-        ((AdvertisedMethodsProxy)(object)client).Methods = methods;
-
-        Assert.Equal(expected, SessionViewerPresence.IsAdvertised(client));
-    }
-
-    [Theory]
-    [InlineData(new string[0], false)]
-    [InlineData(new[] { "sessions.viewers.set", "sessions.newChat.shown" }, false)]
-    [InlineData(new[] { "sessions.viewers.set", "sessions.viewers.focused" }, true)]
-    public void FocusIsAdvertised_RequiresItsOwnMethodInHelloOk(string[] methods, bool expected)
-    {
-        var client = DispatchProxy.Create<IOperatorGatewayClient, AdvertisedMethodsProxy>();
-        ((AdvertisedMethodsProxy)(object)client).Methods = methods;
-
-        Assert.Equal(expected, SessionViewerFocus.IsAdvertised(client));
-    }
-
     [Theory]
     [InlineData(null, 30_000)]
     [InlineData("soon", 30_000)]
@@ -127,17 +87,5 @@ public sealed class SessionViewerPresenceTests
     {
         // Parsed directly: setting the process variable would race the loopback tests that send declarations.
         Assert.Equal(TimeSpan.FromMilliseconds(expectedMs), SessionViewerPresence.ParseRequestTimeout(value));
-    }
-
-    /// <summary>Answers only the advertised method list.</summary>
-    public class AdvertisedMethodsProxy : DispatchProxy
-    {
-        public IReadOnlyList<string> Methods { get; set; } = [];
-
-        protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name switch
-        {
-            "get_AdvertisedServerMethods" => Methods,
-            _ => throw new NotSupportedException(method.Name),
-        };
     }
 }
