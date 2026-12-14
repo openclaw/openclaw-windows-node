@@ -69,18 +69,19 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
             receipt = await TryLoadReceiptAsync(ctx, ct);
             receiptModelId = receipt?.Manifest.ModelCatalogId;
         }
-        LocalInferenceEligibilityResult eligibility =
-            !automatic &&
+        bool requestsInstalled = !automatic &&
             string.Equals(
                 selectedModelId,
                 receiptModelId,
-                StringComparison.OrdinalIgnoreCase)
-                ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId!)
-                : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
-        // An automatic pick keeps the installed catalog model on its recorded profile and GPU while
-        // they still qualify here, so an upgrade or rerun never swaps it for a newer fresh default
-        // (#1595). Only a machine with no qualifying install gets the fresh default.
-        if (automatic && receipt is not null &&
+                StringComparison.OrdinalIgnoreCase);
+        LocalInferenceEligibilityResult eligibility = requestsInstalled
+            ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId!)
+            : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
+        // A rerun that leaves the pick to setup, or names the installed model, keeps the installed
+        // catalog model on its recorded profile and GPU while they still qualify here, so an upgrade
+        // or a new GPU never reselects it or swaps it for a newer fresh default (#1595). Only a
+        // machine with no qualifying install gets the fresh default.
+        if ((automatic || requestsInstalled) && receipt is not null &&
             !LocalModelCatalog.RequiresRecordedProfile(receiptModelId) &&
             EvaluateRecordedPlan(hardware, receipt) is { CanOffer: true } recordedEligibility)
             eligibility = recordedEligibility;
@@ -158,7 +159,8 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
     }
 
     // Requalifies the receipt's model, profile and GPU without reselecting them. The runtime comes
-    // from the catalog, as for any selection, so a pending runtime upgrade still happens.
+    // from the catalog, as for any selection, so a pending runtime upgrade still happens. A legacy
+    // GPU ID is matched like the reconciler does, which then migrates it.
     private static LocalInferenceEligibilityResult? EvaluateRecordedPlan(
         HostHardwareInfo hardware, LocalAiResolvedInstall receipt)
     {
@@ -166,7 +168,11 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         {
             LocalInferencePlan recorded = LlamaServerRouterConfiguration.ResolveInstalledPlan(receipt);
             return LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, recorded.Model.RuntimeFamily) is { } runtime
-                ? LocalInferenceEligibility.EvaluateRecordedProfile(hardware, recorded with { Runtime = runtime })
+                ? LocalInferenceEligibility.EvaluateRecordedProfile(hardware, recorded with
+                {
+                    Runtime = runtime,
+                    BoundGpuStableId = LocalAiInstallReconciler.CurrentGpuId(receipt.Manifest.SelectedGpuId),
+                })
                 : null;
         }
         catch (InvalidDataException)

@@ -102,24 +102,32 @@ public class Inkling2SetupAdmissionTests
     //   3. 32 GB Spark, Inkling installed at 128K, 20 GiB free on a shared volume.
     //   4. Inkling installed at 64K on the 16 GiB card, then a 24 GiB card is added: the recorded
     //      profile and GPU stay (a fresh pick would choose the 24 GiB card).
+    //   5. As 4, with the config naming the installed model.
+    //   6. As 1, with a receipt that records the legacy "cuda:" GPU ID; reconciliation migrates it.
     [Theory]
     [InlineData("x64-16gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", true)]
     [InlineData("x64-16gib", LocalModelCatalog.Bonsai2ModelId, "ctx-8192-f16", false)]
     [InlineData("spark-32gb", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0", true)]
     [InlineData("x64-16gib+24gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", false)]
+    [InlineData("x64-16gib+24gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", false, true)]
+    [InlineData("x64-16gib", LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", true, false, true)]
     public async Task Preflight_HeadlessAutomaticRerunKeepsTheInstalledModel(
-        string tier, string installedModelId, string installedProfileId, bool lowDisk)
+        string tier, string installedModelId, string installedProfileId, bool lowDisk,
+        bool namesInstalledModel = false, bool legacyGpuId = false)
     {
         using var temp = new TempDirectory();
         using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
         bool spark = tier == "spark-32gb";
         RuntimeArchitecture architecture = spark ? RuntimeArchitecture.Arm64 : RuntimeArchitecture.X64;
         string gpuId = spark ? "GPU-spark" : "GPU-discrete";
-        LocalAiInstallManifest receipt = await SaveReceiptAsync(temp, installedModelId, architecture, gpuId, installedProfileId);
+        LocalAiInstallManifest receipt = await SaveReceiptAsync(temp, installedModelId, architecture,
+            legacyGpuId ? "cuda:" + gpuId : gpuId, installedProfileId);
         var paths = new LocalAiPaths(temp.Path);
         string before = await File.ReadAllTextAsync(paths.ManifestPath);
         var config = new SetupConfig();
         config.LocalAi.Enabled = true;
+        if (namesInstalledModel)
+            config.LocalAi.SelectedModelId = installedModelId;
         var context = CreateContext(config, logger, temp);
         LocalAiDiskSpaceInfo disk = lowDisk ? LowSharedDisk : AmpleDisk;
         HostHardwareInfo hardware = tier switch
@@ -148,7 +156,10 @@ public class Inkling2SetupAdmissionTests
 
         Assert.True(reconciled.Reused);
         Assert.Equal(receipt.ModelAsset, reconciled.ResolvedInstall!.Manifest.ModelAsset);
-        Assert.Equal(before, await File.ReadAllTextAsync(paths.ManifestPath));
+        if (legacyGpuId)
+            Assert.Equal(gpuId, (await new LocalAiManifestStore(paths).LoadAsync())!.Manifest.SelectedGpuId);
+        else
+            Assert.Equal(before, await File.ReadAllTextAsync(paths.ManifestPath));
     }
 
     // Without a managed install the same automatic run picks the fresh default: Inkling on both tiers.
