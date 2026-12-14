@@ -337,6 +337,8 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
     [InlineData(InklingTier.Spark32Gb, ElementTheme.Dark)]
     [InlineData(InklingTier.Bonsai16GiB, ElementTheme.Light)]
     [InlineData(InklingTier.Bonsai16GiB, ElementTheme.Dark)]
+    [InlineData(InklingTier.Qwen24GiB, ElementTheme.Light)]
+    [InlineData(InklingTier.Qwen24GiB, ElementTheme.Dark)]
     public async Task Onboarding_RecommendsTheInklingTierBesideOtherModels(InklingTier tier, ElementTheme theme)
     {
         OnboardingNativeProof.AssertIsolatedRoots();
@@ -412,8 +414,8 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
                     OnboardingNativeProof.ActivateOwned(window);
                     await OnboardingNativeProof.AssertNativeLabelAfterWpfLoadAsync(
                         WinRT.Interop.WindowNative.GetWindowHandle(window), fallback.Text);
-                    labels = tier == InklingTier.Bonsai16GiB
-                        ? ["Bonsai 2", "65,536 context tokens"]
+                    labels = ConfiguredModelLabel(tier) is { } configuredLabel
+                        ? [configuredLabel, $"{InklingContextTokensText(tier)} context tokens"]
                         : ["2 Mini", InklingContext(tier), "Recommended", $"{InklingContextTokensText(tier)} context tokens"];
                 }
                 await CaptureInklingTierAsync(window, page, "onboarding", tier, theme, labels, items);
@@ -439,13 +441,15 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
     [InlineData(InklingTier.Spark32Gb, ElementTheme.Dark)]
     [InlineData(InklingTier.Bonsai16GiB, ElementTheme.Light)]
     [InlineData(InklingTier.Bonsai16GiB, ElementTheme.Dark)]
+    [InlineData(InklingTier.Qwen24GiB, ElementTheme.Light)]
+    [InlineData(InklingTier.Qwen24GiB, ElementTheme.Dark)]
     public async Task LocalAiPage_RecommendsTheInklingTierBesideOtherModels(InklingTier tier, ElementTheme theme)
     {
         OnboardingNativeProof.AssertIsolatedRoots();
         await ui.ResetContainerAsync();
         var hardware = InklingTierHardware(tier);
         // The page lists models only once one is installed: the recommendation setup installed,
-        // or the Bonsai 2 install that predates Inkling.
+        // or the Bonsai 2 or Qwen3.8 27B install that predates Inkling.
         LocalInferencePlan installed = (ConfiguredModelId(tier) is { } configured
             ? LocalInferenceEligibility.Evaluate(hardware, configured)
             : LocalInferenceEligibility.Evaluate(hardware)).Plan
@@ -498,12 +502,12 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
                     item => item.Tag as string == RecommendedInklingId(tier)).Content);
                 Assert.StartsWith($"{InklingDisplayName(tier)} (", inklingText);
                 Assert.EndsWith($", {InklingContext(tier)} context, Q8_0 KV) " +
-                    (tier == InklingTier.Bonsai16GiB ? "(recommended)" : "(current)"), inklingText);
-                if (tier == InklingTier.Bonsai16GiB)
+                    (ConfiguredModelId(tier) is null ? "(current)" : "(recommended)"), inklingText);
+                if (ConfiguredModelId(tier) is { } configuredId)
                 {
                     Assert.False(recommended.IsCurrent);
                     Assert.EndsWith(" (current)", Assert.IsType<string>(Assert.Single(items,
-                        item => item.Tag as string == LocalModelCatalog.Bonsai2ModelId).Content));
+                        item => item.Tag as string == configuredId).Content));
                 }
                 else
                     Assert.True(recommended.IsCurrent);
@@ -523,7 +527,7 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
                 page.UpdateLayout();
                 await OnboardingNativeProof.NextCompositionAsync();
                 // The selector is width-limited, so only the start of each name is a reliable OCR anchor.
-                string[] labels = tier == InklingTier.Bonsai16GiB ? ["Bonsai 2"] : ["2 Mini"];
+                string[] labels = ConfiguredModelLabel(tier) is { } configuredLabel ? [configuredLabel] : ["2 Mini"];
                 await CaptureInklingTierAsync(ui.TestWindow, page, "settings", tier, theme, labels, items);
             }
             finally
@@ -696,6 +700,8 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
         Spark32Gb,
         /// <summary>A 16 GiB x64 discrete GPU whose configured or installed model is Bonsai 2.</summary>
         Bonsai16GiB,
+        /// <summary>A 24 GiB x64 discrete GPU whose configured or installed model is Qwen3.8 27B.</summary>
+        Qwen24GiB,
     }
 
     // Ample system memory and disk, as in the shared Inkling tests, so only the GPU decides.
@@ -707,7 +713,7 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
             // A 32 GB Spark reports about 30 GiB of CUDA-visible memory, as in the shared Inkling tests.
             InklingTier.Spark32Gb => new GpuInfo(GpuVendor.Nvidia, "NVIDIA RTX Spark N1X", 30L << 30, 30L << 30,
                 DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "synthetic-spark-proof"),
-            InklingTier.Discrete24GiB => new GpuInfo(GpuVendor.Nvidia, "Synthetic RTX 4090", 24L << 30, 24L << 30,
+            InklingTier.Discrete24GiB or InklingTier.Qwen24GiB => new GpuInfo(GpuVendor.Nvidia, "Synthetic RTX 4090", 24L << 30, 24L << 30,
                 DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "synthetic-inkling-proof"),
             _ => new GpuInfo(GpuVendor.Nvidia, "Synthetic RTX 5080", 16L << 30, 16L << 30,
                 DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "synthetic-inkling-proof"),
@@ -715,21 +721,35 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
         false,
         new LocalAiDiskSpaceInfo(500L << 30, 500L << 30, false));
 
-    private static string? ConfiguredModelId(InklingTier tier) =>
-        tier == InklingTier.Bonsai16GiB ? LocalModelCatalog.Bonsai2ModelId : null;
+    private static string? ConfiguredModelId(InklingTier tier) => tier switch
+    {
+        InklingTier.Bonsai16GiB => LocalModelCatalog.Bonsai2ModelId,
+        InklingTier.Qwen24GiB => LocalModelCatalog.Qwen38_27BModelId,
+        _ => null,
+    };
+
+    // OCR anchor for the configured model's name in the selector.
+    private static string? ConfiguredModelLabel(InklingTier tier) => tier switch
+    {
+        InklingTier.Bonsai16GiB => "Bonsai 2",
+        InklingTier.Qwen24GiB => "Qwen3.8",
+        _ => null,
+    };
+
+    private static bool Is24GiB(InklingTier tier) => tier is InklingTier.Discrete24GiB or InklingTier.Qwen24GiB;
 
     // The 24 GiB card defaults to NVIDIA's 24 GB recipe; the other tiers to the 16 GB one.
-    private static string RecommendedInklingId(InklingTier tier) => tier == InklingTier.Discrete24GiB
+    private static string RecommendedInklingId(InklingTier tier) => Is24GiB(tier)
         ? LocalModelCatalog.Inkling2MiniQ4KXlModelId
         : LocalModelCatalog.Inkling2MiniIq3XxsModelId;
 
-    private static string InklingDisplayName(InklingTier tier) => tier == InklingTier.Discrete24GiB
+    private static string InklingDisplayName(InklingTier tier) => Is24GiB(tier)
         ? "Inkling 2 Mini (UD-Q4_K_XL)"
         : "Inkling 2 Mini (UD-IQ3_XXS)";
 
     // The 32 GB Spark and the 24 GiB card run the recipe's 131,072 tokens; 16 GiB cards the 65,536 fallback.
     private static string InklingContext(InklingTier tier) =>
-        tier is InklingTier.Spark32Gb or InklingTier.Discrete24GiB ? "128K" : "64K";
+        tier == InklingTier.Spark32Gb || Is24GiB(tier) ? "128K" : "64K";
 
     private static string InklingContextTokensText(InklingTier tier) => InklingContext(tier) == "128K" ? "131,072" : "65,536";
 
@@ -751,7 +771,7 @@ public sealed class LocalAiHardwareProfileTests(UIThreadFixture ui, ITestOutputH
         if (tier != InklingTier.Spark32Gb)
             Assert.Contains(LocalModelCatalog.Bonsai2ModelId, listedIds);
         // The former 24 GiB default stays a choice beside Inkling.
-        if (tier == InklingTier.Discrete24GiB)
+        if (Is24GiB(tier))
             Assert.Contains(LocalModelCatalog.Qwen38_27BModelId, listedIds);
     }
 

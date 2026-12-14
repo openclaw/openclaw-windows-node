@@ -369,14 +369,24 @@ public class LocalInferenceQualificationTests
     }
 
     [Fact]
-    public void Evaluate_GpuWithoutDiskForQwen4FallsBackToQwen38()
+    public void Evaluate_GpuWithoutDiskForQwen4FallsBackToTheNextModelThatFits()
     {
+        HostHardwareInfo hardware =
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
+        // A shared volume too small for either Qwen4 or Inkling 2 Mini (UD-Q4_K_XL), whose
+        // single-file download is copied next to the runtime.
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
-            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
-            { LocalAiDiskSpace = new(30 * GiB, 30 * GiB, true) });
+            hardware with { LocalAiDiskSpace = new(30 * GiB, 30 * GiB, true) });
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
+
+        // Room for UD-Q4_K_XL on both destinations but not for Qwen4's download: the fresh
+        // pick is UD-Q4_K_XL (it was Qwen3.8 27B before Inkling).
+        long q4KXlBytes = LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniQ4KXlModelId)!.MinimumFreeDiskBytes;
+        long qwen4Bytes = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!.MinimumFreeDiskBytes;
+        Assert.Equal(LocalModelCatalog.Inkling2MiniQ4KXlModelId, LocalInferenceEligibility.Evaluate(
+            hardware with { LocalAiDiskSpace = new(q4KXlBytes, qwen4Bytes - 1, false) }).Plan?.Model.Id);
     }
 
     // Qwen4's compatibility copy is only its 11 MB metadata split, so a shared volume
