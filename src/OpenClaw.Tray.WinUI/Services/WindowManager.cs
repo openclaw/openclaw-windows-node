@@ -782,7 +782,8 @@ internal sealed class WindowManager : IWindowManager
         {
             return await new LocalAiSetupRouteResolver(_callbacks.GetGatewayRegistry,
                 AppIdentity.ResolveRoamingDataDirectory(), AppIdentity.ResolveSetupLocalDataDirectory(),
-                AppIdentity.SetupDistroName).ResolveAsync();
+                AppIdentity.SetupDistroName,
+                managedTailscaleAdministrationUrl: AppIdentity.SetupGatewayUrl).ResolveAsync();
         }
         catch (Exception ex)
         {

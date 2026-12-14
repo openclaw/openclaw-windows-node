@@ -250,6 +250,48 @@ public static class GatewayRecordEditing
              OpenClaw.Shared.LocalGatewayUrlClassifier.IsLocalGatewayUrl(record.Url));
     }
 
+    /// <summary>
+    /// True when <paramref name="url"/> is the Tailscale Serve chat address Companion stores:
+    /// <c>wss</c>, the default port, a <c>.ts.net</c> host, and no user, path, query, or fragment.
+    /// </summary>
+    public static bool IsCanonicalTailscaleServeUrl(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+
+        return string.Equals(uri.Scheme, Uri.UriSchemeWss, StringComparison.OrdinalIgnoreCase)
+            && uri.IsDefaultPort
+            && uri.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrEmpty(uri.UserInfo)
+            && string.IsNullOrEmpty(uri.Query)
+            && string.IsNullOrEmpty(uri.Fragment)
+            && uri.AbsolutePath is "/";
+    }
+
+    /// <summary>
+    /// True for one app-owned local gateway whose saved chat URL is Tailscale Serve.
+    /// The saved URL stays the chat address.
+    /// </summary>
+    public static bool IsManagedTailscaleServeRecord(GatewayRecord record) =>
+        record.IsLocal &&
+        record.SshTunnel is null &&
+        IsCanonicalTailscaleServeUrl(record.Url) &&
+        !string.IsNullOrWhiteSpace(ResolveManagedDistroName(record));
+
+    /// <summary>
+    /// Loopback URL Local AI recovery administers. A managed Tailscale Serve record keeps its
+    /// saved chat URL and uses <paramref name="administrationPort"/> instead of port 443.
+    /// Every other record keeps its saved URL.
+    /// </summary>
+    public static string RecoveryAdministrationUrl(GatewayRecord record, int administrationPort)
+    {
+        if (!IsManagedTailscaleServeRecord(record) || administrationPort is <= 0 or > 65535)
+            return record.Url;
+        if (Uri.TryCreate(record.Url, UriKind.Absolute, out var saved) && saved.Port == administrationPort)
+            return record.Url;
+        return $"ws://127.0.0.1:{administrationPort}";
+    }
+
     private static string? ParseLegacyManagedDistroName(string? friendlyName)
     {
         const string prefix = "Local (";

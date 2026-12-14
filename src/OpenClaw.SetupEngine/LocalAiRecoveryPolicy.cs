@@ -124,7 +124,7 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
                 ctx.Config.DistroName.Trim(),
                 StringComparison.OrdinalIgnoreCase) ||
             !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
-                owners[0].Url,
+                GatewayRecordEditing.RecoveryAdministrationUrl(owners[0], ctx.Config.GatewayPort),
                 ctx.Config.EffectiveGatewayUrl))
         {
             return Task.FromResult(StepResult.Terminal(
@@ -145,6 +145,18 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
             ctx.Logger.Warn($"Local AI recovery gateway inspection failed: {ex.Message}");
             return Task.FromResult(StepResult.Terminal(
                 "OpenClaw could not safely verify the existing managed gateway. Close recovery and run full setup."));
+        }
+
+        // The detector reports the saved chat URL. For Tailscale Serve that is
+        // wss://*.ts.net, while recovery administers the loopback listener.
+        // This compare uses that listener and does not write the registry.
+        if (GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
+        {
+            existing = existing with
+            {
+                LocalGatewayUrl = GatewayRecordEditing.RecoveryAdministrationUrl(
+                    owners[0], ctx.Config.GatewayPort),
+            };
         }
 
         return Task.FromResult(

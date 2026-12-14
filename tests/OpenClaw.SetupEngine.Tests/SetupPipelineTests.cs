@@ -261,6 +261,42 @@ public class SetupPipelineTests
     }
 
     [Fact]
+    public async Task ValidateLocalAiRecoveryGateway_ManagedTailscaleChatUrl_UsesLoopbackAdministration()
+    {
+        var context = CreateContext(LocalAiRecoveryConfig());
+        var owner = ManagedGatewayRecord() with { Url = "wss://gateway.tailnet.ts.net" };
+        var step = new ValidateLocalAiRecoveryGatewayStep(
+            (_, _, _, _) => ExistingLocalAiGateway(hasDistro: true, appOwned: true) with
+            {
+                LocalGatewayUrl = owner.Url,
+            },
+            _ => [owner]);
+
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Success, result.Outcome);
+        Assert.Equal("wss://gateway.tailnet.ts.net", owner.Url);
+    }
+
+    [Fact]
+    public async Task ValidateLocalAiRecoveryGateway_UnrelatedRemoteChatUrl_StaysBlocked()
+    {
+        var context = CreateContext(LocalAiRecoveryConfig());
+        var owner = ManagedGatewayRecord() with { Url = "wss://gateway.example" };
+        var step = new ValidateLocalAiRecoveryGatewayStep(
+            (_, _, _, _) => ExistingLocalAiGateway(hasDistro: true, appOwned: true) with
+            {
+                LocalGatewayUrl = owner.Url,
+            },
+            _ => [owner]);
+
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("owner changed", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ValidateLocalAiRecoveryGateway_TrimsEffectiveDistroName()
     {
         var context = CreateContext(LocalAiRecoveryConfig());
