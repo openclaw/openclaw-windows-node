@@ -145,13 +145,13 @@ Gateway hides Minimal, and Medium, the default level, sends High.
 
 Thinking Machines' Inkling 2 Mini is cataloged in two quantizations. Each
 follows an NVIDIA RTX Spark llama.cpp recipe from
-`NVIDIA/local-ai-inference-recipes` release v0.76, under
+`NVIDIA/local-ai-inference-recipes` release v0.77 (commit `2897ff7d`), under
 `models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/`:
 
 | Model | Recipe | Where it is offered |
 | --- | --- | --- |
-| Inkling 2 Mini (UD-IQ3_XXS) | `16gb/iq3-xxs/vision-base` | The default and only model offered on the 32 GB RTX Spark and on discrete GPUs too small for the higher-priority Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). |
-| Inkling 2 Mini (UD-Q4_K_XL) | `24gb/q4-k-xl/vision-base` | An additional choice, never a default, on 24 GB or larger discrete GPUs and 48 GB or larger RTX Spark. |
+| Inkling 2 Mini (UD-IQ3_XXS) | [`16gb/iq3-xxs/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/16gb/iq3-xxs/vision-base/recipe.yaml) | The default and only model offered on the 32 GB RTX Spark and on discrete GPUs too small for the higher-priority Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). |
+| Inkling 2 Mini (UD-Q4_K_XL) | [`24gb/q4-k-xl/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/24gb/q4-k-xl/vision-base/recipe.yaml) | An additional choice, never a default, on 24 GB or larger discrete GPUs and 48 GB or larger RTX Spark. |
 
 Where UD-IQ3_XXS is the only model offered, a model already configured on the
 PC stays in the list while it still qualifies, so the list shows the model
@@ -197,16 +197,18 @@ Inkling 2 Mini runs on the [CUDA 13.5 runtime](#cuda-135-runtime).
 
 Inkling 2 Mini runs on a pinned llama.cpp runtime, official release b13075
 (commit `c0bdc415ba4e845d6d26dc952148a2be50bd4201`) built for CUDA 13.5: x64
-for discrete GPUs, ARM64 for RTX Spark. b13075 is the release the v0.76 Inkling
-2 Mini recipe names. The other catalog models keep their existing runtime
-(b13001).
+for discrete GPUs, ARM64 for RTX Spark. b13075 is the release NVIDIA's 16 GB
+recipe names. NVIDIA's 24 GB recipe names a b12949 build with a CUDA 13.4
+preview patch; Local AI runs that recipe on the official b13075 release too,
+and its UD-Q4_K_XL install and inference were checked on that build on an RTX
+Spark. The other catalog models keep their existing runtime (b13001).
 
-This build runs on any NVIDIA driver Local AI already supports. Under CUDA
-minor version compatibility, CUDA 13.x applications run on drivers 580 and
-newer (see the CUDA 13.5 release notes), and Local AI already checks that the
-driver supports CUDA 13 (driver 615 or newer is the recommended version, not a
-setup check). Inkling 2 Mini therefore qualifies like any other model, with no
-extra driver check. A separate CUDA Toolkit is still not
+Inkling 2 Mini qualifies like any other model, with no extra driver check:
+Local AI checks that the driver supports CUDA 13 (driver 615 or newer is the
+recommended version, not a setup check). CUDA minor version compatibility lets
+CUDA 13.x applications run on drivers 580 and newer, with limits for PTX and
+features that need a newer driver (see the CUDA 13.5 release notes). The build
+was also run on driver 596.98 (CUDA 13.2) on an x64 RTX GPU. A separate CUDA Toolkit is still not
 required.
 
 ## Experimental Bonsai 2 profile

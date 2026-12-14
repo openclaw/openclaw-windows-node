@@ -18,7 +18,7 @@ public static partial class LlamaRuntimeCatalog
 {
     /// <summary>The family name is independent of the pinned release, so a later bump keeps it.</summary>
     public const string Cuda135RuntimeFamily = "llama.cpp-cuda13.5";
-    // The release NVIDIA's v0.76 Inkling 2 Mini recipe names.
+    // The release NVIDIA's v0.77 Inkling 2 Mini 16 GB recipe names.
     public const string Cuda135ReleaseTag = "b13075";
     public const string Cuda135ReleaseCommitSha = "c0bdc415ba4e845d6d26dc952148a2be50bd4201";
     public const string Cuda135X64RuntimeId = "b13075-cuda13.5-x64";
