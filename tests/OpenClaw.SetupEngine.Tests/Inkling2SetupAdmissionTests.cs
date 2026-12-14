@@ -97,6 +97,32 @@ public class Inkling2SetupAdmissionTests
             Assert.Contains(nameof(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace), result.Message);
     }
 
+    // With no SelectedModelId the 32 GB Spark still picks Inkling automatically; a matching
+    // receipt must exempt that automatic pick from the fresh-install disk floor too.
+    [Theory]
+    [InlineData(true, StepOutcome.Success)]
+    [InlineData(false, StepOutcome.FailedTerminal)]
+    public async Task Preflight_HeadlessAutomaticRerunReusesAnInstalledReceiptOnLowDisk(bool installed, StepOutcome expected)
+    {
+        using var temp = new TempDirectory();
+        using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
+        var model = LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId)!;
+        if (installed)
+            await new LocalAiManifestStore(new LocalAiPaths(temp.Path)).SaveAsync(Receipt(temp, model));
+        var config = new SetupConfig();
+        config.LocalAi.Enabled = true;
+        var context = CreateContext(config, logger, temp);
+        var hardware = Spark32Gb() with { LocalAiDiskSpace = new(20L << 30, 20L << 30, SharesVolume: true) };
+
+        var result = await new PreflightLocalAiHardwareStep(new FixedProbe(hardware)).ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(expected, result.Outcome);
+        if (installed)
+            Assert.Equal(model.Id, context.LocalAiEligibility!.Plan!.Model.Id);
+        else
+            Assert.Contains(nameof(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace), result.Message);
+    }
+
     /// <summary>A hub-cache receipt for <paramref name="model"/> on the x64 CUDA 13.5 runtime at 64K.</summary>
     private static LocalAiInstallManifest Receipt(TempDirectory temp, LocalModelInfo model)
     {

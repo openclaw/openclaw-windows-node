@@ -60,18 +60,21 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
 
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
         // Headless --config setup has no UI receipt hint; a matching stored receipt still
-        // exempts an installed catalog model from the fresh-install disk floor.
+        // exempts an installed catalog model, explicit or automatic, from the fresh-install disk floor.
+        string? catalogModelId = string.IsNullOrWhiteSpace(selectedModelId)
+            ? LocalInferenceSelector.Select(hardware).Plan?.Model.Id
+            : selectedModelId;
         string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
-        if (receiptModelId is null && !string.IsNullOrWhiteSpace(selectedModelId) &&
-            !LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
+        if (receiptModelId is null && !string.IsNullOrWhiteSpace(catalogModelId) &&
+            !LocalModelCatalog.RequiresRecordedProfile(catalogModelId))
             receiptModelId = await TryLoadReceiptModelIdAsync(ctx, ct);
         LocalInferenceEligibilityResult eligibility =
-            !string.IsNullOrWhiteSpace(selectedModelId) &&
+            !string.IsNullOrWhiteSpace(catalogModelId) &&
             string.Equals(
-                selectedModelId,
+                catalogModelId,
                 receiptModelId,
                 StringComparison.OrdinalIgnoreCase)
-                ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId)
+                ? LocalInferenceEligibility.EvaluateInstalled(hardware, catalogModelId)
                 : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
         // Headless --config setup cannot carry the UI-only receipt hint. The
         // stored receipt owns an installed Bolt or custom recipe and its exact context.
