@@ -59,23 +59,27 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         }
 
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
+        bool automatic = string.IsNullOrWhiteSpace(selectedModelId);
         // Headless --config setup has no UI receipt hint; a matching stored receipt still
-        // exempts an installed catalog model, explicit or automatic, from the fresh-install disk floor.
-        string? catalogModelId = string.IsNullOrWhiteSpace(selectedModelId)
-            ? LocalInferenceSelector.Select(hardware).Plan?.Model.Id
-            : selectedModelId;
+        // exempts an installed catalog model from the fresh-install disk floor.
         string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
-        if (receiptModelId is null && !string.IsNullOrWhiteSpace(catalogModelId) &&
-            !LocalModelCatalog.RequiresRecordedProfile(catalogModelId))
+        if (receiptModelId is null && !LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
             receiptModelId = await TryLoadReceiptModelIdAsync(ctx, ct);
         LocalInferenceEligibilityResult eligibility =
-            !string.IsNullOrWhiteSpace(catalogModelId) &&
+            !automatic &&
             string.Equals(
-                catalogModelId,
+                selectedModelId,
                 receiptModelId,
                 StringComparison.OrdinalIgnoreCase)
-                ? LocalInferenceEligibility.EvaluateInstalled(hardware, catalogModelId)
+                ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId!)
                 : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
+        // An automatic pick keeps the installed catalog model while it still qualifies here, so
+        // an upgrade or rerun never swaps it for a newer fresh default (#1595). Only a machine
+        // with no qualifying install gets the fresh default.
+        if (automatic && !string.IsNullOrWhiteSpace(receiptModelId) &&
+            !LocalModelCatalog.RequiresRecordedProfile(receiptModelId) &&
+            LocalInferenceEligibility.EvaluateInstalled(hardware, receiptModelId) is { CanOffer: true } installedEligibility)
+            eligibility = installedEligibility;
         // Headless --config setup cannot carry the UI-only receipt hint. The
         // stored receipt owns an installed Bolt or custom recipe and its exact context.
         if (LocalModelCatalog.RequiresRecordedProfile(selectedModelId))

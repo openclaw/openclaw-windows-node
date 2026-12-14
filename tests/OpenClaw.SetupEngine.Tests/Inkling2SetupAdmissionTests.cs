@@ -78,17 +78,14 @@ public class Inkling2SetupAdmissionTests
         using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
         var model = LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId)!;
         if (installed)
-            await new LocalAiManifestStore(new LocalAiPaths(temp.Path)).SaveAsync(Receipt(temp, model));
+            await SaveReceiptAsync(temp, model.Id, RuntimeArchitecture.X64, "GPU-discrete", "ctx-65536-q8_0");
         var config = new SetupConfig();
         config.LocalAi.Enabled = true;
         config.LocalAi.SelectedModelId = model.Id;
         var context = CreateContext(config, logger, temp);
-        var hardware = new HostHardwareInfo(RuntimeArchitecture.X64, 64L << 30, 48L << 30,
-            [new GpuInfo(GpuVendor.Nvidia, "NVIDIA GeForce RTX 5080", 16L << 30, 16L << 30,
-                DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-discrete")], false,
-            new LocalAiDiskSpaceInfo(20L << 30, 20L << 30, SharesVolume: true));
 
-        var result = await new PreflightLocalAiHardwareStep(new FixedProbe(hardware)).ExecuteAsync(context, CancellationToken.None);
+        var result = await new PreflightLocalAiHardwareStep(new FixedProbe(Discrete16GiB(LowSharedDisk)))
+            .ExecuteAsync(context, CancellationToken.None);
 
         Assert.Equal(expected, result.Outcome);
         if (installed)
@@ -97,38 +94,85 @@ public class Inkling2SetupAdmissionTests
             Assert.Contains(nameof(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace), result.Message);
     }
 
-    // With no SelectedModelId the 32 GB Spark still picks Inkling automatically; a matching
-    // receipt must exempt that automatic pick from the fresh-install disk floor too.
+    // A headless --config rerun with no SelectedModelId keeps the installed model while it still
+    // qualifies, instead of electing today's fresh default first (#1595). Each row then runs the
+    // real reconciler: the receipt is reused as-is, so nothing is uninstalled or downloaded.
+    //   1. 16 GiB x64, Inkling installed, 20 GiB free on a shared volume (the fresh pick is Bonsai).
+    //   2. 16 GiB x64, Bonsai installed by v2026.12.8, ample disk (the fresh pick is Inkling).
+    //   3. 32 GB Spark, Inkling installed at 128K, 20 GiB free on a shared volume.
     [Theory]
-    [InlineData(true, StepOutcome.Success)]
-    [InlineData(false, StepOutcome.FailedTerminal)]
-    public async Task Preflight_HeadlessAutomaticRerunReusesAnInstalledReceiptOnLowDisk(bool installed, StepOutcome expected)
+    [InlineData(false, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", true)]
+    [InlineData(false, LocalModelCatalog.Bonsai2ModelId, "ctx-8192-f16", false)]
+    [InlineData(true, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0", true)]
+    public async Task Preflight_HeadlessAutomaticRerunKeepsTheInstalledModel(
+        bool spark, string installedModelId, string installedProfileId, bool lowDisk)
     {
         using var temp = new TempDirectory();
         using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
-        var model = LocalModelCatalog.Find(LocalModelCatalog.Inkling2MiniIq3XxsModelId)!;
-        if (installed)
-            await new LocalAiManifestStore(new LocalAiPaths(temp.Path)).SaveAsync(Receipt(temp, model));
+        RuntimeArchitecture architecture = spark ? RuntimeArchitecture.Arm64 : RuntimeArchitecture.X64;
+        string gpuId = spark ? "GPU-spark" : "GPU-discrete";
+        LocalAiInstallManifest receipt = await SaveReceiptAsync(temp, installedModelId, architecture, gpuId, installedProfileId);
+        var paths = new LocalAiPaths(temp.Path);
+        string before = await File.ReadAllTextAsync(paths.ManifestPath);
         var config = new SetupConfig();
         config.LocalAi.Enabled = true;
         var context = CreateContext(config, logger, temp);
-        var hardware = Spark32Gb() with { LocalAiDiskSpace = new(20L << 30, 20L << 30, SharesVolume: true) };
+        LocalAiDiskSpaceInfo disk = lowDisk ? LowSharedDisk : AmpleDisk;
+        HostHardwareInfo hardware = spark ? Spark32Gb() with { LocalAiDiskSpace = disk } : Discrete16GiB(disk);
 
         var result = await new PreflightLocalAiHardwareStep(new FixedProbe(hardware)).ExecuteAsync(context, CancellationToken.None);
 
-        Assert.Equal(expected, result.Outcome);
-        if (installed)
-            Assert.Equal(model.Id, context.LocalAiEligibility!.Plan!.Model.Id);
-        else
-            Assert.Contains(nameof(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace), result.Message);
+        Assert.Equal(StepOutcome.Success, result.Outcome);
+        LocalInferencePlan plan = context.LocalAiEligibility!.Plan!;
+        Assert.Equal(installedModelId, plan.Model.Id);
+        Assert.Equal(installedProfileId, plan.Profile.Id);
+        Assert.Equal(installedProfileId, config.LocalAi.SelectedProfileId);
+        Assert.Equal(receipt.RuntimeId, plan.Runtime.Id);
+        Assert.Equal(gpuId, context.LocalAiEligibility.SelectedGpu!.StableId);
+
+        var reconciled = await new LocalAiInstallReconciler(new ValidRuntimeInspector(), new AcceptingModelVerifier())
+            .ReconcileAsync(temp.Path, plan, gpuId, CancellationToken.None);
+
+        Assert.True(reconciled.Reused);
+        Assert.Equal(receipt.ModelAsset, reconciled.ResolvedInstall!.Manifest.ModelAsset);
+        Assert.Equal(before, await File.ReadAllTextAsync(paths.ManifestPath));
     }
 
-    /// <summary>A hub-cache receipt for <paramref name="model"/> on the x64 CUDA 13.5 runtime at 64K.</summary>
-    private static LocalAiInstallManifest Receipt(TempDirectory temp, LocalModelInfo model)
+    // Without a managed install the same automatic run picks the fresh default: Inkling on both tiers.
+    [Theory]
+    [InlineData(false, "ctx-65536-q8_0")]
+    [InlineData(true, "ctx-131072-q8_0")]
+    public async Task Preflight_HeadlessAutomaticFreshInstallPicksInkling(bool spark, string expectedProfileId)
     {
-        var runtime = LlamaRuntimeCatalog.Find(RuntimeArchitecture.X64, model.RuntimeFamily)!;
+        using var temp = new TempDirectory();
+        using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
+        var config = new SetupConfig();
+        config.LocalAi.Enabled = true;
+        var context = CreateContext(config, logger, temp);
+
+        var result = await new PreflightLocalAiHardwareStep(new FixedProbe(spark ? Spark32Gb() : Discrete16GiB(AmpleDisk)))
+            .ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Success, result.Outcome);
+        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, context.LocalAiEligibility!.Plan!.Model.Id);
+        Assert.Equal(expectedProfileId, context.LocalAiEligibility.Plan.Profile.Id);
+    }
+
+    /// <summary>
+    /// Saves the hub-cache receipt setup writes for a catalog model (the same fields and schema
+    /// <c>LocalAiManifestFactory</c> produces, unchanged since v2026.12.8) and returns it.
+    /// </summary>
+    private static async Task<LocalAiInstallManifest> SaveReceiptAsync(TempDirectory temp, string modelId,
+        RuntimeArchitecture architecture, string gpuId, string profileId)
+    {
+        var model = LocalModelCatalog.Find(modelId)!;
+        var profile = LocalModelCatalog.FindProfile(model, profileId)!;
+        var runtime = LlamaRuntimeCatalog.Find(architecture, model.RuntimeFamily)!;
         var additional = LocalModelCatalog.AdditionalArtifacts(model);
         var source = (HuggingFaceRevisionSource)model.Weights.Source;
+        var paths = new LocalAiPaths(temp.Path);
+        Assert.True(LocalAiPathPolicy.TryResolve(temp.Path, LlamaRuntimeInstaller.Component(runtime),
+            out var setupPaths, out var pathError), pathError);
         string cache = Path.Combine(temp.Path, "hf");
         string Snapshot(PinnedArtifact artifact)
         {
@@ -142,27 +186,42 @@ public class Inkling2SetupAdmissionTests
             FileName = Path.GetFileName(artifact.RelativePath), SourceUrl = artifact.DownloadUri.AbsoluteUri,
             SizeBytes = artifact.SizeBytes, Sha256 = artifact.Sha256.Value,
         };
-        return new LocalAiInstallManifest
+        var receipt = new LocalAiInstallManifest
         {
-            SchemaVersion = LocalAiInstallManifest.AdditionalAssetsSchemaVersion,
-            Architecture = "x64", EngineVersion = runtime.ReleaseTag, RuntimeId = runtime.Id,
-            ModelCatalogId = model.Id, ModelAlias = model.Id, SelectedGpuId = "GPU-discrete",
-            ExecutablePath = Path.Combine("engines", runtime.Id, LlamaRuntimeCatalog.ServerExecutableName),
+            SchemaVersion = additional.IsEmpty
+                ? LocalAiInstallManifest.HubCacheReceiptSchemaVersion
+                : LocalAiInstallManifest.AdditionalAssetsSchemaVersion,
+            Architecture = architecture == RuntimeArchitecture.Arm64 ? "arm64" : "x64",
+            EngineVersion = runtime.ReleaseTag, RuntimeId = runtime.Id,
+            ModelCatalogId = model.Id, ModelAlias = model.Id, SelectedGpuId = gpuId,
+            ExecutablePath = Path.GetRelativePath(paths.RootDirectory,
+                Path.Combine(setupPaths.InstallDirectory, LlamaRuntimeCatalog.ServerExecutableName)),
             RuntimeAssets = runtime.Artifacts.Select(Asset).ToImmutableArray(),
             ModelPath = Path.Combine("models", model.Weights.RelativePath),
             ModelId = source.RepositoryId + "@" + source.RevisionSha, ModelAsset = Asset(model.Weights),
             ModelCacheRoot = cache, CachedModelPath = Snapshot(model.Weights),
-            AdditionalModelAssets = additional.Select(Asset).ToImmutableArray(),
-            AdditionalModelPaths = additional.Select(Snapshot).ToImmutableArray(),
-            ContextLength = 65536, KeyCachePrecision = KvCachePrecision.Q8_0,
-            ValueCachePrecision = KvCachePrecision.Q8_0, DraftKeyCachePrecision = KvCachePrecision.Q8_0,
-            DraftValueCachePrecision = KvCachePrecision.Q8_0,
+            AdditionalModelAssets = additional.IsEmpty ? default : additional.Select(Asset).ToImmutableArray(),
+            AdditionalModelPaths = additional.IsEmpty ? default : additional.Select(Snapshot).ToImmutableArray(),
+            ContextLength = profile.ContextTokens, KeyCachePrecision = profile.KeyCachePrecision,
+            ValueCachePrecision = profile.ValueCachePrecision, DraftKeyCachePrecision = profile.DraftKeyCachePrecision,
+            DraftValueCachePrecision = profile.DraftValueCachePrecision,
         };
+        await new LocalAiManifestStore(paths).SaveAsync(receipt);
+        return receipt;
     }
 
     private static SetupContext CreateContext(SetupConfig config, SetupLogger logger, TempDirectory temp) =>
         new(config, logger, new TransactionJournal(filePath: null),
             new CommandRunner(logger), CancellationToken.None, temp.Path, temp.Path);
+
+    /// <summary>An x64 PC with a 16 GiB discrete GPU and the given Local AI disk space.</summary>
+    private static HostHardwareInfo Discrete16GiB(LocalAiDiskSpaceInfo disk) =>
+        new(RuntimeArchitecture.X64, 64L << 30, 48L << 30,
+            [new GpuInfo(GpuVendor.Nvidia, "NVIDIA GeForce RTX 5080", 16L << 30, 16L << 30,
+                DriverVersion: "620.0", CudaMajorVersion: 13, StableId: "GPU-discrete")], false, disk);
+
+    // Below the Inkling fresh-install floor (2 x 12 GiB when the cache and app data share a volume).
+    private static LocalAiDiskSpaceInfo LowSharedDisk => new(20L << 30, 20L << 30, SharesVolume: true);
 
     /// <summary>The 32 GB RTX Spark SKU: about 30 GiB of CUDA-visible unified memory.</summary>
     private static HostHardwareInfo Spark32Gb() =>
@@ -176,5 +235,23 @@ public class Inkling2SetupAdmissionTests
     private sealed class FixedProbe(HostHardwareInfo hardware) : IHostHardwareProbe
     {
         public HostHardwareInfo Probe() => hardware;
+    }
+
+    private sealed class ValidRuntimeInspector : ILlamaRuntimeInspector
+    {
+        public Task<LlamaRuntimeInspection> InspectAsync(string installDirectory, LlamaRuntimeVariant runtime,
+            CancellationToken cancellationToken) => Task.FromResult(new LlamaRuntimeInspection(true, null));
+    }
+
+    private sealed class AcceptingModelVerifier : ILocalAiModelFileVerifier
+    {
+        public Task<bool> VerifyActiveAsync(LocalAiResolvedInstall install, PinnedArtifact artifact,
+            CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public Task<bool> VerifyLegacyCompatibilityAsync(LocalAiResolvedInstall install, LocalAiPaths paths,
+            PinnedArtifact artifact, CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public Task<bool> VerifyAdditionalAssetAsync(LocalAiResolvedInstall install, string cachedAssetPath,
+            PinnedArtifact artifact, CancellationToken cancellationToken) => Task.FromResult(true);
     }
 }
