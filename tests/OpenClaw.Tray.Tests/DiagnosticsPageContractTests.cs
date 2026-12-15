@@ -1047,25 +1047,25 @@ public sealed class DiagnosticsPageContractTests
             ("SettingsPageShowDiagnostics", "ShowDiagnosticsLabel"),
         })
         {
-            var control = Assert.Single(page.Descendants().Where(element =>
-                (string?)element.Attribute(automationIdAttribute) == controlId));
+            var control = Assert.Single(page.Descendants(), element =>
+                (string?)element.Attribute(automationIdAttribute) == controlId);
             Assert.Equal($"{{Binding ElementName={labelName}}}",
                 (string?)control.Attribute(labeledByAttribute));
             Assert.Null(control.Attribute(nameAttribute));
 
-            var label = Assert.Single(page.Descendants().Where(element =>
-                (string?)element.Attribute(XamlName("Name")) == labelName));
+            var label = Assert.Single(page.Descendants(), element =>
+                (string?)element.Attribute(XamlName("Name")) == labelName);
             // Resource-backed, so the name follows the language the label renders in.
             Assert.False(string.IsNullOrWhiteSpace((string?)label.Attribute(XamlName("Uid"))));
         }
 
         // The notifications switch sits in the expander content, so its header is the label.
-        var notificationsExpander = Assert.Single(page.Descendants().Where(element =>
-            (string?)element.Attribute(XamlName("Name")) == "NotificationsExpander"));
+        var notificationsExpander = Assert.Single(page.Descendants(), element =>
+            (string?)element.Attribute(XamlName("Name")) == "NotificationsExpander");
         Assert.Equal("SettingsRow_Notifications_Header",
             (string?)notificationsExpander.Attribute(XamlName("Uid")));
-        var notificationsToggle = Assert.Single(page.Descendants().Where(element =>
-            (string?)element.Attribute(automationIdAttribute) == "SettingsPageNotifications"));
+        var notificationsToggle = Assert.Single(page.Descendants(), element =>
+            (string?)element.Attribute(automationIdAttribute) == "SettingsPageNotifications");
         Assert.Equal("{Binding Header, ElementName=NotificationsExpander}",
             (string?)notificationsToggle.Attribute(nameAttribute));
 
