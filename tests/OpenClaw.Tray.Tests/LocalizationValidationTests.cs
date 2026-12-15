@@ -730,6 +730,7 @@ public class LocalizationValidationTests
     [InlineData("pt-br", "requer uma GPU NVIDIA compatível e seu driver", "não são compatíveis com esta instalação", "Se este computador também tiver uma GPU NVIDIA")]
     [InlineData("zh-cn", "需要兼容的 NVIDIA GPU 及其驱动程序", "不支持 Intel Arc 和其他非 NVIDIA GPU", "如果此计算机还配有 NVIDIA GPU")]
     [InlineData("zh-tw", "需要相容的 NVIDIA GPU 及其驅動程式", "不支援 Intel Arc 和其他非 NVIDIA GPU", "如果這部電腦也配備 NVIDIA GPU")]
+    [InlineData("ko-kr", "호환되는 NVIDIA GPU와 드라이버가 필요합니다", "다른 제조사의 GPU는 지원하지 않습니다", "이 컴퓨터에 NVIDIA GPU도 있다면")]
     public void LocalAi_NoNvidiaGuidance_ExplainsManagedSupportAndConditionalDriverAdvice(
         string locale, string requirement, string unsupported, string conditionalDriverAdvice)
     {
@@ -859,7 +860,7 @@ public class LocalizationValidationTests
     public void AllSupportedLocaleDirectories_Exist()
     {
         var stringsDir = GetStringsDirectory();
-        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
+        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ko-kr"];
 
         foreach (var locale in expected)
         {
@@ -1011,6 +1012,7 @@ public class LocalizationValidationTests
     [InlineData("pt-br", "Verificando a conexão com o Gateway...", "Tentativa de conexão cancelada.")]
     [InlineData("zh-cn", "正在检查 Gateway 连接...", "连接尝试已取消。")]
     [InlineData("zh-tw", "正在檢查 Gateway 連線...", "連線嘗試已取消。")]
+    [InlineData("ko-kr", "Gateway 연결 확인 중...", "연결 시도가 취소되었습니다.")]
     public void NativeConnectionEditor_StatusCopyDoesNotDescribePackageInstallation(
         string locale, string checking, string cancelled)
     {

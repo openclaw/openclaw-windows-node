@@ -7,6 +7,7 @@ OpenClaw Tray uses WinUI `.resw` resource files for localization. Windows automa
 | Language | Locale | Resource File |
 |----------|--------|---------------|
 | English (US) | `en-us` | `Strings/en-us/Resources.resw` |
+| Korean (Korea) | `ko-kr` | `Strings/ko-kr/Resources.resw` |
 | French (France) | `fr-fr` | `Strings/fr-fr/Resources.resw` |
 | Dutch (Netherlands) | `nl-nl` | `Strings/nl-nl/Resources.resw` |
 | Brazilian Portuguese | `pt-br` | `Strings/pt-br/Resources.resw` |
@@ -74,7 +75,7 @@ Windows picks the language automatically based on the user's OS display language
 Set the `OPENCLAW_LANGUAGE` environment variable before launching the app:
 
 ```powershell
-$env:OPENCLAW_LANGUAGE = "fr-fr"  # or nl-nl, pt-br, zh-cn, zh-tw
+$env:OPENCLAW_LANGUAGE = "fr-fr"  # or nl-nl, pt-br, zh-cn, zh-tw, ko-kr
 .\run-app-local.ps1 -NoBuild
 ```
 
