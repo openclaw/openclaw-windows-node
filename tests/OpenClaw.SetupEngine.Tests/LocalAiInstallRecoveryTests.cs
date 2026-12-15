@@ -1382,12 +1382,16 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.True(installed.CanOffer);
     }
 
+    public enum RepairMode { GatewayRecovery, Pinned, HeadlessAutomatic, HeadlessNamed }
+
     [Theory]
-    [InlineData("x64", 131_072, true)]
-    [InlineData("x64", 131_072, false)]
-    [InlineData("arm64", 262_144, true)]
+    [InlineData("x64", 131_072, RepairMode.GatewayRecovery)]
+    [InlineData("x64", 131_072, RepairMode.Pinned)]
+    [InlineData("x64", 131_072, RepairMode.HeadlessAutomatic)]
+    [InlineData("x64", 131_072, RepairMode.HeadlessNamed)]
+    [InlineData("arm64", 262_144, RepairMode.GatewayRecovery)]
     public async Task DecemberAlphaReceipt_BuildsOriginalQwen4LaunchPlanAndReusesAssetsForRuntimeUpgrade(
-        string arch, int context, bool gatewayRecovery)
+        string arch, int context, RepairMode mode)
     {
         using var temp = new TempDirectory();
         string cache = CacheRoot(temp.Path);
@@ -1410,7 +1414,7 @@ public sealed class LocalAiInstallRecoveryTests
         string currentRuntime = arch == "x64" ? LlamaRuntimeCatalog.X64RuntimeId : LlamaRuntimeCatalog.Arm64RuntimeId;
         if (arch == "arm64")
             Assert.Equal("GPU-0", LocalInferenceEligibility.EvaluateInstalled(hardware, receipt.ModelCatalogId).SelectedGpu?.StableId);
-        await AssertRuntimeOnlyRepairAsync(temp.Path, installed, hardware, currentRuntime, gatewayRecovery);
+        await AssertRuntimeOnlyRepairAsync(temp.Path, installed, hardware, currentRuntime, mode);
 
         Assert.Equal(LocalInferenceSelectionFailureCode.UnknownModel,
             LocalInferenceEligibility.Evaluate(hardware, receipt.ModelCatalogId).SelectionFailureCode);
@@ -1422,11 +1426,11 @@ public sealed class LocalAiInstallRecoveryTests
 
     private static async Task AssertRuntimeOnlyRepairAsync(
         string directory, LocalAiResolvedInstall installed, HostHardwareInfo hardware, string currentRuntime,
-        bool gatewayRecovery)
+        RepairMode mode)
     {
         var paths = new LocalAiPaths(directory);
         var receipt = installed.Manifest;
-        var repair = RepairContext(directory, receipt, gatewayRecovery);
+        var repair = RepairContext(directory, receipt, mode);
         var runtime = new LocalAiModelSwitcherTests.RecordingRuntimeAcquirer();
         using var modelClient = new HttpClient(new DelegateHandler(_ =>
             throw new InvalidOperationException("A runtime upgrade must not download model assets.")));
@@ -1451,7 +1455,7 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.True(result.Outcome == PipelineOutcome.Success, result.Message);
         Assert.Equal(currentRuntime, Assert.Single(runtime.Installs));
         Assert.Equal(StepOutcome.Skipped, modelOutcome);
-        var original = gatewayRecovery ? repair.LocalAiRecoveryOriginalInstall : repair.LocalAiUpgradeOriginalInstall;
+        var original = mode == RepairMode.GatewayRecovery ? repair.LocalAiRecoveryOriginalInstall : repair.LocalAiUpgradeOriginalInstall;
         Assert.Equal(receipt.RuntimeId, original?.Manifest.RuntimeId);
         var upgraded = Assert.IsType<LocalAiResolvedInstall>(await new LocalAiManifestStore(paths).LoadAsync());
         Assert.Equal(currentRuntime, upgraded.Manifest.RuntimeId);
@@ -1461,7 +1465,7 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.Equal(LlamaServerRouterConfiguration.Build(paths, installed).PresetContent,
             LlamaServerRouterConfiguration.Build(paths, upgraded).PresetContent);
 
-        var repeat = RepairContext(directory, upgraded.Manifest, gatewayRecovery);
+        var repeat = RepairContext(directory, upgraded.Manifest, mode);
         PipelineResult repeated = await pipeline.RunAsync(repeat);
         Assert.True(repeated.Outcome == PipelineOutcome.Success, repeated.Message);
         Assert.Equal(currentRuntime, Assert.Single(runtime.Installs));
@@ -1488,14 +1492,17 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.Null(repair.LocalAiPort);
     }
 
-    private static SetupContext RepairContext(string directory, LocalAiInstallManifest receipt, bool gatewayRecovery = true)
+    private static SetupContext RepairContext(
+        string directory, LocalAiInstallManifest receipt, RepairMode mode = RepairMode.GatewayRecovery)
     {
         var ctx = CreateContext(directory, confirmDestructive: false);
-        if (gatewayRecovery)
+        if (mode == RepairMode.GatewayRecovery)
             ctx.Config.LocalAiRecoveryGatewayId = "test-gateway";
         ctx.Config.LocalAi.Enabled = true;
-        ctx.Config.LocalAi.SelectedModelId = receipt.ModelCatalogId;
-        ctx.Config.LocalAi.InstalledReceiptModelId = receipt.ModelCatalogId;
+        if (mode != RepairMode.HeadlessAutomatic)
+            ctx.Config.LocalAi.SelectedModelId = receipt.ModelCatalogId;
+        if (mode is RepairMode.GatewayRecovery or RepairMode.Pinned)
+            ctx.Config.LocalAi.InstalledReceiptModelId = receipt.ModelCatalogId;
         ctx.Config.LocalAi.Port = receipt.RequestedPort;
         return ctx;
     }
@@ -1580,7 +1587,7 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.Equal("qwen3.8-27b-mtp-ud-q4-k-m", LlamaServerRouterConfiguration.Build(paths, installed).ModelAlias);
 
         await AssertRuntimeOnlyRepairAsync(temp.Path, installed, RepairHardware("x64", 48),
-            LlamaRuntimeCatalog.X64RuntimeId, gatewayRecovery: true);
+            LlamaRuntimeCatalog.X64RuntimeId, RepairMode.GatewayRecovery);
     }
 
     // Independent schema-5 pins from v2026.12.10-alpha.1 and .3, not the catalog under test.
