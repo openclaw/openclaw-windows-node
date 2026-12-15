@@ -79,11 +79,11 @@ $env:OPENCLAW_LANGUAGE = "fr-fr"  # or nl-nl, pt-br, zh-cn, zh-tw, ko-kr
 .\run-app-local.ps1 -NoBuild
 ```
 
-This overrides the runtime resource lookups behind `LocalizationHelper.GetString()` — menus, toasts, dialogs, the onboarding wizard and the setup pages — in every build. In an unpackaged development build it also sets the app language that XAML `x:Uid` elements resolve in (`Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride`), so both resource paths use the same locale. The language is validated against the supported locale list. It is a development aid for testing localized resources, not a user-facing language setting.
+This overrides the runtime resource lookups behind `LocalizationHelper.GetString()` (menus, toasts, dialogs, the onboarding wizard, and the setup pages) in every build. In an unpackaged development build it also sets the app language that XAML `x:Uid` elements resolve in (`Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride`), so both resource paths use the same locale. The language is validated against the supported locale list. It is a development aid for testing localized resources, not a user-facing language setting.
 
 Without `OPENCLAW_LANGUAGE`, Windows selects the language from the OS display language. There is no in-app language picker.
 
-The override lasts one launch and never becomes the app's saved language. A packaged build never writes `PrimaryLanguageOverride`: that property is the per-app language preference Windows persists for the package, and every launch of the same package shares it, so a development run leaves it to the user. XAML `x:Uid` text in a packaged build therefore follows the language Windows selected — to preview another locale there, switch the Windows display language — while code-behind and setup-page lookups still follow `OPENCLAW_LANGUAGE`.
+The override lasts one launch and never becomes the app's saved language. A packaged build never writes `PrimaryLanguageOverride`: that property is the per-app language preference Windows persists for the package, and every launch of the same package shares it, so a development run leaves it to the user. XAML `x:Uid` text in a packaged build therefore follows the language Windows selected; to preview another locale there, switch the Windows display language, while code-behind and setup-page lookups still follow `OPENCLAW_LANGUAGE`.
 
 ## Resource Key Naming Conventions
 
