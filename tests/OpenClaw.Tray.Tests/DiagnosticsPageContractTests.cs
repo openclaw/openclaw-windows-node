@@ -1020,4 +1020,57 @@ public sealed class DiagnosticsPageContractTests
         Assert.Contains("void ApplyUiSettingsAndNotify()", settingsCoordinator);
         Assert.Contains("_dispatcherQueue.TryEnqueue(ApplyUiSettingsAndNotify)", settingsCoordinator);
     }
+
+    [Fact]
+    public void SettingsPage_AccessibleNamesFollowTheRenderedLabels()
+    {
+        // A packaged build resolves x:Uid text in the language Windows selected while
+        // OPENCLAW_LANGUAGE can still switch the code-behind strings, so a name fetched through
+        // LocalizationHelper can announce a different language than the visible label. These
+        // rows take the accessible name from the label they render instead, which stays
+        // consistent in every build and override combination.
+        var page = System.Xml.Linq.XDocument.Parse(
+            Read("src", "OpenClaw.Tray.WinUI", "Pages", "SettingsPage.xaml"));
+        const string automationIdAttribute = "AutomationProperties.AutomationId";
+        const string labeledByAttribute = "AutomationProperties.LabeledBy";
+        const string nameAttribute = "AutomationProperties.Name";
+        var xamlNamespace = "http://schemas.microsoft.com/winfx/2006/xaml";
+        System.Xml.Linq.XName XamlName(string localName) =>
+            System.Xml.Linq.XName.Get(localName, xamlNamespace);
+
+        foreach (var (controlId, labelName) in new[]
+        {
+            ("SettingsPageAutoStart", "AutoStartLabel"),
+            ("SettingsPageAppTheme", "AppThemeLabel"),
+            ("SettingsPageHotkey", "GlobalHotkeyLabel"),
+            ("SettingsPageUseLegacyWebChat", "LegacyChatLabel"),
+            ("SettingsPageShowDiagnostics", "ShowDiagnosticsLabel"),
+        })
+        {
+            var control = Assert.Single(page.Descendants().Where(element =>
+                (string?)element.Attribute(automationIdAttribute) == controlId));
+            Assert.Equal($"{{Binding ElementName={labelName}}}",
+                (string?)control.Attribute(labeledByAttribute));
+            Assert.Null(control.Attribute(nameAttribute));
+
+            var label = Assert.Single(page.Descendants().Where(element =>
+                (string?)element.Attribute(XamlName("Name")) == labelName));
+            // Resource-backed, so the name follows the language the label renders in.
+            Assert.False(string.IsNullOrWhiteSpace((string?)label.Attribute(XamlName("Uid"))));
+        }
+
+        // The notifications switch sits in the expander content, so its header is the label.
+        var notificationsExpander = Assert.Single(page.Descendants().Where(element =>
+            (string?)element.Attribute(XamlName("Name")) == "NotificationsExpander"));
+        Assert.Equal("SettingsRow_Notifications_Header",
+            (string?)notificationsExpander.Attribute(XamlName("Uid")));
+        var notificationsToggle = Assert.Single(page.Descendants().Where(element =>
+            (string?)element.Attribute(automationIdAttribute) == "SettingsPageNotifications"));
+        Assert.Equal("{Binding Header, ElementName=NotificationsExpander}",
+            (string?)notificationsToggle.Attribute(nameAttribute));
+
+        // Code-behind must not overwrite these names from the resource map.
+        var settingsCode = Read("src", "OpenClaw.Tray.WinUI", "Pages", "SettingsPage.xaml.cs");
+        Assert.DoesNotContain("AutomationProperties.SetName(", settingsCode);
+    }
 }

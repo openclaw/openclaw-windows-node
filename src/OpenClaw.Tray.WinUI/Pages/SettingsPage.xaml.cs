@@ -1,5 +1,4 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using OpenClaw.Connection;
 using OpenClaw.Shared;
@@ -33,12 +32,6 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
-        AutomationProperties.SetName(AutoStartToggle, LocalizationHelper.GetString("SettingsRow_AutoStart_Header.Text"));
-        AutomationProperties.SetName(AppThemeComboBox, LocalizationHelper.GetString("SettingsRow_AppTheme_Header.Text"));
-        AutomationProperties.SetName(GlobalHotkeyToggle, LocalizationHelper.GetString("SettingsRow_GlobalHotkey_Header.Text"));
-        AutomationProperties.SetName(UseLegacyWebChatToggle, LocalizationHelper.GetString("SettingsRow_LegacyChat_Header.Text"));
-        AutomationProperties.SetName(NotificationsToggle, LocalizationHelper.GetString("SettingsRow_Notifications_Header.Header"));
-        AutomationProperties.SetName(ShowDiagnosticsToggle, LocalizationHelper.GetString("SettingsRow_ShowDiagnostics_Header.Text"));
         LocalGatewaySetupDescriptionText.Text = GatewayDescription("SettingsPage_LocalGatewaySetup_Description.Text");
         GatewayBodyText.Text = GatewayIdleBodyText;
         DataContextChanged += OnDataContextChanged;
