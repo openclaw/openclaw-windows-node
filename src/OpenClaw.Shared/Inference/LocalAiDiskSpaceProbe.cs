@@ -41,13 +41,26 @@ internal static class LocalAiDiskSpaceProbe
     }
 
     internal static LocalAiDiskSpaceInfo ReadDestinations(string runtimeRoot, string cacheRoot,
-        Func<string, (string Id, long AvailableBytes)>? readVolume = null)
+        Func<string, string>? resolvePath = null, Func<string, long>? availableBytes = null)
     {
-        readVolume ??= ReadVolume;
-        var runtime = readVolume(ExistingDirectory(runtimeRoot));
-        var cache = readVolume(ExistingDirectory(cacheRoot));
-        return new(runtime.AvailableBytes, cache.AvailableBytes,
-            string.Equals(runtime.Id, cache.Id, StringComparison.OrdinalIgnoreCase));
+        resolvePath ??= directory => WindowsExistingPathResolver.ResolveVolumePath(directory);
+        availableBytes ??= ReadAvailableBytes;
+        string runtime = resolvePath(ExistingDirectory(runtimeRoot));
+        string cache = resolvePath(ExistingDirectory(cacheRoot));
+        // Even a UNC path can alias local storage. Only distinct GUIDs prove separate budgets.
+        bool shared = VolumeId(runtime) is not { } runtimeId || VolumeId(cache) is not { } cacheId ||
+            runtimeId == cacheId;
+        return new(availableBytes(runtime), availableBytes(cache), shared);
+    }
+
+    private static Guid? VolumeId(string path)
+    {
+        const string prefix = @"\\?\Volume";
+        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return null;
+        int end = path.IndexOf('\\', prefix.Length);
+        return end > prefix.Length && Guid.TryParseExact(path.AsSpan(prefix.Length, end - prefix.Length), "B", out var id)
+            ? id : null;
     }
 
     private static string ExistingDirectory(string path)
@@ -71,16 +84,17 @@ internal static class LocalAiDiskSpaceProbe
         }
     }
 
-    private static (string Id, long AvailableBytes) ReadVolume(string directory)
+    private static long ReadAvailableBytes(string directory)
     {
-        // Resolve the directory first: a folder mount need not be on its drive letter's volume.
-        string resolved = WindowsExistingPathResolver.ResolveVolumeGuidPath(directory);
-        if (!GetDiskFreeSpaceExW(resolved, out ulong available, out _, out _) || available > long.MaxValue)
-            throw new IOException("Could not determine available Local AI disk space.");
-        return (Path.GetPathRoot(resolved)!, (long)available);
+        if (!GetDiskFreeSpaceExW(WindowsPathSafety.EnsureTrailingDirectorySeparator(directory),
+                out ulong available, out _, out _))
+            throw new IOException($"Could not determine available Local AI disk space (Win32 error {Marshal.GetLastWin32Error()}).");
+        if (available > long.MaxValue)
+            throw new IOException("Available Local AI disk space exceeds the supported range.");
+        return (long)available;
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetDiskFreeSpaceExW(string directory, out ulong available, out ulong total, out ulong free);
 }

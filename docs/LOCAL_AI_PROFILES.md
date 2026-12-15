@@ -173,6 +173,9 @@ context.
 Setup checks the runtime directory selected by `--local-data-dir` or the
 default local data directory when the option is omitted. It counts folders
 on the same volume together, even when reached through different mount paths.
+For mapped shares without a volume GUID, setup checks the final directory
+reported by Windows. Unless both destinations have distinct volume GUIDs,
+setup uses the shared budget so it cannot count the same free space twice.
 On a shared volume, a fresh install needs 24 GiB free for UD-IQ3_XXS or 36 GiB
 for UD-Q4_K_XL. On separate volumes, UD-IQ3_XXS needs 12 GiB in the Hugging Face
 cache and 13 GiB on the runtime volume on x64 (12 GiB on ARM64). The runtime

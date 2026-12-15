@@ -819,14 +819,16 @@ public class LocalInferenceQualificationTests
         string alias = Directory.CreateDirectory(temp.Combine("alias")).FullName;
         string runtime = Path.Combine(mount, "missing", "runtime");
         string cache = temp.Combine("missing", "hub");
-        (string, long) ReadVolume(string directory) =>
-            directory == mount || directory == alias ? ("volume-b", 13 * GiB) : ("volume-a", 100 * GiB);
+        const string mounted = @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\models";
+        const string parent = @"\\?\Volume{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}\data";
+        string Resolve(string directory) => directory == mount || directory == alias ? mounted : parent;
+        static long Free(string path) => path == mounted ? 13 * GiB : 100 * GiB;
 
-        var split = LocalAiDiskSpaceProbe.ReadDestinations(runtime, cache, ReadVolume);
+        var split = LocalAiDiskSpaceProbe.ReadDestinations(runtime, cache, Resolve, Free);
         Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 100 * GiB, false), split);
-        var reversed = LocalAiDiskSpaceProbe.ReadDestinations(cache, runtime, ReadVolume);
+        var reversed = LocalAiDiskSpaceProbe.ReadDestinations(cache, runtime, Resolve, Free);
         Assert.Equal(new LocalAiDiskSpaceInfo(100 * GiB, 13 * GiB, false), reversed);
-        var shared = LocalAiDiskSpaceProbe.ReadDestinations(runtime, Path.Combine(alias, "hub"), ReadVolume);
+        var shared = LocalAiDiskSpaceProbe.ReadDestinations(runtime, Path.Combine(alias, "hub"), Resolve, Free);
         Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 13 * GiB, true), shared);
         Assert.False(Directory.Exists(runtime));
         Assert.False(Directory.Exists(cache));
@@ -839,13 +841,79 @@ public class LocalInferenceQualificationTests
             return;
 
         using var temp = new TempDirectory();
-        string volumePath = WindowsExistingPathResolver.ResolveVolumeGuidPath(temp.Path);
+        string volumePath = WindowsExistingPathResolver.ResolveVolumePath(temp.Path);
         Assert.StartsWith(@"\\?\Volume{", volumePath, StringComparison.OrdinalIgnoreCase);
         var disk = LocalAiDiskSpaceProbe.ReadDestinations(
             temp.Combine("missing", "runtime"), Path.Combine(volumePath, "cache", "hub"));
 
         Assert.True(disk.SharesVolume);
         Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+    }
+
+    [Theory]
+    [InlineData(3, @"\\?\UNC\storage\models\hub")] // ERROR_PATH_NOT_FOUND on SMB
+    [InlineData(50, @"\\?\Z:\models\hub")] // ERROR_NOT_SUPPORTED
+    public void DiskProbe_CacheWithoutVolumeGuidUsesTheFinalDirectory(int error, string finalPath)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        string runtime = Directory.CreateDirectory(temp.Combine("runtime")).FullName;
+        const string local = @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\runtime";
+        Microsoft.Win32.SafeHandles.SafeFileHandle? original = null;
+        string Resolve(string directory) => directory == runtime ? local :
+            WindowsExistingPathResolver.ResolveVolumePath(directory, (handle, buffer, _, flags) =>
+            {
+                if (flags == 0)
+                {
+                    Assert.Same(original, handle);
+                    return (uint)buffer.Append(finalPath).Length;
+                }
+                original = handle;
+                Marshal.SetLastPInvokeError(error);
+                return 0;
+            });
+        long Free(string path) => path switch
+        {
+            local => 100 * GiB,
+            _ when path == finalPath => 24 * GiB,
+            _ => throw new IOException("Expected the resolved directory, not a drive root."),
+        };
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(runtime, temp.Combine("missing", "cache"), Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(100 * GiB, 24 * GiB, true), disk);
+        Assert.True(disk.Fits(12 * GiB, 12 * GiB));
+    }
+
+    [Theory]
+    [InlineData(@"\\?\UNC\storage\models\hub", @"\\?\UNC\STORAGE\models\runtime")]
+    [InlineData(@"\\?\UNC\storage\models\hub", @"\\?\UNC\alias\share\runtime")]
+    [InlineData(@"\\?\UNC\localhost\share\hub", @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\runtime")]
+    [InlineData(@"\\?\Z:\hub", @"\\?\Y:\runtime")]
+    public void DiskProbe_AmbiguousAliasesCannotSpendTheSameSpaceTwice(string cachePath, string runtimePath)
+    {
+        using var temp = new TempDirectory();
+        string cache = Directory.CreateDirectory(temp.Combine("cache")).FullName;
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(temp.Path, cache,
+            path => path == cache ? cachePath : runtimePath, _ => 13 * GiB);
+        Assert.True(disk.SharesVolume);
+        Assert.False(disk.Fits(12 * GiB, 12 * GiB));
+    }
+
+    [Fact]
+    public void DiskProbe_DoesNotRetryDeniedVolumeQueriesAsDrivePaths()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        Assert.Throws<IOException>(() => WindowsExistingPathResolver.ResolveVolumePath(temp.Path, (_, buffer, _, flags) =>
+        {
+            if (flags == 0)
+                return (uint)buffer.Append(@"\\?\Z:\hub").Length;
+            Marshal.SetLastPInvokeError(5); // ERROR_ACCESS_DENIED
+            return 0;
+        }));
     }
 
     [Fact]
