@@ -79,7 +79,7 @@ $env:OPENCLAW_LANGUAGE = "fr-fr"  # or nl-nl, pt-br, zh-cn, zh-tw, ko-kr
 .\run-app-local.ps1 -NoBuild
 ```
 
-This overrides the runtime resource lookups behind `LocalizationHelper.GetString()` in every build: tray menus, toasts, dialogs, and the copy that pages and the onboarding wizard set from code-behind. The language is validated against the supported locale list. It is a development aid for testing localized resources, not a user-facing language setting.
+This overrides the runtime resource lookups behind `LocalizationHelper.GetString()` in every build: tray menus, toasts, dialogs, and the copy that the Tray app's own pages and windows set from code-behind. Code-behind copy on the setup pages is not covered, because those pages read through `SetupLocalization` instead of `LocalizationHelper` (see the next paragraph). The language is validated against the supported locale list. It is a development aid for testing localized resources, not a user-facing language setting.
 
 The override does not reach two other resource paths. XAML `x:Uid` text resolves against the app language, and the setup pages in `OpenClaw.SetupEngine.UI` resolve through `SetupLocalization`, which creates its own default resource context. Both follow the app language:
 

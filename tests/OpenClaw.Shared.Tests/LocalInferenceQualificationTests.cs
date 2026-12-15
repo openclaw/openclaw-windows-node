@@ -372,17 +372,44 @@ public class LocalInferenceQualificationTests
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
-            { LocalAiDiskSpace = new(60 * GiB, 60 * GiB, true) });
+            { LocalAiDiskSpace = new(30 * GiB, 30 * GiB, true) });
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
     }
 
-    // Qwen4 is the Spark default, but a Spark that cannot hold its download (or whose
-    // free disk is unreadable) must keep its former pick rather than lose Local AI.
+    // Qwen4's compatibility copy is only its 11 MB metadata split, so a shared volume
+    // needs the cache floor plus room for the runtime, not twice the cache floor.
     [Theory]
-    [InlineData(60, true)]
-    [InlineData(-1, false)]
+    [InlineData(40, 40, true)]
+    [InlineData(3, 35, false)]
+    public void Evaluate_GpuWithRoomForQwen4DownloadSelectsQwen4(long runtimeFreeGiB, long cacheFreeGiB, bool sharesVolume)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
+            { LocalAiDiskSpace = new(runtimeFreeGiB * GiB, cacheFreeGiB * GiB, sharesVolume) });
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+    }
+
+    [Theory]
+    [InlineData(35, 35, true)]
+    [InlineData(1, 40, false)]
+    [InlineData(40, 33, false)]
+    public void Evaluate_GpuWithoutRoomOnEitherDestinationFallsBackFromQwen4(long runtimeFreeGiB, long cacheFreeGiB, bool sharesVolume)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)) with
+            { LocalAiDiskSpace = new(runtimeFreeGiB * GiB, cacheFreeGiB * GiB, sharesVolume) });
+
+        Assert.NotEqual(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+    }
+
+    // Qwen4 is the Spark default, but a Spark that cannot hold its download must keep
+    // its former pick rather than lose Local AI.
+    [Theory]
+    [InlineData(33, true)]
     public void Evaluate_SparkWithoutDiskForQwen4KeepsFormerPick(long freeGiB, bool hasReading)
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
@@ -392,6 +419,34 @@ public class LocalInferenceQualificationTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(LocalModelCatalog.Qwen38_27BModelId, result.Plan?.Model.Id);
         Assert.Equal("ctx-131072-q8_0", result.Plan?.Profile.Id);
+        Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
+    }
+
+    // The former pick is only a fallback if it fits. With room for neither model, the
+    // Spark keeps Qwen4 and reports the disk shortfall so setup can offer a recheck.
+    [Fact]
+    public void Evaluate_SparkWithoutDiskForEitherModelReportsInsufficientDiskForQwen4()
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB: 62, freeGiB: 62)) with
+            { LocalAiDiskSpace = new(20 * GiB, 20 * GiB, true) });
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, result.FailureCode);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+        Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
+    }
+
+    // An unreadable disk is not a shortfall. Keeping Qwen4 reports the missing fact instead.
+    [Fact]
+    public void Evaluate_SparkWithUnreadableDiskReportsIncompleteFactsForQwen4()
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB: 62, freeGiB: 62)) with
+            { LocalAiDiskSpace = null });
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete, result.FailureCode);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
         Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
     }
 
@@ -639,12 +694,12 @@ public class LocalInferenceQualificationTests
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
                 ContextTokens: LocalModelCatalog.ReducedContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 30_836_330_240L),
+                RequiredBytes: 31_246_338_144L),
             (TotalBytes: 34_162_016_256L, FreeBytes: 32_499_564_544L,
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
                 ContextTokens: LocalModelCatalog.ReducedContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 30_836_330_240L),
+                RequiredBytes: 31_246_338_144L),
             (TotalBytes: 24 * GiB, FreeBytes: 24 * GiB,
                 ModelId: LocalModelCatalog.Qwen38_27BModelId,
                 ContextTokens: LocalModelCatalog.MinimumContextTokens,
@@ -951,7 +1006,7 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan!.Model.Id);
         Assert.Equal(LocalModelCatalog.NativeContextTokens, result.Plan.Profile.ContextTokens);
-        Assert.Equal(36_473_474_816L, result.RequiredTotalMemoryBytes);
+        Assert.Equal(36_883_482_720L, result.RequiredTotalMemoryBytes);
 
         // 45 GiB (48.32e9) under-states what a real 48GB-SKU Spark reports through
         // cuMemGetInfo (48.72e9 measured), so a fit here is the conservative check that

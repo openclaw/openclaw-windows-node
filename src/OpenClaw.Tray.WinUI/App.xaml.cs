@@ -371,6 +371,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         WaitForRestartSourceIfRequested(Environment.GetCommandLineArgs());
         StartupInputConfigurator.Configure();
+        System.Diagnostics.Trace.Listeners.Add(new TraceLogForwarder(Logger.Warn, Logger.Error));
 
         // Language override for localization testing (e.g., OPENCLAW_LANGUAGE=zh-CN).
         // SECURITY: Whitelist known locale codes to prevent locale injection.

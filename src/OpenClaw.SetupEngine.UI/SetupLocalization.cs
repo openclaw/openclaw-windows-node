@@ -28,18 +28,21 @@ internal static class SetupLocalization
 
     public static string GetString(string resourceKey)
     {
-        string? value = TryGetValueAsString(resourceKey);
+        // The entries an x:Uid="Key" binding resolves live under a resource map path, not under
+        // their literal dotted name, both for a plain property
+        // ("Onboarding_Welcome_LocalAiAvailableBadge.Text") and for an attached one
+        // ("Onboarding_V2_ProfileSelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name").
+        // So a key that carries a property path has no literal entry, and its expected miss stays
+        // out of the trace log on the first lookup while that path is still untried.
+        string resourceMapPath = SetupResourceKeyPath.ToResourceMapPath(resourceKey);
+        bool hasPropertyPath = !string.Equals(resourceMapPath, resourceKey, StringComparison.Ordinal);
+        string? value = TryGetValueAsString(resourceKey, allowMissing: hasPropertyPath);
         if (!string.IsNullOrEmpty(value))
             return value;
 
-        // XAML property resources are the entries an x:Uid="Key" binding resolves, both a plain
-        // property ("Onboarding_Welcome_LocalAiAvailableBadge.Text") and an attached one
-        // ("Onboarding_V2_ProfileSelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name").
-        // They live under a resource map path rather than the literal entry name, so retry that
-        // shape. Code-behind can then share the same resw entry an x:Uid binding already uses
-        // instead of duplicating the string under a second key.
-        string resourceMapPath = SetupResourceKeyPath.ToResourceMapPath(resourceKey);
-        if (!string.Equals(resourceMapPath, resourceKey, StringComparison.Ordinal))
+        // Retry the XAML property shape so code-behind can then share the same resw entry an
+        // x:Uid binding already uses instead of duplicating the string under a second key.
+        if (hasPropertyPath)
         {
             value = TryGetValueAsString(resourceMapPath);
             if (!string.IsNullOrEmpty(value))
@@ -49,13 +52,15 @@ internal static class SetupLocalization
         return resourceKey;
     }
 
-    private static string? TryGetValueAsString(string resourceKey)
+    private static string? TryGetValueAsString(string resourceKey, bool allowMissing = false)
     {
         try
         {
-            ResourceCandidate? candidate = Manager.MainResourceMap.GetValue(
-                $"Resources/{resourceKey}",
-                Manager.CreateResourceContext());
+            var map = Manager.MainResourceMap;
+            var path = $"Resources/{resourceKey}";
+            var context = Manager.CreateResourceContext();
+            // A missing literal dotted key is expected while its XAML property path is still untried.
+            var candidate = allowMissing ? map.TryGetValue(path, context) : map.GetValue(path, context);
             return candidate?.ValueAsString;
         }
         catch (Exception ex)
