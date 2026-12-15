@@ -59,17 +59,37 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         }
 
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
-        string? pinnedModelId = string.Equals(selectedModelId, ctx.Config.LocalAi.InstalledReceiptModelId,
-            StringComparison.OrdinalIgnoreCase) ? selectedModelId : null;
-        LocalInferenceEligibilityResult eligibility = !string.IsNullOrWhiteSpace(pinnedModelId)
-            ? LocalInferenceEligibility.EvaluateInstalled(hardware, pinnedModelId)
-            : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
-
-        // Headless --config setup cannot carry the UI-only receipt hint. The
-        // stored receipt owns an installed Bolt or custom recipe and its exact context.
+        bool automatic = string.IsNullOrWhiteSpace(selectedModelId);
         bool requiresRecordedProfile = LocalModelCatalog.RequiresRecordedProfile(selectedModelId);
-        var repairRuntime = !requiresRecordedProfile && !string.IsNullOrWhiteSpace(pinnedModelId)
-            ? eligibility.Plan?.Runtime : null;
+        // Headless --config setup has no UI receipt hint; a matching stored receipt still
+        // exempts an installed catalog model from the fresh-install disk floor.
+        string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
+        LocalAiResolvedInstall? receipt = null;
+        if (receiptModelId is null && !requiresRecordedProfile)
+        {
+            receipt = await TryLoadReceiptAsync(ctx, ct);
+            receiptModelId = receipt?.Manifest.ModelCatalogId;
+        }
+        bool requestsInstalled = !automatic &&
+            string.Equals(
+                selectedModelId,
+                receiptModelId,
+                StringComparison.OrdinalIgnoreCase);
+        LocalInferenceEligibilityResult eligibility = requestsInstalled
+            ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId!)
+            : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
+        // A rerun that leaves the pick to setup, or names the installed model, keeps the installed
+        // catalog model on its recorded profile and GPU while they still qualify here, so an upgrade
+        // or a new GPU never reselects it or swaps it for a newer fresh default (#1595). Only a
+        // machine with no qualifying install gets the fresh default.
+        if ((automatic || requestsInstalled) && receipt is not null &&
+            !LocalModelCatalog.RequiresRecordedProfile(receiptModelId) &&
+            EvaluateRecordedPlan(hardware, receipt) is { CanOffer: true } recordedEligibility)
+            eligibility = recordedEligibility;
+        // Pinned repair must report an ineligible adapter rather than refit. Bolt and
+        // custom models keep their exact runtime and profile even without a UI hint.
+        var repairRuntime = !requiresRecordedProfile && requestsInstalled &&
+            ctx.Config.LocalAi.InstalledReceiptModelId is not null ? eligibility.Plan?.Runtime : null;
         if (requiresRecordedProfile || repairRuntime is not null)
         {
             try
@@ -82,17 +102,9 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
                     var recorded = LlamaServerRouterConfiguration.ResolveInstalledPlan(installed);
                     if (repairRuntime is not null)
                     {
-                        // Pinned repair may replace the runtime, not the profile or adapter.
-                        // Use the same legacy CUDA ID equivalence as reconciliation.
                         if (repairRuntime.Architecture != recorded.Runtime.Architecture)
                             return StepResult.Terminal("The installed Local AI receipt could not be qualified.");
-                        var adapter = hardware.NvidiaGpus.FirstOrDefault(gpu => gpu.StableId is { Length: > 0 } id &&
-                            LocalAiInstallReconciler.GpuIdsMatch(installed.Manifest.SelectedGpuId, id));
-                        recorded = recorded with
-                        {
-                            Runtime = repairRuntime,
-                            BoundGpuStableId = adapter?.StableId ?? installed.Manifest.SelectedGpuId,
-                        };
+                        recorded = WithCurrentRuntime(recorded, repairRuntime, installed.Manifest.SelectedGpuId);
                     }
                     eligibility = LocalInferenceEligibility.EvaluateRecordedProfile(hardware, recorded);
                 }
@@ -141,6 +153,47 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         return StepResult.Ok(
             $"Selected {eligibility.Plan.Model.DisplayName} for {eligibility.SelectedGpu.Name}.");
     }
+
+    // An unreadable receipt keeps the fresh-install rules; repair owns reporting it.
+    private static async Task<LocalAiResolvedInstall?> TryLoadReceiptAsync(SetupContext ctx, CancellationToken ct)
+    {
+        try
+        {
+            return await new LocalAiManifestStore(new LocalAiPaths(ctx.LocalDataDir)).LoadAsync(ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    // Requalifies the receipt's model, profile and GPU without reselecting them. The runtime comes
+    // from the catalog, as for any selection, so a pending runtime upgrade still happens. A legacy
+    // GPU ID is matched like the reconciler does, which then migrates it.
+    private static LocalInferenceEligibilityResult? EvaluateRecordedPlan(
+        HostHardwareInfo hardware, LocalAiResolvedInstall receipt)
+    {
+        try
+        {
+            LocalInferencePlan recorded = LlamaServerRouterConfiguration.ResolveInstalledPlan(receipt);
+            return LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, recorded.Model.RuntimeFamily) is { } runtime
+                ? LocalInferenceEligibility.EvaluateRecordedProfile(hardware,
+                    WithCurrentRuntime(recorded, runtime, receipt.Manifest.SelectedGpuId))
+                : null;
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static LocalInferencePlan WithCurrentRuntime(
+        LocalInferencePlan recorded, LlamaRuntimeVariant runtime, string persistedGpuId) =>
+        recorded with
+        {
+            Runtime = runtime,
+            BoundGpuStableId = LocalAiInstallReconciler.CurrentGpuId(persistedGpuId),
+        };
 }
 
 /// <summary>

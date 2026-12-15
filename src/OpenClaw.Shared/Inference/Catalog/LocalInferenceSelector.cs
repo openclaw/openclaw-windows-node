@@ -140,8 +140,7 @@ public static class LocalInferenceSelector
         LocalInferenceRunProfile profile;
         LocalInferenceModelSelectionOrigin modelSelectionOrigin;
         string? boundGpuStableId = null;
-        GpuInfo? sparkGpu = hardware.NvidiaGpus.FirstOrDefault(
-            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
+        GpuInfo? sparkGpu = FindRtxSpark(hardware);
         var sparkPick = sparkGpu is null
             ? null
             : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
@@ -188,9 +187,10 @@ public static class LocalInferenceSelector
             runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
             if (runtime is null)
                 return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
-            // The two-split Qwen4 was bound to the Spark's native tier on the same SKUs.
-            // Re-fitting it on repair could pick a larger second GPU and invalidate the receipt.
-            if (includeRetiredInstalledModel && sparkPick is not null && model.Id == LocalModelCatalog.LegacyQwen4ModelId)
+            // Only the Spark tiers that recommend Qwen4 ever bound its two-split predecessor.
+            // The 32 GB tier now recommends Inkling and must not capture a discrete GPU's recipe.
+            if (includeRetiredInstalledModel && model.Id == LocalModelCatalog.LegacyQwen4ModelId &&
+                sparkPick?.Model.Id == LocalModelCatalog.Qwen4_35BModelId)
                 sparkPick = (model, LocalModelCatalog.GetProfiles(model)[0]);
 
             var formerSparkPick = sparkGpu is null ? null : RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu);
@@ -263,6 +263,11 @@ public static class LocalInferenceSelector
             checked(former.Model.Weights.SizeBytes + LocalManagedInferenceProfile.RuntimeDiskReserveBytes),
             LocalModelCatalog.TotalDownloadSizeBytes(former.Model));
     }
+
+    /// <summary>The RTX Spark adapter whose SKU table drives default selection, if this host has one.</summary>
+    internal static GpuInfo? FindRtxSpark(HostHardwareInfo hardware) =>
+        hardware.NvidiaGpus.FirstOrDefault(
+            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
 
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(
         HostHardwareInfo hardware,

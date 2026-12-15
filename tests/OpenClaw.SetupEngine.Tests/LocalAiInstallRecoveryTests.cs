@@ -1367,6 +1367,22 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     [Theory]
+    [InlineData(30, "inkling-2-mini-ud-iq3-xxs", "GPU-1")]
+    [InlineData(45, "qwen4-35b-a3b-mtp-q4-k-m", "GPU-0")]
+    public void DecemberAlphaReceipt_OnlyFormerQwen4SparkTiersBindTheRetiredRecipe(
+        int sparkGiB, string expectedDefault, string expectedInstalledGpu)
+    {
+        var hardware = RepairHardware("arm64", sparkGiB);
+        var fresh = LocalInferenceEligibility.Evaluate(hardware);
+        var installed = LocalInferenceEligibility.EvaluateInstalled(hardware, "qwen4-35b-a3b-mtp-ud-q4-k-s");
+
+        Assert.Equal(expectedDefault, fresh.Plan?.Model.Id);
+        Assert.Equal("GPU-0", fresh.SelectedGpu?.StableId);
+        Assert.Equal(expectedInstalledGpu, installed.SelectedGpu?.StableId);
+        Assert.True(installed.CanOffer);
+    }
+
+    [Theory]
     [InlineData("x64", 131_072, true)]
     [InlineData("x64", 131_072, false)]
     [InlineData("arm64", 262_144, true)]
