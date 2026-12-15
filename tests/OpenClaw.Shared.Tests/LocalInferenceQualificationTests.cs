@@ -1,5 +1,7 @@
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
+using OpenClaw.Shared.IO;
+using OpenClaw.TestSupport;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -807,6 +809,43 @@ public class LocalInferenceQualificationTests
             FreshInstall(shared - 1, shared - 1, shared: true).FailureCode);
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, LocalInferenceEligibility.EvaluateInstalled(
             hardware with { LocalAiDiskSpace = new(GiB, GiB, true) }, modelId).Status);
+    }
+
+    [Fact]
+    public void DiskProbe_UsesTheNearestExistingDirectoriesAndCombinesMountAliases()
+    {
+        using var temp = new TempDirectory();
+        string mount = Directory.CreateDirectory(temp.Combine("mounted")).FullName;
+        string alias = Directory.CreateDirectory(temp.Combine("alias")).FullName;
+        string runtime = Path.Combine(mount, "missing", "runtime");
+        string cache = temp.Combine("missing", "hub");
+        (string, long) ReadVolume(string directory) =>
+            directory == mount || directory == alias ? ("volume-b", 13 * GiB) : ("volume-a", 100 * GiB);
+
+        var split = LocalAiDiskSpaceProbe.ReadDestinations(runtime, cache, ReadVolume);
+        Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 100 * GiB, false), split);
+        var reversed = LocalAiDiskSpaceProbe.ReadDestinations(cache, runtime, ReadVolume);
+        Assert.Equal(new LocalAiDiskSpaceInfo(100 * GiB, 13 * GiB, false), reversed);
+        var shared = LocalAiDiskSpaceProbe.ReadDestinations(runtime, Path.Combine(alias, "hub"), ReadVolume);
+        Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 13 * GiB, true), shared);
+        Assert.False(Directory.Exists(runtime));
+        Assert.False(Directory.Exists(cache));
+    }
+
+    [Fact]
+    public void DiskProbe_VolumeGuidAndDrivePathShareOneBudgetWithoutCreatingDirectories()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        string volumePath = WindowsExistingPathResolver.ResolveVolumeGuidPath(temp.Path);
+        Assert.StartsWith(@"\\?\Volume{", volumePath, StringComparison.OrdinalIgnoreCase);
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(
+            temp.Combine("missing", "runtime"), Path.Combine(volumePath, "cache", "hub"));
+
+        Assert.True(disk.SharesVolume);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
     }
 
     [Fact]

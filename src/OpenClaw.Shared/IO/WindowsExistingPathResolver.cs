@@ -12,6 +12,7 @@ public static class WindowsExistingPathResolver
 {
     private const uint OpenExisting = 3;
     private const uint FileFlagBackupSemantics = 0x02000000;
+    private const uint VolumeNameGuid = 1;
 
     public static string Resolve(string path)
     {
@@ -20,6 +21,14 @@ public static class WindowsExistingPathResolver
         if (!OperatingSystem.IsWindows())
             return fullPath;
 
+        return WindowsPathSafety.NormalizePath(NormalizeFinalPath(GetFinalPath(fullPath, 0)));
+    }
+
+    /// <summary>Resolves a local Windows path with a volume GUID instead of a drive or folder mount.</summary>
+    internal static string ResolveVolumeGuidPath(string fullPath) => GetFinalPath(fullPath, VolumeNameGuid);
+
+    private static string GetFinalPath(string fullPath, uint flags)
+    {
         using SafeFileHandle handle = Directory.Exists(fullPath)
             ? CreateFileW(
                 fullPath,
@@ -44,7 +53,7 @@ public static class WindowsExistingPathResolver
         while (capacity <= 32_768)
         {
             var builder = new StringBuilder(capacity);
-            uint length = GetFinalPathNameByHandleW(handle, builder, (uint)builder.Capacity, 0);
+            uint length = GetFinalPathNameByHandleW(handle, builder, (uint)builder.Capacity, flags);
             if (length == 0)
             {
                 throw new IOException(
@@ -52,7 +61,7 @@ public static class WindowsExistingPathResolver
             }
 
             if (length < builder.Capacity)
-                return WindowsPathSafety.NormalizePath(NormalizeFinalPath(builder.ToString()));
+                return builder.ToString();
 
             capacity = checked((int)length + 1);
         }
