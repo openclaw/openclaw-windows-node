@@ -32,6 +32,19 @@ public static class LocalizationHelper
             _context = null;
             s_strings.Clear();
         }
+
+        // XAML x:Uid strings resolve through the app language, not through the
+        // ResourceContext qualifier used for code-behind lookups. Setting the
+        // process-wide override keeps both paths on the same locale.
+        try
+        {
+            Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = language;
+        }
+        // slopwatch-ignore: SW003 Unit-test hosts without the Windows App SDK runtime still use the qualifier path.
+        catch (Exception ex)
+        {
+            Logger.Warn($"LocalizationHelper: Could not set the app language override '{language}': {ex.Message}");
+        }
     }
 
     private static ResourceManager Manager => _resourceManager ??= new ResourceManager();

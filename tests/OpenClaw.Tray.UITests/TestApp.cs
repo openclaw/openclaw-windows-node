@@ -39,6 +39,15 @@ internal sealed class TestApp : Application, IXamlMetadataProvider
 
     public TestApp(NativeUiExceptionDiagnostics diagnostics)
     {
+        // Expected UI strings in this suite are the English resource values, and the
+        // gateway fixture launches the product with OPENCLAW_LANGUAGE=en-US. The
+        // unpackaged test host would otherwise resolve x:Uid against the Windows
+        // display language and LocalizationHelper against the host UI culture, so a
+        // Korean-display host would render Korean labels and fail assertions unrelated
+        // to the change under test. The override pins both resource paths to the CI
+        // baseline.
+        OpenClawTray.Helpers.LocalizationHelper.SetLanguageOverride("en-US");
+
         var requestedTheme = Environment.GetEnvironmentVariable("OPENCLAW_UI_TEST_APP_THEME");
         if (!string.IsNullOrWhiteSpace(requestedTheme))
         {

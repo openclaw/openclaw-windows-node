@@ -78,15 +78,22 @@ public sealed class AccessibilityScanTests
 
     [Theory]
     [Trait("Category", "Accessibility")]
-    [InlineData("sandbox", "SandboxPage", "SandboxPageMarker", "ScopeExpander", "What gets contained")]
-    [InlineData("settings", "SettingsPage", "SettingsPageMarker", "GeneralNotificationsCard", "Show notifications")]
+    [InlineData("sandbox", "SandboxPage", "SandboxPageMarker", "ScopeExpander", "SandboxPage_WhatGetsContained/Header")]
+    [InlineData("settings", "SettingsPage", "SettingsPageMarker", "GeneralNotificationsCard", "SettingsRow_Notifications_Header/Header")]
     public async Task SettingsExpanders_ExposeNamesWhenExpandedAndCollapsed(
         string pageTag,
         string pageName,
         string pageMarkerAutomationId,
         string automationId,
-        string expectedName)
+        string headerPath)
     {
+        // Resolve the expected header from the compiled resources instead of
+        // hard-coding English; the UI fixture runs with the en-US language override.
+        var resources = new Microsoft.Windows.ApplicationModel.Resources.ResourceManager(
+            Path.Combine(AppContext.BaseDirectory, "OpenClaw.Tray.WinUI.pri"));
+        var expectedName = resources.MainResourceMap.GetValue(
+            "Resources/" + headerPath, resources.CreateResourceContext()).ValueAsString;
+        Assert.False(string.IsNullOrWhiteSpace(expectedName));
         await _app.NavigateAsync(pageTag, pageName, pageMarkerAutomationId);
         var hub = AutomationElement.FromHandle(_app.HubWindowHandle);
         var group = hub.FindFirst(

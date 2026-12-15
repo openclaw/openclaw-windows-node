@@ -79,9 +79,9 @@ $env:OPENCLAW_LANGUAGE = "fr-fr"  # or nl-nl, pt-br, zh-cn, zh-tw, ko-kr
 .\run-app-local.ps1 -NoBuild
 ```
 
-This overrides `LocalizationHelper.GetString()` calls for menus, toasts, dialogs, and the onboarding wizard. The language is validated against the supported locale list.
+This overrides `LocalizationHelper.GetString()` calls for menus, toasts, dialogs, and the onboarding wizard. It also sets the process-wide XAML language through `Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride`, so `x:Uid` elements use the same locale. The language is validated against the supported locale list.
 
-> **Note:** XAML `x:Uid` bindings follow the OS display language. For full localization testing including XAML elements, change your Windows display language in Settings → Time & Language.
+Without `OPENCLAW_LANGUAGE`, Windows selects the language from the OS display language. In the unpackaged development app the override is not persisted between sessions, so set it again on each launch.
 
 ## Resource Key Naming Conventions
 
