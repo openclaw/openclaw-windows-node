@@ -49,6 +49,10 @@ public sealed partial class WelcomePage : Page
             SetupLocalization.GetString("Onboarding_Native_Title.Text") +
             ", " + SetupLocalization.GetString("Onboarding_Native_Recommended.Text"));
         AutomationProperties.SetName(InstallChoice, SetupLocalization.GetString("Onboarding_Wsl_Title.Text"));
+        AutomationProperties.SetName(GatewayChoiceSelector,
+            SetupLocalization.GetString("Onboarding_Copy_GatewaySelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name"));
+        AutomationProperties.SetHelpText(GatewayChoiceSelector,
+            SetupLocalization.GetString("Onboarding_Copy_GatewaySelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.HelpText"));
         Loaded += OnLoaded;
         Unloaded += (_, _) =>
         {

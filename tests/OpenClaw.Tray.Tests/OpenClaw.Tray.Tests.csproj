@@ -43,6 +43,7 @@
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\NativeGatewayEmphasisRanges.cs" Link="NativeGatewayEmphasisRanges.cs" />
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\LogFileLauncher.cs" Link="Setup\LogFileLauncher.cs" />
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\NativeGatewayDataPathMapper.cs" Link="Setup\NativeGatewayDataPathMapper.cs" />
+    <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\SetupResourceKeyPath.cs" Link="Setup\SetupResourceKeyPath.cs" />
     <Using Include="System.Text.Json.Nodes" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
     <PackageReference Include="System.Drawing.Common" Version="11.0.0" />

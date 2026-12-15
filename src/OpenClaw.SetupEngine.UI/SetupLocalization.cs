@@ -11,7 +11,11 @@ namespace OpenClaw.SetupEngine.UI;
 /// resolve against the same merged app resource map that the Tray app's own localization helper
 /// reads, using keys defined in the Tray app's <c>Strings\*\Resources.resw</c> files (the existing
 /// <c>x:Uid="Onboarding_LocalAi_RecheckAvailabilityButton"</c> binding already relies on the same
-/// mechanism for XAML-declared strings). Lookups use an unqualified default resource context, so
+/// mechanism for XAML-declared strings). A key may be a plain entry name or an x:Uid property entry,
+/// including an attached-property entry such as <c>Key.[using:...]AutomationProperties.Name</c>, so
+/// pages in this assembly can name a control from the same entry assistive technology expects instead
+/// of leaving the XAML fallback text in place (see <see cref="SetupResourceKeyPath"/>).
+/// Lookups use an unqualified default resource context, so
 /// setup text follows the app language: the Windows display language in a packaged build, and the
 /// development app-language override in an unpackaged run. `OPENCLAW_LANGUAGE` therefore does not
 /// change packaged setup text (see docs/LOCALIZATION.md).
@@ -28,17 +32,16 @@ internal static class SetupLocalization
         if (!string.IsNullOrEmpty(value))
             return value;
 
-        // XAML property resources (the ones an x:Uid="Key" binding resolves for a "Key.Property"
-        // entry, e.g. "Onboarding_Welcome_LocalAiAvailableBadge.Text") are stored under a
-        // "Key/Property" path, not a literal dot. Retry that shape so code-behind can share the
-        // same resw entry an x:Uid binding already uses, instead of duplicating the string under
-        // a second key.
-        int propertySeparator = resourceKey.LastIndexOf('.');
-        if (propertySeparator > 0 && propertySeparator < resourceKey.Length - 1)
+        // XAML property resources are the entries an x:Uid="Key" binding resolves, both a plain
+        // property ("Onboarding_Welcome_LocalAiAvailableBadge.Text") and an attached one
+        // ("Onboarding_V2_ProfileSelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name").
+        // They live under a resource map path rather than the literal entry name, so retry that
+        // shape. Code-behind can then share the same resw entry an x:Uid binding already uses
+        // instead of duplicating the string under a second key.
+        string resourceMapPath = SetupResourceKeyPath.ToResourceMapPath(resourceKey);
+        if (!string.Equals(resourceMapPath, resourceKey, StringComparison.Ordinal))
         {
-            string propertyResourcePath =
-                $"{resourceKey[..propertySeparator]}/{resourceKey[(propertySeparator + 1)..]}";
-            value = TryGetValueAsString(propertyResourcePath);
+            value = TryGetValueAsString(resourceMapPath);
             if (!string.IsNullOrEmpty(value))
                 return value;
         }

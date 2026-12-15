@@ -47,6 +47,8 @@ public sealed partial class CapabilitiesPage : Page
         AutomationProperties.SetName(StandardChoice,
             $"{StandardTitle.Text} ({SetupLocalization.GetString("Onboarding_Copy_Recommended.Text")}): {StandardDescription.Text}");
         AutomationProperties.SetName(FullChoice, $"{FullTitle.Text}: {FullDescription.Text}");
+        AutomationProperties.SetName(ProfileSelector,
+            SetupLocalization.GetString("Onboarding_V2_ProfileSelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name"));
         AutomationProperties.SetName(NodeModeToggle, NodeModeCard.Header?.ToString() ?? "");
         AutomationProperties.SetName(McpToggle, McpCard.Header?.ToString() ?? "");
         AutomationProperties.SetName(OllamaToggle, OllamaCard.Header?.ToString() ?? "");

@@ -41,7 +41,7 @@
           <StackPanel Spacing="16" Margin="{StaticResource SetupGutterMargin}">
             <ListView x:Name="GatewayChoiceSelector" x:Uid="Onboarding_Copy_GatewaySelector"
                       AutomationProperties.Name="Gateway setup method"
-                      AutomationProperties.HelpText="Choose one gateway setup method."
+                      AutomationProperties.HelpText="Choose one Gateway setup method."
                       HorizontalAlignment="Stretch"
                       HorizontalContentAlignment="Stretch"
                       SelectionMode="Single"
