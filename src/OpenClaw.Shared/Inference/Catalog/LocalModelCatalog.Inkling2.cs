@@ -44,26 +44,9 @@ public static partial class LocalModelCatalog
     // the workspace reserve. Layers 5, 11, 17 and 23 attend to the full context, and
     // layers 6..17 run three times (loop.start 6, loop.end 18, loop.count 3), so the
     // looped full-attention layers 11 and 17 are counted once per pass: 2 + 2 * 3 = 8.
-    // Workspace measured on an RTX Spark N1X (driver 621.47) with the official b13075 ARM64
-    // runtime and the app's own generated preset (Q8_0 KV, one context checkpoint), as GPU
-    // memory in use above idle (302 MiB) after a chat, image, 9K-token prompt and tool call.
-    // The formula charges 2,281,701,376 bytes of KV at 131,072 tokens and 1,140,850,688 at
-    // 65,536; the rest above weights and KV is compute buffers, sliding-window and loop state
-    // and the CUDA context.
-    // - UD-Q4_K_XL (batch and microbatch 256) at 131,072: 20,966 MiB in use, 20,664 MiB
-    //   (21,667,774,464 bytes) above idle. Less weights and projector (18,271,566,496 bytes)
-    //   and KV, 1.11 GB of overhead; the 3 GiB reserve keeps 2,106,718,880 bytes (2.11 GB)
-    //   of guard.
-    // - UD-IQ3_XXS (batch 512, microbatch 256, 256 image tokens) at 131,072: 15,138 MiB in
-    //   use, 14,836 MiB above idle. Less weights and projector (12,009,221,728 bytes) and KV,
-    //   1.27 GB of overhead; the 3 GiB reserve keeps 1.96 GB of guard.
-    // - UD-IQ3_XXS at 65,536: 13,698 MiB in use, 13,396 MiB above idle; the 2 GiB reserve
-    //   keeps 1.25 GB of guard, which does not depend on the layer-count estimate above
-    //   being exact.
-    // The Spark drives no display from that memory; an x64 discrete GPU usually also drives
-    // the display and runs with fit = off, which is what the guard is for. A 16 GiB card
-    // therefore gets the 65,536-token profile, while the 32 GB Spark and 24 GiB cards keep
-    // 131,072.
+    // The workspace reserves (3 GiB at 131,072 tokens, 2 GiB at 65,536) hold the measured
+    // overhead above weights and KV with room to spare; the measurements are in
+    // docs/LOCAL_AI_PROFILES.md ("Inkling 2 Mini profiles").
     private const int Inkling2FullAttentionKvLayerCount = 8;
     private const int Inkling2KeyValueHeadCount = 8;
     private const int Inkling2KeyValueHeadDimension = 128;

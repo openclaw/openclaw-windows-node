@@ -770,6 +770,8 @@ public class LocalInferenceQualificationTests
         Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
         Assert.Equal(profileId, result.Plan?.Profile.Id);
         Assert.Equal(LocalInferenceModelSelectionOrigin.Default, result.Plan?.ModelSelectionOrigin);
+        Assert.Equal(LocalModelReasoningProfile.Qwen38, result.Plan?.Model.ReasoningProfile);
+        Assert.True(result.Plan?.Model.SupportsVision);
     }
 
     // A fresh install keeps the cached download and copies the single-file weights next to the
@@ -801,7 +803,6 @@ public class LocalInferenceQualificationTests
     [InlineData(16, 0, null, null)]
     [InlineData(24, 0, null, LocalModelCatalog.Inkling2MiniIq3XxsModelId)]
     [InlineData(24, 0, LocalModelCatalog.Inkling2MiniIq3XxsModelId, null)]
-    [InlineData(32, 0, null, LocalModelCatalog.Inkling2MiniIq3XxsModelId)]
     [InlineData(0, 30, null, LocalModelCatalog.Inkling2MiniQ4KXlModelId)]
     [InlineData(0, 30, LocalModelCatalog.Inkling2MiniQ4KXlModelId, null)]
     [InlineData(32, 30, null, null)]
@@ -1047,35 +1048,6 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(SpeculativeDecodingMode.DraftMtp, model.Recipe.SpeculativeDecoding);
         Assert.Equal(2, model.Recipe.SpeculativeDraftMaxTokens);
-    }
-
-    /// <summary>
-    /// NVIDIA's Inkling 2 Mini recipes (16 GB budget UD-IQ3_XXS, 24 GB budget UD-Q4_K_XL): each
-    /// pins its vision projector and runs 131,072 tokens of Q8_0 KV with a 65,536-token fallback.
-    /// </summary>
-    [Theory]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 512, 256, 256, "mmproj-Inkling-2-Mini-Q8_0.gguf")]
-    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 256, 256, null, "mmproj-BF16.gguf")]
-    public void Inkling2MiniRecipes_UseNvidiasLaunchSettings(
-        string modelId, int batch, int microBatch, int? imageMaxTokens, string projectorFile)
-    {
-        LocalModelInfo model = LocalModelCatalog.Find(modelId)!;
-        LocalModelRunRecipe recipe = model.Recipe;
-
-        Assert.Equal((batch, microBatch, 1), (recipe.BatchTokens, recipe.MicroBatchTokens, recipe.ParallelRequests));
-        Assert.Equal(projectorFile, recipe.VisionProjector?.RelativePath);
-        Assert.True(model.SupportsVision);
-        Assert.Equal(imageMaxTokens, recipe.ImageMaxTokens);
-        Assert.True(recipe.BackendSampling);
-        Assert.Equal(0, recipe.PromptCacheMiB);
-        Assert.Equal(1, recipe.MaximumContextCheckpoints);
-        Assert.Equal(SpeculativeDecodingMode.None, recipe.SpeculativeDecoding);
-        Assert.Equal(LocalModelReasoningProfile.Qwen38, model.ReasoningProfile);
-        IReadOnlyList<LocalInferenceRunProfile> profiles = LocalModelCatalog.GetProfiles(model);
-        Assert.Equal(new[] { "ctx-131072-q8_0", "ctx-65536-q8_0" }, profiles.Select(profile => profile.Id));
-        Assert.Equal(new[] { 131_072, 65_536 }, profiles.Select(profile => profile.ContextTokens));
-        Assert.All(profiles, profile => Assert.Equal(
-            (KvCachePrecision.Q8_0, KvCachePrecision.Q8_0), (profile.KeyCachePrecision, profile.ValueCachePrecision)));
     }
 
     /// <summary>

@@ -287,13 +287,6 @@ An exit code without a fresh report and actual execution is not test evidence.
 Local AI selects a compatible runtime/model profile for detected hardware and
 explains when it chooses a smaller profile. Windows x64 NVIDIA GPUs with 8 GiB
 VRAM can use the experimental Bonsai 2 27B profile. Inkling 2 Mini, with
-vision, is the default on 16 GB and 24 GB discrete NVIDIA GPUs (UD-IQ3_XXS and
-UD-Q4_K_XL) and on the 32 GB RTX Spark (UD-IQ3_XXS), with the other models that
-fit listed as alternatives. UD-Q4_K_XL is an option on larger discrete GPUs and
-48 GB or larger RTX Spark, where Qwen4 35B-A3B stays the default. An existing
-install keeps its model. It uses the same llama.cpp b13075 runtime (built for CUDA
-13.5) as the other standard models. Setup admits it with the same driver check
-as every other model (CUDA 13 support).
-It was also run on an older driver, 596.98 (CUDA 13.2), on an x64 RTX GPU.
-See
+vision, is the default on 16 GB and 24 GB discrete NVIDIA GPUs and on the 32 GB
+RTX Spark, and an option where Qwen4 35B-A3B stays the default. See
 [profile requirements and verified sources](docs/LOCAL_AI_PROFILES.md).

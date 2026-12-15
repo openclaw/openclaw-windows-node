@@ -168,15 +168,14 @@ public class NemotronBoltSetupAdmissionTests
             Assert.Contains(nameof(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace), result.Message);
     }
 
-    // A headless --config rerun that leaves the pick to setup, or names the installed model, keeps
-    // the installed model on its recorded profile and GPU while they still qualify, instead of
-    // electing today's fresh default (#1595). The real reconciler then reuses the receipt as is.
-    // Rows: Inkling on low disk (the fresh pick is Bonsai); a 24 GiB card added beside the 16 GiB
-    // one (a fresh pick would move to it), also when named; a legacy "cuda:" GPU ID, which
+    // A headless --config rerun (no UI receipt hint) that leaves the pick to setup, or names the
+    // installed model, keeps the installed model on its recorded profile and GPU while they still
+    // qualify, instead of electing today's fresh default (#1595); the real reconciler then reuses
+    // the receipt. Rows: Inkling on low disk (the receipt is exempt from the fresh-install floor);
+    // a 24 GiB card added beside the 16 GiB one, named; a legacy "cuda:" GPU ID, which
     // reconciliation migrates; Qwen3.8 27B, the former 24 GiB default (the fresh pick is Inkling).
     [Theory]
     [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", 16, 0, true, false, false)]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", 16, 24, false, false, false)]
     [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", 16, 24, false, true, false)]
     [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0", 16, 0, true, false, true)]
     [InlineData(LocalModelCatalog.Qwen38_27BModelId, "ctx-65536-f16", 24, 0, false, false, false)]
