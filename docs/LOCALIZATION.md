@@ -129,3 +129,5 @@ Get-ChildItem $base -Directory | ForEach-Object {
 All locale counts should match. Missing or extra keys indicate an incomplete translation.
 
 Non-English resource values must also follow the all-or-none rule enforced by `LocalizationValidationTests`: each key is either translated in every non-English locale, intentionally invariant in every non-English locale, or explicitly deferred with rationale. Partial translation, where only some non-English locales differ from `en-us`, is treated as a regression.
+
+A catalog that translates a deferred key before the others follow records itself in `LocalizationValidationTests.DeferredKeysTranslatedAhead`. The test then requires every other locale to keep the English seed, and fails if the recorded locale set drifts, so the record and the resource files change together.

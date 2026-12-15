@@ -3374,64 +3374,64 @@ MXC를 확인하지 못했습니다. 명령이 차단됩니다. 설치를 복구
     <value>음성 입력 테스트</value>
   </data>
   <data name="PermissionsPage_FeaturesDescription_Enabled" xml:space="preserve">
-    <value>Toggle individual features that agents may request from this PC.</value>
+    <value>에이전트가 이 PC에 요청할 수 있는 기능을 개별적으로 켜거나 끕니다.</value>
   </data>
   <data name="PermissionsPage_FeaturesDescription_Disabled" xml:space="preserve">
-    <value>Turn on Node Mode above to enable these features.</value>
+    <value>위에서 노드 모드를 켜면 이 기능을 사용할 수 있습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_Browser_Label" xml:space="preserve">
-    <value>Browser control</value>
+    <value>브라우저 제어</value>
   </data>
   <data name="PermissionsPage_Cap_Browser_Description" xml:space="preserve">
-    <value>Lets agents drive a Chromium browser on this PC: open pages, click, and read content.</value>
+    <value>에이전트가 이 PC의 Chromium 브라우저를 제어해 페이지를 열고 클릭하고 내용을 읽을 수 있습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_Camera_Label" xml:space="preserve">
-    <value>Camera</value>
+    <value>카메라</value>
   </data>
   <data name="PermissionsPage_Cap_Camera_Description" xml:space="preserve">
-    <value>Lets agents capture still images and short clips from this PC's camera.</value>
+    <value>에이전트가 이 PC의 카메라로 사진과 짧은 동영상을 촬영할 수 있습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_Canvas_Label" xml:space="preserve">
-    <value>Canvas</value>
+    <value>캔버스</value>
   </data>
   <data name="PermissionsPage_Cap_Canvas_Description" xml:space="preserve">
-    <value>Lets agents render and interact with a shared visual canvas hosted on this PC.</value>
+    <value>에이전트가 이 PC에서 호스팅되는 공유 캔버스를 렌더링하고 조작할 수 있습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_Screen_Label" xml:space="preserve">
-    <value>Screen capture</value>
+    <value>화면 캡처</value>
   </data>
   <data name="PermissionsPage_Cap_Screen_Description" xml:space="preserve">
-    <value>Lets agents take screenshots and short screen recordings of this PC.</value>
+    <value>에이전트가 이 PC의 스크린샷을 찍고 짧은 화면 녹화를 만들 수 있습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_Location_Label" xml:space="preserve">
-    <value>Location</value>
+    <value>위치</value>
   </data>
   <data name="PermissionsPage_Cap_Location_Description" xml:space="preserve">
-    <value>Lets agents read this PC's approximate location.</value>
+    <value>에이전트가 이 PC의 대략적인 위치를 확인할 수 있습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_Tts_Label" xml:space="preserve">
-    <value>Text-to-speech</value>
+    <value>텍스트 음성 변환</value>
   </data>
   <data name="PermissionsPage_Cap_Tts_Description" xml:space="preserve">
-    <value>Lets agents speak text aloud through this PC's speakers.</value>
+    <value>에이전트가 이 PC의 스피커로 텍스트를 소리 내어 읽을 수 있습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_Stt_Label" xml:space="preserve">
-    <value>Speech-to-text</value>
+    <value>음성 텍스트 변환</value>
   </data>
   <data name="PermissionsPage_Cap_Stt_Description" xml:space="preserve">
-    <value>Lets agents transcribe microphone audio locally. Download a speech model in Voice &amp; Audio settings before first use.</value>
+    <value>에이전트가 마이크 오디오를 이 PC에서 직접 텍스트로 변환할 수 있습니다. 처음 사용하기 전에 음성 및 오디오 설정에서 음성 모델을 다운로드하세요.</value>
   </data>
   <data name="PermissionsPage_Cap_Ollama_Label" xml:space="preserve">
-    <value>Share Windows Ollama</value>
+    <value>Windows Ollama 공유</value>
   </data>
   <data name="PermissionsPage_Cap_Ollama_Description" xml:space="preserve">
-    <value>Let agents connected through the active local or remote gateway use Ollama models running separately on this PC. This does not change the app-managed Local AI gateway provider.</value>
+    <value>활성 로컬 또는 원격 게이트웨이를 통해 연결된 에이전트가 이 PC에서 따로 실행 중인 Ollama 모델을 사용할 수 있습니다. 앱에서 관리하는 Local AI 게이트웨이 제공업체는 바뀌지 않습니다.</value>
   </data>
   <data name="PermissionsPage_Cap_SystemRun_Label" xml:space="preserve">
-    <value>System tools</value>
+    <value>시스템 도구</value>
   </data>
   <data name="PermissionsPage_Cap_SystemRun_Description" xml:space="preserve">
-    <value>Lets agents run shell commands and scripts on this PC. Turn this off to block all command execution.</value>
+    <value>에이전트가 이 PC에서 셸 명령과 스크립트를 실행할 수 있습니다. 이 기능을 끄면 모든 명령 실행이 차단됩니다.</value>
   </data>
   <data name="PermissionsPage_NodeStatus_Disabled" xml:space="preserve">
     <value>Node mode disabled</value>
