@@ -87,12 +87,17 @@ public sealed class AccessibilityScanTests
         string automationId,
         string headerPath)
     {
-        // Resolve the expected header from the compiled resources instead of
-        // hard-coding English; the UI fixture runs with the en-US language override.
+        // Resolve the expected header from the compiled resources instead of hard-coding
+        // English. The fixture launches Companion with OPENCLAW_LANGUAGE=en-US, so this host
+        // must resolve the oracle in that same language: an unqualified context follows the
+        // test host's display language and returns e.g. Korean when this test runs on its own
+        // on a Korean-display Windows host.
         var resources = new Microsoft.Windows.ApplicationModel.Resources.ResourceManager(
             Path.Combine(AppContext.BaseDirectory, "OpenClaw.Tray.WinUI.pri"));
+        var expectedNameContext = resources.CreateResourceContext();
+        expectedNameContext.QualifierValues["Language"] = AccessibilityAppFixture.LaunchLanguage;
         var expectedName = resources.MainResourceMap.GetValue(
-            "Resources/" + headerPath, resources.CreateResourceContext()).ValueAsString;
+            "Resources/" + headerPath, expectedNameContext).ValueAsString;
         Assert.False(string.IsNullOrWhiteSpace(expectedName));
         await _app.NavigateAsync(pageTag, pageName, pageMarkerAutomationId);
         var hub = AutomationElement.FromHandle(_app.HubWindowHandle);

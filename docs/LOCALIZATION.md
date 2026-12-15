@@ -79,9 +79,11 @@ $env:OPENCLAW_LANGUAGE = "fr-fr"  # or nl-nl, pt-br, zh-cn, zh-tw, ko-kr
 .\run-app-local.ps1 -NoBuild
 ```
 
-This overrides `LocalizationHelper.GetString()` calls for menus, toasts, dialogs, and the onboarding wizard. It also sets the process-wide XAML language through `Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride`, so `x:Uid` elements use the same locale. The language is validated against the supported locale list.
+This overrides `LocalizationHelper.GetString()` calls for menus, toasts, dialogs, and the onboarding wizard. It also sets the app language that XAML `x:Uid` elements resolve in (`Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride`), so both resource paths use the same locale. The language is validated against the supported locale list. It is a development aid for testing localized resources, not a user-facing language setting.
 
-Without `OPENCLAW_LANGUAGE`, Windows selects the language from the OS display language. In the unpackaged development app the override is not persisted between sessions, so set it again on each launch.
+Without `OPENCLAW_LANGUAGE`, Windows selects the language from the OS display language. There is no in-app language picker.
+
+The override lasts one launch. An unpackaged run keeps it in process memory only. A packaged run has to change the package's persisted app-language preference for `x:Uid` text to follow the override, so `LaunchScopedLanguageOverride` records the previous preference in `language-override.restore` under the app's local data directory and puts it back when the process exits, or on the next launch that runs without the variable if the process did not exit cleanly. The development override therefore never becomes the app's saved language.
 
 ## Resource Key Naming Conventions
 

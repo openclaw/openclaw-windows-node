@@ -372,17 +372,19 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         WaitForRestartSourceIfRequested(Environment.GetCommandLineArgs());
         StartupInputConfigurator.Configure();
 
-        // Language override for localization testing (e.g., OPENCLAW_LANGUAGE=zh-CN)
+        // Language override for localization testing (e.g., OPENCLAW_LANGUAGE=zh-CN).
+        // SECURITY: Whitelist known locale codes to prevent locale injection.
+        string[] allowedLocales = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ko-kr"];
         var langOverride = Environment.GetEnvironmentVariable("OPENCLAW_LANGUAGE");
-        if (!string.IsNullOrEmpty(langOverride))
-        {
-            // SECURITY: Whitelist known locale codes to prevent locale injection
-            string[] allowedLocales = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ko-kr"];
-            if (allowedLocales.Contains(langOverride.ToLowerInvariant()))
-                LocalizationHelper.SetLanguageOverride(langOverride);
-            else
-                Logger.Warn($"[App] Ignoring invalid OPENCLAW_LANGUAGE value: {langOverride}");
-        }
+        var langOverrideIsValid = !string.IsNullOrEmpty(langOverride)
+            && allowedLocales.Contains(langOverride.ToLowerInvariant());
+        if (!string.IsNullOrEmpty(langOverride) && !langOverrideIsValid)
+            Logger.Warn($"[App] Ignoring invalid OPENCLAW_LANGUAGE value: {langOverride}");
+
+        // Development override only: both resource paths follow it for this launch, and a
+        // packaged build puts the user's Windows app-language preference back when the
+        // launch ends so the override never becomes the app's saved language.
+        LaunchScopedLanguageOverride.Apply(langOverrideIsValid ? langOverride : null, DataPath);
 
         // Wire the GatewayHostAccess localization indirection to LocalizationHelper.
         // The classifier defaults to identity (returns the resource key as-is) for unit-test

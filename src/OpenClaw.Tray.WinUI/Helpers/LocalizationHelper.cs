@@ -20,8 +20,11 @@ public static class LocalizationHelper
     private static int s_lookupFailureLimitLogged;
 
     /// <summary>
-    /// Force a specific language for testing (e.g. "zh-CN").
+    /// Force a specific language for resource lookups (e.g. "zh-CN").
     /// Invalidates cached strings and resource qualifiers.
+    /// This covers code-behind <see cref="GetString(string)"/> lookups only. XAML x:Uid
+    /// strings follow the app language, which <see cref="SetApplicationLanguageOverride"/>
+    /// changes.
     /// </summary>
     public static void SetLanguageOverride(string language)
     {
@@ -32,15 +35,22 @@ public static class LocalizationHelper
             _context = null;
             s_strings.Clear();
         }
+    }
 
-        // XAML x:Uid strings resolve through the app language, not through the
-        // ResourceContext qualifier used for code-behind lookups. Setting the
-        // process-wide override keeps both paths on the same locale.
+    /// <summary>
+    /// Sets the app language XAML x:Uid strings resolve in. Only callers that own the
+    /// process use this: the development language override and unpackaged test hosts.
+    /// With package identity the underlying property is Windows' persisted per-app
+    /// language preference, so a caller must put the previous language back after the
+    /// launch instead of leaving it set. See <c>LaunchScopedLanguageOverride</c>.
+    /// </summary>
+    public static void SetApplicationLanguageOverride(string language)
+    {
         try
         {
             Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = language;
         }
-        // slopwatch-ignore: SW003 Unit-test hosts without the Windows App SDK runtime still use the qualifier path.
+        // slopwatch-ignore: SW003 A host without the Windows App SDK runtime keeps the qualifier-only path instead of failing startup.
         catch (Exception ex)
         {
             Logger.Warn($"LocalizationHelper: Could not set the app language override '{language}': {ex.Message}");

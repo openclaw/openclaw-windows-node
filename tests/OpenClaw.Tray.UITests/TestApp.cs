@@ -47,6 +47,10 @@ internal sealed class TestApp : Application, IXamlMetadataProvider
         // to the change under test. The override pins both resource paths to the CI
         // baseline.
         OpenClawTray.Helpers.LocalizationHelper.SetLanguageOverride("en-US");
+        // SetLanguageOverride covers resource lookups only; x:Uid text follows the app
+        // language. This host is unpackaged, so the app language stays in memory and never
+        // touches the Windows per-app language preference.
+        OpenClawTray.Helpers.LocalizationHelper.SetApplicationLanguageOverride("en-US");
 
         var requestedTheme = Environment.GetEnvironmentVariable("OPENCLAW_UI_TEST_APP_THEME");
         if (!string.IsNullOrWhiteSpace(requestedTheme))
