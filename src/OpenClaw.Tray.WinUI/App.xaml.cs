@@ -381,10 +381,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         if (!string.IsNullOrEmpty(langOverride) && !langOverrideIsValid)
             Logger.Warn($"[App] Ignoring invalid OPENCLAW_LANGUAGE value: {langOverride}");
 
-        // Development override only. Resource lookups follow the variable in every build. The
-        // XAML app language follows it in unpackaged runs; with package identity that property
-        // is the per-app preference Windows persists for the whole package, shared by every
-        // launch of it, so LocalizationHelper leaves it to the user there and the Windows
+        // Development override only. Resource lookups behind LocalizationHelper.GetString follow
+        // the variable in every build; XAML text and the setup pages follow the app language
+        // instead, which this changes in unpackaged runs only: with package identity that
+        // property is the per-app preference Windows persists for the whole package, shared by
+        // every launch of it, so LocalizationHelper leaves it to the user there and the Windows
         // display language previews another locale instead.
         var overrideLanguage = langOverrideIsValid ? langOverride : null;
         if (overrideLanguage is not null)

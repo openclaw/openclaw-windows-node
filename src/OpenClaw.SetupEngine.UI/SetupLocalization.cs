@@ -11,7 +11,10 @@ namespace OpenClaw.SetupEngine.UI;
 /// resolve against the same merged app resource map that the Tray app's own localization helper
 /// reads, using keys defined in the Tray app's <c>Strings\*\Resources.resw</c> files (the existing
 /// <c>x:Uid="Onboarding_LocalAi_RecheckAvailabilityButton"</c> binding already relies on the same
-/// mechanism for XAML-declared strings).
+/// mechanism for XAML-declared strings). Lookups use an unqualified default resource context, so
+/// setup text follows the app language: the Windows display language in a packaged build, and the
+/// development app-language override in an unpackaged run. `OPENCLAW_LANGUAGE` therefore does not
+/// change packaged setup text (see docs/LOCALIZATION.md).
 /// </summary>
 internal static class SetupLocalization
 {
