@@ -383,8 +383,10 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         // Development override only: both resource paths follow it for this launch, and a
         // packaged build puts the user's Windows app-language preference back when the
-        // launch ends so the override never becomes the app's saved language.
-        LaunchScopedLanguageOverride.Apply(langOverrideIsValid ? langOverride : null, DataPath);
+        // launch ends so the override never becomes the app's saved language. Its restore
+        // record follows the package identity, not DataPath, so an isolated launch still
+        // hands the preference back to a normal launch of the same package.
+        LaunchScopedLanguageOverride.Apply(langOverrideIsValid ? langOverride : null);
 
         // Wire the GatewayHostAccess localization indirection to LocalizationHelper.
         // The classifier defaults to identity (returns the resource key as-is) for unit-test

@@ -83,7 +83,7 @@ This overrides `LocalizationHelper.GetString()` calls for menus, toasts, dialogs
 
 Without `OPENCLAW_LANGUAGE`, Windows selects the language from the OS display language. There is no in-app language picker.
 
-The override lasts one launch. An unpackaged run keeps it in process memory only. A packaged run has to change the package's persisted app-language preference for `x:Uid` text to follow the override, so `LaunchScopedLanguageOverride` records the previous preference in `language-override.restore` under the app's local data directory and puts it back when the process exits, or on the next launch that runs without the variable if the process did not exit cleanly. The development override therefore never becomes the app's saved language.
+The override lasts one launch. An unpackaged run keeps it in process memory only. A packaged run has to change the package's persisted app-language preference for `x:Uid` text to follow the override, so `LaunchScopedLanguageOverride` records the previous preference in `language-override.restore` in the package's own local app-data folder (the per-package `LocalState` directory, opened with `ApplicationDataManager.CreateForPackageFamily`) and puts it back when the process exits, or on the next launch that runs without the variable if the process did not exit cleanly. That folder follows the package identity, not `OPENCLAW_TRAY_DATA_DIR`, so an overridden launch from an isolated data directory still leaves the record where a normal launch of the same package looks for it. The development override therefore never becomes the app's saved language.
 
 ## Resource Key Naming Conventions
 
