@@ -850,27 +850,30 @@ public sealed partial class GatewayFixtureUiTests
                 new PropertyCondition(AutomationElement.AutomationIdProperty, "SessionsPageMarker")) is not null);
             var hwnd = new IntPtr(window.Current.NativeWindowHandle);
             await NativeKeyboardProof.ActivateAsync(hwnd);
-            var open = Action(SessionRow(GatewayScenario.LongSessionKey), OpenInChat(GatewayScenario.LongTitle));
-            open.SetFocus();
-            await WaitUiAsync(run, () => Automation.Compare(open, AutomationElement.FocusedElement), "open in chat focused");
-            var previous = AutomationElement.FocusedElement.GetRuntimeId();
-            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
-            await WaitUiAsync(run, () => AutomationElement.FocusedElement is { } next
-                && !next.GetRuntimeId().SequenceEqual(previous), "focus leaves open in chat");
-            var focused = AutomationElement.FocusedElement;
-            output.WriteLine($"After Tab: name=[{focused.Current.Name}] type=[{focused.Current.ControlType.ProgrammaticName}].");
             var row = SessionRow(GatewayScenario.LongSessionKey);
-            var inside = false;
-            for (var node = focused; node is not null; node = TreeWalker.ControlViewWalker.GetParent(node))
+            var open = Action(row, OpenInChat(GatewayScenario.LongTitle));
+            var more = Action(row, MoreActions(GatewayScenario.LongTitle));
+            row.SetFocus();
+            await WaitUiAsync(run, () => AutomationElement.FocusedElement is not null, "session row focused");
+            Assert.False(Automation.Compare(AutomationElement.FocusedElement, open));
+            Assert.False(Automation.Compare(AutomationElement.FocusedElement, more));
+            var sawOpen = false;
+            var sawMore = false;
+            for (var step = 0; step < 15 && !sawMore; step++)
             {
-                if (Automation.Compare(row, node))
-                {
-                    inside = true;
-                    break;
-                }
+                var previous = AutomationElement.FocusedElement.GetRuntimeId();
+                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
+                await WaitUiAsync(run, () => AutomationElement.FocusedElement is { } next
+                    && !next.GetRuntimeId().SequenceEqual(previous), "next session focus");
+                var focused = AutomationElement.FocusedElement;
+                output.WriteLine($"After Tab {step + 1}: name=[{focused.Current.Name}] type=[{focused.Current.ControlType.ProgrammaticName}].");
+                if (!sawOpen && Automation.Compare(focused, open))
+                    sawOpen = true;
+                else if (sawOpen && Automation.Compare(focused, more))
+                    sawMore = true;
             }
-            Assert.True(inside, "Tab from Open in chat should stay in that expanded session row.");
-            Assert.NotNull(Action(row, MoreActions(GatewayScenario.LongTitle)));
+            Assert.True(sawOpen, "Tab from before the row actions should reach Open in chat.");
+            Assert.True(sawMore, "Tab should continue to that row's More actions.");
             var occurrence = run.Gateway.Requests.Count(r => r.Method == "sessions.list") + 1;
             Invoke(FindById(run, "SessionsPageRefresh")
                 ?? throw new InvalidOperationException("Missing SessionsPageRefresh."));
