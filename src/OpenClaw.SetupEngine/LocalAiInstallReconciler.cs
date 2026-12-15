@@ -567,7 +567,7 @@ internal sealed class LocalAiInstallReconciler
         return runtimeUpgradePending;
     }
 
-    private static bool GpuIdsMatch(string persistedGpuId, string selectedGpuId) =>
+    internal static bool GpuIdsMatch(string persistedGpuId, string selectedGpuId) =>
         string.Equals(persistedGpuId, selectedGpuId, StringComparison.Ordinal) ||
         persistedGpuId.StartsWith("cuda:", StringComparison.Ordinal) &&
         string.Equals(persistedGpuId["cuda:".Length..], selectedGpuId, StringComparison.Ordinal);

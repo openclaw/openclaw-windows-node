@@ -39,13 +39,14 @@ public sealed class LocalAiPortHandoffTests
     [InlineData("qwen4-35b-a3b-mtp-ud-q4-k-s", 262_144)]
     public async Task Preflight_RetainedSparkReceiptUsesInstalledModelCatalogDuringRepair(string modelId, int contextTokens)
     {
+        using var temp = new TempDirectory("local-ai-handoff-");
         SetupContext context = CreateContext(new LocalAiConfig
         {
             Enabled = true,
             Port = 0,
             SelectedModelId = modelId,
             InstalledReceiptModelId = modelId,
-        });
+        }, temp.Path);
         var step = new PreflightLocalAiHardwareStep(new FakeHardwareProbe(CreateSparkHardware()));
 
         StepResult result = await step.ExecuteAsync(context, CancellationToken.None);

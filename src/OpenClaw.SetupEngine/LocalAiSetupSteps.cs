@@ -59,17 +59,18 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         }
 
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
-        LocalInferenceEligibilityResult eligibility =
-            !string.IsNullOrWhiteSpace(selectedModelId) &&
-            string.Equals(
-                selectedModelId,
-                ctx.Config.LocalAi.InstalledReceiptModelId,
-                StringComparison.OrdinalIgnoreCase)
-                ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId)
-                : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
+        string? pinnedModelId = string.Equals(selectedModelId, ctx.Config.LocalAi.InstalledReceiptModelId,
+            StringComparison.OrdinalIgnoreCase) ? selectedModelId : null;
+        LocalInferenceEligibilityResult eligibility = !string.IsNullOrWhiteSpace(pinnedModelId)
+            ? LocalInferenceEligibility.EvaluateInstalled(hardware, pinnedModelId)
+            : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
+
         // Headless --config setup cannot carry the UI-only receipt hint. The
         // stored receipt owns an installed Bolt or custom recipe and its exact context.
-        if (LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
+        bool requiresRecordedProfile = LocalModelCatalog.RequiresRecordedProfile(selectedModelId);
+        var repairRuntime = !requiresRecordedProfile && !string.IsNullOrWhiteSpace(pinnedModelId)
+            ? eligibility.Plan?.Runtime : null;
+        if (requiresRecordedProfile || repairRuntime is not null)
         {
             try
             {
@@ -78,8 +79,22 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
                 {
                     if (!string.Equals(installed.Manifest.ModelCatalogId, selectedModelId, StringComparison.OrdinalIgnoreCase))
                         return StepResult.Terminal("The installed Local AI model does not match the selected model.");
-                    eligibility = LocalInferenceEligibility.EvaluateRecordedProfile(hardware,
-                        LlamaServerRouterConfiguration.ResolveInstalledPlan(installed));
+                    var recorded = LlamaServerRouterConfiguration.ResolveInstalledPlan(installed);
+                    if (repairRuntime is not null)
+                    {
+                        // Pinned repair may replace the runtime, not the profile or adapter.
+                        // Use the same legacy CUDA ID equivalence as reconciliation.
+                        if (repairRuntime.Architecture != recorded.Runtime.Architecture)
+                            return StepResult.Terminal("The installed Local AI receipt could not be qualified.");
+                        var adapter = hardware.NvidiaGpus.FirstOrDefault(gpu => gpu.StableId is { Length: > 0 } id &&
+                            LocalAiInstallReconciler.GpuIdsMatch(installed.Manifest.SelectedGpuId, id));
+                        recorded = recorded with
+                        {
+                            Runtime = repairRuntime,
+                            BoundGpuStableId = adapter?.StableId ?? installed.Manifest.SelectedGpuId,
+                        };
+                    }
+                    eligibility = LocalInferenceEligibility.EvaluateRecordedProfile(hardware, recorded);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -89,7 +104,7 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         }
         ctx.LocalAiHardware = hardware;
         ctx.LocalAiEligibility = eligibility;
-        if (!LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
+        if (!requiresRecordedProfile)
             ctx.Config.LocalAi.SelectedProfileId = eligibility.Plan?.Profile.Id;
 
         if (!eligibility.CanOffer)
