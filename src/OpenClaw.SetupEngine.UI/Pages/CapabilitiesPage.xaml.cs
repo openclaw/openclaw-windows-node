@@ -18,6 +18,39 @@ public sealed partial class CapabilitiesPage : Page
     public CapabilitiesPage()
     {
         InitializeComponent();
+        // Setup is hosted in a separate assembly. Resolve the host's resources
+        // explicitly when WinUI would otherwise keep the XAML fallback text.
+        CapabilitiesTitle.Text = SetupLocalization.GetString("Onboarding_V2_CapabilitiesTitle.Text");
+        CapabilitiesIntro.Text = SetupLocalization.GetString("Onboarding_V3_ProfileHelp.Text");
+        TransportRequired.Title = SetupLocalization.GetString("Onboarding_V3_TransportRequired.Title");
+        TransportRequired.Message = SetupLocalization.GetString("Onboarding_V3_TransportRequired.Message");
+        ReadOnlyTitle.Text = SetupLocalization.GetString("Onboarding_V2_ProfileReadOnlyTitle.Text");
+        ReadOnlyDescription.Text = SetupLocalization.GetString("Onboarding_V2_ProfileReadOnlyDescription.Text");
+        StandardTitle.Text = SetupLocalization.GetString("Onboarding_V2_ProfileStandardTitle.Text");
+        StandardDescription.Text = SetupLocalization.GetString("Onboarding_V2_ProfileStandardDescription.Text");
+        FullTitle.Text = SetupLocalization.GetString("Onboarding_V2_ProfileFullTitle.Text");
+        FullDescription.Text = SetupLocalization.GetString("Onboarding_V2_ProfileFullDescription.Text");
+        FineTuneTitle.Text = SetupLocalization.GetString("Onboarding_V3_FineTune.Text");
+        CustomProfileText.Text = SetupLocalization.GetString("Onboarding_V2_Custom.Text");
+        DeviceFixedText.Text = SetupLocalization.GetString("Onboarding_V2_DeviceFixed.Text");
+        NativeSettingsText.Text = SetupLocalization.GetString("Onboarding_V2_NativeSettings.Text");
+        ConnectionOptionsText.Text = SetupLocalization.GetString("Onboarding_V4_ConnectionOptions.Text");
+        NodeModeCard.Header = SetupLocalization.GetString("Onboarding_V2_NodeMode.Header");
+        NodeModeCard.Description = SetupLocalization.GetString("Onboarding_V2_NodeMode.Description");
+        McpCard.Header = SetupLocalization.GetString("Onboarding_V2_Mcp.Header");
+        McpCard.Description = SetupLocalization.GetString("Onboarding_V2_Mcp.Description");
+        OllamaCard.Header = SetupLocalization.GetString("Onboarding_V2_Ollama.Header");
+        OllamaCard.Description = SetupLocalization.GetString("Onboarding_V2_Ollama.Description");
+        StartupPreferenceRow.Header = SetupLocalization.GetString("Onboarding_V2_StartupCard.Header");
+        BackButton.Content = SetupLocalization.GetString("Onboarding_V2_Back.Content");
+        AutomationProperties.SetName(ReadOnlyChoice, $"{ReadOnlyTitle.Text}: {ReadOnlyDescription.Text}");
+        AutomationProperties.SetName(StandardChoice,
+            $"{StandardTitle.Text} ({SetupLocalization.GetString("Onboarding_Copy_Recommended.Text")}): {StandardDescription.Text}");
+        AutomationProperties.SetName(FullChoice, $"{FullTitle.Text}: {FullDescription.Text}");
+        AutomationProperties.SetName(NodeModeToggle, NodeModeCard.Header?.ToString() ?? "");
+        AutomationProperties.SetName(McpToggle, McpCard.Header?.ToString() ?? "");
+        AutomationProperties.SetName(OllamaToggle, OllamaCard.Header?.ToString() ?? "");
+        AutomationProperties.SetName(StartupPreferenceToggle, StartupPreferenceRow.Header?.ToString() ?? "");
         AutomationProperties.SetName(FineTuneExpander, SetupLocalization.GetString("Onboarding_V3_FineTune.Text"));
         SetupRowPresentation.StyleHeaders(NodeModeCard, McpCard, OllamaCard, StartupPreferenceRow);
     }

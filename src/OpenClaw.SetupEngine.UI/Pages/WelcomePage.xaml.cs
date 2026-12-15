@@ -27,6 +27,23 @@ public sealed partial class WelcomePage : Page
     public WelcomePage()
     {
         InitializeComponent();
+        // Setup is hosted in a separate assembly. Resolve the host's resources
+        // explicitly when WinUI would otherwise keep the XAML fallback text.
+        GatewayTitle.Text = SetupLocalization.GetString("Onboarding_Copy_GatewayTitle.Text");
+        GatewayIntro.Text = SetupLocalization.GetString("Onboarding_Copy_GatewayIntro.Text");
+        InstallTitle.Text = SetupLocalization.GetString("Onboarding_Copy_GatewayLocalTitle.Text");
+        InstallDescription.Text = SetupLocalization.GetString("Onboarding_Copy_GatewayLocalDescription.Text");
+        ConnectTitle.Text = SetupLocalization.GetString("Onboarding_Copy_GatewayExistingTitle.Text");
+        ConnectDescription.Text = SetupLocalization.GetString("Onboarding_Copy_GatewayExistingDescription.Text");
+        NativeTitle.Text = SetupLocalization.GetString("Onboarding_Native_Title.Text");
+        NativeDescription.Text = SetupLocalization.GetString("Onboarding_Native_Description.Text");
+        LocalAiAvailableHeader.Text = SetupLocalization.GetString("Onboarding_Welcome_LocalAiAvailableBadge.Text");
+        WindowsUpdateButton.Content = SetupLocalization.GetString("Onboarding_Native_WindowsUpdate.Content");
+        RetryButton.Content = SetupLocalization.GetString("Onboarding_V2_Retry.Content");
+        AlternativesLink.Content = SetupLocalization.GetString("Onboarding_V2_AlternativeRoutes.Content");
+        BackButton.Content = SetupLocalization.GetString("Onboarding_V2_Back.Content");
+        NextButton.Content = SetupLocalization.GetString("Onboarding_V2_Next.Content");
+        AutomationProperties.SetName(ConnectChoice, SetupLocalization.GetString("Onboarding_Copy_GatewayExistingTitle.Text"));
         UpdateSeparators();
         AutomationProperties.SetName(NativeChoice,
             SetupLocalization.GetString("Onboarding_Native_Title.Text") +
