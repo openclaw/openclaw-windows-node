@@ -49,7 +49,7 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         HostHardwareInfo hardware;
         try
         {
-            hardware = _hardwareProbe.Probe();
+            hardware = _hardwareProbe.Probe(ctx.LocalDataDir);
         }
         catch (Exception ex)
         {

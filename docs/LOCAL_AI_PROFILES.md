@@ -170,7 +170,9 @@ include a vision projector. Both run the recipe's 131,072-token context with Q8_
 KV cache, and fall back to 65,536 tokens when GPU memory cannot hold the larger
 context.
 
-On a shared volume, a fresh install needs 24 GiB free for UD-IQ3_XXS or 36 GiB
+Setup checks the runtime drive selected by `--local-data-dir` or the default
+local data drive when the option is omitted. On a shared volume, a fresh
+install needs 24 GiB free for UD-IQ3_XXS or 36 GiB
 for UD-Q4_K_XL. On separate volumes, UD-IQ3_XXS needs 12 GiB in the Hugging Face
 cache and 13 GiB on the runtime volume on x64 (12 GiB on ARM64). The runtime
 volume holds the archives, extracted files and a copy of the weights.

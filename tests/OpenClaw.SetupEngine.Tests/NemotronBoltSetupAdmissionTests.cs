@@ -40,6 +40,45 @@ public class NemotronBoltSetupAdmissionTests
         public HostHardwareInfo Probe() => hardware;
     }
 
+    private sealed class DestinationProbe(string runtimeDirectory, long runtimeGiB) : IHostHardwareProbe
+    {
+        // The default data directory shares the roomy cache volume.
+        public HostHardwareInfo Probe() => Discrete(false, 16) with
+        {
+            LocalAiDiskSpace = new(100L << 30, 100L << 30, SharesVolume: true),
+        };
+
+        public HostHardwareInfo Probe(string? localDataDir) => localDataDir == runtimeDirectory
+            ? Probe() with { LocalAiDiskSpace = new(runtimeGiB << 30, 100L << 30, SharesVolume: false) }
+            : Probe();
+    }
+
+    [Theory]
+    [InlineData(12, StepOutcome.FailedTerminal)]
+    [InlineData(13, StepOutcome.Success)]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public async Task Preflight_ChecksTheRuntimeVolumeSelectedByLocalDataDir(long runtimeGiB, StepOutcome expected)
+    {
+        using var temp = new TempDirectory();
+        using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
+        string destination = Path.Combine(temp.Path, "runtime");
+        Assert.True(Program.TryParseArguments(["--local-data-dir", destination], out var args, out var error), error);
+        var config = new SetupConfig();
+        config.LocalAi.Enabled = true;
+        config.LocalAi.SelectedModelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId;
+        var context = new SetupContext(config, logger, new TransactionJournal(filePath: null),
+            new CommandRunner(logger), CancellationToken.None, temp.Path, args.GetValue("--local-data-dir"));
+
+        var result = await new PreflightLocalAiHardwareStep(new DestinationProbe(destination, runtimeGiB))
+            .ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(expected, result.Outcome);
+        Assert.Equal(13L << 30, context.LocalAiEligibility!.RequiredDiskBytes);
+        if (expected == StepOutcome.FailedTerminal)
+            Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, context.LocalAiEligibility.FailureCode);
+        Assert.False(Directory.Exists(destination));
+    }
+
     [Theory]
     [InlineData(262144, 131072, StepOutcome.FailedTerminal, false, true)]
     [InlineData(131072, 262144, StepOutcome.Success, false, true)]

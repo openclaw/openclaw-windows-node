@@ -20,13 +20,14 @@ public sealed record LocalAiDiskSpaceInfo(long RuntimeAvailableBytes, long Model
 
 internal static class LocalAiDiskSpaceProbe
 {
-    public static LocalAiDiskSpaceInfo? TryRead()
+    public static LocalAiDiskSpaceInfo? TryRead(string? localDataDir)
     {
         if (!OperatingSystem.IsWindows())
             return null;
         try
         {
-            string runtimeRoot = Environment.GetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR")
+            string runtimeRoot = localDataDir
+                ?? Environment.GetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR")
                 ?? Environment.GetEnvironmentVariable("OPENCLAW_TRAY_LOCAL_DATA_DIR")
                 ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var runtimeVolume = ReadVolume(runtimeRoot);

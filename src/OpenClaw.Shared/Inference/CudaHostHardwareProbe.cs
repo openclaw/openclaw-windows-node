@@ -39,6 +39,9 @@ internal sealed class NvcudaDeviceReader : ICudaDeviceReader
 public interface IHostHardwareProbe
 {
     HostHardwareInfo Probe();
+
+    /// <summary>Checks the selected runtime destination. Fixed snapshots keep their supplied disk facts.</summary>
+    HostHardwareInfo Probe(string? localDataDir) => Probe();
 }
 
 /// <summary>
@@ -79,7 +82,10 @@ public sealed class CudaHostHardwareProbe : IHostHardwareProbe
         _readMemory = readMemory ?? PhysicalMemoryProbe.TryRead;
     }
 
-    public HostHardwareInfo Probe()
+    public HostHardwareInfo Probe() => Probe(null);
+
+    /// <summary>Uses setup's resolved local data directory when checking runtime disk space.</summary>
+    public HostHardwareInfo Probe(string? localDataDir)
     {
         PhysicalMemorySnapshot? physicalMemory = null;
         try { physicalMemory = _readMemory(); } catch { }
@@ -93,7 +99,7 @@ public sealed class CudaHostHardwareProbe : IHostHardwareProbe
             physicalMemory?.AvailableBytes,
             gpus,
             VulkanAvailable: false,
-            LocalAiDiskSpace: LocalAiDiskSpaceProbe.TryRead())
+            LocalAiDiskSpace: LocalAiDiskSpaceProbe.TryRead(localDataDir))
         {
             AvailableCommitMemoryBytes = physicalMemory?.AvailableCommitBytes,
         };
