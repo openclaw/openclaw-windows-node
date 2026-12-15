@@ -188,6 +188,11 @@ public static class LocalInferenceSelector
             runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
             if (runtime is null)
                 return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
+            // The two-split Qwen4 was bound to the Spark's native tier on the same SKUs.
+            // Re-fitting it on repair could pick a larger second GPU and invalidate the receipt.
+            if (includeRetiredInstalledModel && sparkPick is not null && model.Id == LocalModelCatalog.LegacyQwen4ModelId)
+                sparkPick = (model, LocalModelCatalog.GetProfiles(model)[0]);
+
             var formerSparkPick = sparkGpu is null ? null : RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu);
             if (new[] { sparkPick, formerSparkPick }.FirstOrDefault(pick =>
                     string.Equals(pick?.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase)) is { } recommended)

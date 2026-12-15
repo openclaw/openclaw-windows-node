@@ -221,6 +221,7 @@ public static partial class LocalModelCatalog
     public const string NemotronBoltModelId = "nemotron-3.5-bolt-74b-a9b-24gb";
     public const string Qwen38_27BModelId = "qwen3.8-27b-mtp-ud-q4-k-m";
     public const string Qwen4_35BModelId = "qwen4-35b-a3b-mtp-q4-k-m";
+    internal const string LegacyQwen4ModelId = "qwen4-35b-a3b-mtp-ud-q4-k-s";
     public const string Qwen35BModelId = "qwen3.6-35b-a3b-mtp-q4-k-m";
     public const string Qwen27BModelId = "qwen3.6-27b-mtp-q4-k-m";
     /// <summary>
@@ -267,6 +268,10 @@ public static partial class LocalModelCatalog
     private static readonly HuggingFaceRevisionSource s_qwen4_35BSource = new(
         "ggml-org/Qwen4-35B-A3B-GGUF",
         "a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11");
+
+    private static readonly HuggingFaceRevisionSource s_legacyQwen4Source = new(
+        "unsloth/Qwen4-35B-A3B-GGUF",
+        "85a51187d937d87d799be9a10fa30732ee31432c");
 
     private static readonly HuggingFaceRevisionSource s_qwen35BSource = new(
         "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
@@ -503,6 +508,47 @@ public static partial class LocalModelCatalog
         new[]
         {
             new LocalModelInfo(
+                LegacyQwen4ModelId,
+                "Qwen4 35B-A3B (UD-Q4_K_S)",
+                "Qwen4",
+                "UD-Q4_K_S",
+                ModelArtifact(
+                    LegacyQwen4ModelId,
+                    s_legacyQwen4Source,
+                    "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf",
+                    22_655_508_576,
+                    "2c7ff82385a3c49321cc38c45f9f69b637d896237ee9d8111c3dbe7b6c5e79df"),
+                Recipe(
+                    fullAttentionLayerCount: 10,
+                    keyValueHeadCount: 2,
+                    temperature: 1.0,
+                    microBatchTokens: 1_024,
+                    speculativeDraftMaxTokens: 2,
+                    draftWeights: ModelArtifact(
+                        "qwen4-35b-a3b-mtp-q8-0",
+                        s_legacyQwen4Source,
+                        "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+                        2_006_805_984,
+                        "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89"),
+                    perLayerEmbeddingBytes: 11_520_258_048),
+                IsDefault: false,
+                IsExplicitAlternative: false,
+                SupportsVision: false,
+                RecommendationPriority: 0,
+                MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
+                ReasoningProfile: LocalModelReasoningProfile.Qwen4)
+            {
+                WeightShards =
+                [
+                    ModelArtifact(
+                        "qwen4-35b-a3b-ud-q4-k-s-split-2",
+                        s_legacyQwen4Source,
+                        "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf",
+                        11_520_258_240,
+                        "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
+                ],
+            },
+            new LocalModelInfo(
                 Qwen9BModelId,
                 "Qwen3.5 9B (Q4_K_M)",
                 "Qwen3.5",
@@ -561,12 +607,13 @@ public static partial class LocalModelCatalog
                             : CreateProfiles(model))))
             .Concat(s_legacyModels
                 .Select(model => (model, profiles: Array.AsReadOnly(
-                    // The retired 48GB-SKU quantization was only ever installed at that
-                    // SKU's fixed tier, not the pre-profile native/F16 one, so it keeps
-                    // the same profile set it was recorded under.
-                    string.Equals(model.Id, Qwen35B_IQ4XSModelId, StringComparison.Ordinal)
-                        ? CreateRtxSpark48GbProfiles(model)
-                        : CreateLegacyProfiles(model)))))
+                    model.Id switch
+                    {
+                        // The retired 48GB SKU only shipped at its fixed tier.
+                        Qwen35B_IQ4XSModelId => CreateRtxSpark48GbProfiles(model),
+                        LegacyQwen4ModelId => CreateLegacyQwen4Profiles(model),
+                        _ => CreateLegacyProfiles(model),
+                    }))))
             .ToDictionary(
                 entry => entry.model.Id,
                 entry => entry.profiles,
@@ -734,6 +781,16 @@ public static partial class LocalModelCatalog
     private static LocalInferenceRunProfile[] CreateRtxSpark48GbProfiles(LocalModelInfo model) =>
     [
         Profile(model, RtxSpark48GbContextTokens, KvCachePrecision.F16),
+    ];
+
+    // The two-split recipe used a 1,024-token micro-batch and no vision projector.
+    private static LocalInferenceRunProfile[] CreateLegacyQwen4Profiles(LocalModelInfo model) =>
+    [
+        Profile(model, NativeContextTokens, KvCachePrecision.F16, 11L * 512 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.F16, 3L * 1024 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 3L * 1024 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.F16, 2L * 1024 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 2L * 1024 * 1024 * 1024),
     ];
 
     // Qwen4's workspace reserves are measured on an RTX PRO 6000 with llama-server b13075,

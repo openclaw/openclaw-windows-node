@@ -1366,6 +1366,145 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.False(draftInstall.CreatedThisRun);
     }
 
+    [Theory]
+    [InlineData("x64", 131_072)]
+    [InlineData("arm64", 262_144)]
+    public async Task DecemberAlphaReceipt_BuildsOriginalQwen4LaunchPlanAndReusesAssetsForRuntimeUpgrade(
+        string arch, int context)
+    {
+        using var temp = new TempDirectory();
+        string cache = CacheRoot(temp.Path);
+        using var environment = new EnvironmentScope("HF_HUB_CACHE", cache);
+        var paths = new LocalAiPaths(temp.Path);
+        var store = new LocalAiManifestStore(paths);
+        LocalAiInstallManifest receipt = DecemberAlphaReceipt(cache, arch, context);
+        await store.SaveAsync(receipt);
+        LocalAiResolvedInstall installed = Assert.IsType<LocalAiResolvedInstall>(await store.LoadAsync());
+
+        var launch = LlamaServerRouterConfiguration.Build(paths, installed);
+        Assert.Equal(receipt.ModelAlias, launch.ModelAlias);
+        Assert.Contains($"model = {receipt.CachedModelPath}", launch.PresetContent);
+        Assert.Contains($"spec-draft-model = {receipt.AdditionalModelPaths[0]}", launch.PresetContent);
+        Assert.Contains($"ctx-size = {context}", launch.PresetContent);
+        Assert.Contains("ubatch-size = 1024", launch.PresetContent);
+        Assert.DoesNotContain("mmproj =", launch.PresetContent);
+
+        const long GiB = 1024L * 1024 * 1024;
+        static GpuInfo Gpu(string name, string id, long memory) => new(
+            GpuVendor.Nvidia, name, GpuVisibleMemoryBytes: memory, FreeGpuVisibleMemoryBytes: memory,
+            DriverVersion: "616.00", CudaMajorVersion: 13, StableId: id);
+        // The original Spark default bound the receipt to the Spark even with a larger GPU present.
+        var hardware = new HostHardwareInfo(
+            arch == "x64" ? Architecture.X64 : Architecture.Arm64, 128 * GiB, 100 * GiB,
+            arch == "x64"
+                ? [Gpu("NVIDIA RTX 5090", "GPU-0", 32 * GiB)]
+                : [Gpu("NVIDIA RTX Spark N1X", "GPU-0", 45 * GiB), Gpu("NVIDIA RTX PRO 6000", "GPU-1", 96 * GiB)],
+            VulkanAvailable: false, LocalAiDiskSpace: new(100 * GiB, 100 * GiB, SharesVolume: true));
+        var repair = LocalInferenceEligibility.EvaluateInstalled(hardware, receipt.ModelCatalogId);
+        Assert.True(repair.CanInstall);
+        string currentRuntime = arch == "x64" ? LlamaRuntimeCatalog.X64RuntimeId : LlamaRuntimeCatalog.Arm64RuntimeId;
+        Assert.Equal(currentRuntime, repair.Plan!.Runtime.Id);
+        var reconciler = new LocalAiInstallReconciler(new ValidRuntimeInspector(), new AcceptingModelVerifier());
+        var result = await reconciler.ReconcileAsync(temp.Path, repair.Plan, repair.SelectedGpu!.StableId!, CancellationToken.None);
+        Assert.Null(result.RuntimeInstall);
+        Assert.Equal(receipt.RuntimeId, result.OriginalInstall?.Manifest.RuntimeId);
+        Assert.Equal(receipt.CachedModelPath, result.ModelInstall?.ModelPath);
+        Assert.Equal(receipt.AdditionalModelPaths, result.AdditionalModelInstalls!.Value.Select(asset => asset.ModelPath));
+
+        Assert.Equal(LocalInferenceSelectionFailureCode.UnknownModel,
+            LocalInferenceEligibility.Evaluate(hardware, receipt.ModelCatalogId).SelectionFailureCode);
+        var fresh = LocalInferenceEligibility.Evaluate(hardware).Plan!;
+        Assert.Equal(currentRuntime, fresh.Runtime.Id);
+        Assert.Equal("qwen4-35b-a3b-mtp-q4-k-m", fresh.Model.Id);
+        Assert.True(fresh.Model.SupportsVision);
+    }
+
+    [Fact]
+    public async Task DecemberAlphaReceipt_UnchangedQwen38AlsoResolvesBeforeRuntimeRepair()
+    {
+        using var temp = new TempDirectory();
+        string cache = CacheRoot(temp.Path);
+        using var environment = new EnvironmentScope("HF_HUB_CACHE", cache);
+        var paths = new LocalAiPaths(temp.Path);
+        var store = new LocalAiManifestStore(paths);
+        var plan = CatalogPlan();
+        var runtime = DecemberAlphaReceipt(cache, "x64", plan.Profile.ContextTokens);
+        var manifest = CreateManifest(temp.Path, plan, "GPU-0") with
+        {
+            SchemaVersion = 4,
+            EngineVersion = runtime.EngineVersion,
+            RuntimeId = runtime.RuntimeId,
+            ExecutablePath = runtime.ExecutablePath,
+            RuntimeAssets = runtime.RuntimeAssets,
+            ModelCacheRoot = cache,
+            CachedModelPath = Path.Combine(cache, "models--unsloth--Qwen3.8-27B-GGUF", "snapshots",
+                "313447f257f7ebde0b968e4778feef774546ed81", "Qwen3.8-27B-UD-Q4_K_M.gguf"),
+        };
+        await store.SaveAsync(manifest);
+        var installed = Assert.IsType<LocalAiResolvedInstall>(await store.LoadAsync());
+        Assert.Equal("qwen3.8-27b-mtp-ud-q4-k-m", LlamaServerRouterConfiguration.Build(paths, installed).ModelAlias);
+
+        var reconciler = new LocalAiInstallReconciler(new ValidRuntimeInspector(), new AcceptingModelVerifier());
+        var result = await reconciler.ReconcileAsync(temp.Path, plan, "GPU-0", CancellationToken.None);
+        Assert.Null(result.RuntimeInstall);
+        Assert.Equal(manifest.CachedModelPath, result.ModelInstall?.ModelPath);
+    }
+
+    // Independent schema-5 pins from v2026.12.10-alpha.1 and .3, not the catalog under test.
+    private static LocalAiInstallManifest DecemberAlphaReceipt(string cache, string arch, int context)
+    {
+        const string model = "qwen4-35b-a3b-mtp-ud-q4-k-s";
+        const string repo = "unsloth/Qwen4-35B-A3B-GGUF";
+        const string revision = "85a51187d937d87d799be9a10fa30732ee31432c";
+        const string hub = $"https://huggingface.co/{repo}/resolve/{revision}/";
+        const string release = "https://github.com/ggml-org/llama.cpp/releases/download/b13001/";
+        const string first = "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf";
+        const string second = "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf";
+        const string draft = "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf";
+        string snapshot = Path.Combine(cache, "models--unsloth--Qwen4-35B-A3B-GGUF", "snapshots", revision);
+        string Cached(string path) => Path.Combine(snapshot, path.Replace('/', Path.DirectorySeparatorChar));
+        static LocalAiAssetReceipt Asset(string url, long size, string hash) => new()
+        {
+            FileName = Path.GetFileName(new Uri(url).AbsolutePath), SourceUrl = url, SizeBytes = size, Sha256 = hash,
+        };
+
+        return new LocalAiInstallManifest
+        {
+            SchemaVersion = 5,
+            EngineVersion = "b13001",
+            Architecture = arch,
+            RuntimeId = $"b13001-cuda13-{arch}",
+            SelectedGpuId = "GPU-0",
+            ExecutablePath = Path.Combine("engines", "llama-server", "b13001", $"win-{arch}", "llama-server.exe"),
+            RuntimeAssets =
+            [
+                Asset($"{release}llama-b13001-bin-win-cuda-13.5-{arch}.zip", arch == "x64" ? 234_802_716 : 221_923_892,
+                    arch == "x64" ? "e51be2be232505f4c94e715af428cb72d948cc605b04d8acd87701941086ffd0"
+                                  : "65437c507716b65eacc2ee8fd559fb57c819c019ffd21a12272933303b7f95ed"),
+                Asset($"{release}cudart-llama-bin-win-cuda-13.5-{arch}.zip", arch == "x64" ? 426_314_199 : 278_821_062,
+                    arch == "x64" ? "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+                                  : "f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca"),
+            ],
+            ModelCatalogId = model,
+            ModelAlias = model,
+            ModelId = $"{repo}@{revision}",
+            ModelPath = Path.Combine("models", repo, revision, first).Replace('/', Path.DirectorySeparatorChar),
+            ModelCacheRoot = cache,
+            CachedModelPath = Cached(first),
+            ModelAsset = Asset($"{hub}{first}?download=true", 22_655_508_576,
+                "2c7ff82385a3c49321cc38c45f9f69b637d896237ee9d8111c3dbe7b6c5e79df"),
+            AdditionalModelAssets =
+            [
+                Asset($"{hub}{draft}?download=true", 2_006_805_984,
+                    "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89"),
+                Asset($"{hub}{second}?download=true", 11_520_258_240,
+                    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
+            ],
+            AdditionalModelPaths = [Cached(draft), Cached(second)],
+            ContextLength = context,
+        };
+    }
+
     [Fact]
     public async Task Reconciler_UpgradesRetiredRuntimeReceiptInsteadOfFailingSetup()
     {
