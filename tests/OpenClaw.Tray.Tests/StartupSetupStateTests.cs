@@ -404,7 +404,7 @@ public class StartupSetupStateTests
     }
 
     [Fact]
-    public void ExistingGatewayInventory_CorruptActiveIdentityWithBootstrapToken_IsUsable()
+    public void ExistingGatewayInventory_CorruptActiveIdentityWithBootstrapToken_StillThrows()
     {
         using var temp = TempSettings.Create();
         var settings = new SettingsManager(temp.Path);
@@ -418,10 +418,10 @@ public class StartupSetupStateTests
         WriteCorruptIdentity(registry, "corrupt-active");
         registry.SetActive("corrupt-active");
 
-        Assert.False(StartupSetupState.RequiresSetup(settings, temp.Path, registry));
-        Assert.Equal(
-            SetupExistingGatewayKind.ExternalOnly,
-            SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
+        Assert.Throws<DeviceIdentityLoadException>(
+            () => StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.Throws<DeviceIdentityLoadException>(
+            () => SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
     }
 
     [Fact]
