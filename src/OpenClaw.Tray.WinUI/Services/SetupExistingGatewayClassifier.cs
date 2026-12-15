@@ -102,6 +102,14 @@ public static class SetupExistingGatewayClassifier
 
     public static bool HasUsableGatewayRecord(GatewayRegistry registry, GatewayRecord record)
     {
+        // A shared or bootstrap token is still a saved gateway when the identity
+        // file is corrupt. Reading that file first throws and hides the record.
+        if (!string.IsNullOrWhiteSpace(record.SharedGatewayToken)
+            || !string.IsNullOrWhiteSpace(record.BootstrapToken))
+        {
+            return true;
+        }
+
         var identityDir = registry.GetIdentityDirectory(record.Id);
         var hasOperatorDeviceToken = DeviceIdentity.HasStoredDeviceTokenForRole(
             identityDir,
@@ -109,12 +117,6 @@ public static class SetupExistingGatewayClassifier
             NullLogger.Instance);
         var hasNodeDeviceToken = !hasOperatorDeviceToken
             && DeviceIdentity.HasStoredDeviceTokenForRole(identityDir, "node", NullLogger.Instance);
-
-        if (!string.IsNullOrWhiteSpace(record.SharedGatewayToken)
-            || !string.IsNullOrWhiteSpace(record.BootstrapToken))
-        {
-            return true;
-        }
 
         return hasOperatorDeviceToken || hasNodeDeviceToken;
     }
