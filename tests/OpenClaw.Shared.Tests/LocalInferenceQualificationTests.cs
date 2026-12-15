@@ -774,26 +774,54 @@ public class LocalInferenceQualificationTests
         Assert.True(result.Plan?.Model.SupportsVision);
     }
 
-    // A fresh install keeps the cached download and copies the single-file weights next to the
-    // runtime, so each destination needs the floor and a shared volume twice it. An installed
-    // receipt needs no free space.
     [Theory]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 12)]
-    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 18)]
-    public void Evaluate_Inkling2MiniFreshInstallNeedsItsDiskFloorOnEachDestination(string modelId, long floorGiB)
+    [InlineData(RuntimeArchitecture.X64, LocalModelCatalog.Inkling2MiniIq3XxsModelId, 13, 12, 24)]
+    [InlineData(RuntimeArchitecture.Arm64, LocalModelCatalog.Inkling2MiniIq3XxsModelId, 12, 12, 24)]
+    [InlineData(RuntimeArchitecture.X64, LocalModelCatalog.Inkling2MiniQ4KXlModelId, 18, 18, 36)]
+    public void Evaluate_Inkling2MiniFreshInstallNeedsItsDiskFloorOnEachDestination(
+        RuntimeArchitecture architecture, string modelId, long runtimeGiB, long cacheGiB, long sharedGiB)
     {
         HostHardwareInfo hardware =
-            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
-        LocalInferenceEligibilityFailureCode FreshInstall(long freeBytes, bool sharesVolume) =>
+            Hardware(architecture, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
+        LocalInferenceEligibilityResult FreshInstall(long runtime, long cache, bool shared = false) =>
             LocalInferenceEligibility.Evaluate(
-                hardware with { LocalAiDiskSpace = new(freeBytes, freeBytes, sharesVolume) }, modelId).FailureCode;
+                hardware with { LocalAiDiskSpace = new(runtime, cache, shared) }, modelId);
 
-        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(floorGiB * GiB, sharesVolume: false));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(floorGiB * GiB - 1, sharesVolume: false));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(2 * floorGiB * GiB, sharesVolume: true));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(2 * floorGiB * GiB - 1, sharesVolume: true));
+        var admitted = FreshInstall(runtimeGiB * GiB, cacheGiB * GiB);
+        Assert.True(admitted.CanInstall);
+        // A runtime update must still fit at the advertised floor. RequiredFiles is a lower
+        // bound: setup also extracts the archive's optional tools and stages the VC++ DLLs.
+        var plan = admitted.Plan!;
+        long runtimePayload = plan.Runtime.TotalDownloadSizeBytes +
+            plan.Runtime.RequiredFiles.Sum(file => file.SizeBytes) + plan.Model.Weights.SizeBytes;
+        Assert.True(runtimePayload <= runtimeGiB * GiB);
+
+        var shortRuntime = FreshInstall(runtimeGiB * GiB - 1, cacheGiB * GiB);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, shortRuntime.FailureCode);
+        Assert.Equal(runtimeGiB * GiB, shortRuntime.RequiredDiskBytes);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            FreshInstall(runtimeGiB * GiB, cacheGiB * GiB - 1).FailureCode);
+        long shared = sharedGiB * GiB;
+        Assert.True(FreshInstall(shared, shared, shared: true).CanInstall);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            FreshInstall(shared - 1, shared - 1, shared: true).FailureCode);
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, LocalInferenceEligibility.EvaluateInstalled(
             hardware with { LocalAiDiskSpace = new(GiB, GiB, true) }, modelId).Status);
+    }
+
+    [Fact]
+    public void Evaluate_SplitVolumesCannotUseSpareCacheSpaceForTheX64InklingRuntime()
+    {
+        var hardware = Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA RTX", "GPU-16", 16, 16)) with
+        {
+            LocalAiDiskSpace = new(12 * GiB, 100 * GiB, false),
+        };
+        const string modelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId;
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            LocalInferenceEligibility.Evaluate(hardware, modelId).FailureCode);
+        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, LocalInferenceEligibility.Evaluate(hardware).Plan?.Model.Id);
+        Assert.True(LocalInferenceEligibility.EvaluateInstalled(hardware, modelId).CanInstall);
     }
 
     // Pickers list every qualifying model but only one Inkling 2 Mini quantization: UD-IQ3_XXS
