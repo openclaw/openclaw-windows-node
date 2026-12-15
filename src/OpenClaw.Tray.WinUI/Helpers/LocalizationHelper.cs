@@ -22,9 +22,9 @@ public static class LocalizationHelper
     /// <summary>
     /// Force a specific language for resource lookups (e.g. "zh-CN").
     /// Invalidates cached strings and resource qualifiers.
-    /// This covers code-behind <see cref="GetString(string)"/> lookups only. XAML x:Uid
-    /// strings follow the app language, which <see cref="SetApplicationLanguageOverride"/>
-    /// changes.
+    /// This covers code-behind and setup-page <see cref="GetString(string)"/> lookups in every
+    /// build. XAML x:Uid strings follow the app language instead, which
+    /// <see cref="SetApplicationLanguageOverride"/> changes for unpackaged hosts only.
     /// </summary>
     public static void SetLanguageOverride(string language)
     {
@@ -38,14 +38,22 @@ public static class LocalizationHelper
     }
 
     /// <summary>
-    /// Sets the app language XAML x:Uid strings resolve in. Only callers that own the
-    /// process use this: the development language override and unpackaged test hosts.
-    /// With package identity the underlying property is Windows' persisted per-app
-    /// language preference, so a caller must put the previous language back after the
-    /// launch instead of leaving it set. See <c>LaunchScopedLanguageOverride</c>.
+    /// Sets the app language XAML x:Uid strings resolve in, for an unpackaged host that owns
+    /// the process (the development language override and the unpackaged test hosts).
+    /// With package identity the underlying property is Windows' per-app language preference,
+    /// which Windows persists and every launch of the package shares, so a packaged launch
+    /// leaves it to the user and this method declines to change it.
     /// </summary>
     public static void SetApplicationLanguageOverride(string language)
     {
+        // The packaged preference outlives the launch that set it, so a development override
+        // must not write it. See docs/LOCALIZATION.md.
+        if (PackageHelper.IsPackaged)
+        {
+            Logger.Warn($"LocalizationHelper: Leaving the packaged app language unchanged; '{language}' applies to resource lookups only.");
+            return;
+        }
+
         try
         {
             Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = language;

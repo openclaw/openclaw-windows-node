@@ -381,12 +381,17 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         if (!string.IsNullOrEmpty(langOverride) && !langOverrideIsValid)
             Logger.Warn($"[App] Ignoring invalid OPENCLAW_LANGUAGE value: {langOverride}");
 
-        // Development override only: both resource paths follow it for this launch, and a
-        // packaged build puts the user's Windows app-language preference back when the
-        // launch ends so the override never becomes the app's saved language. Its restore
-        // record follows the package identity, not DataPath, so an isolated launch still
-        // hands the preference back to a normal launch of the same package.
-        LaunchScopedLanguageOverride.Apply(langOverrideIsValid ? langOverride : null);
+        // Development override only. Resource lookups follow the variable in every build. The
+        // XAML app language follows it in unpackaged runs; with package identity that property
+        // is the per-app preference Windows persists for the whole package, shared by every
+        // launch of it, so LocalizationHelper leaves it to the user there and the Windows
+        // display language previews another locale instead.
+        var overrideLanguage = langOverrideIsValid ? langOverride : null;
+        if (overrideLanguage is not null)
+        {
+            LocalizationHelper.SetLanguageOverride(overrideLanguage);
+            LocalizationHelper.SetApplicationLanguageOverride(overrideLanguage);
+        }
 
         // Wire the GatewayHostAccess localization indirection to LocalizationHelper.
         // The classifier defaults to identity (returns the resource key as-is) for unit-test
