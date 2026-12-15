@@ -854,9 +854,13 @@ public sealed partial class GatewayFixtureUiTests
             var open = Action(row, OpenInChat(GatewayScenario.LongTitle));
             var more = Action(row, MoreActions(GatewayScenario.LongTitle));
             row.SetFocus();
-            await WaitUiAsync(run, () => AutomationElement.FocusedElement is not null, "session row focused");
-            Assert.False(Automation.Compare(AutomationElement.FocusedElement, open));
-            Assert.False(Automation.Compare(AutomationElement.FocusedElement, more));
+            await WaitUiAsync(run, () => Automation.Compare(AutomationElement.FocusedElement, row),
+                "later session header focused");
+            output.WriteLine($"Before Tab: name=[{row.Current.Name}] type=[{row.Current.ControlType.ProgrammaticName}] id=[{row.Current.AutomationId}].");
+            Assert.Equal(ControlType.Button, row.Current.ControlType);
+            Assert.True(row.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out _));
+            Assert.False(Automation.Compare(row, open));
+            Assert.False(Automation.Compare(row, more));
             var sawOpen = false;
             var sawMore = false;
             for (var step = 0; step < 15 && !sawMore; step++)
