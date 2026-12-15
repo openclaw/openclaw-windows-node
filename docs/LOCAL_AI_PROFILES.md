@@ -165,9 +165,10 @@ Adding Inkling removes no model from the list: every model that qualifies on a
 PC stays a choice. The list shows one Inkling 2 Mini choice per PC where it can:
 where UD-Q4_K_XL fits, UD-IQ3_XXS is listed only when it is that PC's default or
 its configured model. On the 32 GB RTX Spark, whose memory is shared with
-Windows, UD-Q4_K_XL is not listed unless it is the configured model. Both models include a vision projector. Both
-run the recipe's 131,072-token context with Q8_0 KV cache, and fall back to
-65,536 tokens when GPU memory cannot hold the larger context. A fresh install
+Windows, UD-Q4_K_XL is not listed unless it is the configured model. Both models
+include a vision projector. Both run the recipe's 131,072-token context with Q8_0
+KV cache, and fall back to 65,536 tokens when GPU memory cannot hold the larger
+context. A fresh install
 asks for 12 GiB (UD-IQ3_XXS) or 18 GiB (UD-Q4_K_XL) free on each destination,
 or twice that when the runtime and Hugging Face cache share a volume. Without
 that space, a discrete GPU is offered the next model in recommendation order
