@@ -140,8 +140,7 @@ public static class LocalInferenceSelector
         LocalInferenceRunProfile profile;
         LocalInferenceModelSelectionOrigin modelSelectionOrigin;
         string? boundGpuStableId = null;
-        GpuInfo? sparkGpu = hardware.NvidiaGpus.FirstOrDefault(
-            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
+        GpuInfo? sparkGpu = FindRtxSpark(hardware);
         var sparkPick = sparkGpu is null
             ? null
             : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
@@ -258,6 +257,11 @@ public static class LocalInferenceSelector
             checked(former.Model.Weights.SizeBytes + LocalManagedInferenceProfile.RuntimeDiskReserveBytes),
             LocalModelCatalog.TotalDownloadSizeBytes(former.Model));
     }
+
+    /// <summary>The RTX Spark adapter whose SKU table drives default selection, if this host has one.</summary>
+    internal static GpuInfo? FindRtxSpark(HostHardwareInfo hardware) =>
+        hardware.NvidiaGpus.FirstOrDefault(
+            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
 
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(
         HostHardwareInfo hardware,

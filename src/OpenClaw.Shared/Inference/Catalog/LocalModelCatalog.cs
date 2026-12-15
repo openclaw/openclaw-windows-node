@@ -59,7 +59,9 @@ public sealed record LocalModelRunRecipe
         int? maximumContextCheckpoints = null,
         int? draftGpuLayers = null,
         PinnedArtifact? visionProjector = null,
-        long perLayerEmbeddingBytes = 0)
+        long perLayerEmbeddingBytes = 0,
+        bool backendSampling = false,
+        int? imageMaxTokens = null)
     {
         if (speculativeDecoding == SpeculativeDecodingMode.DraftDFlash && draftWeights is null)
             throw new ArgumentException("Draft-flash decoding requires a pinned draft checkpoint.", nameof(draftWeights));
@@ -92,6 +94,10 @@ public sealed record LocalModelRunRecipe
             throw new ArgumentOutOfRangeException(nameof(perLayerEmbeddingBytes));
         if (draftGpuLayers.HasValue && speculativeDecoding != SpeculativeDecodingMode.DraftDFlash)
             throw new ArgumentException("Separate draft GPU layers require draft-flash decoding.", nameof(draftGpuLayers));
+        if (imageMaxTokens is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(imageMaxTokens));
+        if (imageMaxTokens.HasValue && visionProjector is null)
+            throw new ArgumentException("An image token limit requires a vision projector.", nameof(imageMaxTokens));
         ArgumentNullException.ThrowIfNull(sampling);
 
         BatchTokens = batchTokens;
@@ -112,6 +118,8 @@ public sealed record LocalModelRunRecipe
         DraftGpuLayers = draftGpuLayers;
         VisionProjector = visionProjector;
         PerLayerEmbeddingBytes = perLayerEmbeddingBytes;
+        BackendSampling = backendSampling;
+        ImageMaxTokens = imageMaxTokens;
     }
 
     public int BatchTokens { get; }
@@ -146,6 +154,10 @@ public sealed record LocalModelRunRecipe
     /// downloaded but never occupy GPU memory.
     /// </summary>
     public long PerLayerEmbeddingBytes { get; }
+    /// <summary>True to sample the target model in the backend (llama-server <c>--backend-sampling</c>).</summary>
+    public bool BackendSampling { get; }
+    /// <summary>Maximum tokens one image may take, or null for the value the projector declares.</summary>
+    public int? ImageMaxTokens { get; }
 }
 
 /// <summary>The reasoning effort vocabulary verified for a managed model template.</summary>
@@ -493,6 +505,8 @@ public static partial class LocalModelCatalog
                 MinimumSystemMemoryBytes: 16L * 1024 * 1024 * 1024,
                 MinimumFreeDiskBytes: 8L * 1024 * 1024 * 1024),
             CreateNemotronBolt(),
+            CreateInkling2MiniIq3Xxs(),
+            CreateInkling2MiniQ4KXl(),
         });
 
     // Retired from new installs and never offered, recommended, or selectable.
@@ -558,6 +572,8 @@ public static partial class LocalModelCatalog
                         ? CreateNemotronBoltProfiles()
                         : string.Equals(model.Id, Qwen4_35BModelId, StringComparison.Ordinal)
                             ? CreateQwen4Profiles(model)
+                        : IsInkling2Mini(model.Id)
+                            ? CreateInkling2MiniProfiles()
                             : CreateProfiles(model))))
             .Concat(s_legacyModels
                 .Select(model => (model, profiles: Array.AsReadOnly(
