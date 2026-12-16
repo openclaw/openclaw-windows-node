@@ -1097,6 +1097,64 @@ public class ConfigEditorModelTests
         Assert.Equal("tools.local.localService.env.id", blocked);
     }
 
+    // Environment variables named source and id look like a SecretRef but are masked by path.
+    [Fact]
+    public void GatewayRedactionMask_PlaceholderOverEnvVariablesShapedLikeSecretRef_IsRefused()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "tools": { "local": { "localService": { "env": {
+          "source": "__OPENCLAW_REDACTED__", "id": "__OPENCLAW_REDACTED__" } } } } }
+        """);
+        var changes = new Dictionary<string, object?> { ["tools.local.localService.env.id"] = "***" };
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, changes.Keys, stored.RootElement);
+
+        Assert.Equal("tools.local.localService.env.id", blocked);
+    }
+
+    // A masked entry id cannot find its entry by id, so the guard compares the entry at the same position.
+    [Theory]
+    [InlineData("secrets")]
+    [InlineData("secrets[0].id")]
+    public void GatewayRedactionMask_PlaceholderOverMaskedListEntryId_IsRefused(string editedPath)
+    {
+        using var stored = JsonDocument.Parse("""
+        { "secrets": [ { "id": "__OPENCLAW_REDACTED__", "name": "a" } ] }
+        """);
+        using var editor = JsonDocument.Parse("""
+        { "secrets": [ { "id": "***", "name": "a" } ] }
+        """);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            editor.RootElement, [editedPath], stored.RootElement, ["secrets"]);
+
+        Assert.Equal("secrets[0].id", blocked);
+    }
+
+    // The SecretRef exception reads the loaded object, so a typed id stays editable through a parent
+    // edit or a list entry, and adding source to a masked non-SecretRef id does not unlock it.
+    [Theory]
+    [InlineData("""{ "auth": { "one": { "source": "env", "provider": "default", "id": "__OPENCLAW_REDACTED__" } } }""",
+        """{ "auth": { "one": { "source": "env", "provider": "default", "id": "***" } } }""", "auth.one", null)]
+    [InlineData("""{ "refs": [ { "id": "one", "ref": { "source": "env", "provider": "default", "id": "__OPENCLAW_REDACTED__" } } ] }""",
+        """{ "refs": [ { "id": "one", "ref": { "source": "env", "provider": "default", "id": "***" } } ] }""", "refs[0].ref.id", null)]
+    [InlineData("""{ "refs": [ { "name": "one", "ref": { "source": "env", "provider": "default", "id": "__OPENCLAW_REDACTED__" } } ] }""",
+        """{ "refs": [ { "name": "one", "ref": { "source": "env", "provider": "default", "id": "***" } } ] }""", "refs[0].ref.id", null)]
+    [InlineData("""{ "tools": { "settings": { "id": "__OPENCLAW_REDACTED__" } } }""",
+        """{ "tools": { "settings": { "source": "env", "id": "***" } } }""", "tools.settings", "tools.settings.id")]
+    public void GatewayRedactionMask_SecretRefIdException_UsesTheLoadedObject(
+        string storedJson, string editorJson, string editedPath, string? expected)
+    {
+        using var stored = JsonDocument.Parse(storedJson);
+        using var editor = JsonDocument.Parse(editorJson);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            editor.RootElement, [editedPath], stored.RootElement);
+
+        Assert.Equal(expected, blocked);
+    }
+
     // A key whose name ends in "[0]" is an object field, not a list entry, so it is not left out.
     [Fact]
     public void BracketedPropertyName_UntouchedPlaceholderInsideList_IsRefused()

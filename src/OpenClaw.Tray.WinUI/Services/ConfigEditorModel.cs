@@ -660,9 +660,12 @@ internal static class ConfigEditorModel
                 var childBase = default(JsonElement);
                 if (baseObject.ValueKind == JsonValueKind.Object)
                     baseObject.TryGetProperty(property.Name, out childBase);
+                // Gateway masks every value under localService.env by path, so a
+                // source and id pair there are environment variables, not a SecretRef.
                 var hit = FindBlockedRedactionSentinel(
                     property.Value, childBase, childPath, edited, baseRoot, submittedRoot, outermostNonIdArray, replaced,
-                    false, loadedSecretRef && property.Name.Equals("id", StringComparison.Ordinal));
+                    false, loadedSecretRef && property.Name.Equals("id", StringComparison.Ordinal) &&
+                        !childPath.Contains("localService.env.", StringComparison.OrdinalIgnoreCase));
                 if (hit != null)
                     return hit;
             }
@@ -972,24 +975,9 @@ internal static class ConfigEditorModel
 
     private readonly record struct ArrayLocation(JsonObject Parent, string Key);
 
-    private static bool ArrayIsIdKeyed(JsonElement array)
-    {
-        if (array.ValueKind != JsonValueKind.Array)
-            return false;
-
-        foreach (var item in array.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object ||
-                !item.TryGetProperty("id", out var id) ||
-                id.ValueKind != JsonValueKind.String ||
-                string.IsNullOrEmpty(id.GetString()))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    // Same entry ids as PrepareSave: a masked id cannot identify its entry, so the list is matched by position.
+    private static bool ArrayIsIdKeyed(JsonElement array) =>
+        array.ValueKind == JsonValueKind.Array && IsIdKeyed(array);
 
     private static bool EditedPathInsideArray(HashSet<string> edited, string arrayPath)
     {
