@@ -167,6 +167,37 @@ public sealed class ChatConversationPanelStateTests
     }
 
     [Fact]
+    public void PhysicalSessionChange_RetiresSessionTabsButKeepsAFileOnTheSameConnection()
+    {
+        var state = new ChatConversationPanelState();
+        void BindSession(string sessionId, long resetGeneration) =>
+            state.Bind(_provider, "session", 1, 2, 3, [Tool("first")], () => true,
+                subagentsCurrent: () => true, sessionId: sessionId, resetGeneration: resetGeneration);
+
+        BindSession("physical-session", 1);
+        Assert.True(state.Open(Request("first"), state.Revision));
+        Assert.True(state.OpenSubagents(state.Revision));
+        Assert.True(state.OpenFiles(state.Revision));
+        Assert.True(state.OpenFile(new("session", "a.md"), state.Revision));
+        var revision = state.Revision;
+
+        BindSession("physical-session", 1);
+        Assert.Equal(["details", "subagents", "files", "file"], state.Tabs);
+        Assert.Equal(revision, state.Revision);
+
+        BindSession("physical-session", 2);
+        Assert.Equal(["file"], state.Tabs);
+        Assert.Null(state.Details);
+        Assert.False(state.Open(Request("first"), revision));
+
+        revision = state.Revision;
+        Assert.True(state.OpenSubagents(revision));
+        BindSession("replacement-session", 2);
+        Assert.Equal(["file"], state.Tabs);
+        Assert.False(state.OpenSubagents(revision));
+    }
+
+    [Fact]
     public void SubagentsUsesCurrentConnectionAdmissionWithoutWeakeningToolProfileAdmission()
     {
         var state = new ChatConversationPanelState();
@@ -610,6 +641,29 @@ public sealed class ChatConversationPanelStateTests
     }
 
     [Fact]
+    public void SidePanelThatCoversTheConversation_WithdrawsTheDetailsCardUntilTheSplitReturns()
+    {
+        var state = new ChatConversationPanelState();
+        var details = state.SessionDetails;
+        Bind(state, Tool("first"));
+        details.SetTriggerAttached(true);
+        details.Sync("session", 1200, known: true, hasContent: false);
+        state.Open(Request("first"), state.Revision);
+        state.SetPresentation(presented: true, narrow: false);
+        Assert.True(details.Docked);
+
+        state.ToggleExpanded();
+        Assert.False(details.ShowsTrigger);
+        state.ToggleExpanded();
+        Assert.True(details.Docked);
+
+        state.SetPresentation(presented: true, narrow: true);
+        Assert.False(details.ShowsTrigger);
+        state.SetPresentation(presented: false, narrow: true);
+        Assert.True(details.Docked);
+    }
+
+    [Fact]
     public void TitleRow_IsOfferedOnlyWhenTabsKeepUsableWidthBesideTheWindowControls()
     {
         var state = new ChatConversationPanelState();
@@ -636,6 +690,29 @@ public sealed class ChatConversationPanelStateTests
         state.SetTitleRow(48.2, 140.3);
         state.SetTitleRow(double.NaN, 140);
         Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public void TitleRow_KeepsTheDetailsCardOneGapBelowIt()
+    {
+        var state = new ChatConversationPanelState();
+        var details = state.SessionDetails;
+        var moves = 0;
+        details.Changed += () => moves++;
+
+        // The workspace's 56px title row extends over a conversation that starts 32px below the window top.
+        state.SetTitleRow(56, 140);
+        Assert.Equal(1, moves);
+        Assert.Equal(56 + ChatSessionDetailsState.CardGap, 32 + details.TopFor(32));
+        // A banner that pushes the conversation below the row leaves only the plain gap.
+        Assert.Equal(ChatSessionDetailsState.CardGap, details.TopFor(200));
+
+        // Other caption-row changes do not move the card; withdrawing the row does.
+        state.SetTitleRow(56, 200);
+        Assert.Equal(1, moves);
+        state.SetTitleRow(0, 200);
+        Assert.Equal(2, moves);
+        Assert.Equal(ChatSessionDetailsState.CardGap, details.TopFor(32));
     }
 
     [Theory]
@@ -714,4 +791,558 @@ public sealed class ChatConversationPanelStateTests
         Assert.Equal(Request("first"), state.Details);
         Assert.Throws<ArgumentOutOfRangeException>(() => state.Resize(double.NaN));
     }
+
+    [Fact]
+    public void LinkReaderTab_DeduplicatesItsResourceWithoutCollidingWithBrowserTab()
+    {
+        var state = new ChatConversationPanelState();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42#discussion");
+        var reader = Reader();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var first = state.OpenLinkReader(reader, uri, state.Revision);
+        Assert.NotNull(first);
+        Assert.True(first!.ShouldLoad);
+        Assert.Equal(ChatConversationPanelState.ReaderSlot(first.Tab.Id), state.Selected);
+        Assert.True(state.OpenBrowser(uri, newTab: true, state.Revision));
+        var browserTabId = state.SelectedBrowserTabId;
+        Assert.NotEqual(first.Tab.Id, browserTabId);
+        Assert.Equal(ChatConversationPanelState.BrowserSlot(browserTabId!), state.Selected);
+
+        var duplicate = state.OpenLinkReader(reader, new Uri("https://github.com/openclaw/openclaw/issues/42#other"), state.Revision);
+        Assert.NotNull(duplicate);
+        Assert.False(duplicate!.ShouldLoad);
+        Assert.Equal(first.Tab.Id, duplicate.Tab.Id);
+        Assert.Equal(ChatConversationPanelState.ReaderSlot(first.Tab.Id), state.Selected);
+        Assert.Equal(browserTabId, state.SelectedBrowserTabId);
+        Assert.Contains(state.BrowserTabs, tab => tab.Id == browserTabId && tab.Reader is null);
+        Assert.Equal(2, state.BrowserTabs.Count);
+        Assert.Contains(ChatConversationPanelState.BrowserSlot(browserTabId!), state.Tabs);
+        Assert.Contains(ChatConversationPanelState.ReaderSlot(first.Tab.Id), state.Tabs);
+
+        state.Close(ChatConversationPanelState.ReaderSlot(first.Tab.Id));
+        Assert.Equal([ChatConversationPanelState.BrowserSlot(browserTabId!)], state.Tabs);
+        Assert.Single(state.BrowserTabs);
+    }
+
+    [Fact]
+    public void LinkReaderRequest_CancelsWhenReaderClosesAndRetiresOnConnectionOrProfileChange()
+    {
+        var state = new ChatConversationPanelState();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        var reader = Reader();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var first = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var firstRequest = state.BeginLinkReaderRequest(first.Tab.Id)!;
+        state.Close(ChatConversationPanelState.ReaderSlot(first.Tab.Id));
+        Assert.True(firstRequest.IsCancellationRequested);
+        state.CompleteLinkReaderRequest(first.Tab.Id, firstRequest);
+
+        var second = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var secondRequest = state.BeginLinkReaderRequest(second.Tab.Id)!;
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        Assert.True(secondRequest.IsCancellationRequested);
+        Assert.Contains(state.BrowserTabs, tab => tab.Id == second.Tab.Id && tab.Reader is not null && !tab.ReaderLoading);
+        Assert.False(state.UpdateLinkReaderTab(second.Tab.Id, secondRequest, null, "late"));
+        state.CompleteLinkReaderRequest(second.Tab.Id, secondRequest);
+
+        var third = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var thirdRequest = state.BeginLinkReaderRequest(third.Tab.Id)!;
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "replacement-gateway");
+
+        Assert.True(thirdRequest.IsCancellationRequested);
+        Assert.Empty(state.BrowserTabs);
+        Assert.False(state.UpdateLinkReaderTab(third.Tab.Id, thirdRequest, null, "late"));
+        state.CompleteLinkReaderRequest(third.Tab.Id, thirdRequest);
+    }
+
+    [Fact]
+    public void LinkReaderCatalogRemoval_ClosesTabAndCancelsInFlightRequest()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+
+        Assert.True(state.ReconcileLinkReaders([], isAuthoritative: true));
+
+        Assert.True(request.IsCancellationRequested);
+        Assert.Empty(state.BrowserTabs);
+        Assert.DoesNotContain(ChatConversationPanelState.ReaderSlot(opened.Tab.Id), state.Tabs);
+        Assert.False(state.UpdateLinkReaderTab(opened.Tab.Id, request, null, "late"));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+    }
+
+    [Fact]
+    public void LinkReaderCatalogReplacement_ClosesTabAndCancelsOldMethodRequest()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+
+        Assert.True(state.ReconcileLinkReaders(
+            [reader with { DetailMethod = "plugins.github.issue.v2" }], isAuthoritative: true));
+
+        Assert.True(request.IsCancellationRequested);
+        Assert.Empty(state.BrowserTabs);
+        Assert.False(state.UpdateLinkReaderTab(opened.Tab.Id, request, null, "late"));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+    }
+
+    [Fact]
+    public void LinkReaderCatalogGapDuringDisconnectRetainsCachedTabUntilReconnectCatalogArrives()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+        var document = new ChatLinkReaderDocument("Issue 42", null, null, null, "Cached body", false);
+        Assert.True(state.UpdateLinkReaderTab(opened.Tab.Id, request, document, null));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        Assert.False(state.ReconcileLinkReaders([], isAuthoritative: false));
+        var disconnectedTab = Assert.Single(state.BrowserTabs);
+        Assert.Equal("Cached body", disconnectedTab.ReaderDocument!.Body);
+        Assert.True(disconnectedTab.ReaderDocument.Stale);
+
+        Assert.False(state.ReconcileLinkReaders([reader], isAuthoritative: true));
+        var reconnectedTab = Assert.Single(state.BrowserTabs);
+        Assert.Equal("Cached body", reconnectedTab.ReaderDocument!.Body);
+        Assert.True(reconnectedTab.ReaderDocument.Stale);
+    }
+
+    [Fact]
+    public void LinkReaderRequest_RetiresWhenProfileBecomesUnverifiedWithHistoryChange()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+
+        state.Bind(_provider, "session", 1, 2, 4, [], () => true);
+
+        Assert.True(request.IsCancellationRequested);
+        Assert.False(state.BrowserTabs.Single().ReaderLoading);
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+    }
+
+    [Fact]
+    public void LinkReaderRequest_DroppedResultClearsLoadingAndLeavesCachedDocumentStale()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+        var document = new ChatLinkReaderDocument("Issue 42", null, null, null, "Body", false);
+        Assert.True(state.UpdateLinkReaderTab(opened.Tab.Id, request, document, null));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var refresh = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var refreshRequest = state.BeginLinkReaderRequest(refresh.Tab.Id)!;
+        Assert.True(state.RetireLinkReaderRequest(refresh.Tab.Id, refreshRequest));
+        Assert.False(state.BrowserTabs.Single().ReaderLoading);
+        Assert.True(state.BrowserTabs.Single().ReaderDocument!.Stale);
+        state.CompleteLinkReaderRequest(refresh.Tab.Id, refreshRequest);
+        Assert.False(state.UpdateLinkReaderTab(refresh.Tab.Id, refreshRequest, document, null));
+
+        Assert.True(state.OpenLinkReader(reader, uri, state.Revision)!.ShouldLoad);
+    }
+
+    [Fact]
+    public void LinkReaderResultSurvivesHistoryRevisionButRequiresTheOriginalRequest()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+
+        state.Bind(_provider, "session", 1, 2, 4, [], () => true, browserProfileId: "gateway");
+        var document = new ChatLinkReaderDocument("Issue 42", null, null, null, "Body", false);
+        using var wrongRequest = new CancellationTokenSource();
+
+        Assert.True(state.UpdateLinkReaderTab(opened.Tab.Id, request, document, null));
+        Assert.False(state.UpdateLinkReaderTab(opened.Tab.Id, wrongRequest, null, "wrong request"));
+        Assert.False(state.BrowserTabs.Single().ReaderLoading);
+        Assert.Equal(document, state.BrowserTabs.Single().ReaderDocument);
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+    }
+
+    [Fact]
+    public void LinkReader_StaleDocumentCanBeRefreshedWithoutDiscardingItsCachedContent()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+        var staleDocument = new ChatLinkReaderDocument("Issue 42", null, null, null, "Cached body", true);
+        Assert.True(state.UpdateLinkReaderTab(opened.Tab.Id, request, staleDocument, null));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+
+        var refreshed = state.OpenLinkReader(reader, uri, state.Revision)!;
+
+        Assert.True(refreshed.ShouldLoad);
+        Assert.True(refreshed.Tab.ReaderLoading);
+        Assert.Equal(staleDocument, refreshed.Tab.ReaderDocument);
+    }
+
+    [Fact]
+    public void LinkReader_FailedRefreshKeepsCachedDocumentStaleAndExposesError()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var initialRequest = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+        var document = new ChatLinkReaderDocument("Issue 42", null, null, null, "Cached body", false);
+        Assert.True(state.UpdateLinkReaderTab(opened.Tab.Id, initialRequest, document, null));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, initialRequest);
+
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "gateway");
+        var refreshed = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var refreshRequest = state.BeginLinkReaderRequest(refreshed.Tab.Id)!;
+
+        Assert.True(state.UpdateLinkReaderTab(refreshed.Tab.Id, refreshRequest, null, "Refresh failed"));
+
+        var tab = Assert.Single(state.BrowserTabs);
+        Assert.Equal("Cached body", tab.ReaderDocument!.Body);
+        Assert.True(tab.ReaderDocument.Stale);
+        Assert.Equal("Refresh failed", tab.ReaderError);
+        Assert.False(tab.ReaderLoading);
+        state.CompleteLinkReaderRequest(refreshed.Tab.Id, refreshRequest);
+    }
+
+    [Fact]
+    public void LinkReader_AccessDeniedRefreshClearsCachedDocument()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var initialRequest = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+        var document = new ChatLinkReaderDocument("Issue 42", null, null, null, "Private cached body", false);
+        Assert.True(state.UpdateLinkReaderTab(opened.Tab.Id, initialRequest, document, null));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, initialRequest);
+
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "gateway");
+        var refreshed = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var refreshRequest = state.BeginLinkReaderRequest(refreshed.Tab.Id)!;
+
+        Assert.True(state.UpdateLinkReaderTab(
+            refreshed.Tab.Id, refreshRequest, null, "This preview is unavailable", clearCachedDocument: true));
+
+        var tab = Assert.Single(state.BrowserTabs);
+        Assert.Null(tab.ReaderDocument);
+        Assert.Equal(reader.Label, tab.Title);
+        Assert.Equal("This preview is unavailable", tab.ReaderError);
+        Assert.False(tab.ReaderLoading);
+        state.CompleteLinkReaderRequest(refreshed.Tab.Id, refreshRequest);
+    }
+
+    [Fact]
+    public void BrowserTabs_EachOwnAPanelSlotAndClosingTheActiveOneSelectsItsNeighbor()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        Assert.True(state.OpenBrowser(new Uri("https://example.com/a"), newTab: true, state.Revision));
+        var first = state.SelectedBrowserTabId!;
+        Assert.True(state.OpenBrowser(new Uri("https://example.com/b"), newTab: true, state.Revision));
+        var second = state.SelectedBrowserTabId!;
+
+        Assert.Equal(
+            [ChatConversationPanelState.BrowserSlot(first), ChatConversationPanelState.BrowserSlot(second)],
+            state.Tabs);
+        state.Select(ChatConversationPanelState.BrowserSlot(first));
+        Assert.Equal(first, state.SelectedBrowserTabId);
+
+        state.Close(ChatConversationPanelState.BrowserSlot(first));
+        Assert.Equal(ChatConversationPanelState.BrowserSlot(second), state.Selected);
+        Assert.Equal(second, state.SelectedBrowserTabId);
+        Assert.Equal(second, Assert.Single(state.BrowserTabs).Id);
+    }
+
+    [Fact]
+    public void BrowserTab_OpenRequestDeduplicatesFragmentsButNavigatesToTheLatestFragment()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var firstUri = new Uri("https://example.com/article?q=1#first");
+        var secondUri = new Uri("https://example.com/article?q=1#second");
+
+        Assert.True(state.OpenBrowser(firstUri, newTab: true, state.Revision));
+        var id = state.SelectedBrowserTabId;
+        Assert.True(state.OpenBrowser(secondUri, newTab: true, state.Revision));
+
+        Assert.Single(state.BrowserTabs);
+        Assert.Equal(id, state.SelectedBrowserTabId);
+        Assert.Equal(secondUri.AbsoluteUri, state.SelectedBrowserTab!.Uri.AbsoluteUri);
+    }
+
+    [Fact]
+    public void BrowserTabs_AreCappedAtTenAndDuplicateUrlsStillReuseExistingTabs()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+
+        for (var index = 0; index < ChatConversationPanelState.MaximumBrowserTabs; index++)
+            Assert.True(state.OpenBrowser(new Uri($"https://example.com/page/{index}"), newTab: true, state.Revision));
+
+        var firstTabId = state.BrowserTabs[0].Id;
+        var duplicate = new Uri("https://example.com/page/0#section");
+        Assert.True(state.OpenBrowser(duplicate, newTab: true, state.Revision));
+        Assert.Equal(firstTabId, state.SelectedBrowserTabId);
+        Assert.Equal(duplicate.AbsoluteUri, state.SelectedBrowserTab!.Uri.AbsoluteUri);
+        Assert.NotNull(state.OpenLinkReader(
+            Reader(), new Uri("https://github.com/openclaw/openclaw/issues/42"), state.Revision));
+        Assert.False(state.OpenBrowser(new Uri("https://example.com/overflow"), newTab: true, state.Revision));
+        Assert.Equal(ChatConversationPanelState.MaximumBrowserTabs + 1, state.BrowserTabs.Count);
+        Assert.Equal(ChatConversationPanelState.MaximumBrowserTabs,
+            state.BrowserTabs.Count(tab => tab.Reader is null));
+    }
+
+    [Fact]
+    public void PopupTabs_AreAlwaysFreshAndShareTheBrowserTabLimit()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var uri = new Uri("https://example.com/popup");
+
+        var first = state.OpenBrowserPopup(uri, state.Revision);
+        var second = state.OpenBrowserPopup(uri, state.Revision);
+
+        Assert.NotNull(first.Tab);
+        Assert.NotNull(second.Tab);
+        Assert.NotEqual(first.Tab!.Id, second.Tab!.Id);
+        Assert.True(first.Tab.OpenedByPopup);
+        Assert.True(second.Tab.OpenedByPopup);
+
+        for (var index = 2; index < ChatConversationPanelState.MaximumBrowserTabs; index++)
+            Assert.NotNull(state.OpenBrowserPopup(new Uri($"https://example.com/popup/{index}"), state.Revision).Tab);
+
+        var overflow = state.OpenBrowserPopup(new Uri("https://example.com/popup/overflow"), state.Revision);
+
+        Assert.Null(overflow.Tab);
+        Assert.True(overflow.TabLimitReached);
+        Assert.Equal(ChatConversationPanelState.MaximumBrowserTabs,
+            state.BrowserTabs.Count(tab => tab.Reader is null));
+    }
+
+    [Fact]
+    public void PopupAssignment_ClearsTransientProvenanceForBrowserHostRestoration()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var uri = new Uri("https://example.com/popup");
+        var popup = state.OpenBrowserPopup(uri, state.Revision).Tab!;
+
+        Assert.True(popup.OpenedByPopup);
+        Assert.True(state.CompleteBrowserPopupAssignment(popup.Id));
+
+        var restored = Assert.Single(state.BrowserTabs);
+        Assert.False(restored.OpenedByPopup);
+        Assert.Equal(uri, restored.Uri);
+        Assert.False(state.CompleteBrowserPopupAssignment(popup.Id));
+    }
+
+    [Fact]
+    public void ReaderTabs_AreCappedAtTenAndDuplicateResourcesStillReuseExistingTabs()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway");
+        var reader = Reader();
+        var firstUri = new Uri("https://github.com/openclaw/openclaw/issues/1");
+        var first = state.OpenLinkReader(reader, firstUri, state.Revision)!;
+
+        for (var index = 2; index <= ChatConversationPanelState.MaximumReaderTabs; index++)
+            Assert.NotNull(state.OpenLinkReader(
+                reader, new Uri($"https://github.com/openclaw/openclaw/issues/{index}"), state.Revision));
+
+        var duplicate = state.OpenLinkReader(
+            reader, new Uri("https://github.com/openclaw/openclaw/issues/1#discussion"), state.Revision);
+
+        Assert.NotNull(duplicate);
+        Assert.Equal(first.Tab.Id, duplicate.Tab.Id);
+        Assert.Null(state.OpenLinkReader(
+            reader,
+            new Uri($"https://github.com/openclaw/openclaw/issues/{ChatConversationPanelState.MaximumReaderTabs + 1}"),
+            state.Revision));
+        Assert.Equal(ChatConversationPanelState.MaximumReaderTabs,
+            state.BrowserTabs.Count(tab => tab.Reader is not null));
+    }
+
+    [Fact]
+    public void BrowserTabsSurviveUnverifiedProfileGapsAndClearOnVerifiedIdentityChange()
+    {
+        var state = new ChatConversationPanelState();
+        var reader = Reader();
+        var uri = new Uri("https://github.com/openclaw/openclaw/issues/42");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true, browserProfileId: "gateway:first-user");
+        Assert.True(state.OpenBrowser(new Uri("https://example.com"), newTab: true, state.Revision));
+        var opened = state.OpenLinkReader(reader, uri, state.Revision)!;
+        var request = state.BeginLinkReaderRequest(opened.Tab.Id)!;
+        var originalTabs = state.BrowserTabs.ToArray();
+
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true);
+
+        Assert.False(state.BrowserProfileVerified);
+        Assert.Equal("gateway:first-user", state.BrowserProfileId);
+        Assert.Equal(originalTabs.Select(tab => tab.Id), state.BrowserTabs.Select(tab => tab.Id));
+        Assert.True(request.IsCancellationRequested);
+        Assert.False(state.BrowserTabs.Single(tab => tab.Id == opened.Tab.Id).ReaderLoading);
+        Assert.False(state.OpenBrowser(new Uri("https://example.org"), newTab: true, state.Revision));
+        state.CompleteLinkReaderRequest(opened.Tab.Id, request);
+
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "gateway:first-user");
+        Assert.True(state.BrowserProfileVerified);
+        Assert.Equal(originalTabs.Select(tab => tab.Id), state.BrowserTabs.Select(tab => tab.Id));
+
+        state.Bind(_provider, "session", 2, 2, 3, [], () => true, browserProfileId: "gateway:second-user");
+        Assert.Empty(state.BrowserTabs);
+        Assert.Empty(state.Tabs);
+    }
+
+    [Fact]
+    public void BrowserOpenDuringProfileRevalidation_WaitsForTheSameVerifiedProfile()
+    {
+        var state = new ChatConversationPanelState();
+        var uri = new Uri("https://example.com/article");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 1, browserProfileId: "gateway:first-user");
+        Assert.True(state.DeferBrowserOpen(uri, state.Revision, 2, 1));
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileIsRefreshing: true);
+
+        Assert.Empty(state.BrowserTabs);
+
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileId: "gateway:first-user");
+
+        Assert.Empty(state.BrowserTabs);
+        Assert.Equal(uri, state.TakeDeferredBrowserOpen());
+        Assert.Null(state.TakeDeferredBrowserOpen());
+        Assert.True(state.BrowserProfileVerified);
+    }
+
+    [Fact]
+    public void BrowserOpenDuringProfileRevalidation_DoesNotReplaceAnEarlierPendingClick()
+    {
+        var state = new ChatConversationPanelState();
+        var firstUri = new Uri("https://example.com/first");
+        var secondUri = new Uri("https://example.com/second");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 1, browserProfileId: "gateway:first-user");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileIsRefreshing: true);
+
+        Assert.True(state.DeferBrowserOpen(firstUri, state.Revision, 2, 1));
+        Assert.False(state.DeferBrowserOpen(secondUri, state.Revision, 2, 1));
+
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileId: "gateway:first-user");
+        Assert.Equal(firstUri, state.TakeDeferredBrowserOpen());
+    }
+
+    [Fact]
+    public void DeferredBrowserOpen_IsClearedWhenTheConversationSessionChanges()
+    {
+        var state = new ChatConversationPanelState();
+        var uri = new Uri("https://example.com/article");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 1, browserProfileId: "gateway:first-user");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileIsRefreshing: true);
+        Assert.True(state.DeferBrowserOpen(uri, state.Revision, 2, 1));
+
+        state.Bind(_provider, "replacement-session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileId: "gateway:first-user");
+
+        Assert.Null(state.TakeDeferredBrowserOpen());
+        Assert.Null(state.TakeDiscardedBrowserOpen());
+    }
+
+    [Fact]
+    public void BrowserOpenDuringInitialProfileRefresh_IsDeferredUntilVerified()
+    {
+        var state = new ChatConversationPanelState();
+        var uri = new Uri("https://example.com/article");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileIsRefreshing: true);
+
+        Assert.True(state.DeferBrowserOpen(uri, state.Revision, 2, 1));
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileId: "gateway:first-user");
+
+        Assert.Equal(uri, state.TakeDeferredBrowserOpen());
+    }
+
+    [Fact]
+    public void DeferredBrowserOpen_IsDiscardedWhenRevalidationChangesTheProfile()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 1, browserProfileId: "gateway:first-user");
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileIsRefreshing: true);
+        Assert.True(state.DeferBrowserOpen(
+            new Uri("https://example.com/article"), state.Revision, 2, 1));
+
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileId: "gateway:replacement-user");
+
+        Assert.Empty(state.BrowserTabs);
+        Assert.True(state.BrowserProfileVerified);
+        Assert.Null(state.TakeDeferredBrowserOpen());
+        Assert.Equal(new Uri("https://example.com/article"), state.TakeDiscardedBrowserOpen());
+        Assert.Null(state.TakeDiscardedBrowserOpen());
+    }
+
+    [Fact]
+    public void RetiredProfile_ClearsBrowserAndReaderTabs()
+    {
+        var state = new ChatConversationPanelState();
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 1, browserProfileId: "gateway:first-user");
+        Assert.True(state.OpenBrowser(new Uri("https://example.com"), newTab: true, state.Revision));
+        Assert.NotNull(state.OpenLinkReader(
+            Reader(), new Uri("https://github.com/openclaw/openclaw/issues/42"), state.Revision));
+
+        state.Bind(_provider, "session", 1, 2, 3, [], () => true,
+            profileRevision: 2, browserProfileIsRetired: true);
+
+        Assert.Empty(state.BrowserTabs);
+        Assert.Empty(state.Tabs);
+        Assert.Null(state.BrowserProfileId);
+        Assert.False(state.BrowserProfileVerified);
+    }
+
+    private static ControlUiLinkReaderDescriptor Reader() =>
+        new("github", "issue", "GitHub issue", null, ["github.com"],
+            "^/[^/]+/[^/]+/issues/[1-9][0-9]*$", "plugins.github.issue", null, null, false, false);
 }

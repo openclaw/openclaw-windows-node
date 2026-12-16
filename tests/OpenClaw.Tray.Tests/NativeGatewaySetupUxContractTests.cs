@@ -572,6 +572,9 @@ public sealed class NativeGatewaySetupUxContractTests
         Assert.Equal(2, host.Split("environment, CliCommandTimeout, \"").Length - 1);
         Assert.Contains("WizardPayloadHelpers.GetNativeTerminalError(payload)", wizard);
         Assert.Contains("ShowError(SetupLogger.Sanitize(nativeError))", wizard);
+        Assert.Matches(
+            @"if \(_nativeSession is null && !string.IsNullOrWhiteSpace\(error\)\)\s*\{\s*var decision = SetupWizardRunner.DecideTerminalWizardError\(",
+            wizard);
         Assert.DoesNotContain("--url", host);
         Assert.DoesNotContain("--latest", host);
         Assert.Contains("new { mode = \"local\", installDaemon = false }", wizard);

@@ -13,7 +13,10 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace OpenClawTray.Chat;
 
-internal sealed record ReactorChatSubagentsProps(IReadOnlyList<ChatThread> Children, ChatConversationPanelState Panels);
+internal sealed record ReactorChatSubagentsProps(
+    IReadOnlyList<ChatThread> Children,
+    ChatConversationPanelState Panels,
+    bool IsIncomplete = false);
 
 /// <summary>Running and finished subagents with status, current activity and elapsed time.</summary>
 internal sealed class ReactorChatSubagents : Component<ReactorChatSubagentsProps>
@@ -58,6 +61,13 @@ internal sealed class ReactorChatSubagents : Component<ReactorChatSubagentsProps
             : VStack(ChatVisuals.BlockGap,
                 Group("Running", L("Chat_Subagents_Running", "Running"), summary.Running),
                 Group("Finished", L("Chat_Run_Finished", "Finished"), summary.Finished));
+        if (Props.IsIncomplete)
+        {
+            content = VStack(ChatVisuals.CompactGap, content,
+                TextBlock(L("Chat_SessionDetails_ChildRosterPartial", "Some subagents may not be shown."))
+                    .TextWrapping(TextWrapping.Wrap).Set(ChatVisuals.StyleSecondaryText)
+                    .Margin(ChatVisuals.DetailHorizontalInset));
+        }
         return Border(ScrollViewer(content.Margin(ChatVisuals.BlockGap))
                 .Set(scroll => scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled)
                 .AutomationId("ChatSubagentsList"))
@@ -161,13 +171,15 @@ internal sealed class ReactorChatSubagents : Component<ReactorChatSubagentsProps
         TextBlock(glyph).FontFamily(FluentIconCatalog.SymbolThemeFontFamily).FontSize(10)
             .Foreground(Theme.Ref(brush));
 
-    private static string StatusText(ChatSubagentStatus status) => status switch
+    internal static string StatusText(ChatSubagentStatus status) => status switch
     {
         ChatSubagentStatus.Queued => L("Chat_Subagents_Queued", "Queued"),
         ChatSubagentStatus.Working => L("Chat_Run_Working", "Working"),
         ChatSubagentStatus.AwaitingAnswer => L("Chat_Run_Answer", "Waiting for your answer"),
-        ChatSubagentStatus.AwaitingApproval => L("Chat_Run_Approval", "Waiting for approval"),
+        ChatSubagentStatus.AwaitingApproval => L("Chat_Subagents_AwaitingApproval", "Waiting for approval"),
         ChatSubagentStatus.AwaitingSubagents => L("Chat_Run_Subagents", "Waiting for subagents"),
+        ChatSubagentStatus.Paused => L("Chat_Subagents_Paused", "Paused"),
+        ChatSubagentStatus.Background => L("Chat_Subagents_Background", "Background"),
         ChatSubagentStatus.Stopped => L("Chat_Subagents_Stopped", "Stopped"),
         ChatSubagentStatus.Failed => L("Chat_Subagents_Failed", "Failed"),
         ChatSubagentStatus.Ended => L("Chat_Run_Finished", "Finished"),

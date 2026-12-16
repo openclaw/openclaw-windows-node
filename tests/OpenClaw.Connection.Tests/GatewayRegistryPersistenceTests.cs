@@ -6,6 +6,33 @@ namespace OpenClaw.Connection.Tests;
 
 public sealed class GatewayRegistryPersistenceTests
 {
+    [Fact]
+    public void TailscaleSignInIsOmittedWhenOffAndSurvivesReload()
+    {
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, "gateways.json");
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new() { Id = "a", Url = "wss://gateway.tail1.ts.net" });
+        registry.Save();
+        // Off writes the row older apps wrote; an old row loads as off.
+        var offJson = File.ReadAllText(path);
+        Assert.DoesNotContain("operatorAuthentication", offJson, StringComparison.OrdinalIgnoreCase);
+
+        registry.UpdateAndSave("a", record => record with
+        {
+            OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
+        });
+        var reloaded = new GatewayRegistry(temp.Path);
+        reloaded.Load();
+        Assert.Equal(OperatorAuthenticationMode.PersonalTailscale, reloaded.GetById("a")?.OperatorAuthentication);
+
+        reloaded.UpdateAndSave("a", record => record with
+        {
+            OperatorAuthentication = OperatorAuthenticationMode.GatewayCredential,
+        });
+        Assert.Equal(offJson, File.ReadAllText(path));
+    }
+
     [Theory]
     [InlineData("endpoint")]
     [InlineData("credential")]

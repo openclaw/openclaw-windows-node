@@ -132,6 +132,36 @@ public sealed class ChatToolRowLinksTests
         Assert.False(ChatToolRowLinks.IsOpenableSubagent(threads, "main", "unknown"));
     }
 
+    [Fact]
+    public void SubagentLinkRequiresItsParentToRemainSelected()
+    {
+        ChatThread[] threads = [new() { Id = "child", Title = "Child", ParentSessionKey = "main", IsSubagent = true }];
+
+        Assert.True(ChatToolRowLinks.IsOpenableSubagent(threads, "main", "main", "child"));
+        Assert.False(ChatToolRowLinks.IsOpenableSubagent(threads, "other", "main", "child"));
+        Assert.False(ChatToolRowLinks.IsOpenableSubagent(threads, null, "main", "child"));
+    }
+
+    [Fact]
+    public void HandoffLinksOpenOnlyDirectUnarchivedChildrenOfTheSelectedParent()
+    {
+        ChatThread[] threads =
+        [
+            new() { Id = "subagent", Title = "Subagent", ParentSessionKey = "main", IsSubagent = true },
+            new() { Id = "ordinary", Title = "Ordinary child", ParentSessionKey = "main" },
+            new() { Id = "archived", Title = "Archived", ParentSessionKey = "main", IsArchived = true },
+            new() { Id = "other-parent", Title = "Other parent", ParentSessionKey = "elsewhere" },
+        ];
+
+        Assert.True(ChatToolRowLinks.IsOpenableHandoffChild(threads, "main", "main", "subagent"));
+        Assert.True(ChatToolRowLinks.IsOpenableHandoffChild(threads, "main", "main", "ordinary"));
+        Assert.False(ChatToolRowLinks.IsOpenableHandoffChild(threads, "main", "main", "archived"));
+        Assert.False(ChatToolRowLinks.IsOpenableHandoffChild(threads, "main", "main", "other-parent"));
+        Assert.False(ChatToolRowLinks.IsOpenableHandoffChild(threads, "elsewhere", "main", "subagent"));
+        Assert.False(ChatToolRowLinks.IsOpenableHandoffChild(threads, "main", "main", "main"));
+        Assert.False(ChatToolRowLinks.IsOpenableHandoffChild(threads, "main", "main", "unknown"));
+    }
+
     [Theory]
     [InlineData("*** Begin Patch\n*** Update File: src/a.cs\n@@\n-x\n+y\n*** End Patch", "src/a.cs")]
     [InlineData("*** Begin Patch\n*** Add File: src/new.cs\n+x\n*** End Patch", "src/new.cs")]

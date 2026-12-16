@@ -27,6 +27,23 @@ public sealed class KeyedMenuRowsTests
     }
 
     [Fact]
+    public void ReorderingAroundFocusedRowNeverRemovesItsContainer()
+    {
+        var rows = new KeyedMenuRows();
+        var items = new System.Collections.ObjectModel.ObservableCollection<object> { new Row("header") };
+        var focused = rows.Sync(items, 1, ["a", "b", "c"], key => new Row(key))[2];
+        items.CollectionChanged += (_, change) =>
+        {
+            if (change.OldItems is { } removed)
+                Assert.DoesNotContain(focused, removed.Cast<object>());
+        };
+        rows.Sync(items, 1, ["c", "a", "b"], key => new Row(key), keepMounted: focused);
+        Assert.Equal(["header", "c", "a", "b"], items.Cast<Row>().Select(row => row.Key));
+        rows.Sync(items, 1, ["a", "b", "c"], key => new Row(key), keepMounted: focused);
+        Assert.Equal(["header", "a", "b", "c"], items.Cast<Row>().Select(row => row.Key));
+    }
+
+    [Fact]
     public void RemovedKey_LeavesTheMenuAndGetsItsOriginalRowWhenItReturns()
     {
         var rows = new KeyedMenuRows();

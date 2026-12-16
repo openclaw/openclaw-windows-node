@@ -53,16 +53,21 @@ public sealed partial class GatewayFixtureUiTests
             await verificationRequested.Task.WaitAsync(TimeSpan.FromSeconds(30));
             await WaitUiAsync(run, () => FindText(run, "Finishing setup") is { Current.IsOffscreen: false },
                 "restart progress while synthetic model verification is held");
-            var progressWindow = Assert.Single(AppWindows(run), window =>
-                window.FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ProgressBar))
-                    is { Current.IsOffscreen: false });
+            static AutomationElement? ProgressBarOf(AutomationElement window) => window.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ProgressBar)) is { Current.IsOffscreen: false } bar
+                ? bar : null;
+            // The progress window is new, so find and capture its controls in one poll.
+            await WaitUiAsync(run, () =>
+            {
+                if (FindText(run, "Finishing setup") is not { } title ||
+                    AppWindows(run).SingleOrDefault(window => ProgressBarOf(window) is not null) is not { } progressWindow ||
+                    ProgressBarOf(progressWindow) is not { } progress)
+                    return false;
+                OwnedWindowCapture.Save(run, progressWindow, "00-restart-verification-progress.png", title, progress);
+                return true;
+            }, "restart progress captured");
             Assert.Null(FindById(run, "ChatComposerInput"));
             Assert.Null(FindText(run, "Welcome to OpenClaw"));
-            OwnedWindowCapture.Save(run, progressWindow, "00-restart-verification-progress.png",
-                FindText(run, "Finishing setup")!,
-                progressWindow.FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ProgressBar)));
             releaseVerification.Set();
             await WaitVerifiedChatAsync(run);
             await WaitUiAsync(run, () => !AppWindows(run).Any(window => window.Current.Name == "Finishing setup"),
@@ -80,18 +85,19 @@ public sealed partial class GatewayFixtureUiTests
             var initial = await run.InvokeAsync("app.chat.snapshot", new { threadId = GatewayScenario.MainSessionKey });
             var connectionCount = run.Gateway.ConnectionCount;
             const string draft = "Keep this unsent draft through setup chat recovery";
-            ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(draft);
-            CaptureWarningState(run, "01-bound-verified-chat.png", null);
+            ((ValuePattern)(await WaitForElementByIdAsync(run, "ChatComposerInput", "composer for draft"))
+                .GetCurrentPattern(ValuePattern.Pattern)).SetValue(draft);
+            await CaptureWarningStateAsync(run, "01-bound-verified-chat.png", null);
 
             await run.Gateway.CloseConnectionsAsync();
             await WaitUiAsync(run, () => FindText(run, UnavailableWarning) is { Current.IsOffscreen: false },
                 "actual connection loss warning");
-            CaptureWarningState(run, "02-connection-unavailable.png", UnavailableWarning);
+            await CaptureWarningStateAsync(run, "02-connection-unavailable.png", UnavailableWarning);
             await WaitVerifiedChatAsync(run);
             Assert.True(run.Gateway.ConnectionCount > connectionCount);
-            Assert.Equal(draft,
-                ((ValuePattern)FindById(run, "ChatComposerInput")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
-            CaptureWarningState(run, "03-automatic-recovery.png", null);
+            Assert.Equal(draft, ((ValuePattern)(await WaitForElementByIdAsync(run, "ChatComposerInput", "recovered composer"))
+                .GetCurrentPattern(ValuePattern.Pattern)).Current.Value);
+            await CaptureWarningStateAsync(run, "03-automatic-recovery.png", null);
             var recovered = await run.InvokeAsync("app.chat.snapshot", new { threadId = GatewayScenario.MainSessionKey });
 
             // Change only the disposable persisted signing identity, not the connected
@@ -104,18 +110,18 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => FindText(run, AuthorityWarning) is { Current.IsOffscreen: false },
                 "genuine persisted identity mismatch after reconnect");
             Assert.Null(FindById(run, "ChatComposerInput"));
-            CaptureWarningState(run, "04-authority-blocked.png", AuthorityWarning);
-            Invoke(FindById(run, "ChatNativeSetupCheckAgain")!);
+            await CaptureWarningStateAsync(run, "04-authority-blocked.png", AuthorityWarning);
+            await InvokeWhenEnabledAsync(run, "ChatNativeSetupCheckAgain", "Check again");
             await Task.Delay(350);
             Assert.NotNull(FindText(run, AuthorityWarning));
             Assert.Null(FindById(run, "ChatComposerInput"));
-            CaptureWarningState(run, "05-recheck-remains-blocked.png", AuthorityWarning);
+            await CaptureWarningStateAsync(run, "05-recheck-remains-blocked.png", AuthorityWarning);
 
             await run.InvokeAsync("app.navigate", new { page = "workspace:notifications" });
             await run.InvokeAsync("app.navigate", new { page = "chat" });
             await WaitUiAsync(run, () => FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false } &&
                 FindById(run, "ChatNativeSetupError") is null, "ordinary navigation clearing obsolete bound warning");
-            CaptureWarningState(run, "06-ordinary-navigation.png", null);
+            await CaptureWarningStateAsync(run, "06-ordinary-navigation.png", null);
             await File.WriteAllTextAsync(Path.Combine(run.ArtifactsDirectory, "warning-proof.json"),
                 JsonSerializer.Serialize(new
                 {
@@ -194,23 +200,26 @@ public sealed partial class GatewayFixtureUiTests
             RenderConsumedHistory(run, GatewayScenario.MainSessionKey) &&
             IsVisibleInTimeline(run, GatewayScenario.MainSentinel), "verified main session visible with no warning");
 
-    private static void CaptureWarningState(GatewayFixtureRun run, string name, string? warning)
+    private static async Task CaptureWarningStateAsync(GatewayFixtureRun run, string name, string? warning)
     {
-        var window = AppWindows(run).Single(candidate => candidate.FindFirst(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.AutomationIdProperty, "WorkspaceNavHome")) is not null);
         if (warning is null)
-        {
             Assert.Null(FindById(run, "ChatNativeSetupError"));
-            if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") == "1")
-                OwnedWindowCapture.Save(run, window, name, FindById(run, "ChatComposerInput")!);
+        if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") == "1")
+            // Find and capture in one poll, so a replaced peer is observed again.
+            await WaitUiAsync(run, () =>
+            {
+                AutomationElement?[] asserted = warning is null
+                    ? [FindById(run, "ChatComposerInput")]
+                    : [FindText(run, warning), FindById(run, "ChatNativeSetupCheckAgain")];
+                if (asserted.Contains(null) || AppWindows(run).SingleOrDefault(candidate => candidate.FindFirst(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "WorkspaceNavHome")) is not null) is not { } window)
+                    return false;
+                OwnedWindowCapture.Save(run, window, name, asserted.OfType<AutomationElement>().ToArray());
+                return true;
+            }, "captured " + name);
+        if (warning is null)
             Assert.Null(FindById(run, "ChatNativeSetupError"));
-        }
         else
-        {
-            if (Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS") == "1")
-                OwnedWindowCapture.Save(run, window, name, FindText(run, warning)!,
-                    FindById(run, "ChatNativeSetupCheckAgain")!);
             Assert.NotNull(FindText(run, warning));
-        }
     }
 }

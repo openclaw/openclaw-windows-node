@@ -107,6 +107,18 @@ internal static class ChatToolRowLinks
         key != parentSession && threads.Any(thread => thread.IsSubagent && !thread.IsArchived &&
             thread.ParentSessionKey == parentSession && string.Equals(thread.Id, key, StringComparison.Ordinal));
 
+    internal static bool IsOpenableSubagent(
+        IEnumerable<ChatThread> threads, string? selectedParentSession, string parentSession, string key) =>
+        string.Equals(selectedParentSession, parentSession, StringComparison.Ordinal) &&
+        IsOpenableSubagent(threads, parentSession, key);
+
+    /// <summary>A direct, unarchived child of the selected handoff parent.</summary>
+    internal static bool IsOpenableHandoffChild(
+        IEnumerable<ChatThread> threads, string? selectedParentSession, string parentSession, string key) =>
+        string.Equals(selectedParentSession, parentSession, StringComparison.Ordinal) &&
+        key != parentSession && threads.Any(thread => !thread.IsArchived &&
+            thread.ParentSessionKey == parentSession && string.Equals(thread.Id, key, StringComparison.Ordinal));
+
     // Display sanitization escapes invisible characters, joins duplicates with a newline, cuts long values
     // and masks secrets (short ones as "***", long ones as "first6…last4", PEM blocks with "…redacted…");
     // any of those would request a different file than the tool used.

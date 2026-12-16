@@ -128,6 +128,9 @@ internal static class ThemeResourceProjection
 
             ["ChatComposerBrush"] = p.ComposerFill,
             ["ChatCardBrush"] = p.Card,
+            ["ChatTaskCardBrush"] = p.Card,
+            ["ChatTaskPathBrush"] = p.Surface,
+            ["ChatTaskPromptBrush"] = p.Content,
             ["ChatStrokeBrush"] = p.Border,
             ["ChatTextBrush"] = p.Text,
             ["ChatStrongTextBrush"] = p.TextStrong,

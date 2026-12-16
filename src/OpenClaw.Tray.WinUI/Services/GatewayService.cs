@@ -73,7 +73,8 @@ internal sealed class GatewayService
         _state.AgentsListUnsupported = newClient?.IsAgentsListUnsupported ?? false;
 
         // Clear service-level caches on actual client swap
-        if (!ReferenceEquals(oldClient, newClient))
+        var swapped = !ReferenceEquals(oldClient, newClient);
+        if (swapped)
         {
             _agentIdentityRevision++;
             _state.AgentsList = null;
@@ -84,8 +85,36 @@ internal sealed class GatewayService
             _lastSessionSwitch = DateTime.MinValue;
         }
 
-        if (newClient != null)
-            SubscribeAll(newClient);
+        if (newClient == null)
+            return;
+
+        SubscribeAll(newClient);
+
+        // The connection manager announces a new client before connecting it, but the swap
+        // reaches this UI-thread method through the dispatcher. If the client finished its
+        // handshake first, its post-handshake snapshot and Connected status were published with
+        // no subscriber, and nothing republishes them until the next change. Fetch them again.
+        if (swapped && newClient.IsConnectedToGateway)
+        {
+            _state.AuthFailureMessage = null;
+            _ = RequestConnectedSnapshotAsync(newClient);
+        }
+    }
+
+    private static async Task RequestConnectedSnapshotAsync(IOperatorGatewayClient client)
+    {
+        try
+        {
+            await client.RequestNodesAsync();
+            await client.CheckHealthAsync();
+            await client.RequestSessionsAsync();
+            await client.RequestUsageAsync();
+            await client.RequestAgentsListAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"[GatewayService] Snapshot refresh after a late client attach failed: {ex.Message}");
+        }
     }
 
     // ── Dispatcher helper ───────────────────────────────────────────────

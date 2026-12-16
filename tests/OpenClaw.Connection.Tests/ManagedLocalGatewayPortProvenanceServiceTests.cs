@@ -68,11 +68,12 @@ public class ManagedLocalGatewayPortProvenanceServiceTests
         Assert.Equal(
             ["-d", "OpenClawE2E-test", "--", "bash", "-s"],
             probe.StartInfo.ArgumentList);
-        Assert.Contains("pid=$(systemctl", probe.StandardInput, StringComparison.Ordinal);
+        Assert.Contains("systemctl --user show openclaw-gateway -p MainPID -p ControlGroup",
+            probe.StandardInput, StringComparison.Ordinal);
         Assert.Contains("ss -ltnp", probe.StandardInput, StringComparison.Ordinal);
         Assert.DoesNotContain("ss -4", probe.StandardInput, StringComparison.Ordinal);
         Assert.DoesNotContain("ss -6", probe.StandardInput, StringComparison.Ordinal);
-        Assert.Contains("pid=$pid,", probe.StandardInput, StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', probe.StandardInput);
         Assert.DoesNotContain("$pid", string.Join(" ", probe.StartInfo.ArgumentList), StringComparison.Ordinal);
     }
 
@@ -253,7 +254,7 @@ public class ManagedLocalGatewayPortProvenanceServiceTests
         var result = service.Inspect(ManagedRecord());
 
         Assert.Equal(GatewayEndpointProvenanceKind.UnknownListener, result.Kind);
-        Assert.Contains("does not report its systemd gateway MainPID owning port", result.Detail);
+        Assert.Contains("does not report its systemd gateway service owning port", result.Detail);
         Assert.Equal(
             GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening,
             result.FailureReason);

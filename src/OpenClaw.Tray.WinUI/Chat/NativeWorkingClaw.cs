@@ -39,6 +39,8 @@ internal sealed class NativeWorkingClaw : Control
 
     public NativeWorkingClaw()
     {
+        // A decorative glyph: as a default Control it would be an invisible Tab stop before the status it marks.
+        IsTabStop = false;
         Template = (ControlTemplate)Application.Current.Resources["ChatWorkingClawTemplate"];
         var body = Shape(ChatWorkingClawMotion.BodyPath);
         var jaw = Shape(ChatWorkingClawMotion.JawPath);

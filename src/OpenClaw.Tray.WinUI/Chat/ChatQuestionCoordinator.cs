@@ -3,9 +3,10 @@ using OpenClawTray.Services;
 
 namespace OpenClawTray.Chat;
 
+// LocallyExpired: the local deadline passed, but the Gateway outcome is still unknown.
 internal sealed record ChatQuestionPrompt(
     GatewayQuestionRequest Request, bool Submitting = false, string? Error = null,
-    bool NeedsRefresh = false, long Revision = 0, bool AwaitingResolution = false);
+    bool NeedsRefresh = false, long Revision = 0, bool AwaitingResolution = false, bool LocallyExpired = false);
 internal sealed record ChatQuestionSnapshot(IReadOnlyList<ChatQuestionPrompt> Prompts, bool Connected, string? Error);
 
 /// <summary>
@@ -15,6 +16,11 @@ internal sealed record ChatQuestionSnapshot(IReadOnlyList<ChatQuestionPrompt> Pr
 /// </summary>
 internal sealed class ChatQuestionCoordinator : IDisposable
 {
+    internal const string ReadError = "An agent question could not be read. Open web chat to respond.";
+    private const string UnconfirmedError = "The answer was not confirmed. Checking its status.";
+    private const int MaxRetryShift = 2;
+    // Consecutive failed reads before the checking notice becomes a read error.
+    private const int FailuresBeforeNotice = 3;
     private readonly IChatQuestionGateway _gateway;
     private readonly TimeProvider _clock;
     private readonly object _gate = new();
@@ -24,6 +30,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     private ITimer? _retry;
     private Task? _refreshTask;
     private int _retryAttempt;
+    private int _failedRefreshes;
     private long _retryVersion;
     private long _generation;
     private long _revision;
@@ -91,6 +98,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     private async Task RefreshCoreAsync(long generation, long revision, TaskCompletionSource completion)
     {
         var complete = false;
+        var retryAllowed = true;
+        var read = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             var result = await _gateway.ListQuestionsAsync().ConfigureAwait(false);
@@ -102,6 +111,18 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 _error = null;
                 if (!result.IsSupported)
                 {
+                    foreach (var (id, prompt) in _prompts.ToArray())
+                    {
+                        if (!prompt.NeedsRefresh || prompt.Submitting)
+                            continue;
+                        // Polling stops. A local expiry becomes bounded history whose outcome stays unconfirmed.
+                        _prompts[id] = prompt with
+                        {
+                            Error = ReadError, NeedsRefresh = !prompt.LocallyExpired || prompt.AwaitingResolution,
+                        };
+                    }
+                    Trim();
+                    retryAllowed = false;
                     complete = true;
                     return;
                 }
@@ -109,29 +130,23 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 foreach (var request in result.Questions)
                     if (!_prompts.TryGetValue(request.Id, out var prior) || prior.Revision <= revision)
                         Store(request, recovered: true);
-                var listed = result.Questions.Select(request => request.Id).ToHashSet(StringComparer.Ordinal);
+                read.UnionWith(result.Questions.Select(request => request.Id));
                 missing = _prompts.Values
-                    .Where(prompt => (prompt.Request.Status == "pending" || prompt.NeedsRefresh) && prompt.Revision <= revision
-                        && !listed.Contains(prompt.Request.Id))
+                    .Where(prompt => (prompt.Request.Status == "pending" || prompt.NeedsRefresh || prompt.LocallyExpired)
+                        && prompt.Revision <= revision
+                        && !read.Contains(prompt.Request.Id))
                     .Select(prompt => prompt.Request.Id).ToArray();
             }
             Notify();
             var recovered = await Task.WhenAll(missing.Select(id =>
                 RecoverQuestionAsync(id, generation, revision))).ConfigureAwait(false);
-            lock (_gate)
-                complete = recovered.All(success => success)
-                    && !_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
+            read.UnionWith(missing.Where((_, index) => recovered[index]));
+            complete = recovered.All(success => success);
         }
         catch (Exception ex)
         {
+            // Recovery retries automatically while connected, so a failed read is not a user action.
             Logger.Warn($"[ChatQuestions] Recovery failed: {ex.GetType().Name}");
-            lock (_gate)
-            {
-                if (!Current(generation))
-                    return;
-                _error = "Questions could not be refreshed. Retry or open web chat.";
-            }
-            Notify();
         }
         finally
         {
@@ -139,10 +154,19 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             {
                 if (Current(generation) && ReferenceEquals(_refreshTask, completion.Task))
                 {
-                    _refreshTask = null;
                     if (complete)
+                        _failedRefreshes = 0;
+                    else if (++_failedRefreshes >= FailuresBeforeNotice)
+                        foreach (var (id, prompt) in _prompts.ToArray())
+                            // A question this refresh read is not unread. Local expiry is not a read.
+                            if (prompt is { NeedsRefresh: true, Submitting: false, AwaitingResolution: false }
+                                && !read.Contains(id))
+                                _prompts[id] = prompt with { Error = ReadError };
+                    var needsRecovery = _prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
+                    _refreshTask = null;
+                    if (complete && !needsRecovery)
                         _retryAttempt = 0;
-                    else
+                    else if (retryAllowed)
                         ScheduleRetryLocked(generation);
                 }
             }
@@ -182,11 +206,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 if (!Current(generation))
                     return true;
                 if (_prompts.TryGetValue(id, out var prior) && prior.Revision <= revision)
-                    _prompts[id] = prior with
-                    {
-                        NeedsRefresh = true,
-                        Error = "Questions could not be refreshed. Retry or open web chat.",
-                    };
+                    _prompts[id] = prior with { NeedsRefresh = true };
             }
             return false;
         }
@@ -196,11 +216,13 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         }
     }
 
+    // Matches the web Control UI: retry after 1, 2 and 4 seconds, then every 4 seconds while connected.
     private void ScheduleRetryLocked(long generation)
     {
-        if (!Current(generation) || _retry is not null || _retryAttempt >= 3)
+        if (!Current(generation) || _retry is not null)
             return;
-        var delay = TimeSpan.FromSeconds(1 << _retryAttempt++);
+        var delay = TimeSpan.FromSeconds(1 << _retryAttempt);
+        _retryAttempt = Math.Min(_retryAttempt + 1, MaxRetryShift);
         var version = ++_retryVersion;
         _retry = _clock.CreateTimer(_ =>
         {
@@ -212,6 +234,16 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             }
             _ = RefreshAsync(resetRetry: false);
         }, null, delay, Timeout.InfiniteTimeSpan);
+    }
+
+    // An in-flight refresh re-arms from its own completion check.
+    private void ArmRecoveryLocked()
+    {
+        if (_retry is not null || _refreshTask is not null
+            || !_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting))
+            return;
+        _retryAttempt = 0;
+        ScheduleRetryLocked(_generation);
     }
 
     private void CancelRetryLocked()
@@ -236,7 +268,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 return;
             if (!_connected || prompt.Request.ExpiresAtMs <= _clock.GetUtcNow().ToUnixTimeMilliseconds())
             {
-                _prompts[id] = prompt with { Error = "This question is expired or disconnected. Refresh before answering." };
+                _prompts[id] = prompt with { Error = "This question is expired or disconnected." };
                 generation = -1;
             }
             else
@@ -283,7 +315,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 _prompts[id] = prompt with
                 {
                     Submitting = false, NeedsRefresh = true, AwaitingResolution = true, Revision = revision,
-                    Error = "This question is being resolved. Refresh to check its status.",
+                    Error = "This question is being resolved. Checking its status.",
                 };
             }
             Notify();
@@ -295,16 +327,28 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     ScheduleRetryLocked(generation);
                 }
         }
+        // Nothing was written in either case, so a local expiry no longer has an uncertain answer.
         catch (GatewayQuestionInvalidAnswerException)
         {
             lock (_gate)
-                if (Current(generation) && !_resolved.ContainsKey(id)
-                    && _prompts.TryGetValue(id, out var prompt) && prompt.Request.Status == "pending")
-                    _prompts[id] = prompt with
-                    {
-                        Submitting = false, NeedsRefresh = false, Revision = ++_revision,
-                        Error = "Choose a valid answer for each question.",
-                    };
+                if (Current(generation) && !_resolved.ContainsKey(id) && _prompts.TryGetValue(id, out var prompt))
+                    _prompts[id] = prompt.Request.Status != "pending" ? prompt with { AwaitingResolution = false }
+                        : prompt with
+                        {
+                            Submitting = false, NeedsRefresh = false, AwaitingResolution = false, Revision = ++_revision,
+                            Error = "Choose a valid answer for each question.",
+                        };
+        }
+        catch (GatewayRequestNotSentException)
+        {
+            lock (_gate)
+                if (Current(generation) && _prompts.TryGetValue(id, out var prompt))
+                    _prompts[id] = prompt.Request.Status != "pending" ? prompt with { AwaitingResolution = false }
+                        : prompt with
+                        {
+                            Submitting = false, AwaitingResolution = false, Revision = ++_revision,
+                            Error = "Could not submit your answer. Try again.",
+                        };
         }
         catch (Exception ex)
         {
@@ -313,13 +357,16 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             {
                 if (!Current(generation))
                     return;
-                if (_prompts.TryGetValue(id, out var prompt) && prompt.Request.Status == "pending")
+                // A local expiry during the request leaves the answer just as unconfirmed.
+                if (_prompts.TryGetValue(id, out var prompt)
+                    && (prompt.Request.Status == "pending" || prompt.AwaitingResolution))
                     _prompts[id] = prompt with
                     {
                         Submitting = false,
                         NeedsRefresh = true,
+                        AwaitingResolution = true,
                         Revision = ++_revision,
-                        Error = "The answer was not confirmed. Refresh to check its status before retrying.",
+                        Error = UnconfirmedError,
                     };
                 _retryAttempt = 0;
                 ScheduleRetryLocked(generation);
@@ -344,6 +391,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 Store(request);
             else
                 Resolve(evt.Id, evt.Status);
+            ArmRecoveryLocked();
         }
         Notify();
     }
@@ -355,17 +403,22 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             request = request with { Status = terminal.Status };
         else if (request.Status != "pending")
             _resolved[request.Id] = (request.Status, _revision + 1);
-        // ALREADY_TERMINAL also covers in-flight or unknown Gateway commits.
+        var locallyExpired = request.Status == "pending"
+            && request.ExpiresAtMs <= _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        // ALREADY_TERMINAL and a local expiry during submission both leave a Gateway commit unknown.
         // A pending read cannot make that answer safe to submit again.
-        var awaitingResolution = request.Status == "pending" && previous?.AwaitingResolution == true;
-        if (request.ExpiresAtMs <= _clock.GetUtcNow().ToUnixTimeMilliseconds() && request.Status == "pending")
+        var awaitingResolution = request.Status == "pending"
+            && (previous?.AwaitingResolution == true || (locallyExpired && previous?.Submitting == true));
+        if (locallyExpired)
             request = request with { Status = "expired" };
         var pending = request.Status == "pending";
         _prompts[request.Id] = new(request,
             Submitting: pending && previous?.Submitting == true,
-            Error: pending && (!recovered || awaitingResolution) ? previous?.Error : null,
-            NeedsRefresh: awaitingResolution || (pending && !recovered && previous?.NeedsRefresh == true),
-            Revision: ++_revision, AwaitingResolution: awaitingResolution);
+            Error: (pending && !recovered) || awaitingResolution ? previous?.Error : null,
+            // A pending read past the local deadline waits for the Gateway's own expiry.
+            NeedsRefresh: locallyExpired || awaitingResolution
+                || (pending && !recovered && previous?.NeedsRefresh == true),
+            Revision: ++_revision, AwaitingResolution: awaitingResolution, LocallyExpired: locallyExpired);
         Trim();
     }
 
@@ -377,7 +430,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             _prompts[id] = prompt with
             {
                 Request = prompt.Request with { Status = status }, Submitting = false,
-                NeedsRefresh = false, AwaitingResolution = false, Error = null, Revision = _revision,
+                NeedsRefresh = false, AwaitingResolution = false, LocallyExpired = false,
+                Error = null, Revision = _revision,
             };
         Trim();
     }
@@ -386,7 +440,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     {
         while (_resolved.Count > 256)
             _resolved.Remove(_resolved.MinBy(pair => pair.Value.Revision).Key);
-        foreach (var prompt in _prompts.Values.Where(prompt => prompt.Request.Status != "pending")
+        foreach (var prompt in _prompts.Values.Where(prompt => prompt.Request.Status != "pending"
+                     && !prompt.NeedsRefresh && !prompt.AwaitingResolution)
                      .OrderByDescending(prompt => prompt.Request.CreatedAtMs).Skip(3).ToArray())
             _prompts.Remove(prompt.Request.Id);
     }
@@ -401,11 +456,15 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             CancelRetryLocked();
             _refreshTask = null;
             _retryAttempt = 0;
+            _failedRefreshes = 0;
             _connected = status == ConnectionStatus.Connected;
             foreach (var pair in _prompts.ToArray())
                 _prompts[pair.Key] = pair.Value with
                 {
-                    Submitting = false, NeedsRefresh = pair.Value.Request.Status == "pending",
+                    Submitting = false,
+                    NeedsRefresh = pair.Value.Request.Status == "pending" || pair.Value.LocallyExpired,
+                    // A reply that could settle an uncertain answer is lost with this connection.
+                    Error = pair.Value.AwaitingResolution ? pair.Value.Error ?? UnconfirmedError : pair.Value.Error,
                     Revision = ++_revision,
                 };
         }
@@ -420,7 +479,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         {
             if (_disposed)
                 return;
-            _error = "An agent question could not be read. Refresh or open web chat to respond.";
+            _error = ReadError;
             ScheduleRetryLocked(_generation);
         }
         Notify();
@@ -439,14 +498,20 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                     || pair.Value.Request.ExpiresAtMs > _clock.GetUtcNow().ToUnixTimeMilliseconds())
                     continue;
                 // Local clock expiry is not an authoritative terminal tombstone.
+                // Submit-time errors no longer apply; uncertain answers and unread questions keep their notice.
+                // An answer still in flight is uncertain until its reply or a Gateway read settles it.
                 _prompts[pair.Key] = pair.Value with
                 {
                     Request = pair.Value.Request with { Status = "expired" },
-                    Submitting = false, Revision = ++_revision,
+                    Submitting = false, NeedsRefresh = true, LocallyExpired = true, Revision = ++_revision,
+                    AwaitingResolution = pair.Value.AwaitingResolution || pair.Value.Submitting,
+                    Error = pair.Value.AwaitingResolution || pair.Value.Error == ReadError ? pair.Value.Error : null,
                 };
                 changed = true;
             }
             Trim();
+            if (changed)
+                ArmRecoveryLocked();
             _expiry?.Change(TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
         }
         if (changed)

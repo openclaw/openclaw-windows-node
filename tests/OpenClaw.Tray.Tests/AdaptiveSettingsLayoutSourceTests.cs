@@ -59,7 +59,7 @@ public sealed class AdaptiveSettingsLayoutSourceTests
         Assert.DoesNotMatch(@"(?<!\w)Width\s*=\s*(?:200|250|300|350)\b", source);
         Assert.Contains("MaxWidth = 350", source);
         Assert.DoesNotMatch(@"MaxWidth\s*=\s*350,\s*HorizontalAlignment\s*=\s*HorizontalAlignment\.Stretch", source);
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source,
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(source,
             @"MaxWidth\s*=\s*350,\s*HorizontalAlignment\s*=\s*HorizontalAlignment\.Left").Count);
     }
 

@@ -36,8 +36,14 @@ public sealed class GatewayThemeBrandingTests(UIThreadFixture ui, ITestOutputHel
             var mark = new BrandMark { MarkSize = 24 };
             try
             {
-                host.Mount(_ => Component<ReactorRunProgress, ReactorRunProgressProps>(new(new(
-                    DateTimeOffset.UtcNow.AddSeconds(-5), null, "Working", true, false))));
+                var working = new ChatRunProgressPresentation(DateTimeOffset.UtcNow.AddSeconds(-5), null, "Working", true, false);
+                Action<ChatRunProgressPresentation>? setProgress = null;
+                host.Mount(context =>
+                {
+                    var (progress, update) = context.UseState(working);
+                    setProgress = update;
+                    return Component<ReactorRunProgress, ReactorRunProgressProps>(new(progress));
+                });
                 mark.VerticalAlignment = VerticalAlignment.Center;
                 // The proof frame shows the applied theme's dark canvas behind the mark and indicator.
                 var panel = (Border)Microsoft.UI.Xaml.Markup.XamlReader.Load(
@@ -93,9 +99,17 @@ public sealed class GatewayThemeBrandingTests(UIThreadFixture ui, ITestOutputHel
                 Assert.True(applicator.Apply(Branded("none")));
                 await WaitForIndicatorAsync(host, null);
                 // Without a glyph the status line still says what is happening.
-                Assert.StartsWith("Working", StatusLabel(host).Text);
+                var status = StatusLabel(host);
+                Assert.Equal(Visibility.Visible, status.Visibility);
+                Assert.Equal("Working", status.Text);
                 await OnboardingArtworkRenderingTests.SaveProofAsync(panel, "branding-plugin-no-indicator", output);
 
+                setProgress!(new(null, null, "Waiting for subagents", Active: false, Waiting: true));
+                await TestSupport.WaitForRenderedConditionAsync(() => StatusLabel(host).Text == "Waiting for subagents",
+                    "waiting phase rendered without a start time or usage");
+                Assert.Equal(Visibility.Visible, StatusLabel(host).Visibility);
+
+                setProgress(working);
                 Assert.True(applicator.Apply(null));
                 await WaitForIndicatorAsync(host, "ChatRunProgressClaw");
                 Assert.False(mark.ShowsThemeMark);

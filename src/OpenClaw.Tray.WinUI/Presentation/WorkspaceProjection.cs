@@ -8,7 +8,8 @@ namespace OpenClawTray.Presentation;
 
 internal sealed record WorkspaceAgent(string Id, string Name, string? LatestSessionKey, string? Emoji = null, string? AvatarUrl = null);
 internal sealed record WorkspaceSession(string Key, string Title, string? AgentId,
-    bool IsPinned = false, bool IsUnread = false, bool IsArchived = false, bool IsWorking = false);
+    bool IsPinned = false, bool IsUnread = false, bool IsArchived = false, bool IsWorking = false,
+    bool IsAwaitingAnswer = false, bool IsQueued = false, bool HasRunError = false, string? Icon = null);
 
 internal sealed class WorkspaceAgentSelection
 {
@@ -131,7 +132,8 @@ internal static class WorkspaceProjection
     }
 
     public static IReadOnlyList<WorkspaceSession> Sessions(IEnumerable<SessionInfo> source, string? agentId,
-        WorkspaceSessionOrder order, string? mainSessionKey = null)
+        WorkspaceSessionOrder order, string? mainSessionKey = null,
+        IReadOnlyList<ChatQuestionPrompt>? questionPrompts = null)
     {
         var rows = source.ToArray();
         var homeKey = HomeSessionKey(rows, agentId, mainSessionKey);
@@ -140,7 +142,7 @@ internal static class WorkspaceProjection
             .OrderByDescending(s => s.Pinned)
             .ThenByDescending(s => s.Pinned ? s.PinnedAt ?? 0 : 0)
             .ToArray();
-        return Project(sessions).Where(session => session.Key != homeKey).ToArray();
+        return Project(sessions, questionPrompts).Where(session => session.Key != homeKey).ToArray();
     }
 
     // The active sidebar hides archived rows; Settings archives must never
@@ -151,11 +153,25 @@ internal static class WorkspaceProjection
                 !SessionDisplayResolver.IsBackground(session) &&
                 (agentId is null || string.Equals(SessionDisplayResolver.Resolve(session).AgentId, agentId, StringComparison.Ordinal)));
 
-    private static IReadOnlyList<WorkspaceSession> Project(SessionInfo[] sessions)
+    private static IReadOnlyList<WorkspaceSession> Project(
+        SessionInfo[] sessions, IReadOnlyList<ChatQuestionPrompt>? questionPrompts = null)
     {
         var titles = SessionTitleFormatter.FormatUnique(sessions);
-        return sessions.Select((session, index) => new WorkspaceSession(
-            session.Key, titles[index], SessionDisplayResolver.Resolve(session).AgentId,
-            session.Pinned, session.Unread, false, SessionRunState.IsWorking(session))).ToArray();
+        return sessions.Select((session, index) =>
+        {
+            var agentId = SessionDisplayResolver.Resolve(session).AgentId;
+            var ownRun = SessionRunState.IsWorking(session);
+            var childRun = session.HasActiveSubagentRun == true;
+            return new WorkspaceSession(
+                session.Key, titles[index], agentId,
+                session.Pinned, session.Unread, false, ownRun || childRun, AwaitsAnswer(session.Key, agentId, questionPrompts),
+                IsQueued: ownRun && !childRun && string.Equals(session.Status, "queued", StringComparison.OrdinalIgnoreCase),
+                HasRunError: SessionRunState.GetDisplayState(session) == SessionDisplayState.NeedsAttention,
+                Icon: SessionAppearance.NormalizeIcon(session.Icon));
+        }).ToArray();
     }
+
+    internal static bool AwaitsAnswer(string key, string? agentId, IReadOnlyList<ChatQuestionPrompt>? prompts) =>
+        prompts?.Any(prompt => prompt.Request.Status == "pending" && !string.IsNullOrWhiteSpace(prompt.Request.SessionKey)
+            && ChatQuestionCoordinator.Matches(prompt.Request, key, agentId)) == true;
 }

@@ -374,7 +374,7 @@ teardown or uninstall: the remaining state may be needed for recovery.
 3. **Remove only the approved installed apps.** Use `Remove-AppxPackage -Package
    <exact-PackageFullName> -ErrorAction Stop` for the current user, Gateway before
    Companion. For Win32, run the reviewed registered uninstaller interactively;
-   silent Inno uninstall can remove WSL without a separate prompt. Wait for actual
+   silent Inno uninstall from an earlier release (v2026.11.3 and older, or pre-releases up to v2026.11.12-alpha.1) removes WSL without a prompt. Wait for actual
    unregistration, not just launcher exit, since Inno can hand off to a temp
    process. Cancellation, timeout, or a remaining registration is not success.
    Let Windows remove package data; never manually delete WindowsApps or Packages

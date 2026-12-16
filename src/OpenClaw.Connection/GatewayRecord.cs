@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace OpenClaw.Connection;
 
 /// <summary>
@@ -54,10 +56,33 @@ public sealed record GatewayRecord
     public int? BrowserControlPort { get; init; }
 
     /// <summary>
+    /// How the operator (chat and Dashboard) signs in. <see cref="OperatorAuthenticationMode.PersonalTailscale"/>
+    /// never sends <see cref="SharedGatewayToken"/> for the operator, so a Gateway reached through
+    /// Tailscale Serve admits the verified Tailscale person instead of the shared owner. The node
+    /// connection is unchanged. Omitted from gateways.json when off, so older apps read the row as before.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public OperatorAuthenticationMode OperatorAuthentication { get; init; }
+
+    /// <summary>The shared token the operator may use; null when the operator signs in with Tailscale.</summary>
+    [JsonIgnore]
+    public string? OperatorSharedGatewayToken =>
+        OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ? null : SharedGatewayToken;
+
+    /// <summary>
     /// Identity directory name, deterministically derived from Id.
     /// GUIDs are path-safe and guarantee uniqueness even if URLs change.
     /// </summary>
     public string IdentityDirName => Id;
+}
+
+/// <summary>Saved per-Gateway sign-in choice for the operator connection.</summary>
+public enum OperatorAuthenticationMode
+{
+    /// <summary>Use the paired device token, then the shared token (default).</summary>
+    GatewayCredential,
+    /// <summary>Never send the shared token; the Gateway identifies the Tailscale person.</summary>
+    PersonalTailscale,
 }
 
 /// <summary>
@@ -87,7 +112,11 @@ public static class GatewayRecordEditing
         if (existing is null)
             return rebuilt;
 
-        var result = rebuilt with { BrowserControlPort = rebuilt.BrowserControlPort ?? existing.BrowserControlPort };
+        var result = rebuilt with
+        {
+            BrowserControlPort = rebuilt.BrowserControlPort ?? existing.BrowserControlPort,
+            OperatorAuthentication = existing.OperatorAuthentication,
+        };
 
         if (existing.NativePackageFamilyName is not null)
         {

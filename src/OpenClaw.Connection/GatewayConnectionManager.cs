@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Telemetry;
 using OpenClaw.Connection.NativeGateway;
@@ -81,6 +82,14 @@ public sealed class GatewayConnectionManager :
     private readonly object _operatorProtocolCompatibilityLock = new();
     private readonly object _connectionIntentLock = new();
     private readonly HashSet<string> _userDisconnectedGatewayIds = new(StringComparer.Ordinal);
+    // Planned-restart state per gateway: the last update run observed and when it was observed.
+    private readonly Dictionary<string, (GatewayUpdateRunObservation Run, DateTime ObservedAt)> _gatewayUpdateRuns =
+        new(StringComparer.Ordinal);
+    /// <summary>
+    /// How long a running update observation defers crash repair. A Gateway that has not come back
+    /// by then is treated as crashed, so a failed update cannot disable repair indefinitely.
+    /// </summary>
+    internal static readonly TimeSpan GatewayUpdateRestartWindow = TimeSpan.FromMinutes(5);
     // Shared exclusive lease serializing destructive gateway lifecycle operations (manual WSL
     // start/stop/restart vs auto-repair distro restart). _manualLeaseHolders counts manual holders so
     // the monitor can additionally suppress starting new repairs while a manual action runs.
@@ -246,7 +255,18 @@ public sealed class GatewayConnectionManager :
 
     public Task ConnectAsync(string? gatewayId = null) => ConnectAsync(gatewayId, CancellationToken.None);
 
-    public async Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken)
+    public Task ConnectAsync(string? gatewayId, CancellationToken cancellationToken) =>
+        ConnectWithIntentAsync(gatewayId, cancellationToken, deferRetryableEndpointDenial: false);
+
+    /// <summary>
+    /// Unattended startup connect. A Gateway that is still starting is left to the client's reconnect
+    /// loop, which proves endpoint ownership before every dial. Interactive callers use ConnectAsync.
+    /// </summary>
+    public Task ConnectAtStartupAsync(string? gatewayId, CancellationToken cancellationToken = default) =>
+        ConnectWithIntentAsync(gatewayId, cancellationToken, deferRetryableEndpointDenial: true);
+
+    private async Task ConnectWithIntentAsync(
+        string? gatewayId, CancellationToken cancellationToken, bool deferRetryableEndpointDenial)
     {
         ThrowIfDisposed();
         await _transitionSemaphore.WaitAsync(cancellationToken);
@@ -255,7 +275,7 @@ public sealed class GatewayConnectionManager :
             var targetId = gatewayId ?? _registry.ActiveGatewayId;
             if (targetId is not null)
                 SetGatewayConnectionIntent(targetId, shouldBeConnected: true);
-            await ConnectCoreAsync(gatewayId, "connect", cancellationToken);
+            await ConnectCoreAsync(gatewayId, "connect", cancellationToken, deferRetryableEndpointDenial);
         }
         finally
         {
@@ -326,7 +346,8 @@ public sealed class GatewayConnectionManager :
     private async Task ConnectCoreAsync(
         string? gatewayId = null,
         string operation = "connect",
-        CancellationToken externalCancellationToken = default)
+        CancellationToken externalCancellationToken = default,
+        bool deferRetryableEndpointDenial = false)
     {
             var id = gatewayId ?? _registry.ActiveGatewayId;
             if (id == null)
@@ -432,6 +453,7 @@ public sealed class GatewayConnectionManager :
                 return;
             }
 
+            var connectWhenEndpointAuthorized = false;
             var endpointAuthorization = await AuthorizeCredentialForEndpointAsync(
                     record,
                     credential,
@@ -443,11 +465,27 @@ public sealed class GatewayConnectionManager :
             {
                 return;
             }
-            if (!endpointAuthorization.Allowed)
+            if (!endpointAuthorization.Allowed && endpointAuthorization.Retryable && deferRetryableEndpointDenial)
+            {
+                // A temporary endpoint state (for example the package startup task still starting the
+                // Gateway) is handled like a transport failure: the client's reconnect loop re-proves
+                // ownership before every attempt and sends credentials only after that succeeds.
+                // The client then dials only after that loop's authorization, never before it.
+                // Only unattended startup opts in; callers that report their own result fail fast.
+                connectWhenEndpointAuthorized = true;
+                _diagnostics.Record(
+                    "setup",
+                    "Deferred operator credential until the endpoint is ready",
+                    endpointAuthorization.Detail);
+            }
+            else if (!endpointAuthorization.Allowed)
             {
                 _stateMachine.TryTransition(ConnectionTrigger.ConnectRequested);
                 _stateMachine.SetOperatorCredentialResolution(credentialResolution);
                 _stateMachine.SetOperatorErrorKind(endpointAuthorization.FailureKind);
+                _stateMachine.SetOperatorGatewayMaintenance(
+                    endpointAuthorization.Maintenance,
+                    endpointAuthorization.RecoveryCapabilities);
                 _stateMachine.TryTransition(
                     endpointAuthorization.FailureKind == GatewayErrorKind.Network
                         ? ConnectionTrigger.WebSocketError
@@ -567,7 +605,12 @@ public sealed class GatewayConnectionManager :
                         record,
                         credential);
                 var interactiveHttpToken = string.Empty;
-                if (httpCredential is not null)
+                if (connectWhenEndpointAuthorized)
+                {
+                    // The endpoint was just denied; reconnect authorization attaches the HTTP
+                    // credential once ownership is proven, so do not preflight it under the lock.
+                }
+                else if (httpCredential is not null)
                 {
                     var httpAuthorization = await AuthorizeCredentialForEndpointAsync(
                             record,
@@ -644,7 +687,7 @@ public sealed class GatewayConnectionManager :
                 // it is only restored below once the fresh credential (or its
                 // interactive HTTP fallback) is re-authorized for this generation.
                 lifecycle.DataClient.SetAssistantMediaAuthToken(null);
-                var authorization = await AuthorizeCredentialHandoffAsync(
+                var handoff = await AuthorizeCredentialHandoffAsync(
                         record,
                         credential,
                         expectedEndpointOwnership,
@@ -655,27 +698,45 @@ public sealed class GatewayConnectionManager :
                         "operator",
                         allowRuntimeStart)
                     .ConfigureAwait(false);
+                var authorization = handoff.Result;
                 if (!authorization.Allowed &&
                     authorization.FailureKind != GatewayErrorKind.Unknown)
                 {
                     await RecordOperatorCredentialHandoffFailureAsync(
                             authorization.Detail ?? "Operator credential handoff was not authorized.",
                             authorization.FailureKind,
+                            handoff.Maintenance,
+                            handoff.RecoveryCapabilities,
                             operatorOperationCancellation,
                             gen,
                             record.Id)
                         .ConfigureAwait(false);
                 }
 
-                if (authorization.Allowed &&
-                    IsCurrentGatewayAttempt(gen, record.Id) &&
-                    IsAutomaticReconnectAllowed(record.Id))
+                // The operator decision covers only this record while it stays selected. A registry
+                // edit or selection change, even without a new generation, supersedes the handoff.
+                bool IsHandoffStillCurrent()
+                {
+                    if (!IsCurrentGatewayAttempt(gen, record.Id) ||
+                        !IsAutomaticReconnectAllowed(record.Id) ||
+                        cancellationToken.IsCancellationRequested ||
+                        operatorOperationCancellation.IsCancellationRequested ||
+                        !string.Equals(_registry.ActiveGatewayId, record.Id, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                    var latest = _registry.GetById(record.Id);
+                    return latest is not null && IsSameCredentialHandoffRecord(latest, record);
+                }
+
+                string? httpTokenToPublish = null;
+                if (authorization.Allowed && IsHandoffStillCurrent())
                 {
                     var currentRecord = _registry.GetById(record.Id);
-                    if (currentRecord is not null)
+                    if (currentRecord is not null && IsSameCredentialHandoffRecord(currentRecord, record))
                     {
                         GatewayCredential? currentHttpFallback = null;
-                        if (string.IsNullOrWhiteSpace(currentRecord.SharedGatewayToken))
+                        if (string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
                         {
                             currentHttpFallback = _credentialResolver.ResolveOperator(
                                 currentRecord,
@@ -693,32 +754,54 @@ public sealed class GatewayConnectionManager :
                         }
                         else
                         {
-                            var httpAuthorization = await AuthorizeCredentialForEndpointAsync(
-                                    currentRecord,
-                                    reconnectHttpCredential,
-                                    cancellationToken,
-                                    allowRuntimeStart: allowRuntimeStart)
-                                .ConfigureAwait(false);
-                            if (IsCurrentGatewayAttempt(gen, record.Id) &&
-                                IsAutomaticReconnectAllowed(record.Id))
+                            // Native ownership does not depend on the credential, so the HTTP
+                            // credential follows the operator inspection instead of a second one.
+                            EndpointCredentialAuthorization httpAuthorization;
+                            try
                             {
-                                if (httpAuthorization.Allowed)
-                                {
-                                    lifecycle.DataClient.SetAssistantMediaAuthToken(
-                                        reconnectHttpCredential.Token);
-                                }
-                                else
-                                {
-                                    _diagnostics.Record(
-                                        "credentials",
-                                        "Interactive HTTP credential was withheld during reconnect",
-                                        httpAuthorization.Detail);
-                                }
+                                httpAuthorization = currentRecord.NativePackageFamilyName is not null
+                                    ? EndpointCredentialAuthorization.AllowedResult
+                                    : await AuthorizeCredentialForEndpointAsync(
+                                            currentRecord,
+                                            reconnectHttpCredential,
+                                            cancellationToken,
+                                            allowRuntimeStart: allowRuntimeStart)
+                                        .ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                            {
+                                // The supersession check below denies this handoff.
+                                httpAuthorization = new(false, GatewayErrorKind.Unknown, string.Empty);
+                            }
+                            if (httpAuthorization.Allowed)
+                            {
+                                httpTokenToPublish = reconnectHttpCredential.Token;
+                            }
+                            else if (IsHandoffStillCurrent())
+                            {
+                                _diagnostics.Record(
+                                    "credentials",
+                                    "Interactive HTTP credential was withheld during reconnect",
+                                    httpAuthorization.Detail);
                             }
                         }
                     }
                 }
 
+                // The HTTP check awaits, so a disconnect, switch, registry edit or cancellation may
+                // have superseded this attempt after the operator credential was allowed. Recheck
+                // before either credential leaves this method.
+                if (authorization.Allowed && !IsHandoffStillCurrent())
+                {
+                    lifecycle.DataClient.SetAssistantMediaAuthToken(null);
+                    return new ReconnectAuthorizationResult(
+                        false,
+                        GatewayErrorKind.Unknown,
+                        "operator connection attempt was superseded.");
+                }
+
+                if (httpTokenToPublish is not null)
+                    lifecycle.DataClient.SetAssistantMediaAuthToken(httpTokenToPublish);
                 return authorization;
             }
 
@@ -732,7 +815,8 @@ public sealed class GatewayConnectionManager :
             OperatorClientChanged?.Invoke(this, new OperatorClientChangedEventArgs
             {
                 OldClient = null,
-                NewClient = lifecycle.DataClient
+                NewClient = lifecycle.DataClient,
+                GatewayRecordId = record.Id
             });
 
             // Subscribe to client events with generation and gateway guards.
@@ -745,7 +829,7 @@ public sealed class GatewayConnectionManager :
             lifecycle.AuthenticationFailed += (s, msg) =>
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
-                _ = HandleAuthenticationFailedAsync(msg, gen);
+                _ = HandleAuthenticationFailedAsync(msg, new GatewayAttemptStamp(gen, subscribedGatewayId));
             };
             lifecycle.DataClient.ConnectionFailure += (s, kind) =>
             {
@@ -766,7 +850,12 @@ public sealed class GatewayConnectionManager :
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 _ = HandleHandshakeSucceededAsync(gen);
+                ObserveBackgroundFault(
+                    ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId, operatorOperationCancellation),
+                    "[ConnMgr] Could not reconcile the active gateway update");
             };
+            lifecycle.DataClient.UpdateRunChanged += (s, update) =>
+                ObserveGatewayUpdate(gen, subscribedGatewayId, update);
             lifecycle.DataClient.DeviceTokenReceived += (s, e) =>
             {
                 ObserveBackgroundFault(
@@ -811,7 +900,10 @@ public sealed class GatewayConnectionManager :
             {
                 try
                 {
-                    await lifecycle.ConnectAsync(ct);
+                    if (connectWhenEndpointAuthorized)
+                        await lifecycle.ConnectWhenEndpointAuthorizedAsync();
+                    else
+                        await lifecycle.ConnectAsync(ct);
                 }
                 catch (OperationCanceledException) { /* Expected: connect was cancelled. */ }
                 catch (Exception ex)
@@ -1572,6 +1664,127 @@ public sealed class GatewayConnectionManager :
         }
     }
 
+    public Task<NativeGatewayPassiveStatus?> GetNativeGatewayRecoveryStatusAsync(
+        string gatewayId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var current = _stateMachine.Current;
+        if (_disposed || string.IsNullOrWhiteSpace(gatewayId) ||
+            _registry.ActiveGatewayId != gatewayId || current.GatewayId != gatewayId ||
+            current.GatewayMaintenance is null ||
+            current.GatewayRecoveryCapabilities is not { SupportsPassiveStatus: true } capabilities ||
+            _nativeGatewayRuntime is not INativeGatewayRecoveryRuntime recoveryRuntime ||
+            _registry.GetById(gatewayId) is not { NativeRuntimeContract: NativeGatewayPackageClient.IsolatedContract } record)
+            return Task.FromResult<NativeGatewayPassiveStatus?>(null);
+
+        return recoveryRuntime.GetRecoveryStatusAsync(record, capabilities, cancellationToken);
+    }
+
+    public bool IsAutomaticGatewayRepairAllowed(string gatewayId)
+    {
+        if (string.IsNullOrWhiteSpace(gatewayId))
+            return false;
+
+        lock (_connectionIntentLock)
+        {
+            return !_userDisconnectedGatewayIds.Contains(gatewayId) &&
+                !IsGatewayUpdateRestartPendingLocked(gatewayId);
+        }
+    }
+
+    private bool IsGatewayUpdateRestartPendingLocked(string gatewayId) =>
+        _gatewayUpdateRuns.TryGetValue(gatewayId, out var entry) &&
+        entry.Run.IsRunning &&
+        _clock.UtcNow - entry.ObservedAt < GatewayUpdateRestartWindow;
+
+    private void ObserveGatewayUpdate(long generation, string gatewayId, GatewayUpdateRunObservation update)
+    {
+        lock (_connectionIntentLock)
+        {
+            if (!IsCurrentGatewayAttempt(generation, gatewayId))
+                return;
+
+            if (_gatewayUpdateRuns.TryGetValue(gatewayId, out var entry))
+            {
+                var previous = entry.Run;
+                if (update.UpdatedAtMs < previous.UpdatedAtMs ||
+                    (!update.IsRunning && update.RunId != previous.RunId) ||
+                    (update.RunId == previous.RunId && update.IsRunning &&
+                     (!previous.IsRunning || update.UpdatedAtMs is null)))
+                    return;
+            }
+
+            _gatewayUpdateRuns[gatewayId] = (update, _clock.UtcNow);
+        }
+    }
+
+    /// <summary>
+    /// Runs after each handshake. The Gateway is back, so the planned-restart state survives only
+    /// when its receipt still reports the same run as running. A missing method or scope, a failed
+    /// lookup or an unknown run clears it, so a later outage takes the crash path.
+    /// </summary>
+    private async Task ReconcileGatewayUpdateAsync(
+        OpenClawGatewayClient client, long generation, string gatewayId, CancellationToken cancellationToken)
+    {
+        const string method = "update.runs.get";
+        const int maxAttempts = 3;
+        var requestBudget = TimeSpan.FromSeconds(5);
+        GatewayUpdateRunObservation? active;
+        lock (_connectionIntentLock)
+        {
+            active = _gatewayUpdateRuns.TryGetValue(gatewayId, out var entry) && entry.Run.IsRunning
+                ? entry.Run
+                : null;
+        }
+
+        if (active is null || client.SessionMutationConnectionEpoch is not { } epoch)
+            return;
+
+        var receipt = active with { IsRunning = false };
+        var canQuery = client.AdvertisedServerMethods.Contains(method, StringComparer.Ordinal) &&
+            client.GrantedOperatorScopes.Contains("operator.admin", StringComparer.Ordinal);
+        for (var attempt = 1; canQuery && attempt <= maxAttempts; attempt++)
+        {
+            if (cancellationToken.IsCancellationRequested ||
+                client.SessionMutationConnectionEpoch != epoch ||
+                !IsCurrentGatewayAttempt(generation, gatewayId))
+                return;
+
+            JsonElement response;
+            try
+            {
+                response = await client.SendBoundedRequestOnConnectionAsync(
+                    method, new { runId = active.RunId }, epoch, requestBudget, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (attempt < maxAttempts &&
+                !cancellationToken.IsCancellationRequested &&
+                (ex is GatewayRequestNotSentException or GatewayRequestOutcomeUnknownException ||
+                 GatewayRequestErrors.Code(ex) == "UNAVAILABLE"))
+            {
+                await _reconnectDelay(TimeSpan.FromMilliseconds(250 * attempt))
+                    .WaitAsync(cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.Warn($"[ConnMgr] Could not read the gateway update receipt: {ex.Message}");
+                break;
+            }
+
+            if (response.ValueKind == JsonValueKind.Object &&
+                response.TryGetProperty("run", out var run) &&
+                GatewayUpdateRunObservation.Parse(run) is { } parsed &&
+                parsed.RunId == active.RunId)
+                receipt = parsed;
+            break;
+        }
+
+        if (!cancellationToken.IsCancellationRequested && client.SessionMutationConnectionEpoch == epoch)
+            ObserveGatewayUpdate(generation, gatewayId, receipt);
+    }
+
     /// <summary>
     /// True while a user-initiated gateway lifecycle action (manual WSL start/stop/restart) is in
     /// progress. Managed-local auto-repair observes this to suppress STARTING a new repair.
@@ -2254,21 +2467,21 @@ public sealed class GatewayConnectionManager :
         }
     }
 
-    private async Task HandleAuthenticationFailedAsync(string message, long gen)
+    private async Task HandleAuthenticationFailedAsync(string message, GatewayAttemptStamp attempt)
     {
-        GatewayErrorKind failureKind;
-        GatewayAttemptStamp attempt;
-        string? identityPath;
-        await _transitionSemaphore.WaitAsync();
+        // Keep both ownership inspections and publication under the same lease. The client's
+        // immediately following Status=Error must not publish a generic error between them.
+        using var lease = await ((IGatewayAttemptLeaseSource)this)
+            .AcquireCurrentAttemptAsync(attempt, CancellationToken.None).ConfigureAwait(false);
+        if (lease is null || attempt.GatewayRecordId is not { } gatewayId)
+            return;
+
+        var gen = attempt.LifecycleGeneration;
+        var failureKind = ReadOperatorFailureKind(gen) ?? GatewayErrorClassifier.ClassifyWithCode(message);
+        NativeGatewayMaintenanceException? maintenanceError = null;
         try
         {
-            if (Interlocked.Read(ref _generation) != gen) return;
-
-            failureKind =
-                ReadOperatorFailureKind(gen) ?? GatewayErrorClassifier.ClassifyWithCode(message);
-            var activeRecord = _activeGatewayRecordId is null
-                ? null
-                : _registry.GetById(_activeGatewayRecordId);
+            var activeRecord = _registry.GetById(gatewayId);
             var provenance = activeRecord?.NativePackageFamilyName is not null
                 ? _nativeGatewayRuntime is not null
                     ? await _nativeGatewayRuntime.InspectAsync(activeRecord, CancellationToken.None).ConfigureAwait(false)
@@ -2278,7 +2491,8 @@ public sealed class GatewayConnectionManager :
                   _endpointProvenanceProbe is not null
                     ? await _endpointProvenanceProbe(activeRecord, CancellationToken.None).ConfigureAwait(false)
                     : null;
-            bool nativeInspectionUnavailable = activeRecord?.NativePackageFamilyName is not null &&
+            bool nativeInspectionUnavailable =
+                activeRecord?.NativePackageFamilyName is not null &&
                 provenance is not null && NativeGatewayEndpointSecurity.IsInspectionUnavailable(provenance);
             if (nativeInspectionUnavailable)
                 failureKind = GatewayErrorKind.Network;
@@ -2299,46 +2513,46 @@ public sealed class GatewayConnectionManager :
                     "Managed local gateway port is owned by a different or unverified process",
                     $"gatewayId={activeRecord.Id}");
             }
-            attempt = new GatewayAttemptStamp(gen, _activeGatewayRecordId);
-            identityPath = _activeIdentityPath;
-        }
-        finally
-        {
-            _transitionSemaphore.Release();
-        }
 
-        if (failureKind == GatewayErrorKind.DeviceTokenMismatch &&
-            identityPath is not null &&
-            await _bootstrapTokenLifecycle.TryScheduleOperatorTokenRecoveryAsync(
-                attempt,
-                identityPath,
-                message,
-                CancellationToken.None).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        await _transitionSemaphore.WaitAsync();
-        try
-        {
-            if (!IsCurrentGatewayAttempt(gen, attempt.GatewayRecordId ?? string.Empty))
+            if (failureKind == GatewayErrorKind.DeviceTokenMismatch &&
+                _activeIdentityPath is { } identityPath &&
+                IsCurrentGatewayAttempt(gen, gatewayId) &&
+                await _bootstrapTokenLifecycle.TryScheduleOperatorTokenRecoveryUnderLeaseAsync(
+                    attempt, identityPath, message, CancellationToken.None).ConfigureAwait(false))
+            {
                 return;
-
-            _diagnostics.Record("error", "Authentication failed", message);
-            _stateMachine.SetOperatorProtocolCompatibility(
-                ReadOperatorProtocolCompatibility(gen));
-            _stateMachine.SetOperatorErrorKind(failureKind);
-            _stateMachine.TryTransition(ConnectionTrigger.AuthenticationFailed, message);
-            CompleteOperatorTelemetryAttempt(
-                gen,
-                "failure",
-                MapConnectionErrorCategory(failureKind));
-            EmitStateChanged();
+            }
         }
-        finally
+        catch (NativeGatewayMaintenanceException ex)
         {
-            _transitionSemaphore.Release();
+            failureKind = GatewayErrorKind.Network;
+            maintenanceError = ex;
         }
+
+        if (IsCurrentGatewayAttempt(gen, gatewayId))
+            PublishOperatorAuthenticationFailure(gen, message, failureKind, maintenanceError);
+    }
+
+    private void PublishOperatorAuthenticationFailure(
+        long gen,
+        string message,
+        GatewayErrorKind failureKind,
+        NativeGatewayMaintenanceException? maintenanceError)
+    {
+        _diagnostics.Record("error", "Authentication failed", message);
+        _stateMachine.SetOperatorProtocolCompatibility(
+            ReadOperatorProtocolCompatibility(gen));
+        _stateMachine.SetOperatorErrorKind(failureKind);
+        if (maintenanceError is not null)
+            _stateMachine.SetOperatorGatewayMaintenance(
+                maintenanceError.Maintenance, maintenanceError.RecoveryCapabilities);
+        _stateMachine.TryTransition(
+            ConnectionTrigger.AuthenticationFailed, maintenanceError?.Message ?? message);
+        CompleteOperatorTelemetryAttempt(
+            gen,
+            "failure",
+            MapConnectionErrorCategory(failureKind));
+        EmitStateChanged();
     }
 
     private void RecordOperatorFailureKind(long generation, GatewayErrorKind kind)
@@ -2430,9 +2644,10 @@ public sealed class GatewayConnectionManager :
     {
         if (record.NativePackageFamilyName is not null)
         {
-            return _nativeGatewayRuntime is not null &&
-                (await _nativeGatewayRuntime.InspectAsync(record, cancellationToken).ConfigureAwait(false)).Kind ==
-                    GatewayEndpointProvenanceKind.ExpectedManagedGateway;
+            if (_nativeGatewayRuntime is null)
+                return false;
+            return (await _nativeGatewayRuntime.InspectAsync(record, cancellationToken).ConfigureAwait(false)).Kind ==
+                GatewayEndpointProvenanceKind.ExpectedManagedGateway;
         }
         if (!GatewayCredentialRecoveryPolicy.IsTransportSafe(record, allowUnmanagedLoopback: true))
             return false;
@@ -2465,7 +2680,8 @@ public sealed class GatewayConnectionManager :
         GatewayCredential credential,
         CancellationToken cancellationToken,
         bool requireSshTunnelOwnership = false,
-        bool allowRuntimeStart = true)
+        bool allowRuntimeStart = true,
+        bool retryManagedUpdateStartup = false)
     {
         if (record.NativePackageFamilyName is not null)
         {
@@ -2533,6 +2749,22 @@ public sealed class GatewayConnectionManager :
             return EndpointCredentialAuthorization.AllowWithProof(
                 EndpointOwnershipProof.ForManagedGateway(provenance));
 
+        if (retryManagedUpdateStartup &&
+            (provenance.Kind == GatewayEndpointProvenanceKind.NoListener ||
+             provenance is
+             {
+                 Kind: GatewayEndpointProvenanceKind.UnknownListener,
+                 FailureReason: GatewayEndpointProvenanceFailureReason.ListenerSnapshotChanged
+                     or GatewayEndpointProvenanceFailureReason.ManagedGatewayOwnerNotListening,
+             }))
+        {
+            return new EndpointCredentialAuthorization(
+                false,
+                GatewayErrorKind.Network,
+                "Waiting for the managed WSL Gateway to own its listener after the update restart.",
+                Retryable: true);
+        }
+
         if (provenance.Kind == GatewayEndpointProvenanceKind.NoListener)
         {
             return new EndpointCredentialAuthorization(
@@ -2548,7 +2780,20 @@ public sealed class GatewayConnectionManager :
                 "The managed gateway address is owned by an unverified process. OpenClaw did not send the shared or bootstrap token.");
     }
 
-    private async Task<ReconnectAuthorizationResult> AuthorizeCredentialHandoffAsync(
+    /// <summary>
+    /// A reconnect decision plus the typed maintenance notice its endpoint owner reported, so a
+    /// Store update that needs repair keeps its recovery guidance after reconnect.
+    /// </summary>
+    private readonly record struct CredentialHandoffAuthorization(
+        ReconnectAuthorizationResult Result,
+        NativeGatewayMaintenanceNotice? Maintenance = null,
+        NativeGatewayRecoveryCapabilities? RecoveryCapabilities = null)
+    {
+        public static implicit operator CredentialHandoffAuthorization(ReconnectAuthorizationResult result) =>
+            new(result);
+    }
+
+    private async Task<CredentialHandoffAuthorization> AuthorizeCredentialHandoffAsync(
         GatewayRecord expectedRecord,
         GatewayCredential credential,
         EndpointOwnershipProof? expectedOwnership,
@@ -2587,12 +2832,22 @@ public sealed class GatewayConnectionManager :
                     $"The active gateway endpoint, credentials, or SSH configuration changed before the {role} credential handoff.");
             }
 
+            // Only retry before opening a fresh socket. Ownership observed later
+            // cannot authorize a handshake on an already-open socket.
+            bool retryManagedUpdateStartup;
+            lock (_connectionIntentLock)
+            {
+                retryManagedUpdateStartup = allowRuntimeStart &&
+                    IsGatewayUpdateRestartPendingLocked(currentRecord.Id);
+            }
+
             var authorization = await AuthorizeCredentialForEndpointAsync(
                     currentRecord,
                     credential,
                     linkedCts.Token,
                     requireSshTunnelOwnership: true,
-                    allowRuntimeStart: allowRuntimeStart)
+                    allowRuntimeStart: allowRuntimeStart,
+                    retryManagedUpdateStartup: retryManagedUpdateStartup)
                 .ConfigureAwait(false);
             if (!isCurrentAttempt())
             {
@@ -2623,11 +2878,14 @@ public sealed class GatewayConnectionManager :
                     $"Endpoint ownership changed after preflight, so {role} credentials were not sent.");
             }
 
-            return new ReconnectAuthorizationResult(
-                authorization.Allowed,
-                authorization.FailureKind,
-                authorization.Detail,
-                authorization.Retryable);
+            return new CredentialHandoffAuthorization(
+                new ReconnectAuthorizationResult(
+                    authorization.Allowed,
+                    authorization.FailureKind,
+                    authorization.Detail,
+                    authorization.Retryable),
+                authorization.Maintenance,
+                authorization.RecoveryCapabilities);
         }
         catch (OperationCanceledException error)
         {
@@ -2666,6 +2924,7 @@ public sealed class GatewayConnectionManager :
             expected.BootstrapToken,
             StringComparison.Ordinal) &&
         current.IsLocal == expected.IsLocal &&
+        current.OperatorAuthentication == expected.OperatorAuthentication &&
         string.Equals(
             current.NativePackageFamilyName,
             expected.NativePackageFamilyName,
@@ -2674,6 +2933,10 @@ public sealed class GatewayConnectionManager :
         string.Equals(
             current.SetupManagedDistroName,
             expected.SetupManagedDistroName,
+            StringComparison.Ordinal) &&
+        string.Equals(
+            GatewayRecordEditing.ResolveManagedDistroName(current),
+            GatewayRecordEditing.ResolveManagedDistroName(expected),
             StringComparison.Ordinal) &&
         current.SshTunnel == expected.SshTunnel;
 
@@ -2788,7 +3051,7 @@ public sealed class GatewayConnectionManager :
 
             var currentRecord = _registry.GetById(gatewayRecordId);
             if (currentRecord is null ||
-                !string.IsNullOrWhiteSpace(currentRecord.SharedGatewayToken))
+                !string.IsNullOrWhiteSpace(currentRecord.OperatorSharedGatewayToken))
             {
                 return;
             }
@@ -3029,6 +3292,8 @@ public sealed class GatewayConnectionManager :
     private async Task RecordOperatorCredentialHandoffFailureAsync(
         string detail,
         GatewayErrorKind failureKind,
+        NativeGatewayMaintenanceNotice? maintenance,
+        NativeGatewayRecoveryCapabilities? recoveryCapabilities,
         CancellationToken cancellationToken,
         long expectedLifecycleGeneration,
         string expectedGatewayId)
@@ -3043,6 +3308,7 @@ public sealed class GatewayConnectionManager :
                 return;
 
             _stateMachine.SetOperatorErrorKind(failureKind);
+            _stateMachine.SetOperatorGatewayMaintenance(maintenance, recoveryCapabilities);
             _stateMachine.TryTransition(
                 failureKind == GatewayErrorKind.Network
                     ? ConnectionTrigger.WebSocketError
@@ -3335,7 +3601,7 @@ public sealed class GatewayConnectionManager :
             cancellationToken,
             requireSshTunnelOwnership: true);
 
-    Task<ReconnectAuthorizationResult>
+    async Task<ReconnectAuthorizationResult>
         IEndpointCredentialSecurity.AuthorizeCredentialHandoffAsync(
             GatewayRecord expectedRecord,
             GatewayCredential credential,
@@ -3345,7 +3611,7 @@ public sealed class GatewayConnectionManager :
             CancellationToken handshakeCancellationToken,
             string role,
             bool allowRuntimeStart) =>
-        AuthorizeCredentialHandoffAsync(
+        (await AuthorizeCredentialHandoffAsync(
             expectedRecord,
             credential,
             expectedOwnership,
@@ -3353,7 +3619,7 @@ public sealed class GatewayConnectionManager :
             operationCancellationToken,
             handshakeCancellationToken,
             role,
-            allowRuntimeStart);
+            allowRuntimeStart).ConfigureAwait(false)).Result;
 
     Task<bool> IEndpointCredentialSecurity.IsRecoverySafeEndpointAsync(
         GatewayRecord record,
@@ -3716,6 +3982,7 @@ public sealed class GatewayConnectionManager :
         _devicePairApprovalCoordinator.Reset();
 
         var old = _activeLifecycle;
+        var oldGatewayRecordId = _activeGatewayRecordId;
         _activeLifecycle = null;
         _activeGatewayRecordId = null;
         _activeSshTunnel = null;
@@ -3724,7 +3991,8 @@ public sealed class GatewayConnectionManager :
             OperatorClientChanged?.Invoke(this, new OperatorClientChangedEventArgs
             {
                 OldClient = old.DataClient,
-                NewClient = null
+                NewClient = null,
+                OldGatewayRecordId = oldGatewayRecordId,
             });
             old.Dispose();
         }

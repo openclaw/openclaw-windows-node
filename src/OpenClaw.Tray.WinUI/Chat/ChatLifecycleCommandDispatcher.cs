@@ -1,3 +1,4 @@
+using OpenClaw.Chat;
 using OpenClaw.Shared;
 
 namespace OpenClawTray.Chat;
@@ -45,6 +46,20 @@ internal static class ChatLifecycleCommandParser
 
 internal static class ChatLifecycleSelectionPolicy
 {
+    public static ChatThread? ResolveSelectedThread(
+        string? selectedId,
+        IEnumerable<ChatThread> currentThreads,
+        ChatThread? pagedChild)
+    {
+        if (selectedId is null) return null;
+        return currentThreads.FirstOrDefault(thread =>
+                   string.Equals(thread.Id, selectedId, StringComparison.Ordinal))
+               ?? (pagedChild is not null
+                   && string.Equals(pagedChild.Id, selectedId, StringComparison.Ordinal)
+                       ? pagedChild
+                       : null);
+    }
+
     public static string? RetainPendingForSelection(
         string? pendingSelectedId,
         string? selectedId) =>

@@ -445,13 +445,30 @@ internal sealed class InitialTailVerification
 
 internal sealed class TailReflowCorrection
 {
+    /// <summary>
+    /// Bounds the extent-growth corrections one content revision or one viewport resize may
+    /// start. Virtualized rows can keep remeasuring taller after a correction (for example after
+    /// a UI Automation scroll to the end at a new width), so one credit does not always reach the
+    /// true end. Native remeasurement itself never grants more.
+    /// </summary>
+    public const int MaxGrowthCorrections = 8;
     private const int MaxLandingRetries = 2;
     private bool _available;
     private object? _contentRevision;
-    private bool _growthAvailable;
+    private int _growthCredits;
     private int _landingRetries;
 
     public void Arm() => _available = true;
+
+    // A resize reflows rows at the new width with no new content revision, and rows realized
+    // afterwards keep remeasuring, so it grants one correction plus the bounded growth and
+    // landing budgets. A UI Automation scroll to the end after a resize can need every one.
+    public void ViewportResized()
+    {
+        Arm();
+        _growthCredits = MaxGrowthCorrections;
+        _landingRetries = 0;
+    }
 
     public void ContentChanged(object revision)
     {
@@ -459,7 +476,7 @@ internal sealed class TailReflowCorrection
             return;
 
         _contentRevision = revision;
-        _growthAvailable = true;
+        _growthCredits = MaxGrowthCorrections;
         _landingRetries = 0;
     }
 
@@ -476,14 +493,17 @@ internal sealed class TailReflowCorrection
         return true;
     }
 
-    public void ArmForExtentGrowth(bool following, bool atBottom, bool initialPending, bool readerOwnsAnchor)
+    public void ArmForExtentGrowth(
+        bool following, bool atBottom, bool initialPending, bool readerOwnsAnchor, bool correctionPending = false)
     {
-        if (!_growthAvailable || !following || atBottom || initialPending || readerOwnsAnchor)
+        // A correction still waiting for layout reads the newest extent when it dispatches, so
+        // growth seen meanwhile needs no credit: the budget counts corrections, not extent events.
+        if (_growthCredits <= 0 || !following || atBottom || initialPending || readerOwnsAnchor || correctionPending)
             return;
 
-        // A correction can itself remeasure virtual rows. Only another content
-        // revision, not another native extent event, grants a new growth budget.
-        _growthAvailable = false;
+        // A correction can itself remeasure virtual rows. Only another content revision or
+        // viewport resize, not another native extent event, refills the bounded budget.
+        _growthCredits--;
         Arm();
     }
 
@@ -501,7 +521,7 @@ internal sealed class TailReflowCorrection
     public void Clear()
     {
         _available = false;
-        _growthAvailable = false;
+        _growthCredits = 0;
         _landingRetries = 0;
     }
 }

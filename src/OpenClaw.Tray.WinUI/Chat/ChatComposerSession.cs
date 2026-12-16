@@ -67,13 +67,18 @@ public sealed class ChatComposerSession : IDisposable
     internal void ApplyInputs(ChatComposerInputs inputs)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
-        var previousThread = ViewModel.Inputs?.CurrentThread.Id;
+        var previousInputs = ViewModel.Inputs;
+        var previousThread = previousInputs?.CurrentThread.Id;
         _composerVisible = inputs.IsVisible;
         ApplyVisibility();
         ViewModel.ApplyInputs(inputs with
         {
             Revision = Interlocked.Increment(ref _inputRevision),
         });
+        if (!inputs.PlacementTargetIsNew &&
+            (previousInputs is null || previousInputs.PlacementTargetIsNew ||
+             !string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal)))
+            Controller.AdmitMaterializedSession(inputs.CurrentThread.Id);
         Placement?.ApplyInputs(inputs);
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);

@@ -141,6 +141,22 @@ and queue proportions from OpenClaw commit
 The paths render as native WinUI geometry. No web script or runtime asset fetch
 is used. The OpenClaw MIT, Feather MIT and Lucide ISC notices below apply.
 
+## Chat session details card
+
+`Chat/ReactorChatSessionDetails.cs`, `Chat/ChatSessionDetailsState.cs` and
+`Windows/WorkspaceWindow.xaml` adapt the section icons, the Details glyph, and
+the card geometry and styling from OpenClaw commit
+`8c2131db2b370fe23e05f840693f50282228135b`:
+
+- [Card icons](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/components/icon-data.ts)
+- [Tool icons](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/components/icon-data-tools.ts)
+- [Details glyph](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/pages/chat/components/chat-pane-header.tsx)
+- [Card geometry](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/pages/chat/components/chat-details-geometry.ts)
+- [Card styling](https://github.com/openclaw/openclaw/blob/8c2131db2b370fe23e05f840693f50282228135b/ui/src/styles/chat/details.css)
+
+The paths render as native WinUI geometry. No web script or runtime asset fetch
+is used. The OpenClaw MIT, Feather MIT and Lucide ISC notices below apply.
+
 ## Chat working claw and question presentation
 
 `Chat/ChatWorkingClawMotion.cs`, `Chat/NativeWorkingClaw.cs` and

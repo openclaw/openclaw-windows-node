@@ -6,13 +6,6 @@ namespace OpenClaw.Tray.Tests;
 public class ChatComposerSubmissionPolicyTests
 {
     [Fact]
-    public void ShouldClearInput_OnlyClearsTheSubmittedDraft()
-    {
-        Assert.True(ChatComposerSubmissionPolicy.ShouldClearInput(3, 3));
-        Assert.False(ChatComposerSubmissionPolicy.ShouldClearInput(3, 4));
-    }
-
-    [Fact]
     public void RemoveSubmittedAttachments_PreservesAttachmentsAddedWhileSending()
     {
         var submitted = new ChatAttachment { FileName = "submitted.txt" };
@@ -51,15 +44,5 @@ public class ChatComposerSubmissionPolicyTests
             [new ChatAttachment { FileName = "other.txt" }]);
 
         Assert.Same(current, remaining);
-    }
-
-    [Fact]
-    public void ShouldClearInput_PreservesTextWhenUserEditedDuringSend()
-    {
-        // Simulates: user submits at revision 5, then types more (revision 6),
-        // then send completes. Input should NOT be cleared.
-        long submittedRevision = 5;
-        long currentRevision = 6;
-        Assert.False(ChatComposerSubmissionPolicy.ShouldClearInput(submittedRevision, currentRevision));
     }
 }

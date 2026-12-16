@@ -1403,7 +1403,7 @@ public sealed partial class ReactorChatLayoutProofTests
         _ => "",
     };
 
-    private sealed class ConversationParityBridge(ChatHistoryInfo history, SessionInfo session) : IChatGatewayBridge
+    private class ConversationParityBridge(ChatHistoryInfo history, SessionInfo session) : IChatGatewayBridge
     {
         public SessionInfo[] Children { get; set; } = [];
         public SessionFileList? Files { get; set; }
@@ -1448,6 +1448,22 @@ public sealed partial class ReactorChatLayoutProofTests
         public event EventHandler<ChatMessageInfo>? ChatMessageReceived;
         public event EventHandler<AgentEventInfo>? AgentEventReceived;
         public event EventHandler<ModelsListInfo>? ModelsListUpdated;
+#pragma warning restore CS0067
+    }
+
+    private sealed class ConversationQuestionBridge(ChatHistoryInfo history, SessionInfo session)
+        : ConversationParityBridge(history, session), IChatQuestionGateway
+    {
+        public GatewayQuestionList Questions { get; set; } = new(true, []);
+        public Task<GatewayQuestionList> ListQuestionsAsync() => Task.FromResult(Questions);
+        public Task<GatewayQuestionRequest> GetQuestionAsync(string id) =>
+            Task.FromResult(Questions.Questions.Single(request => request.Id == id));
+        public Task<string> ResolveQuestionAsync(
+            string id, IReadOnlyDictionary<string, string[]>? answers) => Task.FromResult("answered");
+
+#pragma warning disable CS0067
+        public event EventHandler<GatewayQuestionEvent>? QuestionReceived;
+        public event EventHandler? QuestionProtocolError;
 #pragma warning restore CS0067
     }
 }

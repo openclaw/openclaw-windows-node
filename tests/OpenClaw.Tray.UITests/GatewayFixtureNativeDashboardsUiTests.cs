@@ -1568,25 +1568,35 @@ public sealed partial class GatewayFixtureUiTests
         Assert.Equal(run.AppProcessId, viewport.Current.ProcessId);
         Assert.False(viewport.Current.IsOffscreen);
         var scroll = (ScrollPattern)viewport.GetCurrentPattern(ScrollPattern.Pattern);
-        var before = widget.Current.BoundingRectangle;
-        var viewportBefore = viewport.Current.BoundingRectangle;
-        var percentBefore = scroll.Current.VerticalScrollPercent;
+        (System.Windows.Rect Widget, System.Windows.Rect Viewport, double Percent, double ViewSize)? settled = null;
+        var unchangedPolls = 0;
         double? requested = null;
         try
         {
+            // Widgets report their content heights after the first render, which resizes the
+            // page. Compute the scroll from a settled layout, not from a stale target.
+            await WaitUiAsync(run, () =>
+            {
+                var current = (widget.Current.BoundingRectangle, viewport.Current.BoundingRectangle,
+                    scroll.Current.VerticalScrollPercent, scroll.Current.VerticalViewSize);
+                unchangedPolls = current.Equals(settled) ? unchangedPolls + 1 : 0;
+                settled = current;
+                return unchangedPolls >= StableGeometryPolls;
+            }, $"settled board layout around widget {widgetId}", onProbeError: _ => settled = null);
+            var (before, viewportBefore, percentBefore, viewSize) = settled!.Value;
             // UIA can clip a group's rectangle to the viewport. A rectangle touching the
             // bottom edge does not establish that the complete widget is visible.
             if (!VisibleTargetFitsViewport(before, viewportBefore, widget.Current.IsOffscreen) ||
                 before.Bottom >= viewportBefore.Bottom - 1)
             {
                 Assert.True(scroll.Current.VerticallyScrollable, $"Clipped widget {widgetId} has no scrollable viewport.");
-                var viewSize = scroll.Current.VerticalViewSize;
                 requested = DashboardWidgetScrollPercent(before, viewportBefore, percentBefore, viewSize);
                 var expectedTop = before.Top - (requested.Value - percentBefore) / 100 *
                     viewportBefore.Height * (100 / viewSize - 1);
                 scroll.SetScrollPercent(ScrollPattern.NoScroll, requested.Value);
+                // Widgets below can still grow the page after the scroll. That changes the
+                // percent but not the offset, so assert the widget's pixel position.
                 await WaitUiAsync(run, () =>
-                    Math.Abs(scroll.Current.VerticalScrollPercent - requested.Value) <= 0.1 &&
                     Math.Abs(widget.Current.BoundingRectangle.Top - expectedTop) <= 1 &&
                     VisibleTargetFitsViewport(widget.Current.BoundingRectangle,
                         viewport.Current.BoundingRectangle, widget.Current.IsOffscreen || viewport.Current.IsOffscreen),
@@ -1601,9 +1611,10 @@ public sealed partial class GatewayFixtureUiTests
                 Path.GetFileNameWithoutExtension(imageName) + ".viewport.json"), JsonSerializer.Serialize(new
                 {
                     widgetId, run.AppProcessId, scale,
-                    window = hub.Current.BoundingRectangle, before, viewportBefore, percentBefore, requested,
+                    window = hub.Current.BoundingRectangle, before = settled?.Widget, viewportBefore = settled?.Viewport,
+                    percentBefore = settled?.Percent, viewSizeBefore = settled?.ViewSize, unchangedPolls, requested,
                     after = widget.Current.BoundingRectangle, viewportAfter = viewport.Current.BoundingRectangle,
-                    percentAfter = scroll.Current.VerticalScrollPercent,
+                    percentAfter = scroll.Current.VerticalScrollPercent, viewSizeAfter = scroll.Current.VerticalViewSize,
                     contained = VisibleTargetFitsViewport(widget.Current.BoundingRectangle,
                         viewport.Current.BoundingRectangle, widget.Current.IsOffscreen || viewport.Current.IsOffscreen)
                 }));

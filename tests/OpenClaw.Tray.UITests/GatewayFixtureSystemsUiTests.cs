@@ -21,6 +21,10 @@ public sealed partial class GatewayFixtureUiTests
     private static ExpandCollapsePattern ExpansionOf(AutomationElement row) =>
         (ExpandCollapsePattern)DisclosureOf(row).GetCurrentPattern(ExpandCollapsePattern.Pattern);
 
+    private static AutomationElement? SystemsWindow(GatewayFixtureRun run) => AppWindows(run).SingleOrDefault(window =>
+        window.FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemsPageMarker")) is not null);
+
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
     public async Task SystemsHero_EmptyFixtureHasHonestCountsInLightAndDark()
@@ -60,14 +64,16 @@ public sealed partial class GatewayFixtureUiTests
                 Environment.GetEnvironmentVariable("OPENCLAW_GATEWAY_FIXTURE_ARTIFACTS"),
                 scenario: GatewayScenario.CreateSystems(empty: false), appTheme: theme);
             await run.InvokeAsync("app.navigate", new { page = "systems" });
-            await WaitUiAsync(run, () => FindById(run, "SystemsDevicesAndGatewayHeading") is not null,
-                "reported Systems inventory loaded");
+            // Systems re-renders while loading, so find and capture in one poll.
+            await WaitUiAsync(run, () =>
+            {
+                if (FindById(run, "SystemsDevicesAndGatewayHeading") is not { } heading || SystemsWindow(run) is not { } window)
+                    return false;
+                OwnedWindowCapture.Save(run, window, $"{theme}-systems-inventory.png", heading);
+                return true;
+            }, "reported Systems inventory loaded and captured");
             Assert.Null(FindById(run, "SystemsConstellation"));
             Assert.Null(FindById(run, "SystemsMap_gateway"));
-            var window = AppWindows(run).Single(w => w.FindFirst(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemsPageMarker")) is not null);
-            OwnedWindowCapture.Save(run, window, $"{theme}-systems-inventory.png",
-                FindById(run, "SystemsDevicesAndGatewayHeading")!);
             await run.WriteReportAsync("passed");
             output.WriteLine($"{theme} Systems inventory without a connection map: {run.ArtifactsDirectory}");
         }
@@ -1034,31 +1040,19 @@ public sealed partial class GatewayFixtureUiTests
             output.WriteLine($"{theme}: {run.ArtifactsDirectory}");
             await run.InvokeAsync("app.navigate", new { page = "systems" });
             await WaitUiAsync(run, () => FindById(run, "SystemsDevicesAndGatewayHeading") is not null, "populated Systems page");
-            AutomationElement Window() => AppWindows(run).Single(w => w.FindFirst(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemsPageMarker")) is not null);
             async Task Capture(string name)
             {
-                await run.WaitForAsync(() =>
-                {
-                    try
-                    {
-                        OwnedWindowCapture.Save(run, Window(), $"{theme}-{name}.png");
-                        return Task.FromResult(true);
-                    }
-                    catch (Xunit.Sdk.XunitException ex) when (ex.Message.StartsWith("Rejected blank native content", StringComparison.Ordinal))
-                    {
-                        return Task.FromResult(false);
-                    }
-                }, "painted native frame: " + name);
+                AutomationElement? window = null;
+                await WaitUiAsync(run, () => (window = SystemsWindow(run)) is not null, "Systems window for " + name);
+                OwnedWindowCapture.Save(run, window!, $"{theme}-{name}.png");
             }
             if (Environment.GetEnvironmentVariable("OPENCLAW_SYSTEMS_DETAILS_ONLY") != "1")
             {
                 await Capture("loaded");
-                Invoke(FindById(run, "SystemsAddSystem")!);
+                await InvokeWhenEnabledAsync(run, "SystemsAddSystem", "Add system button");
                 await WaitUiAsync(run, () => FindText(run, "1. Install a supported OpenClaw node app") is not null, "Add system dialog");
                 await Capture("add");
-                var close = FindButton(run, "Close")!;
-                Invoke(close);
+                await InvokeWhenEnabledAsync(run, () => FindButton(run, "Close"), "Add system dialog Close");
                 await WaitUiAsync(run, () => FindText(run, "1. Install a supported OpenClaw node app") is null, "Add dialog dismissed");
             }
 
@@ -1068,15 +1062,13 @@ public sealed partial class GatewayFixtureUiTests
             await run.InvokeAsync("app.navigate", new { page = "systems:node:fixture-studio" });
             await WaitUiAsync(run, () => StudioCommandBar() is { Current.IsOffscreen: false }, "expanded machine command bar");
             await Capture("expanded");
-            var bar = StudioCommandBar()!;
-            var more = bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "MoreButton"));
-            Assert.NotNull(more);
-            Invoke(more);
-            await WaitUiAsync(run, () => FindById(run, "SystemsForgetNode") is { Current.IsOffscreen: false }, "Forget overflow command");
-            Invoke(FindById(run, "SystemsForgetNode")!);
+            await InvokeWhenEnabledAsync(run, () => StudioCommandBar()?.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "MoreButton")), "machine More button");
+            await InvokeWhenEnabledAsync(run, () => FindById(run, "SystemsForgetNode") is { Current.IsOffscreen: false } forget ? forget : null,
+                "Forget overflow command");
             await WaitUiAsync(run, () => FindText(run, "Forget Fixture Studio PC?") is not null, "Forget node dialog");
             await Capture("forget");
-            Invoke(FindButton(run, "Cancel")!);
+            await InvokeWhenEnabledAsync(run, () => FindButton(run, "Cancel"), "Forget dialog Cancel");
             await WaitUiAsync(run, () => FindText(run, "Forget Fixture Studio PC?") is null, "Forget cancelled without mutation");
             Assert.DoesNotContain(run.Gateway.Requests, request => request.Method == "node.pair.remove");
             await run.WriteReportAsync("passed");

@@ -26,6 +26,7 @@ internal interface IWindowManager
     bool HasVisibleMainWindow { get; }
     XamlRoot? DialogXamlRoot { get; }
     XamlRoot? RuntimeAnchorXamlRoot { get; }
+    ISessionEndingSignal SessionEnding { get; }
     XamlRoot? SetupXamlRoot { get; }
 
     bool CanNavigateHubBack();

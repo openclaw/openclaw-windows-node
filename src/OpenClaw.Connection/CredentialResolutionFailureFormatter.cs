@@ -27,7 +27,9 @@ internal static class CredentialResolutionFailureFormatter
                 $"{prefix}: stored device token is unreadable. Check file permissions, re-pair this PC, or add a shared/bootstrap gateway token.",
             GatewayCredentialResolutionStatus.Missing => isNode
                 ? MissingNodeCredentialMessage
-                : $"{prefix}. Add a shared/bootstrap gateway token or re-pair this PC.",
+                : resolution.Detail == CredentialResolver.PersonalSignInNeedsPairingDetail
+                    ? $"{prefix}. {resolution.Detail}"
+                    : $"{prefix}. Add a shared/bootstrap gateway token or re-pair this PC.",
             _ when !string.IsNullOrWhiteSpace(resolution.Detail) =>
                 $"{prefix}. {resolution.Detail}",
             _ => isNode

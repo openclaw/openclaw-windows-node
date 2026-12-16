@@ -113,14 +113,9 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             var sessionKey = replyKey;
             if (dedicated)
             {
-                sessionKey = await _dedicatedSessions.GetOrCreateAsync(gatewayId, async () =>
-                {
-                    var result = await provider.ExecuteLifecycleCommandAsync(
-                        snapshot.ComposeTarget.SessionKey!, ChatLifecycleCommandKind.New);
-                    if (!result.Succeeded || result.NewSessionKey is null)
-                        throw new InvalidOperationException("The dedicated conversation could not be created.");
-                    return result.NewSessionKey;
-                }, ct);
+                // The shared create outlives this window: its token cancels only this caller's wait.
+                sessionKey = await _dedicatedSessions.GetOrCreateAsync(gatewayId,
+                    () => provider.CreateQuickChatSessionAsync(snapshot, CancellationToken.None), ct);
             }
             ct.ThrowIfCancellationRequested();
             if (!ReferenceEquals(provider, _app?.ChatProvider) || gatewayId != _app?.Registry?.GetActive()?.Id)
@@ -140,7 +135,8 @@ internal sealed class DesktopCompanionChatHost : IDisposable
                 var composer = ReactorChatHostExtensions.CreateComposerSession(
                     target, factory, provider,
                     onVoiceRequest: (ct, started) => VoiceTranscribeAsync(mounted, ct, started),
-                    onAttachClick: () => _ = PickAndAttachFilesAsync(mounted),
+                    onAttachClick: addAttachments =>
+                        _ = PickAndAttachFilesAsync(mounted, addAttachments),
                     onSpeakerMuteChanged: null, initialMuted: true,
                     onSandboxSettingsClick: () => _app.ShowHub("sandbox"),
                     onSessionSelected: (key, _) =>
@@ -195,7 +191,9 @@ internal sealed class DesktopCompanionChatHost : IDisposable
         (ReferenceEquals(mounted, _dedicatedChat) || ReferenceEquals(mounted, _replyChat)) &&
         ReferenceEquals(_provider, _app?.ChatProvider) && _gatewayId == _app?.Registry?.GetActive()?.Id;
 
-    private async Task PickAndAttachFilesAsync(MountedReactorChat? mounted)
+    private async Task PickAndAttachFilesAsync(
+        MountedReactorChat? mounted,
+        Action<IReadOnlyList<ChatAttachment>> addAttachments)
     {
         var generation = _inputGeneration;
         if (_pickingAttachment || !IsCurrentInput(mounted, generation)) return;
@@ -212,7 +210,7 @@ internal sealed class DesktopCompanionChatHost : IDisposable
                 attachments.Add(await ChatAttachment.FromFileAsync(path));
                 if (!IsCurrentInput(mounted, generation)) return;
             }
-            mounted!.AttachFiles(attachments);
+            addAttachments(attachments);
         }
         catch (Exception ex)
         {
@@ -241,11 +239,18 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             return null;
         }
 
+        var preview = new VoiceCapturePreviewGate();
         bool IsCurrentCapture() => !ct.IsCancellationRequested && IsCurrentInput(mounted, generation);
         void PostProgress(Action update)
         {
-            if (!Content.DispatcherQueue.TryEnqueue(() => { if (IsCurrentCapture()) update(); }))
-                Logger.Warn("Desktop lobster voice progress could not reach the UI dispatcher.");
+            preview.Post(
+                body =>
+                {
+                    if (!Content.DispatcherQueue.TryEnqueue(() => body()))
+                        Logger.Warn("Desktop lobster voice progress could not reach the UI dispatcher.");
+                },
+                IsCurrentCapture,
+                update);
         }
         onRecordingStarted?.Invoke();
         try
@@ -264,11 +269,13 @@ internal sealed class DesktopCompanionChatHost : IDisposable
         }
         finally
         {
-            if (IsCurrentInput(mounted, generation))
-            {
-                mounted!.SetVoiceTranscript(null);
-                mounted.SetVoiceAudioLevel(0);
-            }
+            preview.Complete(
+                IsCurrentInput(mounted, generation),
+                () =>
+                {
+                    mounted!.SetVoiceTranscript(null);
+                    mounted.SetVoiceAudioLevel(0);
+                });
         }
     }
 

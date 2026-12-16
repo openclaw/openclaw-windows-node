@@ -22,6 +22,12 @@ public sealed class ChatWelcomePresentationTests
         Assert.Equal("", ChatWelcomePresentation.LastUsed(null, now));
     }
 
+    [Theory]
+    [InlineData(false, new[] { "whatCanYouDo", "summarizeRecentSessions", "configureChannel", "checkSystemHealth" })]
+    [InlineData(true, new[] { "whatCanYouDo", "summarizeRecentSessions", "configureChannel" })]
+    public void Suggestions_LeaveSystemHealthToAskOpenClawWhenTheGatewayOffersIt(bool available, string[] expected) =>
+        Assert.Equal(expected, ChatWelcomePresentation.Suggestions(available).Select(suggestion => suggestion.Id));
+
     [Fact]
     public void AgentIdentity_UsesMatchingCatalogAndNeverLeaksPreviousAgent()
     {

@@ -96,21 +96,6 @@ public sealed class ChatTimelineRenderIdentityContractTests
     }
 
     [Fact]
-    public void Composer_PreservesInputAndAttachmentsWhenSendThrows()
-    {
-        var controller = Read("src", "OpenClaw.Tray.WinUI", "Chat", "ChatComposerController.cs");
-
-        Assert.Contains("var accepted = await SendCoreAsync(", controller);
-        Assert.Contains("if (accepted)", controller);
-        Assert.Contains("_vm.RemoveSubmittedAttachments(attachments);", controller);
-        Assert.Matches(
-            new Regex(
-                @"catch \(Exception ex\)\s*\{\s*System\.Diagnostics\.Trace\.WriteLine\(\$""\[chat\] composer send failed: \{ex\}""\);\s*return false;\s*\}",
-                RegexOptions.Multiline),
-            controller);
-    }
-
-    [Fact]
     public void Timeline_DoesNotRenderTemporaryDebugMetadata()
     {
         var timeline = Read("src", "OpenClaw.Tray.WinUI", "Chat", "ReactorChatTimeline.cs");

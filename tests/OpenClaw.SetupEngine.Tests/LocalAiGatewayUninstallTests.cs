@@ -5,6 +5,7 @@ using OpenClaw.TestSupport;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace OpenClaw.SetupEngine.Tests;
 
@@ -132,6 +133,7 @@ public sealed class LocalAiGatewayUninstallTests
         Assert.Equal(StepOutcome.Success, result.Outcome);
         Assert.Equal(LocalAiGatewayProviderDefinition.BuildProviderJson(install), commands.ProviderJson);
         Assert.Equal(managedPrimary, commands.PrimaryJson);
+        Assert.Empty(commands.ValidatedBatches);
         LocalAiResolvedInstall repaired = (await new LocalAiManifestStore(new LocalAiPaths(temp.Path)).LoadAsync())!;
         Assert.Equal("openai/gpt-5", repaired.Manifest.GatewayFallbackModel);
 
@@ -162,6 +164,110 @@ public sealed class LocalAiGatewayUninstallTests
         Assert.Null(commands.PrimaryJson);
     }
 
+    public static TheoryData<string> NonSchemaValidationReports => new()
+    {
+        "",
+        "not json",
+        """{"ok":false,"checks":{"schema":true},"errors":[{"kind":"resolvability","message":"secret ref unresolved"}]}""",
+        """{"ok":false,"checks":{"schema":true},"errors":[{"kind":"schema","message":"x"},{"kind":"missing-path","message":"y"}]}""",
+        // Gateway 2026.11.12 when the batch file cannot be read: kind "schema", but the schema check never ran.
+        """{"ok":false,"operations":0,"inputModes":[],"checks":{"schema":false,"resolvability":false,"resolvabilityComplete":false},"errors":[{"kind":"schema","message":"--batch-file not found: /tmp/batch.json | ENOENT"}]}""",
+        """{"ok":false,"errors":[{"kind":"schema","message":"x"}]}""",
+        """{"ok":true,"checks":{"schema":true},"errors":[{"kind":"schema","message":"x"}]}""",
+        """{"ok":false,"checks":{"schema":true},"errors":[]}""",
+        """{"ok":false,"checks":{"schema":true},"errors":[{"kind":"\uD800","message":"x"}]}""",
+        // A schema-only report larger than the parser accepts.
+        "{\"ok\":false,\"checks\":{\"schema\":true},\"errors\":[{\"kind\":\"schema\",\"message\":\"" + new string('x', 70_000) + "\"}]}",
+    };
+
+    [Theory]
+    [MemberData(nameof(NonSchemaValidationReports))]
+    public async Task Configure_FailedNonSchemaValidationDoesNotFallBackToLegacyShape(string validationStdout)
+    {
+        using var temp = new TempDirectory("local-ai-gateway-transient-");
+        LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path);
+        var commands = new GatewayStateCommandRunner(providerJson: null, primaryJson: null)
+        {
+            FailConfiguredBatchOnce = true,
+            FailValidationWithStdout = validationStdout,
+        };
+        SetupContext context = CreateContext(temp.Path, commands);
+        context.LocalAiResolvedInstall = install;
+        context.LocalAiEligibility = LocalInferenceEligibility.Evaluate(CreateSparkHardware());
+
+        StepResult result = await new ConfigureLocalAiGatewayStep().ExecuteAsync(context, CancellationToken.None);
+
+        // A transient or non-schema failure on a compatible Gateway must not strip the
+        // effort metadata: setup fails (and can be retried) instead of writing the legacy shape.
+        Assert.Equal(StepOutcome.Failed, result.Outcome);
+        Assert.Single(commands.ValidatedBatches);
+        Assert.Null(commands.ProviderJson);
+    }
+
+    [Fact]
+    public async Task Configure_TimedOutValidationDoesNotFallBackToLegacyShape()
+    {
+        using var temp = new TempDirectory("local-ai-gateway-timeout-");
+        LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path);
+        var commands = new GatewayStateCommandRunner(providerJson: null, primaryJson: null)
+        {
+            RejectEffortMetadata = true,
+            ValidationTimesOut = true,
+        };
+        SetupContext context = CreateContext(temp.Path, commands);
+        context.LocalAiResolvedInstall = install;
+        context.LocalAiEligibility = LocalInferenceEligibility.Evaluate(CreateSparkHardware());
+
+        StepResult result = await new ConfigureLocalAiGatewayStep().ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Failed, result.Outcome);
+        Assert.Single(commands.ValidatedBatches);
+        Assert.Null(commands.ProviderJson);
+    }
+
+    public static TheoryData<string> ValidationStdoutPrefixes => new()
+    {
+        "",
+        "│\n◇  Config warnings ──╮\n│  - plugins.entries.x: plugin not found: x  │\n├──╯\n",
+        // A note and then a JSON console log line ahead of the report.
+        "note\n{\"time\":\"2026-12-01T10:00:00Z\",\"subsystem\":\"plugins\",\"message\":\"loaded\"}\n",
+        // Long notes ahead of the report do not count toward the report size limit.
+        new string('w', 70_000) + "\n",
+    };
+
+    [Theory]
+    [MemberData(nameof(ValidationStdoutPrefixes))]
+    public async Task Configure_GatewayRejectingEffortMetadataPublishesAndRollsBackLegacyShape(string validationStdoutPrefix)
+    {
+        using var temp = new TempDirectory("local-ai-gateway-legacy-");
+        LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path, "openai/gpt-5");
+        string managedPrimary = JsonSerializer.Serialize(
+            LocalAiGatewayProviderDefinition.BuildPrimaryModel(install));
+        var commands = new GatewayStateCommandRunner(providerJson: null, managedPrimary)
+        {
+            RejectEffortMetadata = true,
+            ValidationStdoutPrefix = validationStdoutPrefix,
+        };
+        SetupContext context = CreateContext(temp.Path, commands);
+        context.LocalAiResolvedInstall = install;
+        context.LocalAiEligibility = LocalInferenceEligibility.Evaluate(CreateSparkHardware());
+        var step = new ConfigureLocalAiGatewayStep();
+
+        StepResult result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        // Gateway 2026.6.1-2026.6.4 rejects thinkingLevelMap: setup keeps the pre-effort route.
+        Assert.Equal(StepOutcome.Success, result.Outcome);
+        Assert.Contains("thinkingLevelMap", Assert.Single(commands.ValidatedBatches), StringComparison.Ordinal);
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(commands.ProviderJson!, install));
+        Assert.False(LocalAiGatewayProviderDefinition.MatchesProviderJson(commands.ProviderJson!, install));
+        Assert.Equal(managedPrimary, commands.PrimaryJson);
+
+        await step.RollbackAsync(context, CancellationToken.None);
+
+        Assert.Null(commands.ProviderJson);
+        Assert.Equal(JsonSerializer.Serialize("openai/gpt-5"), commands.PrimaryJson);
+    }
+
     [Fact]
     public async Task FreshProcessUninstall_RemovesExactManagedProviderAndPrimary()
     {
@@ -180,6 +286,46 @@ public sealed class LocalAiGatewayUninstallTests
         Assert.Null(commands.PrimaryJson);
         Assert.Contains(commands.WslCalls, command =>
             command.Contains("LOCAL_AI_GATEWAY_UNSET", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task FreshProcessUninstall_RemovesExactLegacyQwenProvider()
+    {
+        using var temp = new TempDirectory("local-ai-gateway-uninstall-");
+        LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path);
+        string provider = LegacyProviderJson(install);
+        string primary = JsonSerializer.Serialize(LocalAiGatewayProviderDefinition.BuildPrimaryModel(install));
+        var commands = new GatewayStateCommandRunner(provider, primary);
+        SetupContext context = CreateContext(temp.Path, commands);
+        context.IsUninstalling = true;
+
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesCurrentOrLegacyProviderJson(provider, install));
+        Assert.False(LocalAiGatewayProviderDefinition.MatchesProviderJson(provider, install));
+        await new ConfigureLocalAiGatewayStep().RollbackAsync(context, CancellationToken.None);
+
+        Assert.Null(commands.ProviderJson);
+        Assert.Null(commands.PrimaryJson);
+    }
+
+    [Fact]
+    public async Task FreshProcessUninstall_PreservesEditedLegacyQwenProvider()
+    {
+        using var temp = new TempDirectory("local-ai-gateway-uninstall-");
+        LocalAiResolvedInstall install = await SaveManifestAsync(temp.Path);
+        var edited = JsonNode.Parse(LegacyProviderJson(install))!.AsObject();
+        edited["baseUrl"] = "http://127.0.0.1:49999/v1";
+        string provider = edited.ToJsonString();
+        string primary = JsonSerializer.Serialize(LocalAiGatewayProviderDefinition.BuildPrimaryModel(install));
+        var commands = new GatewayStateCommandRunner(provider, primary);
+        SetupContext context = CreateContext(temp.Path, commands);
+        context.IsUninstalling = true;
+
+        Assert.False(LocalAiGatewayProviderDefinition.MatchesCurrentOrLegacyProviderJson(provider, install));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new ConfigureLocalAiGatewayStep().RollbackAsync(context, CancellationToken.None));
+
+        Assert.Equal(provider, commands.ProviderJson);
+        Assert.Equal(primary, commands.PrimaryJson);
     }
 
     [Fact]
@@ -302,6 +448,31 @@ public sealed class LocalAiGatewayUninstallTests
     }
 
     [Fact]
+    public async Task Recovery_ExactLegacyQwenProviderCanTransitionToReplacement()
+    {
+        using var temp = new TempDirectory("local-ai-gateway-recovery-");
+        LocalAiResolvedInstall original = await SaveManifestAsync(temp.Path, "openai/gpt-5");
+        string legacy = LegacyProviderJson(original);
+        string primary = JsonSerializer.Serialize(LocalAiGatewayProviderDefinition.BuildPrimaryModel(original));
+        var commands = new GatewayStateCommandRunner(legacy, primary);
+        SetupContext context = CreateRecoveryContext(temp.Path, commands);
+        context.LocalAiRecoveryOriginalInstall = original;
+        context.LocalAiRecoveryReceiptRollbackAllowed = true;
+        var replacementManifest = original.Manifest with { Endpoint = "http://127.0.0.1:39876/v1" };
+        var store = new LocalAiManifestStore(new LocalAiPaths(temp.Path));
+        await store.SaveAsync(replacementManifest);
+        context.LocalAiResolvedInstall = store.ResolveAndValidate(replacementManifest);
+
+        StepResult result = await new ConfigureLocalAiGatewayStep().ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Success, result.Outcome);
+        Assert.True(context.LocalAiRecoveryProviderTransition);
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesProviderJson(
+            commands.ProviderJson!, context.LocalAiResolvedInstall));
+        Assert.Equal(primary, commands.PrimaryJson);
+    }
+
+    [Fact]
     public async Task Recovery_PreservesProviderThatMatchesNeitherEndpoint()
     {
         using var temp = new TempDirectory("local-ai-gateway-recovery-");
@@ -332,6 +503,36 @@ public sealed class LocalAiGatewayUninstallTests
 
         Assert.Equal(StepOutcome.Failed, result.Outcome);
         Assert.Equal(driftedProvider, commands.ProviderJson);
+        Assert.Equal(primary, commands.PrimaryJson);
+    }
+
+    [Fact]
+    public async Task Recovery_RollbackRestoresExactLegacyShapeWithoutReplayingRedactedCredential()
+    {
+        using var temp = new TempDirectory("local-ai-gateway-recovery-");
+        LocalAiResolvedInstall original = await SaveManifestAsync(temp.Path, "openai/gpt-5");
+        var prior = JsonNode.Parse(LegacyProviderJson(original))!.AsObject();
+        prior["apiKey"] = LocalAiGatewayProviderDefinition.CliRedactedApiKey;
+        string originalProvider = prior.ToJsonString();
+        string primary = JsonSerializer.Serialize(LocalAiGatewayProviderDefinition.BuildPrimaryModel(original));
+        var commands = new GatewayStateCommandRunner(originalProvider, primary);
+        SetupContext context = CreateRecoveryContext(temp.Path, commands);
+        context.LocalAiRecoveryOriginalInstall = original;
+        context.LocalAiRecoveryReceiptRollbackAllowed = true;
+        var replacementManifest = original.Manifest with { Endpoint = "http://127.0.0.1:39876/v1" };
+        var store = new LocalAiManifestStore(new LocalAiPaths(temp.Path));
+        await store.SaveAsync(replacementManifest);
+        context.LocalAiResolvedInstall = store.ResolveAndValidate(replacementManifest);
+        var step = new ConfigureLocalAiGatewayStep();
+
+        StepResult configured = await step.ExecuteAsync(context, CancellationToken.None);
+        Assert.Equal(StepOutcome.Success, configured.Outcome);
+        await step.RollbackAsync(context, CancellationToken.None);
+
+        Assert.True(context.LocalAiRecoveryReceiptRollbackAllowed);
+        Assert.True(LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(commands.ProviderJson!, original));
+        Assert.False(LocalAiGatewayProviderDefinition.MatchesProviderJson(commands.ProviderJson!, original));
+        Assert.Equal("llama-local", JsonNode.Parse(commands.ProviderJson!)!["apiKey"]!.GetValue<string>());
         Assert.Equal(primary, commands.PrimaryJson);
     }
 
@@ -708,6 +909,18 @@ public sealed class LocalAiGatewayUninstallTests
         Assert.False(context.LocalAiRecoveryReceiptRollbackAllowed);
     }
 
+    private static string LegacyProviderJson(LocalAiResolvedInstall install)
+    {
+        var provider = JsonNode.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(install))!.AsObject();
+        var model = ((JsonArray)provider["models"]!)[0]!.AsObject();
+        var compat = model["compat"]!.AsObject();
+        compat.Remove("supportsReasoningEffort");
+        compat.Remove("supportedReasoningEfforts");
+        compat.Remove("reasoningEffortMap");
+        model.Remove("thinkingLevelMap");
+        return provider.ToJsonString();
+    }
+
     private static SetupContext CreateContext(string localDataDirectory, ICommandRunner commands)
     {
         var config = new SetupConfig { LocalAi = new LocalAiConfig { Enabled = true } };
@@ -809,6 +1022,42 @@ public sealed class LocalAiGatewayUninstallTests
         public bool FailRestoreBatchOnce { get; set; }
         public bool LoseRestoreAcknowledgementOnce { get; set; }
         public bool ThrowOnNextCapture { get; set; }
+        // Stdout of `openclaw config set --batch-file ... --dry-run --json` on Gateway 2026.6.1 for
+        // the effort batch, with the line endings CommandRunner produces on Windows.
+        private static readonly string SchemaRejectionJson = """
+            {
+              "ok": false,
+              "operations": 1,
+              "configPath": "~/.openclaw/openclaw.json",
+              "inputModes": [
+                "json"
+              ],
+              "checks": {
+                "schema": true,
+                "resolvability": true,
+                "resolvabilityComplete": true
+              },
+              "refsChecked": 0,
+              "skippedExecRefs": 0,
+              "errors": [
+                {
+                  "kind": "schema",
+                  "message": "- models.providers.llamacpp.models.0: Unrecognized key: \"thinkingLevelMap\""
+                }
+              ]
+            }
+
+            """.ReplaceLineEndings("\r\n");
+
+        /// <summary>Models Gateway 2026.6.1-2026.6.4, whose model schema has no thinkingLevelMap.</summary>
+        public bool RejectEffortMetadata { get; init; }
+        public List<string> ValidatedBatches { get; } = [];
+        /// <summary>Stdout of a failed validation-only dry-run that is not a schema rejection.</summary>
+        public string? FailValidationWithStdout { get; init; }
+        /// <summary>Text an older CLI prints before the JSON report, such as a config warnings note.</summary>
+        public string ValidationStdoutPrefix { get; init; } = "";
+        /// <summary>The validation-only dry-run times out after printing a schema rejection.</summary>
+        public bool ValidationTimesOut { get; init; }
         public List<string> WslCalls { get; } = [];
 
         public Task<CommandResult> RunAsync(
@@ -858,6 +1107,27 @@ public sealed class LocalAiGatewayUninstallTests
                 }
                 string encoded = Assert.Single(environment).Value;
                 string batch = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+                bool rejected = RejectEffortMetadata &&
+                    batch.Contains("thinkingLevelMap", StringComparison.Ordinal);
+                if (command.Contains("LOCAL_AI_GATEWAY_VALIDATED", StringComparison.Ordinal))
+                {
+                    ValidatedBatches.Add(batch);
+                    Assert.Contains("OPENCLAW_SUPPRESS_NOTES=1 openclaw config set", command, StringComparison.Ordinal);
+                    Assert.Contains("--dry-run --json", command, StringComparison.Ordinal);
+                    if (ValidationTimesOut)
+                        return Task.FromResult(new CommandResult(1, SchemaRejectionJson, "", TimeSpan.Zero, TimedOut: true));
+                    if (FailValidationWithStdout is not null)
+                        return Task.FromResult(new CommandResult(1, FailValidationWithStdout, "", TimeSpan.Zero, TimedOut: false));
+                    return Task.FromResult(rejected
+                        ? new CommandResult(1, ValidationStdoutPrefix + SchemaRejectionJson, "", TimeSpan.Zero, TimedOut: false)
+                        : new CommandResult(0, "LOCAL_AI_GATEWAY_VALIDATED", "", TimeSpan.Zero, TimedOut: false));
+                }
+                if (rejected)
+                {
+                    // The dry-run before the write fails, so nothing is written.
+                    return Task.FromResult(new CommandResult(
+                        1, "", "Unrecognized key: \"thinkingLevelMap\"", TimeSpan.Zero, TimedOut: false));
+                }
                 using JsonDocument document = JsonDocument.Parse(batch);
                 foreach (JsonElement operation in document.RootElement.EnumerateArray())
                 {

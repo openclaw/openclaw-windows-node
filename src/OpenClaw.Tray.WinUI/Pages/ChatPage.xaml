@@ -81,7 +81,8 @@
                    Style="{StaticResource BodyTextBlockStyle}"/>
 
         <!-- WebView2 host: only created/used when "Use standard Gateway Chat interface" is enabled. -->
-        <WebView2 x:Name="WebView" Grid.Row="2" Visibility="Collapsed"/>
+        <!-- AllowDrop lets external file drops reach the Gateway chat composer (#2402). -->
+        <WebView2 x:Name="WebView" Grid.Row="2" Visibility="Collapsed" AllowDrop="True"/>
 
         <!-- Loading spinner shown while WebView2 navigates. -->
         <ProgressRing x:Name="LoadingRing" Grid.Row="2" IsActive="False"

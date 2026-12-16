@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using OpenClaw.Connection;
+using OpenClaw.Connection.NativeGateway;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Sessions;
 using OpenClawTray.Helpers;
@@ -59,6 +60,13 @@ public sealed partial class ConnectionPage : Page
     private bool _gatewayHostActionInProgress;
     private CancellationTokenSource? _gatewayHostActionCts;
     private string? _gatewayHostStatusGatewayId;
+    private string? _nativeGatewayRecoveryGatewayId;
+    private NativeGatewayPassiveStatus? _nativeGatewayHostStatus;
+    private bool _nativeGatewayReadFailed;
+    private bool _nativeGatewayRecoveryActionInProgress;
+    // Advances when the relevant gateway changes or the page unloads, so a recovery request
+    // that completes afterwards cannot write its result into the replacement state.
+    private int _nativeGatewayRecoveryEpoch;
     // Tracks which gateway record the Add Gateway form is currently editing
     // (set by OnSavedRowEdit / OnEditTunnelSettings; null = creating a brand
     // new record). Used by DoDirectConnectFromAddFormAsync so a URL change
@@ -191,12 +199,17 @@ public sealed partial class ConnectionPage : Page
             _reconnectMaskTimer = null;
         }
         _gatewayHostActionCts?.Cancel();
+        StopConnectivityTest();
         if (!_gatewayHostActionInProgress)
         {
             _gatewayHostActionCts?.Dispose();
             _gatewayHostActionCts = null;
         }
         _gatewayHostActionInProgress = false;
+        _nativeGatewayHostStatus = null;
+        _nativeGatewayReadFailed = false;
+        _nativeGatewayRecoveryActionInProgress = false;
+        _nativeGatewayRecoveryEpoch++;
         if (_appState != null) _appState.PropertyChanged -= OnAppStateChanged;
     }
 
@@ -315,6 +328,17 @@ public sealed partial class ConnectionPage : Page
             savedCount,
             userIntent: _userIntent,
             localNode: localNode);
+
+        if (_nativeGatewayRecoveryGatewayId != plan.RelevantGatewayId ||
+            _currentPlan.GatewayRecoveryCapabilities != plan.GatewayRecoveryCapabilities ||
+            _currentPlan.GatewayMaintenance != plan.GatewayMaintenance)
+        {
+            _nativeGatewayRecoveryGatewayId = plan.RelevantGatewayId;
+            _nativeGatewayHostStatus = null;
+            _nativeGatewayReadFailed = false;
+            _nativeGatewayRecoveryActionInProgress = false;
+            _nativeGatewayRecoveryEpoch++;
+        }
 
         _currentPlan = plan;
         ApplyPlan(plan);
@@ -519,7 +543,8 @@ public sealed partial class ConnectionPage : Page
             _activeHostAccessPlan.TerminalLabel);
     }
 
-    private void SetGatewayHostActionStatus(string message, bool isError = false)
+    // Only final results are announced; pass announce: false for in-progress text.
+    private void SetGatewayHostActionStatus(string message, bool isError = false, bool announce = true)
     {
         _gatewayHostStatusGatewayId = string.IsNullOrWhiteSpace(message) ? null : _activeHostAccessPlan.GatewayId;
         GatewayHostActionStatusText.Text = message;
@@ -529,6 +554,8 @@ public sealed partial class ConnectionPage : Page
         GatewayHostActionStatusPanel.Visibility = string.IsNullOrWhiteSpace(message) && !_gatewayHostActionInProgress
             ? Visibility.Collapsed
             : Visibility.Visible;
+        if (announce)
+            AutomationAnnouncer.Announce(this, message, isError);
     }
 
     private void ClearGatewayHostActionStatus()
@@ -1146,6 +1173,10 @@ public sealed partial class ConnectionPage : Page
         RecoveryAuthPasteBlock.Visibility = Visibility.Collapsed;
         RecoveryApproveCmdBlock.Visibility = Visibility.Collapsed;
         RecoveryRepairResultText.Visibility = Visibility.Collapsed;
+        RecoveryGatewayMaintenanceActions.Visibility =
+            plan.Recovery == RecoveryCategory.GatewayMaintenance
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
         RecoveryHelpHeaderText.Text = plan.RecoveryHeaderResourceKey is { } recoveryHeaderKey
             ? ResolvePlanText("", recoveryHeaderKey, plan)
@@ -1253,6 +1284,9 @@ public sealed partial class ConnectionPage : Page
             RecoveryApproveCmdBlock.Visibility = Visibility.Visible;
             RecoveryApproveCmdText.Text = plan.RecoveryApproveCommand;
         }
+
+        if (plan.Recovery == RecoveryCategory.GatewayMaintenance)
+            UpdateNativeGatewayRecoveryControls(plan);
     }
 
     private static string ResolvePlanText(
@@ -1670,6 +1704,8 @@ public sealed partial class ConnectionPage : Page
 
     private static string InferAuthModeLabel(GatewayRecord rec)
     {
+        if (rec.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale)
+            return LocalizationHelper.GetString("ConnectionPage_AuthModeTailscale");
         if (!string.IsNullOrEmpty(rec.BootstrapToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeBootstrap");
         if (!string.IsNullOrEmpty(rec.SharedGatewayToken)) return LocalizationHelper.GetString("ConnectionPage_AuthModeSharedToken");
         // No credential on the record itself → likely paired (device token
@@ -1920,6 +1956,20 @@ public sealed partial class ConnectionPage : Page
         var openDashboard = new MenuFlyoutItem { Text = LocalizationHelper.GetString("ConnectionPage_OpenDashboard"), Tag = row.Id };
         openDashboard.Click += OnSavedRowOpenDashboard;
         flyout.Items.Add(openDashboard);
+        if (_gatewayRegistry?.GetById(row.Id) is { } rowRecord &&
+            (rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale ||
+             IsTailscaleServeUrl(rowRecord.Url)))
+        {
+            var tailscaleSignIn = new ToggleMenuFlyoutItem
+            {
+                Text = LocalizationHelper.GetString("ConnectionPage_TailscaleSignIn"),
+                IsChecked = rowRecord.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale,
+                Tag = row.Id,
+            };
+            ToolTipService.SetToolTip(tailscaleSignIn, LocalizationHelper.GetString("ConnectionPage_TailscaleSignInHint"));
+            tailscaleSignIn.Click += OnSavedRowTailscaleSignIn;
+            flyout.Items.Add(tailscaleSignIn);
+        }
         if (row.HasHostTerminal)
         {
             var openTerminal = new MenuFlyoutItem { Text = row.HostTerminalLabel, Tag = row.Id };
@@ -2039,25 +2089,16 @@ public sealed partial class ConnectionPage : Page
         RefreshFromSnapshot(_lastSnapshot);
     }
 
-    private void OnEnterAddGatewayScan(object sender, RoutedEventArgs e)
-    {
-        // Legacy entry point — Scan no longer lives in the Add form.
-        // Route to the canonical scan-from-gateways flow instead.
-        OnScanGatewaysClicked(sender, e);
-    }
-
     private void OnAddBack(object sender, RoutedEventArgs e)
     {
         _editingGatewayId = null;
         _userIntent = UserIntent.None;
+        StopConnectivityTest();
         // Clear transient form state so re-entering is fresh
         AddResultText.Text = "";
         AddSetupCodeBox.Text = "";
         AddSetupCodePreviewPanel.Visibility = Visibility.Collapsed;
         ClearAddGatewaySshFields();
-        AddScanStatusText.Text = LocalizationHelper.GetString("ConnectionPage_PressScan");
-        AddScanProgressBar.Visibility = Visibility.Collapsed;
-        AddScanResultsPanel.Children.Clear();
         RefreshFromSnapshot(_lastSnapshot);
     }
 
@@ -2072,8 +2113,6 @@ public sealed partial class ConnectionPage : Page
         AddDirectPane.Visibility = (tag == "direct") ? Visibility.Visible : Visibility.Collapsed;
         AddSetupCodePane.Visibility = (tag == "setup") ? Visibility.Visible : Visibility.Collapsed;
         AddLocalWslPane.Visibility = (tag == "local") ? Visibility.Visible : Visibility.Collapsed;
-        // Scan pane is dead code now (kept for back-compat); always hidden.
-        AddScanPane.Visibility = Visibility.Collapsed;
 
         // SSH tunnel + Save/Cancel row only apply to Direct and Setup-code
         // methods. The Local-WSL pane drives the install via its own
@@ -2301,7 +2340,7 @@ public sealed partial class ConnectionPage : Page
         _gatewayHostActionInProgress = true;
         ApplyGatewayHostAccess(_currentPlan);
         var verb = WslGatewayControlCommandBuilder.ToVerb(action);
-        SetGatewayHostActionStatus($"{ActionInProgressLabel(action)} gateway in {accessPlan.DistroName}…");
+        SetGatewayHostActionStatus($"{ActionInProgressLabel(action)} gateway in {accessPlan.DistroName}…", announce: false);
 
         // Suppress managed-local auto-repair from STARTING a new repair while this manual action runs,
         // so the two paths don't kick off concurrent distro restarts (an already-in-flight repair is
@@ -2388,7 +2427,8 @@ public sealed partial class ConnectionPage : Page
                 return;
             }
 
-            SetGatewayHostActionStatus($"Gateway {PastTense(action)}. Reconnecting…");
+            SetGatewayHostActionStatus($"Gateway {PastTense(action)}. Reconnecting…", announce: false);
+            AutomationAnnouncer.Announce(this, $"Gateway {PastTense(action)}.");
             BeginReconnectMask();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -2513,6 +2553,71 @@ public sealed partial class ConnectionPage : Page
             ClipboardHelper.CopyText(RecoveryApproveCmdText.Text);
     }
 
+    private bool IsCurrentNativeGatewayRecovery(int epoch, string gatewayId) =>
+        epoch == _nativeGatewayRecoveryEpoch &&
+        gatewayId == _currentPlan.RelevantGatewayId;
+
+    private void OnCheckGatewayRecoveryStatus(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            OnCheckGatewayRecoveryStatusAsync,
+            new OpenClawTray.AppLogger(),
+            nameof(OnCheckGatewayRecoveryStatus));
+
+    private async Task OnCheckGatewayRecoveryStatusAsync()
+    {
+        var gatewayId = _currentPlan.RelevantGatewayId;
+        if (_connectionManager is null ||
+            gatewayId is null ||
+            _nativeGatewayRecoveryActionInProgress)
+            return;
+
+        if (!_currentPlan.CanCheckGatewayRecords)
+            return;
+
+        var epoch = _nativeGatewayRecoveryEpoch;
+        _nativeGatewayRecoveryActionInProgress = true;
+        UpdateNativeGatewayRecoveryControls(_currentPlan);
+        try
+        {
+            var status = await _connectionManager.GetNativeGatewayRecoveryStatusAsync(gatewayId);
+            if (!IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+                return;
+            _nativeGatewayHostStatus = status;
+            _nativeGatewayReadFailed = status is null;
+        }
+        catch (Exception error)
+        {
+            Services.Logger.Warn(
+                $"[ConnectionPage] Native Gateway recovery status could not be confirmed ({error.GetType().Name}).");
+            if (IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+            {
+                _nativeGatewayHostStatus = null;
+                _nativeGatewayReadFailed = true;
+            }
+        }
+        finally
+        {
+            if (IsCurrentNativeGatewayRecovery(epoch, gatewayId))
+            {
+                _nativeGatewayRecoveryActionInProgress = false;
+                UpdateNativeGatewayRecoveryControls(_currentPlan);
+            }
+        }
+    }
+
+    private void UpdateNativeGatewayRecoveryControls(ConnectionPagePlan plan)
+    {
+        RecoveryGatewayCheckStatusButton.Visibility = plan.CanCheckGatewayRecords ? Visibility.Visible : Visibility.Collapsed;
+        RecoveryGatewayCheckStatusButton.IsEnabled = plan.CanCheckGatewayRecords && !_nativeGatewayRecoveryActionInProgress;
+        var (statusKey, preferenceKey) = _nativeGatewayHostStatus is { } status
+            ? ConnectionPagePlan.ProjectNativeGatewayRecoveryStatus(status)
+            : (_nativeGatewayReadFailed ? "ConnectionPage_GatewayRecordsUnavailable" : plan.CanCheckGatewayRecords
+                ? "ConnectionPage_GatewayRecordsReady" : "ConnectionPage_GatewayRecordsUnsupported", null);
+        var message = LocalizationHelper.GetString(statusKey);
+        RecoveryGatewayMaintenanceStatusText.Text = preferenceKey is null ? message
+            : message + Environment.NewLine + LocalizationHelper.GetString(preferenceKey);
+    }
+
     private void OnRestartTunnel(object sender, RoutedEventArgs e) =>
         AsyncEventHandlerGuard.Run(
             OnRestartTunnelAsync,
@@ -2580,6 +2685,7 @@ public sealed partial class ConnectionPage : Page
             RecoveryRepairResultText.Foreground = (Brush)Application.Current.Resources[
                 error ? "SystemFillColorCriticalBrush" : "SystemFillColorSuccessBrush"];
             RecoveryRepairResultText.Visibility = Visibility.Visible;
+            AutomationAnnouncer.Announce(this, text, error);
         }
         try
         {
@@ -2611,6 +2717,7 @@ public sealed partial class ConnectionPage : Page
         try
         {
             _userIntent = UserIntent.None;
+            StopConnectivityTest();
             // Await the switch so any failure surfaces in the strip via the
             // catch below rather than becoming a silent unobserved task
             // exception. The state-change events that drive the rest of the
@@ -2654,14 +2761,28 @@ public sealed partial class ConnectionPage : Page
         if (rec == null) return;
         try
         {
-            if (!string.IsNullOrWhiteSpace(rec.SharedGatewayToken))
+            // An SSH-tunnel record must use the tray launcher, which sends credentials only after its own ssh
+            // owns the local forward. Do not start a second tunnel for an inactive record.
+            if (rec.SshTunnel is not null)
+            {
+                if (_gatewayRegistry?.GetActive()?.Id == rec.Id)
+                {
+                    await ((IAppCommands)CurrentApp).TryOpenDashboardAsync(expectedProfileId: rec.Id);
+                    return;
+                }
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardSshTunnelInactive"));
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken))
             {
                 var provenanceService = CurrentApp.ManagedLocalPortProvenance;
                 if (provenanceService is null)
                     return;
                 _ = await provenanceService.InspectAsync(rec);
                 var candidate = new GatewayCredential(
-                    rec.SharedGatewayToken!,
+                    rec.OperatorSharedGatewayToken!,
                     IsBootstrapToken: false,
                     CredentialResolver.SourceSharedGatewayToken);
                 if (CurrentApp.InteractiveEndpointAuthorizer?.IsCredentialAllowed(rec, candidate) != true)
@@ -2675,8 +2796,8 @@ public sealed partial class ConnectionPage : Page
             if (!GatewayDashboardUrlBuilder.TryBuild(
                     rec.Url,
                     path: null,
-                    rec.SharedGatewayToken,
-                    appendSharedGatewayToken: !string.IsNullOrWhiteSpace(rec.SharedGatewayToken),
+                    rec.OperatorSharedGatewayToken,
+                    appendSharedGatewayToken: !string.IsNullOrWhiteSpace(rec.OperatorSharedGatewayToken),
                     out var url,
                     out _))
             {
@@ -2685,12 +2806,49 @@ public sealed partial class ConnectionPage : Page
                 return;
             }
 
+            // Same dispatch guard as the tray launcher: hold the lifecycle lease through the launch, and
+            // never send a direct record's token to a loopback port an ssh forward may still hold.
+            using var dispatchLease = GatewayDashboardLauncher.TryAcquireDirectDispatch(
+                url, CurrentApp.TryAcquireDashboardDispatchLease, CurrentApp.IsDashboardPortForwardedBySsh);
+            if (dispatchLease is null ||
+                !GatewayDashboardLauncher.IsUnchangedDirectRecord(rec, _gatewayRegistry?.GetById(gwId)))
+            {
+                CurrentApp.ShowTransientConnectionError(
+                    LocalizationHelper.GetString("ConnectionPage_SavedDashboardDispatchBlocked"));
+                return;
+            }
             await global::Windows.System.Launcher.LaunchUriAsync(new Uri(url));
         }
         catch (Exception ex)
         {
             Services.Logger.Warn($"[ConnectionPage] Failed to open saved gateway dashboard: {ex.Message}");
         }
+    }
+
+    // Tailscale Serve is the only route that carries a verified Tailscale person.
+    private static bool IsTailscaleServeUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) &&
+        uri.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
+
+    private void OnSavedRowTailscaleSignIn(object sender, RoutedEventArgs e) =>
+        AsyncEventHandlerGuard.Run(
+            () => OnSavedRowTailscaleSignInAsync(sender),
+            new AppLogger(),
+            nameof(OnSavedRowTailscaleSignIn));
+
+    private async Task OnSavedRowTailscaleSignInAsync(object sender)
+    {
+        if (sender is not ToggleMenuFlyoutItem item || item.Tag is not string gwId || _gatewayRegistry is null) return;
+        var mode = item.IsChecked
+            ? OperatorAuthenticationMode.PersonalTailscale
+            : OperatorAuthenticationMode.GatewayCredential;
+        if (_gatewayRegistry.UpdateAndSave(gwId, record => record with { OperatorAuthentication = mode }) is null)
+            return;
+        // Credentials are resolved per connect, so the active Gateway switches identity on reconnect.
+        if (_connectionManager is not null &&
+            string.Equals(_gatewayRegistry.ActiveGatewayId, gwId, StringComparison.Ordinal))
+            await _connectionManager.ReconnectAsync();
     }
 
     private void OnSavedRowEdit(object sender, RoutedEventArgs e)
@@ -2780,7 +2938,7 @@ public sealed partial class ConnectionPage : Page
 
     // ─── Auto-test connectivity (debounced) ────────────────────────────
 
-    private System.Threading.CancellationTokenSource? _connectivityTestCts;
+    private AddGatewayConnectivityTest? _connectivityTest;
 
     private void OnDirectInputChanged(object sender, RoutedEventArgs e)
     {
@@ -2811,91 +2969,45 @@ public sealed partial class ConnectionPage : Page
             DirectTokenBox.Text = "";
     }
 
-    private void ScheduleConnectivityTest(string? rawUrl)
+    // A test finishing after the form is saved or closed must not show or announce a stale result.
+    private void StopConnectivityTest()
     {
-        _connectivityTestCts?.Cancel();
-        if (string.IsNullOrWhiteSpace(rawUrl))
-        {
-            AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
-            return;
-        }
-        _connectivityTestCts = new System.Threading.CancellationTokenSource();
-        var token = _connectivityTestCts.Token;
-        // Debounce 600ms so we don't hit the network on every keystroke
-        _ = RunConnectivityTestAsync(rawUrl, token, delay: 600);
+        _connectivityTest?.Stop();
+        AddTestResultText.Text = "";
+        AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
     }
 
-    private async Task RunConnectivityTestAsync(string rawUrl, System.Threading.CancellationToken ct, int delay = 0)
+    private void ScheduleConnectivityTest(string? rawUrl)
     {
-        if (delay > 0)
-        {
-            await Task.Delay(delay, ct);
-            if (ct.IsCancellationRequested) return;
-        }
+        _connectivityTest ??= new AddGatewayConnectivityTest(
+            // Unloaded keeps _userIntent, so a late LostFocus on the detached page must not start a test.
+            isFormOpen: () => IsLoaded && _userIntent == UserIntent.AddingGateway,
+            onTesting: ShowConnectivityTesting,
+            onCompleted: ShowConnectivityResult,
+            warn: message => Logger.Warn($"ConnectionPage: {message}"));
+        if (!_connectivityTest.Schedule(rawUrl) && string.IsNullOrWhiteSpace(rawUrl))
+            AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+    }
 
+    private void ShowConnectivityTesting()
+    {
         AddTestResultText.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
         AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
         AddTestResultText.Text = LocalizationHelper.GetString("ConnectionPage_TestingConnection");
+    }
 
-        try
+    private void ShowConnectivityResult(GatewayProbeOutcome outcome, int? statusCode)
+    {
+        (AddTestResultText.Text, var brush) = outcome switch
         {
-            var url = GatewayUrlHelper.NormalizeForWebSocket(rawUrl);
-            var httpUrl = url.Replace("ws://", "http://").Replace("wss://", "https://").TrimEnd('/');
-
-            using var httpClient = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            System.Net.Http.HttpResponseMessage? response = null;
-            Exception? firstProbeError = null;
-            try { response = await httpClient.GetAsync(httpUrl, ct); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                firstProbeError = ex;
-                Logger.Warn($"ConnectionPage: Gateway connectivity probe failed for {GatewayUrlHelper.SanitizeForDisplay(httpUrl)}: {ex.Message}");
-            }
-
-            if (ct.IsCancellationRequested) return;
-
-            if (response == null || !response.IsSuccessStatusCode)
-            {
-                var healthUrl = $"{httpUrl}/health";
-                try { response = await httpClient.GetAsync(healthUrl, ct); }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    Logger.Warn($"ConnectionPage: Gateway /health connectivity probe failed for {GatewayUrlHelper.SanitizeForDisplay(httpUrl)}: {ex.Message}");
-                    firstProbeError ??= ex;
-                }
-            }
-
-            if (ct.IsCancellationRequested) return;
-
-            if (response != null && response.IsSuccessStatusCode)
-            {
-                AddTestResultText.Text = $"✓ {LocalizationHelper.GetString("ConnectionPage_GatewayReachable")}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
-            }
-            else if (response != null)
-            {
-                AddTestResultText.Text = $"⚠ {string.Format(LocalizationHelper.GetString("ConnectionPage_GatewayRespondedWith"), (int)response.StatusCode)}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
-            }
-            else
-            {
-                AddTestResultText.Text = $"✗ {LocalizationHelper.GetString("ConnectionPage_CannotReachGateway")}";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
-            }
-        }
-        // slopwatch-ignore: SW003 Shutdown cancellation or disposal is expected and the caller already preserves the safe state.
-        catch (OperationCanceledException) { /* debounce or page nav */ }
-        catch (Exception ex)
-        {
-            if (!ct.IsCancellationRequested)
-            {
-                Logger.Warn($"ConnectionPage: Gateway connectivity test failed for {GatewayUrlHelper.SanitizeForDisplay(rawUrl)}: {ex.Message}");
-                AddTestResultText.Text = "✗ Unable to test gateway connection. Check the URL and try again.";
-                AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
-            }
-        }
+            GatewayProbeOutcome.Reachable => ($"✓ {LocalizationHelper.GetString("ConnectionPage_GatewayReachable")}", "SystemFillColorSuccessBrush"),
+            GatewayProbeOutcome.ErrorStatus => ($"⚠ {string.Format(LocalizationHelper.GetString("ConnectionPage_GatewayRespondedWith"), statusCode)}", "SystemFillColorCautionBrush"),
+            GatewayProbeOutcome.Unreachable => ($"✗ {LocalizationHelper.GetString("ConnectionPage_CannotReachGateway")}", "SystemFillColorCriticalBrush"),
+            _ => ("✗ Unable to test gateway connection. Check the URL and try again.", "SystemFillColorCriticalBrush"),
+        };
+        AddTestResultText.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[brush];
+        // This test reruns while the URL is typed, so its result is announced politely.
+        AutomationAnnouncer.Announce(this, AddTestResultText.Text);
     }
 
     private void OnAddSave(object sender, RoutedEventArgs e) =>
@@ -2908,13 +3020,13 @@ public sealed partial class ConnectionPage : Page
     {
         var tag = ActiveAddPaneTag();
         AddResultText.Text = "";
+        StopConnectivityTest();
         try
         {
             switch (tag)
             {
                 case "direct":  await DoDirectConnectFromAddFormAsync(); break;
                 case "setup":   await DoApplySetupCodeFromAddFormAsync(); break;
-                case "scan":    AddResultText.Text = LocalizationHelper.GetString("ConnectionPage_PickDiscoveredGateway"); break;
             }
         }
         catch (Exception ex)
@@ -2996,6 +3108,7 @@ public sealed partial class ConnectionPage : Page
 
             _editingGatewayId = null;
             _userIntent = UserIntent.None;
+            StopConnectivityTest();
             LoadSavedGateways();
             RefreshFromSnapshot(_lastSnapshot);
         }
@@ -3089,6 +3202,7 @@ public sealed partial class ConnectionPage : Page
                 {
                     _editingGatewayId = null;
                     _userIntent = UserIntent.None;
+                    StopConnectivityTest();
                     LoadSavedGateways();
                     RefreshFromSnapshot(_lastSnapshot);
                 }
@@ -3181,15 +3295,6 @@ public sealed partial class ConnectionPage : Page
         // a parallel scan. RunScanForGatewaysAsync resets it in finally.
         _scanInProgress = true;
         await RunScanForGatewaysAsync();
-    }
-
-    /// <summary>
-    /// Legacy entry point — kept for the now-inert Add form Scan-pane
-    /// "Start scan" button. Routes to the canonical scan flow.
-    /// </summary>
-    private void OnAddScanStart(object sender, RoutedEventArgs e)
-    {
-        _ = RunScanForGatewaysAsync();
     }
 
     /// <summary>
@@ -3303,19 +3408,14 @@ public sealed partial class ConnectionPage : Page
         // Pre-fill the Direct pane and enter AddGateway mode. User types
         // the token there and clicks Save & connect.
         _editingGatewayId = null;
+        _userIntent = UserIntent.AddingGateway;
         DirectUrlBox.Text = url;
         DirectTokenBox.Text = "";
         DirectNameBox.Text = "";
         AddDirectItem.IsSelected = true;
         ShowAddPane("direct");
-        _userIntent = UserIntent.AddingGateway;
         RefreshFromSnapshot(_lastSnapshot);
     }
-
-    // Legacy [Use this] handler — replaced by [Add] above. Kept inert in
-    // case any legacy XAML still binds it.
-    private void OnScanResultUseThis(object sender, RoutedEventArgs e)
-        => OnAddDiscoveredGateway(sender, e);
 
     // ─── Connection lifecycle handlers (preserved verbatim semantics) ─
 
