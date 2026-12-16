@@ -192,7 +192,7 @@ public sealed class AppRefactorContractTests
         var startup = ExtractMethod(source, "OnLaunchedAsync");
         var service = ReadWslKeepAliveServiceSource();
 
-        Assert.Contains("new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry, _windowManager.SessionEnding)", startup);
+        Assert.Contains("new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry, sessionEnding)", startup);
         Assert.Contains("Task.Run(() => wslKeepAlive.TryEnsureAsync())", startup);
         Assert.Contains("wslKeepAlive.TryEnsureAsync,", startup);
 

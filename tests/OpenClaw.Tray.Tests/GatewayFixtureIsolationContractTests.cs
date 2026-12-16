@@ -54,9 +54,9 @@ public sealed class GatewayFixtureIsolationContractTests
         Assert.Contains("return;", guardedPrefix);
         Assert.DoesNotContain("_getSettings()", guardedPrefix);
         Assert.DoesNotContain("_getRegistry()", guardedPrefix);
-        Assert.DoesNotContain("StopStaleLocalGatewayKeepAliveAsync()", guardedPrefix);
+        Assert.DoesNotContain("StopStaleLocalGatewayKeepAliveAsync(", guardedPrefix);
         Assert.DoesNotContain("Process.", guardedPrefix);
-        Assert.Contains("await StopStaleLocalGatewayKeepAliveAsync();", body);
+        Assert.Contains("await StopStaleLocalGatewayKeepAliveAsync(CheckCancellation);", body);
     }
 
     [Theory]

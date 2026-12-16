@@ -1049,7 +1049,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // Build the DI composition root AFTER the tray is up, so additive plumbing
         // can never delay or preempt tray initialization. It only needs the
         // dispatcher + settings (created above) and failures are non-fatal.
-        InitializeServiceProvider(_windowManager.SessionEnding);
+        var sessionEnding = _windowManager.SessionEnding;
+        InitializeServiceProvider(sessionEnding);
         InitializeDesktopCompanion();
         if (_localAiGatewayLifecycle.CanStartWslAutomatically)
             StartLocalAiRouterInBackground();
@@ -1252,7 +1253,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             // hosts. Fire-and-forget on a background task so a slow LxssManager at
             // cold logon never delays InitializeGatewayClient. The keepalive itself
             // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
-            var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry, _windowManager.SessionEnding);
+            var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry, sessionEnding);
             _ = Task.Run(() => wslKeepAlive.TryEnsureAsync());
 
             // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
