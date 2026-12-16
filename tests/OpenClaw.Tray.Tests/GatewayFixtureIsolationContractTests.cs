@@ -47,7 +47,7 @@ public sealed class GatewayFixtureIsolationContractTests
     public void WslKeepalive_GuardsBothStartAndStaleCleanupBeforeSettingsOrHostAccess()
     {
         var body = BodyAfter(ReadTraySource("Services", "WslGatewayKeepAliveService.cs"),
-            "public async Task TryEnsureAsync()");
+            "public async Task TryEnsureAsync(CancellationToken cancellationToken = default)");
 
         Assert.StartsWith("if (GatewayFixtureIsolation.IsEnabled)", body);
         var guardedPrefix = body[..body.IndexOf("try", StringComparison.Ordinal)];

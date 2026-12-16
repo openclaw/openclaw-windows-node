@@ -1252,8 +1252,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             // hosts. Fire-and-forget on a background task so a slow LxssManager at
             // cold logon never delays InitializeGatewayClient. The keepalive itself
             // runs detached from the tray — see WslDistroKeepAlive in LocalGatewaySetup.cs.
-            var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry);
-            _ = Task.Run(wslKeepAlive.TryEnsureAsync);
+            var wslKeepAlive = new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry, _windowManager.SessionEnding);
+            _ = Task.Run(() => wslKeepAlive.TryEnsureAsync());
 
             // Automatic self-repair for app-owned setup-managed local WSL gateways: if the local
             // gateway process goes down, probe it and (only if actually unreachable) restart the WSL
@@ -1269,7 +1269,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
                 (url, ct) => OpenClawTray.Services.GatewayReachabilityProbe.IsReachableAsync(url, ct),
                 (gatewayId, ct) => _connectionManager?.ReconnectIfCurrentAsync(gatewayId, ct) ?? Task.FromResult(false),
                 () => _connectionManager?.CurrentSnapshot.OperatorState == RoleConnectionState.Connected,
-                _ => wslKeepAlive.TryEnsureAsync(),
+                wslKeepAlive.TryEnsureAsync,
                 diagnostics,
                 appLogger,
                 tryAcquireLifecycleLease: () => _connectionManager?.TryAcquireGatewayLifecycleLease(),

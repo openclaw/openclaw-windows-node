@@ -3,9 +3,11 @@ using OpenClaw.Shared;
 using OpenClawTray;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace OpenClawTray.Services;
@@ -18,7 +20,11 @@ namespace OpenClawTray.Services;
 /// </summary>
 internal sealed class WslGatewayKeepAliveService(
     Func<SettingsManager?> getSettings,
-    Func<GatewayRegistry?> getRegistry)
+    Func<GatewayRegistry?> getRegistry,
+    ISessionEndingSignal sessionEnding,
+    Func<CancellationToken, Task<IReadOnlyList<WslDistroInfo>>>? listDistros = null,
+    Func<string, string, bool>? isRunning = null,
+    Func<ProcessStartInfo, Process?>? start = null)
 {
     private readonly Func<SettingsManager?> _getSettings = getSettings;
     private readonly Func<GatewayRegistry?> _getRegistry = getRegistry;
@@ -28,7 +34,7 @@ internal sealed class WslGatewayKeepAliveService(
     /// so the WSL2 VM stays up even after the tray exits.
     /// Best-effort, fire-and-forget.
     /// </summary>
-    public async Task TryEnsureAsync()
+    public async Task TryEnsureAsync(CancellationToken cancellationToken = default)
     {
         // This must precede BOTH the start path and stale cleanup. A loopback fixture
         // is not a local WSL gateway, and an invalid context must fail before any IO.
@@ -38,8 +44,23 @@ internal sealed class WslGatewayKeepAliveService(
             return;
         }
 
+        // A veto rearms the signal for the next attempt, not one already in flight.
+        var ending = sessionEnding.WhenSessionEnding;
+        bool ShouldStop()
+        {
+            if (!ending.IsCompletedSuccessfully && !cancellationToken.IsCancellationRequested)
+                return false;
+
+            Logger.Info(ending.IsCompletedSuccessfully
+                ? "[WslKeepAlive] Windows session ending; skipping keepalive."
+                : "[WslKeepAlive] Repair cancelled; skipping keepalive.");
+            return true;
+        }
+
         try
         {
+            if (ShouldStop()) return;
+
             var settings = _getSettings();
             if (settings is null) return;
 
@@ -63,7 +84,9 @@ internal sealed class WslGatewayKeepAliveService(
 
             // Verify distro exists before spawning keepalive
             var runner = new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(4));
-            var distros = await runner.ListDistrosAsync();
+            if (ShouldStop()) return;
+            var distros = await (listDistros ?? runner.ListDistrosAsync)(cancellationToken);
+            if (ShouldStop()) return;
             if (!distros.Any(d => string.Equals(d.Name, distroName, StringComparison.OrdinalIgnoreCase)))
             {
                 Logger.Warn($"[WslKeepAlive] Distro '{distroName}' not found; skipping keepalive.");
@@ -76,13 +99,13 @@ internal sealed class WslGatewayKeepAliveService(
             // process on each repair. Skip the spawn when a keepalive for this distro already exists.
             var localDataDir = SetupExistingGatewayClassifier.ResolveLocalDataPath();
             var markerPath = Path.Combine(localDataDir, "wsl-keepalive", $"{distroName}.json");
-            if (IsKeepAliveRunningForDistro(distroName, markerPath))
+            if ((isRunning ?? IsKeepAliveRunningForDistro)(distroName, markerPath))
             {
                 Logger.Info($"[WslKeepAlive] Keepalive already running for {distroName}; skipping spawn.");
                 return;
             }
 
-            var psi = new System.Diagnostics.ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = ResolveWslExePath(),
                 UseShellExecute = false,
@@ -94,7 +117,8 @@ internal sealed class WslGatewayKeepAliveService(
             psi.ArgumentList.Add("sleep");
             psi.ArgumentList.Add("infinity");
 
-            var proc = System.Diagnostics.Process.Start(psi);
+            if (ShouldStop()) return;
+            using var proc = (start ?? Process.Start)(psi);
             if (proc is not null)
             {
                 Logger.Info($"[WslKeepAlive] Started keepalive for {distroName} (PID {proc.Id}).");
@@ -104,6 +128,10 @@ internal sealed class WslGatewayKeepAliveService(
                     proc.Id,
                     proc.StartTime.ToUniversalTime());
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Logger.Info("[WslKeepAlive] Repair cancelled during distro listing; skipping keepalive.");
         }
         catch (Exception ex)
         {

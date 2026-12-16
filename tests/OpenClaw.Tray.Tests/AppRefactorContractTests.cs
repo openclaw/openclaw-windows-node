@@ -192,8 +192,9 @@ public sealed class AppRefactorContractTests
         var startup = ExtractMethod(source, "OnLaunchedAsync");
         var service = ReadWslKeepAliveServiceSource();
 
-        Assert.Contains("new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry)", startup);
-        Assert.Contains("Task.Run(wslKeepAlive.TryEnsureAsync)", startup);
+        Assert.Contains("new WslGatewayKeepAliveService(() => _settings, () => _gatewayRegistry, _windowManager.SessionEnding)", startup);
+        Assert.Contains("Task.Run(() => wslKeepAlive.TryEnsureAsync())", startup);
+        Assert.Contains("wslKeepAlive.TryEnsureAsync,", startup);
 
         foreach (var duplicateMethod in new[]
         {
@@ -211,7 +212,7 @@ public sealed class AppRefactorContractTests
             Assert.DoesNotContain(duplicateMethod, source);
         }
 
-        Assert.Contains("public async Task TryEnsureAsync()", service);
+        Assert.Contains("public async Task TryEnsureAsync(CancellationToken cancellationToken", service);
         Assert.Contains("StopStaleLocalGatewayKeepAliveAsync", service);
         Assert.Contains("ReadKeepAliveMarkerDistroNames", service);
         Assert.Contains("ReadSetupStateDistroNameAsync", service);
