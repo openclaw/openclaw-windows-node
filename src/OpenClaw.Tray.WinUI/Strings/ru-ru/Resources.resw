@@ -8114,7 +8114,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Chat_Activity_FailedCount" xml:space="preserve"><value>{0} не удалось</value></data>
   <data name="Chat_Tool_SubagentRunning" xml:space="preserve"><value>выполняется</value></data>
   <data name="Chat_Tool_SubagentStopped" xml:space="preserve"><value>остановлено</value></data>
-  <data name="Chat_Tool_FilesCount" xml:space="preserve"><value>файлов: {0}</value></data>
+  <data name="Chat_Tool_FilesCount" xml:space="preserve"><value>(файлов: {0})</value></data>
   <data name="Chat_ToolVerb_Read" xml:space="preserve"><value>Чтение</value></data>
   <data name="Chat_ToolVerb_Edit" xml:space="preserve"><value>Изменить</value></data>
   <data name="Chat_ToolVerb_Editing" xml:space="preserve"><value>Редактирование</value></data>
