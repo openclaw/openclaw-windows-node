@@ -686,11 +686,19 @@ internal static class ConfigEditorModel
                 {
                     childBase = matched;
                 }
-                else if (!idKeyed &&
-                    baseDocument.ValueKind == JsonValueKind.Array &&
-                    index < baseDocument.GetArrayLength())
+                else if (!idKeyed && baseDocument.ValueKind == JsonValueKind.Array)
                 {
-                    childBase = baseDocument[index];
+                    // A masked id puts the list in position order, but an entry whose
+                    // visible id names one loaded entry is still that entry.
+                    if (EntryId(item) is { } visibleId &&
+                        TryFindOnlyArrayItemById(baseDocument, visibleId, out var named))
+                    {
+                        childBase = named;
+                    }
+                    else if (index < baseDocument.GetArrayLength())
+                    {
+                        childBase = baseDocument[index];
+                    }
                 }
 
                 index++;
@@ -1106,6 +1114,27 @@ internal static class ConfigEditorModel
 
         item = default;
         return false;
+    }
+
+    private static bool TryFindOnlyArrayItemById(JsonElement array, string id, out JsonElement item)
+    {
+        item = default;
+        var found = false;
+        foreach (var candidate in array.EnumerateArray())
+        {
+            if (EntryId(candidate) != id)
+                continue;
+            if (found)
+            {
+                item = default;
+                return false;
+            }
+
+            item = candidate;
+            found = true;
+        }
+
+        return found;
     }
 
     private static void SetPath(JsonNode node, string dotPath, JsonNode? value)

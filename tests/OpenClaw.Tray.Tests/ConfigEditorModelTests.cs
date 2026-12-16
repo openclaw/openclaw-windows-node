@@ -1132,6 +1132,27 @@ public class ConfigEditorModelTests
         Assert.Equal("secrets[0].id", blocked);
     }
 
+    // A masked id puts the list in position order, but a surviving entry with a visible id is still
+    // compared with that entry, so removing the first entry cannot hide "***" over the second mask.
+    [Fact]
+    public void GatewayRedactionMask_PlaceholderAfterRemovalInMaskedIdList_MatchesVisibleId()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "secrets": [
+          { "id": "__OPENCLAW_REDACTED__", "value": "${FIRST}" },
+          { "id": "${SECOND_ID}", "value": "__OPENCLAW_REDACTED__" } ] }
+        """);
+        using var list = JsonDocument.Parse("""[ { "id": "${SECOND_ID}", "value": "***" } ]""");
+        var changes = new Dictionary<string, object?> { ["secrets"] = list.RootElement.Clone() };
+
+        var plan = ConfigEditorModel.PrepareSave(stored.RootElement, changes, null);
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            plan.Updated, changes.Keys, stored.RootElement, plan.ReplacePaths);
+
+        Assert.Equal(["secrets"], plan.ReplacePaths);
+        Assert.Equal("secrets[0].value", blocked);
+    }
+
     // The SecretRef exception reads the loaded object, so a typed id stays editable through a parent
     // edit or a list entry, and adding source to a masked non-SecretRef id does not unlock it.
     [Theory]
