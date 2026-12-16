@@ -955,11 +955,17 @@ public sealed class LocalAiPageViewModelTests
         }
     }
 
+    /// <summary>A 32 GB RTX Spark, whose SKU default is Inkling 2 Mini (UD-IQ3_XXS).</summary>
+    private static HostHardwareInfo Create32GbSparkHardware() => CreateSparkHardware(30, "GPU-spark32");
+
     /// <summary>
-    /// A 32 GB RTX Spark. The fixed SKU table gives this device no recommended default, which
-    /// is a statement about fresh installs rather than about what the device can run.
+    /// An RTX Spark below the 32 GB SKU. The fixed SKU table gives this device no recommended
+    /// default, which is a statement about fresh installs rather than about what the device can
+    /// run: it still holds Inkling 2 Mini (UD-IQ3_XXS) when that model is chosen explicitly.
     /// </summary>
-    private static HostHardwareInfo Create32GbSparkHardware() =>
+    private static HostHardwareInfo CreateUnrecommendedSparkHardware() => CreateSparkHardware(20, "GPU-spark20");
+
+    private static HostHardwareInfo CreateSparkHardware(long gpuGiB, string stableId) =>
         new(
             Architecture.Arm64,
             TotalPhysicalMemoryBytes: 128_000_000_000,
@@ -969,11 +975,11 @@ public sealed class LocalAiPageViewModelTests
                 new GpuInfo(
                     GpuVendor.Nvidia,
                     "NVIDIA RTX Spark N1X",
-                    GpuVisibleMemoryBytes: 30L * 1024 * 1024 * 1024,
-                    FreeGpuVisibleMemoryBytes: 30L * 1024 * 1024 * 1024,
+                    GpuVisibleMemoryBytes: gpuGiB * 1024 * 1024 * 1024,
+                    FreeGpuVisibleMemoryBytes: gpuGiB * 1024 * 1024 * 1024,
                     DriverVersion: "620.0",
                     CudaMajorVersion: 13,
-                    StableId: "GPU-spark32"),
+                    StableId: stableId),
             ],
             VulkanAvailable: false);
 
@@ -1002,23 +1008,23 @@ public sealed class LocalAiPageViewModelTests
     }
 
     /// <summary>
-    /// A 32 GB Spark whose managed receipt names a model this hardware still runs keeps the
-    /// Local AI entry point available, so a broken or unverified runtime can reach Retry Setup
-    /// and an installed model can still be changed.
+    /// A Spark with no SKU default whose managed receipt names a model this hardware still runs
+    /// keeps the Local AI entry point available, so a broken or unverified runtime can reach
+    /// Retry Setup and an installed model can still be changed.
     /// </summary>
     [Fact]
-    public async Task Spark32Gb_WithValidManagedReceipt_KeepsRetrySetupReachable()
+    public async Task UnrecommendedSpark_WithValidManagedReceipt_KeepsRetrySetupReachable()
     {
         LocalAiRuntimeSnapshot snapshot = CreateInstalledSnapshot() with
         {
-            ModelId = LocalModelCatalog.Qwen38_27BModelId,
+            ModelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId,
             State = LocalAiRuntimeState.Failed,
             ModelEvidence = new LocalAiModelEvidence(
                 LocalAiModelAvailabilityState.Unknown,
                 DateTimeOffset.UtcNow),
         };
         using var viewModel = CreateViewModel(
-            snapshot, Create32GbSparkHardware(), out _, out PermissionsPageRuntimeSource source);
+            snapshot, CreateUnrecommendedSparkHardware(), out _, out PermissionsPageRuntimeSource source);
         using (source)
         {
             await ActivateAndWaitForAvailabilityAsync(viewModel);
@@ -1031,11 +1037,11 @@ public sealed class LocalAiPageViewModelTests
     }
 
     /// <summary>
-    /// The same 32 GB Spark with no managed installation still receives no default, so Local AI
+    /// The same Spark with no managed installation still receives no default, so Local AI
     /// stays unavailable for a fresh setup on that SKU.
     /// </summary>
     [Fact]
-    public async Task Spark32Gb_WithNoManagedReceipt_StaysUnavailable()
+    public async Task UnrecommendedSpark_WithNoManagedReceipt_StaysUnavailable()
     {
         LocalAiRuntimeSnapshot snapshot = CreateInstalledSnapshot() with
         {
@@ -1047,7 +1053,7 @@ public sealed class LocalAiPageViewModelTests
                 DateTimeOffset.UtcNow),
         };
         using var viewModel = CreateViewModel(
-            snapshot, Create32GbSparkHardware(), out _, out PermissionsPageRuntimeSource source);
+            snapshot, CreateUnrecommendedSparkHardware(), out _, out PermissionsPageRuntimeSource source);
         using (source)
         {
             await ActivateAndWaitForAvailabilityAsync(viewModel);
@@ -1065,14 +1071,33 @@ public sealed class LocalAiPageViewModelTests
         }
     }
 
+    /// <summary>A fresh 32 GB Spark recommends its SKU default, Inkling 2 Mini (UD-IQ3_XXS), at 128K.</summary>
+    [Fact]
+    public async Task Spark32Gb_RecommendsInkling2Mini()
+    {
+        HostHardwareInfo hardware = Create32GbSparkHardware() with { LocalAiDiskSpace = new(256L << 30, 256L << 30, true) };
+        using var viewModel = CreateViewModel(
+            LocalAiRuntimeSnapshot.Initial(new Uri("http://127.0.0.1:18080"), DateTimeOffset.UtcNow),
+            hardware, out _, out PermissionsPageRuntimeSource source);
+        using (source)
+        {
+            await ActivateAndWaitForAvailabilityAsync(viewModel);
+
+            Assert.True(viewModel.IsLocalAiAvailable);
+            var option = Assert.Single(viewModel.ModelOptions, candidate => candidate.IsRecommended);
+            Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, option.ModelId);
+            Assert.Equal(LocalModelCatalog.ReducedContextTokens, option.ContextTokens);
+        }
+    }
+
     /// <summary>
     /// The runtime refresh can publish the managed receipt after the availability probe has
     /// already read the earlier snapshot. Availability must be recomputed when that happens,
-    /// otherwise a first visit leaves a 32 GB Spark fixed at NotRecommendedForSku with Retry
-    /// Setup and Change Model disabled and Recheck unavailable, until the page is reopened.
+    /// otherwise a first visit leaves a Spark with no SKU default fixed at NotRecommendedForSku
+    /// with Retry Setup and Change Model disabled and Recheck unavailable, until the page is reopened.
     /// </summary>
     [Fact]
-    public async Task Spark32Gb_WhenReceiptArrivesAfterAvailability_RecomputesAndKeepsRetrySetupReachable()
+    public async Task UnrecommendedSpark_WhenReceiptArrivesAfterAvailability_RecomputesAndKeepsRetrySetupReachable()
     {
         LocalAiRuntimeSnapshot pending = CreateInstalledSnapshot() with
         {
@@ -1086,7 +1111,7 @@ public sealed class LocalAiPageViewModelTests
         var runtime = new FakeLocalAiRuntime(pending)
         {
             RefreshDelay = refreshGate.Task,
-            RefreshResult = pending with { ModelId = LocalModelCatalog.Qwen38_27BModelId },
+            RefreshResult = pending with { ModelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId },
         };
         using var gatewaySource = new PermissionsPageRuntimeSource(new FakePermissionsPageRuntimeHost());
         using var viewModel = new LocalAiPageViewModel(
@@ -1094,7 +1119,7 @@ public sealed class LocalAiPageViewModelTests
             gatewaySource,
             new FakeAppCommands(),
             new RecordingUiDispatcher(),
-            new FixedHardwareProbe(Create32GbSparkHardware()), new FakeLocalAiModelSwitcher());
+            new FixedHardwareProbe(CreateUnrecommendedSparkHardware()), new FakeLocalAiModelSwitcher());
 
         await ActivateAndWaitForAvailabilityAsync(viewModel);
 
@@ -1114,14 +1139,14 @@ public sealed class LocalAiPageViewModelTests
     /// so the page explains what to fix instead of showing the SKU's generic message.
     /// </summary>
     [Fact]
-    public async Task Spark32Gb_WithUnknownReceiptModel_ReportsThatModelsReason()
+    public async Task UnrecommendedSpark_WithUnknownReceiptModel_ReportsThatModelsReason()
     {
         LocalAiRuntimeSnapshot snapshot = CreateInstalledSnapshot() with
         {
             ModelId = "no-such-model-id",
         };
         using var viewModel = CreateViewModel(
-            snapshot, Create32GbSparkHardware(), out _, out PermissionsPageRuntimeSource source);
+            snapshot, CreateUnrecommendedSparkHardware(), out _, out PermissionsPageRuntimeSource source);
         using (source)
         {
             await ActivateAndWaitForAvailabilityAsync(viewModel);
