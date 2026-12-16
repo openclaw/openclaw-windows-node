@@ -71,11 +71,15 @@ public sealed class SetupNativeReadyBinding
 
     public bool ObserveConfiguration(JsonElement config)
     {
-        if (!config.TryGetProperty("hash", out var hash) || hash.ValueKind != JsonValueKind.String ||
-            hash.GetString() != _configHash)
+        if (!MatchesConfiguration(config))
             Invalidate();
         return !_invalid;
     }
+
+    /// <summary>True when the read reports the verified revision; the proof may still have been withdrawn.</summary>
+    public bool MatchesConfiguration(JsonElement config) =>
+        config.TryGetProperty("hash", out var hash) && hash.ValueKind == JsonValueKind.String &&
+        hash.GetString() == _configHash;
 
     public void RequireCurrent()
     {
