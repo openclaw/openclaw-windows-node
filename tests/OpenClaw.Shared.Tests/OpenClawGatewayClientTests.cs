@@ -8835,6 +8835,24 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void HandleRequestError_TopLevelExpiredSignaturePreservesReasonForSharedTokenAdmission()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        var authEvents = helper.CaptureAuthenticationFailedEvents();
+        helper.TrackPendingRequest("expired", "connect");
+
+        helper.ProcessRawMessage("""
+            {"type":"res","id":"expired","ok":false,
+             "error":{"code":"DEVICE_AUTH_SIGNATURE_EXPIRED","message":"unauthorized"}}
+            """);
+
+        Assert.Equal("DEVICE_AUTH_SIGNATURE_EXPIRED: unauthorized", Assert.Single(authEvents));
+        Assert.True(helper.GetAuthFailedFlag());
+        Assert.False(helper.GetUseV2Signature());
+    }
+
+    [Fact]
     public void HandleRequestError_ExpiredDetailOverridesGenericInvalidSignatureFallback()
     {
         var helper = new GatewayClientTestHelper();

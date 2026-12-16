@@ -3761,10 +3761,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             return;
         }
 
-        if (method == "connect" && detailCode == "DEVICE_AUTH_SIGNATURE_EXPIRED")
+        const string signatureExpired = "DEVICE_AUTH_SIGNATURE_EXPIRED";
+        if (method == "connect" && (detailCode == signatureExpired || topLevelCode == signatureExpired))
         {
             _authFailed = true;
-            RaiseAuthenticationFailed($"{detailCode}: {message}");
+            RaiseAuthenticationFailed($"{signatureExpired}: {message}");
             RaiseStatusChanged(ConnectionStatus.Error);
             return;
         }
