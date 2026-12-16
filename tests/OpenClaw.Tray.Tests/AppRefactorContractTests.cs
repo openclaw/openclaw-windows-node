@@ -362,12 +362,12 @@ public sealed class AppRefactorContractTests
         Assert.DoesNotContain("BeginTransactionalTokenClear", pageDirectConnect);
         Assert.Contains("BeginTransactionalTokenClear", directConnectService);
         Assert.Contains(
-            "_gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(record)",
+            "_gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(",
             capabilityHandlers);
         Assert.Contains("onAttemptStarted:", capabilityHandlers);
         Assert.Contains("CaptureConnectionSettings()", capabilityHandlers);
         Assert.Contains("onNoActiveGateway:", capabilityHandlers);
-        Assert.Contains("RestoreConnectionSettings(snapshot)", capabilityHandlers);
+        Assert.Contains("RestoreConnectionSettings(snapshot, expected)", capabilityHandlers);
         Assert.DoesNotContain("if (result.GatewayCommitted)", capabilityHandlers);
     }
 

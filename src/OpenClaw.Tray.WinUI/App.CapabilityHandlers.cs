@@ -329,13 +329,15 @@ public partial class App
                 return new { outcome = "ConnectionFailed", error = "Gateway settings service is not initialized", connected = false };
 
             GatewayDirectConnectService.ConnectionSettingsSnapshot? beforeSettings = null;
+            GatewayDirectConnectService.ConnectionSettingsSnapshot? candidateSettings = null;
             var result = await _connectionManager.ConnectWithSharedTokenAsync(
                 gatewayUrl,
                 token,
                 sshTunnel: null,
                 onGatewayCommitted: (record, _) =>
                 {
-                    _gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(record);
+                    candidateSettings = _gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(
+                        record, candidateSettings ?? beforeSettings);
                     return Task.CompletedTask;
                 },
                 onAttemptStarted: _ =>
@@ -345,16 +347,18 @@ public partial class App
                 },
                 onNoActiveGateway: _ =>
                 {
-                    if (beforeSettings is { } snapshot)
-                        _gatewayDirectConnectService.RestoreConnectionSettings(snapshot);
+                    if (beforeSettings is { } snapshot && candidateSettings is { } expected)
+                        _gatewayDirectConnectService.RestoreConnectionSettings(snapshot, expected);
                     return Task.CompletedTask;
                 });
+            var current = _connectionManager.CurrentSnapshot;
             return new
             {
                 outcome = result.Outcome.ToString(),
                 error = result.ErrorMessage,
                 gatewayUrl = result.GatewayUrl,
-                connected = result.Outcome == SetupCodeOutcome.Success
+                connected = result.Outcome == SetupCodeOutcome.Success &&
+                    current.OperatorState == RoleConnectionState.Connected && current.GatewayUrl == result.GatewayUrl
             };
         };
 

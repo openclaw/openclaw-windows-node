@@ -676,7 +676,11 @@ Connect with a shared gateway token.
 ```
 Returns `{ outcome, error, gatewayUrl, connected }`. Side effects: creates or
 updates a gateway record, stores the shared token on that record, sets it active,
-and asks `GatewayConnectionManager` to connect.
+and asks `GatewayConnectionManager` to connect. `connected` reports a connected
+operator for the requested gateway, not just a saved record. A rejected shared
+token observed within the default 15-second window returns `ConnectionFailed`
+and rolls back the replacement. If `outcome` is `Success` but `connected` is
+false, check `app.connection.status` for pending pairing or connection progress.
 
 ### app.connection.pendingApprovals
 Read pending device/node pairing approvals from the connected gateway. No params.

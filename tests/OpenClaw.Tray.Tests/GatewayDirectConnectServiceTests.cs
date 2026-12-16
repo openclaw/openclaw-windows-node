@@ -970,7 +970,7 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
         _settings.UseSshTunnel = false;
         _settings.SshTunnelHost = "candidate.example";
 
-        service.RestoreConnectionSettings(before);
+        service.RestoreConnectionSettings(before, service.CaptureConnectionSettings());
 
         Assert.Equal("wss://before.example", _settings.PersistedGatewayUrl);
         Assert.True(_settings.UseSshTunnel);
@@ -979,6 +979,21 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
         Assert.Equal(22, _settings.SshTunnelSshPort);
         Assert.Equal(18789, _settings.SshTunnelRemotePort);
         Assert.Equal(18790, _settings.SshTunnelLocalPort);
+        Assert.Equal(1, _tunnelReconcileCount);
+    }
+
+    [Fact]
+    public void SharedTokenRollback_PreservesNewerConnectionSettings()
+    {
+        var active = AddPreviousGateway();
+        var service = CreateService();
+        var before = service.CaptureConnectionSettings();
+        var applied = service.SynchronizeSettingsWithCommittedGateway(active, before);
+        _settings.UpdateAndSave(() => _settings.GatewayUrl = "wss://newer.example");
+
+        Assert.Throws<SettingsPersistenceConflictException>(() => service.RestoreConnectionSettings(before, applied));
+        Assert.Throws<SettingsPersistenceConflictException>(() => service.SynchronizeSettingsWithCommittedGateway(active, applied));
+        Assert.Equal("wss://newer.example", _settings.PersistedGatewayUrl);
         Assert.Equal(1, _tunnelReconcileCount);
     }
 

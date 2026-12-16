@@ -874,6 +874,18 @@ Many gateway records may be saved, but only `ActiveId` in `gateways.json` is the
 
 `GatewayDirectConnectService` is the single transaction owner for direct-connect UI surfaces. It commits the registry and active id, applies identity changes, persists `SettingsManager`, waits for a terminal manager state, and rolls back ordinary asynchronous connection failures as well as thrown failures. When the operation replaced a live operator connection, successful rollback reconnects that previous gateway before returning the failure. The Connection page and Connection Status window only validate controls and render the result. MCP shared-token replacement keeps its device-token-preserving validation semantics, then asks this service to synchronize the committed active gateway into settings and the runtime tunnel.
 
+For `app.connection.connectSharedToken`, the manager validates a replacement
+before saving when a durable device token exists. Otherwise it watches the
+saved candidate's first handshake for up to 15 seconds. A failure to start or
+a confirmed authentication rejection restores the previous selection, settings
+and tunnel, then reconnects a previously connected operator. Newer saved edits
+take precedence. Transport errors, pending pairing, device recovery and expiry
+are not token rejection. After the deadline the background client owns the
+attempt; later errors do not roll back the record. Check `app.connection.status`
+when `connected` is false. `OPENCLAW_SHARED_TOKEN_HANDSHAKE_TIMEOUT_MS` accepts
+nonnegative 32-bit milliseconds; zero disables observation, and invalid or
+missing values retain the default.
+
 ## Credential precedence
 
 ### Native onboarding connection boundary
