@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Update Zeroconf to 3.7.16 in the Windows tray and its gateway discovery tests. Thanks @dependabot.
 - CI: wait seven days before Dependabot proposes routine NuGet or GitHub Actions updates.
 
 - CI: normalize each job's checkout for GitVersion once before building, so parallel project builds no longer fail reading `.git/config` or `.git/HEAD` while GitVersion 7 rewrites them.
