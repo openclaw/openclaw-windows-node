@@ -15,15 +15,38 @@ colors:
   setupCardStroke: "#0000000f"
   setupHairline: "#0000000f"
   setupTile: "#00000009"
-  setupTileSelected: "#0067c01f"
+  setupTileSelected: "#005fb81f"
+  setupAccent: "#005fb8"
+  setupAccentTransparent: "#005fb800"
+  setupStepGlow: "#005fb8"
+  setupSelectedGlyph: "#005fb8"
+  setupBase: "#f3f3f3"
   setupGlow: "#ef4b5838"
+  setupGlow32: "#ef4b5821"
+  setupGlow50: "#ef4b5812"
+  setupGlow70: "#ef4b5806"
+  setupGlowEnd: "#ef4b5800"
   setupBackdropTint: "#e0607a1a"
+  setupBackdropTint55: "#e0607a08"
+  setupBackdropTintEnd: "#e0607a00"
   setupMascotShadow: "#00000033"
+  setupMascotShadow55: "#0000001a"
+  setupMascotShadowEnd: "#00000000"
   setupBubble: "#ffffff"
   setupBubbleInk: "#1b1f26"
+  setupBubbleStroke: "#0000000f"
+  setupDialogStroke: "#75757566"
+  setupDialogTop: "#ffffff"
+  setupStepUpcomingText: rgba(0,0,0,0.608)
   setupStepFuture: "#0000005c"
   setupStepConnector: "#00000037"
   setupStepDoneGlyph: "#ffffff"
+  mascotCoral: "#ff4d4d"
+  mascotCoralDeep: "#c82830"
+  mascotAntenna: "#ff4d4d"
+  mascotEye: "#050810"
+  mascotEyeGlow: "#00e5cc"
+  mascotHalo: "#ef4b5833"
   flyoutFill: "#f9f9f9e6"
   flyoutStroke: "#0000000f"
   nativeSecondary: "#0000009e"
@@ -137,6 +160,23 @@ colors:
   infoClosePressedFill: "#00000006"
   infoCloseHoverText: "#000000e4"
   infoClosePressedText: "#0000009e"
+  dashboardBlue: "#0f6cbd"
+  dashboardBlueTint: "#0f6cbd1f"
+  dashboardTeal: "#03787c"
+  dashboardTealTint: "#03787c1f"
+  dashboardPurple: "#6b3fa0"
+  dashboardPurpleTint: "#6b3fa01f"
+  dashboardPumpkin: "#b6491b"
+  dashboardPumpkinTint: "#b6491b1f"
+  dashboardBerry: "#a23295"
+  dashboardBerryTint: "#a232951f"
+  dashboardGreen: "#0e7a3d"
+  dashboardGreenTint: "#0e7a3d1f"
+  systemsLoad: "#005fb8"
+  systemsMemory: "#6b4fbb"
+  systemsDisk: "#00747a"
+  systemsMeterTrack: "#00000014"
+  setupConsole: "#f3f3f3"
 typography:
   display:
     fontFamily: '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif'
@@ -273,6 +313,21 @@ typography:
     fontSize: 13px
     fontWeight: 400
     lineHeight: 13px
+  setupGlyph:
+    fontFamily: '"Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif'
+    fontSize: 18px
+    fontWeight: 400
+    lineHeight: 18px
+  setupMono:
+    fontFamily: '"Cascadia Mono", Consolas, monospace'
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 16px
+  setupDialogTitle:
+    fontFamily: '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif'
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 28px
   setupBubbleText:
     fontFamily: '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif'
     fontSize: 18px
@@ -331,6 +386,10 @@ spacing:
   setupHeroGap: 10px
   setupBubbleX: 18px
   setupTitleBarStart: 14px
+  setupDetailTop: 1px
+  summaryTileY: 14px
+  dialogInset: 20px
+  pillGap: 6px
 rounded:
   sm: 4px
   md: 8px
@@ -341,6 +400,13 @@ rounded:
   workspaceContent: 8px 0 0 0
   notificationBadge: 10px
   setupBubble: 16px
+  widget: 10px
+  xs: 2px
+  console: 6px
+  square: 0px
+  cardCover: 12px 12px 0px 0px
+  proportionStart: 5px 0px 0px 5px
+  proportionEnd: 0px 5px 5px 0px
 x-colophon:
   version: 1
   tokens:
@@ -349,14 +415,25 @@ x-colophon:
       - id: setup
         name: Setup
         description: Onboarding controls and wizard compositions.
-        content: Production reference from OpenClaw.SetupEngine.UI. The two-pane setup window pairs the SetupCompanion pane (speech bubble, mascot placeholder and four-step SetupStepTimeline) with a right content column of left-aligned hero text, hairline-separated rows without a card backplate, and a right-aligned footer. Basic controls remain in Components; these previews compose those shared definitions.
+        content: Source-derived references from OpenClaw.SetupEngine.UI at one CSS pixel per native DIP. Real retained mascot geometry and bundled provider artwork replace placeholders. Atoms compose into rows, loading states and the fixed 1120x720 wizard reference; large references intentionally scroll rather than scale down. Native screenshot parity is still unverified, particularly Mica, Composition blur, stock templates, font rasterization and animated states.
         components:
-          - SetupCompanion
-          - SetupStepTimeline
+          - OnboardingMascot
+          - SetupGlyphTile
           - ProviderArtwork
+          - SetupFlatRow
+          - SetupNoticeRow
+          - SetupSummaryRow
+          - SetupPhaseStatus
+          - SetupConsolePanel
+          - SetupStepTimeline
           - SetupOptionCard
           - CapabilityOptionRow
-          - SetupPhaseStatus
+          - SetupDisclosure
+          - SetupLoadingView
+          - SetupLoadingStandalone
+          - ProviderSetupDialog
+          - SetupCompanion
+          - SetupReview
           - SetupWizardShell
       - id: chat
         name: Chat
@@ -376,6 +453,9 @@ x-colophon:
           - LobsterQuickComposer
           - LobsterQuickChat
           - LobsterNotification
+          - ChatPanelPill
+          - ChatToolDisclosure
+          - ChatPendingQueue
       - id: settings
         name: Settings
         description: Settings patterns, workspace chrome, identity controls, and flyouts.
@@ -400,6 +480,31 @@ x-colophon:
           - WorkspaceShell
           - AgentIdentityBadge
           - UserIdentityBadge
+          - SettingsFactRow
+          - SettingsStatusRow
+          - SettingsCardGroup
+          - NavigationSearchPopup
+          - InboxItem
+      - id: dashboards
+        name: Dashboards
+        description: Identity building blocks, board cards, gallery and widget composition.
+        content: Source-backed native Dashboards references. Titles and values are synthetic examples, not reported Gateway data. Identity hues never encode health or replace the Windows action accent. The browser does not load boards or widget content.
+        components:
+          - DashboardIdentityTile
+          - DashboardLiveBadge
+          - DashboardCard
+          - DashboardWidget
+          - DashboardGallery
+      - id: operations
+        name: Operations
+        description: Systems, Automations and Usage composites.
+        content: Refreshed Reactor page patterns built from the shared controls. Synthetic values illustrate anatomy only. Disclosure works locally; no machine, automation or Gateway is changed.
+        components:
+          - ProportionBar
+          - ChartLegendItem
+          - SystemsResourceTile
+          - AutomationCard
+          - UsageBreakdown
       - id: components
         name: Components
         components:
@@ -421,10 +526,22 @@ x-colophon:
           - AvatarStates
           - InfoBar
           - InfoBarStates
+          - CheckBox
+          - ComboBox
+          - PasswordBox
+          - Slider
+          - ProgressRing
+          - NumberBox
+          - RadioGroup
+          - SelectorBar
+          - PageHeader
+          - PageSummaryTile
+          - ResultToast
+          - ConfirmationDialog
     meta:
       version: 1
       updatedBy: xaml+manual
-      note: These tokens are the source of truth for DESIGN (brand, color, type, spacing, principles) and are framework-agnostic, and components.jsx shows design intent for the canvas preview, not shipping code. They were captured by manual inspection of the repo's WinUI 3 / XAML and C# surfaces (the CSS/JSX scanner finds no files in a XAML repo) and map to Windows Fluent system resources (SystemAccentColor, Mica, Segoe UI Variable). To ship, port the design into native code via the port targets in `authority`. Edit in the Design System canvas or directly.
+      note: These tokens and components.jsonc describe framework-agnostic design intent, not shipping code. They were captured by source inspection of native XAML and Reactor/C# surfaces, with browser approximations explicitly noted. Bind the mapped Windows Fluent ThemeResources and follow the port targets in authority. Edit in Colophon or directly.
     authority:
       designSource: self
       owner: OpenClaw Windows (openclaw/openclaw-windows-node)
@@ -444,10 +561,21 @@ x-colophon:
             - ChatBubble
             - ChatComposer
             - ChatThread
+            - ChatPanelPill
+            - ChatToolDisclosure
+            - ChatPendingQueue
           authoritySource: Reactor (Microsoft.UI.Reactor)
           syncSource: https://github.com/microsoft/microsoft-ui-reactor
           toolingSource: https://github.com/microsoft/WinAppCli
           helperAgent: ""
+        - area: dashboards
+          components: [DashboardIdentityTile, DashboardLiveBadge, DashboardCard, DashboardWidget, DashboardGallery]
+          authoritySource: Reactor (Microsoft.UI.Reactor)
+          syncSource: https://github.com/microsoft/microsoft-ui-reactor
+        - area: operations
+          components: [ProportionBar, ChartLegendItem, SystemsResourceTile, AutomationCard, UsageBreakdown]
+          authoritySource: Reactor (Microsoft.UI.Reactor)
+          syncSource: https://github.com/microsoft/microsoft-ui-reactor
     shadows:
       - name: sm
         value: 0 1px 2px rgba(0,0,0,0.10)
@@ -481,6 +609,74 @@ x-colophon:
         - cramming a web dashboard into a desktop window
         - hard-coded hex that breaks in dark or high-contrast mode
     colors:
+      dashboardBlue:
+        resource: DashboardHue0Brush
+        themes: { dark: "#62abf5", highContrast: "#ffff00" }
+        usage: Dashboards blue identity, HTML widget kind. Not a status or action color.
+      dashboardBlueTint:
+        resource: DashboardHue0SubtleBrush
+        themes: { dark: "#62abf533", highContrast: "#000000" }
+        usage: Dashboards blue identity band. Preserve native alpha.
+      dashboardTeal:
+        resource: DashboardHue1Brush
+        themes: { dark: "#4bc5c8", highContrast: "#ffff00" }
+        usage: Dashboards teal identity, website widget kind.
+      dashboardTealTint:
+        resource: DashboardHue1SubtleBrush
+        themes: { dark: "#4bc5c833", highContrast: "#000000" }
+        usage: Dashboards teal identity band.
+      dashboardPurple:
+        resource: DashboardHue2Brush
+        themes: { dark: "#b69ceb", highContrast: "#ffff00" }
+        usage: Dashboards purple identity, report widget kind.
+      dashboardPurpleTint:
+        resource: DashboardHue2SubtleBrush
+        themes: { dark: "#b69ceb33", highContrast: "#000000" }
+        usage: Dashboards purple identity band.
+      dashboardPumpkin:
+        resource: DashboardHue3Brush
+        themes: { dark: "#f49a62", highContrast: "#ffff00" }
+        usage: Dashboards pumpkin identity, MCP app widget kind.
+      dashboardPumpkinTint:
+        resource: DashboardHue3SubtleBrush
+        themes: { dark: "#f49a6233", highContrast: "#000000" }
+        usage: Dashboards pumpkin identity band.
+      dashboardBerry:
+        resource: DashboardHue4Brush
+        themes: { dark: "#e68fdc", highContrast: "#ffff00" }
+        usage: Dashboards berry identity.
+      dashboardBerryTint:
+        resource: DashboardHue4SubtleBrush
+        themes: { dark: "#e68fdc33", highContrast: "#000000" }
+        usage: Dashboards berry identity band.
+      dashboardGreen:
+        resource: DashboardHue5Brush
+        themes: { dark: "#5cc97e", highContrast: "#ffff00" }
+        usage: Dashboards green identity, other plugin kinds. Health still uses positive.
+      dashboardGreenTint:
+        resource: DashboardHue5SubtleBrush
+        themes: { dark: "#5cc97e33", highContrast: "#000000" }
+        usage: Dashboards green identity band.
+      systemsLoad:
+        resource: SystemsLoadBrush
+        themes: { dark: "#99ebff", highContrast: "#ffff00" }
+        usage: Systems load meter. SystemAccentColorDark1 in Light and Light2 in Dark.
+      systemsMemory:
+        resource: SystemsMemoryBrush
+        themes: { dark: "#b9a4ff", highContrast: "#ffff00" }
+        usage: Systems memory meter, always accompanied by its label and value.
+      systemsDisk:
+        resource: SystemsDiskBrush
+        themes: { dark: "#5fd4d9", highContrast: "#ffff00" }
+        usage: Systems disk meter, always accompanied by its label and value.
+      systemsMeterTrack:
+        resource: SystemsMeterTrackBrush
+        themes: { dark: "#ffffff0e", highContrast: "#ffffff" }
+        usage: Illustrative composite swatches. Native ControlStrongFillColorDisabled at 0.25 Light / 0.35 Dark opacity, SystemColorWindowTextColor in HC.
+      setupConsole:
+        resource: SetupConsoleBackgroundBrush
+        themes: { dark: "#1c1c1c", highContrast: "#000000" }
+        usage: Setup-scoped SolidBackgroundFillColorSecondary, SystemColorWindowColor in HC. Not the chat tool surface or Wizard console banner.
       ink:
         resource: TextFillColorPrimaryBrush
         themes:
@@ -575,20 +771,72 @@ x-colophon:
         usage: SetupTileBrush. Resting 40px glyph and provider tiles in setup rows. High contrast uses SystemColorButtonFaceColor.
       setupTileSelected:
         resource: SetupTileSelectedBrush
-        themes: { dark: "#4cc2ff29", highContrast: "#ffff00" }
+        themes: { dark: "#99ebff29", highContrast: "#ffff00" }
         usage: Glyph tile of the selected choice row. SystemAccentColorDark1 at 12% in light and SystemAccentColorLight2 at 16% in dark; high contrast uses solid SystemColorHighlightColor.
+      setupAccent:
+        resource: SetupAccentBrush
+        themes: { dark: "#99ebff", highContrast: "#ffff00" }
+        usage: Setup uses SystemAccentColorDark1 / Light2, not the primary button's AccentFillColorDefaultBrush. Blue preview palette only.
+      setupAccentTransparent:
+        resource: SetupStepGlowBrush
+        themes: { dark: "#60cdff00", highContrast: transparent }
+        usage: "Transparent end stop of the step radial glow. Native XAML uses #00005FB8 in light and #0060CDFF in dark; the native start is SetupAccentBrush."
+      setupStepGlow:
+        resource: SetupStepGlowBrush
+        themes: { dark: "#99ebff", highContrast: transparent }
+        usage: Start of the native step radial glow. Unlike the solid current node, the entire glow disappears in HC.
+      setupSelectedGlyph:
+        resource: SetupTileSelectedGlyphBrush
+        themes: { dark: "#99ebff", highContrast: "#000000" }
+        usage: Selected tile glyph uses SystemColorHighlightTextColor in HC, unlike the Recommended label and selection pill.
+      setupBase:
+        resource: SolidBackgroundFillColorBaseBrush
+        themes: { dark: "#202020", highContrast: "#000000" }
+        usage: Solid reference surface and success-badge border. Not a reproduction of window Mica.
       setupGlow:
         resource: SetupGlowBrush
         themes: { dark: "#a83b3861", highContrast: transparent }
         usage: Core of the 680px radial brand glow behind the setup mascot. Light core is EF4B58 at about 22% alpha and dark core is A83B38 at about 38%, both fading to transparent. Brand decoration only; removed in high contrast.
+      setupGlow32:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b383b", highContrast: transparent }
+        usage: Exact native radial stop at offset 0.32.
+      setupGlow50:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b381f", highContrast: transparent }
+        usage: Exact native radial stop at offset 0.5.
+      setupGlow70:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b380a", highContrast: transparent }
+        usage: Exact native radial stop at offset 0.7.
+      setupGlowEnd:
+        resource: SetupGlowBrush
+        themes: { dark: "#a83b3800", highContrast: transparent }
+        usage: Exact native transparent radial stop at offset 1.
       setupBackdropTint:
         resource: SetupBackdropTintBrush
         themes: { dark: "#4a14181f", highContrast: transparent }
         usage: Start color of the left-to-right setup window tint over Mica. Light starts E0607A at 10% and dark 4A1418 at 12%, fading to transparent toward the right. Removed in high contrast.
+      setupBackdropTint55:
+        resource: SetupBackdropTintBrush
+        themes: { dark: "#4a14180a", highContrast: transparent }
+        usage: Native linear gradient offset 0.55 across the full window.
+      setupBackdropTintEnd:
+        resource: SetupBackdropTintBrush
+        themes: { dark: "#4a141800", highContrast: transparent }
+        usage: Native transparent linear gradient end stop.
       setupMascotShadow:
         resource: SetupMascotShadowBrush
         themes: { dark: "#00000066", highContrast: transparent }
         usage: Core of the 158x44 radial shadow under the setup mascot, fading to transparent. Removed in high contrast.
+      setupMascotShadow55:
+        resource: SetupMascotShadowBrush
+        themes: { dark: "#0000003d", highContrast: transparent }
+        usage: Native shadow radial stop at offset 0.55.
+      setupMascotShadowEnd:
+        resource: SetupMascotShadowBrush
+        themes: { dark: "#00000000", highContrast: transparent }
+        usage: Native transparent shadow end stop.
       setupBubble:
         resource: SetupBubbleBackgroundBrush
         themes: { dark: "#ffffff", highContrast: "#000000" }
@@ -597,6 +845,46 @@ x-colophon:
         resource: SetupBubbleForegroundBrush
         themes: { dark: "#1b1f26", highContrast: "#ffffff" }
         usage: Companion speech-bubble text on the white bubble in light and dark. High contrast uses SystemColorWindowTextColor.
+      setupBubbleStroke:
+        resource: SetupBubbleBorderBrush
+        themes: { dark: transparent, highContrast: "#ffffff" }
+        usage: Native one-DIP bubble and rotated-square tail border, CardStrokeColorDefault in Light.
+      setupDialogStroke:
+        resource: ContentDialogBorderBrush
+        themes: { dark: "#75757566", highContrast: "#ffffff" }
+        usage: SurfaceStrokeColorDefaultBrush, not CardStrokeColorDefaultBrush. Native HC uses window text and a 2-DIP border.
+      setupDialogTop:
+        resource: ContentDialogTopOverlay
+        themes: { dark: "#ffffff0d", highContrast: transparent }
+        usage: LayerFillColorAltBrush over SolidBackgroundFillColorBaseBrush. Native HC removes this overlay with SystemControlTransparentBrush.
+      setupStepUpcomingText:
+        resource: TextFillColorPrimaryBrush
+        themes: { dark: "rgba(255,255,255,0.68)", highContrast: "#ffffff" }
+        usage: Preview composite of the native upcoming label opacity .68. High contrast and native hover use full foreground.
+      mascotCoral:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#ff4d4d", highContrast: "#ffffff" }
+        usage: Upstream brand artwork gradient start. Native HC uses system window text.
+      mascotCoralDeep:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#991b1b", highContrast: "#ffffff" }
+        usage: Native light/deep-red diagonal gradient end, preserved separately from action colors.
+      mascotAntenna:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#ff4d4d", highContrast: "#ffffff" }
+        usage: Brand antenna stroke, system window text in HC.
+      mascotEye:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#050810", highContrast: "#000000" }
+        usage: Eye silhouette, system window background in HC.
+      mascotEyeGlow:
+        resource: OnboardingMascotDrawing.SetPalette
+        themes: { dark: "#00e5cc", highContrast: "#ffff00" }
+        usage: Eye highlight, system highlight in HC.
+      mascotHalo:
+        resource: OnboardingMascotGlow.SetPalette
+        themes: { dark: "#ff4d4d66", highContrast: transparent }
+        usage: Silhouette halo color at .2 Light / .4 Dark opacity. SVG blur is not verified equivalent to Composition BlurRadius=12.
       setupStepFuture:
         resource: SetupStepFutureBrush
         themes: { dark: "#ffffff5d", highContrast: "#808080" }
@@ -1316,7 +1604,7 @@ The chat transcript and composer ship via Reactor and follow the native chat vis
 
 The brush colors, Mica layering and corner radii below describe the Windows default look with **Mica backdrop** on; see [Appearance](#appearance) for what a Gateway theme or that setting changes.
 
-- **Semantic brushes.** Chat binds the chat-local resources in `Themes/ChatResources.xaml` (Default/Light/HighContrast), not raw palette hex: `ChatCanvasBrush` (transparent; system window in HC), `ChatComposerBrush` and `ChatCardBrush` (`CardBackgroundFillColorDefault`), `ChatStrokeBrush` (`ControlStrokeColorDefault`), `ChatTextBrush` (`TextFillColorPrimary`), `ChatSecondaryTextBrush` (`TextFillColorSecondary`, used for code text), `ChatUserBrush` (accent at low opacity for the user bubble), `ChatUserTextBrush` (`TextFillColorPrimary`), and `ChatCopySuccessBrush` (`SystemFillColorSuccess`). `ChatPickerAccentTextStyle` binds `AccentTextFillColorPrimaryBrush` directly so picker values and checks use the native readable accent in their own theme, including high contrast.
+- **Semantic brushes.** Chat binds the chat-local resources in `Themes/ChatResources.xaml` (Default/Light/HighContrast), not raw palette hex: `ChatCanvasBrush` (transparent; system window in HC), `ChatComposerBrush` and `ChatCardBrush` (`CardBackgroundFillColorDefault`), `ChatStrokeBrush` (`ControlStrokeColorDefault`), `ChatTextBrush` (`TextFillColorPrimary`), `ChatSecondaryTextBrush` (`TextFillColorSecondary`, used for code text), `ChatUserBrush` (accent at low opacity for the user bubble), `ChatUserTextBrush` (`TextFillColorPrimary`), and `ChatCopySuccessBrush` (`SystemFillColorSuccess`). The model picker's selected check binds `AccentTextFillColorPrimaryBrush` directly so it uses the native readable accent in its own theme, including high contrast.
 - **History navigation.** The existing right-gutter native AnnotatedScrollBar uses always-visible ordinal message ticks rather than gallery text labels. Follow the web position rail at `10285cd35ca7d696957430bbc6c8556f55af79fe`: normal ticks are 8x2px with 1px corners, in `ChatHistoryTickBrush` (40% `ChatSecondaryTextBrush`); messages in the viewport use full `ChatSecondaryTextBrush`. Hover and press use `ChatTextBrush` and a 32px tick, with three neighbors at 24/16/12px. Keep expansion inside the gutter, clamping on narrow windows, and preserve full system text contrast in High Contrast. No accent ghost or hover-only rail visibility. The rail grows at 10px per interval with 8px vertical and 4px horizontal insets, capped at the transcript viewport; capped ticks stay equidistant rather than following message pixel heights. Dense histories sample messages evenly, retaining the first and last, with at least 4 logical pixels of clear vertical space between rendered ticks, including display-scale rounding. The tick budget adapts when the rail resizes. A native tooltip with 12px corners presents sender identity and a 240-character, three-line preview within 280px. Hover and press resolve the same sampled keyed message; keyboard navigation retains every message. Keyboard navigation and keyed message jumps preserve the virtualized transcript and the centered composer.
 - **Surface layering.** The Hub title bar and expanded navigation pane reveal Mica; `NavigationViewContentBackground` supplies one content layer (`LayerFillColorDefaultBrush`; system window in HC). The chat canvas is transparent so it neither hides nor doubles that layer, and the composer and code cards use the card fill above it. The standalone chat window uses the same Mica plus one content layer. Pinned pages and other embedded sections use that same single layer rather than an opaque page background. The composer sits 12px above the window's bottom edge, the same distance as the Workspace owner footer buttons, and 4px below the transcript or pending queue.
 - **Geometry.** The reading column is capped at 768px with a 16px prose inset; outer gutters are 12px below 640px and 40px above. The avatar is omitted below 960px; wider native layouts reserve a 46px gutter on each side of the prose (36px portrait plus the web chat's 10px gap). The writing surface has a 20px radius, 1px border, 96px minimum height, 16,12,16,8 inner padding and an 8px editor-to-toolbar gap. Its 14px TextBox has no padding, a 44px minimum height and 200px maximum height, and draws its placeholder in `ChatMutedTextBrush` (TextFillColorTertiary) so it stays fainter than typed text. Native focus and hover keep the editor fill and border transparent, with no accent underline. Assistant prose is bubbleless at 14/21, with no extra vertical body padding, 8px block gaps and 4px turn spacing. User messages have 16,12 padding, 12px corners and a 720px maximum width; their action footer has an 8px stack gap plus a 2px top margin. Thinking and tool details keep 12,8 insets and 4px internal spacing. The transcript lead-in is 8px. Provider review is a 16px-radius warning card above the composer with findings in a dialog; subagent inspection belongs to the shared conversation panel's Subagents tab.
@@ -1492,8 +1780,9 @@ glyphs, centered in a 56-DIP native title-bar band to align with the pane toggle
 The right-header footer adds no trailing margin; the stock TitleBar retains
 its minimum drag region and system-caption inset.
 The window's title and icon remain available to Windows task switching. The older screenshot
-and WorkspaceShell browser reference below retain their historical title-row
-geometry and are not current full-bleed chrome proof.
+retains its historical title-row geometry. The WorkspaceShell browser reference
+below reflects the full-bleed geometry at its cited source revision; neither
+establishes native pixel parity.
 
 The native workspace sidebar starts at 256 DIPs. Its trailing 4-DIP splitter
 (spacing step `1`) has no visible grip, stays within the pane's trailing inset,
@@ -1508,6 +1797,16 @@ the native ComboBox already reserves its own chevron column.
 Full Settings retains its separate navigation layout.
 
 ### Desktop lobster quick chat
+
+The desktop lobster wears a softly rounded red Santa hat with a pill-shaped
+warm-white brim and round pom-pom, without a dark outline,
+throughout December, using the PC's local date. Its calendar refresh runs once
+per minute, independently of animation, so a running app updates across month
+boundaries even with reduced motion. The shared native headwear renderer owns
+the artwork palette (`SantaHat` red 196,43,48 and `SantaTrim` 255,249,240),
+not UI theme swatches. High Contrast maps the hat to system window text and
+the trim to system window color.
+Setup and application, tray and taskbar icons keep their existing appearance.
 
 The desktop and setup mascot share a native `AnimatedVisualPlayer` backed by
 handwritten Composition geometry and motion expressions. The player supplies
@@ -1616,21 +1915,21 @@ sidebar artwork uses Fluent's filled cube silhouette with the existing purple
 gradient. Native search and High Contrast retain their existing theme-aware
 glyphs rather than substituting a package/archive symbol for a cube.
 
-The landing window is the native Home and Sessions workspace (`Windows/WorkspaceWindow.xaml`, shipped in #1541). The reference is reconciled against production commit `dc9f6345821075362580bd598cc32e4f2aa6a18a` and the supplied 125%-scale screenshot. It shows that screenshot's expanded, no-agent/no-session state, Owner / Error footer and one notification, not invented connected conversations. It is a Mica window with a 32px title bar, a 256px left `NavigationView` pane, and a content host that mounts the Reactor chat when connected. That historical screenshot predates the current embedded Settings surface: `Controls/SettingsShellView` is retained inside `WorkspaceWindow`, sharing its navigation history rather than opening another window.
+The landing window is the native Home and Sessions workspace (`Windows/WorkspaceWindow.xaml`, initially shipped in #1541). The current catalog frame is source-reconciled at `0d74aee5f7235472c85298d51af974dc08e29297`: full-bleed square content with only a left divider, a 256-DIP sidebar starting at the top, and no branded title row. The stock TitleBar overlays the content column with a 56-DIP drag band; its Windows caption controls are deliberately omitted from the browser crop. The earlier reference at `dc9f6345821075362580bd598cc32e4f2aa6a18a` and its 125%-scale screenshot had a 32-DIP branded title row and rounded content corner. That screenshot is historical evidence, not proof of the refreshed frame. The no-agent/no-session, Owner/Error and notification values remain illustrative. `Controls/SettingsShellView` is retained inside `WorkspaceWindow`, sharing its navigation history rather than opening another window.
 
 Current Settings keeps Gateway administration together: Connection first, followed by Systems, Automations, Usage, and Config as direct entries; there is no Gateway Advanced group. Channels is managed in the Gateway Dashboard, including legacy Channels/activity routes. Connection and its group header/separator stay visible while disconnected. Agents and Tools contains the existing Agents subtree, Sessions, Models, and Local AI. Agents and Sessions retain their Gateway availability rules, while Models and Local AI remain reachable offline. This Computer retains its existing tools. System contains General, conditional Diagnostics, and About, with Fluent glyph fallbacks for its colorful sidebar icons in High Contrast. About uses the colorful book-and-lightbulb icon. General contains notification preferences alongside managed-Gateway setup/onboarding/removal and its always-reachable Advanced diagnostics switch. About owns updates and app/Gateway information; notification history remains in the bell flyout and its existing history route, separate from preferences. Permissions contains a distinct app-access consent section, not a replacement for node capability permissions.
 
-- **Pane and toolbar.** The `NavigationViewExpandedPaneBackground` reveals Mica; there is no extra pane border or general 8px inset. PaneHeader margin is 4,8,4,8. The 40x40 pane button sits at x=4, y=8 below the title bar. Back/Forward align to the right of the same 40px toolbar with an 8px gap and the default SubtleButton padding, yielding 40px widths. Their disabled state represents empty navigation history. The selector sits 8px below the toolbar, with 4,8,0,8 padding and the native trailing 12px U+E70D glyph. It shows No agents loaded until production has a roster; selected agents use `AgentIdentityBadge`.
+- **Pane and toolbar.** The `NavigationViewExpandedPaneBackground` reveals Mica; there is no extra pane border or general 8px inset. PaneHeader margin is 4,8,4,8. A 40-DIP pane toggle sits at the leading edge. Back, Forward and Search align to the right of a 40-DIP toolbar with 8-DIP gaps. Empty history disables Back/Forward; Search opens the shared `SearchHost` popup. Native sidebar width ranges from 192 to 480 with a 4-DIP splitter and a 480-DIP content minimum. The selector sits 8px below the toolbar, with 4,8,0,8 native padding and the trailing U+E70D glyph. Selected assistants use `AgentIdentityBadge`; the browser retains a fixed empty-selector illustration.
 - **Menu.** Home is a 36px row with 4px horizontal and 2px vertical outer margins, a 3x16 accent indicator and the original `Chat.svg` at 22px centered in a 24px column. The iconless native presenter reserves 8px before that column, followed by a 16px gap to Home. The Sessions header is 40px tall with 16px leading and 4px trailing insets, 14px semibold text, and a 40x36 add button. No conversations to show replaces session rows in the supplied state; add is disabled while disconnected.
 - **Owner footer.** The PaneFooter uses 4,8,4,8 margins and a 4px column gap. With the NavigationView pane's own 4px inset the buttons end 12px above the window's bottom edge, the same distance as the chat composer card, so the account row and the composer share a baseline. The shared `UserIdentityBadge` uses native SubtleButton states, a retained 1px border, a 24px PersonPicture, 12px text gap and name-only copy. Its connection dot overlays the avatar with a separating stroke; see User identity badge below. `statusTone` follows connection state, never authorization. It reads the authenticated `users.self` profile or falls back to Owner. Chat and Settings share this footer (`WorkspacePaneFooter`): Owner, then Dashboard and notification SubtleButtons vertically centered against it. Both use 16px monochrome Segoe Fluent glyphs in the default text color: Dashboard is ViewDashboard U+F246 and the bell is Ringer U+EA8F. The Settings compact rail stacks Dashboard and the bell above the account as 40px icons, keeping the account at the bottom, and while Chat's pane is hidden only Dashboard and the bell appear in the title bar.
 - **Connection status.** `Controls/GatewayStatusContent.xaml` is a 304px flyout of Gateway, Operator, and Node rows split by 1px `line` dividers, closing with an Open Connection link. Each row pairs a 10px status dot with a body-strong label over a caption `muted` detail, and reveals an `accent` action link (Reconnect, Approve) only when that layer needs one. The dot binds the Fluent system fill for its state: `positive` connected, `warning` attention, `critical` error, `muted` unknown, never color alone.
-- **Notifications.** `NotificationFlyout` and `NotificationFlyoutEmpty` map the populated and empty states of `Controls/NotificationFlyoutContent.xaml`. They retain separate presenter and card layers, native alpha, and exact authored spacing. See the notification mapping below; the former generic `surface`/`line` shell and 12px presenter inset were incorrect.
-- **Artwork and glyphs.** Pane, Back, Forward and Add use actual Segoe Fluent glyphs U+E90C, U+E76B, U+E76C and U+E710 at 16px, not hand-drawn SVG substitutes. Home and Notifications use exact production SVG bytes, including their authored gradients; these are artwork, not theme-color tokens. The title uses `BrandAssets.RedBotMarkUri` at 16px with a 16px gap before its 12px title. Native caption glyph references are U+E921, U+E922 and U+E8BB. The owner fallback uses PersonPicture's Contact glyph U+E77B at 24 * 0.42 = 10.08px.
-- **Content.** One `NavigationViewContentBackground` layer uses `chatLayer`, with a 1px top/left `line` stroke and the native 8,0,0,0 corner shape (`workspaceContent`). The disconnected placeholder is centered: U+E8F2 at 48px, Subtitle text, and the standard 32px Open Connection button, separated by 12px gaps.
+- **Notifications.** `NotificationFlyout` and `NotificationFlyoutEmpty` now compose the current `Controls/InboxView.xaml` owner: Inbox header, five category tabs, expandable `InboxItem` rows or the Nothing waiting card, then Open Inbox with a count when the inbox is nonempty. The empty card also appears when the selected tab has no entries, even if other tabs and the total have counts. The same owner renders the Notifications page. Dismiss shown appears when displayed entries are dismissible; individual Dismiss is outside the expander. For app notifications, the row caption is the message's first line. Approval/command details and supported actions stay in the body. Samples are synthetic and never grant, dismiss or run anything.
+- **Artwork and glyphs.** The pane toggle, Back, Forward, Search and Add use Segoe Fluent glyphs U+E90C, U+E76B, U+E76C, U+E721 and U+E710 at 16px. Existing Home/notification artwork remains a historical browser approximation; production footer actions bind monochrome theme-aware FontIcons. The removed branded title image and simulated caption controls are not current shell components. The owner fallback uses PersonPicture's Contact glyph U+E77B at 24 * 0.42 = 10.08px.
+- **Content.** One `NavigationViewContentBackground` layer uses `chatLayer`, square corners and a 1px left `line` stroke, with no top stroke. The disconnected placeholder remains centered: U+E8F2 at 48px, Subtitle text, and the standard 32px Open Connection button, separated by 12px gaps.
 
 Workspace button instances reuse SubtleButton's resource-bound states rather than a generic `muted` foreground. The added `workspaceTitle`, `workspacePerson` and `workspacePlaceholder` typography tokens preserve native title, PersonPicture and empty-state metrics. `workspaceSelectorEnd` records the 28px native selector padding.
 
-This is a production-structure and geometry reference, not a pixel-identity claim. The supplied screenshot's client is approximately 1266x852 effective pixels; the preview uses that height and follows its available width. Mica's wallpaper tint, font rasterization, OS caption actions and native NavigationView interaction cannot be reproduced by this renderer. The pane button has hover/pressed/focus styling, but collapse/reopen remains a native action: production hides the pane entirely, shows a 56px ReopenPaneSlot, and transfers focus. Do not approximate that behavior by shrinking focusable children to zero width. The preview notification button opens the shared populated flyout; the empty reference is a separate Settings example. Neither reads live notifications.
+This is a source-backed structure reference, not current-head native visual proof or a pixel-identity claim. The preview retains the historical example's 852-DIP height and follows its available width. Mica, font rasterization, OS caption actions, splitter and native NavigationView interactions are not reproduced. Collapse/reopen remains native: production hides the pane entirely, exposes its reopen slot and transfers focus. Do not approximate that behavior by shrinking focusable children to zero width. Search and notification buttons open only their shared catalog examples.
 
 ### User identity badge
 
@@ -1647,6 +1946,11 @@ layouts; the preview includes it in the accessible name. This is connection
 state, not personal availability. The separate update dot remains at the top-right.
 
 ### Notification presenter and card mapping
+
+**Historical mapping.** The measurements below describe the retired
+`NotificationFlyoutContent` reference and its earlier comparison evidence.
+Current populated/empty catalog examples use `InboxView` as described above;
+do not use these older row details as its template contract.
 
 The [user-supplied native empty-state capture](.agents/design/reference/notification-native-empty.png) is the visual target, not a screenshot of this browser preview. Its approximately 482px outer width and 440px card width are consistent with native 386px and 352px widths at 125% scale.
 
@@ -1674,7 +1978,7 @@ The named `flyout` shadow uses an 8px downward offset, 16px CSS blur and 14% bla
 Reuse [component patterns](.agents/design/components.jsonc); these describe design intent, not shipping code.
 Optional click-through flows would live in `.agents/design/prototypes.jsonc`; none are defined yet.
 
-The catalog is organized into four families through `x-colophon.tokens.pages` above. The entry with `id: components` selects the built-in Components page; Setup, Chat, and Settings select their feature-specific previews. Each of the 57 definitions has exactly one standalone page assignment: Components 18, Setup 7, Chat 13, and Settings 19. Page selections do not copy or remove definitions, so shared controls still resolve inside compositions and flyouts. Keep control examples and variants beside their basic control, not on another feature page. The old synthetic Connection example screen and separate RecommendedBadge definition have been removed.
+The catalog is organized bottom-up into six families through `x-colophon.tokens.pages` above. Each of the 98 definitions has exactly one standalone page assignment: Components 30, Setup 18, Chat 16, Settings 24, Dashboards 5 and Operations 5. Page selections do not copy definitions: compositions reference the same shared controls across pages. Setup orders artwork/glyphs/rows before disclosures and wizard compositions; Dashboards orders identity/live atoms before cards, widgets and gallery. Basic control configurations stay beside their control. The old synthetic Connection screen and separate RecommendedBadge definition remain removed.
 
 Every interactive control documents its hover and pressed states; static controls say so. States bind Fluent resources (`SubtleFillColorSecondary` for hover, `SubtleFillColorTertiary` for pressed, accent variants for primary actions), never raw hex.
 
@@ -1688,10 +1992,73 @@ token `1` (4px) above and below, rather than touching
 the flyout frame. This applies to an empty catalog and an unmatched search.
 Keep the Effort separator edge to edge; do not pad the whole presenter.
 
-- **Basic controls and their examples (18).** Button (accent), ButtonStandard (normal), SubtleButton (native default style), RefreshButton and OpenInBrowserButton (icon-only SubtleButton page actions), HyperlinkButton, TextBox, Field, Badge, BadgeAccent, ToggleSwitch, StatusDot, ProgressBar, Avatar, AvatarStates, InfoBar, InfoBarStates, and Card. ButtonStandard references Button and overrides its state brushes, just as BadgeAccent references Badge and RefreshButton and OpenInBrowserButton reference SubtleButton; none duplicates shared markup. TextBox is the reusable default WinUI single-line input. Field composes a label and TextBox; its Gateway address example passes the label and placeholder into that shared control. AvatarStates and InfoBarStates demonstrate their parent control's presentations, not separate app features.
-- **Setup (7).** SetupCompanion, SetupStepTimeline, ProviderArtwork, SetupOptionCard, CapabilityOptionRow, SetupPhaseStatus, and the SetupWizardShell frame, ported from `OpenClaw.SetupEngine.UI`. Setup shows Recommended as inline accent text, not BadgeAccent. See the Setup window section.
-- **Chat (10).** ChatBubble (assistant prose), ChatUserBubble (sent user message), ChatComposer, ChatThread, ComposerPicker, ComposerPickerOptions, ComposerEffortOptions, ChatContextUsage, ChatUsageDetails, and ChatCopyButton. See the Chat surface section.
-- **Settings and workspace (19).** SettingsSectionHeader, CountedSectionHeader, SectionTitle, SettingsCard, SettingsToggleRow, SettingsFieldRow, SettingsNavigationRow, SettingsExpanderRow, ItemExpanderCard, ItemNavigationCard, SubtleExpander, InlineToggleFilter, and SettingsWindowShell, plus the native workspace identity controls (AgentIdentityBadge, UserIdentityBadge), ConnectionStatusFlyout, NotificationFlyout, NotificationFlyoutEmpty, and WorkspaceShell. These come from `OpenClaw.Tray.WinUI` pages, `HubWindow`, and `WorkspaceWindow`. See the Workspace shell section.
+- **Basic controls and shared compositions (30).** Existing buttons, text fields, badges, switches, status, progress, avatars and InfoBars are joined by CheckBox, ComboBox, PasswordBox, Slider, ProgressRing, NumberBox, RadioGroup and SelectorBar. PasswordBox/NumberBox reuse TextBox; native browser inputs expose their own interaction semantics, not WinUI template identity. Shared PageHeader, PageSummaryTile, ResultToast and ConfirmationDialog build on that base. Static examples explicitly say so.
+- **Setup (18).** OnboardingMascot, SetupGlyphTile and ProviderArtwork feed flat rows, notices, summaries, phase status, console, choices and disclosures, then the loading, provider-dialog, companion, review and wizard compositions. Embedded and standalone loading retain their distinct native configurations. Main-app framed settings rows are not substituted for setup's flat hairline rows. Recommended remains inline accent text, including the Local AI choice.
+- **Chat (16).** The ten message/composer/picker references and three lobster patterns now include ChatPanelPill, ChatToolDisclosure and ChatPendingQueue. Files/Subagents are configurations of one pill, not duplicate controls. Queue and tool disclosure remain distinct patterns with different selection, recovery and action semantics.
+- **Settings and workspace (24).** Existing section headings, settings/item rows, identities, flyouts and shells add SettingsFactRow, SettingsStatusRow, SettingsCardGroup, NavigationSearchPopup and InboxItem. The existing WorkspaceShell and populated/empty notification examples are reconciled in place, not superseded by duplicate shells.
+- **Dashboards (5).** DashboardIdentityTile and DashboardLiveBadge feed DashboardCard, DashboardWidget and DashboardGallery. Agent identity hues are categorical, never health colors; Live uses semantic success. Open board and Chat remain sibling targets.
+- **Operations (5).** ProportionBar and ChartLegendItem are reusable data marks; UsageBreakdown composes them. SystemsResourceTile and AutomationCard capture the refreshed metrics and independent inventory disclosures without inventing full mock applications.
+
+### Refresh audit coverage and composition
+
+This source audit targets designers and contributors choosing reusable controls,
+not users configuring a live Gateway. Its baseline is
+`0d74aee5f7235472c85298d51af974dc08e29297`. Production XAML/C# remains canonical.
+The hierarchy is **control/visual atom -> reusable row or status molecule ->
+scenario pattern -> shell composition**. A field type, icon, severity, label or
+button size is a configuration, not automatically a new public component.
+Tier labels in component notes describe the concept; references describe actual
+composition. Noninteractive artwork and static samples do not acquire fake
+focus targets or tab roles.
+
+| Surface and source owners | Reused base -> composed reference |
+|---|---|
+| Setup Welcome, Advanced and capability selection (`OpenClaw.SetupEngine.UI/Pages`, `Controls`, `Themes/SetupResources.xaml`) | SetupGlyphTile, shared inputs/buttons -> existing choice rows, SetupFlatRow and SetupDisclosure -> SetupWizardShell |
+| Setup Gateway review, native connection, security and execution progress | Flat rows, notices, NumberBox/PasswordBox, phase status and console -> SetupReview, SetupLoadingView; main-app settings backplates are not reused |
+| Setup AI provider choices, sign-in, Local AI/Tailscale options and completion | ProviderArtwork, shared inputs and summary rows -> ProviderSetupDialog, existing provider/choice rows and completion anatomy; provider recovery, transcript/QR rendering and native conditional forms stay with their owners |
+| Workspace, embedded Settings and navigation (`Windows/WorkspaceWindow.xaml`, `Controls/SettingsShellView`, `SearchHost.xaml`) | SubtleButton, identity badges, TextBox -> NavigationSearchPopup, current full-bleed WorkspaceShell and existing SettingsWindowShell |
+| Chat, side-panel launchers, pending queue and tools (`Chat/ChatPanelPill.cs`, `ReactorChatPendingMessages.cs`, `ToolCallCardRenderer.cs`) | Shared buttons/avatar/status -> ChatPanelPill, ChatPendingQueue, ChatToolDisclosure -> existing ChatComposer/ChatThread; literal tool examples never execute |
+| Dashboard gallery/board (`Dashboards/ReactorDashboardsRoot.cs`, `ReactorBoardWidgets.cs`, `DashboardsArt.cs`) | PageHeader, identity tile, Live status, stock selection -> DashboardCard/Widget -> DashboardGallery; WebView2/plugin content remains a host boundary |
+| Systems (`Systems/SystemsPageView.cs`, `Themes/SystemsResources.xaml`) | Shared headings/status/item disclosure -> SystemsResourceTile; nodes, hosts, workers and connected apps retain their distinct reported-data contracts |
+| Automations and Usage (`Automations/AutomationsRoot.cs`, `AutomationsVisuals.cs`, `Pages/Usage/UsageUi.cs`) | Shared header, buttons, dialogs, categorical data marks -> AutomationCard, ConfirmationDialog and UsageBreakdown; no fabricated execution, history, cost or missing-data zeros |
+| General, Models, Local AI, Permissions, Sandbox and Voice settings (`Pages/*Page.xaml`) | CheckBox, RadioGroup, ComboBox, PasswordBox, Slider, progress -> existing settings rows plus SettingsFactRow/StatusRow/CardGroup; joined groups own exactly one frame |
+| Connection and Sessions (`Pages/ConnectionPage.xaml`, `SessionsPage.xaml`) | Shared input/status/selection -> existing ItemExpanderCard, ItemNavigationCard and section headings; no duplicate credential or connection-state owner |
+| Notifications, bell and empty state (`Controls/InboxView.xaml`, `WorkspacePaneFooter.xaml`, `Pages/NotificationsPage.xaml`) | SelectorBar, status, disclosure and buttons -> InboxItem -> reconciled NotificationFlyout/NotificationFlyoutEmpty |
+| Config and Workspace files (`Pages/ConfigPage.xaml`, `WorkspacePage.xaml`) | Shared header, search/input, SelectorBar and progress with native tree/list/editor hosts; do not make a decorative catalog replica of a functional editor |
+| About, Diagnostics, command palette, support/migration dialogs and Voice overlay (`Pages/AboutPage.xaml`, `DebugPage.xaml`, `Windows/*Dialog.xaml`, `VoiceOverlayWindow.xaml`) | Existing settings cards/expanders, badges, InfoBar, buttons, progress and dialog anatomy; command-palette query/result semantics remain distinct from navigation search |
+| Tray/lobster and canvas windows | Existing LobsterQuickChat/QuickComposer/Notification, shared actions and host chrome; external Canvas/A2UI content is not a new app-owned design primitive |
+
+Flat setup rows have static, toggle, navigation and field configurations.
+SetupFlatRow shows the text-only base; SetupDisclosure contains independently
+operable shared ToggleSwitch instances. Follow the caller as well as the
+Toolkit template: `SetupRowPresentation.StyleHeaders` replaces setup's string
+headers with explicit 15/22 SemiBold TextBlocks. The Toolkit's unwrapped string
+default of Normal 14 does not describe those production rows.
+The caution notice uses 18-DIP artwork with a 12-DIP column gap.
+Summary rows are passive completion data. Setup quiet links use primary text
+at rest/hover and secondary when pressed, with 40-DIP minimum target height;
+keep these setup-scoped overrides on HyperlinkButton rather than adding a
+second link identity. Console swatches are representative, while their mapped
+ThemeResource bindings and high-contrast system colors are authoritative.
+
+Dashboard palette tokens come directly from
+`Themes/DashboardResources.xaml`: six stable identity hues and their
+alpha-preserving subtle fills. Never swap in Usage palette values or use those
+hues as health. Systems meter colors map separately to
+`Themes/SystemsResources.xaml`; the track includes the native brush opacity.
+Preview-only numerical examples are visibly marked. Native measurement,
+conditional visibility, virtualization, system focus, modal lifecycle and
+reduced-motion behavior remain explicit port requirements, not claimed browser
+features. Native indeterminate progress is not represented as a false percentage.
+
+**Native walkthrough limitation.** During the initial catalog refresh, WinApp
+CLI was unavailable and Computer Use reached only the installed Companion's
+disconnected lobster/quick chat. A later inventory exposed an installed
+Workspace, but neither that installation nor unrelated proof windows supply
+current-head, isolated setup evidence. No setup, pairing, credentials, running
+proof app or shared runtime was changed. The catalog provides source-backed
+decomposition and browser preview checks, not a completed native setup/dashboard
+walkthrough or current-head native visual parity.
 
 TextBox ships as the stock `Microsoft.UI.Xaml.Controls.TextBox`, as used by `DirectUrlBox` in `Pages/ConnectionPage.xaml`, not a custom control template. The Colophon preview uses 14px body text, 32px single-line height, `sm` corners, exact text-control padding, pointer-over and disabled resource tokens, and the accent focus underline. WinUI has no separate pressed background for the input itself; pressing enters its focused state. The browser preview approximates the native elevation border with `controlLine` and does not reproduce the native focused-fill transition or clear-button template.
 
@@ -1730,12 +2097,74 @@ The setup wizard (`OpenClaw.SetupEngine.UI`) restyle changes presentation only: 
 - **Motion.** Bubble text cross-fades 75ms out and 75ms in. A step detail expands over 160ms. Advancing pours accent down the connector over 300ms (quadratic ease in-out), pops the new current node over 320ms, fades the pour over 150ms, and the mascot hops 6px over 360ms. All of this motion is skipped when the Windows animation setting is off.
 - **High contrast.** The glow, mascot shadow, backdrop tint and step glow become transparent. The bubble, hairlines, tiles, timeline and selection use system colors (window, window text, gray text, button face and highlight).
 
+### Setup reference fidelity audit
+
+These references are for designers and implementers comparing the setup
+catalog with its shipping owners. The follow-up audit uses the native sources
+at `9bffab8e`, including code-behind that changes XAML defaults, and the pinned
+Toolkit/WinUI templates. One CSS pixel represents one native DIP; the 1120x720
+reference must scroll rather than shrink inside Colophon.
+
+| Reference | Source-backed correction or preserved contract |
+| --- | --- |
+| OnboardingMascot | New atom copies the retained body, claws, antennae, eyes and highlights, the 168-unit drawing surface with its 24-unit art gutter, and Light/Dark/HC palettes. Idle and the standalone Thinking gaze are frozen poses. |
+| SetupGlyphTile | Preserves the native 40x40 tile, 8 corners and 20 glyph. Selected callers override both fill and glyph, including HC highlight text. |
+| ProviderArtwork | Embeds the unmodified bundled Claude SVG instead of a generic icon. Preserves its requested-Dark 42x42 frame, 1 border, 8 padding and 24 image. |
+| SetupFlatRow | Follows SetupRowPresentation's 15/22 header, 13 description, zero text-stack gap, centered content, 24 trailing HeaderPanel margin and 56 minimum. |
+| SetupNoticeRow | Review caution uses an 18 glyph, 2 top margin and 12 column gap. Other notice severities remain separate native configurations. |
+| SetupSummaryRow | Completion row uses its actual 18 glyph, 12 gap, 22+2+18 text stack, 12 vertical padding and bottom divider. |
+| SetupPhaseStatus | Keeps the 56 minimum, 18x22 leading state slot and 160 maximum trailing status. The running ring is a frozen indicator, not progress as a percentage. |
+| SetupConsolePanel | Keeps the 120 bounded, nonwrapping scrolling log separate from the review's wrapped, auto-height command disclosure. |
+| SetupStepTimeline | First-step fixture rests at row tops 0/49/81/113, 131 total height. Hover restores full label strength and expands the real step detail in 160ms with cubic ease-out. Flow layout and row-owned connectors retain the source node gaps as details expand; reduced motion makes the change immediate. |
+| SetupOptionCard | Native CompactChoice minimum, 24 HeaderPanel trailing margin, 112 action maximum and the real Claude artwork replace the approximate row. |
+| CapabilityOptionRow | Text-column hairline overlays the bottom instead of increasing row height. Selected glyph and Recommended text use their distinct native brushes. |
+| SetupDisclosure | Replaces the invented Clipboard example with all eight generated capability rows, real localized copy/icons and Balanced states. Header/item geometry follows the pinned nested SettingsExpander template and SetupRowPresentation; only the footer has 16,12 insets. |
+| SetupLoadingView | Embedded 648x688 allocation, 40 vertical padding, 48 trailing gutter, TitleLarge, 16 stack gaps and right-aligned Cancel. Frozen indeterminate segment has no determinate track. |
+| SetupLoadingStandalone | New configuration preserves the centered 560-maximum stack, 180 Thinking mascot, 28/36 title, 320-maximum progress and centered Cancel in a 760x720 host. |
+| ProviderSetupDialog | Cancel belongs in content, not a third footer action. Pinned ContentDialog defines 548 maximum width, 24 padding, 12 title margin and equal footer columns with an 8 gap. Correct surface and border resource aliases are separate from settings cards. |
+| SetupCompanion | Real mascot, native gradients, bordered bubble/tail and badges remain. The resting hero is near (56,161), timeline at (134,493). Native 146:66 flexible rows and the 64 bottom inset reflow with the hovered detail. The bubble echoes that step's detail and restores the authored page line on exit, independently in each instance. |
+| SetupReview | Preserves caution, plan facts, replacement consent and quiet exact-command disclosure order. Local AI navigation, startup preference and wrapped commands remain distinct. Values are synthetic. |
+| SetupWizardShell | Fixed 1120x720 composition has the 32 title bar, 472 companion, 648 page allocation, 600 hero/body width, 48 gutter, 24/16 body margins and anchored 180x40 footer actions. Connection toggles match the fixed Node-only transport fixture. |
+
+`OnboardingMascotDrawing`, `OnboardingMascotGlow`, `SetupCompanion`,
+`SetupStepTimeline`, `SetupStepRow`, `SetupLoadingView`, `ProviderArtwork`,
+`ProviderSetupDialog`, `SetupPhaseStatus`, `SetupRowPresentation`,
+`Themes/SetupResources.xaml` and their page callers remain the authoritative
+owners under `src/OpenClaw.SetupEngine.UI`. Capability membership comes from
+`SetupAccessDraft.cs`; artwork and English copy come from the Tray assets and
+`.resw` resources. Retain the bundled artwork attribution notices.
+
+**Step hover in Colophon.** `SetupStepTimeline` and `SetupCompanion` retain the
+first-step Capabilities fixture. Pointer hover reveals the row's detail without
+selecting or advancing a step; the current detail stays visible. The same
+detail props feed both the row and the companion's editable bubble text layers.
+Moving into a gap or leaving restores the page's `line` prop. Scoped CSS keeps
+the standalone timeline, standalone companion and wizard instance independent.
+The timeline remains passive, with no click actions or added keyboard stops.
+Connectors follow the expanding rows, and the companion distributes remaining
+space in the native 146:66 ratio above the hero and timeline. The reference
+honors reduced motion for its 160ms detail expansion. Bubble text changes
+immediately: the native 75ms fade-out/fade-in sequence and advancement/mascot
+animations are not implemented. Browser layout retains fractional CSS pixels
+rather than WinUI's layout rounding.
+
+**Pixel parity is not established.** Copied vector paths, assets, gradient
+stops and layout numbers are stronger references, not native screenshots.
+Composition's alpha-mask DropShadow BlurRadius=12 is not proven equivalent to
+the SVG Gaussian blur. Native Mica, OS caption buttons, template elevation
+borders, font fallback/rasterization, fractional-DPI rounding, adaptive wrapping,
+HC border thickness, animated progress, mascot motion and conditional/runtime
+states still require same-head native captures at a matched scale. The browser
+suppresses its layout-consuming scrollbar in the wizard body to model a resting
+WinUI overlay scrollbar; this does not reproduce its hover visuals. No app
+behavior was changed to fit the preview.
+
 ### Setup badge and choice rows
 
-Setup rows follow the current `Themes/SetupResources.xaml`, `Controls/RecommendedBadge.xaml`, `Controls/SetupGlyphTile.xaml`, `Pages/AiSetupPage.xaml`, `Pages/CapabilitiesPage.xaml` and `Pages/WelcomePage.xaml`. The shipped SettingsControls package is `8.3.260402-preview2`, whose [SettingsCard template](https://github.com/CommunityToolkit/Windows/blob/39c45efed2601b22170b9f6258c9cbe7e51031d1/components/SettingsControls/src/SettingsCard/SettingsCard.xaml) owns action-icon metrics and the interaction template. `SetupResources` overrides its resources only inside setup: a transparent background with `SubtleFillColorSecondary` / `SubtleFillColorTertiary` pointer-over and pressed fills, a bottom-only 1px `DividerStrokeColorDefault` border, 0,10,0,10 padding and MinHeight 56. Setup rows have no card backplate; a group adds one top `setupHairline` and each row draws its own bottom hairline.
+Setup rows follow the current `Themes/SetupResources.xaml`, `Controls/RecommendedBadge.xaml`, `Controls/SetupGlyphTile.xaml`, `Pages/AiSetupPage.xaml`, `Pages/CapabilitiesPage.xaml` and `Pages/WelcomePage.xaml`. The shipped SettingsControls package is `8.3.261208`, whose [SettingsCard template](https://github.com/CommunityToolkit/Windows/blob/39c45efed2601b22170b9f6258c9cbe7e51031d1/components/SettingsControls/src/SettingsCard/SettingsCard.xaml) owns action-icon metrics and the interaction template. `SetupResources` overrides its resources only inside setup: a transparent background with `SubtleFillColorSecondary` / `SubtleFillColorTertiary` pointer-over and pressed fills, a bottom-only 1px `DividerStrokeColorDefault` border, 0,10,0,10 padding and MinHeight 56. Setup rows have no card backplate; a group adds one top `setupHairline` and each row draws its own bottom hairline.
 
 - **Accent badge:** BadgeAccent composes Badge with Caption typography, a transparent fill, 1px `accentText` border, `sm` corners, and exact 8,4 padding. Both text and border use `AccentTextFillColorPrimaryBrush`; disabled uses `TextFillColorDisabledBrush`. It is read-only and has no hover/pressed action. It remains a Components control and existing status-pill Badge instances keep their geometry and tones. Setup no longer uses it: `RecommendedBadge` renders inline SemiBold caption text (`SetupInlineRecommendedTextStyle`, `captionStrong`) in the setup accent, 8px after the row title, and switches to `TextFillColorDisabledBrush` when disabled.
-- **Provider option:** SetupOptionCard is the `CompactChoice` SettingsCard row in `Pages/AiSetupPage.xaml`: transparent, square corners, bottom-only `setupHairline` and MinHeight 64. A 40px `setupTile` tile with 8px corners holds a 24x24 Viewbox containing the 42px ProviderArtwork, 16px before the title (`SetupRowTitleTextStyle`, 15/22 SemiBold) and detail (`SetupRowDescriptionTextStyle`, 13/18 secondary), which are 2px apart. Trailing body action text (112px maximum width) precedes the 13px chevron with a 14px leading margin. The artwork explicitly requests Dark, even on light pages; the representative glyph is not provider branding.
+- **Provider option:** SetupOptionCard is the `CompactChoice` SettingsCard row in `Pages/AiSetupPage.xaml`: transparent, square corners, bottom-only `setupHairline` and MinHeight 64. A 40px `setupTile` tile with 8px corners holds a 24x24 Viewbox containing the 42px ProviderArtwork, 16px before the title (`SetupRowTitleTextStyle`, 15/22 SemiBold) and detail (`SetupRowDescriptionTextStyle`, 13/18 secondary), which are 2px apart. The Toolkit HeaderPanel reserves 24px before trailing body action text (112px maximum width), followed by the 13px chevron with a 14px leading margin. The artwork explicitly requests Dark, even on light pages. The reference now embeds the actual bundled Claude SVG; it does not substitute a generic Fluent glyph for provider branding.
 - **Capability and gateway choices:** CapabilityOptionRow is a ListViewItem with `SetupChoiceItemStyle` (padding 16,0,0,0, MinHeight 64). A 40px SetupGlyphTile precedes the title, inline Recommended text and 13/18 detail, with 12px top/bottom and 16px trailing text margins. A 1px `setupHairline` runs along the bottom of the text column, starting after the tile; the last choice has none. Selection shows the native ListView accent pill and turns the tile `setupTileSelected` with an accent glyph; `ListViewItemBackgroundSelected` is transparent, so the row itself is not filled. The Welcome gateway choice uses the same pattern. Capabilities keeps the Choose tools individually SettingsExpander, with the eight capability toggle rows inside.
 
 SetupOptionCard and CapabilityOptionRow both preview `subtleHover` / `subtlePressed` fills. In setup these now match the native pointer-over and pressed brushes (`SubtleFillColorSecondary` / `SubtleFillColorTertiary`), including selected rows. The hairline never changes on hover, and pointer exit restores transparency without changing layout or tinting text, tiles or artwork. The provider row previews square corners like native; choice rows preview `sm` corners. Native minimum sizes, Toolkit transitions and adaptive reflow, ListView selection animation and focus visuals, and provider image loading remain native behavior. Both preview controls use transparent interaction fills in high contrast, rather than simulating native system-highlight states.
@@ -1780,7 +2209,11 @@ The expander group has one straight, full-width 1px divider and one backplate. T
 
 #### Automations page
 
-Automations (formerly Cron Jobs) follows the same page recipe as Default model and Local AI. The header is the Title "Automations" with a Caption `muted` subtitle, a Refresh SubtleButton, and the accent New job button at the right, with no emoji in the title. Below it, in order: a Gateway-disconnected InfoBar, the job form when open, a completed-job InfoBar, a scheduler SettingsCard (10px StatusDot and Enabled or Disabled in the Header, the next wake time as Caption Description), a "Jobs" Body Strong section heading with a count badge, and the job list.
+**Historical pre-Reactor recipe (revision not recorded).** The following
+inline-form/Toolkit description is retained as historical context, not the
+current Automations contract. Current `Automations/AutomationsRoot.cs` uses
+native Expanders with sibling Chat actions and ContentDialog editing; see
+[Automations page anatomy](#automations-page-anatomy) and `AutomationCard`.
 
 - **Every job is an ItemExpanderCard.** Production is a Toolkit SettingsExpander: the job name is the Header, the schedule in monospace plus the summary line is the Description, and the result badge, Running badge and enabled ToggleSwitch sit in Content. The expanded body is one SettingsCard holding the prompt, timestamps, scope chips, the Run now, Edit, History and Remove buttons and the run history. Cards sit 4px apart.
 - **The job form is a connected group.** A Body Strong heading (New cron job or Edit job) sits above one `SettingsCardGroup`: Name, Schedule, the schedule-specific rows (Quick presets, Expression and Timezone for Cron; Every and Unit; Run at and Delete job after it runs), Prompt, Delivery and Channel. Advanced options (Session behavior and Wake mode) is a SettingsExpander under the group, followed by the validation message and the right-aligned Cancel and accent Create job or Save changes buttons. Fields reserve 240px and cap at 400px; Quick presets and Prompt stack their control below the title.

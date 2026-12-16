@@ -99,7 +99,11 @@ Reviews are advisory, not runtime proof or authority to publish.
 ## 5. Write the local body from the actual template
 
 Read the current [Windows PR template](../../../.github/pull_request_template.md).
-Copy it to a local session artifact; preserve heading order and the hidden proof-pool declaration.
+Copy it to a local session artifact and preserve heading order. Add the required
+proof-pool declaration under Evidence using the
+[declaration contract](../../../docs/PROOF_POOLS.md#declare-pools-in-a-pr).
+Keep **Allow edits from maintainers** enabled so maintainers can update the
+fork branch when needed.
 Describe material security or compatibility changes under User Impact. Reply to
 or resolve addressed bot review conversations; leave unresolved only those
 that need maintainer judgment.

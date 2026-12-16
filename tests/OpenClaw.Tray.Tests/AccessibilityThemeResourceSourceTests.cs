@@ -52,6 +52,8 @@ public sealed class AccessibilityThemeResourceSourceTests
             {
                 ["ChatComposerBrush"] = "CardBackgroundFillColorDefault",
                 ["ChatCardBrush"] = "CardBackgroundFillColorDefault",
+                // Session details floats over transcript text, so its surface must stay opaque.
+                ["ChatSessionDetailsSurfaceBrush"] = "SolidBackgroundFillColorQuarternary",
                 ["ChatStrokeBrush"] = "ControlStrokeColorDefault",
                 ["ChatQuestionCardStrokeBrush"] = "ControlStrokeColorDefault",
                 ["ChatTextBrush"] = "TextFillColorPrimary",
@@ -62,7 +64,7 @@ public sealed class AccessibilityThemeResourceSourceTests
             })
             {
                 var brush = theme.Elements().Single(element => (string?)element.Attribute(x + "Key") == key);
-                var systemColor = key is "ChatComposerBrush" or "ChatCardBrush" or
+                var systemColor = key is "ChatComposerBrush" or "ChatCardBrush" or "ChatSessionDetailsSurfaceBrush" or
                     "ChatQuestionOptionBrush" or "ChatQuestionOptionHoverBrush"
                     ? "SystemColorWindowColor" : "SystemColorWindowTextColor";
                 Assert.Equal($"{{ThemeResource {(highContrast ? systemColor : nativeColor)}}}",

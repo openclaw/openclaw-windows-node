@@ -98,7 +98,8 @@ public sealed class LocalAiPortHandoffTests
         SetupContext context = CreateContext(
             new LocalAiConfig { Enabled = true, Port = 0 },
             temp.Path);
-        context.LocalAiEligibility = LocalInferenceEligibility.Evaluate(CreateSparkHardware());
+        context.LocalAiEligibility = LocalInferenceEligibility.Evaluate(
+            CreateSparkHardware(), LocalModelCatalog.Qwen38_27BModelId);
         context.LocalAiPort = 0;
         context.LocalAiRuntimeInstall = RuntimeInstall(temp.Path);
         context.LocalAiModelInstall = ModelInstall(temp.Path, context.LocalAiEligibility.Plan!.Model);
@@ -186,7 +187,8 @@ public sealed class LocalAiPortHandoffTests
                 CudaMajorVersion: 13,
                 StableId: "GPU-SPARK"),
         ],
-        VulkanAvailable: false);
+        VulkanAvailable: false,
+        LocalAiDiskSpace: new(500L * 1024 * 1024 * 1024, 500L * 1024 * 1024 * 1024, SharesVolume: true));
 
     private static HostHardwareInfo CreateIncompleteFactsHardware() => new(
         Architecture.Arm64,

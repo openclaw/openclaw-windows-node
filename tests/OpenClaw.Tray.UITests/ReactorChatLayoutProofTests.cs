@@ -2183,17 +2183,10 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 // cannot land between them.
                 await ui.RunOnUIAsync(() =>
                 {
-                    var expected = success ? "Copied" : "Copy failed";
                     Assert.Equal("Copy code", idleLabel);
                     Assert.Same(codeCopy, Assert.Single(CodeCopyButtons(surface)));
-                    var observed = labels.Select(change => change.Label).ToArray();
-                    // The feedback is shown first; the only later change is its timed return to the idle label,
-                    // which the product timer cannot raise until the feedback has been shown for its interval.
-                    Assert.Equal(observed.Length == 1 ? new[] { expected } : new[] { expected, idleLabel! }, observed);
-                    if (observed.Length == 2)
-                        Assert.True(labels[1].Elapsed - labels[0].Elapsed >= ChatCopyButton.DefaultResetAfter - CopyFeedbackTimerTolerance,
-                            $"Feedback was shown for only {(labels[1].Elapsed - labels[0].Elapsed).TotalMilliseconds:0} ms.");
-                    Assert.Equal(observed[^1], AutomationProperties.GetName(codeCopy));
+                    AssertTimedCopyFeedback(labels, success ? "Copied" : "Copy failed", idleLabel!);
+                    Assert.Equal(labels[^1].Label, AutomationProperties.GetName(codeCopy));
                     Assert.Equal(2, copied.Count);
                     Assert.Contains(AssistantMessage, copied);
                 });
@@ -2218,20 +2211,35 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
                 Component<CodeCopiesProbe, CodeCopiesProbeProps>(new(
                     text => { writes.Add(text); return true; }, setter => update = setter))));
             await SettleAsync();
+            // The copy feedback is timed, so record every button's label changes with their times instead of
+            // sampling the label after a settle a loaded runner can stretch past the timer.
+            var labels = new List<(string Id, string Label, TimeSpan Elapsed)>();
+            var clock = new System.Diagnostics.Stopwatch();
+            var callbacks = new List<(Button Button, long Token)>();
             var ids = await ui.RunOnUIAsync(() =>
             {
                 var buttons = CodeCopyButtons(surface);
                 Assert.Equal(4, buttons.Length);
                 var values = buttons.Select(AutomationProperties.GetAutomationId).ToArray();
                 Assert.Equal(values.Length, values.Distinct(StringComparer.Ordinal).Count());
+                foreach (var button in buttons)
+                    callbacks.Add((button, button.RegisterPropertyChangedCallback(AutomationProperties.NameProperty, (sender, _) =>
+                        labels.Add((AutomationProperties.GetAutomationId(sender), AutomationProperties.GetName(sender), clock.Elapsed)))));
+                clock.Start();
                 Invoke(FindControl<Button>(surface, values[1]));
                 return Task.FromResult(values);
             });
-            await SettleAsync();
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() => labels.Count > 0, "code copy feedback label",
+                () => $"labels=[{string.Join(", ", CodeCopyButtons(surface).Select(AutomationProperties.GetName))}], writes={writes.Count}"));
             await ui.RunOnUIAsync(() =>
             {
+                // Stop recording and read the current labels in one UI turn so a timer tick cannot land between them.
+                foreach (var (button, token) in callbacks)
+                    button.UnregisterPropertyChangedCallback(AutomationProperties.NameProperty, token);
                 Assert.Equal(ids, CodeCopyButtons(surface).Select(AutomationProperties.GetAutomationId));
-                Assert.Equal("Copied", AutomationProperties.GetName(FindControl<Button>(surface, ids[1])));
+                Assert.All(labels, change => Assert.Equal(ids[1], change.Id));
+                AssertTimedCopyFeedback(labels.ConvertAll(change => (change.Label, change.Elapsed)), "Copied", "Copy code");
+                Assert.Equal(labels[^1].Label, AutomationProperties.GetName(FindControl<Button>(surface, ids[1])));
                 foreach (var id in new[] { ids[0], ids[2], ids[3] })
                     Assert.Equal("Copy code", AutomationProperties.GetName(FindControl<Button>(surface, id)));
                 update!("updated");
@@ -2251,6 +2259,16 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
 
     // DispatcherQueueTimer ticks are not early, but its clock and Stopwatch can differ by a timer quantum.
     private static readonly TimeSpan CopyFeedbackTimerTolerance = TimeSpan.FromMilliseconds(100);
+
+    // ChatCopyButton shows its feedback first; the only later change is its timed return to the idle label,
+    // which the product timer cannot raise until the feedback has been shown for its interval.
+    private static void AssertTimedCopyFeedback(IReadOnlyList<(string Label, TimeSpan Elapsed)> labels, string expected, string idle)
+    {
+        Assert.Equal(labels.Count == 1 ? new[] { expected } : new[] { expected, idle }, labels.Select(change => change.Label));
+        if (labels.Count == 2)
+            Assert.True(labels[1].Elapsed - labels[0].Elapsed >= ChatCopyButton.DefaultResetAfter - CopyFeedbackTimerTolerance,
+                $"Feedback was shown for only {(labels[1].Elapsed - labels[0].Elapsed).TotalMilliseconds:0} ms.");
+    }
 
     private static Button[] CodeCopyButtons(DependencyObject root) =>
         FindDescendants<Button>(root).Where(button =>

@@ -1,8 +1,9 @@
-using System.Diagnostics;
+using System.Buffers.Binary;
+using System.ComponentModel;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 
 namespace OpenClaw.E2ETests.Setup;
 
@@ -11,230 +12,56 @@ internal readonly record struct TcpPortRange(int Start, int End)
     public bool Contains(int port) => port >= Start && port <= End;
 }
 
-internal sealed record WindowsTcpPortState(
-    IReadOnlyList<TcpPortRange> DynamicRanges,
-    IReadOnlyList<TcpPortRange> ExcludedRanges)
+/// <summary>
+/// Reads Windows TCP port policy in-process. Fixture construction must not start netsh.exe:
+/// on hosted runners it intermittently failed to exit for over 60 seconds.
+/// </summary>
+internal static class WindowsTcpPorts
 {
-    /// <summary>Overrides <see cref="DefaultNetshTimeout"/> in whole seconds up to
-    /// <see cref="MaxNetshTimeoutSeconds"/>; other values keep the default.</summary>
-    internal const string NetshTimeoutEnvironmentVariable = "OPENCLAW_E2E_NETSH_TIMEOUT_SECONDS";
-    internal const int MaxNetshTimeoutSeconds = 3600;
-    // Per-call hang guard. Hosted runners spent up to 10.2 s on all four calls before fixture
-    // initialization (63 passing runs), versus ~0.15 s per call locally, and one cold call exceeded 20 s.
-    internal static readonly TimeSpan DefaultNetshTimeout = TimeSpan.FromSeconds(60);
+    private const int SioAcquirePortReservation = unchecked((int)0x98000064);
 
-    public static WindowsTcpPortState Capture()
+    // iphlpapi's export for the NSI parameter behind "netsh interface ipv4|ipv6 show dynamicport tcp";
+    // both families report this one range. It is undocumented, and returns the start port in network order.
+    [DllImport("iphlpapi.dll")]
+    private static extern uint InternalGetTcpDynamicPortRange(out ushort networkOrderStartPort, out ushort numberOfPorts);
+
+    public static TcpPortRange GetDynamicRange()
     {
-        var dynamicRanges = new List<TcpPortRange>();
-        var excludedRanges = new List<TcpPortRange>();
-        var timeout = ResolveNetshTimeout(Environment.GetEnvironmentVariable(NetshTimeoutEnvironmentVariable));
-        var callTimings = new List<string>(4);
-        var elapsed = Stopwatch.StartNew();
-        try
-        {
-            CaptureFamily("ipv4", dynamicRanges, excludedRanges, timeout, callTimings);
-            if (Socket.OSSupportsIPv6)
-                CaptureFamily("ipv6", dynamicRanges, excludedRanges, timeout, callTimings);
-        }
-        finally
-        {
-            Console.WriteLine($"[Port lease] netsh port-state capture took {elapsed.ElapsedMilliseconds}ms " +
-                $"(callMs={string.Join(',', callTimings)}; limitMs={(long)timeout.TotalMilliseconds}).");
-        }
+        var error = InternalGetTcpDynamicPortRange(out var networkOrderStart, out var count);
+        if (error != 0)
+            throw new Win32Exception((int)error, "Could not read the Windows TCP dynamic port range.");
 
-        return new WindowsTcpPortState(
-            dynamicRanges.Distinct().OrderBy(range => range.Start).ToArray(),
-            excludedRanges.Distinct().OrderBy(range => range.Start).ToArray());
+        var start = (ushort)IPAddress.NetworkToHostOrder((short)networkOrderStart);
+        var end = start + count - 1;
+        if (start == 0 || count == 0 || end > 65_535)
+            throw new InvalidDataException($"Windows reported an invalid TCP dynamic port range: start {start}, {count} ports.");
+        return new TcpPortRange(start, end);
     }
 
-    internal static TimeSpan ResolveNetshTimeout(string? configuredSeconds) =>
-        int.TryParse(configuredSeconds, System.Globalization.NumberStyles.None,
-            System.Globalization.CultureInfo.InvariantCulture, out var seconds) &&
-        seconds is > 0 and <= MaxNetshTimeoutSeconds
-            ? TimeSpan.FromSeconds(seconds)
-            : DefaultNetshTimeout;
-
-    public bool IsBlocked(int port) =>
-        DynamicRanges.Any(range => range.Contains(port)) ||
-        ExcludedRanges.Any(range => range.Contains(port));
-
-    private static void CaptureFamily(
-        string family,
-        List<TcpPortRange> dynamicRanges,
-        List<TcpPortRange> excludedRanges,
-        TimeSpan timeout,
-        List<string> callTimings)
+    /// <summary>
+    /// Returns false when Windows refuses a runtime reservation of <paramref name="port"/> for any
+    /// loopback probe family: excluded ranges, including administered exclusions that an exclusive
+    /// bind still accepts, and ports in use. Each reservation is released before this returns.
+    /// </summary>
+    public static bool CanReserve(int port)
     {
-        dynamicRanges.Add(ParseDynamicRange(RunNetsh(
-            timeout, callTimings, $"{family}-dynamic", "interface", family, "show", "dynamicport", "tcp")));
-        excludedRanges.AddRange(ParseExcludedRanges(RunNetsh(
-            timeout, callTimings, $"{family}-excluded", "interface", family, "show", "excludedportrange", "protocol=tcp")));
-    }
-
-    internal static TcpPortRange ParseDynamicRange(string output)
-    {
-        var values = Regex.Matches(
-                output,
-                @"(?m)^\s*[^:\r\n]+:\s*(\d+)\s*$")
-            .Select(match => int.Parse(match.Groups[1].Value))
-            .ToArray();
-
-        if (values.Length != 2 || values[1] <= 0)
+        var portRange = new byte[4];
+        BinaryPrimitives.WriteUInt16BigEndian(portRange, checked((ushort)port));
+        BinaryPrimitives.WriteUInt16LittleEndian(portRange.AsSpan(2), 1);
+        foreach (var address in MirroredWslPortLease.BindProbeAddresses)
         {
-            throw new InvalidDataException(
-                $"Could not parse Windows TCP dynamic port range:{Environment.NewLine}{output}");
-        }
-
-        var end = checked(values[0] + values[1] - 1);
-        if (values[0] is < 1 or > 65_535 || end > 65_535)
-            throw new InvalidDataException($"Windows reported an invalid TCP dynamic port range: {values[0]}-{end}.");
-
-        return new TcpPortRange(values[0], end);
-    }
-
-    internal static IReadOnlyList<TcpPortRange> ParseExcludedRanges(string output)
-    {
-        var lines = output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        var separatorIndices = lines
-            .Select((line, index) => new { line, index })
-            .Where(item => Regex.IsMatch(item.line, @"^\s*-+\s+-+\s*$"))
-            .Select(item => item.index)
-            .ToArray();
-        if (separatorIndices.Length != 1)
-        {
-            throw new InvalidDataException(
-                $"Expected exactly one Windows excluded TCP port table separator, found {separatorIndices.Length}:{Environment.NewLine}{output}");
-        }
-
-        var ranges = new List<TcpPortRange>();
-        var separatorIndex = separatorIndices[0];
-        for (var index = separatorIndex + 1; index < lines.Length; index++)
-        {
-            var line = lines[index].Trim();
-            if (line.Length == 0)
-                continue;
-            if (Regex.IsMatch(line, @"^\*\s*-"))
-                break;
-
-            var match = Regex.Match(line, @"^(\d+)\s+(\d+)(?:\s+\*)?$");
-            if (!match.Success)
-            {
-                throw new InvalidDataException(
-                    $"Unrecognized Windows excluded TCP port table row '{line}':{Environment.NewLine}{output}");
-            }
-
-            var start = int.Parse(match.Groups[1].Value);
-            var end = int.Parse(match.Groups[2].Value);
-            if (start is < 1 or > 65_535 || end < start || end > 65_535)
-                throw new InvalidDataException($"Windows reported an invalid excluded TCP port range: {start}-{end}.");
-            ranges.Add(new TcpPortRange(start, end));
-        }
-
-        return ranges;
-    }
-
-    private static string RunNetsh(TimeSpan timeout, List<string> callTimings, string callName, params string[] arguments)
-    {
-        var systemDirectory = Environment.SystemDirectory;
-        if (string.IsNullOrWhiteSpace(systemDirectory))
-        {
-            throw new InvalidOperationException(
-                "Cannot resolve netsh.exe because Environment.SystemDirectory is unavailable.");
-        }
-
-        var netshPath = Path.Combine(systemDirectory, "netsh.exe");
-        var commandContext = $"\"{netshPath}\" {string.Join(' ', arguments)}";
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = netshPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var argument in arguments)
-            startInfo.ArgumentList.Add(argument);
-
-        var started = Stopwatch.StartNew();
-        try
-        {
-            return RunProcessAsync(startInfo, timeout, commandContext).GetAwaiter().GetResult();
-        }
-        finally
-        {
-            callTimings.Add($"{callName}:{started.ElapsedMilliseconds}");
-        }
-    }
-
-    internal static async Task<string> RunProcessAsync(
-        ProcessStartInfo startInfo,
-        TimeSpan timeout,
-        string commandContext)
-    {
-        ArgumentNullException.ThrowIfNull(startInfo);
-        ArgumentException.ThrowIfNullOrWhiteSpace(commandContext);
-        if (timeout <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(timeout));
-
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Failed to start command: {commandContext}");
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        using var timeoutCts = new CancellationTokenSource(timeout);
-
-        try
-        {
-            await process.WaitForExitAsync(timeoutCts.Token);
-        }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
-        {
-            var cleanupProblems = new List<string>();
+            using var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
             try
             {
-                process.Kill(entireProcessTree: true);
+                socket.IOControl(SioAcquirePortReservation, portRange, new byte[16]);
             }
-            catch (Exception ex) when (
-                ex is InvalidOperationException or
-                    NotSupportedException or
-                    System.ComponentModel.Win32Exception)
+            catch (SocketException)
             {
-                cleanupProblems.Add(
-                    $"process-tree termination failed ({ex.GetType().Name}: {ex.Message})");
+                return false;
             }
-
-            using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try
-            {
-                await process.WaitForExitAsync(cleanupCts.Token);
-                await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(cleanupCts.Token);
-            }
-            catch (OperationCanceledException) when (cleanupCts.IsCancellationRequested)
-            {
-                cleanupProblems.Add("process exit or stream drain did not complete within 5 seconds");
-            }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-            {
-                cleanupProblems.Add(
-                    $"process stream cleanup failed ({ex.GetType().Name}: {ex.Message})");
-            }
-
-            var cleanupContext = cleanupProblems.Count == 0
-                ? ""
-                : $" Cleanup: {string.Join("; ", cleanupProblems)}.";
-            throw new TimeoutException(
-                $"Command timed out after {timeout.TotalSeconds:0.###} seconds: {commandContext}.{cleanupContext}");
         }
 
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException(
-                $"{commandContext} failed with exit code {process.ExitCode}: {stderr.Trim()}");
-        }
-
-        return stdout;
+        return true;
     }
 }
 
@@ -253,25 +80,24 @@ internal sealed class MirroredWslPortLease : IDisposable
     private MirroredWslPortLease(
         int port,
         FileStream leaseStream,
-        WindowsTcpPortState windowsPortState)
+        TcpPortRange windowsDynamicRange)
     {
         Port = port;
         _leaseStream = leaseStream;
-        WindowsPortState = windowsPortState;
+        WindowsDynamicRange = windowsDynamicRange;
     }
 
     public int Port { get; }
-    public WindowsTcpPortState WindowsPortState { get; }
+    public TcpPortRange WindowsDynamicRange { get; }
 
     public static MirroredWslPortLease Acquire()
     {
-        var windowsPortState = WindowsTcpPortState.Capture();
         var startOffset = RandomNumberGenerator.GetInt32(CandidateCount);
         var leaseDirectory = Path.Combine(Path.GetTempPath(), "OpenClaw.E2E.WslPortLeases");
         return Acquire(
             CreateCandidateSequence(startOffset),
-            windowsPortState,
-            CanBindLoopbackExclusively,
+            WindowsTcpPorts.GetDynamicRange(),
+            port => WindowsTcpPorts.CanReserve(port) && CanBindLoopbackExclusively(port),
             leaseDirectory);
     }
 
@@ -286,12 +112,11 @@ internal sealed class MirroredWslPortLease : IDisposable
 
     internal static MirroredWslPortLease Acquire(
         IEnumerable<int> candidates,
-        WindowsTcpPortState windowsPortState,
+        TcpPortRange windowsDynamicRange,
         Func<int, bool> canBind,
         string leaseDirectory)
     {
         ArgumentNullException.ThrowIfNull(candidates);
-        ArgumentNullException.ThrowIfNull(windowsPortState);
         ArgumentNullException.ThrowIfNull(canBind);
         ArgumentException.ThrowIfNullOrWhiteSpace(leaseDirectory);
 
@@ -300,7 +125,7 @@ internal sealed class MirroredWslPortLease : IDisposable
         {
             if (candidate is < CandidateRangeStart or > CandidateRangeEnd)
                 throw new ArgumentOutOfRangeException(nameof(candidates), candidate, "Candidate is outside the WSL-safe range.");
-            if (windowsPortState.IsBlocked(candidate))
+            if (windowsDynamicRange.Contains(candidate))
                 continue;
 
             FileStream? leaseStream;
@@ -325,7 +150,7 @@ internal sealed class MirroredWslPortLease : IDisposable
                     continue;
                 }
 
-                return new MirroredWslPortLease(candidate, leaseStream, windowsPortState);
+                return new MirroredWslPortLease(candidate, leaseStream, windowsDynamicRange);
             }
             catch
             {
@@ -336,8 +161,8 @@ internal sealed class MirroredWslPortLease : IDisposable
 
         throw new InvalidOperationException(
             $"Could not allocate a mirrored-WSL-safe Gateway port in {CandidateRangeStart}-{CandidateRangeEnd}. " +
-            $"Windows reported {windowsPortState.DynamicRanges.Count} dynamic and " +
-            $"{windowsPortState.ExcludedRanges.Count} excluded TCP ranges.");
+            $"Every candidate was in the Windows TCP dynamic range {windowsDynamicRange.Start}-{windowsDynamicRange.End}, " +
+            "excluded or in use, or leased by another fixture.");
     }
 
     public void Dispose()

@@ -221,6 +221,7 @@ public sealed class LocalAiModelSwitcherTests
     [Theory]
     [InlineData("b10655-cuda13-x64")]
     [InlineData("b11026-cuda13-x64")]
+    [InlineData("b11320-cuda13-x64")]
     public async Task RetiredRuntimeReceipt_UpgradesToCurrentPinInsteadOfReusingIt(string retiredRuntimeId)
     {
         var runtimeAcquirer = new RecordingRuntimeAcquirer();
