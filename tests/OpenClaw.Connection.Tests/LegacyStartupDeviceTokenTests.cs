@@ -346,6 +346,30 @@ public class LegacyStartupDeviceTokenTests : IDisposable
     }
 
     [Fact]
+    public void EndpointIdentity_KeepsIpv6HostSeparateFromThePort()
+    {
+        const string withPort = "ws://[2001:db8::1]:8080/socket";
+        const string longerAddress = "ws://[2001:db8::1:8080]/socket";
+        Assert.NotEqual(
+            LegacyStartupDeviceToken.EndpointIdentityKey(withPort),
+            LegacyStartupDeviceToken.EndpointIdentityKey(longerAddress));
+        Assert.Equal(
+            LegacyStartupDeviceToken.EndpointIdentityKey(withPort),
+            LegacyStartupDeviceToken.EndpointIdentityKey("WS://[2001:DB8::1]:8080/socket"));
+        Assert.Equal(
+            LegacyStartupDeviceToken.EndpointIdentityKey("ws://localhost:8080/socket"),
+            LegacyStartupDeviceToken.EndpointIdentityKey("ws://[::1]:8080/socket"));
+
+        var root = DirectoryFor("ipv6-root");
+        LegacyStartupDeviceToken.StampBoundUrl(root, withPort);
+        Assert.True(LegacyStartupDeviceToken.AllowsStoredDeviceToken(root, withPort));
+        Assert.False(LegacyStartupDeviceToken.AllowsStoredDeviceToken(root, longerAddress));
+        Assert.NotEqual(
+            Path.GetFullPath(root),
+            Path.GetFullPath(LegacyStartupDeviceToken.SelectIdentityDirectory(root, longerAddress)));
+    }
+
+    [Fact]
     public void PrepareStartupIdentityDirectory_FailsWhenTheRootCannotBeCreated()
     {
         var root = Path.Combine(_root, "root-file");

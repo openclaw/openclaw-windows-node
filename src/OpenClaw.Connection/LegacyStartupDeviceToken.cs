@@ -97,9 +97,12 @@ internal static class LegacyStartupDeviceToken
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
             return trimmed;
 
+        // IdnHost drops IPv6 brackets, so keep them to separate the host from the port.
         var host = GatewayRecordEditing.IsStandardLoopbackAlias(uri.IdnHost)
             ? "localhost"
-            : uri.IdnHost.ToLowerInvariant();
+            : uri.HostNameType == UriHostNameType.IPv6
+                ? "[" + uri.IdnHost.ToLowerInvariant() + "]"
+                : uri.IdnHost.ToLowerInvariant();
         var builder = new StringBuilder();
         builder.Append(uri.Scheme.ToLowerInvariant());
         builder.Append("://");

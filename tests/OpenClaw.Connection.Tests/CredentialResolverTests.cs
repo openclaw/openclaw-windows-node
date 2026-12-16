@@ -95,6 +95,37 @@ public class CredentialResolverTests
     }
 
     [Fact]
+    public void ResolveDetailed_ReportsUnreadableIdentity_WhenTheBindingCannotBeRead()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ocwn-legacy-bind-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(directory, LegacyStartupDeviceToken.BoundUrlFileName));
+        try
+        {
+            _mockReader.OperatorToken = "paired-tok";
+            _mockReader.NodeToken = "node-tok";
+            var record = new GatewayRecord
+            {
+                Id = "gw-1",
+                Url = "wss://gateway.example",
+                SharedGatewayToken = "shared"
+            };
+
+            var withShared = _resolver.ResolveOperatorDetailed(record, directory);
+            var withoutFallback = _resolver.ResolveNodeDetailed(record with { SharedGatewayToken = null }, directory);
+
+            Assert.Equal(GatewayCredentialResolutionStatus.Unreadable, withShared.PrimaryStatus);
+            Assert.True(withShared.FallbackUsed);
+            Assert.Equal(CredentialResolver.SourceSharedGatewayToken, withShared.Credential!.Source);
+            Assert.Null(withoutFallback.Credential);
+            Assert.Equal(GatewayCredentialResolutionStatus.Unreadable, withoutFallback.Status);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void ResolveOperator_FallsToSharedToken_WhenNoDeviceToken()
     {
         var record = new GatewayRecord

@@ -120,9 +120,18 @@ public static class InteractiveGatewayCredentialResolver
             // The root copy can be stamped for an older URL, and the settings
             // file can still hold that older token without a stamp.
             var resolver = new CredentialResolver(identityReader);
-            var identityDirectory = LegacyStartupDeviceToken.SelectIdentityDirectory(
-                registry!.GetIdentityDirectory(active.Id),
-                active.Url);
+            string identityDirectory;
+            try
+            {
+                identityDirectory = LegacyStartupDeviceToken.SelectIdentityDirectory(
+                    registry!.GetIdentityDirectory(active.Id),
+                    active.Url);
+            }
+            catch (DeviceIdentityLoadException)
+            {
+                credential = null;
+                return false;
+            }
             var resolved = resolver.ResolveOperator(active, identityDirectory);
             if (resolved != null)
             {

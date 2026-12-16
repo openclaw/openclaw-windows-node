@@ -1656,6 +1656,16 @@ public sealed class AppRefactorContractTests
     }
 
     [Fact]
+    public void SetupReconcile_ChecksTheIdentityThatConnectionWillUse()
+    {
+        var reconcile = ExtractMethod(ReadWindowManagerSource(), "ReconcileSetupConnectionAsync");
+
+        Assert.Contains("LegacyStartupDeviceToken.SelectIdentityDirectory(registry, after.Id, after.Url)", reconcile);
+        Assert.Contains("DeviceIdentityLoadException", reconcile);
+        Assert.DoesNotContain("registry.GetIdentityDirectory(after.Id)", reconcile);
+    }
+
+    [Fact]
     public void SavedGatewayRemoval_SavesBeforeDisconnectingTheActiveConnection()
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();

@@ -311,6 +311,31 @@ public class InteractiveGatewayCredentialResolverTests : IDisposable
     }
 
     [Fact]
+    public void TryResolve_UnreadableBindingReturnsNoCredential()
+    {
+        const string url = "wss://gateway.example/socket";
+        var record = new GatewayRecord { Id = "gw-1", Url = url };
+        _registry.AddOrUpdate(record);
+        _registry.SetActive(record.Id);
+        var root = _registry.GetIdentityDirectory(record.Id);
+        Directory.CreateDirectory(Path.Combine(root, LegacyStartupDeviceToken.BoundUrlFileName));
+        _identityReader.OperatorToken = "paired-tok";
+
+        var resolved = InteractiveGatewayCredentialResolver.TryResolve(
+            _registry,
+            _tempDir,
+            _identityReader,
+            url,
+            "legacy-shared",
+            null,
+            out var credential);
+
+        Assert.False(resolved);
+        Assert.Null(credential);
+        Assert.Null(_identityReader.LastOperatorPath);
+    }
+
+    [Fact]
     public void TryResolve_UrlLessLegacyIdentityDoesNotBindToDefaultGateway()
     {
         _identityReader.OperatorToken = "test-auth-token";

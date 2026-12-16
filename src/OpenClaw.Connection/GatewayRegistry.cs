@@ -680,22 +680,12 @@ public sealed class GatewayRegistry
         var newIdentityDir = GetIdentityDirectory(id);
         if (File.Exists(legacyIdentity))
         {
-            try
-            {
-                if (!Directory.Exists(newIdentityDir))
-                    Directory.CreateDirectory(newIdentityDir);
-                var dest = Path.Combine(newIdentityDir, "device-key-ed25519.json");
-                if (!File.Exists(dest))
-                {
-                    File.Copy(legacyIdentity, dest, overwrite: false);
-                    LegacyStartupDeviceToken.StampBoundUrl(newIdentityDir, gatewayUrl);
-                }
+            // Stamp first: a copied key with no stamp would be usable for every URL.
+            var copyError = LegacyStartupDeviceToken.TryCopyLegacyIdentity(newIdentityDir, settingsDir, gatewayUrl);
+            if (copyError is null)
                 logger?.Info($"[Registry] Identity file copied to {newIdentityDir}");
-            }
-            catch (Exception ex)
-            {
-                logger?.Warn($"[Registry] Failed to copy identity file: {ex.Message}");
-            }
+            else
+                logger?.Warn($"[Registry] Failed to copy identity file: {copyError}");
         }
 
         Save();

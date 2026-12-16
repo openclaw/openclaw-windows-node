@@ -73,8 +73,16 @@ public sealed class CredentialResolver : ICredentialResolver
     {
         if (storedToken.Status != DeviceTokenReadStatus.Resolved)
             return storedToken;
-        if (LegacyStartupDeviceToken.AllowsStoredDeviceToken(identityPath, record.Url))
-            return storedToken;
+        try
+        {
+            if (LegacyStartupDeviceToken.AllowsStoredDeviceToken(identityPath, record.Url))
+                return storedToken;
+        }
+        catch (DeviceIdentityLoadException ex)
+        {
+            // Same result as an identity file that cannot be read.
+            return DeviceTokenReadResult.Unreadable(ex.InnerException?.Message ?? ex.Message);
+        }
 
         return DeviceTokenReadResult.Missing(
             "Stored device identity is bound to a different gateway URL.");
