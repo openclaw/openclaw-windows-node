@@ -338,6 +338,7 @@ public sealed class InnoMigrationContractTests
     [InlineData("pt-br", "Configurações > Aplicativos > Inicializar")]
     [InlineData("zh-cn", "设置 > 应用 > 启动")]
     [InlineData("zh-tw", "設定 > 應用程式 > 啟動")]
+    [InlineData("ru-ru", "«Параметры» > «Приложения» > «Автозапуск»")]
     public void StartupRefusalNotice_PointsAtTheWindowsStartupSettingInEveryLocale(
         string locale, string startupSetting)
     {
@@ -359,6 +360,7 @@ public sealed class InnoMigrationContractTests
     [InlineData("pt-br", "não poderá mais iniciar normalmente", "desinstalar o aplicativo anterior", "Esta prévia ainda não alterará sua configuração.", "Esta prévia não alterou sua configuração.")]
     [InlineData("zh-cn", "旧版应用将无法正常启动", "卸载旧版应用", "此预览尚不会更改您的配置。", "此预览未更改您的配置。")]
     [InlineData("zh-tw", "舊版應用程式將無法正常啟動", "解除安裝舊版應用程式", "此預覽尚不會變更您的設定。", "此預覽未變更您的設定。")]
+    [InlineData("ru-ru", "предыдущее приложение будет заблокировано для обычного запуска", "удалить предыдущее приложение", "Этот предварительный просмотр пока не изменит вашу настройку.", "Этот предварительный просмотр не изменил вашу настройку.")]
     public void Consent_DisclosesStartupBlockAndRequiredRemovalInEveryLocale(
         string locale, string startupBlock, string removal, string oldConsent, string oldRetry)
     {

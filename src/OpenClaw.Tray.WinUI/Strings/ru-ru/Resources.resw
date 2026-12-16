@@ -284,20 +284,8 @@
   </data>
   <!-- ==================== NotificationHistoryWindow.xaml ==================== -->
   <!-- Header -->
-  <data name="NotificationHistoryTitle.Text" xml:space="preserve">
-    <value>📋 История уведомлений</value>
-  </data>
   <!-- Empty state -->
-  <data name="NotificationEmptyText.Text" xml:space="preserve">
-    <value>Уведомлений пока нет</value>
-  </data>
   <!-- Buttons -->
-  <data name="NotificationClearAllButton.Content" xml:space="preserve">
-    <value>Очистить всё</value>
-  </data>
-  <data name="NotificationCloseButton.Content" xml:space="preserve">
-    <value>Закрыть</value>
-  </data>
   <!-- ==================== Runtime strings (C# code) ==================== -->
   <!-- Window titles -->
   <data name="WindowTitle_Settings" xml:space="preserve">
@@ -308,9 +296,6 @@
   </data>
   <data name="WindowTitle_ActivityStream" xml:space="preserve">
     <value>Поток активности: OpenClaw Tray</value>
-  </data>
-  <data name="WindowTitle_NotificationHistory" xml:space="preserve">
-    <value>История уведомлений: OpenClaw Tray</value>
   </data>
   <data name="WindowTitle_WebChat" xml:space="preserve">
     <value>Чат OpenClaw</value>
@@ -336,7 +321,7 @@
     <value>Добро пожаловать в OpenClaw!</value>
   </data>
   <data name="Welcome_Description" xml:space="preserve">
-    <value>OpenClaw Tray — ваш компаньон в Windows для OpenClaw, персонального помощника на базе ИИ.</value>
+    <value>OpenClaw Tray является вашим компаньоном в Windows для OpenClaw, персонального помощника на базе ИИ.</value>
   </data>
   <data name="Welcome_GettingStarted" xml:space="preserve">
     <value>Чтобы начать, вам понадобится:</value>
@@ -422,9 +407,6 @@
   </data>
   <data name="Menu_ActivityStream" xml:space="preserve">
     <value>Поток активности...</value>
-  </data>
-  <data name="Menu_NotificationHistory" xml:space="preserve">
-    <value>История уведомлений...</value>
   </data>
   <data name="Menu_RunHealthCheck" xml:space="preserve">
     <value>Запустить проверку работоспособности</value>
@@ -3079,7 +3061,7 @@
     <value>{0} ток/с · μ {1} · p95 {2}</value>
   </data>
   <data name="Chat_Composer_InputHelp" xml:space="preserve">
-    <value>Enter — отправить, Shift+Enter — новая строка.</value>
+    <value>Enter отправляет сообщение, Shift+Enter добавляет новую строку.</value>
   </data>
   <data name="Chat_Composer_Placeholder_ConnectedFormat" xml:space="preserve">
     <value>Сообщение {0}</value>
@@ -3344,17 +3326,11 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Chat_Permission_Title" xml:space="preserve">
     <value>Требуется одобрение выполнения</value>
   </data>
-  <data name="Chat_Permission_CommandApprovalTitle" xml:space="preserve">
-    <value>Запрошено одобрение команды</value>
-  </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
     <value>Для выполнения указанной ниже команды на этом компаньоне Windows требуется подтверждение. Выберите «Разрешить один раз», чтобы продолжить, «Разрешать всегда», чтобы запомнить эту команду, или «Запретить», чтобы отменить.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>«Разрешить один раз» действует только для этого запроса. «Разрешать всегда» сохраняет точное правило разрешения, когда это возможно.</value>
-  </data>
-  <data name="Chat_Permission_ResultSubmittedFormat" xml:space="preserve">
-    <value>Подтверждение {0} отправлено для {1}.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Подключение к Gateway…</value>
@@ -4002,7 +3978,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Автоматически запускать OpenClaw при входе в систему.</value>
   </data>
   <data name="SettingsRow_GlobalHotkey_Description.Text" xml:space="preserve">
-    <value>Включите глобальные горячие клавиши (Ctrl+Alt+Shift+V — голос, Ctrl+Alt+; — настройки).</value>
+    <value>Включите глобальные горячие клавиши (Ctrl+Alt+Shift+V для голоса, Ctrl+Alt+; для настроек).</value>
   </data>
   <data name="SettingsRow_LegacyChat_Description.Text" xml:space="preserve">
     <value>Если включено, Chat размещает веб-чат gateway вместо встроенного интерфейса Windows.</value>
@@ -4335,10 +4311,10 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>system.run</value>
   </data>
   <data name="SandboxPage_AreContainedByThe.Text" xml:space="preserve">
-    <value>) а действия с файлами используют настройки Sandbox ниже.</value>
+    <value>) и действия с файлами используют настройки песочницы ниже.</value>
   </data>
   <data name="SandboxPage_CommandsTheAgentRuns2.Text" xml:space="preserve">
-    <value>А команды, которые агент выполняет напрямую в Gateway, — нет. Если Gateway работает в WSL на этом ПК, они могут получить доступ к вашим файлам Windows, буферу обмена и сети: используйте одобрения выполнения Gateway.</value>
+    <value>На команды, которые агент выполняет напрямую в Gateway, эти настройки не распространяются. Если Gateway работает в WSL на этом ПК, они могут получить доступ к вашим файлам Windows, буферу обмена и сети: используйте одобрения выполнения Gateway.</value>
   </data>
   <data name="SandboxPage_SandboxUnavailable.Title" xml:space="preserve">
     <value>Песочница недоступна</value>
@@ -4879,7 +4855,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Прослушать голос</value>
   </data>
   <data name="SandboxPage_GatewayCommandsNote.Text" xml:space="preserve">
-    <value>А команды, которые агент выполняет напрямую в Gateway, — нет. Если Gateway работает на этом ПК, они всё равно могут получить доступ к вашим файлам Windows, буферу обмена и сети: проверьте конфигурацию Gateway.</value>
+    <value>На команды, которые агент выполняет напрямую в Gateway, эти настройки не распространяются. Если Gateway работает на этом ПК, они всё равно могут получить доступ к вашим файлам Windows, буферу обмена и сети: проверьте конфигурацию Gateway.</value>
   </data>
   <data name="SchemaConfigEditor_AddItem" xml:space="preserve">
     <value>Добавить элемент</value>
@@ -5015,10 +4991,10 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Учётные данные общего шлюза. Нажмите, чтобы скопировать их. Храните в тайне.</value>
   </data>
   <data name="ConnectionPage_TopologyTooltip" xml:space="preserve">
-    <value>Как этот компьютер подключается к Gateway. {0} — этот компьютер; {1} — локальная сеть; Tailscale и SSH используют эти подключения; {2} — другой хост.</value>
+    <value>Как этот компьютер подключается к Gateway. {0} обозначает этот компьютер; {1} обозначает локальную сеть; Tailscale и SSH используют эти подключения; {2} обозначает другой хост.</value>
   </data>
   <data name="ConnectionPage_HostnameTooltip" xml:space="preserve">
-    <value>{0} — это ПК с Windows, на котором работают Companion и его возможности узла Windows, а не обязательно хост Gateway.</value>
+    <value>{0} обозначает ПК с Windows, на котором работают Companion и его возможности узла Windows, а не обязательно хост Gateway.</value>
   </data>
   <data name="ConnectionPage_ClientsTooltip" xml:space="preserve">
     <value>Клиенты, подключённые по данным Gateway. Откройте раздел «Системы» в веб-панели.</value>
@@ -5230,6 +5206,66 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="ConnectionPage_RecoveryDefaultBullet3" xml:space="preserve">
     <value>При использовании туннеля SSH убедитесь, что он работает.</value>
   </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeadline" xml:space="preserve">
+    <value>Gateway требует внимания</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceStripSub" xml:space="preserve">
+    <value>Этот пакет Gateway не может запуститься, пока не будут проверены его сохранённые данные.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceHeader" xml:space="preserve">
+    <value>Почему этот Gateway не может запуститься</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceOlder" xml:space="preserve">
+    <value>Схема сохранённых данных старше, чем ожидает этот пакет Gateway. Перед попыткой восстановления соберите диагностику Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceNewer" xml:space="preserve">
+    <value>Сохранённые данные записаны более новым пакетом Gateway. Обновите OpenClaw, прежде чем запускать этот Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceUnknown" xml:space="preserve">
+    <value>Gateway не удалось проверить версию сохранённых данных. Он не пытался изменить данные.</value>
+  </data>
+  <data name="ConnectionPage_GatewayMaintenanceDiagnostics" xml:space="preserve">
+    <value>Gateway не удалось надёжно определить, какое действие с данными требуется. Для этого результата автоматическое восстановление недоступно. Выполните clawctl collect-logs, чтобы создать локальный архив диагностики.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecoveryCheckStatus.Content" xml:space="preserve">
+    <value>Проверить записи хоста</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsReady" xml:space="preserve">
+    <value>Эта проверка читает сохранённые записи хоста. Она не проверяет, запущен ли Gateway.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnsupported" xml:space="preserve">
+    <value>Этот пакет Gateway не поддерживает чтение записей хоста.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsNone" xml:space="preserve">
+    <value>Сеанс записан, но запись Gateway не найдена. Текущее состояние не проверялось.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsLaunch" xml:space="preserve">
+    <value>Записаны сеанс и запуск Gateway. По этим данным нельзя определить, работает ли Gateway сейчас.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsPrevious" xml:space="preserve">
+    <value>Записаны сеанс и более раннее наблюдение за Gateway. Текущее состояние не проверялось.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsBusy" xml:space="preserve">
+    <value>Пакет занят. Попробуйте прочитать записи позже.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsSetup" xml:space="preserve">
+    <value>У пакета нет готового сеанса для проверки.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsChanged" xml:space="preserve">
+    <value>Запись Gateway не соответствует текущему сеансу.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnreadable" xml:space="preserve">
+    <value>Пакету не удалось прочитать сохранённую запись Gateway. Выполните clawctl collect-logs, чтобы создать локальный архив диагностики.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsUnavailable" xml:space="preserve">
+    <value>Не удалось подтвердить записи хоста. Повторите проверку. Если ошибка не исчезнет, выполните clawctl collect-logs, чтобы создать локальный архив диагностики.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOn" xml:space="preserve">
+    <value>Сохранённый параметр: автоматический запуск Gateway включён.</value>
+  </data>
+  <data name="ConnectionPage_GatewayRecordsAutoOff" xml:space="preserve">
+    <value>Сохранённый параметр: автоматический запуск Gateway выключен.</value>
+  </data>
   <data name="ConnectionPage_SshTunnelIsDownText" xml:space="preserve">
     <value>Туннель SSH не работает.</value>
   </data>
@@ -5299,6 +5335,12 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="ConnectionPage_SavedDashboardInvalidAddress" xml:space="preserve">
     <value>Этот сохранённый адрес Gateway не может открыть панель. Измените сохранённый Gateway и используйте адрес http, https, ws или wss.</value>
   </data>
+  <data name="ConnectionPage_SavedDashboardDispatchBlocked" xml:space="preserve">
+    <value>Панель не открыта, так как выполняется смена Gateway или этот адрес всё ещё использует туннель SSH. Повторите попытку чуть позже.</value>
+  </data>
+  <data name="ConnectionPage_SavedDashboardSshTunnelInactive" xml:space="preserve">
+    <value>Этот сохранённый Gateway использует неактивный туннель SSH, поэтому панель не открыта. Сначала подключитесь к этому Gateway.</value>
+  </data>
   <data name="ConnectionPage_ConnectionFailed" xml:space="preserve">
     <value>Не удалось подключиться</value>
   </data>
@@ -5316,9 +5358,6 @@ MXC не удалось подтвердить. Команды заблокир�
   </data>
   <data name="ConnectionPage_PreviewToken" xml:space="preserve">
     <value>Токен: {0}</value>
-  </data>
-  <data name="ConnectionPage_PressScan" xml:space="preserve">
-    <value>Нажмите «Начать сканирование», чтобы найти шлюзы в вашей сети.</value>
   </data>
   <data name="ConnectionPage_ScanningNetwork" xml:space="preserve">
     <value>Сканирование сети…</value>
@@ -5340,9 +5379,6 @@ MXC не удалось подтвердить. Команды заблокир�
   </data>
   <data name="ConnectionPage_Add" xml:space="preserve">
     <value>Добавить</value>
-  </data>
-  <data name="ConnectionPage_PickDiscoveredGateway" xml:space="preserve">
-    <value>Выберите обнаруженный шлюз выше для подключения.</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayTitle" xml:space="preserve">
     <value>Удалить шлюз?</value>
@@ -5391,6 +5427,15 @@ MXC не удалось подтвердить. Команды заблокир�
   </data>
   <data name="ConnectionPage_AuthModeDeviceToken" xml:space="preserve">
     <value>токен устройства</value>
+  </data>
+  <data name="ConnectionPage_AuthModeTailscale" xml:space="preserve">
+    <value>учётная запись Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignIn" xml:space="preserve">
+    <value>Войти с моей учётной записью Tailscale</value>
+  </data>
+  <data name="ConnectionPage_TailscaleSignInHint" xml:space="preserve">
+    <value>Чат и панель управления работают от имени вашего пользователя Tailscale, а не общего владельца. Companion больше не отправляет для них общий токен этого Gateway.</value>
   </data>
   <data name="ConnectionPage_UnknownPlatform" xml:space="preserve">
     <value>неизвестно</value>
@@ -5689,6 +5734,30 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>устаревший хеш конфигурации</value>
   </data>
+  <data name="ConfigPage_StatusHiddenListValuesTitle" xml:space="preserve">
+    <value>Скрытые значения в списках</value>
+  </data>
+  <data name="ConfigPage_StatusHiddenListValuesMessageFormat" xml:space="preserve">
+    <value>Эти списки содержат скрытые значения, которые сместятся на другую позицию или которые невозможно различить: {0}. Gateway восстанавливает скрытые значения по позиции, поэтому при сохранении хранимый секрет может оказаться привязан не к той записи. Ваши правки не потеряны. Удалите все скрытые значения из этих списков и заново введите те, которые хотите оставить, или отмените изменения.</value>
+  </data>
+  <data name="ConfigPage_StatusListRemovalUnsupportedMessage" xml:space="preserve">
+    <value>Эта версия Gateway не может удалять записи из этих списков. Ваши правки не потеряны. Обновите Gateway и сохраните снова.</value>
+  </data>
+  <data name="ConfigPage_StatusStaleListsMessageFormat" xml:space="preserve">
+    <value>Эти списки изменились в Gateway после того, как вы их отредактировали, или содержат скрытые значения, которые невозможно сравнить: {0}. Ваши правки не потеряны, но если сохранить их сейчас, могут быть удалены записи, добавленные в другом месте. Откройте раздел, в котором вы вносили изменения, выберите «Сбросить раздел», а затем снова отредактируйте эти списки. Ваши правки в других разделах сохранятся.</value>
+  </data>
+  <data name="ConfigPage_StatusMixedListEditsMessageFormat" xml:space="preserve">
+    <value>Сохраните изменения этих списков отдельно: {0}. Удаление записи из одного из этих списков заменяет этот список во всех записях, и изменения, объединённые в другие записи, будут отменены. Ваши правки не потеряны. Отмените остальные изменения этих списков, сохраните удаление, а затем внесите их снова.</value>
+  </data>
+  <data name="ConfigPage_StatusDuplicateIdsMessageFormat" xml:space="preserve">
+    <value>Перед сохранением исправьте повторяющиеся идентификаторы: {0}. Удаление записи заменяет весь этот список, а в заменённом списке не проверяется, есть ли записи с одинаковым идентификатором. Ваши правки не потеряны. Задайте каждой записи уникальный идентификатор и сохраните снова.</value>
+  </data>
+  <data name="ConfigPage_StatusAmbiguousListPathsMessageFormat" xml:space="preserve">
+    <value>Эти списки нельзя сохранить с этой страницы: {0}. Gateway может интерпретировать пути к этим спискам иначе (например, имя параметра с точкой, скобкой или пробелом в начале или в конце), поэтому может быть заменён не тот список или ни один. Ваши правки не потеряны. Отмените удаление из этих списков и сохраните снова.</value>
+  </data>
+  <data name="ConfigPage_StatusGatewayChangedMessage" xml:space="preserve">
+    <value>Эти несохранённые изменения были сделаны для другого Gateway, а не для подключённого сейчас, поэтому они не сохранены. Ваши правки не потеряны. Переподключитесь к тому Gateway, чтобы сохранить их, или отмените их.</value>
+  </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Не удалось сохранить</value>
   </data>
@@ -5841,6 +5910,18 @@ MXC не удалось подтвердить. Команды заблокир�
   </data>
   <data name="DebugPage_CopyFeedbackFormat" xml:space="preserve">
     <value>{0} скопировано в буфер обмена.</value>
+  </data>
+  <data name="DebugPage_CopyFailedRetryFormat" xml:space="preserve">
+    <value>Проверьте состояние идентификации. Если отображается ошибка, устраните её и снова откройте раздел идентификации устройства. Затем попробуйте снова скопировать {0}.</value>
+  </data>
+  <data name="DebugPage_ClipboardUnavailableRetryFormat" xml:space="preserve">
+    <value>Буфер обмена недоступен. Закройте приложение, которое занимает буфер обмена, и попробуйте снова скопировать {0}.</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityMissing" xml:space="preserve">
+    <value>Нет файла ключа устройства</value>
+  </data>
+  <data name="DebugPage_DeviceIdentityError" xml:space="preserve">
+    <value>Не удалось прочитать идентификацию устройства. Подробности см. в журнале диагностики.</value>
   </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
     <value>Песочница узла недоступна: резерв на хосте</value>
@@ -6301,13 +6382,13 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Требуется обновление Gateway</value>
   </data>
   <data name="ConnectionPage_ProtocolGatewayUpdateDetail" xml:space="preserve">
-    <value>Этот Gateway использует протокол v{0}. Это приложение Windows поддерживает v{1}–v{2}. Его текущий протокол — v{3}. Обновите Gateway, чтобы продолжить.</value>
+    <value>Этот Gateway использует протокол v{0}. Это приложение Windows поддерживает v{1}–v{2}. Его текущий протокол: v{3}. Обновите Gateway, чтобы продолжить.</value>
   </data>
   <data name="ConnectionPage_ProtocolWindowsUpdateRequired" xml:space="preserve">
     <value>Требуется обновление приложения Windows</value>
   </data>
   <data name="ConnectionPage_ProtocolWindowsUpdateDetail" xml:space="preserve">
-    <value>Этому Gateway требуется протокол v{0}. Это приложение Windows поддерживает v{1}–v{2}. Его текущий протокол — v{3}. Обновите приложение Windows, чтобы продолжить.</value>
+    <value>Этому Gateway требуется протокол v{0}. Это приложение Windows поддерживает v{1}–v{2}. Его текущий протокол: v{3}. Обновите приложение Windows, чтобы продолжить.</value>
   </data>
   <data name="ConnectionPage_ProtocolUnknownMismatch" xml:space="preserve">
     <value>Версия Gateway не поддерживается</value>
@@ -6352,6 +6433,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Chat_AssistantMedia_DownloadFailed" xml:space="preserve"><value>Не удалось начать загрузку</value></data>
   <data name="HubWindow_NavigationViewItem_LocalAi.Content" xml:space="preserve"><value>Локальный ИИ</value></data>
   <data name="LocalAiPage_Title.Text" xml:space="preserve"><value>Локальный ИИ</value></data>
+  <data name="LocalAiPage_RequirementsLink.Content" xml:space="preserve"><value>Требования и настройка</value></data>
   <data name="LocalAiPage_Intro.Text" xml:space="preserve"><value>Запустите проверенный нативный llama-server локально на этом компьютере. Модели загружаются только по запросу.</value></data>
   <data name="LocalAiPage_UnavailableInfoBar.Title" xml:space="preserve"><value>Local AI недоступен</value></data>
   <data name="LocalAiPage_UnavailableDetailsButton.Content" xml:space="preserve"><value>Узнать причину</value></data>
@@ -6379,6 +6461,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="LocalAiPage_Engine_Error" xml:space="preserve"><value>Ошибка</value></data>
   <data name="LocalAiPage_Engine_Managed" xml:space="preserve"><value>Управляется OpenClaw</value></data>
   <data name="LocalAiPage_Engine_NotInstalled" xml:space="preserve"><value>Не установлено</value></data>
+  <data name="LocalAiPage_Engine_SplitWeightsNotColocated" xml:space="preserve"><value>Разделённые файлы весов модели хранятся не вместе, поэтому llama-server не может их загрузить. Удалите папку снимка модели в кэше Hugging Face, а затем снова запустите настройку локального ИИ.</value></data>
   <data name="LocalAiPage_Model_NotInstalled" xml:space="preserve"><value>Не установлено</value></data>
   <data name="LocalAiPage_UnmanagedGateway_Title" xml:space="preserve"><value>Для Local AI нужен Gateway из этого приложения</value></data>
   <data name="LocalAiPage_UnmanagedGateway_Message" xml:space="preserve"><value>Local AI работает только с Gateway, который это приложение устанавливает на этом ПК. Активный Gateway установлен не этим приложением, поэтому настройка Local AI не может его использовать. Чтобы использовать Local AI, установите локальный Gateway на странице «Подключение».</value></data>
@@ -6492,7 +6575,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>Почему Local AI недоступен</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>Закрыть</value></data>
   <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>Эта версия Local AI не включает собственную среду выполнения llama-server для обнаруженной архитектуры Windows.</value></data>
-  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Драйвер NVIDIA не сообщил о наличии GPU NVIDIA. Установите или восстановите драйвер NVIDIA и повторите настройку.</value></data>
+  <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Для этой управляемой настройки требуются совместимые GPU NVIDIA и драйвер. Intel Arc и другие GPU не от NVIDIA этой настройкой не поддерживаются. Если на этом компьютере также есть GPU NVIDIA, проверьте его драйвер и повторите настройку.</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>Выбранная модель недоступна в этой версии Local AI.</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw не удалось прочитать все необходимые сведения о GPU, системной памяти или диске. Повторите проверку.</value></data>
   <data name="LocalAi_Reason_InsufficientGpuMemory" xml:space="preserve"><value>Для {0} требуется {1} памяти GPU для весов модели, KV-кэша и рабочей области среды выполнения. OpenClaw обнаружил {2}.</value></data>
@@ -6523,13 +6606,38 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Chat_Composer_QueuedCountSingle" xml:space="preserve"><value>1 сообщение в очереди</value></data>
   <data name="Chat_Copy_Copied" xml:space="preserve"><value>Скопировано</value></data>
   <data name="Chat_Copy_Failed" xml:space="preserve"><value>Копирование не удалось</value></data>
+  <data name="Chat_Link_OpenExternal" xml:space="preserve"><value>Открыть в браузере по умолчанию</value></data>
+  <data name="Chat_Link_OpenSidePanel" xml:space="preserve"><value>Открыть на боковой панели</value></data>
+  <data name="Chat_Link_Copy" xml:space="preserve"><value>Копировать ссылку</value></data>
+  <data name="Chat_Browser_Title" xml:space="preserve"><value>Браузер</value></data>
+  <data name="Chat_LinkReader_Loading" xml:space="preserve"><value>Загрузка предпросмотра ссылки</value></data>
+  <data name="Chat_LinkReader_Unavailable" xml:space="preserve"><value>Предпросмотр недоступен</value></data>
+  <data name="Chat_LinkReader_Retry" xml:space="preserve"><value>Повторить</value></data>
+  <data name="Chat_LinkReader_Stale" xml:space="preserve"><value>Показаны сохранённые сведения</value></data>
+  <data name="Chat_Browser_Back" xml:space="preserve"><value>Назад</value></data>
+  <data name="Chat_Browser_Forward" xml:space="preserve"><value>Вперёд</value></data>
+  <data name="Chat_Browser_Reload" xml:space="preserve"><value>Перезагрузить</value></data>
+  <data name="Chat_Browser_OpenExternal" xml:space="preserve"><value>Открыть в браузере по умолчанию</value></data>
+  <data name="Chat_Browser_CopyLink" xml:space="preserve"><value>Копировать ссылку</value></data>
+  <data name="Chat_Browser_Go" xml:space="preserve"><value>Перейти</value></data>
+  <data name="Chat_Browser_InitFailed" xml:space="preserve"><value>Не удалось запустить встроенный браузер.</value></data>
+  <data name="Chat_Browser_ProcessFailed" xml:space="preserve"><value>Встроенный браузер перестал отвечать. Откройте страницу в браузере по умолчанию.</value></data>
+  <data name="Chat_Browser_DownloadBlocked" xml:space="preserve"><value>Во встроенном браузере загрузки недоступны. Чтобы скачать файл, откройте страницу в браузере по умолчанию.</value></data>
+  <data name="Chat_Browser_TabLimitReached" xml:space="preserve"><value>Встроенный браузер поддерживает не более 10 вкладок. Откройте эту страницу в браузере по умолчанию.</value></data>
+  <data name="Chat_Browser_InvalidAddress" xml:space="preserve"><value>Введите адрес HTTP или HTTPS.</value></data>
+  <data name="Chat_Browser_ExternalFailed" xml:space="preserve"><value>Windows не удалось открыть ссылку.</value></data>
+  <data name="Chat_Browser_CopyFailed" xml:space="preserve"><value>Не удалось скопировать ссылку.</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Header" xml:space="preserve"><value>Открывать ссылки в браузере по умолчанию</value></data>
+  <data name="SettingsRow_ChatLinksExternally.Description" xml:space="preserve"><value>Открывать ссылки из чата вне Companion, а не на боковой панели.</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Header" xml:space="preserve"><value>Показывать предпросмотр ссылок при наведении</value></data>
+  <data name="SettingsRow_ChatLinkPreviews.Description" xml:space="preserve"><value>Загружать и показывать небольшой предпросмотр при наведении указателя на ссылку в чате.</value></data>
   <data name="Chat_Composer_Effort_Title" xml:space="preserve"><value>Усилия</value></data>
   <data name="Chat_Composer_Effort_Faster" xml:space="preserve"><value>Быстрее</value></data>
   <data name="Chat_Composer_Effort_Smarter" xml:space="preserve"><value>Умнее</value></data>
   <data name="Onboarding_Flow_Position" xml:space="preserve"><value>Шаг {0} из {1}</value></data>
   <data name="Onboarding_Flow_CompletionUnavailable" xml:space="preserve"><value>Настройка не смогла открыть чат. Закройте настройку и откройте OpenClaw заново.</value></data>
   <data name="Onboarding_Flow_AiNavigationFailed" xml:space="preserve"><value>Шлюз установлен, но не удалось открыть настройку ИИ. Снова откройте настройку, чтобы продолжить без переустановки.</value></data>
-  <data name="Onboarding_Flow_AccessTitle" xml:space="preserve"><value>Ваш компьютер — ваши разрешения</value></data>
+  <data name="Onboarding_Flow_AccessTitle" xml:space="preserve"><value>Ваш компьютер, ваши разрешения</value></data>
   <data name="Onboarding_Flow_InstallAction" xml:space="preserve"><value>Установить и настроить</value></data>
   <data name="Onboarding_Flow_Permissions.Header" xml:space="preserve"><value>Разрешения Windows</value></data>
   <data name="Onboarding_Flow_InstallReview.Text" xml:space="preserve"><value>Что установит программа настройки</value></data>
@@ -6927,7 +7035,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Migration_StoreConsent" xml:space="preserve">
     <value>Найдена поддерживаемая предыдущая установка. Начинайте миграцию, только когда будете готовы.
 
-Выбор «{0}» проверяет вашу настройку и сохраняет защищённые записи миграции. Если проверка пройдёт успешно, предыдущее приложение будет заблокировано для обычного запуска. Затем нужно удалить предыдущее приложение через Windows Settings &gt; Apps &gt; Installed apps и снова открыть приложение Store, чтобы завершить миграцию. Ваша настройка и Gateway будут сохранены; ничего не удаляется автоматически.
+Выбор «{0}» проверяет вашу настройку и сохраняет защищённые записи миграции. Если проверка пройдёт успешно, предыдущее приложение будет заблокировано для обычного запуска. Затем нужно удалить предыдущее приложение через «Параметры Windows» &gt; «Приложения» &gt; «Установленные приложения» и снова открыть приложение Store, чтобы завершить миграцию. Ваша настройка и Gateway будут сохранены; ничего не удаляется автоматически.
 
 Выберите «{1}», чтобы выйти из этого окна без запуска миграции и продолжить работу в предыдущем приложении.</value>
   </data>
@@ -7151,8 +7259,8 @@ Setup восстанавливает файлы установки. Миграц
 После регистрации вернитесь в «Параметры &gt; Центр обновления Windows» и проверьте обновления. Появление обновления может занять несколько минут. Доступность функций может зависеть от устройства. Можно снова открыть эту страницу, чтобы повторить проверку поддержки.</value></data>
   <data name="Onboarding_Native_SupportUnavailableLead" xml:space="preserve"><value>Windows сообщает, что возможность сеанса изоляции, необходимая встроенному gateway, недоступна.</value></data>
   <data name="Onboarding_Native_SupportUnavailableAlternatives" xml:space="preserve"><value>Вместо этого можно установить локальный WSL gateway или подключиться к существующему gateway.</value></data>
-  <data name="Onboarding_Native_SupportUnavailableInsiderProgram" xml:space="preserve"><value>Программа Windows Insider</value></data>
-  <data name="Onboarding_Native_SupportUnavailableChannels" xml:space="preserve"><value>Бета или экспериментальная версия</value></data>
+  <data name="Onboarding_Native_SupportUnavailableInsiderProgram" xml:space="preserve"><value>программе Windows Insider</value></data>
+  <data name="Onboarding_Native_SupportUnavailableChannels" xml:space="preserve"><value>Beta или Experimental</value></data>
   <data name="Onboarding_Native_SupportUnavailableWindowsVersion" xml:space="preserve"><value>Windows 11, версия 26H1</value></data>
   <data name="Onboarding_Native_SupportUnavailableWindowsUpdate" xml:space="preserve"><value>Параметры &gt; Центр обновления Windows</value></data>
   <data name="Onboarding_Native_SupportCheckFailed" xml:space="preserve"><value>Не удалось проверить поддержку собственного Gateway. Откройте эту страницу заново, чтобы повторить попытку. Если проверка продолжает завершаться ошибкой, обновите или восстановите Companion.</value></data>
@@ -7501,24 +7609,26 @@ Setup восстанавливает файлы установки. Миграц
     <value>Варианты местоположения недоступны. В этом чате будет использоваться местоположение по умолчанию шлюза.</value>
   </data>
   <data name="Chat_Draft_LifecycleCommandUnavailable" xml:space="preserve"><value>Отправьте сообщение, чтобы создать этот чат, прежде чем использовать команды жизненного цикла.</value></data>
-  <data name="Chat_Questions_Refresh" xml:space="preserve"><value>Обновить вопросы</value></data>
   <data name="Chat_Questions_Answered" xml:space="preserve"><value>Вопрос отвечен</value></data>
   <data name="Chat_Questions_Cancelled" xml:space="preserve"><value>Вопрос отменён</value></data>
   <data name="Chat_Questions_Expired" xml:space="preserve"><value>Срок вопроса истёк</value></data>
+  <data name="Chat_Questions_StatusExpired" xml:space="preserve"><value>Срок истёк</value></data>
+  <data name="Chat_Questions_StatusSkipped" xml:space="preserve"><value>Пропущен</value></data>
+  <data name="Chat_Questions_StatusUnavailable" xml:space="preserve"><value>Недоступен</value></data>
+  <data name="Chat_Questions_Checking" xml:space="preserve"><value>Проверка состояния вопроса.</value></data>
   <data name="Chat_Questions_Waiting" xml:space="preserve"><value>Ожидание вашего ответа</value></data>
   <data name="Chat_Questions_WebRequired" xml:space="preserve"><value>Откройте веб-чат, чтобы ответить на этот вопрос. Требуется выбор ресурсов или управление хранилищем секретов.</value></data>
   <data name="Chat_Questions_Answer" xml:space="preserve"><value>Ваш ответ</value></data>
   <data name="Chat_Questions_OpenLink" xml:space="preserve"><value>Открыть ссылку на вопрос</value></data>
   <data name="Chat_Questions_LinkFailed" xml:space="preserve"><value>Не удалось открыть ссылку с вопросом.</value></data>
-  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Не удалось отправить ответ. Обновите и повторите попытку.</value></data>
-  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Переподключитесь и обновите вопросы перед ответом.</value></data>
+  <data name="Chat_Questions_SendFailed" xml:space="preserve"><value>Не удалось отправить ответ. Повторите попытку.</value></data>
+  <data name="Chat_Questions_Reconnect" xml:space="preserve"><value>Переподключитесь, чтобы повторить попытку.</value></data>
   <data name="Chat_Questions_Submitting" xml:space="preserve"><value>Отправка...</value></data>
   <data name="Chat_Questions_Submit" xml:space="preserve"><value>Отправить ответ</value></data>
   <data name="Chat_Questions_Cancel" xml:space="preserve"><value>Отменить вопрос</value></data>
-  <data name="Chat_Questions_RefreshFailed" xml:space="preserve"><value>Не удалось обновить вопросы. Повторите попытку или откройте веб-чат.</value></data>
-  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Этот вопрос истёк или отключён. Обновите перед ответом.</value></data>
-  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Ответ не подтверждён. Обновите, чтобы проверить его состояние, прежде чем повторять попытку.</value></data>
-  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Не удалось прочитать вопрос агента. Обновите страницу или откройте веб-чат, чтобы ответить.</value></data>
+  <data name="Chat_Questions_Unavailable" xml:space="preserve"><value>Срок этого вопроса истёк, или он отключён.</value></data>
+  <data name="Chat_Questions_Unconfirmed" xml:space="preserve"><value>Ответ не подтверждён. Проверяется его состояние.</value></data>
+  <data name="Chat_Questions_Invalid" xml:space="preserve"><value>Не удалось прочитать вопрос агента. Чтобы ответить, откройте веб-чат.</value></data>
   <data name="Chat_Run_Finished" xml:space="preserve"><value>Завершено</value></data>
   <data name="Chat_Run_Approval" xml:space="preserve"><value>Ожидание подтверждения…</value></data>
   <data name="Chat_Run_Answer" xml:space="preserve"><value>Ожидание вашего ответа</value></data>
@@ -7537,7 +7647,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Chat_Run_OutputTokens" xml:space="preserve"><value>{0} выходных токенов</value></data>
   <data name="Chat_Run_OutputTokenOne" xml:space="preserve"><value>1 выходной токен</value></data>
   <data name="Chat_Questions_OtherPlaceholder" xml:space="preserve"><value>Введите свой ответ здесь</value></data>
-  <data name="Chat_Questions_KeyboardHint" xml:space="preserve"><value>Enter добавляет строку / Ctrl+Enter — продолжить</value></data>
+  <data name="Chat_Questions_KeyboardHint" xml:space="preserve"><value>Enter добавляет строку / Ctrl+Enter для продолжения</value></data>
   <data name="Chat_Questions_Expand" xml:space="preserve"><value>Развернуть вопрос</value></data>
   <data name="Chat_Questions_Collapse" xml:space="preserve"><value>Свернуть вопрос</value></data>
   <data name="Chat_Questions_PreviousRequest" xml:space="preserve"><value>Предыдущий запрос</value></data>
@@ -7855,7 +7965,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Песочница узла</value>
   </data>
   <data name="Chat_Composer_Sandbox_OpenSettings" xml:space="preserve">
-    <value>Настройки песочницы</value>
+    <value>Настройки раздела «Песочница»</value>
   </data>
   <data name="Chat_Composer_Sandbox_Available" xml:space="preserve">
     <value>Вкл.</value>
@@ -7894,7 +8004,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Chat_Run_ElapsedHours" xml:space="preserve"><value>{0}ч {1}м {2}с</value></data>
   <data name="Chat_Run_ElapsedMinutes" xml:space="preserve"><value>{1}м {2}с</value></data>
   <data name="Chat_Run_ElapsedSeconds" xml:space="preserve"><value>{2}с</value></data>
-  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Этот вопрос решается. Обновите, чтобы проверить его статус.</value></data>
+  <data name="Chat_Questions_Resolving" xml:space="preserve"><value>Этот вопрос обрабатывается. Проверяется его состояние.</value></data>
   <data name="Chat_Questions_InvalidAnswer" xml:space="preserve"><value>Выберите допустимый ответ для каждого вопроса.</value></data>
   <data name="SearchInput.PlaceholderText" xml:space="preserve"><value>Поиск в OpenClaw</value></data>
   <data name="SearchInput.AutomationProperties.Name" xml:space="preserve"><value>Поиск в OpenClaw</value></data>
@@ -10380,7 +10490,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Chat_Panel_Details" xml:space="preserve"><value>Сведения об инструменте</value></data>
   <data name="Chat_Panel_Unavailable" xml:space="preserve"><value>Эти сведения больше недоступны. При необходимости переподключитесь, затем снова откройте инструмент из текущего разговора.</value></data>
   <data name="Chat_Panel_Resize" xml:space="preserve"><value>Изменить размер панели беседы</value></data>
-  <data name="Chat_Panel_ResizeHelp" xml:space="preserve"><value>Используйте клавиши со стрелками влево и вправо для изменения размера. Home выбирает минимальную ширину, End — максимальную.</value></data>
+  <data name="Chat_Panel_ResizeHelp" xml:space="preserve"><value>Используйте клавиши со стрелками влево и вправо для изменения размера. Home выбирает минимальную ширину; End выбирает максимальную.</value></data>
   <data name="Chat_Panel_Back" xml:space="preserve"><value>Назад к беседе</value></data>
   <data name="Chat_Panel_Show" xml:space="preserve"><value>Показать панель</value></data>
   <data name="Chat_Panel_Tabs" xml:space="preserve"><value>Панели бесед</value></data>
@@ -10390,6 +10500,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="PageAction_Refresh.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Обновить</value></data>
   <data name="Chat_Panel_Dashboard" xml:space="preserve"><value>Панель</value></data>
   <data name="WorkspaceShell_SidePanelShow" xml:space="preserve"><value>Показать боковую панель</value></data>
+  <data name="WorkspaceShell_SessionDetails" xml:space="preserve"><value>Сведения</value></data>
   <data name="WorkspaceShell_SidePanelMinimize" xml:space="preserve"><value>Свернуть боковую панель</value></data>
   <data name="WorkspaceShell_SidePanelExpand" xml:space="preserve"><value>Развернуть боковую панель</value></data>
   <data name="WorkspaceShell_SidePanelRestore" xml:space="preserve"><value>Восстановить разделение</value></data>
@@ -10397,7 +10508,102 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Chat_Panel_LauncherFiles" xml:space="preserve"><value>Файлы, которые этот сеанс изменил или прочитал.</value></data>
   <data name="Chat_Panel_LauncherSubagents" xml:space="preserve"><value>Следить за делегированной работой из этого разговора.</value></data>
   <data name="Chat_Panel_LauncherDashboard" xml:space="preserve"><value>Виджеты и вкладки, опубликованные этим сеансом.</value></data>
+  <data name="Chat_SessionDetails_Title" xml:space="preserve"><value>Сведения о сеансе</value></data>
+  <data name="Chat_SessionDetails_Environment" xml:space="preserve"><value>Среда</value></data>
+  <data name="Chat_SessionDetails_Repository" xml:space="preserve"><value>Репозиторий</value></data>
+  <data name="Chat_SessionDetails_Branch" xml:space="preserve"><value>Ветка</value></data>
+  <data name="Chat_SessionDetails_People" xml:space="preserve"><value>Участники</value></data>
+  <data name="Chat_SessionDetails_PersonOwner" xml:space="preserve"><value>Владелец</value></data>
+  <data name="Chat_SessionDetails_PersonCreator" xml:space="preserve"><value>Создатель</value></data>
+  <data name="Chat_SessionDetails_PersonParticipant" xml:space="preserve"><value>Участник</value></data>
+  <data name="Chat_SessionDetails_DiffSummary" xml:space="preserve"><value>Добавлено: {0}, удалено: {1}</value></data>
+  <data name="Chat_SessionDetails_ChildRosterPartial" xml:space="preserve"><value>Некоторые субагенты могут быть не показаны.</value></data>
+  <data name="Chat_SessionDetails_Subagents" xml:space="preserve"><value>Субагенты</value></data>
+  <data name="Chat_SessionDetails_Processes" xml:space="preserve"><value>Процессы</value></data>
+  <data name="Chat_SessionDetails_Process" xml:space="preserve"><value>Процесс</value></data>
+  <data name="Chat_SessionDetails_Started" xml:space="preserve"><value>Запущен</value></data>
+  <data name="Chat_SessionDetails_ProcessListTruncated" xml:space="preserve"><value>Список процессов неполный.</value></data>
+  <data name="Chat_SessionDetails_Outputs" xml:space="preserve"><value>Результаты</value></data>
+  <data name="Chat_SessionDetails_ShowSection" xml:space="preserve"><value>Показать: {0}</value></data>
+  <data name="Chat_SessionDetails_HideSection" xml:space="preserve"><value>Скрыть: {0}</value></data>
+  <data name="Chat_SessionDetails_Retry" xml:space="preserve"><value>Повторить</value></data>
+  <data name="Chat_SessionDetails_OutputListPartial" xml:space="preserve"><value>Могут быть доступны и другие результаты.</value></data>
+  <data name="Chat_SessionDetails_Progress" xml:space="preserve"><value>Ход выполнения задачи</value></data>
+  <data name="Chat_SessionDetails_Automations" xml:space="preserve"><value>Автоматизации</value></data>
+  <data name="Chat_SessionDetails_AutomationPaused" xml:space="preserve"><value>Приостановлено</value></data>
+  <data name="Chat_SessionDetails_AutomationRunning" xml:space="preserve"><value>Выполняется</value></data>
+  <data name="Chat_SessionDetails_AutomationNeedsAttention" xml:space="preserve"><value>Требует внимания</value></data>
+  <data name="Chat_SessionDetails_NextRun" xml:space="preserve"><value>Следующий запуск</value></data>
+  <data name="Chat_SessionDetails_AutomationListPartial" xml:space="preserve"><value>Список автоматизаций неполный.</value></data>
+  <data name="Chat_SessionDetails_Runtime" xml:space="preserve"><value>Среда выполнения</value></data>
+  <data name="Chat_SessionDetails_ProgressStepCompleted" xml:space="preserve"><value>Выполнено</value></data>
+  <data name="Chat_SessionDetails_ProgressStepInProgress" xml:space="preserve"><value>Выполняется</value></data>
+  <data name="Chat_SessionDetails_ProgressStepPending" xml:space="preserve"><value>Ожидает</value></data>
+  <data name="Chat_SessionDetails_ProgressPaused" xml:space="preserve"><value>Приостановлено</value></data>
+  <data name="Chat_SessionDetails_ProgressRefresh" xml:space="preserve"><value>Обновить ход выполнения</value></data>
+  <data name="Chat_SessionDetails_ProgressClear" xml:space="preserve"><value>Очистить ход выполнения</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshing" xml:space="preserve"><value>Обновление…</value></data>
+  <data name="Chat_SessionDetails_ProgressRefreshUnconfirmed" xml:space="preserve"><value>Обновление не подтверждено. При повторной попытке будет использован тот же запрос.</value></data>
+  <data name="Chat_SessionDetails_ProgressActionFailed" xml:space="preserve"><value>Действие с ходом выполнения не подтверждено. Проверяется последняя карточка.</value></data>
+  <data name="Chat_SessionDetails_Loading" xml:space="preserve"><value>Загрузка…</value></data>
+  <data name="Chat_SessionDetails_Denied" xml:space="preserve"><value>У вас нет разрешения на просмотр этих сведений.</value></data>
+  <data name="Chat_SessionDetails_Unavailable" xml:space="preserve"><value>Эти сведения недоступны.</value></data>
+  <data name="Chat_SessionDetails_Failed" xml:space="preserve"><value>Не удалось загрузить эти сведения.</value></data>
+  <data name="Chat_SessionDetails_Changes" xml:space="preserve"><value>Изменения</value></data>
+  <data name="Chat_SessionDetails_ShowMore" xml:space="preserve"><value>Показать ещё {0}</value></data>
+  <data name="Chat_SessionDetails_ShowLess" xml:space="preserve"><value>Показать меньше</value></data>
+  <data name="Chat_SessionDetails_ViewAll" xml:space="preserve"><value>Показать все</value></data>
+  <data name="Chat_SessionDetails_AutomationShowMore" xml:space="preserve"><value>Показать больше</value></data>
+  <data name="Chat_SessionDetails_AllSubagents" xml:space="preserve"><value>Все субагенты</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunning" xml:space="preserve"><value>Выполняется субагентов: {0}</value></data>
+  <data name="Chat_SessionDetails_SubagentsRunningOne" xml:space="preserve"><value>Выполняется 1 субагент</value></data>
+  <data name="Chat_SessionDetails_PlanSteps" xml:space="preserve"><value>Шагов: {0} из {1}</value></data>
+  <data name="Chat_SessionDetails_PeopleCount" xml:space="preserve"><value>Участников: {0}.</value></data>
+  <data name="Chat_SessionDetails_MoreParticipants" xml:space="preserve"><value>Ещё участников: {0}</value></data>
   <data name="Chat_Panel_LauncherEmpty" xml:space="preserve"><value>Для этого диалога пока недоступны панели.</value></data>
+  <data name="LocalAi_GatewaySavedRouteVerification" xml:space="preserve"><value>Не удалось проверить сохранённый маршрут локального ИИ. Не удаляйте конечную точку и согласуйте настройки исходного Gateway.</value></data>
+  <data name="LocalAi_GatewayProviderRejected" xml:space="preserve"><value>Gateway отклонил конфигурацию поставщика локального ИИ, поэтому ничего не записано. Обновите OpenClaw Gateway и повторите попытку.</value></data>
+  <data name="LocalAi_GatewayProviderCheckFailed" xml:space="preserve"><value>Gateway не удалось подтвердить, какую конфигурацию локального ИИ он принимает, поэтому ничего не записано. Переподключите Gateway и повторите попытку.</value></data>
+  <data name="WorkspaceShell_HomeTab_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="WorkspaceShell_HomeTab_AskOpenClaw" xml:space="preserve"><value>Спросить OpenClaw</value></data>
+  <data name="AskOpenClaw_HatchDraft" xml:space="preserve"><value>Просыпайся, друг мой!</value></data>
+  <data name="AskOpenClaw_ActionFailed" xml:space="preserve"><value>OpenClaw не удалось выполнить это действие. Прежде чем продолжить, проверьте текущий запрос.</value></data>
+  <data name="AskOpenClaw_AiUnavailable" xml:space="preserve"><value>Не удалось подключить ваш ИИ</value></data>
+  <data name="AskOpenClaw_Cancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="AskOpenClaw_ComposerLabel" xml:space="preserve"><value>Сообщение для OpenClaw</value></data>
+  <data name="AskOpenClaw_ComposerPlaceholder" xml:space="preserve"><value>Спросите о настройке, каналах, моделях или проблеме</value></data>
+  <data name="AskOpenClaw_Continue" xml:space="preserve"><value>Продолжить</value></data>
+  <data name="AskOpenClaw_CopyCode" xml:space="preserve"><value>Копировать код</value></data>
+  <data name="AskOpenClaw_Disconnected" xml:space="preserve"><value>Подключитесь к Gateway, чтобы попросить OpenClaw о помощи.</value></data>
+  <data name="AskOpenClaw_Failed" xml:space="preserve"><value>OpenClaw не удалось завершить операцию. Прежде чем продолжить, просмотрите разговор.</value></data>
+  <data name="AskOpenClaw_FreeTextHint" xml:space="preserve"><value>Или введите свой ответ ниже.</value></data>
+  <data name="AskOpenClaw_HistoryFailed" xml:space="preserve"><value>Не удалось загрузить последнюю историю разговора. При необходимости переподключитесь, затем выберите «Повторить», прежде чем продолжить.</value></data>
+  <data name="AskOpenClaw_LinkFailed" xml:space="preserve"><value>Не удалось открыть ссылку.</value></data>
+  <data name="AskOpenClaw_Loading" xml:space="preserve"><value>Загрузка разговора…</value></data>
+  <data name="AskOpenClaw_No" xml:space="preserve"><value>Нет</value></data>
+  <data name="AskOpenClaw_None" xml:space="preserve"><value>Ничего</value></data>
+  <data name="AskOpenClaw_NotSent" xml:space="preserve"><value>Ваше сообщение не отправлено. Проверьте подключение и повторите попытку.</value></data>
+  <data name="AskOpenClaw_OpenLink" xml:space="preserve"><value>Открыть ссылку</value></data>
+  <data name="AskOpenClaw_NoSelectOptions" xml:space="preserve"><value>Для этого шага нет доступных вариантов. Чтобы продолжить, откройте Control UI.</value></data>
+  <data name="AskOpenClaw_OpenControlUi" xml:space="preserve"><value>Открыть Control UI</value></data>
+  <data name="AskOpenClaw_OutcomeUnknownLabel" xml:space="preserve"><value>Статус доставки неизвестен</value></data>
+  <data name="AskOpenClaw_NotSentLabel" xml:space="preserve"><value>Не отправлено</value></data>
+  <data name="AskOpenClaw_ReplyUnknown" xml:space="preserve"><value>Не удалось подтвердить ответ. Прежде чем отправлять снова, просмотрите разговор. Ваше сообщение не будет отправлено повторно.</value></data>
+  <data name="AskOpenClaw_ReplyUnknownRetry" xml:space="preserve"><value>Не удалось подтвердить ответ. При необходимости переподключитесь, затем выберите «Повторить», чтобы обновить разговор. Ваше сообщение не будет отправлено повторно.</value></data>
+  <data name="AskOpenClaw_RejoinFailed" xml:space="preserve"><value>Не удалось восстановить разговор после этого действия. При необходимости переподключитесь, затем выберите «Повторить», чтобы загрузить его снова. Действие не будет отправлено повторно.</value></data>
+  <data name="AskOpenClaw_Retry" xml:space="preserve"><value>Повторить</value></data>
+  <data name="AskOpenClaw_StartFailed" xml:space="preserve"><value>Не удалось запустить «Спросить OpenClaw». При необходимости переподключитесь, затем выберите «Повторить», чтобы начать новый разговор.</value></data>
+  <data name="AskOpenClaw_SensitivePlaceholder" xml:space="preserve"><value>Введите значение. Оно не будет показано.</value></data>
+  <data name="AskOpenClaw_SensitiveReplySent" xml:space="preserve"><value>Отправлено скрытое значение</value></data>
+  <data name="AskOpenClaw_SessionRestarted" xml:space="preserve"><value>OpenClaw начал новый разговор. Чтобы продолжить, отправьте сообщение ещё раз.</value></data>
+  <data name="AskOpenClaw_SetUpAi" xml:space="preserve"><value>Настроить ИИ</value></data>
+  <data name="AskOpenClaw_Submit" xml:space="preserve"><value>Отправить</value></data>
+  <data name="AskOpenClaw_SubmitChoices" xml:space="preserve"><value>Подтвердить</value></data>
+  <data name="AskOpenClaw_Unavailable" xml:space="preserve"><value>Этот Gateway не поддерживает «Спросить OpenClaw».</value></data>
+  <data name="AskOpenClaw_UnsupportedStep" xml:space="preserve"><value>Этот шаг пока не поддерживается в приложении для Windows. Продолжите в Control UI или отмените его.</value></data>
+  <data name="AskOpenClaw_Yes" xml:space="preserve"><value>Да</value></data>
+  <data name="AskOpenClaw_Recommended" xml:space="preserve"><value>{0} (рекомендуется)</value></data>
+  <data name="AskOpenClaw_CodeExpires" xml:space="preserve"><value>Срок действия кода истекает через {0} мин.</value></data>
   <data name="Chat_Tasks_Title" xml:space="preserve">
     <value>Предложенные задачи</value>
   </data>

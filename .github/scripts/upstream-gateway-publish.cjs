@@ -436,7 +436,7 @@ async function notifyWelcomeChange({ github, context, reportOnly = true }) {
         + "\n\n[Immutable upstream comparison](https://github.com/openclaw/openclaw/compare/"
         + previous.commit + "..." + current.commit + ")\n\n"
         + "Review `Chat_ZeroState_WelcomeSubtitle`, `Chat_ZeroState_RecentChats`, and `Chat_Welcome_*` in "
-        + "`src/OpenClaw.Tray.WinUI/Strings/*/Resources.resw`. Update all six languages in one focused Windows PR, "
+        + "`src/OpenClaw.Tray.WinUI/Strings/*/Resources.resw`. Update all seven languages in one focused Windows PR, "
         + "link existing coverage, or explain why no copy update is needed."
       : "The first enabled observation records a baseline, not a claim that Windows wording already matches upstream.")
     + "\n\n[Upstream source](https://github.com/openclaw/openclaw/tree/" + current.commit + "/ui/src/i18n)"
