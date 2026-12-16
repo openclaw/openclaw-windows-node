@@ -18,7 +18,7 @@
     </xsd:element>
   </xsd:schema>
   <data name="DesktopCompanion_Expander.Header" xml:space="preserve"><value>Настольный лобстер</value></data>
-  <data name="DesktopCompanion_Expander.Description" xml:space="preserve"><value>Держите анимированного омара на рабочем столе. Текст уведомлений появляется в речевых пузырях, даже когда OpenClaw работает в фоне. Перетаскивайте, чтобы переместить; щёлкните правой кнопкой для параметров.</value></data>
+  <data name="DesktopCompanion_Expander.Description" xml:space="preserve"><value>Держите анимированного лобстера на рабочем столе. Текст уведомлений появляется в речевых пузырях, даже когда OpenClaw работает в фоне. Перетаскивайте, чтобы переместить; щёлкните правой кнопкой для параметров.</value></data>
   <data name="DesktopCompanion_Name" xml:space="preserve"><value>Настольный лобстер OpenClaw</value></data>
   <data name="DesktopCompanion_QuickChat" xml:space="preserve"><value>Быстрый чат</value></data>
   <data name="DesktopCompanion_QuickReply" xml:space="preserve"><value>Быстрый ответ</value></data>
@@ -26,7 +26,7 @@
   <data name="DesktopCompanion_Dismiss" xml:space="preserve"><value>Закрыть пузырёк</value></data>
   <data name="DesktopCompanion_Notifications" xml:space="preserve"><value>Открыть уведомления</value></data>
   <data name="DesktopCompanion_Open" xml:space="preserve"><value>Открыть OpenClaw</value></data>
-  <data name="DesktopCompanion_Scale.Text" xml:space="preserve"><value>Размер омара</value></data>
+  <data name="DesktopCompanion_Scale.Text" xml:space="preserve"><value>Размер лобстера</value></data>
   <data name="DesktopCompanion_OnlyWhenMinimized.Header" xml:space="preserve"><value>Показывать, только когда другие окна OpenClaw свёрнуты</value></data>
   <data name="DesktopCompanion_OnlyWhenMinimized.Description" xml:space="preserve"><value>Скрывать, пока видно окно настройки или чата/панели.</value></data>
   <data name="DesktopCompanion_ScaleDescription.Text" xml:space="preserve"><value>Изменить размер лобстера, не меняя текст чата и уведомлений.</value></data>
@@ -140,7 +140,7 @@
     <value>ИСПОЛЬЗОВАНИЕ</value>
   </data>
   <data name="StatusSessionsHeader.Text" xml:space="preserve">
-    <value>АКТИВНЫЕ СЕССИИ</value>
+    <value>АКТИВНЫЕ СЕАНСЫ</value>
   </data>
   <data name="StatusGatewayTopologyHeader.Text" xml:space="preserve">
     <value>ТОПОЛОГИЯ GATEWAY</value>
@@ -393,7 +393,7 @@
     <value>Проверки обновлений отключены в сборках для разработки.</value>
   </data>
   <data name="Update_Message_Skipped_ExtendedStable" xml:space="preserve">
-    <value>Подключённый Gateway использует расширенную стабильную версию, поэтому это обычное обновление Windows отложено.</value>
+    <value>Подключённый Gateway использует канал extended-stable, поэтому это обычное обновление приложения для Windows отложено.</value>
   </data>
   <data name="Update_OK" xml:space="preserve">
     <value>ОК</value>
@@ -503,7 +503,7 @@
     <value>↳ Сбросить сеанс</value>
   </data>
   <data name="Menu_CompactLog" xml:space="preserve">
-    <value>↳ Краткий журнал</value>
+    <value>↳ Сжать журнал</value>
   </data>
   <data name="Menu_DeleteSession" xml:space="preserve">
     <value>↳ Удалить сеанс</value>
@@ -741,7 +741,7 @@
     <value>Решить позже</value>
   </data>
   <data name="PairingApproval_MoreWaiting" xml:space="preserve">
-    <value>Ещё {0} ожидает</value>
+    <value>Ожидают ещё: {0}</value>
   </data>
   <data name="PairingApproval_ApproveHint" xml:space="preserve">
     <value>Кнопка «Подтвердить» станет доступна через мгновение</value>
@@ -874,7 +874,7 @@
     <value>Разрешить захват экрана?</value>
   </data>
   <data name="RecordingConsent_CameraTitle" xml:space="preserve">
-    <value>Разрешить захват камеры?</value>
+    <value>Разрешить съёмку с камеры?</value>
   </data>
   <data name="RecordingConsent_LocationTitle" xml:space="preserve">
     <value>Разрешить доступ к геолокации?</value>
@@ -1045,7 +1045,7 @@
     <value>Причины:</value>
   </data>
   <data name="UrlApproval_YesHint" xml:space="preserve">
-    <value>Да: откройте этот URL.</value>
+    <value>Да: открыть этот URL.</value>
   </data>
   <data name="UrlApproval_NoHint" xml:space="preserve">
     <value>Нет: заблокировать.</value>
@@ -1467,7 +1467,7 @@
     <value>Возможности устройства, предоставляемые агентам через Gateway. Настройте, что может делать этот компьютер.</value>
   </data>
   <data name="PermissionsPage_AppAccess.Text" xml:space="preserve">
-    <value>Доступ к приложению</value>
+    <value>Доступ приложения</value>
   </data>
   <data name="PermissionsPage_AppAccessDescription.Text" xml:space="preserve">
     <value>Разрешить конфиденциальный захват без запроса каждый раз. OpenClaw по-прежнему уведомляет вас перед каждым доступом и показывает обратный отсчёт перед записью.</value>
@@ -1840,7 +1840,7 @@
     <value>Забыть узел</value>
   </data>
   <data name="NodesPage_Forget_Error_Generic" xml:space="preserve">
-    <value>Не удалось удалить узел: Gateway недоступен или доступ запрещён.</value>
+    <value>Не удалось забыть узел: Gateway недоступен или доступ запрещён.</value>
   </data>
   <data name="NodesPage_Common_Cancel" xml:space="preserve">
     <value>Отмена</value>
@@ -2867,7 +2867,7 @@
     <value>Контекст сжат</value>
   </data>
   <data name="Chat_Compaction_MetricsFormat" xml:space="preserve">
-    <value>сэкономлено {0} токенов ({1}%)</value>
+    <value>сэкономлено токенов: {0} ({1}%)</value>
   </data>
   <data name="Chat_Notice_System" xml:space="preserve">
     <value>Система</value>
@@ -2909,7 +2909,7 @@
     <value>{0} сообщает о проблеме с оплатой</value>
   </data>
   <data name="Chat_RunFailure_RepeatCount" xml:space="preserve">
-    <value>{0} раз</value>
+    <value>повторов: {0}</value>
   </data>
   <data name="Chat_RunFailure_CopyError" xml:space="preserve">
     <value>Копировать ошибку</value>
@@ -2978,19 +2978,19 @@
     <value>Инструмент · {0}</value>
   </data>
   <data name="Chat_Activity_CommandOne" xml:space="preserve"><value>{0} команда</value></data>
-  <data name="Chat_Activity_CommandMany" xml:space="preserve"><value>{0} команд</value></data>
+  <data name="Chat_Activity_CommandMany" xml:space="preserve"><value>Команд: {0}</value></data>
   <data name="Chat_Activity_ReadOne" xml:space="preserve"><value>{0} чтение</value></data>
-  <data name="Chat_Activity_ReadMany" xml:space="preserve"><value>{0} чтений</value></data>
+  <data name="Chat_Activity_ReadMany" xml:space="preserve"><value>Чтений: {0}</value></data>
   <data name="Chat_Activity_EditOne" xml:space="preserve"><value>{0} правка</value></data>
-  <data name="Chat_Activity_EditMany" xml:space="preserve"><value>{0} правок</value></data>
+  <data name="Chat_Activity_EditMany" xml:space="preserve"><value>Правок: {0}</value></data>
   <data name="Chat_Activity_WriteOne" xml:space="preserve"><value>{0} запись</value></data>
-  <data name="Chat_Activity_WriteMany" xml:space="preserve"><value>{0} записей</value></data>
+  <data name="Chat_Activity_WriteMany" xml:space="preserve"><value>Записей: {0}</value></data>
   <data name="Chat_Activity_SearchOne" xml:space="preserve"><value>{0} поиск</value></data>
-  <data name="Chat_Activity_SearchMany" xml:space="preserve"><value>{0} поисков</value></data>
+  <data name="Chat_Activity_SearchMany" xml:space="preserve"><value>Поисков: {0}</value></data>
   <data name="Chat_Activity_FetchOne" xml:space="preserve"><value>{0} запрос</value></data>
-  <data name="Chat_Activity_FetchMany" xml:space="preserve"><value>{0} запросов</value></data>
+  <data name="Chat_Activity_FetchMany" xml:space="preserve"><value>Запросов: {0}</value></data>
   <data name="Chat_Activity_GenericOne" xml:space="preserve"><value>{0} другая операция</value></data>
-  <data name="Chat_Activity_GenericMany" xml:space="preserve"><value>{0} других операций</value></data>
+  <data name="Chat_Activity_GenericMany" xml:space="preserve"><value>Других операций: {0}</value></data>
   <data name="Chat_Activity_RunningFormat" xml:space="preserve"><value>Выполняется {0}</value></data>
   <data name="Chat_Activity_Complete" xml:space="preserve"><value>Завершено</value></data>
   <data name="Chat_Activity_Expanded" xml:space="preserve"><value>Развёрнуто</value></data>
@@ -3145,7 +3145,7 @@
     <value>Разрешить один раз</value>
   </data>
   <data name="Chat_Permission_AllowAlways" xml:space="preserve">
-    <value>Разрешать всегда</value>
+    <value>Разрешить всегда</value>
   </data>
   <data name="Chat_Permission_Deny" xml:space="preserve">
     <value>Запретить один раз</value>
@@ -3261,7 +3261,7 @@
   <data name="AppNotification_SandboxUnavailableBlocked_MessageFormat" xml:space="preserve">
     <value>{0}
 
-MXC не удалось подтвердить. Команды заблокированы. Восстановите установку или повторите попытку. Выполнение в режиме совместимости без изоляции допускается только при явной неподдержке Windows.</value>
+MXC не удалось подтвердить. Команды заблокированы. Восстановите установку или повторите попытку. Выполнение в режиме совместимости без изоляции допускается, только если Windows явно не поддерживается.</value>
   </data>
   <data name="AppNotification_SandboxUnavailable_DefaultReason" xml:space="preserve">
     <value>Примитивы песочницы MXC недоступны на этой машине.</value>
@@ -3327,10 +3327,10 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Требуется одобрение выполнения</value>
   </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
-    <value>Для выполнения указанной ниже команды на этом компаньоне Windows требуется подтверждение. Выберите «Разрешить один раз», чтобы продолжить, «Разрешать всегда», чтобы запомнить эту команду, или «Запретить», чтобы отменить.</value>
+    <value>Для выполнения указанной ниже команды на этом компаньоне Windows требуется подтверждение. Выберите «Разрешить один раз», чтобы продолжить, «Разрешить всегда», чтобы запомнить эту команду, или «Запретить», чтобы отменить.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
-    <value>«Разрешить один раз» действует только для этого запроса. «Разрешать всегда» сохраняет точное правило разрешения, когда это возможно.</value>
+    <value>«Разрешить один раз» действует только для этого запроса. «Разрешить всегда» сохраняет точное правило разрешения, когда это возможно.</value>
   </data>
   <data name="Chat_Root_ConnectingToGateway" xml:space="preserve">
     <value>Подключение к Gateway…</value>
@@ -3453,7 +3453,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Только локальный MCP</value>
   </data>
   <data name="PermissionsPage_NodeStatus_McpOnlyDetailsFormat" xml:space="preserve">
-    <value>Предоставление {0} возможностей локальным клиентам MCP по адресу {1}</value>
+    <value>Возможностей для локальных клиентов MCP: {0}, адрес: {1}</value>
   </data>
   <data name="PermissionsPage_NodeStatus_Starting" xml:space="preserve">
     <value>Запуск узла…</value>
@@ -3492,7 +3492,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>1 запись</value>
   </data>
   <data name="PermissionsPage_RulesCount_ManyFormat" xml:space="preserve">
-    <value>{0} записей</value>
+    <value>Записей: {0}</value>
   </data>
   <data name="PermissionsPage_Allowlist_NoConfig" xml:space="preserve">
     <value>No allowlist data available. Connect to a gateway first.</value>
@@ -4272,7 +4272,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Что происходит, если команда не соответствует списку разрешённых путей к исполняемым файлам ниже.</value>
   </data>
   <data name="PermissionsPage_PatternsAreMatchedLeft.Text" xml:space="preserve">
-    <value>«Разрешать всегда» создаёт запись, привязанную к аргументам, для подходящей нативной команды .exe. Записи, добавленные здесь, учитывают только путь и могут разрешать совпадающие исполняемые файлы с любыми аргументами. «Запретить» и «Спрашивать» по-прежнему управляются действием по умолчанию. Изменения сохраняются автоматически.</value>
+    <value>«Разрешить всегда» создаёт запись, привязанную к аргументам, для подходящей нативной команды .exe. Записи, добавленные здесь, учитывают только путь и могут разрешать совпадающие исполняемые файлы с любыми аргументами. «Запретить» и «Спрашивать» по-прежнему управляются действием по умолчанию. Изменения сохраняются автоматически.</value>
   </data>
   <data name="PermissionsPage_Saved.Text" xml:space="preserve">
     <value>Сохранено</value>
@@ -4395,7 +4395,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Дополнительные папки</value>
   </data>
   <data name="SandboxPage_CustomGrantsAreAdded.Text" xml:space="preserve">
-    <value>Эти разрешения дополняют доступ к файлам выше. «Только чтение» или «Удалить разрешение» не ограничивает доступ, уже разрешённый пресетом или другой папкой. Защищённые папки остаются заблокированными.</value>
+    <value>Эти разрешения дополняют доступ к файлам выше. «Только чтение» или «Удалить разрешение» не ограничивает доступ, уже разрешённый предустановкой или другой папкой. Защищённые папки остаются заблокированными.</value>
   </data>
   <data name="SandboxPage_Blocked4.Content" xml:space="preserve">
     <value>Удалить разрешение</value>
@@ -4489,7 +4489,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="SessionTitle_Cron" xml:space="preserve"><value>Запланированная задача</value></data>
   <data name="SessionTitle_Heartbeat" xml:space="preserve"><value>Пульс</value></data>
   <data name="SessionTitle_Subagent" xml:space="preserve"><value>Субагент</value></data>
-  <data name="SessionTitle_Acp" xml:space="preserve"><value>Сессия ACP</value></data>
+  <data name="SessionTitle_Acp" xml:space="preserve"><value>Сеанс ACP</value></data>
   <data name="SessionTitle_Dashboard" xml:space="preserve"><value>Новый сеанс</value></data>
   <data name="SessionTitle_Tui" xml:space="preserve"><value>Сеанс терминала</value></data>
   <data name="SessionTitle_Hook" xml:space="preserve"><value>Запуск хука</value></data>
@@ -4528,7 +4528,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Сохранить самые последние сообщения для «{0}», а остальные отправить в архив. Это создаст контрольную точку сжатия; сначала экспортируйте стенограмму, если вам нужна полная история.</value>
   </data>
   <data name="SessionActionPrompt_Compact_ConfirmLabel" xml:space="preserve">
-    <value>Компактный</value>
+    <value>Сжать</value>
   </data>
   <data name="SessionActionPrompt_Delete_Title" xml:space="preserve">
     <value>Удалить сеанс?</value>
@@ -4669,19 +4669,19 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Автоматическая очистка недоступна</value>
   </data>
   <data name="Onboarding_GatewayCleanupWarning.Message" xml:space="preserve">
-    <value>Перед удалением OpenClaw удалите WSL Gateway в разделе «Параметры &gt; Локальный Gateway». Store Gateway удаляйте в разделе «Windows Параметры &gt; Приложения», только если его не использует другой вариант Companion.</value>
+    <value>Перед удалением OpenClaw удалите WSL Gateway в разделе «Параметры &gt; Локальный Gateway». Store Gateway удаляйте в разделе «Параметры Windows &gt; Приложения», только если его не использует другой вариант Companion.</value>
   </data>
   <data name="Onboarding_Native_GatewayCleanupWarning.Title" xml:space="preserve">
     <value>Очистка шлюза из Store недоступна</value>
   </data>
   <data name="Onboarding_Native_GatewayCleanupWarning.Message" xml:space="preserve">
-    <value>Перед удалением OpenClaw удалите Store Gateway в разделе «Windows Параметры &gt; Приложения», только если его не использует другой вариант Companion.</value>
+    <value>Перед удалением OpenClaw удалите Store Gateway в разделе «Параметры Windows &gt; Приложения», только если его не использует другой вариант Companion.</value>
   </data>
   <data name="SettingsPage_MSIXInstallationDetected.Title" xml:space="preserve">
     <value>Очистка Gateway</value>
   </data>
   <data name="SettingsPage_MSIXInstallationDetected.Message" xml:space="preserve">
-    <value>Если политика это позволяет, удаление OpenClaw в параметрах Windows автоматически удаляет управляемые Gateway. Если политика PowerShell блокирует очистку, удалите WSL Gateway здесь или удалите Store Gateway в разделе «Параметры Windows &gt; Приложения», только если до удаления его не использует другой установленный вариант Companion; иначе Gateway может остаться.</value>
+    <value>Если политика это позволяет, удаление OpenClaw в параметрах Windows автоматически удаляет управляемые Gateway. Если политика PowerShell блокирует очистку, до удаления OpenClaw удалите WSL Gateway здесь или удалите Store Gateway в разделе «Параметры Windows &gt; Приложения» (только если его не использует другой установленный вариант Companion). Иначе Gateway может остаться.</value>
   </data>
   <data name="SettingsPage_RemovesTheWSLDistro.Text" xml:space="preserve">
     <value>Удаляет дистрибутив WSL (OpenClawGateway), его образ диска, запись автозапуска и очищает учётные данные шлюза. Ваш токен MCP сохраняется. Первоначальная настройка будет сброшена.</value>
@@ -4970,13 +4970,13 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>1 клиент</value>
   </data>
   <data name="ConnectionPage_ClientsPlural" xml:space="preserve">
-    <value>{0} клиентов</value>
+    <value>Клиентов: {0}</value>
   </data>
   <data name="ConnectionPage_ChannelsSingular" xml:space="preserve">
     <value>{0}/{1} канал</value>
   </data>
   <data name="ConnectionPage_ChannelsPlural" xml:space="preserve">
-    <value>{0}/{1} каналов</value>
+    <value>Каналы: {0}/{1}</value>
   </data>
   <data name="ConnectionPage_CostToday" xml:space="preserve">
     <value>${0} сегодня</value>
@@ -5024,13 +5024,13 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Удалённый</value>
   </data>
   <data name="ConnectionPage_OperatorActiveSessions" xml:space="preserve">
-    <value>Активно · {0} сессий</value>
+    <value>Активно · сеансов: {0}</value>
   </data>
   <data name="ConnectionPage_OperatorActiveOneSession" xml:space="preserve">
-    <value>Активно · 1 сессия</value>
+    <value>Активно · 1 сеанс</value>
   </data>
   <data name="ConnectionPage_OperatorActiveNoSessions" xml:space="preserve">
-    <value>Активно · текущих сессий нет</value>
+    <value>Активно · текущих сеансов нет</value>
   </data>
   <data name="ConnectionPage_OperatorDisconnected" xml:space="preserve">
     <value>Отключено</value>
@@ -5384,7 +5384,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Удалить шлюз?</value>
   </data>
   <data name="ConnectionPage_RemoveGatewayMessage" xml:space="preserve">
-    <value>Это приведёт к удалению {0} и его учётных данных на этом компьютере.</value>
+    <value>Сохранённое подключение {0} и его учётные данные будут удалены с этого компьютера.</value>
   </data>
   <data name="ConnectionPage_CancelAction" xml:space="preserve">
     <value>Отмена</value>
@@ -5396,7 +5396,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>1 подтверждение ждёт вас</value>
   </data>
   <data name="ConnectionPage_ApprovalsPlural" xml:space="preserve">
-    <value>{0} одобрений ждут вас</value>
+    <value>Ожидают вашего одобрения: {0}</value>
   </data>
   <data name="ConnectionPage_DeviceLabel" xml:space="preserve">
     <value>Устройство · {0}</value>
@@ -5405,7 +5405,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Узел · {0}</value>
   </data>
   <data name="ConnectionPage_RepairRequest" xml:space="preserve">
-    <value>⚠️ Запрос на исправление</value>
+    <value>⚠️ Запрос на повторное сопряжение</value>
   </data>
   <data name="ConnectionPage_Approve" xml:space="preserve">
     <value>Подтвердить</value>
@@ -5924,7 +5924,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Не удалось прочитать идентификацию устройства. Подробности см. в журнале диагностики.</value>
   </data>
   <data name="SandboxPage_StatusUnavailableTitle" xml:space="preserve">
-    <value>Песочница узла недоступна: резерв на хосте</value>
+    <value>Песочница узла недоступна: выполнение на хосте</value>
   </data>
   <data name="SandboxPage_StatusUnavailableSubtext" xml:space="preserve">
     <value>Изоляция недоступна на этом ПК, поэтому команды, запущенные агентом, выполняются на хосте без защиты песочницы.</value>
@@ -5939,7 +5939,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Песочница узла отключена: выполнение на хосте</value>
   </data>
   <data name="SandboxPage_StatusUnavailableOffSubtext" xml:space="preserve">
-    <value>Изоляция недоступна, а Node Sandbox отключён, поэтому команды, запущенные агентом, выполняются на хосте без защиты песочницы.</value>
+    <value>Изоляция недоступна, а песочница узла отключена, поэтому команды, запущенные агентом, выполняются на хосте без защиты песочницы.</value>
   </data>
   <data name="SandboxPage_StatusOnTitle" xml:space="preserve">
     <value>Песочница узла включена</value>
@@ -5989,7 +5989,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Показать инструкции по установке</value>
   </data>
   <data name="SandboxPage_UnavailableTitle" xml:space="preserve">
-    <value>Песочница недоступна: резервный хост</value>
+    <value>Песочница недоступна: выполнение на хосте</value>
   </data>
   <data name="SandboxPage_UnavailableBlockedTitle" xml:space="preserve">
     <value>Песочница недоступна: команды заблокированы</value>
@@ -6331,7 +6331,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Сбалансированный профиль: папки пользователя только для чтения, интернет включён</value>
   </data>
   <data name="SandboxPage_PresetPermissiveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
-    <value>Открыть предустановку: чтение и запись в папках пользователя, интернет включён</value>
+    <value>Открытый профиль: чтение и запись в папках пользователя, интернет включён</value>
   </data>
   <data name="SandboxPage_DocsAccessCombo.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Уровень доступа к документам</value>
@@ -6574,7 +6574,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_LocalAi_ProbeFailureReason" xml:space="preserve"><value>OpenClaw не удалось прочитать сведения о GPU NVIDIA, драйвере, CUDA или памяти. Убедитесь, что драйвер NVIDIA доступен, затем повторно проверьте требования локального ИИ.</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogTitle" xml:space="preserve"><value>Почему Local AI недоступен</value></data>
   <data name="Onboarding_LocalAi_UnavailableDetailsDialogClose" xml:space="preserve"><value>Закрыть</value></data>
-  <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>Эта версия Local AI не включает собственную среду выполнения llama-server для обнаруженной архитектуры Windows.</value></data>
+  <data name="LocalAi_Reason_RuntimeUnavailable" xml:space="preserve"><value>Эта версия Local AI не включает нативную среду выполнения llama-server для обнаруженной архитектуры Windows.</value></data>
   <data name="LocalAi_Reason_NoNvidiaGpu" xml:space="preserve"><value>Для этой управляемой настройки требуются совместимые GPU NVIDIA и драйвер. Intel Arc и другие GPU не от NVIDIA этой настройкой не поддерживаются. Если на этом компьютере также есть GPU NVIDIA, проверьте его драйвер и повторите настройку.</value></data>
   <data name="LocalAi_Reason_UnknownModel" xml:space="preserve"><value>Выбранная модель недоступна в этой версии Local AI.</value></data>
   <data name="LocalAi_Reason_HardwareFactsIncomplete" xml:space="preserve"><value>OpenClaw не удалось прочитать все необходимые сведения о GPU, системной памяти или диске. Повторите проверку.</value></data>
@@ -6667,7 +6667,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_AiSetup_ApiKeys" xml:space="preserve"><value>Ключи API</value></data>
   <data name="Onboarding_AiSetup_ManualHeading" xml:space="preserve"><value>Подключитесь с помощью ключа API или токена</value></data>
   <data name="Onboarding_AiSetup_ManualConnect" xml:space="preserve"><value>Подключиться</value></data>
-  <data name="Onboarding_AiSetup_ManualHelp" xml:space="preserve"><value>Выберите поставщика и введите его ключ API или токен. «Подключить» отправит его в ваш Gateway для настройки и проверки этого поставщика.</value></data>
+  <data name="Onboarding_AiSetup_ManualHelp" xml:space="preserve"><value>Выберите поставщика и введите его ключ API или токен. Кнопка «Подключиться» отправит его в ваш Gateway для настройки и проверки этого поставщика.</value></data>
   <data name="Onboarding_AiSetup_ApiProvider" xml:space="preserve"><value>Провайдер ключа API</value></data>
   <data name="Onboarding_AiSetup_CheckAgain" xml:space="preserve"><value>Проверить снова</value></data>
   <data name="Onboarding_AiSetup_NoUsableCandidates" xml:space="preserve"><value>Доступный AI не обнаружен. Выберите способ входа или введите API-ключ ниже.</value></data>
@@ -6743,10 +6743,10 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_V2_DeferredRoute.Header" xml:space="preserve"><value>Настроить шлюз позже</value></data>
   <data name="Onboarding_V2_DeferredRoute.Description" xml:space="preserve"><value>Просмотрите свои параметры, не устанавливая WSL и не изменяя сохранённые шлюзы.</value></data>
   <data name="Onboarding_V2_HostUnavailable.Title" xml:space="preserve"><value>Редактор подключения недоступен на этом хосте настройки</value></data>
-  <data name="Onboarding_V2_HostUnavailable.Message" xml:space="preserve"><value>Откройте настройку в приложении Companion, чтобы использовать его собственный редактор подключений.</value></data>
+  <data name="Onboarding_V2_HostUnavailable.Message" xml:space="preserve"><value>Откройте настройку в приложении Companion, чтобы использовать его встроенный редактор подключений.</value></data>
   <data name="Onboarding_V2_Back.Content" xml:space="preserve"><value>Назад</value></data>
   <data name="Onboarding_V2_CapabilitiesTitle.Text" xml:space="preserve"><value>Что может использовать ваш помощник?</value></data>
-  <data name="Onboarding_V2_CapabilitiesIntro.Text" xml:space="preserve"><value>Выберите, что агенты могут использовать на этом ПК. Эти параметры не дают доступа к конфиденциальным данным Windows и не одобряют выполнение.</value></data>
+  <data name="Onboarding_V2_CapabilitiesIntro.Text" xml:space="preserve"><value>Выберите, что агенты могут использовать на этом ПК. Эти параметры не предоставляют разрешений конфиденциальности Windows и не одобряют выполнение.</value></data>
   <data name="Onboarding_V2_NodeMode.Header" xml:space="preserve"><value>Node mode</value></data>
   <data name="Onboarding_V2_NodeMode.Description" xml:space="preserve"><value>Предоставлять возможности этого ПК через подключённый Gateway.</value></data>
   <data name="Onboarding_V2_NodeModeToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Node mode</value></data>
@@ -6755,7 +6755,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_V2_McpToggle.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Локальный сервер MCP</value></data>
   <data name="Onboarding_V2_ReadOnly.Content" xml:space="preserve"><value>Строгий: Canvas и захват экрана. Выполнение команд отключено.</value></data>
   <data name="Onboarding_V2_Standard.Content" xml:space="preserve"><value>Сбалансированный (рекомендуется): команды, Canvas, захват экрана и голос.</value></data>
-  <data name="Onboarding_V2_Full.Content" xml:space="preserve"><value>Открыто: все восемь возможностей, включая камеру, геолокацию и управление браузером.</value></data>
+  <data name="Onboarding_V2_Full.Content" xml:space="preserve"><value>Открытый: все восемь возможностей, включая камеру, геолокацию и управление браузером.</value></data>
   <data name="Onboarding_V2_Custom.Text" xml:space="preserve"><value>Пользовательские возможности</value></data>
   <data name="Onboarding_V2_BrowserRequired.Title" xml:space="preserve"><value>Для управления браузером нужны режим узла и Gateway</value></data>
   <data name="Onboarding_V2_BrowserRequired.Message" xml:space="preserve"><value>Ваш выбор управления браузером сохранён. Он станет доступен после установки подключения к Gateway.</value></data>
@@ -6838,12 +6838,12 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_V2_ProfileSelector.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Профиль возможностей</value></data>
   <data name="Onboarding_V2_ProfileReadOnly.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Строгий: Canvas и захват экрана. Выполнение команд отключено.</value></data>
   <data name="Onboarding_V2_ProfileStandard.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Сбалансированный (рекомендуется): команды, Canvas, захват экрана и голос.</value></data>
-  <data name="Onboarding_V2_ProfileFull.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Открыто: все восемь возможностей, включая камеру, геолокацию и управление браузером.</value></data>
+  <data name="Onboarding_V2_ProfileFull.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Открытый: все восемь возможностей, включая камеру, геолокацию и управление браузером.</value></data>
   <data name="Onboarding_V2_ProfileReadOnlyTitle.Text" xml:space="preserve"><value>Строгий</value></data>
   <data name="Onboarding_V2_ProfileReadOnlyDescription.Text" xml:space="preserve"><value>Canvas и захват экрана. Выполнение команд отключено.</value></data>
   <data name="Onboarding_V2_ProfileStandardTitle.Text" xml:space="preserve"><value>Сбалансированный</value></data>
   <data name="Onboarding_V2_ProfileStandardDescription.Text" xml:space="preserve"><value>Команды, Canvas, захват экрана и голос.</value></data>
-  <data name="Onboarding_V2_ProfileFullTitle.Text" xml:space="preserve"><value>Открыть</value></data>
+  <data name="Onboarding_V2_ProfileFullTitle.Text" xml:space="preserve"><value>Открытый</value></data>
   <data name="Onboarding_V2_ProfileFullDescription.Text" xml:space="preserve"><value>Все восемь возможностей, включая камеру, геолокацию и управление браузером.</value></data>
   <data name="Onboarding_V2_CustomizeCapabilities.Header" xml:space="preserve"><value>Настроить возможности</value></data>
   <data name="Onboarding_V2_NoCapabilities" xml:space="preserve"><value>Необязательные возможности не выбраны.</value></data>
@@ -6854,7 +6854,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_V2_BlockerLocalAi" xml:space="preserve"><value>Local AI не готов</value></data>
   <data name="Onboarding_V2_BlockerNetworkingConsent" xml:space="preserve"><value>Local AI требует согласия на сетевой доступ</value></data>
   <data name="Onboarding_V2_BlockerTailscale" xml:space="preserve"><value>Предварительные требования Tailscale не выполнены</value></data>
-  <data name="Onboarding_V2_RequirementManagedWslRoute" xml:space="preserve"><value>Эта проверка устанавливает управляемый WSL Gateway. Вместо этого выберите существующий Gateway, чтобы подключиться без замены чего-либо.</value></data>
+  <data name="Onboarding_V2_RequirementManagedWslRoute" xml:space="preserve"><value>При этой установке будет развёрнут управляемый WSL Gateway. Чтобы подключиться без замены, выберите существующий Gateway.</value></data>
   <data name="Onboarding_V2_RequirementWslInspection" xml:space="preserve"><value>Завершите или повторите проверку Gateway для {0}. Установка остаётся заблокированной, пока проверка не пройдёт для этой цели.</value></data>
   <data name="Onboarding_V2_RequirementReplacement" xml:space="preserve"><value>Установка заменит существующую конфигурацию для {0}. Ознакомьтесь с последствиями и установите флажок согласия ниже. Чтобы сохранить свою конфигурацию, вернитесь назад и выберите существующий Gateway.</value></data>
   <data name="Onboarding_V2_RequirementLocalAi" xml:space="preserve"><value>Проверьте доступность локального ИИ и выбранную модель. Вне режима восстановления локальный ИИ можно отключить; для восстановления он должен быть готов.</value></data>
@@ -6975,7 +6975,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_Ready_OwnershipChanged" xml:space="preserve"><value>Не удалось проверить Gateway, агента или основную модель. Вернитесь к настройке ИИ и проверьте снова.</value></data>
   <data name="Onboarding_Ready_Timeout" xml:space="preserve"><value>Проверка истекла или была отменена. Выберите снова, чтобы повторить, или вернитесь к настройке ИИ.</value></data>
   <data name="Onboarding_Ready_TimeoutPageDrain" xml:space="preserve"><value>Истекло время ожидания закрытия предыдущей страницы настройки ИИ. Повторите попытку или вернитесь к настройке ИИ.</value></data>
-  <data name="Onboarding_Ready_TimeoutConnection" xml:space="preserve"><value>Время ожидания подключения к собственному Gateway истекло. Проверьте готовность Gateway и повторите попытку.</value></data>
+  <data name="Onboarding_Ready_TimeoutConnection" xml:space="preserve"><value>Время ожидания подключения к нативному Gateway истекло. Проверьте готовность Gateway и повторите попытку.</value></data>
   <data name="Onboarding_Ready_TimeoutModelRecovery" xml:space="preserve"><value>Время ожидания восстановления Local AI истекло. Проверьте состояние Local AI и повторите попытку.</value></data>
   <data name="Onboarding_Ready_TimeoutModelVerification" xml:space="preserve"><value>Истекло время проверки выбранной модели ИИ. Убедитесь, что модель отвечает, затем повторите попытку.</value></data>
   <data name="Onboarding_Ready_TimeoutGatewayStartup" xml:space="preserve"><value>Истекло время запуска встроенного шлюза или подтверждения его прослушивателя. Проверьте состояние шлюза и повторите попытку.</value></data>
@@ -7052,10 +7052,10 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Повторить</value>
   </data>
   <data name="Migration_StoreAdoptionPending" xml:space="preserve">
-    <value>Предыдущее приложение закрыто, и миграция могла бы продолжиться. Эта тестовая сборка пока не принимает вашу конфигурацию. Закройте этот предварительный просмотр. Не удаляйте предыдущее приложение, данные миграции и не запускайте очистку шлюза.</value>
+    <value>Предыдущее приложение закрыто, и миграция могла бы продолжиться. Эта тестовая сборка пока не переносит вашу конфигурацию. Закройте этот предварительный просмотр. Не удаляйте предыдущее приложение, данные миграции и не запускайте очистку шлюза.</value>
   </data>
   <data name="Migration_StorePrepared" xml:space="preserve">
-    <value>Предыдущее приложение закрыто. OpenClaw проверил вашу текущую конфигурацию и сохранил защищённые данные подготовки к миграции. Эта тестовая сборка пока не принимает вашу конфигурацию. Закройте этот предварительный просмотр. Не удаляйте предыдущее приложение, данные миграции и не запускайте очистку шлюза.</value>
+    <value>Предыдущее приложение закрыто. OpenClaw проверил вашу текущую конфигурацию и сохранил защищённые данные подготовки к миграции. Эта тестовая сборка пока не переносит вашу конфигурацию. Закройте этот предварительный просмотр. Не удаляйте предыдущее приложение, данные миграции и не запускайте очистку шлюза.</value>
   </data>
   <data name="Migration_StoreValidationFailed" xml:space="preserve">
     <value>OpenClaw не удалось безопасно проверить предыдущую настройку для миграции. Завершение не записано, а предыдущее приложение не изменено. Закройте этот предварительный просмотр и повторите попытку позже. Не удаляйте предыдущее приложение, данные миграции и не запускайте очистку Gateway.</value>
@@ -7157,7 +7157,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Ваша настройка проверена, завершение миграции записано.
 
 1. Откройте «Установленные приложения».
-Удалите: {0} (установщик для компьютера)
+Удалите: {0} (версия из установщика)
 Оставьте: {1}, версия {2} (Microsoft Store)
 Все остальные приложения оставьте установленными.
 
@@ -7220,7 +7220,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Перейти на версию из Store?</value>
   </data>
   <data name="Migration2_InnoConsent" xml:space="preserve">
-    <value>Открывается Microsoft Store, чтобы установить версию из Store. При её запуске это приложение может закрыться и завершить перенос без повторного запроса.
+    <value>Открывается Microsoft Store, чтобы установить версию из Store. Когда вы её откроете, это приложение может закрыться, а перенос завершится без повторного запроса.
 
 Ваши настройки, Gateway, файлы и модели останутся на месте.</value>
   </data>
@@ -7247,7 +7247,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Migration2_Busy" xml:space="preserve">
     <value>Дождитесь завершения этого шага.</value>
   </data>
-  <data name="Onboarding_Native_Title.Text" xml:space="preserve"><value>Установить локальный собственный шлюз</value></data>
+  <data name="Onboarding_Native_Title.Text" xml:space="preserve"><value>Установить локальный нативный шлюз</value></data>
   <data name="Onboarding_Native_Description.Text" xml:space="preserve"><value>Установить и настроить шлюз OpenClaw на этом устройстве</value></data>
   <data name="Onboarding_Wsl_Title.Text" xml:space="preserve"><value>Установить локальный WSL-шлюз</value></data>
   <data name="Onboarding_Native_CheckingSupport" xml:space="preserve"><value>Проверка поддержки нативного Gateway...</value></data>
@@ -7263,7 +7263,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Onboarding_Native_SupportUnavailableChannels" xml:space="preserve"><value>Beta или Experimental</value></data>
   <data name="Onboarding_Native_SupportUnavailableWindowsVersion" xml:space="preserve"><value>Windows 11, версия 26H1</value></data>
   <data name="Onboarding_Native_SupportUnavailableWindowsUpdate" xml:space="preserve"><value>Параметры &gt; Центр обновления Windows</value></data>
-  <data name="Onboarding_Native_SupportCheckFailed" xml:space="preserve"><value>Не удалось проверить поддержку собственного Gateway. Откройте эту страницу заново, чтобы повторить попытку. Если проверка продолжает завершаться ошибкой, обновите или восстановите Companion.</value></data>
+  <data name="Onboarding_Native_SupportCheckFailed" xml:space="preserve"><value>Не удалось проверить поддержку нативного Gateway. Откройте эту страницу заново, чтобы повторить попытку. Если проверка продолжает завершаться ошибкой, обновите или восстановите Companion.</value></data>
   <data name="Onboarding_Native_UnsupportedPlatform" xml:space="preserve"><value>Для настройки нативного gateway требуется поддерживаемый клиент Windows. Windows Server не поддерживается.</value></data>
   <data name="Onboarding_Native_WindowsUpdate.Content" xml:space="preserve"><value>Открыть Центр обновления Windows</value></data>
   <data name="Onboarding_Native_Recommended.Text" xml:space="preserve"><value>Рекомендуется</value></data>
@@ -7286,7 +7286,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Onboarding_Native_Retry.Content" xml:space="preserve"><value>Повторить настройку</value></data>
   <data name="Onboarding_Native_CollectDiagnostics.Content" xml:space="preserve"><value>Собрать диагностику Gateway</value></data>
   <data name="Onboarding_Native_RecoveryGuidance" xml:space="preserve"><value>Соберите диагностику Gateway в виде очищенного ZIP-архива для просмотра или передачи либо откройте терминал внутри изолированного Gateway. Затем выберите «Повторить настройку».</value></data>
-  <data name="Onboarding_Native_StartTimeoutGuidance" xml:space="preserve"><value>Gateway не запустился за {0} секунд. Первый запуск может быть медленным. Соберите диагностику Gateway, чтобы выяснить причину, затем выберите «Повторить настройку». Чтобы увеличить время запуска, задайте для переменной среды {1} число секунд и перезапустите Companion.</value></data>
+  <data name="Onboarding_Native_StartTimeoutGuidance" xml:space="preserve"><value>Gateway не запустился за {0} с. Первый запуск может быть медленным. Соберите диагностику Gateway, чтобы выяснить причину, затем выберите «Повторить настройку». Чтобы увеличить время запуска, задайте для переменной среды {1} число секунд и перезапустите Companion.</value></data>
   <data name="Onboarding_Native_RegistrationGuidance" xml:space="preserve"><value>Windows не удалось зарегистрировать пакет Gateway для вашего пользователя Windows. Установите OpenClaw Gateway из Microsoft Store или выполните {0} в PowerShell. Затем выберите «Повторить настройку».</value></data>
   <data name="Onboarding_Native_CollectingDiagnostics" xml:space="preserve"><value>Сбор очищенной диагностики Gateway...</value></data>
   <data name="Onboarding_Native_DiagnosticsSaved" xml:space="preserve"><value>Диагностика Gateway сохранена в {0}.</value></data>
@@ -7311,7 +7311,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Onboarding_Native_Configured" xml:space="preserve"><value>Конфигурация Gateway и проверка подлинности выполнены в {0}. Откройте Companion, чтобы запустить шлюз и завершить сопряжение устройства в настройках подключения. Выбранные возможности Windows сохранены.</value></data>
   <data name="Onboarding_Native_ReplaceDraftTitle" xml:space="preserve"><value>Заменить незавершённую настройку шлюза?</value></data>
   <data name="Onboarding_Native_ReplaceDraftContent" xml:space="preserve"><value>Это очищает только черновик настройки Companion. Существующие файлы рабочей области, конфигурация и учётные данные сохраняются. Новая настройка использует новый профиль и не импортирует и не изменяет старые данные Gateway, конфигурацию WSL или профиль, управляемый пакетом.</value></data>
-  <data name="Onboarding_Native_ReplaceDraftPrimary" xml:space="preserve"><value>Отменить и настроить заново</value></data>
+  <data name="Onboarding_Native_ReplaceDraftPrimary" xml:space="preserve"><value>Удалить черновик и настроить заново</value></data>
   <data name="Onboarding_Native_ReplaceDraftClose" xml:space="preserve"><value>Сохранить черновик</value></data>
   <data name="Settings_PersistenceConflict_Title" xml:space="preserve"><value>Не удалось сохранить параметры</value></data>
   <data name="Settings_PersistenceConflict_Message" xml:space="preserve"><value>Другой процесс изменил ваши настройки. Последние изменения не сохранены. Выйдите из OpenClaw через меню трея, снова откройте его и повторите изменения. Настройки, сохранённые другим процессом, не были затронуты.</value></data>
@@ -7482,8 +7482,8 @@ Setup восстанавливает файлы установки. Миграц
   <data name="WorkspaceShell_NotificationsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Входящие</value></data>
   <data name="WorkspaceShell_DashboardButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Открыть панель</value></data>
   <data name="WorkspaceShell_DashboardButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Открыть панель (Ctrl+Shift+D)</value></data>
-  <data name="WorkspaceShell_Forward.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Переслать</value></data>
-  <data name="WorkspaceShell_Forward.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Переслать</value></data>
+  <data name="WorkspaceShell_Forward.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Вперёд</value></data>
+  <data name="WorkspaceShell_Forward.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Вперёд</value></data>
   <data name="WorkspaceShell_Back.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Back</value></data>
   <data name="WorkspaceShell_TogglePane.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Toggle sidebar</value></data>
   <data name="WorkspaceShell_AutomationSendFailed" xml:space="preserve">
@@ -7519,7 +7519,7 @@ Setup восстанавливает файлы установки. Миграц
   </data>
   <data name="SandboxPage_PresetHelp.Text" xml:space="preserve"><value>Предустановки заменяют разрешения на файлы и доступ в интернет. Буфер обмена, лимиты и одобрение команд остаются независимыми.</value></data>
   <data name="SandboxPage_CustomPreset.Text" xml:space="preserve"><value>Пользовательские разрешения</value></data>
-  <data name="SandboxPage_ApplyPreset" xml:space="preserve"><value>Применить пресет</value></data>
+  <data name="SandboxPage_ApplyPreset" xml:space="preserve"><value>Применить предустановку</value></data>
   <data name="SandboxPage_PresetStrict.Text" xml:space="preserve"><value>Строгий</value></data>
   <data name="SandboxPage_PresetBalanced.Text" xml:space="preserve"><value>Сбалансированный</value></data>
   <data name="SandboxPage_Title.Text" xml:space="preserve"><value>Node Sandbox</value></data>
@@ -7539,11 +7539,11 @@ Setup восстанавливает файлы установки. Миграц
   <data name="SandboxPage_FolderAccess.PlaceholderText" xml:space="preserve"><value>Выберите доступ</value></data>
   <data name="SandboxPage_ResetFolder" xml:space="preserve"><value>Сбросить</value></data>
   <data name="SandboxPage_RemoveFolder" xml:space="preserve"><value>Удалить</value></data>
-  <data name="SandboxPage_ResetFolderFormat" xml:space="preserve"><value>Сбросить {0} до доступа по пресету</value></data>
-  <data name="SandboxPage_LegacyFolderReview" xml:space="preserve"><value>Сохранённое заблокированное разрешение требует проверки. Оно не запрещает доступ из пресета или родительской папки.</value></data>
+  <data name="SandboxPage_ResetFolderFormat" xml:space="preserve"><value>Сбросить {0} до доступа по предустановке</value></data>
+  <data name="SandboxPage_LegacyFolderReview" xml:space="preserve"><value>Сохранённое заблокированное разрешение требует проверки. Оно не запрещает доступ из предустановки или родительской папки.</value></data>
   <data name="SandboxPage_RuntimeFolder" xml:space="preserve"><value>Доступ к среде выполнения Windows зафиксирован как «только чтение».</value></data>
   <data name="SandboxPage_LegacyFolderAccess.Content" xml:space="preserve"><value>Устаревшее заблокировано (проверить)</value></data>
-  <data name="SandboxPage_PresetOpen.Text" xml:space="preserve"><value>Открыть</value></data>
+  <data name="SandboxPage_PresetOpen.Text" xml:space="preserve"><value>Открытый</value></data>
   <data name="SandboxPage_PresetStrictText.Text" xml:space="preserve"><value>Держите агента под контролем.</value></data>
   <data name="SandboxPage_PresetBalancedText.Text" xml:space="preserve"><value>Помощь в повседневных задачах с меньшим риском.</value></data>
   <data name="SandboxPage_PresetOpenText.Text" xml:space="preserve"><value>Дайте агенту больше свободы для выполнения задач.</value></data>
@@ -7779,7 +7779,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Нагрузка (1 мин)</value>
   </data>
   <data name="Systems_Stats_Cores" xml:space="preserve">
-    <value>{0} ядер</value>
+    <value>Ядер: {0}</value>
   </data>
   <data name="Systems_Stats_Cpu" xml:space="preserve">
     <value>Количество CPU</value>
@@ -8048,8 +8048,8 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Search_Dashboard_Worktrees" xml:space="preserve"><value>Рабочие деревья</value></data>
   <data name="Search_TargetUnavailable" xml:space="preserve"><value>Запрошенный элемент здесь больше недоступен.</value></data>
   <data name="Search_Status_SelectAgent" xml:space="preserve"><value>{0}: сначала выберите ассистента.</value></data>
-  <data name="SandboxPage_UploadCleanupWarning.Title" xml:space="preserve"><value>Очистка загрузок заблокирована</value></data>
-  <data name="SandboxPage_UploadCleanupWarning.Message" xml:space="preserve"><value>Проверьте доступ к папкам и разрешения для приватного состояния. Старые загрузки могут оставаться до восстановления очистки. Не повторяйте завершённые загрузки автоматически.</value></data>
+  <data name="SandboxPage_UploadCleanupWarning.Title" xml:space="preserve"><value>Очистка отправленных файлов заблокирована</value></data>
+  <data name="SandboxPage_UploadCleanupWarning.Message" xml:space="preserve"><value>Проверьте доступ к папкам и разрешения для приватного состояния. Старые отправленные файлы могут оставаться до восстановления очистки. Не повторяйте завершённые отправки автоматически.</value></data>
   <data name="SchemaConfigEditor_RemoveItem" xml:space="preserve">
     <value>Удалить элемент</value>
   </data>
@@ -8078,7 +8078,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>{0} вызов инструмента</value>
   </data>
   <data name="Chat_Activity_ToolCallsMany" xml:space="preserve">
-    <value>{0} вызовов инструментов</value>
+    <value>Вызовов инструментов: {0}</value>
   </data>
   <data name="Chat_Tool_InputTooLarge" xml:space="preserve">
     <value>Входные данные инструмента превышают безопасный лимит отображения.</value>
@@ -8105,16 +8105,16 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Chat_JumpLatest" xml:space="preserve"><value>Перейти к последнему</value></data>
   <data name="Chat_HistoryNavigation" xml:space="preserve"><value>Навигация по сообщениям чата</value></data>
   <data name="Chat_HistoryNavigation_Help" xml:space="preserve"><value>Используйте стрелки вверх и вниз для перехода между сообщениями или Home и End для первого и последнего сообщения.</value></data>
-  <data name="Chat_Children_Summary" xml:space="preserve"><value>{0} субагентов, {1} работают, {2} требуют внимания</value></data>
+  <data name="Chat_Children_Summary" xml:space="preserve"><value>Субагентов: {0}, работают: {1}, требуют внимания: {2}</value></data>
   <data name="Chat_Run_Subagents" xml:space="preserve"><value>Ожидание субагентов</value></data>
   <data name="Chat_Tool_Preparing" xml:space="preserve"><value>Подготовка ввода</value></data>
   <data name="Chat_Tool_FailedInline" xml:space="preserve"><value>сбой</value></data>
   <data name="Chat_Activity_SubagentOne" xml:space="preserve"><value>{0} субагент</value></data>
-  <data name="Chat_Activity_SubagentMany" xml:space="preserve"><value>{0} субагентов</value></data>
+  <data name="Chat_Activity_SubagentMany" xml:space="preserve"><value>Субагентов: {0}</value></data>
   <data name="Chat_Activity_FailedCount" xml:space="preserve"><value>{0} не удалось</value></data>
   <data name="Chat_Tool_SubagentRunning" xml:space="preserve"><value>выполняется</value></data>
   <data name="Chat_Tool_SubagentStopped" xml:space="preserve"><value>остановлено</value></data>
-  <data name="Chat_Tool_FilesCount" xml:space="preserve"><value>{0} файлов</value></data>
+  <data name="Chat_Tool_FilesCount" xml:space="preserve"><value>Файлов: {0}</value></data>
   <data name="Chat_ToolVerb_Read" xml:space="preserve"><value>Чтение</value></data>
   <data name="Chat_ToolVerb_Edit" xml:space="preserve"><value>Изменить</value></data>
   <data name="Chat_ToolVerb_Editing" xml:space="preserve"><value>Редактирование</value></data>
@@ -8208,11 +8208,11 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Systems_Age_Hours" xml:space="preserve"><value>{0} ч</value></data>
   <data name="Systems_Age_Days" xml:space="preserve"><value>{0} д</value></data>
   <data name="Systems_HowToReconnect" xml:space="preserve"><value>Как переподключиться</value></data>
-  <data name="Systems_ForgetConsequence" xml:space="preserve"><value>Он отвязан от {0}. Чтобы вернуться, ему придётся снова запросить одобрение.</value></data>
+  <data name="Systems_ForgetConsequence" xml:space="preserve"><value>Он будет отвязан от {0}. Чтобы вернуться, ему придётся снова запросить одобрение.</value></data>
   <data name="Systems_Field_Paired" xml:space="preserve"><value>Сопряжено</value></data>
   <data name="Systems_AddSystemIntro" xml:space="preserve"><value>Сопрягите ПК, Mac или телефон, чтобы агенты могли их использовать.</value></data>
   <data name="Systems_ForgetAction" xml:space="preserve"><value>Забыть</value></data>
-  <data name="Systems_SecondsAgo" xml:space="preserve"><value>{0} секунд назад</value></data>
+  <data name="Systems_SecondsAgo" xml:space="preserve"><value>{0} с назад</value></data>
   <data name="Systems_Desktop_Available" xml:space="preserve"><value>Доступно</value></data>
   <data name="Systems_Capability_Files" xml:space="preserve"><value>Файлы</value></data>
   <data name="Navigation_Expand" xml:space="preserve"><value>Развернуть навигацию</value></data>
@@ -8271,10 +8271,10 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Inbox_ApprovalHostGateway" xml:space="preserve"><value>Шлюз</value></data>
   <data name="Inbox_ApprovalHostDevice" xml:space="preserve"><value>Устройство</value></data>
   <data name="Inbox_ApprovalHostSandbox" xml:space="preserve"><value>Песочница</value></data>
-  <data name="Inbox_ApprovalScopeStandingGrantFormat" xml:space="preserve"><value>«Разрешать всегда» выполняет эту точную команду для "{0}" без запроса до отзыва (можно отозвать)</value></data>
-  <data name="Inbox_ApprovalScopeStandingGrantDaysFormat" xml:space="preserve"><value>«Разрешать всегда» выполняет эту точную команду для "{0}" без запроса в течение {1} дней (с возможностью отзыва)</value></data>
+  <data name="Inbox_ApprovalScopeStandingGrantFormat" xml:space="preserve"><value>«Разрешить всегда» выполняет эту точную команду для «{0}» без запроса до отзыва (можно отозвать)</value></data>
+  <data name="Inbox_ApprovalScopeStandingGrantDaysFormat" xml:space="preserve"><value>«Разрешить всегда» выполняет эту точную команду для «{0}» без запроса в течение {1} дней (с возможностью отзыва)</value></data>
   <data name="Inbox_ApprovalScopeMessageSendFormat" xml:space="preserve"><value>Отправляет {0} получателю(ям) через {1}</value></data>
-  <data name="Inbox_ApprovalScopePaymentFormat" xml:space="preserve"><value>Оплачивает {0} {1} для {2}</value></data>
+  <data name="Inbox_ApprovalScopePaymentFormat" xml:space="preserve"><value>Платёж {0} {1} получателю {2}</value></data>
   <data name="Inbox_ApprovalScopeExternalPostFormat" xml:space="preserve"><value>Публикует во внешнюю систему {0}</value></data>
   <data name="Inbox_ModelAuthTitleFormat" xml:space="preserve"><value>Учётная запись требует внимания: {0}</value></data>
   <data name="Inbox_ModelAuthSignInRequired" xml:space="preserve"><value>Требуется вход</value></data>
@@ -8804,7 +8804,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Запустить сейчас</value>
   </data>
   <data name="Automations_Runs_ConditionChecked" xml:space="preserve">
-    <value>Условие проверено {0} раз без совпадения. История запусков начинается, когда выполняется действие.</value>
+    <value>Проверок условия без совпадения: {0}. История запусков начинается, когда выполняется действие.</value>
   </data>
   <data name="Automations_Runs_DeliveryError" xml:space="preserve">
     <value>Ошибка доставки: {0}</value>
@@ -8858,16 +8858,16 @@ Setup восстанавливает файлы установки. Миграц
     <value>Источник события: {0}</value>
   </data>
   <data name="Automations_Schedule_EveryManyDays" xml:space="preserve">
-    <value>Каждые {0} дней</value>
+    <value>Каждые {0} дн.</value>
   </data>
   <data name="Automations_Schedule_EveryManyHours" xml:space="preserve">
-    <value>Каждые {0} часов</value>
+    <value>Каждые {0} ч</value>
   </data>
   <data name="Automations_Schedule_EveryManyMinutes" xml:space="preserve">
-    <value>Каждые {0} минут</value>
+    <value>Каждые {0} мин</value>
   </data>
   <data name="Automations_Schedule_EveryManySeconds" xml:space="preserve">
-    <value>Каждые {0} секунд</value>
+    <value>Каждые {0} с</value>
   </data>
   <data name="Automations_Schedule_EveryOneDay" xml:space="preserve">
     <value>Каждый день</value>
@@ -9042,12 +9042,12 @@ Setup восстанавливает файлы установки. Миграц
   </data>
   <data name="Automations_Redesign_ReadDenied" xml:space="preserve"><value>Этот оператор не может читать автоматизации. Попросите администратора Gateway предоставить доступ на чтение.</value></data>
   <data name="Automations_Redesign_LastSeen" xml:space="preserve"><value>Автоматизации по состоянию на {0}</value></data>
-  <data name="Automations_Redesign_NeedYou" xml:space="preserve"><value>{0} автоматизаций ждут вас</value></data>
+  <data name="Automations_Redesign_NeedYou" xml:space="preserve"><value>Требуют вашего внимания: {0}</value></data>
   <data name="Automations_Redesign_OnSchedule" xml:space="preserve"><value>Всё по расписанию</value></data>
   <data name="Automations_Redesign_Next" xml:space="preserve"><value>Далее: {0} в {1}.</value></data>
   <data name="Automations_Redesign_RefreshFailed" xml:space="preserve"><value>Не удалось обновить. Показаны последние известные автоматизации.</value></data>
   <data name="Automations_Redesign_AutoDisabled" xml:space="preserve"><value>Выключено планировщиком</value></data>
-  <data name="Automations_Redesign_FailureStreak" xml:space="preserve"><value>Не удалось {0} раз подряд</value></data>
+  <data name="Automations_Redesign_FailureStreak" xml:space="preserve"><value>Сбоев подряд: {0}</value></data>
   <data name="Automations_Redesign_SeeRuns" xml:space="preserve"><value>Показать запуски</value></data>
   <data name="Automations_Redesign_Group_Hour" xml:space="preserve"><value>В течение следующего часа</value></data>
   <data name="Automations_Redesign_Group_Today" xml:space="preserve"><value>Сегодня позже</value></data>
@@ -9055,7 +9055,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Automations_Redesign_FailedLast" xml:space="preserve"><value>Не удалось в прошлый раз</value></data>
   <data name="Automations_Redesign_NothingSoon" xml:space="preserve"><value>До завтрашнего вечера больше ничего не запланировано.</value></data>
   <data name="Automations_Redesign_Repeating" xml:space="preserve"><value>{0} повторяющихся автоматизаций</value></data>
-  <data name="Automations_Redesign_WaitEvents" xml:space="preserve"><value>{0} ожидание событий</value></data>
+  <data name="Automations_Redesign_WaitEvents" xml:space="preserve"><value>Ожидают событий: {0}</value></data>
   <data name="Automations_Redesign_Earlier" xml:space="preserve"><value>Ранее сегодня</value></data>
   <data name="Automations_Redesign_SchedulerUnknown" xml:space="preserve"><value>Состояние планировщика неизвестно</value></data>
   <data name="Automations_Redesign_Scheduler" xml:space="preserve"><value>Планировщик</value></data>
@@ -9124,7 +9124,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Automations_Designer_ShowAll" xml:space="preserve"><value>Показать все {0}</value></data>
   <data name="Automations_Designer_Expanded" xml:space="preserve"><value>Развёрнуто</value></data>
   <data name="Automations_Designer_Collapsed" xml:space="preserve"><value>Свёрнуто</value></data>
-  <data name="Automations_Designer_RunOrder" xml:space="preserve"><value>Выполнить {0} в этой истории (время не указано)</value></data>
+  <data name="Automations_Designer_RunOrder" xml:space="preserve"><value>Запуск №{0} в этой истории (время не указано)</value></data>
   <data name="Automations_Designer_ScheduleAsOf" xml:space="preserve"><value>Расписание на {0}</value></data>
   <data name="Dashboards_Title" xml:space="preserve">
     <value>Панели</value>
@@ -9454,7 +9454,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Не удалось скопировать ключ сеанса.</value>
   </data>
   <data name="Usage_Title" xml:space="preserve"><value>Использование</value></data>
-  <data name="Usage_RangeFormat" xml:space="preserve"><value>{0} до {1}</value></data>
+  <data name="Usage_RangeFormat" xml:space="preserve"><value>{0} – {1}</value></data>
   <data name="Usage_RangeCaptionFormat" xml:space="preserve"><value>{0} · {1} (часовой пояс)</value></data>
   <data name="Usage_Refresh" xml:space="preserve"><value>Обновить</value></data>
   <data name="Usage_Refreshing" xml:space="preserve"><value>Обновление данных об использовании</value></data>
@@ -9519,7 +9519,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Usage_Overview_Errors" xml:space="preserve"><value>Ошибки</value></data>
   <data name="Usage_Overview_NoAgentData" xml:space="preserve"><value>Нет данных агента</value></data>
   <data name="Usage_Overview_Unpriced" xml:space="preserve"><value>Без цены</value></data>
-  <data name="Usage_Overview_ErrorsCountFormat" xml:space="preserve"><value>{0} ошибок</value></data>
+  <data name="Usage_Overview_ErrorsCountFormat" xml:space="preserve"><value>Ошибок: {0}</value></data>
   <data name="Usage_Providers_Title" xml:space="preserve"><value>Лимиты провайдера</value></data>
   <data name="Usage_Providers_Loading" xml:space="preserve"><value>Загрузка использования провайдеров</value></data>
   <data name="Usage_Providers_Empty" xml:space="preserve"><value>Ни один провайдер не сообщает об использовании плана.</value></data>
@@ -9531,12 +9531,12 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Usage_Sessions_Title" xml:space="preserve"><value>Сеансы</value></data>
   <data name="Usage_Sessions_Sort" xml:space="preserve"><value>Сортировать сеансы</value></data>
   <data name="Usage_Sort_Cost" xml:space="preserve"><value>Наибольшая стоимость</value></data>
-  <data name="Usage_Sort_Errors" xml:space="preserve"><value>Большинство ошибок</value></data>
-  <data name="Usage_Sort_Messages" xml:space="preserve"><value>Большинство сообщений</value></data>
+  <data name="Usage_Sort_Errors" xml:space="preserve"><value>Больше всего ошибок</value></data>
+  <data name="Usage_Sort_Messages" xml:space="preserve"><value>Больше всего сообщений</value></data>
   <data name="Usage_Sort_Recent" xml:space="preserve"><value>Самые новые</value></data>
   <data name="Usage_Sort_Tokens" xml:space="preserve"><value>Больше всего токенов</value></data>
   <data name="Usage_Sessions_NoneInRange" xml:space="preserve"><value>Нет сеансов в диапазоне</value></data>
-  <data name="Usage_Sessions_PageFormat" xml:space="preserve"><value>{0} до {1} из {2}</value></data>
+  <data name="Usage_Sessions_PageFormat" xml:space="preserve"><value>{0}–{1} из {2}</value></data>
   <data name="Usage_Sessions_PreviousPage" xml:space="preserve"><value>Предыдущая страница</value></data>
   <data name="Usage_Sessions_NextPage" xml:space="preserve"><value>Следующая страница</value></data>
   <data name="Usage_Sessions_Computing" xml:space="preserve"><value>Вычисление</value></data>
@@ -9546,12 +9546,12 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Usage_Details_LoadFailedTitle" xml:space="preserve"><value>Некоторые подробности не удалось загрузить</value></data>
   <data name="Usage_Details_LoadFailedFormat" xml:space="preserve"><value>Не удалось загрузить {0}: {1}</value></data>
   <data name="Usage_Details_TokenSplitFormat" xml:space="preserve"><value>{0} вход · {1} выход</value></data>
-  <data name="Usage_Details_MissingCostFormat" xml:space="preserve"><value>{0} записей без цены</value></data>
+  <data name="Usage_Details_MissingCostFormat" xml:space="preserve"><value>Записей без цены: {0}</value></data>
   <data name="Usage_Details_Duration" xml:space="preserve"><value>Длительность</value></data>
   <data name="Usage_Overview_ErrorsCountFormatOne" xml:space="preserve"><value>{0} ошибка</value></data>
   <data name="Usage_Details_MissingCostFormatOne" xml:space="preserve"><value>{0} запись без цены</value></data>
   <data name="Usage_Sessions_NewestFirst" xml:space="preserve"><value>Сначала новые</value></data>
-  <data name="Usage_Filter_SessionsInRangeFormat" xml:space="preserve"><value>{0} сеансов в диапазоне</value></data>
+  <data name="Usage_Filter_SessionsInRangeFormat" xml:space="preserve"><value>Сеансов в диапазоне: {0}</value></data>
   <data name="Usage_Filter_SessionsInRangeFormatOne" xml:space="preserve"><value>{0} сеанс в диапазоне</value></data>
   <data name="Usage_Summary_EstimatedCost" xml:space="preserve"><value>Оценочная стоимость</value></data>
   <data name="Usage_MissingCostNoteFormat" xml:space="preserve"><value>Для {0} записей использования неизвестна цена, поэтому оценка стоимости может быть ниже фактической.</value></data>
@@ -9574,7 +9574,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Usage_Chart" xml:space="preserve"><value>Диаграмма</value></data>
   <data name="Usage_ChartView" xml:space="preserve"><value>Диаграмма или таблица</value></data>
   <data name="Usage_ComputingFormat" xml:space="preserve"><value>Ещё идёт подсчёт сеансов: {0}</value></data>
-  <data name="Usage_CostliestLoaded" xml:space="preserve"><value>Самая дорогая загруженная сессия</value></data>
+  <data name="Usage_CostliestLoaded" xml:space="preserve"><value>Самый дорогой загруженный сеанс</value></data>
   <data name="Usage_DailyAverageFormat" xml:space="preserve"><value>Среднее за день {0}</value></data>
   <data name="Usage_Detail_CacheSplit" xml:space="preserve"><value>Кэш: чтение · запись</value></data>
   <data name="Usage_Detail_InputOutput" xml:space="preserve"><value>Ввод · вывод</value></data>
@@ -9598,10 +9598,10 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Usage_Hero_MostlyFormat" xml:space="preserve"><value>В основном {0}</value></data>
   <data name="Usage_Hero_TopModelFormat" xml:space="preserve"><value>Основная модель: {0}</value></data>
   <data name="Usage_NearLimit" xml:space="preserve"><value>Близко к пределу</value></data>
-  <data name="Usage_ReportedDaysFormat" xml:space="preserve"><value>{0} дней по отчёту</value></data>
+  <data name="Usage_ReportedDaysFormat" xml:space="preserve"><value>Дней в отчёте: {0}</value></data>
   <data name="Usage_Sessions_ShownLoadedFormat" xml:space="preserve"><value>Показано {0} · загружено {1}</value></data>
   <data name="Usage_Preset_Custom" xml:space="preserve"><value>Пользовательский</value></data>
-  <data name="Usage_ResetAtFormat" xml:space="preserve"><value>сбрасывает {0}</value></data>
+  <data name="Usage_ResetAtFormat" xml:space="preserve"><value>сброс {0}</value></data>
   <data name="Usage_SeeUsing" xml:space="preserve"><value>Посмотреть, что его использует</value></data>
   <data name="Usage_SeeUsingProviderFormat" xml:space="preserve"><value>Посмотреть, что использует {0}</value></data>
   <data name="Usage_ShowLess" xml:space="preserve"><value>Показать меньше</value></data>
@@ -9656,7 +9656,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Автоматически архивирована после периода неактивности</value>
   </data>
   <data name="SessionsHub_ArchiveReasonCap" xml:space="preserve">
-    <value>Автоматически архивирована, чтобы не превышать лимит активных сессий</value>
+    <value>Автоматически архивирован, чтобы не превышать лимит активных сеансов</value>
   </data>
   <data name="SessionsHub_ArchiveReasonManual" xml:space="preserve">
     <value>Архивирована человеком</value>
@@ -9698,10 +9698,10 @@ Setup восстанавливает файлы установки. Миграц
     <value>Закрыть поиск</value>
   </data>
   <data name="SessionsHub_CountMany" xml:space="preserve">
-    <value>{0} сеансов</value>
+    <value>Сеансов: {0}</value>
   </data>
   <data name="SessionsHub_CountOne" xml:space="preserve">
-    <value>1 сессия</value>
+    <value>1 сеанс</value>
   </data>
   <data name="SessionsHub_Create" xml:space="preserve">
     <value>Создать</value>
@@ -9767,7 +9767,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Скрыто завершённых сеансов: {0}.</value>
   </data>
   <data name="SessionsHub_EmptyCompletedOne" xml:space="preserve">
-    <value>1 завершённая сессия скрыта.</value>
+    <value>1 завершённый сеанс скрыт.</value>
   </data>
   <data name="SessionsHub_EmptyCompletedTitle" xml:space="preserve">
     <value>Нет сеансов в процессе</value>
@@ -9830,9 +9830,9 @@ Setup восстанавливает файлы установки. Миграц
     <value>Всё равно удалить</value>
   </data>
   <data name="SessionsHub_ForceRemoveBody" xml:space="preserve">
-    <value>Gateway не удалось безопасно удалить "{0}": {1}
+    <value>Gateway не удалось безопасно удалить «{0}»: {1}
 
-Принудительное удаление отменит все незафиксированные изменения в рабочей копии. Это нельзя отменить.</value>
+Принудительное удаление удалит все незафиксированные изменения в рабочем дереве. Это нельзя отменить.</value>
   </data>
   <data name="SessionsHub_ForceRemoveTitle" xml:space="preserve">
     <value>Всё равно удалить рабочее дерево?</value>
@@ -10204,7 +10204,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Также совпадают архивные сеансы: {0}. Выберите «Все» или «Архивные», чтобы включить их.</value>
   </data>
   <data name="SessionsHub_TranscriptArchivedExcludedOne" xml:space="preserve">
-    <value>Также совпадает 1 архивная сессия. Выберите «Все» или «Архивные», чтобы включить её.</value>
+    <value>Также совпадает 1 архивный сеанс. Выберите «Все» или «Архивные», чтобы включить его.</value>
   </data>
   <data name="SessionsHub_TranscriptFailed" xml:space="preserve">
     <value>Поиск не завершён</value>
@@ -10219,7 +10219,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Индексирование расшифровок</value>
   </data>
   <data name="SessionsHub_TranscriptMatchMany" xml:space="preserve">
-    <value>{0} совпадений</value>
+    <value>Совпадений: {0}</value>
   </data>
   <data name="SessionsHub_TranscriptMatchOne" xml:space="preserve">
     <value>1 совпадение</value>
@@ -10336,7 +10336,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Загрузка рабочих деревьев...</value>
   </data>
   <data name="SessionsHub_WorktreesUnsupported" xml:space="preserve">
-    <value>Этот Gateway не управляет рабочими копиями. Обновите Gateway, чтобы использовать их.</value>
+    <value>Этот Gateway не управляет рабочими деревьями. Обновите Gateway, чтобы использовать их.</value>
   </data>
   <data name="SessionsHub_WorktreesUnsupportedTitle" xml:space="preserve">
     <value>Рабочие деревья недоступны</value>
@@ -10352,10 +10352,10 @@ Setup восстанавливает файлы установки. Миграц
     <value>Список сеансов устарел. Дождитесь завершения обновления, прежде чем менять сеансы.</value>
   </data>
   <data name="SessionsHub_StatAll" xml:space="preserve">
-    <value>Все сессии</value>
+    <value>Все сеансы</value>
   </data>
   <data name="SessionsHub_StatArchived" xml:space="preserve">
-    <value>Архивные сессии</value>
+    <value>Архивные сеансы</value>
   </data>
   <data name="SessionsHub_FactPath" xml:space="preserve"><value>Путь</value></data>
   <data name="SessionsHub_ForkCreated" xml:space="preserve"><value>Создано «{0}».</value></data>
@@ -10375,7 +10375,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="SessionsHub_ResetRejected" xml:space="preserve"><value>Gateway не сбросил сеанс.</value></data>
   <data name="SessionsHub_SearchMessagesFor" xml:space="preserve"><value>Поиск сообщений по «{0}»</value></data>
   <data name="SessionsHub_UntitledSession" xml:space="preserve"><value>Сеанс без названия</value></data>
-  <data name="SessionsHub_WorktreeMastSubtitle" xml:space="preserve"><value>{0} активных, {1} удалено</value></data>
+  <data name="SessionsHub_WorktreeMastSubtitle" xml:space="preserve"><value>Активных: {0}, удалено: {1}</value></data>
   <data name="SessionsHub_WorktreeMastTitle" xml:space="preserve"><value>Управляемые рабочие деревья на {0}</value></data>
   <data name="SessionsHub_WorktreesGatewayFallback" xml:space="preserve"><value>этот Gateway</value></data>
   <data name="SessionsHub_HeroSessionsLoaded" xml:space="preserve"><value>{0} работают среди {1} загруженных сеансов</value></data>
@@ -10393,10 +10393,10 @@ Setup восстанавливает файлы установки. Миграц
   <data name="SessionsHub_StatusCurrentHelp" xml:space="preserve"><value>Не в архиве</value></data>
   <data name="SessionsHub_WriteOnlyTitle" xml:space="preserve"><value>Некоторые действия требуют прав администратора</value></data>
   <data name="SessionsHub_WriteOnlyBody" xml:space="preserve"><value>Вы можете упорядочивать и архивировать сеансы. Для сброса, сжатия и удаления текущих сеансов требуются права администратора.</value></data>
-  <data name="SessionsHub_ShowInWorktrees" xml:space="preserve"><value>Показать в Worktrees</value></data>
+  <data name="SessionsHub_ShowInWorktrees" xml:space="preserve"><value>Показать в разделе «Рабочие деревья»</value></data>
   <data name="SessionsHub_DeleteSessionTitle" xml:space="preserve"><value>Удалить «{0}»?</value></data>
-  <data name="SessionsHub_DeleteSessionBody" xml:space="preserve"><value>Разговор и его расшифровка удалены из этого Gateway. Это нельзя отменить.</value></data>
-  <data name="SessionsHub_DeleteSessionWorktreeNoteTitle" xml:space="preserve"><value>О его worktree</value></data>
+  <data name="SessionsHub_DeleteSessionBody" xml:space="preserve"><value>Разговор и его расшифровка будут удалены из этого Gateway. Это действие нельзя отменить.</value></data>
+  <data name="SessionsHub_DeleteSessionWorktreeNoteTitle" xml:space="preserve"><value>О рабочем дереве сеанса</value></data>
   <data name="SessionsHub_DeleteSessionWorktreeNoteBody" xml:space="preserve"><value>Gateway решает, удалить или сохранить его, и сообщает результат.</value></data>
   <data name="SessionsHub_ResetSessionTitle" xml:space="preserve"><value>Сбросить «{0}»?</value></data>
   <data name="SessionsHub_ResetSessionBody" xml:space="preserve"><value>История переписки очищается, и сеанс начинается заново. Ключ сеанса остаётся прежним.</value></data>
@@ -10408,7 +10408,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="SessionsHub_WorktreeBranch" xml:space="preserve"><value>Ветка</value></data>
   <data name="SessionsHub_WorktreeBranchFrom" xml:space="preserve"><value>{0} из {1}</value></data>
   <data name="SessionsHub_CurrentSessions" xml:space="preserve"><value>Текущие сеансы</value></data>
-  <data name="SessionsHub_ArchivedSessions" xml:space="preserve"><value>Архивные сессии</value></data>
+  <data name="SessionsHub_ArchivedSessions" xml:space="preserve"><value>Архивные сеансы</value></data>
   <data name="SessionsHub_MatchingSessions" xml:space="preserve"><value>Подходящие сеансы</value></data>
   <data name="SessionsHub_ShownOfLoaded" xml:space="preserve"><value>Показано {0} из {1} загруженных</value></data>
   <data name="SessionsHub_ViewFilterNote" xml:space="preserve"><value>Загружено совпадений: {0}. {1}, {2}, {3}. Изменить в «Параметрах».</value></data>
@@ -10434,7 +10434,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Onboarding_Steps_StateDone" xml:space="preserve"><value>готово</value></data>
   <data name="Onboarding_Steps_StateSkipped" xml:space="preserve"><value>пропущено</value></data>
   <data name="Onboarding_Bubble_Welcome" xml:space="preserve"><value>Здравствуйте! Давайте всё настроим.</value></data>
-  <data name="Onboarding_Bubble_Gateway" xml:space="preserve"><value>Выберите домашнюю папку за меня.</value></data>
+  <data name="Onboarding_Bubble_Gateway" xml:space="preserve"><value>Выберите для меня дом.</value></data>
   <data name="Onboarding_Bubble_Connect" xml:space="preserve"><value>Укажите ваш шлюз.</value></data>
   <data name="Onboarding_Bubble_Capabilities" xml:space="preserve"><value>Вы решаете, что я могу делать.</value></data>
   <data name="Onboarding_Bubble_Tools" xml:space="preserve"><value>Переключите нужные.</value></data>
@@ -10650,7 +10650,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Путь к репозиторию на шлюзе</value>
   </data>
   <data name="Chat_Tasks_Worktree" xml:space="preserve">
-    <value>Начать в новом worktree</value>
+    <value>Начать в новом рабочем дереве</value>
   </data>
   <data name="Chat_Tasks_CloudProfile" xml:space="preserve">
     <value>ID настроенного облачного профиля</value>

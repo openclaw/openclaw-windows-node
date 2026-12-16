@@ -1256,12 +1256,12 @@ public class LocalizationValidationTests
     }
 
     // Issue #2186: workspace navigation, account menu and application settings copy
-    // reported in English on zh-CN Windows.
+    // reported in English on zh-CN Windows. Russian is held to the same bar.
     [Theory]
     [InlineData("zh-cn")]
     [InlineData("zh-tw")]
     [InlineData("ru-ru")]
-    public void WorkspaceNavigationAndSettingsCopy_IsTranslatedForChinese(string locale)
+    public void WorkspaceNavigationAndSettingsCopy_IsTranslated(string locale)
     {
         string[] keys =
         [

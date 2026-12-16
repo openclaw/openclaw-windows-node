@@ -258,7 +258,7 @@ public sealed class OnboardingPresentationContractTests
     }
 
     [Fact]
-    public void NewSetupCopy_IsAvailableInAllSixLocales()
+    public void NewSetupCopy_IsAvailableInAllLocales()
     {
         string[] locales = ["en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru"];
         var sets = locales.Select(locale =>
