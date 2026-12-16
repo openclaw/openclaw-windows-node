@@ -695,6 +695,7 @@ public class LocalizationValidationTests
         "Chat_AssistantMedia_Audio",
         "Chat_AssistantMedia_File",
         "Chat_AssistantMedia_Video",
+        "Chat_Browser_Title",
         "Chat_ContextUsage_Input",
         "Chat_ContextUsage_Output",
         "Chat_Panel_Dashboard",
@@ -703,6 +704,8 @@ public class LocalizationValidationTests
         "Chat_Run_ElapsedHours",
         "Chat_Run_ElapsedMinutes",
         "Chat_Run_ElapsedSeconds",
+        "Chat_SessionDetails_Branch",
+        "Chat_SessionDetails_Repository",
         "ConfigPage_EditorLabel.Text",
         "ConfigPage_StatusValidationErrorMessageFormat",
         "ConfigPage_TabViewItem_34.Text",
@@ -831,6 +834,7 @@ public class LocalizationValidationTests
     [Theory]
     [InlineData("en-us", "requires a compatible NVIDIA GPU and driver", "are not supported by this setup", "If this computer also has an NVIDIA GPU")]
     [InlineData("fr-fr", "nécessite un GPU NVIDIA compatible et son pilote", "ne sont pas pris en charge par cette installation", "Si cet ordinateur possède également un GPU NVIDIA")]
+    [InlineData("it-it", "richiede una GPU NVIDIA e un driver compatibili", "non sono supportate da questa configurazione", "Se questo computer ha anche una GPU NVIDIA")]
     [InlineData("nl-nl", "vereist een compatibele NVIDIA-GPU en bijbehorend stuurprogramma", "worden niet ondersteund door deze installatie", "Als deze computer ook een NVIDIA-GPU heeft")]
     [InlineData("pt-br", "requer uma GPU NVIDIA compatível e seu driver", "não são compatíveis com esta instalação", "Se este computador também tiver uma GPU NVIDIA")]
     [InlineData("zh-cn", "需要兼容的 NVIDIA GPU 及其驱动程序", "不支持 Intel Arc 和其他非 NVIDIA GPU", "如果此计算机还配有 NVIDIA GPU")]
@@ -1112,6 +1116,7 @@ public class LocalizationValidationTests
     [Theory]
     [InlineData("en-us", "Checking the gateway connection...", "Connection attempt cancelled.")]
     [InlineData("fr-fr", "Vérification de la connexion au Gateway...", "Tentative de connexion annulée.")]
+    [InlineData("it-it", "Verifica della connessione al Gateway...", "Tentativo di connessione annullato.")]
     [InlineData("nl-nl", "De verbinding met de Gateway controleren...", "Verbindingspoging geannuleerd.")]
     [InlineData("pt-br", "Verificando a conexão com o Gateway...", "Tentativa de conexão cancelada.")]
     [InlineData("zh-cn", "正在检查 Gateway 连接...", "连接尝试已取消。")]

@@ -215,6 +215,7 @@ public sealed class AutomationsTextTests
     [Theory]
     [InlineData("en-us")]
     [InlineData("fr-fr")]
+    [InlineData("it-it")]
     [InlineData("nl-nl")]
     [InlineData("pt-br")]
     [InlineData("zh-cn")]
