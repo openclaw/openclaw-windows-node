@@ -1035,6 +1035,107 @@ public class ConfigEditorModelTests
         Assert.Equal("chat.accounts[0].token", blocked);
     }
 
+    // Gateway matches replacePaths exactly, so a sibling key that differs only by case is still merged by id.
+    [Fact]
+    public void ReplacedList_CaseDistinctSiblingIsStillMergedById()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "providers": { "Foo": { "accounts": [ { "id": "a" }, { "id": "b" } ] }, "foo": { "accounts": [ { "id": "c", "token": "***" } ] } } }
+        """);
+        using var editor = JsonDocument.Parse("""
+        { "providers": { "Foo": { "accounts": [ { "id": "a" } ] }, "foo": { "accounts": [ { "id": "c", "token": "***" } ] } } }
+        """);
+        var edited = new[] { "providers.Foo.accounts" };
+        string[] replacePaths = ["providers.Foo.accounts"];
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            editor.RootElement, edited, stored.RootElement, replacePaths);
+        var sent = ConfigEditorModel.OmitUntouchedRedactionSentinels(
+            editor.RootElement, edited, stored.RootElement, replacePaths);
+
+        Assert.Null(blocked);
+        var sibling = sent.GetProperty("providers").GetProperty("foo").GetProperty("accounts")[0];
+        Assert.Equal("c", sibling.GetProperty("id").GetString());
+        Assert.False(sibling.TryGetProperty("token", out _));
+    }
+
+    // Gateway leaves an environment reference unmasked. A direct edit gets the same refusal as a parent edit.
+    [Theory]
+    [InlineData("${TELEGRAM_BOT_TOKEN}")]
+    [InlineData("old-token")]
+    public void DirectEdit_LegacyPlaceholderOverUnmaskedCredential_IsRefused(string storedToken)
+    {
+        using var stored = JsonDocument.Parse($$"""
+        { "channels": { "telegram": { "botToken": "{{storedToken}}", "enabled": true } } }
+        """);
+        var changes = new Dictionary<string, object?> { ["channels.telegram.botToken"] = "***" };
+
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, changes.Keys, stored.RootElement);
+
+        Assert.Equal("channels.telegram.botToken", blocked);
+    }
+
+    // Gateway also masks by path pattern, for example a whole service account object or private_key.
+    [Theory]
+    [InlineData("channels.googlechat.serviceAccount", "channels.googlechat.serviceAccount")]
+    [InlineData("channels.googlechat", "channels.googlechat.serviceAccount")]
+    [InlineData("channels.custom.private_key", "channels.custom.private_key")]
+    [InlineData("channels.custom", "channels.custom.private_key")]
+    public void GatewayRedactionMask_PlaceholderOverMaskOutsideCredentialNames_IsRefused(
+        string editedPath, string maskedPath)
+    {
+        using var stored = JsonDocument.Parse("""
+        {
+          "channels": {
+            "googlechat": { "serviceAccount": "__OPENCLAW_REDACTED__", "enabled": true },
+            "custom": { "private_key": "__OPENCLAW_REDACTED__", "enabled": true }
+          }
+        }
+        """);
+        var changes = new Dictionary<string, object?> { [maskedPath] = "***" };
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, [editedPath], stored.RootElement);
+
+        Assert.Equal(maskedPath, blocked);
+    }
+
+    [Theory]
+    [InlineData("webhookUrls")]
+    [InlineData("apiKeys")]
+    public void UntouchedCredentialStringList_UnrelatedEdit_OmitsTheList(string listName)
+    {
+        using var stored = JsonDocument.Parse($$"""
+        { "channels": { "slack": { "{{listName}}": ["***", "<redacted>"], "enabled": false } } }
+        """);
+        var changes = new Dictionary<string, object?> { ["channels.slack.enabled"] = true };
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, changes.Keys, stored.RootElement);
+        var sent = ConfigEditorModel.OmitUntouchedRedactionSentinels(updated, changes.Keys, stored.RootElement);
+
+        Assert.Null(blocked);
+        var slack = sent.GetProperty("channels").GetProperty("slack");
+        Assert.False(slack.TryGetProperty(listName, out _));
+        Assert.True(slack.GetProperty("enabled").GetBoolean());
+    }
+
+    [Fact]
+    public void EditedCredentialStringList_LegacyPlaceholder_IsRefused()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "channels": { "slack": { "webhookUrls": ["***"], "enabled": false } } }
+        """);
+        using var list = JsonDocument.Parse("""["***", "https://hooks.example/new"]""");
+        var changes = new Dictionary<string, object?> { ["channels.slack.webhookUrls"] = list.RootElement.Clone() };
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, changes.Keys, stored.RootElement);
+
+        Assert.Equal("channels.slack.webhookUrls[0]", blocked);
+    }
+
     [Fact]
     public void DottedProviderKey_OmitsUnchangedMaskWithoutSplittingTheKey()
     {

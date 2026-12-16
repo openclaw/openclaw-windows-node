@@ -599,7 +599,7 @@ internal static class ConfigEditorModel
         IEnumerable<string>? replacePaths = null)
     {
         var edited = new HashSet<string>(editedPaths, StringComparer.OrdinalIgnoreCase);
-        var replaced = new HashSet<string>(replacePaths ?? [], StringComparer.OrdinalIgnoreCase);
+        var replaced = new HashSet<string>(replacePaths ?? [], StringComparer.Ordinal);
         return FindBlockedRedactionSentinel(updated, baseDocument, "", edited, baseDocument, updated, null, replaced);
     }
 
@@ -624,7 +624,7 @@ internal static class ConfigEditorModel
             return document.Clone();
 
         var edited = new HashSet<string>(editedPaths, StringComparer.OrdinalIgnoreCase);
-        var replaced = new HashSet<string>(replacePaths ?? [], StringComparer.OrdinalIgnoreCase);
+        var replaced = new HashSet<string>(replacePaths ?? [], StringComparer.Ordinal);
         var arraysToDrop = new List<ArrayLocation>();
         RemoveUntouchedRedactionSentinels(
             node, "", edited, baseDocument, document, baseDocument, null, null, arraysToDrop, replaced);
@@ -702,8 +702,8 @@ internal static class ConfigEditorModel
             // legacy placeholder is the same refusal as the parent-object edit.
             if (edited.Contains(path))
             {
-                return (loadedSentinel && IsCredentialPath(path))
-                    || LoadedCredentialIsNativeMask(baseDocument, path)
+                return IsCredentialPath(path)
+                    || LoadedNativeMaskOutsideSecretRefId(baseDocument, path)
                     || ReplacesGatewayMask(baseDocument, updated.GetString())
                     ? path
                     : null;
@@ -711,7 +711,9 @@ internal static class ConfigEditorModel
 
             if (HasAncestorEdit(edited, path) &&
                 !SameSentinel(baseDocument, updated.GetString()) &&
-                (IsCredentialPath(path) || ReplacesGatewayMask(baseDocument, updated.GetString())))
+                (IsCredentialPath(path) ||
+                 LoadedNativeMaskOutsideSecretRefId(baseDocument, path) ||
+                 ReplacesGatewayMask(baseDocument, updated.GetString())))
             {
                 return path;
             }
@@ -735,21 +737,35 @@ internal static class ConfigEditorModel
             if (!loadedSentinel || !IsCredentialPath(path))
                 return null;
 
+            // An untouched list of credential strings is left out whole, like an untouched
+            // list of objects without ids, so Gateway keeps the stored list.
+            if (path.EndsWith(']') &&
+                !IsUnderReplacePath(path, replaced) &&
+                outermostNonIdArray != null &&
+                !EditedPathInsideArray(edited, outermostNonIdArray))
+            {
+                return null;
+            }
+
             return path;
         }
 
         return null;
     }
 
-    private static bool IsCredentialPath(string path)
+    private static string LeafName(string path)
     {
         var name = path;
         var bracket = name.LastIndexOf('[');
         if (bracket >= 0 && name.EndsWith("]", StringComparison.Ordinal))
             name = name[..bracket];
         var dot = name.LastIndexOf('.');
-        if (dot >= 0)
-            name = name[(dot + 1)..];
+        return dot >= 0 ? name[(dot + 1)..] : name;
+    }
+
+    private static bool IsCredentialPath(string path)
+    {
+        var name = LeafName(path);
 
         return name.Contains("token", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
@@ -887,9 +903,28 @@ internal static class ConfigEditorModel
                     loadedItem = loadedArray[index];
                 }
 
+                var itemPath = $"{path}[{index}]";
+                if (item is JsonValue element &&
+                    element.TryGetValue<string>(out var elementText) &&
+                    IsRedactionSentinel(elementText))
+                {
+                    if (outermostArray is not null &&
+                        nextOuter is not null &&
+                        !edited.Contains(itemPath) &&
+                        IsCredentialPath(itemPath) &&
+                        LoadedValueIsSentinel(loadedItem) &&
+                        !(HasAncestorEdit(edited, itemPath) && !SameSentinel(loadedItem, elementText)) &&
+                        !EditedPathInsideArray(edited, nextOuter))
+                    {
+                        arraysToDrop.Add(outermostArray.Value);
+                    }
+
+                    continue;
+                }
+
                 RemoveUntouchedRedactionSentinels(
                     item,
-                    $"{path}[{index}]",
+                    itemPath,
                     edited,
                     baseRoot,
                     submittedRoot,
@@ -911,10 +946,10 @@ internal static class ConfigEditorModel
         var normalized = System.Text.RegularExpressions.Regex.Replace(path, @"\[\d+\]", "[]");
         foreach (var replacePath in replaced)
         {
-            if (normalized.Equals(replacePath, StringComparison.OrdinalIgnoreCase))
+            if (normalized.Equals(replacePath, StringComparison.Ordinal))
                 return true;
             if (normalized.Length > replacePath.Length &&
-                normalized.StartsWith(replacePath, StringComparison.OrdinalIgnoreCase) &&
+                normalized.StartsWith(replacePath, StringComparison.Ordinal) &&
                 normalized[replacePath.Length] is '.' or '[')
             {
                 return true;
@@ -986,10 +1021,12 @@ internal static class ConfigEditorModel
         loaded.ValueKind == JsonValueKind.String &&
         string.Equals(loaded.GetString(), submitted, StringComparison.Ordinal);
 
-    private static bool LoadedCredentialIsNativeMask(JsonElement loaded, string path) =>
-        IsCredentialPath(path) &&
+    // Gateway masks values by schema hints and path patterns, not only by credential names.
+    // A SecretRef id names the secret rather than holding it, so it stays editable.
+    private static bool LoadedNativeMaskOutsideSecretRefId(JsonElement loaded, string path) =>
         loaded.ValueKind == JsonValueKind.String &&
-        IsNativeGatewayRedactionMask(loaded.GetString());
+        IsNativeGatewayRedactionMask(loaded.GetString()) &&
+        !LeafName(path).Equals("id", StringComparison.Ordinal);
 
     // A legacy placeholder must not replace a SecretRef object whose id is still masked.
     // Ordinary string fields may still store a mask literal.
