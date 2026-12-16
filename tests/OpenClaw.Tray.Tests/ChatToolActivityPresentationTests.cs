@@ -1229,7 +1229,7 @@ public sealed class ChatToolActivityPresentationTests
     }
 
     [Fact]
-    public void LoneToolBecomingAGroup_ChangesItsTimelineRowKeyButKeepsItsExpansionKey()
+    public void LoneToolBecomingAGroup_ChangesItsTimelineRowKeyButKeepsItsProjectedKey()
     {
         // A lone call renders a result card and a group renders an activity card. Sharing one
         // list key let Reactor reuse the realized row and cast the activity card's props to

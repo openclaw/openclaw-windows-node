@@ -329,8 +329,8 @@ public static class ChatToolActivityPresentation
             }
 
             // As on the web, only two or more operations form a counted group; a lone call
-            // keeps its own row so its verb, target or subagent stays visible. Both share an
-            // expansion key; the timeline lists the lone row under StandaloneToolRowKey.
+            // keeps its own row so its verb, target or subagent stays visible. Both project the
+            // same row key; the timeline lists the lone row under StandaloneToolRowKey.
             var tools = entries.Skip(index).Take(end - index).ToArray();
             rows.Add(tools.Length == 1
                 ? Standalone(tools[0], sessionId, timelineGeneration)
@@ -354,7 +354,8 @@ public static class ChatToolActivityPresentation
     /// call joins it, the group renders an activity card under <see cref="ActivityKey"/> for the
     /// same first call. The list keys must differ: otherwise the list refreshes the realized row
     /// in place and Reactor can hand the activity card's props to the old result card
-    /// (InvalidCastException). Expansion state stays on <see cref="ActivityKey"/>.
+    /// (InvalidCastException). Expansion state is unchanged: the lone row keeps
+    /// <see cref="ToolRowKey"/> and the group <see cref="ActivityKey"/>.
     /// </summary>
     public static string StandaloneToolRowKey(string? sessionId, long timelineGeneration, string toolEntryId) =>
         $"{ActivityKey(sessionId, timelineGeneration, toolEntryId)}|card:tool";
