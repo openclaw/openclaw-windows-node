@@ -122,6 +122,10 @@ public sealed partial class GatewayScenario
     public bool OmitCronEffectiveAgentId { get; set; }
     public bool RejectUnsupportedCronTimingFields { get; set; }
     public bool RejectUnsupportedCronDeliveryTarget { get; set; }
+    public bool RejectSessionScopedCronFilters { get; set; }
+    public bool OmitCronPagingMetadata { get; set; }
+    public string? CronListInvalidRequestMessage { get; set; }
+    public (string? AgentId, string? SessionKey, string? SessionAgentId)? LastCronListFilters { get; private set; }
 
     /// <summary>Supplies explicit agenda instants without implementing client grouping or layout.</summary>
     public void SetCronJobNextRun(string id, long atMs)
@@ -168,6 +172,12 @@ public sealed partial class GatewayScenario
     {
         var jobs = _cronJobs ?? throw new InvalidOperationException("Automations are not enabled.");
         lock (jobs) jobs[id]["agentId"] = agentId;
+    }
+
+    public void SetCronJobSessionKey(string id, string? sessionKey)
+    {
+        var jobs = _cronJobs ?? throw new InvalidOperationException("Automations are not enabled.");
+        lock (jobs) jobs[id]["sessionKey"] = sessionKey;
     }
 
     /// <summary>Simulates a malformed Gateway row by omitting a field from its responses.</summary>
@@ -325,11 +335,28 @@ public sealed partial class GatewayScenario
     {
         ValidateProperties(p, "agentId", "includeDisabled", "includeDeliveryPreviews", "limit", "offset", "query", "enabled",
             "scheduleKind", "lastRunStatus", "trigger", "sortBy", "sortDir", "compact", "sessionKey", "sessionAgentId");
+        LastCronListFilters = (
+            OptionalString(p, "agentId"),
+            OptionalString(p, "sessionKey"),
+            OptionalString(p, "sessionAgentId"));
+        if (CronListInvalidRequestMessage is { } invalidRequest)
+            throw new FixtureRequestException("INVALID_REQUEST", invalidRequest);
+        if (RejectSessionScopedCronFilters
+            && (OptionalString(p, "sessionKey") is not null || OptionalString(p, "sessionAgentId") is not null))
+            throw new FixtureRequestException("INVALID_REQUEST", "invalid cron.list params: at /sessionKey: is not allowed");
         IEnumerable<JsonObject> rows = jobs.Values;
         // Like the Gateway, a job without an explicit owner belongs to the default agent.
         static string Owner(JsonObject job) => job["agentId"]?.GetValue<string>() ?? "main";
         if (OptionalString(p, "agentId") is { } agent)
             rows = rows.Where(j => Owner(j) == agent);
+        if (OptionalString(p, "sessionKey") is { } sessionKey)
+        {
+            // Agent session keys already identify their binding agent; execution owner is separate.
+            rows = rows.Where(j => j["sessionKey"]?.ToString() == sessionKey);
+            if (!sessionKey.StartsWith("agent:", StringComparison.Ordinal)
+                && OptionalString(p, "sessionAgentId") is { } sessionAgent)
+                rows = rows.Where(j => Owner(j) == sessionAgent);
+        }
         var enabled = OptionalString(p, "enabled") ?? (OptionalBoolean(p, "includeDisabled") == false ? "enabled" : "all");
         // A row without a state (RemoveCronJobField) is returned under either filter, so readers see it.
         rows = enabled switch
@@ -367,7 +394,9 @@ public sealed partial class GatewayScenario
             return JsonSerializer.SerializeToElement(row);
         }).ToArray();
         var hasMore = offset + page.Length < all.Count;
-        var result = new { jobs = page, total = all.Count, offset, limit, hasMore, nextOffset = hasMore ? offset + page.Length : (int?)null };
+        object result = OmitCronPagingMetadata
+            ? new { jobs = page }
+            : new { jobs = page, total = all.Count, offset, limit, hasMore, nextOffset = hasMore ? offset + page.Length : (int?)null };
         if (_inboxFeed is null)
             return result;
         _inboxFeed.RecordCronPage(p);

@@ -94,6 +94,23 @@ public class ExecApprovalV2PipelineIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task BrailleBlank_ReachesDialogEscaped_AllowKeepsTheOriginalDecision()
+    {
+        var attackArg = "safe" + U(0x2800) + "text";
+        var request = Req($$"""{"command":["where","{{attackArg}}"]}""");
+
+        ExecApprovalPromptView? captured = null;
+        var result = await MakeCoordinator(
+            dialog: _ => ExecApprovalPromptOutcome.AllowOnce,
+            onView: v => captured = v).HandleAsync(request, "p-braille");
+
+        Assert.True(result.IsAllow);
+        Assert.NotNull(captured);
+        Assert.DoesNotContain(U(0x2800), captured!.CommandText, StringComparison.Ordinal);
+        Assert.Contains(@"\u{2800}", captured.CommandText);
+    }
+
+    [Fact]
     public async Task SpoofedCwd_ReachesDialogSanitized()
     {
         var spoofedCwd = "C:\\work" + U(Zwsp) + "dir";

@@ -20,6 +20,8 @@ public sealed record SessionListQuery
     public const int DefaultLimit = 50;
 
     public string? AgentId { get; init; }
+    /// <summary>Returns only sessions spawned by this exact parent session.</summary>
+    public string? SpawnedBy { get; init; }
     public string? Search { get; init; }
     public SessionArchiveFilter Archive { get; init; } = SessionArchiveFilter.Active;
     /// <summary>Applied only to the Active view; archived recency is not meaningful.</summary>
@@ -37,6 +39,8 @@ public sealed record SessionListQuery
         var parameters = ToSearchScope(excludeDock: includePageSource);
         if (includePageSource)
             parameters["source"] = "sessions-page";
+        if (!string.IsNullOrWhiteSpace(SpawnedBy))
+            parameters["spawnedBy"] = SpawnedBy.Trim();
         parameters["limit"] = Limit > 0 ? Limit : DefaultLimit;
         if (Offset > 0)
             parameters["offset"] = Offset;
@@ -81,6 +85,8 @@ public sealed class SessionListPage
     public int? TotalCount { get; init; }
     public bool HasMore { get; init; }
     public int? NextOffset { get; init; }
+    /// <summary>True only when the response supplied explicit page completion metadata.</summary>
+    public bool HasPagingMetadata { get; init; }
     public bool IsSupported { get; init; } = true;
 }
 

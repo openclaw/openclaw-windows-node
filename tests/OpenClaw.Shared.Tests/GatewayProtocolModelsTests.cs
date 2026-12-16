@@ -102,6 +102,18 @@ public class GatewayProtocolModelsTests
         Assert.Equal("session creation was rejected", result.Error);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void BuildSessionCreateParameters_OmitsMissingAgentId(string? agentId)
+    {
+        // Gateway schema rejects agentId:null; omission selects its default agent.
+        var parameters = OpenClawGatewayClient.BuildSessionCreateParameters(
+            new SessionCreateRequest { AgentId = agentId });
+
+        Assert.DoesNotContain("agentId", parameters);
+    }
+
     [Fact]
     public void BuildSessionCreateParameters_LegacyParallelFallbackUnlinksParent()
     {

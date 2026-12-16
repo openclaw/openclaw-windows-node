@@ -47,9 +47,6 @@ internal static class DiagnosticsExportSanitizer
         return IsValidJsonLine(sanitized) ? sanitized : UnsafeJsonlLineSentinel;
     }
 
-    internal static string SanitizeLineForTest(string? line, DiagnosticsExportLineKind kind = DiagnosticsExportLineKind.Text) =>
-        SanitizeLine(line, kind);
-
     private static string NormalizeLegacyJsonlText(string text)
     {
         var lines = text

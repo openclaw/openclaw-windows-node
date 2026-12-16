@@ -81,6 +81,7 @@ public sealed class GatewayConnectionManagerConnectTests : IDisposable
 #pragma warning restore CS0067
 
         public Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task ConnectWhenEndpointAuthorizedAsync() => throw new NotSupportedException();
 
         public void Dispose() => IsDisposed = true;
     }

@@ -6,6 +6,8 @@ namespace OpenClaw.Shared.Mxc;
 /// <summary>SDK component readiness, process admission and independent OS session capability.</summary>
 public sealed class MxcAvailability
 {
+    private const int MaxDiagnosticExceptions = 8;
+
     public bool IsAppContainerAvailable { get; }
     public bool IsIsolationSessionAvailable { get; }
     public bool? IsolationSessionCapability { get; }
@@ -88,12 +90,61 @@ public sealed class MxcAvailability
         catch (Exception ex) when (ex is MxcException or DllNotFoundException or EntryPointNotFoundException or
             BadImageFormatException or System.Text.Json.JsonException or TypeInitializationException)
         {
-            (logger ?? NullLogger.Instance).Warn($"[mxc] operation=probe-failed error={ex.GetType().Name}");
+            (logger ?? NullLogger.Instance).Warn(FormatProbeFailure(ex));
             return new(false, false, false,
                 ["The official MXC SDK native components could not be loaded or probed. Repair the installation and retry."],
                 probeErrored: true);
         }
     }
+
+    private const string ProbeFailurePrefix = "[mxc] operation=probe-failed";
+
+    // Logs only fixed-form facts: type names, HResults, the SDK error code and a numeric native code.
+    // Messages, operation and remediation are free text that can carry paths, user names or secrets, so they are
+    // never logged and the virtual Message is never read. Fields are fixed-size and the chain is capped.
+    private static string FormatProbeFailure(Exception exception)
+    {
+        var text = new System.Text.StringBuilder(ProbeFailurePrefix);
+        Exception? current = exception;
+        for (var depth = 0; current is not null && depth < MaxDiagnosticExceptions; depth++)
+        {
+            text.Append(depth == 0 ? " " : $" inner[{depth}] ")
+                .Append($"error={SafeTypeName(current.GetType())} hresult=0x{current.HResult:X8}");
+            if (current is MxcException mxc)
+                text.Append($" code={mxc.Code} nativeCode={NumericNativeCode(mxc.NativeCode)}");
+            current = current.InnerException;
+        }
+        if (current is not null)
+            text.Append(" [inner chain truncated]");
+        return text.ToString();
+    }
+
+    private const int MaxTypeNameChars = 128;
+
+    // Runtime-generated (Reflection.Emit) type names can contain any text, so they get a fixed label. Other type
+    // names are reduced to identifier characters and capped.
+    private static string SafeTypeName(Type type) => type.Assembly.IsDynamic ? "dynamic" : SafeTypeName(type.Name);
+
+    internal static string SafeTypeName(string name)
+    {
+        var text = new System.Text.StringBuilder(MaxTypeNameChars + 1);
+        foreach (var c in name)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '`' or '+'))
+                continue;
+            if (text.Length == MaxTypeNameChars)
+                return text.Append('…').ToString();
+            text.Append(c);
+        }
+        return text.Length == 0 ? "unknown" : text.ToString();
+    }
+
+    // SDK 1.0.0 exposes NativeCode as a string; echo it only when it is a plain decimal or hex number.
+    private static readonly System.Text.RegularExpressions.Regex NumericNativeCodePattern = new(
+        @"^(?:0[xX][0-9A-Fa-f]{1,16}|-?[0-9]{1,20})\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static string NumericNativeCode(string? value) =>
+        string.IsNullOrEmpty(value) ? "none" : NumericNativeCodePattern.IsMatch(value) ? value : "non-numeric";
 
     internal static bool? DetectWindowsServerSku()
     {

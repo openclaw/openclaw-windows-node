@@ -815,6 +815,78 @@ reconnect and a delayed save cannot close a newer editor. Host-side
 `HoldResponses`/`ReleaseResponses` gates delay real fixture replies; they do not
 bypass page callbacks or supply the UI behavior being asserted.
 
+## Session details proof
+
+`GatewayScenario.CreateSessionDetails()` (host scenario `session-details`)
+extends the sparse Automations catalog with one main session's details: branch
+`feature/session-details`, an execNode the card must not show ("Fixture
+Windows node"), the child session "Prepare
+fixture notes", the people Fixture Owner, Fixture Main and Fixture Research, a
+running "Gateway worker" and a completed "Workspace indexer" process, and the
+assistant outputs "Session notes.txt" and "Run summary.txt". Its first
+`sessions.diff` fails as unavailable. After the card reopens, the diff reports
+computing twice, then 8 additions and 2 deletions. An "Unrelated session brief"
+automation belongs to another session and must stay hidden; a session-bound job
+with another execution owner stays visible. Section loads are read-only; the
+explicit progress refresh/clear controls exercise guarded Gateway writes.
+Child rows are classified subagents whose `spawnedBy` and `parentSessionKey`
+name the main session, as a Gateway spawn records them. A running "Fixture
+companion" is spawned by the main session but is not a subagent, so the card
+must still count 2 Working. Like the Gateway, an unbounded `sessions.list`
+returns 100 rows.
+The mounted proof also creates 105 additional children, so the oldest can only
+arrive through the paged roster read. It verifies that the last row from the
+second `sessions.list` page appears in the Subagents tab, checks that the
+summary counts start after the whole avatar stack, and saves
+`session-details-all-subagents.png`. Browse it with:
+
+```powershell
+.\scripts\run-gateway-fixture.ps1 -AppPath $app -Scenario session-details
+```
+
+`SessionDetails_TitleBarToggleDocksWideFloatsNarrowAndDismisses` opens chat at
+1600 by 900 DIPs, where the card docks by default. After the failed diff read,
+Environment shows the branch without counts, an error or **Try again**. A
+title-bar click hides the docked card and a second click restores it; the
+reopened card polls the computing diff until four `sessions.diff` requests in
+total produce the summary. Docked and floating cards must start below the
+title-bar toggle. The test checks the environment, subagent, task progress,
+People, process and automation rows, the progress refresh and clear actions,
+and that the completed process and unrelated automation are absent. At 1000 by
+900 the opened card floats above the composer and the Subagents pill, and a
+composer click dismisses it; after reopening, Escape from a section header
+closes it and returns focus to the toggle. Reopened with its outputs expanded,
+the taller card still ends above the pill. Finally an output opens its
+session-bound preview through `artifacts.download` in the side panel; with the
+panel open, the toggle must sit left of the panel and still close and reopen
+the card by native click. The subagent summary then
+opens the paged Subagents tab.
+With screenshots on it saves, in order, `session-details-toggled-off.png`,
+`session-details-docked.png`, `session-details-progress.png`,
+`session-details-lower.png`, `session-details-floating.png`,
+`session-details-artifact-preview.png` and `session-details-all-subagents.png`.
+Toggle and outside clicks use native
+pointer input, because UI Automation Toggle would bypass the title-bar hit
+target and the outside-press handler, and Escape is a native key press. The
+fixture UI opt-in enables that input; the test is not in the keyboard-proof
+category. Clicks first confirm that the owned target is foreground and under
+the pointer, and key presses refuse a background window, held modifiers or Caps
+Lock. Run only with exclusive desktop access:
+
+```powershell
+$env:OPENCLAW_RUN_GATEWAY_FIXTURE_UI = '1'
+$env:OPENCLAW_GATEWAY_FIXTURE_APP = (Resolve-Path $app).Path
+$env:OPENCLAW_GATEWAY_FIXTURE_ARTIFACTS = Join-Path (Get-Location) 'artifacts\session-details-proof'
+$env:OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS = '1'
+$env:OPENCLAW_REPO_ROOT = (Get-Location).Path
+dotnet test .\tests\OpenClaw.Tray.UITests\OpenClaw.Tray.UITests.csproj -r win-arm64 -p:Platform=ARM64 -p:DevBuild=false --filter 'FullyQualifiedName~GatewayFixtureUiTests.SessionDetails_' --logger 'console;verbosity=normal'
+```
+
+On x64 use `-r win-x64 -p:Platform=x64`. CI fixture UI shard A runs this case
+with screenshots. `ChatSessionDetailsReaderTests` cover the reader's error
+classification and diff polling without a desktop. This proves the app/fixture
+wire path, not a production Gateway.
+
 ## Systems inventory proof
 
 The `systems-inventory` and `systems-empty` scenarios back the native Systems
@@ -1331,6 +1403,22 @@ and identities. It never copies installed settings, pairings or chat caches.
 The child receives its own environment rather than changing the caller's
 environment. All inherited `OPENCLAW_*` overrides are removed before the
 explicit fixture environment is supplied.
+
+By default, the Diagnostics identity fixture checks displayed values and
+disabled states only. It does not invoke copy actions or touch the clipboard,
+so it is safe on a shared desktop. Copy actions and exact clipboard-value proof
+are enabled by
+`OPENCLAW_RUN_ISOLATED_CLIPBOARD_PROOF=1` only in GitHub-hosted fixture shard A.
+The test also requires `GITHUB_ACTIONS=true` and
+`RUNNER_ENVIRONMENT=github-hosted`; never opt in on a shared desktop. These
+scenarios disable automatic screenshots, including failure captures, so identity
+values do not enter CI artifacts.
+
+When the identity writer is busy, Diagnostics retries up to 20 times per refresh
+at 250 ms intervals by default. The app accepts
+`OPENCLAW_DIAGNOSTICS_IDENTITY_RETRY_MS` to override the interval, capped at
+1,000 ms; fixture apps
+strip inherited overrides and use the default.
 
 The important controls are:
 

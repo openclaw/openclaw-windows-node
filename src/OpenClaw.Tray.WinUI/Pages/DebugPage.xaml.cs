@@ -14,7 +14,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
@@ -39,9 +38,20 @@ namespace OpenClawTray.Pages;
 public sealed partial class DebugPage : Page
 {
     private const double CompactLayoutWidth = 720;
+    private const int IdentityRetryLimit = 20;
+    private const string IdentityRetryIntervalVariable = "OPENCLAW_DIAGNOSTICS_IDENTITY_RETRY_MS";
+    private const int MaxIdentityRetryIntervalMilliseconds = 1000;
+    private static readonly TimeSpan IdentityRetryInterval =
+        int.TryParse(Environment.GetEnvironmentVariable(IdentityRetryIntervalVariable), out var retryMilliseconds)
+            && retryMilliseconds > 0
+            ? TimeSpan.FromMilliseconds(Math.Min(retryMilliseconds, MaxIdentityRetryIntervalMilliseconds))
+            : TimeSpan.FromMilliseconds(250);
     private static App CurrentApp => (App)Microsoft.UI.Xaml.Application.Current!;
 
     private AppState? _appState;
+    private GatewayRegistry? _identityRegistry;
+    private readonly DispatcherTimer _identityRetryTimer = new() { Interval = IdentityRetryInterval };
+    private int _identityRetryCount;
     private bool _suppressOverrideChange;
     private bool _suppressOpenTelemetryEndpointChange;
 
@@ -53,7 +63,6 @@ public sealed partial class DebugPage : Page
 
     private static readonly string LocalAppData = AppIdentity.ResolveLocalDataDirectory();
     private static readonly string LogPath = Path.Combine(LocalAppData, "openclaw-tray.log");
-    private static readonly string DeviceKeyPath = Path.Combine(LocalAppData, "device-key-ed25519.json");
 
     // Brushes for the colored log rendering. Use SystemFill* theme
     // tokens (per docs/design/tokens.md) so the colors track
@@ -91,10 +100,14 @@ public sealed partial class DebugPage : Page
     public DebugPage()
     {
         InitializeComponent();
+        _identityRetryTimer.Tick += OnIdentityRetry;
         SizeChanged += OnLayoutSizeChanged;
         Unloaded += (_, _) =>
         {
             if (_appState != null) _appState.PropertyChanged -= OnAppStateChanged;
+            if (_identityRegistry != null) _identityRegistry.Changed -= OnIdentityRegistryChanged;
+            _identityRegistry = null;
+            _identityRetryTimer.Stop();
             CurrentApp.SettingsChanged -= OnSettingsChanged;
             StopCopyFeedbackTimer();
         };
@@ -120,10 +133,13 @@ public sealed partial class DebugPage : Page
         // and Initialize() runs twice on the same instance. Mirrors
         // SessionsPage.xaml.cs:34 (Hanselman v2 review #3).
         if (_appState != null) _appState.PropertyChanged -= OnAppStateChanged;
+        if (_identityRegistry != null) _identityRegistry.Changed -= OnIdentityRegistryChanged;
         CurrentApp.SettingsChanged -= OnSettingsChanged;
 
         _appState = CurrentApp.AppState!;
         if (_appState != null) _appState.PropertyChanged += OnAppStateChanged;
+        _identityRegistry = CurrentApp.Registry;
+        if (_identityRegistry != null) _identityRegistry.Changed += OnIdentityRegistryChanged;
         // Listen for Settings → Save round-trips so the gateway URL in
         // the status row updates without waiting for a Status flip
         // (per docs/DATA_FLOW_ARCHITECTURE.md reactive-by-default ethos).
@@ -143,6 +159,8 @@ public sealed partial class DebugPage : Page
             case nameof(AppState.GatewaySelf):
                 UpdateConnectionStatus();
                 UpdateGatewayDoctorCard();
+                if (_identityRegistry != null)
+                    LoadDeviceIdentity();
                 break;
         }
     }
@@ -152,6 +170,15 @@ public sealed partial class DebugPage : Page
         UpdateConnectionStatus();
         UpdateGatewayDoctorCard();
         LoadOpenTelemetryEndpoint();
+    }
+
+    private void OnIdentityRegistryChanged(object? sender, GatewayRegistryChangedEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (ReferenceEquals(sender, _identityRegistry))
+                LoadDeviceIdentity();
+        });
     }
 
     /// <summary>
@@ -175,6 +202,9 @@ public sealed partial class DebugPage : Page
         _detailMode = DetailMode.None;
         _detailGeneration++;
         StopCopyFeedbackTimer();
+        if (_identityRegistry != null) _identityRegistry.Changed -= OnIdentityRegistryChanged;
+        _identityRegistry = null;
+        _identityRetryTimer.Stop();
     }
 
     private void UpdateConnectionStatus()
@@ -579,11 +609,22 @@ public sealed partial class DebugPage : Page
     private DispatcherTimer? _copyFeedbackTimer;
     private static readonly TimeSpan CopyFeedbackDuration = TimeSpan.FromSeconds(2.5);
 
-    private void ShowCopyFeedback(string label)
+    private void ShowCopyFeedback(string label, bool copied = true, string? failureMessage = null)
     {
+        if (!copied)
+        {
+            StopCopyFeedbackTimer();
+            CopyFeedbackInfoBar.IsOpen = false;
+            CopyErrorInfoBar.Title = LocalizationHelper.GetString("Chat_Copy_Failed");
+            CopyErrorInfoBar.Message = failureMessage
+                ?? LocalizationHelper.Format("DebugPage_ClipboardUnavailableRetryFormat", label);
+            CopyErrorInfoBar.IsOpen = true;
+            return;
+        }
+
+        CopyErrorInfoBar.IsOpen = false;
         CopyFeedbackInfoBar.Message = LocalizationHelper.Format("DebugPage_CopyFeedbackFormat", label);
         CopyFeedbackInfoBar.IsOpen = true;
-
         if (_copyFeedbackTimer == null)
         {
             _copyFeedbackTimer = new DispatcherTimer { Interval = CopyFeedbackDuration };
@@ -621,61 +662,95 @@ public sealed partial class DebugPage : Page
 
     // ── Device identity ──────────────────────────────────────────────
 
-    private void LoadDeviceIdentity()
+    private void OnDeviceIdentityExpanded(object? sender, EventArgs e)
     {
+        if (_identityRegistry != null)
+            LoadDeviceIdentity();
+    }
+
+    private void OnIdentityRetry(object? sender, object e)
+    {
+        _identityRetryTimer.Stop();
+        if (_identityRegistry != null)
+            LoadDeviceIdentity(isRetry: true);
+    }
+
+    private void LoadDeviceIdentity(bool isRetry = false)
+    {
+        _identityRetryTimer.Stop();
+        // A new connection, registry, or user refresh starts a separate bounded retry.
+        if (!isRetry)
+            _identityRetryCount = 0;
+        DeviceIdText.Tag = null;
+        PublicKeyText.Tag = null;
+        var busy = false;
         try
         {
-            if (File.Exists(DeviceKeyPath))
+            var registry = _identityRegistry;
+            var active = registry?.GetActive();
+            if (registry == null || string.IsNullOrEmpty(active?.Id))
             {
-                var json = File.ReadAllText(DeviceKeyPath);
-                using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.TryGetProperty("deviceId", out var id))
-                {
-                    var deviceId = id.GetString() ?? "Unknown";
-                    DeviceIdText.Text = deviceId.Length > 24
-                        ? string.Concat(deviceId.AsSpan(0, 16), "…", deviceId.AsSpan(deviceId.Length - 6))
-                        : deviceId;
-                    DeviceIdText.Tag = deviceId;
-                }
-                else
-                {
-                    DeviceIdText.Text = "Not found";
-                }
-
-                if (doc.RootElement.TryGetProperty("publicKey", out var pk))
-                {
-                    var pkText = pk.GetString() ?? "Unknown";
-                    PublicKeyText.Text = pkText;
-                    PublicKeyText.Tag = pkText;
-                }
-                else
-                {
-                    PublicKeyText.Text = "Not found";
-                }
-            }
-            else
-            {
-                DeviceIdText.Text = "No device key file";
+                DeviceIdText.Text = LocalizationHelper.GetString("DebugPage_DeviceIdentityMissing");
                 PublicKeyText.Text = "—";
+                return;
             }
+
+            if (!DiagnosticsDeviceIdentity.TryReadCopyFields(registry.GetIdentityDirectory(active.Id), out var fields))
+            {
+                busy = true;
+                DeviceIdText.Text = LocalizationHelper.GetString("V2_Progress_TryAgain");
+                PublicKeyText.Text = LocalizationHelper.GetString("V2_Progress_TryAgain");
+                if (_identityRetryCount < IdentityRetryLimit)
+                {
+                    _identityRetryCount++;
+                    _identityRetryTimer.Start();
+                }
+                return;
+            }
+            DeviceIdText.Tag = fields.DeviceId;
+            DeviceIdText.Text = DiagnosticsDeviceIdentity.Shorten(fields.DeviceId);
+            PublicKeyText.Text = fields.PublicKey;
+            PublicKeyText.Tag = fields.PublicKey;
         }
-        catch (Exception ex)
+        catch (DeviceIdentityLoadException ex) when (ex.InnerException is FileNotFoundException or DirectoryNotFoundException)
         {
-            DeviceIdText.Text = $"Error: {ex.Message}";
+            DeviceIdText.Text = LocalizationHelper.GetString("DebugPage_DeviceIdentityMissing");
             PublicKeyText.Text = "—";
+        }
+        catch (Exception ex) when (ex is DeviceIdentityLoadException or IOException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException
+            or System.Threading.WaitHandleCannotBeOpenedException)
+        {
+            var inner = ex.InnerException;
+            Logger.Warn($"Diagnostics identity read failed ({ex.GetType().Name}, 0x{ex.HResult:X8}"
+                + (inner is null ? ")." : $"; inner {inner.GetType().Name}, 0x{inner.HResult:X8})."));
+            DeviceIdText.Text = LocalizationHelper.GetString("DebugPage_DeviceIdentityError");
+            PublicKeyText.Text = "—";
+        }
+        finally
+        {
+            DeviceIdCard.IsEnabled = busy || DeviceIdText.Tag is string;
+            PublicKeyCard.IsEnabled = busy || PublicKeyText.Tag is string;
         }
     }
 
     private void OnCopyDeviceId(object sender, RoutedEventArgs e)
-    {
-        var full = DeviceIdText.Tag as string ?? DeviceIdText.Text ?? string.Empty;
-        ClipboardHelper.CopyText(full);
-    }
+        => CopyIdentityField(LocalizationHelper.GetString("DiagnosticsPage_Card_DeviceId.Header"), DeviceIdText);
 
     private void OnCopyPublicKey(object sender, RoutedEventArgs e)
+        => CopyIdentityField(LocalizationHelper.GetString("DiagnosticsPage_Card_PublicKey.Header"), PublicKeyText);
+
+    private void CopyIdentityField(string label, TextBlock value)
     {
-        var full = PublicKeyText.Tag as string ?? PublicKeyText.Text ?? string.Empty;
-        ClipboardHelper.CopyText(full);
+        if (_identityRegistry == null) return;
+        LoadDeviceIdentity();
+        if (value.Tag is not string full)
+        {
+            ShowCopyFeedback(label, copied: false,
+                failureMessage: LocalizationHelper.Format("DebugPage_CopyFailedRetryFormat", label));
+            return;
+        }
+        ShowCopyFeedback(label, ClipboardHelper.TryCopyText(full));
     }
 
     // ── Section 3: Developer tools ───────────────────────────────────

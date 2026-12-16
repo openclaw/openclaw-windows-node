@@ -297,6 +297,104 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.False(configured.GetProperty("thinkingLevelMap").TryGetProperty("high", out _));
     }
 
+    private static LocalAiResolvedInstall Qwen4Install()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        var manifest = ValidManifest() with
+        {
+            ModelCatalogId = model.Id,
+            ModelAlias = model.Id,
+            ModelAsset = new LocalAiAssetReceipt
+            {
+                FileName = Path.GetFileName(model.Weights.RelativePath),
+                SourceUrl = model.Weights.DownloadUri.AbsoluteUri,
+                SizeBytes = model.Weights.SizeBytes,
+                Sha256 = model.Weights.Sha256.Value,
+            },
+        };
+        return new LocalAiResolvedInstall(manifest, "llama-server", "model.gguf",
+            new Uri("http://127.0.0.1:28765/v1"));
+    }
+
+    [Fact]
+    public void Qwen4Provider_SendsOnlyTheEffortsItsTemplateAccepts()
+    {
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildProviderJson(Qwen4Install()));
+        JsonElement configured = provider.RootElement.GetProperty("models")[0];
+        JsonElement compat = configured.GetProperty("compat");
+        Assert.Equal(new[] { "none", "low", "high", "xhigh" },
+            compat.GetProperty("supportedReasoningEfforts").EnumerateArray().Select(value => value.GetString()).ToArray());
+        Assert.Equal("none", compat.GetProperty("reasoningEffortMap").GetProperty("off").GetString());
+        JsonElement levels = configured.GetProperty("thinkingLevelMap");
+        Assert.Equal(JsonValueKind.Null, levels.GetProperty("minimal").ValueKind);
+        Assert.Equal("high", levels.GetProperty("medium").GetString());
+        Assert.False(levels.TryGetProperty("off", out _));
+        Assert.False(levels.TryGetProperty("high", out _));
+    }
+
+    [Fact]
+    public void Qwen4LegacyProvider_DisablesReasoningEffortWithoutLevelMapping()
+    {
+        using JsonDocument provider = JsonDocument.Parse(LocalAiGatewayProviderDefinition.BuildLegacyProviderJson(Qwen4Install()));
+        JsonElement model = provider.RootElement.GetProperty("models")[0];
+        JsonElement compat = model.GetProperty("compat");
+        Assert.False(compat.GetProperty("supportsReasoningEffort").GetBoolean());
+        Assert.False(model.TryGetProperty("thinkingLevelMap", out _));
+    }
+
+    // Inkling 2 Mini's preset carries NVIDIA's recipe flags; backend-sampling and image-max-tokens
+    // are written only for recipes that set them.
+    [Theory]
+    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 65536, 512, "256")]
+    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 131072, 256, null)]
+    public void Inkling2MiniPreset_UsesTheRecipeLaunchSettings(string modelId, int context, int batch, string? imageMaxTokens)
+    {
+        using var temp = new TempDirectory("inkling2-preset-");
+        var paths = new LocalAiPaths(temp.Path);
+        LocalModelInfo model = LocalModelCatalog.Find(modelId)!;
+        ImmutableArray<PinnedArtifact> additional = LocalModelCatalog.AdditionalArtifacts(model);
+        var source = (HuggingFaceRevisionSource)model.Weights.Source;
+        string cache = temp.Combine("hf");
+        string Snapshot(PinnedArtifact artifact)
+        {
+            var origin = (HuggingFaceRevisionSource)artifact.Source;
+            Assert.True(HuggingFaceHubCache.TryGetSnapshotPaths(cache, origin.RepositoryId, origin.RevisionSha,
+                artifact.RelativePath, out var path, out _, out var error), error);
+            return path;
+        }
+        static LocalAiAssetReceipt Receipt(PinnedArtifact artifact) => new()
+        {
+            FileName = Path.GetFileName(artifact.RelativePath), SourceUrl = artifact.DownloadUri.AbsoluteUri,
+            SizeBytes = artifact.SizeBytes, Sha256 = artifact.Sha256.Value,
+        };
+        LocalAiResolvedInstall install = new LocalAiManifestStore(paths).ResolveAndValidate(ValidManifest() with
+        {
+            SchemaVersion = LocalAiInstallManifest.AdditionalAssetsSchemaVersion,
+            ModelCatalogId = model.Id, ModelAlias = model.Id, ModelId = source.RepositoryId + "@" + source.RevisionSha,
+            ModelPath = Path.Combine("models", model.Weights.RelativePath), ModelAsset = Receipt(model.Weights),
+            ModelCacheRoot = cache, CachedModelPath = Snapshot(model.Weights),
+            AdditionalModelAssets = additional.Select(Receipt).ToImmutableArray(),
+            AdditionalModelPaths = additional.Select(Snapshot).ToImmutableArray(),
+            ContextLength = context,
+        });
+
+        string[] preset = LlamaServerRouterConfiguration.Build(paths, install).PresetContent.Split(Environment.NewLine);
+
+        Assert.Contains($"mmproj = {install.Manifest.AdditionalModelPathsOrEmpty[^1]}", preset);
+        Assert.Contains($"ctx-size = {context}", preset);
+        Assert.Contains("cache-type-k = q8_0", preset);
+        Assert.Contains("cache-type-v = q8_0", preset);
+        Assert.Contains($"batch-size = {batch}", preset);
+        Assert.Contains("ubatch-size = 256", preset);
+        Assert.Contains("cache-ram = 0", preset);
+        Assert.Contains("ctx-checkpoints = 1", preset);
+        Assert.Contains("backend-sampling = true", preset);
+        if (imageMaxTokens is null)
+            Assert.DoesNotContain(preset, line => line.StartsWith("image-max-tokens", StringComparison.Ordinal));
+        else
+            Assert.Contains($"image-max-tokens = {imageMaxTokens}", preset);
+    }
+
     [Fact]
     public async Task Manifest_OmitsLegacyHardwareProfileIdFromNewWrites()
     {

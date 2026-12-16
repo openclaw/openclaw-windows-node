@@ -1,3 +1,5 @@
+using OpenClaw.Connection.NativeGateway;
+
 namespace OpenClaw.Connection;
 
 public enum GatewayProtocolCompatibilityRole
@@ -62,6 +64,8 @@ public sealed record GatewayConnectionSnapshot
     public string? GatewayId { get; init; }
     public string? GatewayUrl { get; init; }
     public string? GatewayName { get; init; }
+    public NativeGatewayMaintenanceNotice? GatewayMaintenance { get; init; }
+    public NativeGatewayRecoveryCapabilities? GatewayRecoveryCapabilities { get; init; }
 
     // ─── Derived ───
     public OpenClaw.Shared.GatewayProtocolCompatibility ProtocolCompatibility { get; init; } =

@@ -306,7 +306,7 @@ public sealed class VerifyLocalAiGpuLoadStep : SetupStep
             ValidateCudaModulePath(install.ExecutablePath, evidence.CudaModulePath);
             long minimumDelta = Math.Max(
                 512L * 1024 * 1024,
-                LocalModelCatalog.TotalDownloadSizeBytes(plan.Model) / 2);
+                LocalModelCatalog.GpuResidentSizeBytes(plan.Model) / 2);
             if (!HasRequiredGpuLoadEvidence(evidence, minimumDelta))
             {
                 throw new InvalidDataException(

@@ -9,8 +9,8 @@ namespace OpenClaw.TestSupport.Gateway;
 
 /// <summary>
 /// Synthetic session dashboards for the <c>dashboards</c> fixture scenario:
-/// dashboard <c>sessions.list</c> rows, <c>board.get</c> snapshots with
-/// read-only <c>progressCard.get</c> data,
+/// dashboard <c>sessions.list</c> rows, <c>board.get</c> snapshots, and
+/// revision-guarded progress-card actions,
 /// minted view tickets, ticketed widget documents on the Gateway origin, and
 /// a sandbox proxy on a separate loopback port that follows the Gateway's
 /// <c>/mcp-app-sandbox</c> handshake. No real board or capability is touched.
@@ -26,15 +26,23 @@ public sealed class FixtureBoards
     public const string SandboxPath = "/mcp-app-sandbox";
     public const int TicketTtlMs = 20 * 60_000;
 
-    public static readonly string[] Methods = ["board.get", "progressCard.get"];
+    public static readonly string[] Methods = ["board.get", "progressCard.get", "progressCard.refresh", "progressCard.put"];
     public static readonly string[] Events = ["board.changed", "board.command", "progressCard.changed"];
 
     // Relative to the run so gallery cards show recent relative times; never part of the scenario hash.
     private static readonly long s_now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 60_000 * 60_000;
     private readonly ConcurrentDictionary<string, (string SessionKey, string Name)> _tickets = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ProgressCardDefinition> _progressCards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProgressRefreshReceipt> _refreshReceipts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProgressRefreshReceipt> _pendingRefreshes = new(StringComparer.Ordinal);
+    private readonly object _refreshGate = new();
+    private readonly ConcurrentQueue<string> _refreshIdempotencyKeys = new();
     private readonly Dictionary<string, BoardDefinition> _boards;
     private int _documentRequests;
+    private int _refreshCalls;
+    private int _dropNextRefreshAcknowledgment;
+    private int _failNextRefreshTerminal;
+    private int _lastClearExpectedRevision = -1;
 
     public FixtureBoards()
     {
@@ -43,6 +51,9 @@ public sealed class FixtureBoards
             [OpsSessionKey] = OpsBoard(),
             [ReleaseSessionKey] = ReleaseBoard(),
             [ResearchSessionKey] = ResearchBoard(),
+            [ProgressSessionKey] = new BoardDefinition(
+                OpsRow(ProgressSessionKey, "main", "Fixture: session details", "fixture-owner", "Fixture Owner", s_now, "idle", "Session details fixture."),
+                [], []),
             [EmptySessionKey] = new BoardDefinition(
                 OpsRow(EmptySessionKey, "main", "Fixture: empty board", "fixture-owner", "Fixture Owner", s_now - 86_400_000, "idle", "Nothing pinned yet."),
                 [new Tab("main", "Main", 0)], []),
@@ -68,6 +79,55 @@ public sealed class FixtureBoards
     public Func<CancellationToken, Task>? BeforeSandboxResponse { get; set; }
 
     public int DocumentRequests => Volatile.Read(ref _documentRequests);
+
+    public int RefreshCalls => Volatile.Read(ref _refreshCalls);
+
+    public string? LastRefreshIdempotencyKey { get; private set; }
+
+    public IReadOnlyList<string> RefreshIdempotencyKeys => _refreshIdempotencyKeys.ToArray();
+
+    public IReadOnlyList<string> PendingRefreshIdempotencyKeys
+    {
+        get { lock (_refreshGate) return _pendingRefreshes.Keys.ToArray(); }
+    }
+
+    public int? LastClearExpectedRevision
+    {
+        get
+        {
+            var value = Volatile.Read(ref _lastClearExpectedRevision);
+            return value < 0 ? null : value;
+        }
+    }
+
+    public bool DropNextRefreshAcknowledgment
+    {
+        get => Volatile.Read(ref _dropNextRefreshAcknowledgment) != 0;
+        set => Volatile.Write(ref _dropNextRefreshAcknowledgment, value ? 1 : 0);
+    }
+
+    public bool FailNextRefreshTerminal
+    {
+        get => Volatile.Read(ref _failNextRefreshTerminal) != 0;
+        set => Volatile.Write(ref _failNextRefreshTerminal, value ? 1 : 0);
+    }
+
+    public (string SessionKey, int Revision) CompleteProgressRefresh(string sessionKey)
+    {
+        lock (_refreshGate)
+        {
+            var pending = _pendingRefreshes.FirstOrDefault(item =>
+                string.Equals(item.Value.SessionKey, sessionKey, StringComparison.Ordinal));
+            if (pending.Key is null)
+                throw new InvalidOperationException("No accepted progress refresh is pending for this session.");
+            _pendingRefreshes.Remove(pending.Key);
+            var previous = _progressCards.TryGetValue(sessionKey, out var card) ? card : null;
+            var revision = checked((previous?.Revision ?? 0) + 1);
+            _progressCards[sessionKey] = new(revision, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                previous?.Markdown ?? "", previous?.Steps ?? []);
+            return (sessionKey, revision);
+        }
+    }
 
     /// <summary>Revokes one synthetic ticket before its next HTTP use.</summary>
     public bool RevokeViewTicket(string ticket) => _tickets.TryRemove(ticket, out _);
@@ -107,7 +167,8 @@ public sealed class FixtureBoards
         var agent = GatewayScenario.OptionalString(p, "agentId");
         var limit = GatewayScenario.PositiveInt(p, "limit", int.MaxValue);
         var offset = p.TryGetProperty("offset", out var o) && o.ValueKind == JsonValueKind.Number ? o.GetInt32() : 0;
-        var rows = _boards.Values.Select(board => board.Row)
+        var rows = _boards.Values.Where(board => board.Tabs.Length > 0 || board.Widgets.Length > 0)
+            .Select(board => board.Row)
             .Where(row => agent is null || row["agentId"]!.GetValue<string>() == agent)
             .OrderByDescending(row => row["updatedAt"]!.GetValue<long>())
             .ToArray();
@@ -164,11 +225,7 @@ public sealed class FixtureBoards
     public object GetProgressCard(JsonElement p)
     {
         GatewayScenario.ValidateProperties(p, "sessionKey", "agentId");
-        var requested = GatewayScenario.RequiredString(p, "sessionKey").Trim();
-        var agent = (GatewayScenario.OptionalString(p, "agentId") ?? "main").Trim().ToLowerInvariant();
-        var sessionKey = requested.StartsWith("agent:", StringComparison.OrdinalIgnoreCase)
-            ? requested.ToLowerInvariant()
-            : $"agent:{agent}:{requested.ToLowerInvariant()}";
+        var sessionKey = ResolveProgressSessionKey(p);
         if (!_progressCards.TryGetValue(sessionKey, out var card))
             return new { card = (object?)null };
         return new
@@ -182,6 +239,83 @@ public sealed class FixtureBoards
                 steps = card.Steps.Select(step => new { step = step.Text, status = step.Status }).ToArray(),
             },
         };
+    }
+
+    public object RefreshProgressCard(JsonElement p)
+    {
+        GatewayScenario.ValidateProperties(p, "sessionKey", "agentId", "idempotencyKey");
+        var sessionKey = ResolveProgressSessionKey(p);
+        var idempotencyKey = GatewayScenario.RequiredString(p, "idempotencyKey").Trim();
+        if (idempotencyKey.Length is 0 or > 256)
+            throw new FixtureRequestException("INVALID_PARAMS", "invalid progress-card idempotency key");
+
+        ProgressRefreshReceipt receipt;
+        lock (_refreshGate)
+        {
+            if (!_refreshReceipts.TryGetValue(idempotencyKey, out receipt!))
+            {
+                var previous = _progressCards.TryGetValue(sessionKey, out var card) ? card : null;
+                var revision = previous?.Revision ?? 0;
+                receipt = new(sessionKey, "fixture-progress-refresh:" + idempotencyKey, revision);
+                _refreshReceipts.Add(idempotencyKey, receipt);
+                _pendingRefreshes.Add(idempotencyKey, receipt);
+            }
+            else if (!string.Equals(receipt.SessionKey, sessionKey, StringComparison.Ordinal))
+            {
+                throw new FixtureRequestException("INVALID_PARAMS", "progress-card idempotency key reused for another session");
+            }
+        }
+        // Count only after the receipt is recorded, so a test that sees the count also sees the pending key.
+        LastRefreshIdempotencyKey = idempotencyKey;
+        _refreshIdempotencyKeys.Enqueue(idempotencyKey);
+        Interlocked.Increment(ref _refreshCalls);
+
+        if (Interlocked.Exchange(ref _dropNextRefreshAcknowledgment, 0) != 0)
+            throw new FixtureRequestException("UNAVAILABLE", "Synthetic refresh acknowledgment loss after acceptance.");
+        if (Interlocked.Exchange(ref _failNextRefreshTerminal, 0) != 0)
+        {
+            lock (_refreshGate)
+                _pendingRefreshes.Remove(idempotencyKey);
+            throw new FixtureRequestException("UNAVAILABLE", "Refresh completed without updating the card.",
+                detailCode: "PROGRESS_CARD_REFRESH_TERMINAL");
+        }
+        return new { runId = receipt.RunId, status = "accepted", revision = receipt.Revision };
+    }
+
+    public object ClearProgressCard(JsonElement p)
+    {
+        GatewayScenario.ValidateProperties(p, "sessionKey", "agentId", "expectedRevision");
+        var sessionKey = ResolveProgressSessionKey(p);
+        var expectedRevision = GatewayScenario.PositiveInt(p, "expectedRevision", int.MaxValue);
+        Volatile.Write(ref _lastClearExpectedRevision, expectedRevision);
+        if (_progressCards.TryGetValue(sessionKey, out var card))
+        {
+            if (card.Revision != expectedRevision)
+                return ProgressCardResponse(sessionKey, card);
+            _progressCards.TryRemove(sessionKey, out _);
+        }
+        return new { card = (object?)null };
+    }
+
+    private static object ProgressCardResponse(string sessionKey, ProgressCardDefinition card) => new
+    {
+        card = new
+        {
+            sessionKey,
+            revision = card.Revision,
+            updatedAt = card.UpdatedAt,
+            markdown = card.Markdown,
+            steps = card.Steps.Select(step => new { step = step.Text, status = step.Status }).ToArray(),
+        },
+    };
+
+    private static string ResolveProgressSessionKey(JsonElement p)
+    {
+        var requested = GatewayScenario.RequiredString(p, "sessionKey").Trim();
+        var agent = (GatewayScenario.OptionalString(p, "agentId") ?? "main").Trim().ToLowerInvariant();
+        return requested.StartsWith("agent:", StringComparison.OrdinalIgnoreCase)
+            ? requested.ToLowerInvariant()
+            : $"agent:{agent}:{requested.ToLowerInvariant()}";
     }
 
     /// <summary>Serves a ticketed widget document; returns the HTTP status and body.</summary>
@@ -404,6 +538,7 @@ public sealed class FixtureBoards
     private sealed record Tab(string Id, string Title, int Position);
     private sealed record ProgressCardDefinition(int Revision, long UpdatedAt, string Markdown, ProgressStep[] Steps);
     private sealed record ProgressStep(string Text, string Status);
+    private sealed record ProgressRefreshReceipt(string SessionKey, string RunId, int Revision);
 
     private sealed record BoardDefinition(JsonObject Row, Tab[] Tabs, Widget[] Widgets)
     {

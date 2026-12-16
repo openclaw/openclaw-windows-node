@@ -481,16 +481,6 @@ public sealed partial class ConnectionStatusWindow : WindowEx
 
     // ── Timeline with colors ──
 
-    private void PrependTimelineRich(ConnectionDiagnosticEvent evt)
-    {
-        var para = CreateTimelineParagraph(evt);
-        TimelineRichText.Blocks.Insert(0, para);
-        while (TimelineRichText.Blocks.Count > 500)
-            TimelineRichText.Blocks.RemoveAt(TimelineRichText.Blocks.Count - 1);
-
-        _plainBuffer.Insert(0, FormatPlain(evt));
-    }
-
     private void AppendTimelineRich(ConnectionDiagnosticEvent evt)
     {
         TimelineRichText.Blocks.Add(CreateTimelineParagraph(evt));

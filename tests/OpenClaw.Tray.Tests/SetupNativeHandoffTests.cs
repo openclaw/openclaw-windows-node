@@ -322,6 +322,26 @@ public sealed class SetupNativeHandoffTests
     }
 
     [Fact]
+    public async Task ConfigurationWithdrawalReasonBlamesTheRevisionOnlyWhenItIsNotTheVerifiedOne()
+    {
+        var transport = new ReadinessTransport(Proof);
+        var binding = await SetupNativeReadyBinding.VerifyAsync(transport, Proof, CancellationToken.None);
+        static System.Text.Json.JsonElement Read(object config) => System.Text.Json.JsonSerializer.SerializeToElement(config);
+        var verified = Read(new { hash = transport.Hash, valid = true });
+        Assert.True(binding.ObserveConfiguration(verified));
+
+        // Another path, such as Open chat's own failed revision read, withdrew the proof without logging.
+        binding.Invalidate();
+        Assert.False(binding.ObserveConfiguration(verified));
+        Assert.Equal("readiness was already withdrawn; the Gateway configuration revision is unchanged",
+            SetupReadyObservation.ConfigurationInvalidationReason(binding, verified));
+
+        foreach (var unverified in new[] { Read(new { hash = "changed-revision" }), Read(new { valid = true }), Read(new { hash = 7 }) })
+            Assert.Equal("the Gateway configuration revision changed or could not be verified",
+                SetupReadyObservation.ConfigurationInvalidationReason(binding, unverified));
+    }
+
+    [Fact]
     public void ReadyObservationRequiresTheVerifiedModelEvenIfAnUnrelatedRuntimeWasCapturedAfterVerification()
     {
         var healthy = LocalAiRuntimeSnapshot.Initial(new Uri("http://127.0.0.1:9999"), DateTimeOffset.UnixEpoch) with

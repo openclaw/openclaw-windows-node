@@ -4,6 +4,7 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:presentation="using:OpenClawTray.Presentation"
       xmlns:controls="using:Microsoft.UI.Xaml.Controls"
+      xmlns:setup="using:OpenClaw.SetupEngine.UI.Controls"
       xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
       xmlns:helpers="using:OpenClawTray.Helpers">
 
@@ -46,6 +47,24 @@
     </Page.Resources>
 
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="24,4,24,0" Spacing="4">
+            <controls:InfoBar x:Name="CopyErrorInfoBar"
+                              IsOpen="False"
+                              IsClosable="True"
+                              Severity="Error"
+                              AutomationProperties.AutomationId="DiagnosticsCopyError"/>
+            <controls:InfoBar x:Uid="DebugPage_Copied" x:Name="CopyFeedbackInfoBar"
+                              IsOpen="False"
+                              IsClosable="False"
+                              Severity="Success"
+                              Title="Copied"
+                              AutomationProperties.AutomationId="DiagnosticsCopyFeedback"/>
+        </StackPanel>
 
         <!-- MainView and DetailView are siblings; we swap Visibility to
              navigate without losing this Page's instance (same pattern as
@@ -55,6 +74,7 @@
 
             <!-- ─── MAIN VIEW ─────────────────────────────────────────── -->
             <ScrollViewer x:Name="MainView"
+                          Grid.Row="1"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollMode="Disabled">
                 <Grid HorizontalAlignment="Stretch">
@@ -215,20 +235,6 @@
                         </toolkit:SettingsExpander.Items>
                     </toolkit:SettingsExpander>
 
-                    <!-- Transient "Copied to clipboard" feedback. Opens
-                         when any of the Copy* handlers fires, auto-
-                         dismisses ~2.5 s later via a DispatcherTimer.
-                         InfoBar with IsOpen=False does not consume any
-                         vertical layout space, so this is a no-op when
-                         idle. -->
-                    <controls:InfoBar x:Uid="DebugPage_Copied" x:Name="CopyFeedbackInfoBar"
-                                      IsOpen="False"
-                                      IsClosable="False"
-                                      Severity="Success"
-                                      Title="Copied"
-                                      Margin="0,4,0,0"
-                                      AutomationProperties.AutomationId="DiagnosticsCopyFeedback"/>
-
                     <!-- Inspect local diagnostics -->
                     <TextBlock x:Uid="DiagnosticsPage_Section_Inspect"
                                Text="Inspect local diagnostics"
@@ -261,35 +267,38 @@
 
                     <toolkit:SettingsExpander x:Uid="DiagnosticsPage_Expander_Identity"
                                               Header="Device identity"
-                                              Description="Local cryptographic identifiers for this device.">
+                                              Description="Local cryptographic identifiers for this device."
+                                              Expanded="OnDeviceIdentityExpanded">
                         <toolkit:SettingsExpander.HeaderIcon>
                             <FontIcon Glyph="{x:Bind helpers:FluentIconCatalog.Lock, Mode=OneTime}"
                                       FontFamily="{ThemeResource SymbolThemeFontFamily}"/>
                         </toolkit:SettingsExpander.HeaderIcon>
                         <toolkit:SettingsExpander.Items>
-                            <toolkit:SettingsCard x:Uid="DiagnosticsPage_Card_DeviceId"
-                                                  Header="Device ID"
-                                                  IsClickEnabled="True"
-                                                  Click="OnCopyDeviceId">
-                                <toolkit:SettingsCard.ActionIcon>
+                            <setup:SetupActionCard x:Uid="DiagnosticsPage_Card_DeviceId"
+                                                   x:Name="DeviceIdCard"
+                                                   Header="Device ID"
+                                                   IsClickEnabled="True"
+                                                   InvokeRequested="OnCopyDeviceId">
+                                <setup:SetupActionCard.ActionIcon>
                                     <FontIcon Glyph="{x:Bind helpers:FluentIconCatalog.Copy, Mode=OneTime}"
                                               FontFamily="{ThemeResource SymbolThemeFontFamily}"/>
-                                </toolkit:SettingsCard.ActionIcon>
+                                </setup:SetupActionCard.ActionIcon>
                                 <TextBlock x:Name="DeviceIdText"
                                            Text="—"
                                            FontFamily="Consolas"
                                            FontSize="12"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                            IsTextSelectionEnabled="True"/>
-                            </toolkit:SettingsCard>
-                            <toolkit:SettingsCard x:Uid="DiagnosticsPage_Card_PublicKey"
-                                                  Header="Public key"
-                                                  IsClickEnabled="True"
-                                                  Click="OnCopyPublicKey">
-                                <toolkit:SettingsCard.ActionIcon>
+                            </setup:SetupActionCard>
+                            <setup:SetupActionCard x:Uid="DiagnosticsPage_Card_PublicKey"
+                                                   x:Name="PublicKeyCard"
+                                                   Header="Public key"
+                                                   IsClickEnabled="True"
+                                                   InvokeRequested="OnCopyPublicKey">
+                                <setup:SetupActionCard.ActionIcon>
                                     <FontIcon Glyph="{x:Bind helpers:FluentIconCatalog.Copy, Mode=OneTime}"
                                               FontFamily="{ThemeResource SymbolThemeFontFamily}"/>
-                                </toolkit:SettingsCard.ActionIcon>
+                                </setup:SetupActionCard.ActionIcon>
                                 <TextBlock x:Name="PublicKeyText"
                                            Text="—"
                                            FontFamily="Consolas"
@@ -298,7 +307,7 @@
                                            IsTextSelectionEnabled="True"
                                            TextWrapping="Wrap"
                                            MaxWidth="520"/>
-                            </toolkit:SettingsCard>
+                            </setup:SetupActionCard>
                         </toolkit:SettingsExpander.Items>
                     </toolkit:SettingsExpander>
 
@@ -409,6 +418,7 @@
                  RichTextBlock (not a SettingsCard) because it's a content
                  reader, not a settings row. Layout mirrors MainView. -->
             <Grid x:Name="DetailView"
+                  Grid.Row="1"
                   Visibility="Collapsed"
                   HorizontalAlignment="Stretch">
                 <Grid presentation:PageContentLayout.IsEnabled="True"

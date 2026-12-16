@@ -86,6 +86,49 @@ public partial class OpenClawGatewayClient : IBoardGatewayClient
         return DashboardProtocol.ParseProgressCard(payload, target.WireKey);
     }
 
+    public async Task<BoardProgressCard?> GetProgressCardOnConnectionAsync(
+        ProgressCardTarget target,
+        long connectionEpoch,
+        int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = await SendResponseRequestAsync(
+            "progressCard.get", DashboardProtocol.BuildProgressCardParams(target),
+            timeoutMs, connectionEpoch, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return DashboardProtocol.ParseProgressCard(payload, target.WireKey);
+    }
+
+    public async Task<BoardProgressRefreshReceipt> RefreshProgressCardOnConnectionAsync(
+        ProgressCardTarget target,
+        string idempotencyKey,
+        long connectionEpoch,
+        int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = await SendResponseRequestAsync(
+            "progressCard.refresh",
+            DashboardProtocol.BuildProgressCardRefreshParams(target, idempotencyKey),
+            timeoutMs, connectionEpoch, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return DashboardProtocol.ParseProgressCardRefreshReceipt(payload);
+    }
+
+    public async Task<BoardProgressCard?> ClearProgressCardOnConnectionAsync(
+        ProgressCardTarget target,
+        int expectedRevision,
+        long connectionEpoch,
+        int timeoutMs = 15000,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = await SendResponseRequestAsync(
+            "progressCard.put",
+            DashboardProtocol.BuildProgressCardClearParams(target, expectedRevision),
+            timeoutMs, connectionEpoch, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return DashboardProtocol.ParseProgressCard(payload, target.WireKey);
+    }
+
     private void HandleBoardEvent(string eventType, JsonElement root)
     {
         if (!root.TryGetProperty("payload", out var payload))
