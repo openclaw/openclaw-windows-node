@@ -154,8 +154,24 @@ internal static class LegacyStartupDeviceToken
         }
     }
 
-    private static bool IdentityFileExists(string directory) =>
-        File.Exists(Path.Combine(directory, IdentityFileName));
+    // Only a missing path is absent, as in DeviceIdentityFileSystem, so an
+    // unreadable identity is still resolved and reported instead of skipped.
+    private static bool IdentityFileExists(string directory)
+    {
+        try
+        {
+            _ = File.GetAttributes(Path.Combine(directory, IdentityFileName));
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
 
     /// <summary>
     /// A stored device token is usable unless this directory was stamped for a

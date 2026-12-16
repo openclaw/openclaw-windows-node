@@ -185,6 +185,55 @@ public class LegacyStartupDeviceTokenTests : IDisposable
     }
 
     [Fact]
+    public void Prefer_UnreadableLegacyIdentityWithoutOtherCredential_ReportsTheLegacyFailure()
+    {
+        Directory.CreateDirectory(Path.Combine(_legacyDir, LegacyStartupDeviceToken.IdentityFileName));
+        var perGateway = DirectoryFor("gateway");
+        var record = RecordWithWeakerTokens() with { SharedGatewayToken = null, BootstrapToken = null };
+
+        var choice = LegacyStartupDeviceToken.Prefer(
+            _resolver.ResolveOperatorDetailed(record, perGateway),
+            record.Url,
+            record.Url,
+            perGateway,
+            _legacyDir,
+            dir => _resolver.ResolveOperatorDetailed(record, dir));
+
+        Assert.False(choice.Copied);
+        Assert.Null(choice.CopyError);
+        Assert.Equal(_legacyDir, choice.IdentityDirectory);
+        Assert.Null(choice.Resolution.Credential);
+        Assert.Equal(
+            GatewayCredentialResolutionStatus.Unreadable,
+            choice.Resolution.PrimaryStatus ?? choice.Resolution.Status);
+    }
+
+    [Fact]
+    public void Prefer_UnreadablePerGatewayIdentity_KeepsThatFailureAndDoesNotCopy()
+    {
+        WriteLegacyIdentity("paired-tok", null);
+        var perGateway = DirectoryFor("gateway");
+        Directory.CreateDirectory(Path.Combine(perGateway, LegacyStartupDeviceToken.IdentityFileName));
+        var record = RecordWithWeakerTokens() with { SharedGatewayToken = null, BootstrapToken = null };
+
+        var choice = LegacyStartupDeviceToken.Prefer(
+            _resolver.ResolveOperatorDetailed(record, perGateway),
+            record.Url,
+            record.Url,
+            perGateway,
+            _legacyDir,
+            dir => _resolver.ResolveOperatorDetailed(record, dir));
+
+        Assert.False(choice.Copied);
+        Assert.Null(choice.CopyError);
+        Assert.Equal(perGateway, choice.IdentityDirectory);
+        Assert.Null(choice.Resolution.Credential);
+        Assert.Equal(
+            GatewayCredentialResolutionStatus.Unreadable,
+            choice.Resolution.PrimaryStatus ?? choice.Resolution.Status);
+    }
+
+    [Fact]
     public void Prefer_DoesNotCopy_WhenGatewayUrlDiffers()
     {
         WriteLegacyIdentity("paired-tok", null);
