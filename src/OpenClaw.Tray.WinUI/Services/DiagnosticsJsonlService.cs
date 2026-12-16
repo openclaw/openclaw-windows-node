@@ -192,7 +192,6 @@ public static class DiagnosticsJsonlService
     }
 
 #if OPENCLAW_TRAY_TESTS
-    internal static object? SanitizeMetadataForTest(object? metadata) => SanitizeMetadata(metadata);
     internal static string FormatRecordLineForTest(string eventName, object metadata) => FormatRecordLine(eventName, metadata);
 #endif
 

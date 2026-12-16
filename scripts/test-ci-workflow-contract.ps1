@@ -1091,6 +1091,13 @@ if ($workflow -match '-UiShard\b') { throw 'CI must select fixture UI shards thr
 if ([regex]::Matches($workflow, '(?m)^\s+OPENCLAW_GATEWAY_FIXTURE_UI_SHARD:').Count -ne 2) {
     throw 'Exactly the two fixture jobs may select a fixture UI shard.'
 }
+Assert-Contains -Text $fixtureJob -Expected 'runs-on: windows-latest' `
+    -Message 'Clipboard proof requires the disposable GitHub-hosted fixture runner.'
+Assert-Contains -Text $fixtureStep -Expected "OPENCLAW_RUN_ISOLATED_CLIPBOARD_PROOF: '1'" `
+    -Message 'Fixture shard A must verify the synthetic Diagnostics clipboard values.'
+if ([regex]::Matches($workflow, '(?m)^\s+OPENCLAW_RUN_ISOLATED_CLIPBOARD_PROOF:').Count -ne 1) {
+    throw 'Only the GitHub-hosted fixture shard A may opt into clipboard content proof.'
+}
 $accessibilityStep = Get-StepBlock -Text $uiJob -Name "Run Accessibility Tests (Axe.Windows)"
 Assert-Contains -Text $accessibilityStep `
     -Expected "if: `${{ !cancelled() && steps.ui-build.outcome == 'success' && steps.ui-runtime.outcome == 'success' && steps.ui-desktop.outcome == 'success' }}" `

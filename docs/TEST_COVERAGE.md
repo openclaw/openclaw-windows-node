@@ -117,7 +117,10 @@ regressions use the same budget for their hang guards. The settings-coordinator 
 regressions follow the same rule (`OPENCLAW_TRAY_TEST_CONCURRENCY_TIMEOUT_SECONDS`,
 default 15 s). Each Windows PowerShell 5.1 uninstall-helper run is bounded by
 `OPENCLAW_UNINSTALL_SCRIPT_TEST_TIMEOUT_SECONDS` (default 120 s) because a
-cold 5.1 start on a loaded runner can exceed 30 s. The isolated wizard
+cold 5.1 start on a loaded runner can exceed 30 s. Each Kokoro download-ownership
+harness run starts a cold `pwsh` that compiles the extracted production methods with
+`Add-Type`, so it is bounded by `OPENCLAW_TEST_KOKORO_HARNESS_TIMEOUT_SECONDS`
+(default 120 s); on a loaded runner the first run exceeded the former 45 s limit. The isolated wizard
 console-tail regressions wait through the tail's real poll interval and retry
 backoff, so each step is bounded by `OPENCLAW_TRAY_TEST_WIZARD_TAIL_TIMEOUT_SECONDS`
 (default 30 s). The chat-readiness loopback regressions bound each exchange with

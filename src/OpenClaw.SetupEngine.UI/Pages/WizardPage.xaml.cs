@@ -51,6 +51,10 @@ public sealed partial class WizardPage : Page
     private readonly List<WizardOptionValue> _options = [];
     private volatile bool _expectedTerminalRestart;
     private readonly WizardAnswerGate _answerGate = new();
+    private readonly WizardFinalStepTracker _finalStepTracker = new();
+    private int _stepIndex;
+    private int _totalSteps;
+    private bool _stepHasOptions;
     // "More ▾" overflow toggle lives as a sibling of SelectOptions, so track it to remove between steps.
     private Button? _moreOptionsButton;
     // wizard.payload frames do not include plugin console output, so tail the gateway log inline.
@@ -172,6 +176,7 @@ public sealed partial class WizardPage : Page
 
             ClearConsoleBanner();
             _sessionId = "";
+            _finalStepTracker.ResetForNewSession();
             _wizardStepCount = 0;
             _progressPolls = 0;
             _totalProgressPolls = 0;
@@ -324,11 +329,17 @@ public sealed partial class WizardPage : Page
                     return;
                 }
                 var error = payload.TryGetProperty("error", out var err) ? err.ToString() : "";
-                if (!string.IsNullOrWhiteSpace(error) &&
-                    (_nativeSession is not null || !error.Contains("this.prompt is not a function", StringComparison.OrdinalIgnoreCase)))
+                if (_nativeSession is null && !string.IsNullOrWhiteSpace(error))
                 {
-                    ShowError(error);
-                    return;
+                    var decision = SetupWizardRunner.DecideTerminalWizardError(
+                        payloadIsTerminal: true, error, _finalStepTracker.AnsweredFinalStep);
+                    if (!decision.MarksWizardCompleted)
+                    {
+                        ShowError(error);
+                        return;
+                    }
+                    if (decision.LogWarning is { } warning)
+                        Trace.TraceWarning("{0}", SetupLogger.Sanitize(warning));
                 }
 
                 _nativeSession?.MarkWizardCompleted();
@@ -350,11 +361,14 @@ public sealed partial class WizardPage : Page
             var rawType = step.TryGetProperty("type", out var type) ? type.ToString() : "note";
             _stepType = string.IsNullOrWhiteSpace(rawType) ? "note" : rawType.Trim().ToLowerInvariant();
             var stepIndex = payload.TryGetProperty("stepIndex", out var indexProperty) && indexProperty.TryGetInt32(out var index) ? index : 0;
+            _stepIndex = stepIndex;
+            _totalSteps = payload.TryGetProperty("totalSteps", out var totalProperty) && totalProperty.TryGetInt32(out var total) ? total : 0;
             _sensitive = step.TryGetProperty("sensitive", out var sensitive) && sensitive.ValueKind == JsonValueKind.True;
             var title = step.TryGetProperty("title", out var titleProp) ? titleProp.ToString() : "";
             var message = WizardPayloadHelpers.ExtractStepMessage(step);
             var initial = step.TryGetProperty("initialValue", out var initialProp) ? initialProp : default;
             var hasOptions = StepHasOptions(step);
+            _stepHasOptions = hasOptions;
             _stepCategory = WizardStepClassifier.Categorize(_stepType, hasOptions);
 
             if (_stepCategory == WizardStepCategory.RequiresAnswer
@@ -401,6 +415,7 @@ public sealed partial class WizardPage : Page
                 if (generation != _operationGeneration || _errorState || _client == null)
                     return;
 
+                _finalStepTracker.RecordProgressAcknowledgement();
                 payload = await SendWizardRequestAsync(connection, generation,
                     "wizard.next",
                     WizardNextPayload.Acknowledge(_sessionId, _stepId),
@@ -465,6 +480,8 @@ public sealed partial class WizardPage : Page
                                 _stepType, onboarding.Answer!, WizardAnswerBuilder.ReadOptions(step))
                         }
                     };
+                _finalStepTracker.RecordAnsweredStep(
+                    _stepType, _stepId, title, hasOptions, stepIndex, _totalSteps);
                 payload = await SendWizardRequestAsync(connection, generation, "wizard.next", next,
                     timeoutMs: WizardTimeouts.ForStep(title, message, _stepId));
                 if (generation != _operationGeneration || _errorState)
@@ -777,36 +794,6 @@ public sealed partial class WizardPage : Page
         await SendCurrentAnswerAsync(skip: true);
     }
 
-    private async Task SendOptionValueAsync(string value)
-    {
-        var connection = _connection;
-        if (connection is null) return;
-        if (!_answerGate.TryBegin(out var answerLease))
-            return;
-
-        var generation = _operationGeneration;
-        try
-        {
-            SetBusy("Loading...");
-            ClearConsoleBanner();
-            var parameters = new { sessionId = _sessionId, answer = new { stepId = _stepId, value } };
-            var payload = await SendWizardRequestAsync(connection, generation, "wizard.next", parameters, timeoutMs: TimeoutForCurrentStep());
-            if (generation != _operationGeneration) return;
-            await ApplyPayloadAsync(payload);
-            ScrollActiveIntoView();
-        }
-        catch (Exception ex)
-        {
-            if (generation != _operationGeneration) return;
-            await EnterWizardErrorAsync(ex.Message);
-        }
-        finally
-        {
-            if (_answerGate.End(answerLease) && generation == _operationGeneration)
-                UpdateContinueState();
-        }
-    }
-
     private async Task ExpandMoreOptionsAsync(string moreValue, List<WizardOptionValue> previousSkipOptions)
     {
         var connection = _connection;
@@ -819,6 +806,8 @@ public sealed partial class WizardPage : Page
         try
         {
             var parameters = new { sessionId = _sessionId, answer = new { stepId = _stepId, value = moreValue } };
+            _finalStepTracker.RecordAnsweredStep(
+                _stepType, _stepId, _currentTitle, _stepHasOptions, _stepIndex, _totalSteps);
             var payload = await SendWizardRequestAsync(connection, generation, "wizard.next", parameters, timeoutMs: TimeoutForCurrentStep());
             if (generation != _operationGeneration) return;
 
@@ -946,6 +935,12 @@ public sealed partial class WizardPage : Page
             {
                 parameters = new { sessionId = _sessionId, answer = new { stepId = _stepId, value = answerValue } };
             }
+
+            if (skip)
+                _finalStepTracker.RecordProgressAcknowledgement();
+            else
+                _finalStepTracker.RecordAnsweredStep(
+                    _stepType, _stepId, _currentTitle, _stepHasOptions, _stepIndex, _totalSteps);
 
             _expectedTerminalRestart =
                 !skip &&

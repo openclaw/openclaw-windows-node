@@ -23,7 +23,8 @@ public sealed class AppServiceRegistrationTests
         out SettingsManager settings,
         out ExecApprovalsStore execApprovalsStore,
         out FakePermissionsPageRuntimeHost runtimeHost,
-        out TempDir temp)
+        out TempDir temp,
+        ISessionEndingSignal? sessionEnding = null)
     {
         temp = new TempDir();
         dispatcher = new RecordingUiDispatcher();
@@ -38,7 +39,8 @@ public sealed class AppServiceRegistrationTests
             commands,
             settings,
             execApprovalsStore,
-            runtimeHost));
+            runtimeHost,
+            sessionEnding ?? new WindowsSessionEndingSignal()));
         return services.BuildServiceProvider(new ServiceProviderOptions
         {
             ValidateScopes = true,
@@ -79,6 +81,61 @@ public sealed class AppServiceRegistrationTests
     }
 
     [Fact]
+    public void SessionEndingSignal_ObservesRequestsAndRearmsAfterAVeto()
+    {
+        var windows = new WindowsSessionEndingSignal();
+        using var provider = BuildProvider(out _, out _, out _, out _, out _, out var temp, windows);
+        using var directory = temp;
+        var signal = provider.GetRequiredService<ISessionEndingSignal>();
+        Assert.Same(windows, signal);
+        var firstWait = signal.WhenSessionEnding;
+        Assert.False(signal.IsSessionEnding);
+
+        windows.ObserveWindowMessage(0x0011, false); // WM_QUERYENDSESSION
+        Assert.True(firstWait.IsCompletedSuccessfully);
+        Assert.True(signal.IsSessionEnding);
+
+        windows.ObserveWindowMessage(0x0016, false); // WM_ENDSESSION(FALSE)
+        Assert.False(signal.IsSessionEnding);
+        Assert.True(firstWait.IsCompletedSuccessfully);
+        var nextWait = signal.WhenSessionEnding;
+        windows.ObserveWindowMessage(0x0016, false); // duplicate cancel must not strand waiters
+        windows.ObserveWindowMessage(0x0011, false);
+        windows.ObserveWindowMessage(0x0016, true);
+        Assert.True(nextWait.IsCompletedSuccessfully);
+        Assert.True(signal.IsSessionEnding);
+    }
+
+    [Fact]
+    public void SessionEndingSignal_ConfirmationWakesWaitersEvenWithoutAPriorQuery()
+    {
+        var windows = new WindowsSessionEndingSignal();
+        var waiting = windows.WhenSessionEnding;
+        Assert.False(waiting.IsCompleted);
+
+        windows.ObserveWindowMessage(0x0016, true);
+
+        Assert.True(waiting.IsCompletedSuccessfully);
+        Assert.True(((ISessionEndingSignal)windows).IsSessionEnding);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SessionEndingSignal_CanBeSubstitutedWithoutAWindowsSession(bool ending)
+    {
+        using var provider = BuildProvider(out _, out _, out _, out _, out _, out var temp,
+            new FixedSessionSignal(ending));
+        using var directory = temp;
+        Assert.Equal(ending, provider.GetRequiredService<ISessionEndingSignal>().IsSessionEnding);
+    }
+
+    private sealed class FixedSessionSignal(bool ending) : ISessionEndingSignal
+    {
+        public Task WhenSessionEnding { get; } = ending ? Task.CompletedTask : new TaskCompletionSource().Task;
+    }
+
+    [Fact]
     public void ChatComposerFactory_IsRegisteredAsAStatelessSingleton()
     {
         var provider = BuildProvider(out _, out _, out _, out _, out _, out var temp);
@@ -116,7 +173,8 @@ public sealed class AppServiceRegistrationTests
                 commands,
                 settings,
                 execApprovalsStore,
-                runtimeHost));
+                runtimeHost,
+                new WindowsSessionEndingSignal()));
 
             // Simulate the registration being absent by building a container that
             // only removes this one registration, keeping everything else intact.

@@ -165,7 +165,11 @@ public sealed record CronListPage(
     int Offset,
     int Limit,
     bool HasMore,
-    int? NextOffset);
+    int? NextOffset)
+{
+    /// <summary>True when the Gateway supplied total or paging metadata.</summary>
+    public bool HasPagingMetadata { get; init; }
+}
 
 public sealed record CronSchedulerStatus(bool? Enabled, long? NextWakeAtMs, int? JobCount, string? StorePath);
 

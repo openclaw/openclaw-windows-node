@@ -236,9 +236,6 @@ public sealed class VoiceService : IAsyncDisposable
         }
     }
 
-    /// <summary>Stop the current voice chat session.</summary>
-    public Task StopVoiceChatAsync() => StopAsync();
-
     /// <summary>Stop any active voice mode.</summary>
     public async Task StopAsync()
     {
@@ -466,13 +463,6 @@ public sealed class VoiceService : IAsyncDisposable
             _modelDownloadProgress = 0f;
         }
     }
-
-    /// <summary>Check if the specified model is downloaded.</summary>
-    public bool CheckModelDownloaded(string? modelName = null)
-        => _modelManager.IsModelDownloaded(modelName ?? _settings.SttModelName);
-
-    /// <summary>Get available model information.</summary>
-    public WhisperModelInfo[] GetAvailableModels() => WhisperModelManager.AvailableModels;
 
     private async Task EnsureInitializedAsync()
     {

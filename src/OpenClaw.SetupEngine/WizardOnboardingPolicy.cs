@@ -12,6 +12,13 @@ public sealed record WizardOnboardingDecision(WizardOnboardingAction Action, str
 /// </summary>
 public static class WizardOnboardingPolicy
 {
+    // Gateway 2026.12.2 emits random IDs and no semantic note key. These are its
+    // wizard.finalize.optionalApps titles (en, zh-CN, zh-TW); see ONBOARDING_WIZARD.md.
+    private static readonly HashSet<string> OptionalAppsTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Optional apps", "\u53ef\u9009\u5e94\u7528", "\u53ef\u9078\u61c9\u7528",
+    };
+
     private static readonly HashSet<string> InformationalTitles = new(StringComparer.OrdinalIgnoreCase)
     {
         "Existing config detected", "QuickStart", "Model check", "How channels work",
@@ -30,7 +37,7 @@ public static class WizardOnboardingPolicy
         var message = Text(step, "message");
         if (type == "note")
         {
-            if (title.Equals("Optional apps", StringComparison.OrdinalIgnoreCase))
+            if (OptionalAppsTitles.Contains(title))
                 return new(WizardOnboardingAction.Finish);
             return InformationalTitles.Contains(title)
                 ? new(WizardOnboardingAction.Acknowledge)
@@ -51,7 +58,8 @@ public static class WizardOnboardingPolicy
         if (type != "select")
             return show;
         if (message.Equals("Onboarding mode", StringComparison.OrdinalIgnoreCase) ||
-            message.Equals("Setup mode", StringComparison.OrdinalIgnoreCase))
+            message.Equals("Setup mode", StringComparison.OrdinalIgnoreCase) ||
+            IsSetupModeOptionSet(options))
             return Choose(options, "keep-model", "quickstart");
         if (message.Equals("Config handling", StringComparison.OrdinalIgnoreCase))
             return Choose(options, "keep");
@@ -61,6 +69,18 @@ public static class WizardOnboardingPolicy
             return Choose(options, "skip", "__skip__");
         return show;
     }
+
+    // Localized Setup mode is identified by its stable option values. It must stay managed:
+    // choosing "import" would defer migration promotion past the Optional apps handoff.
+    private static bool IsSetupModeOptionSet(IReadOnlyList<WizardOptionValue> options) =>
+        options.Any(option => option.Value == "quickstart") &&
+        options.Any(option => option.Value == "advanced") &&
+        options.All(option => SetupModeValues.Contains(option.Value));
+
+    private static readonly HashSet<string> SetupModeValues = new(StringComparer.Ordinal)
+    {
+        "keep-model", "quickstart", "advanced", "import",
+    };
 
     private static WizardOnboardingDecision Choose(IReadOnlyList<WizardOptionValue> options, params string[] values)
     {

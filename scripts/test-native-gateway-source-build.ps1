@@ -9,6 +9,9 @@ $modulePath = Join-Path $PSScriptRoot 'NativeGatewaySourceBuild.psm1'
 $buildPath = Join-Path $PSScriptRoot 'Build-NativeGatewayFromSource.ps1'
 $script:passed = 0
 
+& node (Join-Path $PSScriptRoot 'test-pnpm-version.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'Native source-build pnpm regression failed.' }
+
 function Assert-True([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
     $script:passed++

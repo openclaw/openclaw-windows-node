@@ -140,19 +140,19 @@ public static class LocalInferenceSelector
         LocalInferenceRunProfile profile;
         LocalInferenceModelSelectionOrigin modelSelectionOrigin;
         string? boundGpuStableId = null;
-        GpuInfo? sparkGpu = hardware.NvidiaGpus.FirstOrDefault(
-            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
+        GpuInfo? sparkGpu = FindRtxSpark(hardware);
         var sparkPick = sparkGpu is null
             ? null
             : RtxSparkInferenceSelector.SelectDefault(sparkGpu);
         if (string.IsNullOrWhiteSpace(requestedModelId))
         {
-            if (sparkPick is not null)
+            var defaultSparkPick = sparkGpu is null ? null : SelectSparkDefaultWithinHostResources(hardware, runtime, sparkGpu, sparkPick);
+            if (defaultSparkPick is not null)
             {
                 // Bind the plan to this adapter: the SKU table answers "what should
                 // THIS Spark run", so the recipe is only valid on the Spark that
                 // produced it, never on some other GPU eligibility might rank higher.
-                (model, profile) = sparkPick.Value;
+                (model, profile) = defaultSparkPick.Value;
                 boundGpuStableId = sparkGpu!.StableId;
             }
             else
@@ -187,8 +187,9 @@ public static class LocalInferenceSelector
             runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
             if (runtime is null)
                 return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
-            if (sparkPick is { } recommended &&
-                string.Equals(recommended.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase))
+            var formerSparkPick = sparkGpu is null ? null : RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu);
+            if (new[] { sparkPick, formerSparkPick }.FirstOrDefault(pick =>
+                    string.Equals(pick?.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase)) is { } recommended)
             {
                 // Setup persists the recommended model id and passes it back here, so
                 // the SKU's own recommendation arrives as an explicit request. Re-deriving
@@ -196,7 +197,8 @@ public static class LocalInferenceSelector
                 // pinned profile the SKU table specifies (the 64 GB tier's reduced context
                 // is not the largest that merely fits) and drop the adapter binding.
                 // A request for any other model is a real user override and still uses
-                // the generic fit-test below.
+                // the generic fit-test below. The SKU's former recommendation is matched
+                // too, so existing installs of it keep their recorded profile.
                 profile = recommended.Profile;
                 boundGpuStableId = sparkGpu!.StableId;
             }
@@ -212,6 +214,54 @@ public static class LocalInferenceSelector
         return LocalInferenceSelectionResult.Selected(
             new LocalInferencePlan(runtime, model, profile, modelSelectionOrigin, boundGpuStableId));
     }
+
+    /// <summary>
+    /// Falls back to the SKU's former pick when the host is measured to lack the system
+    /// memory or free disk the Spark default needs, and the former pick fits. Otherwise
+    /// keeps the default, so eligibility reports the shortfall and setup can recheck.
+    /// </summary>
+    private static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectSparkDefaultWithinHostResources(
+        HostHardwareInfo hardware,
+        LlamaRuntimeVariant runtime,
+        GpuInfo sparkGpu,
+        (LocalModelInfo Model, LocalInferenceRunProfile Profile)? sparkPick)
+    {
+        if (sparkPick is not { } pick)
+            return null;
+        LlamaRuntimeVariant pickRuntime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, pick.Model.RuntimeFamily) ?? runtime;
+        LocalInferenceEligibilityFailureCode resources = new LocalManagedInferenceProfile(pickRuntime, pick.Model, pick.Profile)
+            .CheckHostResources(hardware, installed: false);
+        if (resources is not (LocalInferenceEligibilityFailureCode.InsufficientDiskSpace or
+            LocalInferenceEligibilityFailureCode.InsufficientSystemMemory))
+            return pick;
+        return RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu) is { } former &&
+            FormerSparkPickFits(hardware, runtime, former)
+            ? former
+            : pick;
+    }
+
+    /// <summary>
+    /// Former Spark picks set no disk floor, so check their download directly: the cache
+    /// holds every file and the runtime destination holds a copy of the weights file.
+    /// </summary>
+    private static bool FormerSparkPickFits(
+        HostHardwareInfo hardware,
+        LlamaRuntimeVariant runtime,
+        (LocalModelInfo Model, LocalInferenceRunProfile Profile) former)
+    {
+        LlamaRuntimeVariant formerRuntime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, former.Model.RuntimeFamily) ?? runtime;
+        if (new LocalManagedInferenceProfile(formerRuntime, former.Model, former.Profile)
+                .CheckHostResources(hardware, installed: false) != LocalInferenceEligibilityFailureCode.None)
+            return false;
+        return hardware.LocalAiDiskSpace is not { } disk || disk.Fits(
+            checked(former.Model.Weights.SizeBytes + LocalManagedInferenceProfile.RuntimeDiskReserveBytes),
+            LocalModelCatalog.TotalDownloadSizeBytes(former.Model));
+    }
+
+    /// <summary>The RTX Spark adapter whose SKU table drives default selection, if this host has one.</summary>
+    internal static GpuInfo? FindRtxSpark(HostHardwareInfo hardware) =>
+        hardware.NvidiaGpus.FirstOrDefault(
+            gpu => gpu.IsRtxSpark && LocalInferenceQualificationPolicy.HasCompleteFacts(gpu));
 
     private static (LlamaRuntimeVariant Runtime, LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectDefaultModelAndProfile(
         HostHardwareInfo hardware,
@@ -296,7 +346,7 @@ internal static class LocalInferenceQualificationPolicy
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(profile);
-        long weightsBytes = LocalModelCatalog.TotalDownloadSizeBytes(model);
+        long weightsBytes = LocalModelCatalog.GpuResidentSizeBytes(model);
         return SaturatingAdd(
             SaturatingAdd(
                 SaturatingAdd(weightsBytes, GetKvCacheMemoryBytes(model.Recipe, profile)),

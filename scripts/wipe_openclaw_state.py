@@ -37,8 +37,8 @@ Anything whose name contains "openclaw" (case-insensitive) in these places:
         its sandbox account, profile, and listeners; removing the package first
         would delete clawctl and the only record of that account.
       * Win32 uninstall entries (HKCU/HKLM Uninstall keys), e.g. the Inno
-        "OpenClaw Companion[ (Dev)]" installer. Inno uninstallers run silently,
-        which also removes their local WSL gateway. An entry whose uninstaller
+        "OpenClaw Companion[ (Dev)]" installer. Inno uninstallers run silently; current ones
+        keep their local WSL gateway, which this script unregisters below. An entry whose uninstaller
         file is gone is deleted directly.
   - WSL distros OpenClawGateway and OpenClawGateway-Dev (wsl --unregister:
     permanently destroys their filesystems). Inventory comes from the HKCU Lxss
@@ -460,7 +460,7 @@ def uninstall_win32(app: SimpleNamespace) -> bool:
             print(f"  could not delete {app.where}: {exc}")
         return not win32_app_registered(app)
     elif is_inno_uninstaller(exe):
-        cmd = f"{cmd} {INNO_SILENT_ARGS}"  # silent Inno uninstall also removes its WSL gateway (installer.iss)
+        cmd = f"{cmd} {INNO_SILENT_ARGS}"  # silent Inno uninstall keeps its WSL gateway; distros are unregistered below
     print(f"  running uninstaller for {app.name}: {cmd}")
     try:
         subprocess.run(cmd, shell=True, timeout=UNINSTALL_WAIT_SECONDS)

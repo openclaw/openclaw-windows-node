@@ -1240,6 +1240,8 @@ jobs:
       env:
         OPENCLAW_CI_STEP_TIMEOUT_MINUTES: '30'
         OPENCLAW_GATEWAY_FIXTURE_UI_SHARD: A
+        # This job runs on a disposable GitHub-hosted VM, not a shared desktop.
+        OPENCLAW_RUN_ISOLATED_CLIPBOARD_PROOF: '1'
       run: >
         ./scripts/test-gateway-fixture.ps1
         -AppPath .\src\OpenClaw.Tray.WinUI\bin\Debug\net10.0-windows10.0.22621.0\win-x64\OpenClaw.Tray.WinUI.exe

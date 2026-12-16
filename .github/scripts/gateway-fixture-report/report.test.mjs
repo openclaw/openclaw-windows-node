@@ -166,6 +166,14 @@ test("malformed evidence is not silently treated as a successful empty report", 
   await assert.rejects(collectScreenshots(root), /closing tag|Invalid/i);
 });
 
+test("pins cross-spawn past the Windows batch argument breakout", async () => {
+  const lock = JSON.parse(await readFile(new URL("./package-lock.json", import.meta.url), "utf8"));
+  const pinned = lock.packages["node_modules/cross-spawn"];
+  assert.ok(pinned, "package-lock.json must pin cross-spawn");
+  const [major, minor] = pinned.version.split(".").map(Number);
+  assert.ok(major > 7 || (major === 7 && minor >= 1), pinned.version);
+});
+
 test("fails explicitly before uploading when the per-job image budget is exceeded", async (t) => {
   const root = await fixture(t);
   await capture(root, failedRun, Array.from({ length: 451 }, (_, index) => `${index}.png`), "failed");

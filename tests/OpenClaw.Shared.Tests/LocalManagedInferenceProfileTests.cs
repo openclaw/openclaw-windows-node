@@ -24,7 +24,7 @@ public sealed class LocalManagedInferenceProfileTests
     [Fact]
     public void LargeGpu_PrefersExistingQwenProfile()
     {
-        var result = LocalInferenceEligibility.Evaluate(Hardware(96));
+        var result = LocalInferenceEligibility.Evaluate(Hardware(96, disk: 100));
         Assert.Equal(LocalModelCatalog.Default.Id, result.Plan!.Model.Id);
         Assert.Equal("llama.cpp", result.Plan.Runtime.Family);
         Assert.Null(LocalInferenceProfileRecommendation.From(result));

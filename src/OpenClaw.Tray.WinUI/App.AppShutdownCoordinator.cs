@@ -198,6 +198,8 @@ public partial class App
         {
             _sshTunnelService?.Dispose();
             _sshTunnelService = null;
+            // Cancelled in BeginShutdown; TryOpenDashboardAsync checks that before reading the token.
+            _dashboardShutdownCts.Dispose();
             return ValueTask.CompletedTask;
         }));
 
@@ -279,6 +281,7 @@ public partial class App
             BeginShutdown: () =>
             {
                 _settingsChangeCoordinator = null;
+                _dashboardShutdownCts.Cancel();
                 _windowManager?.BeginShutdown();
                 _trayController?.BeginShutdown();
                 Logger.Info("Application exiting");

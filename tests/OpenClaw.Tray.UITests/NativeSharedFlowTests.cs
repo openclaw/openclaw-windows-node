@@ -190,10 +190,70 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                     await WaitAsync(() => readyFrame.Content is AiCompletionPage recovery &&
                         Find<InfoBar>(recovery, "ErrorBar").IsOpen, "configuration event withdraws Ready");
                     Assert.Empty(navigated);
-                    AssertNoNewRequests(server, before);
+                    await AssertOnlyConfigurationRefreshAsync(server, before);
                     Assert.Equal(starts, runtime.Starts);
                     Assert.Equal(stops, runtime.Stops);
                 }, invalidateDuringMount: duringMount, exerciseUnrelatedMetadata: true);
+        }, isolated: true);
+    }
+
+    [Fact]
+    public async Task CompletionFailureIsTracedOncePerAttemptWithoutRawText()
+    {
+        await WithNativeAsync(async (window, frame, _, _, _, _) =>
+        {
+            await Assert.IsType<AiSetupPage>(frame.Content).CloseAsync();
+            var proof = new GatewayAiSetupCompletion(SetupCompletionIntent.CustodianOnboarding,
+                "native-ui", new string('A', 64), Model, "main", 1,
+                IdentityBinding: new string('B', 64), SessionKey: "agent:main:main");
+            var attempts = 0;
+            using var owner = new SetupCompletionPreparation(proof,
+                _ => Task.CompletedTask,
+                (_, _) =>
+                {
+                    attempts++;
+                    throw Assert.IsType<SetupNativeCompletionTimeoutException>(Activator.CreateInstance(
+                        typeof(SetupNativeCompletionTimeoutException), BindingFlags.Instance | BindingFlags.NonPublic,
+                        binder: null, args: [SetupNativeCompletionPhase.Verification, new IOException("private fixture content")],
+                        culture: null));
+                },
+                (_, _) => throw new InvalidOperationException("Must not finalize"),
+                (_, _) => throw new InvalidOperationException("Must not publish"));
+            typeof(SetupWindow).GetField("_completionPreparation", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(window, owner);
+            frame.Navigate(typeof(AiCompletionPage));
+            var recovery = Assert.IsType<AiCompletionPage>(frame.Content);
+            using var trace = new StringWriter();
+            using var listener = new TextWriterTraceListener(trace);
+            Trace.Listeners.Add(listener);
+            try
+            {
+                int Reports()
+                {
+                    listener.Flush();
+                    return trace.ToString().Split(
+                        "Setup completion failed (SetupNativeCompletionTimeoutException; phase: Verification).").Length - 1;
+                }
+                await Assert.IsAssignableFrom<Task>(typeof(SetupWindow)
+                    .GetMethod("ObservePreparationAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(window, [owner, false]));
+                Assert.Equal(1, attempts);
+                Assert.Equal(1, Reports());
+
+                // Retry repaints the recorded failure before replaying; only the new attempt's failure is logged.
+                var retry = Find<Button>(recovery, "RetryButton");
+                Assert.Equal(Visibility.Visible, retry.Visibility);
+                typeof(AiCompletionPage).GetMethod("Retry_Click", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(recovery, [retry, new RoutedEventArgs()]);
+                await Assert.IsAssignableFrom<Task>(typeof(SetupWindow)
+                    .GetField("_preparationTask", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window));
+                Assert.Equal(2, attempts);
+                Assert.Equal(2, Reports());
+                Assert.DoesNotContain("private fixture content", trace.ToString());
+            }
+            finally { Trace.Listeners.Remove(listener); }
+            window.Close();
+            await WaitAsync(() => window.IsClosed, "setup closes after completion failure");
         }, isolated: true);
     }
 
@@ -726,7 +786,7 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
                         await server.NotifyConfigurationChangedAsync();
                         await WaitAsync(() => readyFrame.Content is AiCompletionPage,
                             "configuration event invalidates pending mount");
-                        AssertNoNewRequests(server, requests);
+                        await AssertOnlyConfigurationRefreshAsync(server, requests);
                     }
                 },
                 readyConsumed: readyWindow.CommitPresentation);
@@ -799,6 +859,25 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         Assert.True(server.Requests.Count == before,
             $"Expected no new Gateway requests; got: {string.Join(", ", server.Requests.Skip(before).Select(request => request.Method))}");
 
+    private static async Task AssertOnlyConfigurationRefreshAsync(FixtureGatewayServer server, int before)
+    {
+        // config.changed refreshes the normal client's roster independently of Ready invalidation.
+        var occurrence = server.Requests.Take(before).Count(request => request.Method == "agents.list") + 1;
+        using var deadline = new CancellationTokenSource(RequestQuietTimeout);
+        try
+        {
+            await server.WaitForCompletedRequestAsync("agents.list", occurrence: occurrence,
+                cancellationToken: deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            // The handoff launcher handles cancellation as recovery; a test timeout must escape it.
+            Assert.Fail("Timed out waiting for the configuration roster refresh. Requests: " +
+                string.Join(", ", server.Requests.Skip(before).Select(request => request.Method)));
+        }
+        Assert.Equal(["agents.list"], server.Requests.Skip(before).Select(request => request.Method));
+    }
+
     private static void Invoke(Button button) =>
         Assert.IsAssignableFrom<IInvokeProvider>(
             FrameworkElementAutomationPeer.CreatePeerForElement(button).GetPattern(PatternInterface.Invoke)).Invoke();
@@ -821,6 +900,49 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
         sessionId, done = false, status = "running",
         step = new { id = "native-question", type = "note", title = "Native fallback question", message = "Synthetic local fixture." },
     };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeFallback_FinalSigtermStaysAnError(bool isolated)
+    {
+        const string terminalError = "Error: TUI exited from signal SIGTERM";
+        var nextRequests = 0;
+        await WithNativeAsync(async (window, frame, registry, _, server, completed) =>
+        {
+            var wizard = await EnterFallbackAsync(frame);
+            Invoke(Find<Button>(wizard, "PrimaryButton"));
+            await WaitAsync(() =>
+                Find<TextBlock>(wizard, "TitleText").Text == "done" &&
+                Find<Button>(wizard, "PrimaryButton").IsEnabled, "native final acknowledgement");
+            Invoke(Find<Button>(wizard, "PrimaryButton"));
+            await WaitAsync(() =>
+                ReferenceEquals(frame.Content, wizard) &&
+                Find<TextBlock>(wizard, "ErrorText").Text == terminalError &&
+                Equals(Find<Button>(wizard, "PrimaryButton").Content, "Start wizard again"),
+                "native final SIGTERM stays an error");
+            Assert.Equal(Visibility.Visible, Find<TextBlock>(wizard, "ErrorText").Visibility);
+            Assert.Equal("Wizard needs attention", Find<TextBlock>(wizard, "StatusText").Text);
+            Assert.NotNull(window.NativeSetupSession);
+            Assert.False(window.NativeSetupSession.IsPublished);
+            Assert.Empty(registry.GetAll());
+            Assert.Empty(completed);
+            Assert.Equal(2, nextRequests);
+            Assert.Equal(2, server.Requests.Count(request => request.Method == "wizard.next"));
+        }, supported: false, isolated: isolated, wizardReply: (method, _) => method switch
+        {
+            "wizard.start" => FallbackQuestion(),
+            "wizard.next" when ++nextRequests == 1 => new
+            {
+                sessionId = "native-fallback", done = false, status = "running",
+                stepIndex = 1, totalSteps = 2,
+                step = new { id = "done", type = "note", title = "done", message = "Finish setup." },
+            },
+            "wizard.next" => new { sessionId = "native-fallback", done = true, status = "done", error = terminalError },
+            "wizard.cancel" => new { status = "cancelled" },
+            _ => throw new InvalidOperationException("Unexpected wizard request."),
+        });
+    }
 
     [Theory]
     [InlineData(false)]

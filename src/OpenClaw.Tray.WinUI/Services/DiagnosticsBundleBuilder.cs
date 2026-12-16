@@ -211,23 +211,6 @@ internal static class DiagnosticsBundleBuilder
             .Take(maxFiles)
             .ToList();
 
-    private static IEnumerable<string> EnumerateLatestSetupLogPaths(string setupLogDirectory)
-    {
-        IReadOnlyList<FileInfo> latestLogs;
-        try
-        {
-            latestLogs = EnumerateLatestSetupLogFiles(setupLogDirectory, MaxSetupLogFiles);
-        }
-        catch (Exception ex) when (IsSetupLogEnumerationException(ex))
-        {
-            Logger.Warn($"Diagnostics bundle setup log cache signature failed: {ex.Message}");
-            yield break;
-        }
-
-        foreach (var file in latestLogs)
-            yield return file.FullName;
-    }
-
     private static bool IsSetupLogEnumerationException(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException;
 

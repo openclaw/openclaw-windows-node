@@ -1342,8 +1342,10 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
                 .GetPattern(PatternInterface.ExpandCollapse)).Expand());
         await harness.RenderAsync();
         double scrollOffset = 0;
-        await ui.RunOnUIAsync(() =>
+        await ui.RunOnUIAsync(async () =>
         {
+            // RenderAsync is not a layout barrier, so the roster may not have realized row two yet.
+            await WaitForElementAsync(harness, "SessionsHubRow:" + otherKey);
             harness.Controller.SetLabelDraft(Harness.Key, "First row draft");
             scrollOffset = harness.Find<ScrollView>("SessionsHubPageScroll").VerticalOffset;
             ((IExpandCollapseProvider)new ExpanderAutomationPeer(harness.Find<Expander>("SessionsHubRow:" + otherKey))

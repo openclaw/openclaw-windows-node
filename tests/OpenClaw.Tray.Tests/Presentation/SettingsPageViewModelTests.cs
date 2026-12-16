@@ -230,6 +230,27 @@ public sealed class SettingsPageViewModelTests
     }
 
     [Fact]
+    public void ChatLinkPreferences_DefaultOff_AndPersistIndependently()
+    {
+        var vm = NewVm(out var settings, out var appCommands, out _, out var temp);
+        using (temp)
+        {
+            vm.Activate(null);
+
+            Assert.False(vm.OpenChatLinksExternally);
+            Assert.False(vm.ShowChatLinkPreviews);
+
+            vm.OpenChatLinksExternally = true;
+            vm.ShowChatLinkPreviews = true;
+
+            var snapshot = settings.CapturePresentationSnapshot();
+            Assert.True(snapshot.OpenChatLinksExternally);
+            Assert.True(snapshot.ShowChatLinkPreviews);
+            Assert.Equal(2, appCommands.NotifySettingsSavedCount);
+        }
+    }
+
+    [Fact]
     public void ExternalChange_ReloadsWithoutRePersisting()
     {
         var vm = NewVm(out var settings, out var appCommands, out _, out var temp);

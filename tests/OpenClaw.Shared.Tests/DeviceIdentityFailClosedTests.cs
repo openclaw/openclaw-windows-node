@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using OpenClaw.TestSupport;
 using Org.BouncyCastle.Math.EC.Rfc8032;
@@ -8,6 +10,10 @@ namespace OpenClaw.Shared.Tests;
 public sealed class DeviceIdentityFailClosedTests
 {
     private const string IdentityFileName = "device-key-ed25519.json";
+    private const string StepTimeoutVariable = "OPENCLAW_TEST_DEVICE_IDENTITY_WAIT_TIMEOUT_SECONDS";
+    private static readonly TimeSpan StepTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(StepTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
 
     public static TheoryData<string> InvalidIdentityJson => new()
     {
@@ -102,6 +108,42 @@ public sealed class DeviceIdentityFailClosedTests
 
         Assert.Equal(originalBytes, File.ReadAllBytes(path));
         AssertNoTempFiles(temp.Path);
+    }
+
+    [Fact]
+    public async Task TryLoadExistingUnderWriterLock_HoldsTheWriterLockDuringTheRead()
+    {
+        using var temp = new TempDirectory("identity-reader-lock-");
+        var writer = new DeviceIdentity(temp.Path);
+        writer.Initialize();
+        using var fileSystem = new BlockingReadFileSystem();
+        var reader = new DeviceIdentity(temp.Path, NullLogger.Instance, fileSystem);
+        var read = Task.Factory.StartNew(reader.TryLoadExistingUnderWriterLock,
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        bool loaded;
+        try
+        {
+            Assert.True(fileSystem.ReadStarted.Wait(StepTimeout), "The identity read did not start.");
+            var path = Path.GetFullPath(temp.Combine(IdentityFileName));
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
+            var mutexName = OperatingSystem.IsWindows()
+                ? $@"Local\OpenClaw.DeviceIdentity.{hash}"
+                : $"OpenClaw.DeviceIdentity.{hash}";
+            using var contender = new Mutex(false, mutexName);
+            var acquired = contender.WaitOne(TimeSpan.Zero);
+            if (acquired)
+                contender.ReleaseMutex();
+            Assert.False(acquired, "A writer must not replace the identity while Diagnostics is reading it.");
+        }
+        finally
+        {
+            fileSystem.ReleaseRead.Set();
+            loaded = await read.WaitAsync(StepTimeout);
+        }
+
+        Assert.True(loaded);
+        writer.StoreDeviceToken("synthetic-token");
+        Assert.Equal("synthetic-token", writer.DeviceToken);
     }
 
     [Fact]
@@ -585,6 +627,28 @@ public sealed class DeviceIdentityFailClosedTests
 
         public void DeleteFile(string path) =>
             DeviceIdentityFileSystem.Instance.DeleteFile(path);
+    }
+
+    private sealed class BlockingReadFileSystem : DelegatingFileSystem, IDisposable
+    {
+        public ManualResetEventSlim ReadStarted { get; } = new();
+        public ManualResetEventSlim ReleaseRead { get; } = new();
+
+        public override string ReadAllText(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            ReadStarted.Set();
+            if (!ReleaseRead.Wait(StepTimeout))
+                throw new TimeoutException("The identity read was not released.");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+
+        public void Dispose()
+        {
+            ReadStarted.Dispose();
+            ReleaseRead.Dispose();
+        }
     }
 
     private sealed class WriteFailureFileSystem(Exception failure) : DelegatingFileSystem
