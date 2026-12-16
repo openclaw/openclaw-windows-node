@@ -19,7 +19,6 @@ internal sealed class UpdateCoordinator(
     SettingsManager? settings,
     Func<IOperatorGatewayClient?> getGatewayClient,
     Func<XamlRoot?> getXamlRoot,
-    Action refreshStatus,
     Action exit,
     Func<IUpdateBackend>? createUpdater = null)
 {
@@ -452,7 +451,6 @@ internal sealed class UpdateCoordinator(
             // Pass userInitiated=true so an explicit click bypasses the
             // "remind me later" SkippedUpdateTag — the user is asking *now*.
             var shouldContinue = await CheckForUpdatesAsync(userInitiated: true);
-            refreshStatus();
 
             // The "Available" path already prompts via UpdateDialog. For the
             // other terminal states a manual click would otherwise produce no

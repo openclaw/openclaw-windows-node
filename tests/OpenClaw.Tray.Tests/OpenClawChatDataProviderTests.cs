@@ -2617,6 +2617,90 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Equal("failed-run", provider.GetEntryMetadata("main")[row.Id].Presentation?.RunFailure?.RunId);
     }
 
+    [Theory]
+    [InlineData("lifecycle", "phase")]
+    [InlineData("job", "state")]
+    public async Task GatewayFailureReason_AppearsOnceWhenTerminalChatFrameRepeatsIt(string stream, string stateField)
+    {
+        const string reason = "Couldn't connect to the AI service. Check your connection, then try again.";
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "failed-run"));
+
+        bridge.RaiseAgent(MakeAgentEvent(
+            stream,
+            JsonSerializer.Serialize(new Dictionary<string, string> { [stateField] = "error", ["error"] = reason }),
+            runId: "failed-run"));
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", RunId = "failed-run",
+            State = "error", ErrorMessage = reason,
+        });
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        Assert.Single(timeline.Entries, entry => entry.Kind == ChatTimelineItemKind.Status && entry.Text == reason);
+        Assert.DoesNotContain(timeline.Entries, entry => entry.Text == "Agent error");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GatewayFailureReason_WithRedactedUrlAppearsOnceInEitherArrivalOrder(bool chatFrameFirst)
+    {
+        const string reason = "Request to https://provider.example/v1/chat?api_key=querysecretvalue failed";
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "failed-run"));
+        var lifecycle = MakeAgentEvent(
+            "lifecycle",
+            JsonSerializer.Serialize(new Dictionary<string, string> { ["phase"] = "error", ["error"] = reason }),
+            runId: "failed-run");
+        var terminal = new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", RunId = "failed-run",
+            State = "error", ErrorMessage = reason,
+        };
+
+        if (chatFrameFirst)
+            bridge.RaiseChat(terminal);
+        bridge.RaiseAgent(lifecycle);
+        if (!chatFrameFirst)
+            bridge.RaiseChat(terminal);
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        var row = Assert.Single(timeline.Entries, entry =>
+            entry.Kind == ChatTimelineItemKind.Status && entry.Tone == ChatTone.Error);
+        Assert.StartsWith("Request to https://", row.Text);
+        Assert.DoesNotContain("querysecretvalue", row.Text);
+    }
+
+    [Fact]
+    public async Task GatewayFailureReason_KeepsADifferentTerminalChatError()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "failed-run"));
+
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"error","error":"model unreachable"}""", runId: "failed-run"));
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "assistant", RunId = "failed-run",
+            State = "error", ErrorMessage = "provider returned 503",
+        });
+
+        var entries = snapshots[^1].Timelines["main"].Entries;
+        Assert.Single(entries, entry => entry.Text == "model unreachable");
+        Assert.Single(entries, entry => entry.Text == "provider returned 503");
+    }
+
     [Fact]
     public async Task RunFailureNotice_DoesNotRemoveAnotherRunsError()
     {
@@ -2939,6 +3023,9 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         }
         public ConnectionStatus CurrentStatus { get; set; }
         public string? MainSessionKey { get; set; }
+        public string DefaultAgentId { get; set; } = "main";
+        public string? CanonicalMainSessionKey =>
+            MainSessionKey is { Length: > 0 } main && !main.Contains(':') ? $"agent:{DefaultAgentId}:{main}" : MainSessionKey;
         public bool HasHandshakeSnapshot { get; set; }
         public List<string> SentMessages { get; } = new();
         public List<string?> SentSessionKeys { get; } = new();
@@ -3036,8 +3123,15 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         public Task<SessionCreateResult> CreateSessionAsync(SessionCreateRequest request)
         {
             CreateSessionRequests.Add(request);
-            return Task.FromResult(CreateSessionResult);
+            if (PendingCreateSession is { } pending)
+            {
+                PendingCreateSession = null;
+                return pending.Task;
+            }
+            return Task.FromResult(CreateSessionResultQueue.TryDequeue(out var queued) ? queued : CreateSessionResult);
         }
+        public Queue<SessionCreateResult> CreateSessionResultQueue { get; } = new();
+        public TaskCompletionSource<SessionCreateResult>? PendingCreateSession { get; set; }
 
         public Task<bool> ResetSessionAsync(string sessionKey)
         {
@@ -3166,8 +3260,11 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
 
         public EventHandler<ConnectionStatus>? CaptureStatusChangedHandlers() => StatusChanged;
         public void RaiseStatus(ConnectionStatus s) { CurrentStatus = s; StatusChanged?.Invoke(this, s); }
-        public void RaiseSessions(SessionInfo[] s, bool hasAuthoritativeUsage = true, long? timestamp = null, bool hasTimestamp = true)
+        public void RaiseSessions(SessionInfo[] s, bool hasAuthoritativeUsage = true, long? timestamp = null, bool hasTimestamp = true, bool fromRoster = true)
         {
+            if (fromRoster)
+                foreach (var session in s)
+                    session.IsGatewayListed = true;
             Sessions = s;
             SessionsUpdated?.Invoke(this, s);
             if (hasAuthoritativeUsage)
@@ -11023,6 +11120,297 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task CreateQuickChatSession_ZeroSessions_CreatesRootSessionWithoutUnstoredParent()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        var snap = await provider.LoadAsync();
+        Assert.True(snap.ComposeTarget.IsReady);
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.Null(request.AgentId);
+        Assert.True(bridge.RequestSessionsCallCount > 0);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_UnstoredMainWithPendingTimeline_CreatesRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "agent:main:main",
+            Role = "assistant",
+            State = "final",
+            Text = "pending reply",
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            OpenClawId = "pending-main-message",
+        });
+        var snap = await provider.LoadAsync();
+        Assert.Contains(snap.Threads, t => t.Id == "agent:main:main");
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_StoredComposeSession_KeepsNewCommandParentAndHooks()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", SessionId = "stored-main",
+            IsGatewayListed = true,
+        }]);
+        var snap = await provider.LoadAsync();
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Equal("agent:main:main", request.ParentSessionKey);
+        Assert.True(request.EmitCommandHooks);
+        Assert.False(request.SucceedsParent);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_UnknownParentRejection_RetriesOnceAsRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, Error = "INVALID_REQUEST unknown parent session: agent:main:main",
+        });
+        var snap = await provider.LoadAsync();
+
+        var key = await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        Assert.Equal("agent:main:new-session", key);
+        Assert.Collection(bridge.CreateSessionRequests,
+            parented => Assert.Equal("agent:main:main", parented.ParentSessionKey),
+            root =>
+            {
+                Assert.Null(root.ParentSessionKey);
+                Assert.Null(root.AgentId);
+                Assert.False(root.EmitCommandHooks);
+            });
+        Assert.DoesNotContain(
+            (await provider.LoadAsync()).Timelines["agent:main:main"].Entries,
+            entry => entry.Text?.Contains("unknown parent", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Theory]
+    [InlineData("The gateway did not respond before session creation timed out.", true)]
+    [InlineData("The Gateway did not confirm session creation before the request was interrupted.", true)]
+    [InlineData("INVALID_REQUEST session limit reached", false)]
+    [InlineData("INVALID_REQUEST unknown parent session: agent:main:main", true)]
+    public async Task CreateQuickChatSession_OtherParentedFailure_DoesNotRetry(string error, bool uncertain)
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false, OutcomeUncertain = uncertain, Error = error,
+        });
+        var snap = await provider.LoadAsync();
+        var refreshesBefore = bridge.RequestSessionsCallCount;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
+
+        Assert.Equal("agent:main:main", Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+        Assert.Equal(uncertain, bridge.RequestSessionsCallCount > refreshesBefore);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_RootOutcomeUncertain_RefreshesSessionsAndThrows()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        bridge.CreateSessionResultQueue.Enqueue(new SessionCreateResult
+        {
+            Ok = false,
+            OutcomeUncertain = true,
+            Error = "The gateway did not respond before session creation timed out.",
+        });
+        var snap = await provider.LoadAsync();
+        var refreshesBefore = bridge.RequestSessionsCallCount;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None));
+
+        Assert.Null(Assert.Single(bridge.CreateSessionRequests).ParentSessionKey);
+        Assert.True(bridge.RequestSessionsCallCount > refreshesBefore);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_LegacyMainAlias_RunsNewFromListedCanonicalMain()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var snap = await provider.LoadAsync();
+        Assert.Equal("main", snap.ComposeTarget.SessionKey);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Equal("agent:main:main", request.ParentSessionKey);
+        Assert.True(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_LegacyMainAlias_DoesNotUseStaleIsMainRowWithDifferentKey()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.DefaultAgentId = "ops";
+        bridge.MainSessionKey = "main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var snap = await provider.LoadAsync();
+        Assert.Equal("main", snap.ComposeTarget.SessionKey);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task QuickChat_CloseAndReopenWhileParentedCreatePending_JoinsTheSameCreate()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        var parented = new TaskCompletionSource<SessionCreateResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bridge.PendingCreateSession = parented;
+        var snap = await provider.LoadAsync();
+        var sessions = new OpenClawTray.Presentation.DesktopCompanionChatSessions();
+        // Mirrors DesktopCompanionChatHost: the window token cancels only the caller's wait.
+        Task<string> Open(CancellationToken ct) => sessions.GetOrCreateAsync("gateway",
+            () => provider.CreateQuickChatSessionAsync(snap, CancellationToken.None), ct);
+
+        using var closing = new CancellationTokenSource();
+        var first = Open(closing.Token);
+        closing.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        var reopened = Open(default);
+        parented.SetResult(new SessionCreateResult
+        {
+            Ok = false, Error = "INVALID_REQUEST unknown parent session: agent:main:main",
+        });
+
+        Assert.Equal("agent:main:new-session", await reopened);
+        Assert.Collection(bridge.CreateSessionRequests,
+            request => Assert.Equal("agent:main:main", request.ParentSessionKey),
+            request => Assert.Null(request.ParentSessionKey));
+    }
+
+    [Fact]
+    public async Task CreateQuickChatSession_MainTrackedOnlyFromJobEvent_CreatesRootSession()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions(Array.Empty<SessionInfo>());
+        // A job or tool event tracks the key client-side before any roster has stored it.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", CurrentActivity = "Job: running",
+        }], fromRoster: false);
+        var snap = await provider.LoadAsync();
+        Assert.True(snap.ComposeTarget.IsReady);
+
+        await provider.CreateQuickChatSessionAsync(snap, CancellationToken.None);
+
+        var request = Assert.Single(bridge.CreateSessionRequests);
+        Assert.Null(request.ParentSessionKey);
+        Assert.False(request.EmitCommandHooks);
+    }
+
+    [Fact]
+    public async Task LoadAsync_JobEventAddsUnlistedRowAfterRoster_KeepsComposeReady()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        var main = new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" };
+        bridge.RaiseSessions([main]);
+        bridge.RaiseSessions([main, new SessionInfo { Key = "agent:main:job", Status = "active" }], fromRoster: false);
+
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
+    }
+
+    [Fact]
+    public async Task LoadAsync_ReconnectJobEventWithoutRoster_KeepsQuickChatLocked()
+    {
+        var (bridge, provider, _, _) = CreateProvider();
+        await using var lifetime = provider;
+        bridge.HasHandshakeSnapshot = true;
+        bridge.MainSessionKey = "agent:main:main";
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
+
+        bridge.RaiseStatus(ConnectionStatus.Connecting);
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        // The client clears listed flags on reconnect; a job event republishes the cached row.
+        bridge.RaiseSessions([new SessionInfo
+        {
+            Key = "agent:main:main", IsMain = true, Status = "active", CurrentActivity = "Job: running",
+        }], fromRoster: false);
+        Assert.False((await provider.LoadAsync()).ComposeTarget.IsReady);
+
+        bridge.RaiseSessions([new SessionInfo { Key = "agent:main:main", IsMain = true, Status = "active" }]);
+        Assert.True((await provider.LoadAsync()).ComposeTarget.IsReady);
+    }
+
+    [Fact]
     public async Task LoadAsync_HandshakeComplete_NoSessionKey_SignalsIncompatibleGateway()
     {
         // When the gateway completes the handshake but does not advertise
@@ -11514,7 +11902,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         snapshots.Clear();
 
         bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "run-1"));
-        var evt = MakeAgentEvent("lifecycle", """{"phase":"error","message":"model unreachable"}""", runId: "run-1");
+        var evt = MakeAgentEvent("lifecycle", """{"phase":"error","error":"model unreachable"}""", runId: "run-1");
         bridge.RaiseAgent(evt);
 
         var timeline = snapshots[^1].Timelines["main"];

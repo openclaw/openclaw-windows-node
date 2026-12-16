@@ -371,11 +371,81 @@ public sealed partial class ReactorChatLayoutProofTests
     public Task ExpandedWork_MessageFootersBelongToTheFocusedMessage(string theme) =>
         ProveNestedMessageFootersAsync(theme, pointer: false);
 
+    [Fact]
+    public async Task MessageReadingStops_FocusSenderAndFullLiteralTextBeforeActions()
+    {
+        const string question = "Which literal?";
+        var reply = new string('x', 260) + "\n```python\ndef __init__(self):\n```\n`[x](y)`";
+        var provider = new ProofProvider();
+        provider.Publish(WorkSnapshot(await provider.LoadAsync(), "proof",
+            [new("question", ChatTimelineItemKind.User, question), new("answer", ChatTimelineItemKind.Assistant, reply)],
+            active: false));
+        await WithChatAsync(800, async (surface, host, _, _) =>
+        {
+            await ui.RunOnUIAsync(async () =>
+            {
+                var list = Assert.Single(FindDescendants<ItemsView>(host));
+                await WaitForRenderedConditionAsync(() => list.ScrollView?.Content is ItemsRepeater repeater &&
+                    repeater.TryGetElement(1) is ItemContainer, "both synthetic messages are realized");
+                var repeater = Assert.IsType<ItemsRepeater>(list.ScrollView.Content);
+                foreach (var (index, literal) in new[] { (0, question), (1, reply) })
+                {
+                    var item = Assert.IsType<ItemContainer>(repeater.TryGetElement(index));
+                    Assert.True(item.Focus(FocusState.Keyboard));
+                    var focused = Assert.IsAssignableFrom<FrameworkElement>(
+                        Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(surface.XamlRoot));
+                    var name = FrameworkElementAutomationPeer.CreatePeerForElement(focused).GetName();
+                    Assert.EndsWith(": " + literal, name);
+                    Assert.True(name.Length > literal.Length + 2, "The focused message needs a sender.");
+                }
+            });
+        }, renderProvider: provider);
+    }
+
     [NativeKeyboardTheory]
     [InlineData("Light")]
     [InlineData("Dark")]
     public Task ExpandedWork_MessageFootersBelongToTheHoveredMessage(string theme) =>
         ProveNestedMessageFootersAsync(theme, pointer: true);
+
+    [Fact]
+    public async Task MessageReadingStops_FocusedStreamKeepsItsReadingPositionUntilTheAnswerFinishes()
+    {
+        var provider = new ProofProvider();
+        var snapshot = await provider.LoadAsync();
+        var answer = new ChatTimelineItem("answer", ChatTimelineItemKind.Assistant, "First words.", IsStreaming: true);
+        void Publish(string text, bool live) => provider.Publish(WorkSnapshot(snapshot, "proof",
+            [answer with { Text = text, IsStreaming = live }], active: live));
+        Publish(answer.Text, true);
+        await WithChatAsync(800, async (surface, host, _, _) =>
+        {
+            await ui.RunOnUIAsync(async () =>
+            {
+                var list = Assert.Single(FindDescendants<ItemsView>(host));
+                await WaitForRenderedConditionAsync(() => list.ScrollView?.Content is ItemsRepeater repeater &&
+                    repeater.TryGetElement(0) is ItemContainer, "the streaming reply is realized");
+                var item = Assert.IsType<ItemContainer>(((ItemsRepeater)list.ScrollView.Content).TryGetElement(0));
+                Assert.True(item.Focus(FocusState.Keyboard));
+                await ui.YieldToRenderAsync();
+                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(item);
+                var initial = peer.GetName();
+                Assert.EndsWith(": First words.", initial);
+                const string more = "First words. More words.";
+                Publish(more, true);
+                await WaitForRenderedConditionAsync(() => FindDescendants<RichTextBlock>(host)
+                    .Any(block => CollectText(block) == more), "the visible reply advanced");
+                Assert.Same(item, Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(surface.XamlRoot));
+                Assert.Equal(initial, peer.GetName());
+                Assert.True(FindControl<TextBox>(surface, "ChatComposerInput").Focus(FocusState.Keyboard));
+                await WaitForRenderedConditionAsync(() => peer.GetName().EndsWith(": " + more), "reader left the reply");
+                Assert.True(item.Focus(FocusState.Keyboard));
+                Assert.EndsWith(": " + more, peer.GetName());
+                Publish(more + " Finished.", false);
+                await WaitForRenderedConditionAsync(() => peer.GetName().EndsWith(": " + more + " Finished."),
+                    "the focused item exposes the completed reply");
+            });
+        }, renderProvider: provider);
+    }
 
     private async Task ProveNestedMessageFootersAsync(string theme, bool pointer)
     {
@@ -437,6 +507,17 @@ public sealed partial class ReactorChatLayoutProofTests
             });
             foreach (var entry in entries.Where(entry => ids.Contains(entry.Id)))
             {
+                if (!pointer)
+                {
+                    await ui.RunOnUIAsync(() =>
+                    {
+                        var narration = Assert.Single(FindDescendants<Grid>(surface), grid =>
+                            AutomationProperties.GetName(grid).EndsWith(": " + entry.Text, StringComparison.Ordinal));
+                        Assert.True(narration.Focus(FocusState.Keyboard));
+                        Assert.Same(narration, Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(surface.XamlRoot));
+                        Assert.EndsWith(": " + entry.Text, FrameworkElementAutomationPeer.CreatePeerForElement(narration).GetName());
+                    });
+                }
                 if (pointer)
                 {
                     await ui.RunOnUIAsync(() =>

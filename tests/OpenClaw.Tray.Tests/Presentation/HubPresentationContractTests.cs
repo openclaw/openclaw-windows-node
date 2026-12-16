@@ -92,7 +92,7 @@ public sealed class HubPresentationContractTests
         Assert.Contains("return WorkspaceNavigation.DispatchAsync(navigateTo", manager);
         Assert.Contains("path => ((IAppCommands)Application.Current).TryOpenDashboardAsync(path)", manager);
         var app = ReadSource("", "App.xaml.cs");
-        Assert.Contains("return launcher.OpenAsync(path)", app);
+        Assert.Contains("return await launcher.OpenAsync(path, cancellationToken: _dashboardShutdownCts.Token,", app);
         Assert.Contains("_windowManager?.TryShowHubAsync(pageTag, chatSessionKey)", app);
     }
 

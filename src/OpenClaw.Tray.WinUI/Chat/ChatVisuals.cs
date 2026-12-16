@@ -798,9 +798,6 @@ internal static class ChatVisuals
         flyout.Placement = FlyoutPlacementMode.TopEdgeAlignedLeft;
     }
 
-    internal static void StylePickerAccent(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatPickerAccentTextStyle"];
-
     internal static void StylePickerValue(TextBlock text) =>
         text.Style = (Style)Application.Current.Resources["ChatPickerValueTextStyle"];
 
@@ -916,13 +913,6 @@ internal static class ChatVisuals
 
     internal static void StyleFlyoutCaption(TextBlock text) =>
         text.Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
-
-    // A ThemeRef foreground replaces the element Style, so secondary flyout text carries its brush in its style.
-    internal static void StyleFlyoutSecondaryBody(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatFlyoutSecondaryBodyTextStyle"];
-
-    internal static void StyleFlyoutSecondaryCaption(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatFlyoutSecondaryCaptionTextStyle"];
 
     private static readonly ConditionalWeakTable<FrameworkElement, SizeChangedEventHandler> Observers = new();
 

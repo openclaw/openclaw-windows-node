@@ -87,6 +87,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
         // Enter and exit can both arrive before the preceding state update renders.
         var hoverTarget = UseRef<string?>(null);
         var (focusedEntryKey, setFocusedEntryKey) = UseState<string?>(null);
+        var readingStream = UseRef<(string Key, string Name)?>(null);
         // Start from the parent's measured width, so a timeline mounted by the first send does not
         // lay out at a default width and then jump sideways once its own measurement arrives.
         var (viewportWidth, setViewportWidth) = UseState(props.ViewportWidth);
@@ -323,7 +324,29 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                     .Set("ItemContainerSelectedPointerOverBackground", Theme.Ref("SubtleFillColorTransparentBrush"))
                     .Set("ItemContainerSelectedPressedBackground", Theme.Ref("SubtleFillColorTransparentBrush"))
                     .Set("ItemContainerSelectedInnerBorderBrush", Theme.Ref("SubtleFillColorTransparentBrush")))
-                .IsTabStop(false)
+                .IsTabStop(row.Entry?.Kind is ChatTimelineItemKind.User or ChatTimelineItemKind.Assistant)
+                // Do not restart speech on every token. Refocusing reads the latest text;
+                // the final answer replaces the snapshot even if focus stays on the row.
+                .AutomationName(row.Entry?.IsStreaming == true && readingStream.Current is { } reading && reading.Key == row.Key
+                    ? reading.Name : MessageName(row))
+                .OnGotFocus((sender, args) =>
+                {
+                    if (ReferenceEquals(sender, args.OriginalSource))
+                    {
+                        if (row.Entry?.IsStreaming == true)
+                            readingStream.Current = (row.Key, AutomationProperties.GetName((DependencyObject)sender));
+                        setFocusedEntryKey(row.Key);
+                    }
+                })
+                .OnLostFocus((sender, args) =>
+                {
+                    if (ReferenceEquals(sender, args.OriginalSource))
+                    {
+                        if (readingStream.Current?.Key == row.Key)
+                            readingStream.Current = null;
+                        setFocusedEntryKey(null);
+                    }
+                })
                 .Set(itemContainer =>
                 {
                     itemContainer.IsSelected = false;
@@ -823,6 +846,23 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             .OnLostFocus((_, _) => setFocusedEntryKey(null));
     }
 
+    private static string MessageName(ReactorTimelineRow row)
+    {
+        if (row.Entry is not { } entry)
+            return string.Empty;
+        ChatEntryMetadata? metadata = null;
+        row.Props.Timeline.EntryMetadata?.TryGetValue(entry.Id, out metadata);
+        if (entry.Kind == ChatTimelineItemKind.User)
+        {
+            var (text, attachments) = ParseAttachments(entry.Text);
+            return $"{row.Props.Timeline.UserSenderLabel}: {BuildAccessibleUserText(text,
+                metadata?.Attachments is { Count: > 0 } structured ? structured : attachments)}";
+        }
+        return entry.Kind == ChatTimelineItemKind.Assistant
+            ? $"{row.Props.AssistantIdentity?.DisplayName ?? row.Props.Timeline.AssistantSenderLabel}: {BuildAccessibleAssistantText(entry.Text, metadata?.AssistantContent)}"
+            : string.Empty;
+    }
+
     private static Element BuildUser(
         ReactorTimelineRow row,
         ChatTimelineItem entry,
@@ -963,7 +1003,10 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                     .Grid(column: 2))
             .Margin(0, row.IsAssistantRunStart ? turnInset : 4, 0, row.IsAssistantRunEnd ? turnInset : 4)
             .HAlign(HorizontalAlignment.Stretch)
-            .AutomationName($"{row.Props.AssistantIdentity?.DisplayName ?? row.Props.Timeline.AssistantSenderLabel}: {BuildAccessibleAssistantText(entry.Text, metadata?.AssistantContent)}");
+            // Narration in expanded work has no ItemContainer of its own.
+            .IsTabStop(row.IsWorkEntry)
+            .Set(grid => grid.UseSystemFocusVisuals = row.IsWorkEntry)
+            .AutomationName(row.IsWorkEntry ? MessageName(row) : string.Empty);
     }
 
     private static string BuildAccessibleAssistantText(

@@ -76,6 +76,8 @@ public sealed record IsolatedGatewayStatus(
 {
     public bool SupportsLaunchReceipts { get; init; }
     public IsolatedGatewayLaunch? Launch { get; init; }
+    public bool ReportedFailure { get; init; }
+    public string? FailureDetail { get; init; }
 
     /// <summary>
     /// Whether the package reports the Gateway running on <paramref name="port"/>. A package that
@@ -99,6 +101,45 @@ public sealed record IsolatedGatewayStatus(
     private static bool IsReasonCode(string value) =>
         value.Length is > 0 and <= 64 && value[0] != '-' &&
         value.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
+}
+
+public sealed record NativeGatewayMaintenanceStore(
+    string Kind,
+    int FoundVersion,
+    int SupportedVersion);
+
+public sealed record NativeGatewayMaintenanceNotice(
+    string Direction,
+    IReadOnlyList<NativeGatewayMaintenanceStore> Stores,
+    string Action);
+
+public sealed record NativeGatewayRecoveryCapabilities(int Version, bool PassiveStatus, string PackageVersion)
+{
+    public bool SupportsPassiveStatus => Version == 1 && PassiveStatus;
+}
+
+/// <summary>Facts from a passive host-record read, never live Gateway health or recovery progress.</summary>
+public enum NativeGatewayHostRecord
+{
+    NotRecorded,
+    LaunchRecorded,
+    LastObserved,
+    LifecycleBusy,
+    SetupRequired,
+    TargetChanged,
+    Unreadable
+}
+
+public sealed record NativeGatewayPassiveStatus(NativeGatewayHostRecord Record, bool? ExpectedRunning = null);
+
+public sealed class NativeGatewayMaintenanceException(
+    NativeGatewayMaintenanceNotice maintenance,
+    NativeGatewayRecoveryCapabilities? recoveryCapabilities)
+    : NativeGatewayContractException(
+        "The Gateway data needs maintenance before this Gateway package can start.")
+{
+    public NativeGatewayMaintenanceNotice Maintenance { get; } = maintenance;
+    public NativeGatewayRecoveryCapabilities? RecoveryCapabilities { get; } = recoveryCapabilities;
 }
 
 /// <summary>The package's redacted diagnostics ZIP as reported by <c>clawctl collect-logs --json</c>.</summary>
@@ -158,4 +199,13 @@ public interface INativeGatewayRuntime : IAsyncDisposable
     Task<GatewayEndpointProvenance> InspectAsync(GatewayRecord record, CancellationToken cancellationToken);
     /// <summary>Fresh ownership inspection without starting or waiting for a lifecycle operation. Busy runtimes deny handoff.</summary>
     GatewayEndpointProvenance Inspect(GatewayRecord record);
+}
+
+/// <summary>Read-only host record inspection for a package that advertised passive status.</summary>
+public interface INativeGatewayRecoveryRuntime
+{
+    Task<NativeGatewayPassiveStatus?> GetRecoveryStatusAsync(
+        GatewayRecord record,
+        NativeGatewayRecoveryCapabilities expectedCapabilities,
+        CancellationToken cancellationToken);
 }

@@ -781,16 +781,7 @@
             </StackPanel>
         </Grid>
     </DataTemplate>
-    <Style x:Key="ChatPickerAccentTextStyle" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-    </Style>
     <Style x:Key="ChatPickerValueTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
-        <Setter Property="Foreground" Value="{ThemeResource ChatSecondaryTextBrush}" />
-    </Style>
-    <Style x:Key="ChatFlyoutSecondaryBodyTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
-        <Setter Property="Foreground" Value="{ThemeResource ChatSecondaryTextBrush}" />
-    </Style>
-    <Style x:Key="ChatFlyoutSecondaryCaptionTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
         <Setter Property="Foreground" Value="{ThemeResource ChatSecondaryTextBrush}" />
     </Style>
     <Style x:Key="ChatSecondaryTextStyle" TargetType="TextBlock">
