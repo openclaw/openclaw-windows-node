@@ -769,6 +769,73 @@ public sealed partial class ReactorChatLayoutProofTests
         }, initialThreadId: ExpandedWorkKey, renderProvider: provider);
     }
 
+    // A lone call renders a result card and the counted group it grows into renders an activity card (#2400).
+    // The list must replace the realized row rather than reconcile one card's tree into the other in place,
+    // in both directions, while the first call keeps its disclosure state.
+    [Fact]
+    public async Task LiveWork_LoneToolBecomingAGroupReplacesItsRealizedRow()
+    {
+        const string lone = "ChatToolCall_loneRead";
+        const string group = "ChatToolActivity_loneRead";
+        const string joined = "ChatToolCall_joinedExec";
+        var provider = new ProofProvider();
+        var snapshot = await provider.LoadAsync();
+        var user = new ChatTimelineItem("user", ChatTimelineItemKind.User, "Inspect the synthetic project.");
+        var first = ExpandedTool("loneRead", "read", new JsonObject { ["path"] = @"C:\Synthetic\First.cs" },
+            ChatToolCallStatus.Success, "First file.");
+        var second = ExpandedTool("joinedExec", "exec", new JsonObject { ["command"] = "dotnet build Synthetic.sln" },
+            ChatToolCallStatus.InProgress, "");
+        provider.Publish(WorkSnapshot(snapshot, ExpandedWorkKey, [user, first], active: true));
+        await WithChatAsync(480, async (surface, _, session, _) =>
+        {
+            await ui.RunOnUIAsync(() => session.ViewModel.SetDraft(""));
+            Task<ItemContainer> RealizedRowAsync(string label) => ui.RunOnUIAsync(() =>
+            {
+                var container = Ancestors(WorkRow(surface, label)).OfType<ItemContainer>().First();
+                var repeater = Assert.IsType<ItemsRepeater>(VisualTreeHelper.GetParent(container));
+                Assert.True(repeater.GetElementIndex(container) >= 0, $"{label} is not in a realized row.");
+                return Task.FromResult(container);
+            });
+            Task AssertReplacedAsync(ItemContainer previous, ItemContainer current, string transition) =>
+                ui.RunOnUIAsync(() =>
+                {
+                    Assert.False(ReferenceEquals(previous, current),
+                        $"{transition} reconciled the realized row in place instead of replacing it.");
+                    var repeater = Assert.IsType<ItemsRepeater>(VisualTreeHelper.GetParent(current));
+                    Assert.True(repeater.GetElementIndex(previous) < 0, $"{transition} left the previous row realized.");
+                });
+
+            await AwaitWorkRowsAsync(surface, "the lone tool row",
+                rows => rows.Count == 1 && WorkLabel(rows[0]) == lone);
+            await SetWorkExpandedAsync(surface, true, lone);
+            await AwaitWorkRowsAsync(surface, "the lone tool details", rows => rows.Count == 1 && rows[0].IsExpanded);
+            await CaptureAsync(surface, "LoneToolToGroup-1-lone");
+            var loneRow = await RealizedRowAsync(lone);
+
+            await ui.RunOnUIAsync(() => provider.Publish(
+                WorkSnapshot(snapshot, ExpandedWorkKey, [user, first, second], active: true)));
+            await AwaitWorkRowsAsync(surface, "the counted group that replaced the lone row",
+                rows => rows.Count == 1 && WorkLabel(rows[0]) == group);
+            var groupRow = await RealizedRowAsync(group);
+            await AssertReplacedAsync(loneRow, groupRow, "Lone to group");
+            await SetWorkExpandedAsync(surface, true, group);
+            await AwaitWorkRowsAsync(surface, "both calls inside the group, the first still open", rows =>
+                rows.Select(WorkLabel).SequenceEqual([group, lone, joined]) &&
+                rows.Single(row => WorkLabel(row) == lone).IsExpanded);
+            await CaptureAsync(surface, "LoneToolToGroup-2-group");
+
+            // A history refresh can drop the joined call again; the group shrinks back to the lone row.
+            await ui.RunOnUIAsync(() => provider.Publish(
+                WorkSnapshot(snapshot, ExpandedWorkKey, [user, first], active: true)));
+            await AwaitWorkRowsAsync(surface, "the lone row that replaced the group",
+                rows => rows.Count == 1 && WorkLabel(rows[0]) == lone && rows[0].IsExpanded);
+            await AssertReplacedAsync(groupRow, await RealizedRowAsync(lone), "Group to lone");
+            await CaptureAsync(surface, "LoneToolToGroup-3-lone-again");
+            await ui.RunOnUIAsync(() => Assert.DoesNotContain(RealizedTimelineText(surface),
+                text => text.Text.Contains(nameof(InvalidCastException), StringComparison.Ordinal)));
+        }, initialThreadId: ExpandedWorkKey, renderProvider: provider);
+    }
+
     // The visible disclosure label: its AutomationId, or the AutomationName of the unnamed "Tool input" rows.
     private static string WorkLabel(Expander row)
     {
