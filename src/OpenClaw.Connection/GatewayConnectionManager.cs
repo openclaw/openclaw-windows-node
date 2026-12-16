@@ -2025,6 +2025,7 @@ public sealed class GatewayConnectionManager :
                 var previous = _registry.GetSnapshot();
                 var existing = _registry.FindByUrl(gatewayUrl);
                 var recordId = existing?.Id ?? Guid.NewGuid().ToString();
+                var wasDisconnected = !IsAutomaticReconnectAllowed(recordId);
                 var identityDir = _registry.GetIdentityDirectory(recordId);
                 var hasDurableTokens =
                     DeviceIdentity.HasStoredDeviceTokenForRole(identityDir, "operator", _logger) ||
@@ -2112,8 +2113,9 @@ public sealed class GatewayConnectionManager :
                     })
                     .PreserveAdvancedFields(existing);
                 var previousActiveId = previous.ActiveId;
-                var restoreLiveGatewayId = CurrentSnapshot.OperatorState == RoleConnectionState.Connected &&
-                    _activeGatewayRecordId == previousActiveId
+                var previousState = CurrentSnapshot.OperatorState;
+                var restoreLiveGatewayId = _activeGatewayRecordId == previousActiveId && OperatorClient is not null &&
+                    previousState is RoleConnectionState.Connected or RoleConnectionState.Connecting or RoleConnectionState.PairingRequired
                     ? previousActiveId : null;
                 var committed = _registry.SaveActiveCandidate(previous, record);
                 gatewayCommitted = true;
@@ -2140,10 +2142,11 @@ public sealed class GatewayConnectionManager :
                     isolatedValidationTunnel = null;
                     isolatedValidationConfig = null;
                 }
-                var reconnectAllowed = IsAutomaticReconnectAllowed(recordId);
-                SetGatewayConnectionIntent(recordId, shouldBeConnected: true);
+                if (wasDisconnected)
+                    SetGatewayConnectionIntent(recordId, shouldBeConnected: true);
                 var timeout = ResolveSharedTokenHandshakeTimeout(
                     Environment.GetEnvironmentVariable(SharedTokenHandshakeTimeoutEnvironmentVariable));
+                long? observationStart = null;
 
                 // Observe the first definitive outcome, not connection health at some later poll.
                 // Event handlers need the transition lock; keep the manual lease across the wait.
@@ -2159,7 +2162,10 @@ public sealed class GatewayConnectionManager :
 
                     // The live connection may need to recover an old device token. A separate
                     // validation handshake has already established acceptance of the shared token.
-                    if (alreadyAccepted || timeout == TimeSpan.Zero)
+                    // Share one observation budget with a possible reconnect of the previous gateway.
+                    observationStart ??= _credentialHandoffTimeProvider.GetTimestamp();
+                    var remaining = timeout - _credentialHandoffTimeProvider.GetElapsedTime(observationStart.Value);
+                    if (alreadyAccepted || remaining <= TimeSpan.Zero)
                         return new(SetupCodeOutcome.Success, GatewayCommitted: true);
 
                     var generation = Interlocked.Read(ref _generation);
@@ -2170,7 +2176,7 @@ public sealed class GatewayConnectionManager :
                     try
                     {
                         outcome = await admission.Task.WaitAsync(
-                            timeout, _credentialHandoffTimeProvider, cancellation).ConfigureAwait(false);
+                            remaining, _credentialHandoffTimeProvider, cancellation).ConfigureAwait(false);
                     }
                     catch (TimeoutException)
                     {
@@ -2228,15 +2234,28 @@ public sealed class GatewayConnectionManager :
                     await DisconnectCoreAsync().ConfigureAwait(false);
                     if (restored)
                     {
-                        SetGatewayConnectionIntent(recordId, reconnectAllowed);
+                        // Stop can record intent while waiting for this lease. Never undo it.
+                        if (wasDisconnected)
+                            SetGatewayConnectionIntent(recordId, shouldBeConnected: false);
                         if (restoreLiveGatewayId is not null && IsAutomaticReconnectAllowed(restoreLiveGatewayId))
                         {
+                            if (previousState != RoleConnectionState.Connected)
+                            {
+                                await ConnectCoreAsync(restoreLiveGatewayId).ConfigureAwait(false);
+                                if (CurrentSnapshot.OperatorState == RoleConnectionState.Error)
+                                    throw new InvalidOperationException(CurrentSnapshot.OperatorError);
+                                return rollback;
+                            }
                             var recovery = await ConnectAndObserveAsync(restoreLiveGatewayId).ConfigureAwait(false);
                             if (recovery.Outcome != SetupCodeOutcome.Success ||
                                 CurrentSnapshot.OperatorState != RoleConnectionState.Connected)
                                 return rollback with { ErrorMessage = $"{failure} The previous connection could not be confirmed. Open Connection settings and reconnect." };
                         }
                     }
+                }
+                catch (OperationCanceledException)
+                {
+                    return rollback with { ErrorMessage = $"{rollback.ErrorMessage} The previous connection could not be confirmed. Check Connection settings." };
                 }
                 catch (Exception ex)
                 {
@@ -2349,6 +2368,8 @@ public sealed class GatewayConnectionManager :
                 var active = observed.Records.FirstOrDefault(r => r.Id == observed.ActiveId);
                 if (!candidateActive && active is not null && onGatewayCommitted is not null)
                     await onGatewayCommitted(active, CancellationToken.None).ConfigureAwait(false);
+                else if (active is null && onNoActiveGateway is not null)
+                    await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
                 return (Failed(candidateActive
                     ? " The new gateway is still active. Open Connection settings and reconnect a valid gateway."
                     : " The saved gateway changed during rollback. Open Connection settings and check the active gateway.",
@@ -2686,8 +2707,13 @@ public sealed class GatewayConnectionManager :
         if (IsCurrentGatewayAttempt(gen, gatewayId))
         {
             PublishOperatorAuthenticationFailure(gen, message, failureKind, maintenanceError);
+            // The client reports both an expired signature and a failed v2 fallback
+            // as generic authentication failures, without judging the shared token.
+            var rejected = failureKind == GatewayErrorKind.Auth &&
+                !message.StartsWith("DEVICE_AUTH_SIGNATURE_EXPIRED:", StringComparison.OrdinalIgnoreCase) &&
+                !message.StartsWith("device signature rejected", StringComparison.OrdinalIgnoreCase);
             admission?.TrySetResult(new(SetupCodeOutcome.ConnectionFailed, message,
-                GatewayCommitted: failureKind != GatewayErrorKind.Auth,
+                GatewayCommitted: !rejected,
                 ErrorKind: failureKind));
         }
     }

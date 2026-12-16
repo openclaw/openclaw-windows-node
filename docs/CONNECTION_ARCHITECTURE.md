@@ -876,11 +876,13 @@ Many gateway records may be saved, but only `ActiveId` in `gateways.json` is the
 
 For `app.connection.connectSharedToken`, the manager validates a replacement
 before saving when a durable device token exists. Otherwise it watches the
-saved candidate's first handshake for up to 15 seconds. A failure to start or
-a confirmed authentication rejection restores the previous selection, settings
-and tunnel, then reconnects a previously connected operator. Newer saved edits
-take precedence. Transport errors, pending pairing, device recovery and expiry
-are not token rejection. After the deadline the background client owns the
+saved candidate's first handshake for up to 15 seconds. A local failure before
+the client starts (including endpoint or tunnel setup failure) or a shared-token
+rejection restores the previous selection, settings and tunnel. It resumes a
+previously active operator unless the user requested a stop. Reconnection
+confirmation uses only the remaining observation time. Newer saved edits take
+precedence. After dispatch, transport errors, pending pairing, device signature
+failures and device recovery are not token rejection. After the deadline the background client owns the
 attempt; later errors do not roll back the record. Check `app.connection.status`
 when `connected` is false. `OPENCLAW_SHARED_TOKEN_HANDSHAKE_TIMEOUT_MS` accepts
 nonnegative 32-bit milliseconds; zero disables observation, and invalid or

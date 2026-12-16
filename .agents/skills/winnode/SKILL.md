@@ -681,6 +681,8 @@ operator for the requested gateway, not just a saved record. A rejected shared
 token observed within the default 15-second window returns `ConnectionFailed`
 and rolls back the replacement. If `outcome` is `Success` but `connected` is
 false, check `app.connection.status` for pending pairing or connection progress.
+Use `--invoke-timeout 60000` when a slow gateway or tunnel needs extra time
+to start or reconnect. A CLI timeout does not cancel the saved attempt.
 
 ### app.connection.pendingApprovals
 Read pending device/node pairing approvals from the connected gateway. No params.
