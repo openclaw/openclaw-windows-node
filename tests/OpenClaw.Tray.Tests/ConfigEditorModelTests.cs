@@ -1061,19 +1061,55 @@ public class ConfigEditorModelTests
 
     // Gateway leaves an environment reference unmasked. A direct edit gets the same refusal as a parent edit.
     [Theory]
-    [InlineData("${TELEGRAM_BOT_TOKEN}")]
-    [InlineData("old-token")]
-    public void DirectEdit_LegacyPlaceholderOverUnmaskedCredential_IsRefused(string storedToken)
+    [InlineData("botToken", "${TELEGRAM_BOT_TOKEN}", false)]
+    [InlineData("botToken", "old-token", false)]
+    [InlineData("private_key", "${PRIVATE_KEY}", false)]
+    [InlineData("private_key", "${PRIVATE_KEY}", true)]
+    [InlineData("encrypt_key", "${ENCRYPT_KEY}", false)]
+    [InlineData("serviceAccount", "${GOOGLE_SERVICE_ACCOUNT}", true)]
+    public void DirectEdit_LegacyPlaceholderOverUnmaskedCredential_IsRefused(
+        string field, string storedValue, bool parentEdit)
     {
         using var stored = JsonDocument.Parse($$"""
-        { "channels": { "telegram": { "botToken": "{{storedToken}}", "enabled": true } } }
+        { "channels": { "telegram": { "{{field}}": "{{storedValue}}", "enabled": true } } }
         """);
-        var changes = new Dictionary<string, object?> { ["channels.telegram.botToken"] = "***" };
+        var fieldPath = $"channels.telegram.{field}";
+        var changes = new Dictionary<string, object?> { [fieldPath] = "***" };
 
         var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            updated, parentEdit ? ["channels.telegram"] : changes.Keys, stored.RootElement);
+
+        Assert.Equal(fieldPath, blocked);
+    }
+
+    [Fact]
+    public void GatewayRedactionMask_PlaceholderOverMaskedIdOutsideSecretRef_IsRefused()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "tools": { "local": { "localService": { "env": { "id": "__OPENCLAW_REDACTED__" } } } } }
+        """);
+        var changes = new Dictionary<string, object?> { ["tools.local.localService.env.id"] = "***" };
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+
         var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, changes.Keys, stored.RootElement);
 
-        Assert.Equal("channels.telegram.botToken", blocked);
+        Assert.Equal("tools.local.localService.env.id", blocked);
+    }
+
+    // A key whose name ends in "[0]" is an object field, not a list entry, so it is not left out.
+    [Fact]
+    public void BracketedPropertyName_UntouchedPlaceholderInsideList_IsRefused()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "groups": [ { "webhookUrls[0]": "***" } ], "enabled": false }
+        """);
+        var changes = new Dictionary<string, object?> { ["enabled"] = true };
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, changes.Keys, stored.RootElement);
+
+        Assert.Equal("groups[0].webhookUrls[0]", blocked);
     }
 
     // Gateway also masks by path pattern, for example a whole service account object or private_key.
@@ -1119,6 +1155,40 @@ public class ConfigEditorModelTests
         var slack = sent.GetProperty("channels").GetProperty("slack");
         Assert.False(slack.TryGetProperty(listName, out _));
         Assert.True(slack.GetProperty("enabled").GetBoolean());
+    }
+
+    // Find allows the save only where Remove leaves out the whole list, inside list entries too.
+    [Theory]
+    [InlineData("""{ "groups": [ { "webhookUrls": ["***"] } ], "enabled": false }""", "")]
+    [InlineData("""{ "matrix": { "tokens": [["***"]] }, "enabled": false }""", "matrix")]
+    [InlineData("""{ "x": { "items": [ { "id": "a", "tokens": ["***"] } ] }, "enabled": false }""", "x.items")]
+    public void UntouchedCredentialStringList_NestedShapes_AreLeftOut(string json, string containerPath)
+    {
+        using var stored = JsonDocument.Parse(json);
+        var changes = new Dictionary<string, object?> { ["enabled"] = true };
+        var updated = ConfigEditorModel.ApplyChanges(stored.RootElement, changes);
+
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(updated, changes.Keys, stored.RootElement);
+        var sent = ConfigEditorModel.OmitUntouchedRedactionSentinels(updated, changes.Keys, stored.RootElement);
+
+        Assert.Null(blocked);
+        Assert.DoesNotContain("***", sent.GetRawText(), StringComparison.Ordinal);
+        Assert.True(sent.GetProperty("enabled").GetBoolean());
+        if (containerPath == "x.items")
+        {
+            // Gateway merges this list by id and keeps the stored tokens for the absent key.
+            var entry = sent.GetProperty("x").GetProperty("items")[0];
+            Assert.Equal("a", entry.GetProperty("id").GetString());
+            Assert.False(entry.TryGetProperty("tokens", out _));
+        }
+        else if (containerPath == "matrix")
+        {
+            Assert.False(sent.GetProperty("matrix").TryGetProperty("tokens", out _));
+        }
+        else
+        {
+            Assert.False(sent.TryGetProperty("groups", out _));
+        }
     }
 
     [Fact]
@@ -1283,10 +1353,10 @@ public class ConfigEditorModelTests
     public void GatewayRedactionMask_DirectSecretRefIdEdit_KeepsTheReplacement()
     {
         using var stored = JsonDocument.Parse("""
-        { "auth": { "profiles": { "one": { "id": "__OPENCLAW_REDACTED__" } } } }
+        { "auth": { "profiles": { "one": { "source": "env", "provider": "default", "id": "__OPENCLAW_REDACTED__" } } } }
         """);
         using var editor = JsonDocument.Parse("""
-        { "auth": { "profiles": { "one": { "id": "***" } } } }
+        { "auth": { "profiles": { "one": { "source": "env", "provider": "default", "id": "***" } } } }
         """);
         var edited = new[] { "auth.profiles.one.id" };
         var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(

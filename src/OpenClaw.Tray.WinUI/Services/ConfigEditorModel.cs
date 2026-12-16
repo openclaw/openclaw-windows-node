@@ -600,7 +600,8 @@ internal static class ConfigEditorModel
     {
         var edited = new HashSet<string>(editedPaths, StringComparer.OrdinalIgnoreCase);
         var replaced = new HashSet<string>(replacePaths ?? [], StringComparer.Ordinal);
-        return FindBlockedRedactionSentinel(updated, baseDocument, "", edited, baseDocument, updated, null, replaced);
+        return FindBlockedRedactionSentinel(
+            updated, baseDocument, "", edited, baseDocument, updated, null, replaced, false, false);
     }
 
     public static JsonElement OmitUntouchedRedactionSentinels(
@@ -643,13 +644,16 @@ internal static class ConfigEditorModel
         JsonElement baseRoot,
         JsonElement submittedRoot,
         string? outermostNonIdArray,
-        HashSet<string> replaced)
+        HashSet<string> replaced,
+        bool arrayElement,
+        bool secretRefId)
     {
         if (updated.ValueKind == JsonValueKind.Object)
         {
             var baseObject = baseDocument.ValueKind == JsonValueKind.Object
                 ? baseDocument
                 : default;
+            var loadedSecretRef = IsSecretRefShape(baseObject);
             foreach (var property in updated.EnumerateObject())
             {
                 var childPath = string.IsNullOrEmpty(path) ? property.Name : $"{path}.{property.Name}";
@@ -657,7 +661,8 @@ internal static class ConfigEditorModel
                 if (baseObject.ValueKind == JsonValueKind.Object)
                     baseObject.TryGetProperty(property.Name, out childBase);
                 var hit = FindBlockedRedactionSentinel(
-                    property.Value, childBase, childPath, edited, baseRoot, submittedRoot, outermostNonIdArray, replaced);
+                    property.Value, childBase, childPath, edited, baseRoot, submittedRoot, outermostNonIdArray, replaced,
+                    false, loadedSecretRef && property.Name.Equals("id", StringComparison.Ordinal));
                 if (hit != null)
                     return hit;
             }
@@ -687,7 +692,7 @@ internal static class ConfigEditorModel
 
                 index++;
                 var hit = FindBlockedRedactionSentinel(
-                    item, childBase, childPath, edited, baseRoot, submittedRoot, nextOuter, replaced);
+                    item, childBase, childPath, edited, baseRoot, submittedRoot, nextOuter, replaced, true, false);
                 if (hit != null)
                     return hit;
             }
@@ -703,7 +708,7 @@ internal static class ConfigEditorModel
             if (edited.Contains(path))
             {
                 return IsCredentialPath(path)
-                    || LoadedNativeMaskOutsideSecretRefId(baseDocument, path)
+                    || LoadedNativeMaskOutsideSecretRefId(baseDocument, secretRefId)
                     || ReplacesGatewayMask(baseDocument, updated.GetString())
                     ? path
                     : null;
@@ -712,7 +717,7 @@ internal static class ConfigEditorModel
             if (HasAncestorEdit(edited, path) &&
                 !SameSentinel(baseDocument, updated.GetString()) &&
                 (IsCredentialPath(path) ||
-                 LoadedNativeMaskOutsideSecretRefId(baseDocument, path) ||
+                 LoadedNativeMaskOutsideSecretRefId(baseDocument, secretRefId) ||
                  ReplacesGatewayMask(baseDocument, updated.GetString())))
             {
                 return path;
@@ -739,7 +744,7 @@ internal static class ConfigEditorModel
 
             // An untouched list of credential strings is left out whole, like an untouched
             // list of objects without ids, so Gateway keeps the stored list.
-            if (path.EndsWith(']') &&
+            if (arrayElement &&
                 !IsUnderReplacePath(path, replaced) &&
                 outermostNonIdArray != null &&
                 !EditedPathInsideArray(edited, outermostNonIdArray))
@@ -773,10 +778,16 @@ internal static class ConfigEditorModel
             name.Contains("webhook", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("apikey", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("api_key", StringComparison.OrdinalIgnoreCase) ||
-            name.Equals("privateKey", StringComparison.OrdinalIgnoreCase) ||
-            name.Equals("encryptKey", StringComparison.OrdinalIgnoreCase) ||
+            GatewayKeyName.IsMatch(name) ||
             name.Equals("key", StringComparison.OrdinalIgnoreCase);
     }
+
+    // Gateway's sensitive-path patterns for key names, so an unmasked value such as an
+    // environment reference on private_key gets the same refusal as privateKey.
+    private static readonly System.Text.RegularExpressions.Regex GatewayKeyName = new(
+        "(?:api|encrypt|private).?key|serviceaccount(?:ref)?$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static bool ShouldOmitUntouchedSentinel(string path)
     {
@@ -1023,10 +1034,18 @@ internal static class ConfigEditorModel
 
     // Gateway masks values by schema hints and path patterns, not only by credential names.
     // A SecretRef id names the secret rather than holding it, so it stays editable.
-    private static bool LoadedNativeMaskOutsideSecretRefId(JsonElement loaded, string path) =>
+    private static bool LoadedNativeMaskOutsideSecretRefId(JsonElement loaded, bool secretRefId) =>
         loaded.ValueKind == JsonValueKind.String &&
         IsNativeGatewayRedactionMask(loaded.GetString()) &&
-        !LeafName(path).Equals("id", StringComparison.Ordinal);
+        !secretRefId;
+
+    // Same shape test as Gateway's isSecretRefShape: a string source and a string id.
+    private static bool IsSecretRefShape(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object &&
+        value.TryGetProperty("source", out var source) &&
+        source.ValueKind == JsonValueKind.String &&
+        value.TryGetProperty("id", out var id) &&
+        id.ValueKind == JsonValueKind.String;
 
     // A legacy placeholder must not replace a SecretRef object whose id is still masked.
     // Ordinary string fields may still store a mask literal.
