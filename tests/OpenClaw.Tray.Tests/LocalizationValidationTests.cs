@@ -723,6 +723,25 @@ public class LocalizationValidationTests
         }
     }
 
+    [Theory]
+    [InlineData("en-us", "requires a compatible NVIDIA GPU and driver", "are not supported by this setup", "If this computer also has an NVIDIA GPU")]
+    [InlineData("fr-fr", "nécessite un GPU NVIDIA compatible et son pilote", "ne sont pas pris en charge par cette installation", "Si cet ordinateur possède également un GPU NVIDIA")]
+    [InlineData("nl-nl", "vereist een compatibele NVIDIA-GPU en bijbehorend stuurprogramma", "worden niet ondersteund door deze installatie", "Als deze computer ook een NVIDIA-GPU heeft")]
+    [InlineData("pt-br", "requer uma GPU NVIDIA compatível e seu driver", "não são compatíveis com esta instalação", "Se este computador também tiver uma GPU NVIDIA")]
+    [InlineData("zh-cn", "需要兼容的 NVIDIA GPU 及其驱动程序", "不支持 Intel Arc 和其他非 NVIDIA GPU", "如果此计算机还配有 NVIDIA GPU")]
+    [InlineData("zh-tw", "需要相容的 NVIDIA GPU 及其驅動程式", "不支援 Intel Arc 和其他非 NVIDIA GPU", "如果這部電腦也配備 NVIDIA GPU")]
+    public void LocalAi_NoNvidiaGuidance_ExplainsManagedSupportAndConditionalDriverAdvice(
+        string locale, string requirement, string unsupported, string conditionalDriverAdvice)
+    {
+        var resources = LoadResw(Path.Combine(GetStringsDirectory(), locale, "Resources.resw"));
+        var reason = resources["LocalAi_Reason_NoNvidiaGpu"];
+        Assert.Contains(requirement, reason);
+        Assert.Contains("Intel Arc", reason);
+        Assert.Contains(unsupported, reason);
+        Assert.Contains(conditionalDriverAdvice, reason);
+        Assert.False(string.IsNullOrWhiteSpace(resources["LocalAiPage_RequirementsLink.Content"]));
+    }
+
     [Fact]
     public void AccessibilityNames_ExistInEveryLocale()
     {
@@ -1079,6 +1098,37 @@ public class LocalizationValidationTests
         Assert.True(unclassified.Count == 0,
             "Update this source contract for new Sessions localization call shapes: " + string.Join("; ", unclassified));
         return keys.ToArray();
+    }
+
+    [Fact]
+    public void WorkspaceHomeTabs_AllRuntimeReferencesResolveInEveryLocale()
+    {
+        var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Windows", "WorkspaceWindow.HomeTabs.cs"));
+        var cardsSource = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Chat", "ReactorAskOpenClawCards.cs"));
+        // Text() prefixes WorkspaceShell_, so a key owned elsewhere renders as its raw name.
+        var keys = Regex.Matches(source, """(?<![\w.])Text\("(?<key>\w+)"\)""")
+            .Select(match => "WorkspaceShell_" + match.Groups["key"].Value)
+            .Concat(Regex.Matches(source, """LocalizationHelper\.GetString\("(?<key>[^"]+)"\)""")
+                .Select(match => match.Groups["key"].Value))
+            .Concat(Regex.Matches(cardsSource, """\bL\("(?<key>[^"]+)"\s*,""")
+                .Select(match => match.Groups["key"].Value))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Contains("WorkspaceShell_HomeTab_AskOpenClaw", keys);
+        Assert.Contains("AskOpenClaw_ComposerPlaceholder", keys);
+        Assert.Contains("AskOpenClaw_NotSentLabel", keys);
+        var failures = new List<string>();
+        foreach (var localeDir in Directory.GetDirectories(GetStringsDirectory()))
+        {
+            var locale = Path.GetFileName(localeDir);
+            var resources = LoadResw(Path.Combine(localeDir, "Resources.resw"));
+            failures.AddRange(keys
+                .Where(key => !resources.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value))
+                .Select(key => $"{locale}: missing {key}"));
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
     [Fact]

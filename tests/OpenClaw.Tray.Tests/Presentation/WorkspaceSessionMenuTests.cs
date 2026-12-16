@@ -73,6 +73,37 @@ public sealed class WorkspaceSessionMenuTests
     }
 
     [Fact]
+    public void BuildRowActions_ContainsOnlyAvailablePinAndArchiveActions()
+    {
+        var actions = WorkspaceSessionMenu.BuildRowActions(State());
+
+        Assert.Equal(
+            [WorkspaceSessionMenuAction.TogglePin, WorkspaceSessionMenuAction.ToggleArchive],
+            actions.Select(entry => entry.Action));
+    }
+
+    [Theory]
+    [InlineData(false, SessionMainState.NotMain, false, false)]
+    [InlineData(false, SessionMainState.Main, false, false)]
+    [InlineData(false, SessionMainState.Unknown, false, false)]
+    [InlineData(true, SessionMainState.NotMain, true, true)]
+    [InlineData(true, SessionMainState.Main, true, false)]
+    [InlineData(true, SessionMainState.Unknown, true, false)]
+    public void BuildRowActions_GatesActionsByConnectionAndMainState(
+        bool isConnected,
+        SessionMainState mainState,
+        bool expectPin,
+        bool expectArchive)
+    {
+        var actions = WorkspaceSessionMenu.BuildRowActions(State(
+            mainState: mainState,
+            isConnected: isConnected));
+
+        Assert.Equal(expectPin, actions.Any(entry => entry.Action == WorkspaceSessionMenuAction.TogglePin));
+        Assert.Equal(expectArchive, actions.Any(entry => entry.Action == WorkspaceSessionMenuAction.ToggleArchive));
+    }
+
+    [Fact]
     public void Build_WithoutSessionId_OmitsCopySessionIdChild()
     {
         var entries = WorkspaceSessionMenu.Build(State(hasSessionId: false));

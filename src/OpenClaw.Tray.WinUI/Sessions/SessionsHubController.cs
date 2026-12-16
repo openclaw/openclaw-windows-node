@@ -25,6 +25,7 @@ internal interface ISessionsHubHost
     JsonElement? AgentsList { get; }
     ElementTheme ActualTheme { get; }
     bool ShowCompletedSessions { get; set; }
+    void SessionDeleted(string sessionKey);
     void OpenChat(string sessionKey);
     void OpenSessionDashboard(string sessionKey);
     void OpenConnection();
@@ -1001,7 +1002,10 @@ internal sealed class SessionsHubController
         if (!completed || outcome is null)
             return;
         if (outcome.Deleted)
+        {
             CloseDetails(row.Key);
+            _host.SessionDeleted(row.Key);
+        }
         var message = outcome.Deleted ? T("DeletedOne") : T("DeleteRefused");
         if (outcome.PreservedWorktree is { } kept)
             message += " " + F("PreservedWorktrees", $"{kept.Branch} ({PreservationReason(kept.Reason)})");

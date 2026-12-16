@@ -108,6 +108,23 @@ public class ExecApprovalV2UiPromptHandlerTests
         Assert.False(dialogShown);
     }
 
+    [Fact]
+    public async Task BrailleBlankSplitSecret_DeniesWithoutShowingDialog()
+    {
+        var dialogShown = false;
+        var handler = Handler((_, _) =>
+        {
+            dialogShown = true;
+            return Task.FromResult(ExecApprovalPromptOutcome.AllowOnce);
+        });
+
+        var result = await handler.PromptAsync(
+            Request(command: "echo sk-abc123" + U(0x2800) + "456789012345678 remainder"));
+
+        Assert.Equal(ExecApprovalPromptOutcome.Deny, result);
+        Assert.False(dialogShown);
+    }
+
     [Theory]
     [InlineData("curl https://example.test/search?key=$GOOGLE_KEY")]
     [InlineData("gh search code https://github.com/search?code=abc")]

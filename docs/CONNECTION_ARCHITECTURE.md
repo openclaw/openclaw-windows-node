@@ -43,6 +43,16 @@ configuration revision. A write-ahead pending flag is flushed before dispatch.
 An unacknowledged mutation remains pending across app restarts, with no blind
 replay or offline cleanup. A different Gateway cannot adopt the receipt.
 
+When a verified native endpoint already has an exact legacy provider, a failed
+read-only effort-support check retains that route and listener. A metadata
+migration whose write outcome or readback is unconfirmed also retains them. Publication still
+reports failure and requires reconciliation; the runtime must not turn either
+result into teardown or infer that the requested effort metadata is active.
+Ordinary publication failures and unsafe-listener cleanup keep their existing
+withdrawal rules. WSL publication selects the legacy shape only from a structured
+dry-run report confirming that the schema check ran and rejected it, never from
+repeated nonzero CLI exit codes.
+
 Explicit Stop persists `AutomaticRecoveryEnabled=false` in that same receipt
 without relinquishing ownership. Connection notifications use guarded runtime
 Resume rather than explicit Start; the runtime operation gate also prevents a
@@ -493,6 +503,32 @@ cancellation lifetime. If that deadline expires while a typed startup rejection
 is current, it throws `GatewayStartupUnavailableException`, not an auth or
 pairing failure, without extending the deadline or changing credentials.
 
+Only unattended startup (`GatewayConnectionManager.ConnectAtStartupAsync`) may
+defer a retryable initial endpoint denial. It hands the published client to
+`WebSocketClientBase.ConnectWhenReconnectAuthorizedAsync`, whose existing
+reconnect loop requires an allowed reconnect authorization before the first dial
+and every later one. If the authorization delegate is missing, or was removed or
+replaced while an allow was in flight, the loop fails closed without dialing. Public
+`ConnectAsync` (direct, setup and rollback), setup-code, shared-token, reconnect
+and switch commands still fail fast on any denial. Each live handoff reuses the
+native operator inspection for the assistant-media HTTP credential. Before the
+HTTP credential is published or an allow returned, the manager rechecks the
+connection generation, user disconnect intent, cancellation, the registry's
+active Gateway and the record's credential-bearing fields, including its operator
+authentication mode and resolved managed distro (stored or derived from a legacy
+`Local (<distro>)` name); any change denies the
+handoff and clears the HTTP credential. This recovers retryable states the
+native runtime already reports, such as an externally started Gateway that is
+still starting or a failure the runtime surfaces as `InspectionUnavailable`:
+a timed-out initial status read, an `unknown` state during an external restart,
+and, in the follow-up ownership inspection, an unknown status, an unconfirmed
+endpoint, a timed-out or busy lifecycle, or an I/O or COM failure. Runtime states that
+`IsolatedGatewayRuntime` classifies as terminal remain terminal and still need a
+manual Reconnect. These include Companion's own start ending without a Gateway
+on the selected port and, on the pre-dial or start path, a `running` state that
+reports no port before its listener appears. The handshake-only inspection
+reports that same no-listener state as `NoListener`, which is retryable.
+
 `OpenClawGatewayClient.HandshakeObserved` exposes a separate, typed local
 observation stream. Each socket attempt has its transport generation, including
 attempts rejected before authentication. Observations report transport opening,
@@ -830,7 +866,7 @@ events without exposing token values.
 %APPDATA%\OpenClawTray\gateways\<id>\device-key-ed25519.json  - keypair + tokens
 ```
 
-Each `GatewayRecord` contains: `Id`, `Url`, `FriendlyName`, `SharedGatewayToken`, `BootstrapToken`, `LastConnected`, `SshTunnel` config, `IsLocal`, `RequiresV2Signature`, `SetupManagedDistroName`, and `BrowserControlPort`. The `IdentityDirName` property is computed from `Id`.
+Each `GatewayRecord` contains: `Id`, `Url`, `FriendlyName`, `SharedGatewayToken`, `BootstrapToken`, `LastConnected`, `SshTunnel` config, `IsLocal`, `RequiresV2Signature`, `SetupManagedDistroName`, `BrowserControlPort`, and `OperatorAuthentication`. The `IdentityDirName` property is computed from `Id`.
 
 Many gateway records may be saved, but only `ActiveId` in `gateways.json` is the effective gateway. Active gateway changes must be made through `GatewayRegistry.SetActive(...)` and saved immediately by connection flows that switch or apply credentials. `SetActive(...)` raises `GatewayRegistry.Changed`, so UI and diagnostics can observe a gateway switch even before the new connection finishes. Each active gateway resolves identity from `%APPDATA%\OpenClawTray\gateways\<id>\`; old gateway events are ignored by `GatewayConnectionManager` generation + gateway-id guards after a switch.
 
@@ -917,6 +953,8 @@ Node credential precedence follows the same invariant with a distinct stored tok
 
 **`InteractiveGatewayCredentialResolver`** resolves credentials for HTTP surfaces (chat URL `?token=` auth). It **prefers SharedGatewayToken** over DeviceToken because HTTP endpoints expect the shared token, not the per-device WebSocket token. Browser proxy diagnostics should treat the missing shared token as a browser-control caveat, not as proof that the operator or node gateway connection is disconnected.
 
+**Sign in with my Tailscale account.** `GatewayRecord.OperatorAuthentication = PersonalTailscale` (saved-row menu on the Connection page, offered for `wss://*.ts.net` Gateways) removes `SharedGatewayToken` from every operator surface: WebSocket resolution, device-token recovery, the saved-row and launcher Dashboard URL, and assistant-media HTTP. The operator then uses its paired device token, and the Gateway admits the Tailscale person verified through Tailscale Serve instead of the shared owner. The node connection keeps the shared token. If the Gateway refuses, Companion shows that refusal and does not retry with the shared token. The field is omitted from `gateways.json` when off.
+
 The legacy web-chat readiness probe bypasses the process proxy only for loopback
 URLs; remote HTTPS gateways retain proxy support. It accepts the original
 200-399 response without following redirects, so a readiness check never
@@ -955,6 +993,30 @@ For an app-owned setup-managed local WSL gateway (`WslKeepAlivePolicy.IsSetupMan
 **Default-on product contract and macOS parity.** App-installed local gateways are supervised by default for both fresh setups and upgrades, matching the macOS local-mode contract where launchd supervision is active unless OpenClaw is paused. Fresh Windows setup writes `EnableManagedLocalGatewayAutoRepair=true` explicitly; an existing settings file that predates the field deserializes to the same default. This enrollment is restricted to records whose setup-managed ownership is positively linked to the installed endpoint. Manual localhost, repointed, SSH, and remote records are never adopted. The user-facing controls are **Disconnect** and **Stop** on the Connection page: either records explicit operator intent and suppresses automatic restart, process remediation, and reconnect until the operator explicitly connects/starts again. An explicitly persisted `false` remains available as a policy/debug kill switch and is never overwritten by setup merge.
 
 `ManagedLocalGatewayRepairCoordinator` **probes before it restarts**: if the gateway is already reachable it just reconnects (the macOS "attach" path); only a genuinely-down gateway triggers a WSL distro restart (via `WslGatewayController`), a keepalive re-arm (`WslGatewayKeepAliveService.TryEnsureAsync`), and a reconnect. After any attempted restart, including a failed one (the forced restart terminates the distro and the keepalive with it), the coordinator makes a best-effort attempt to re-arm the keepalive, unless the repair was cancelled or the user had already stopped, disconnected, or switched away from the gateway when the re-arm began. For the native-vs-WSL collision case, `ManagedLocalGatewayPortProvenanceService` classifies listeners by address and proves process command line plus scheduled-task/profile lineage. Relayless mirrored networking is accepted only when complete Windows captures remain empty around positive expected-distro systemd MainPID proof. It automatically disables/stops only a fully proven obsolete native OpenClaw gateway; an unknown, incomplete, or conflicting listener is never trusted or killed and produces precise `LocalPortConflict` diagnostics. The shared lifecycle lease serializes that destructive work with manual WSL actions. Reconnect is **gateway-pinned, intent-aware, and cancellable** (`GatewayConnectionManager.ReconnectIfCurrentAsync(gatewayId, ct)`), so gateway switches, explicit Disconnect/Stop, and shutdown always win. Repair is single-flight, verifies success by a real operator connection to the same gateway, is per-gateway restart-budget-bounded, and never reads or logs credentials.
+
+### Store-packaged native Gateway data maintenance
+
+This recovery surface is separate from managed-local WSL Gateway repair. When
+an isolated native Gateway cannot start because its stored data needs
+maintenance, `NativeGatewayPackageClient` accepts only a versioned, typed
+`gateway.maintenance` receipt. Older data maps to repair guidance, newer data
+maps to package-update guidance, and an unknown data version maps to diagnostic
+guidance. The Connection page uses localized, fixed copy; package error text,
+paths and record identifiers are not rendered as maintenance facts.
+
+**Check host records** runs only for the active isolated Gateway when the installed
+package advertised version 1 passive status and the resolved package version still
+matches. Companion issues a bounded, read-only `status --passive --json` request.
+The [coordinated package implementation](https://github.com/openclaw/openclaw-windows-packaging/blob/74b37f108956fd20bfa98824a80334e17aa725c8/src/OpenClaw.Launcher/Gateway/GatewayPassiveInspection.cs)
+returns `records-only` with exit 0: the session is recorded, and the Gateway record
+is absent, records a launch, or records an earlier observation. A reported
+`expectedRunning` is the saved autostart setting, not evidence of a running process.
+
+Exit 1 with a typed refusal distinguishes a busy lifecycle lock, incomplete setup,
+a record for a different session, and an unreadable Gateway record. Other failures
+or unrecognized responses leave the records unconfirmed. Neither success nor refusal
+checks a live listener, inspects an operation journal, changes data, or authorizes a
+restart. Ordinary connection and pairing still require their own live checks.
 
 ## Client instance lifecycle
 

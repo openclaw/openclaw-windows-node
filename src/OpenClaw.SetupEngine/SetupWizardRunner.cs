@@ -188,16 +188,18 @@ public sealed class SetupWizardRunner
             return SetupIdentityFailure.Terminal(_ctx, "gateway wizard startup", ex);
         }
 
+        // Tailscale sign-in never sends the shared token for operator work, including setup.
+        var personal = record.OperatorAuthentication == OperatorAuthenticationMode.PersonalTailscale;
         var credential = storedDeviceToken
-            ?? _ctx.SharedGatewayToken
-            ?? record.SharedGatewayToken
+            ?? (personal ? null : _ctx.SharedGatewayToken)
+            ?? record.OperatorSharedGatewayToken
             ?? _ctx.BootstrapToken
             ?? record.BootstrapToken;
 
         if (string.IsNullOrWhiteSpace(credential))
             return StepResult.Fail("Cannot run gateway wizard because no operator credential is available.");
 
-        _ctx.SharedGatewayToken ??= record.SharedGatewayToken;
+        _ctx.SharedGatewayToken ??= record.OperatorSharedGatewayToken;
         _ctx.BootstrapToken ??= record.BootstrapToken;
 
         var usingWizardIdentity = string.IsNullOrWhiteSpace(storedDeviceToken)

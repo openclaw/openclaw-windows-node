@@ -815,6 +815,78 @@ reconnect and a delayed save cannot close a newer editor. Host-side
 `HoldResponses`/`ReleaseResponses` gates delay real fixture replies; they do not
 bypass page callbacks or supply the UI behavior being asserted.
 
+## Session details proof
+
+`GatewayScenario.CreateSessionDetails()` (host scenario `session-details`)
+extends the sparse Automations catalog with one main session's details: branch
+`feature/session-details`, an execNode the card must not show ("Fixture
+Windows node"), the child session "Prepare
+fixture notes", the people Fixture Owner, Fixture Main and Fixture Research, a
+running "Gateway worker" and a completed "Workspace indexer" process, and the
+assistant outputs "Session notes.txt" and "Run summary.txt". Its first
+`sessions.diff` fails as unavailable. After the card reopens, the diff reports
+computing twice, then 8 additions and 2 deletions. An "Unrelated session brief"
+automation belongs to another session and must stay hidden; a session-bound job
+with another execution owner stays visible. Section loads are read-only; the
+explicit progress refresh/clear controls exercise guarded Gateway writes.
+Child rows are classified subagents whose `spawnedBy` and `parentSessionKey`
+name the main session, as a Gateway spawn records them. A running "Fixture
+companion" is spawned by the main session but is not a subagent, so the card
+must still count 2 Working. Like the Gateway, an unbounded `sessions.list`
+returns 100 rows.
+The mounted proof also creates 105 additional children, so the oldest can only
+arrive through the paged roster read. It verifies that the last row from the
+second `sessions.list` page appears in the Subagents tab, checks that the
+summary counts start after the whole avatar stack, and saves
+`session-details-all-subagents.png`. Browse it with:
+
+```powershell
+.\scripts\run-gateway-fixture.ps1 -AppPath $app -Scenario session-details
+```
+
+`SessionDetails_TitleBarToggleDocksWideFloatsNarrowAndDismisses` opens chat at
+1600 by 900 DIPs, where the card docks by default. After the failed diff read,
+Environment shows the branch without counts, an error or **Try again**. A
+title-bar click hides the docked card and a second click restores it; the
+reopened card polls the computing diff until four `sessions.diff` requests in
+total produce the summary. Docked and floating cards must start below the
+title-bar toggle. The test checks the environment, subagent, task progress,
+People, process and automation rows, the progress refresh and clear actions,
+and that the completed process and unrelated automation are absent. At 1000 by
+900 the opened card floats above the composer and the Subagents pill, and a
+composer click dismisses it; after reopening, Escape from a section header
+closes it and returns focus to the toggle. Reopened with its outputs expanded,
+the taller card still ends above the pill. Finally an output opens its
+session-bound preview through `artifacts.download` in the side panel; with the
+panel open, the toggle must sit left of the panel and still close and reopen
+the card by native click. The subagent summary then
+opens the paged Subagents tab.
+With screenshots on it saves, in order, `session-details-toggled-off.png`,
+`session-details-docked.png`, `session-details-progress.png`,
+`session-details-lower.png`, `session-details-floating.png`,
+`session-details-artifact-preview.png` and `session-details-all-subagents.png`.
+Toggle and outside clicks use native
+pointer input, because UI Automation Toggle would bypass the title-bar hit
+target and the outside-press handler, and Escape is a native key press. The
+fixture UI opt-in enables that input; the test is not in the keyboard-proof
+category. Clicks first confirm that the owned target is foreground and under
+the pointer, and key presses refuse a background window, held modifiers or Caps
+Lock. Run only with exclusive desktop access:
+
+```powershell
+$env:OPENCLAW_RUN_GATEWAY_FIXTURE_UI = '1'
+$env:OPENCLAW_GATEWAY_FIXTURE_APP = (Resolve-Path $app).Path
+$env:OPENCLAW_GATEWAY_FIXTURE_ARTIFACTS = Join-Path (Get-Location) 'artifacts\session-details-proof'
+$env:OPENCLAW_GATEWAY_FIXTURE_SCREENSHOTS = '1'
+$env:OPENCLAW_REPO_ROOT = (Get-Location).Path
+dotnet test .\tests\OpenClaw.Tray.UITests\OpenClaw.Tray.UITests.csproj -r win-arm64 -p:Platform=ARM64 -p:DevBuild=false --filter 'FullyQualifiedName~GatewayFixtureUiTests.SessionDetails_' --logger 'console;verbosity=normal'
+```
+
+On x64 use `-r win-x64 -p:Platform=x64`. CI fixture UI shard A runs this case
+with screenshots. `ChatSessionDetailsReaderTests` cover the reader's error
+classification and diff polling without a desktop. This proves the app/fixture
+wire path, not a production Gateway.
+
 ## Systems inventory proof
 
 The `systems-inventory` and `systems-empty` scenarios back the native Systems
@@ -949,6 +1021,67 @@ reads it. An unknown preference keeps the last followed accent; an explicit
 not read. For a low-contrast personal color, buttons keep the selected fill
 while native accent text and focus outlines can use the theme's more legible
 body text color.
+
+## Ask OpenClaw proof
+
+The `ask-openclaw` scenario backs the Home page's Ask OpenClaw tab. It extends
+the read-only browse scenario, grants `operator.admin`, `operator.read` and
+`operator.write`, advertises `openclaw.chat`, `openclaw.chat.history` and the
+`openclaw-chat-wizard-cancel` capability, and serves a synthetic helper
+(`SystemAgentFixture`). The helper follows the Gateway's session, welcome,
+rejoin, reset and wizard rules at openclaw `b0454c79`
+(`server-methods/system-agent.ts`). It never runs a model or changes
+configuration.
+
+```powershell
+.\scripts\run-gateway-fixture.ps1 -AppPath $app -Scenario ask-openclaw
+```
+
+Select the Ask OpenClaw tab above the Home chat, or use local MCP `app.navigate`
+with `{"page":"workspace:ask-openclaw"}`. In any scenario without the helper,
+that call returns a tool error and opens no window, and the tab strip stays
+hidden. With the helper offered, the Home chat welcome omits the Check system
+health starter.
+
+The tab opens with the welcome and a two-option question. Send these messages to
+reach each state:
+
+| Message | Fixture response |
+|---|---|
+| `fixture check`, or Check this machine on the welcome card | A healthy-status reply |
+| `fixture confirm` | A confirm step. Yes, No or Cancel ends it |
+| `fixture secret` | A sensitive text step. History records `<redacted secret>`, never the value |
+| `fixture hatch` | The `open-agent` handoff for `main` with the hatch draft |
+| `fixture exit` | The `exit` handoff back to Home |
+| `fixture accounts` | The `model-accounts` handoff to Companion model settings |
+| `fixture fail` | `UNAVAILABLE` with `system_agent_session_invalidated`. The session is dropped and Companion marks the turn unconfirmed |
+| Any other text | An echo of the message |
+
+The protocol follows the Gateway's session rules:
+
+- A welcome without a message is optional and is not written to history. A
+  welcome that precedes a turn is.
+- Rejoining a session with a live step returns that step, not the welcome.
+- `reset` drops the live session but keeps history.
+- An answer or cancel for a missing session returns `INVALID_REQUEST` with
+  `system_agent_session_invalidated`. A stale answer on a live session returns
+  plain `INVALID_REQUEST`.
+- Tests set `SystemAgentFixture.InferenceUnavailable` to refuse new sessions with
+  `UNAVAILABLE` and `system_agent_inference_unavailable`. The interactive
+  launcher does not expose that state.
+
+`GatewayFixtureProtocolTests.RealClient_AskOpenClawWelcomeTurnsAndMaskedHistoryFollowTheGatewayContract`
+and `GatewayFixtureProtocolTests.RealClient_AskOpenClawWizardStepsCancelAndInvalidateAfterReset`
+drive the real `OpenClawGatewayClient` and `SystemAgentChatClient` against this
+fixture. `AskOpenClawConversationTests` cover the conversation owner's single
+send, unknown-outcome rejoin, session invalidation, Gateway switch and
+sensitive-input handling without a socket.
+
+This is synthetic proof of the app and wire path. It does not prove real
+inference, a real Gateway's helper, real configuration changes, or how a real
+Gateway shares helper history across clients. Ownership and invariants are in
+the [architecture ledger](ARCHITECTURE.md#ledger) rows `workspace-home-tabs`,
+`ask-openclaw-conversation` and `system-agent-chat-client`.
 
 ## Targeted context-usage proof
 
@@ -1271,6 +1404,22 @@ The child receives its own environment rather than changing the caller's
 environment. All inherited `OPENCLAW_*` overrides are removed before the
 explicit fixture environment is supplied.
 
+By default, the Diagnostics identity fixture checks displayed values and
+disabled states only. It does not invoke copy actions or touch the clipboard,
+so it is safe on a shared desktop. Copy actions and exact clipboard-value proof
+are enabled by
+`OPENCLAW_RUN_ISOLATED_CLIPBOARD_PROOF=1` only in GitHub-hosted fixture shard A.
+The test also requires `GITHUB_ACTIONS=true` and
+`RUNNER_ENVIRONMENT=github-hosted`; never opt in on a shared desktop. These
+scenarios disable automatic screenshots, including failure captures, so identity
+values do not enter CI artifacts.
+
+When the identity writer is busy, Diagnostics retries up to 20 times per refresh
+at 250 ms intervals by default. The app accepts
+`OPENCLAW_DIAGNOSTICS_IDENTITY_RETRY_MS` to override the interval, capped at
+1,000 ms; fixture apps
+strip inherited overrides and use the default.
+
 The important controls are:
 
 | Control | Purpose |
@@ -1501,7 +1650,8 @@ question answers, expiry, and approval decisions remain responsive while paused.
 select the `disconnect` interaction with `-Interaction` to script it on a send.
 Restart the launcher for a completely fresh scenario/profile.
 
-`questions` lists synthetic question records. `resolve` submits JSON using the
+`questions` lists pending synthetic questions, like the Gateway's `question.list`.
+`resolve` submits JSON using the
 same fixture-side validation as the Gateway `question.resolve` RPC:
 
 ```text
@@ -1563,6 +1713,14 @@ fixture acknowledges the separate `question.resolve` RPC. Use `question-text`
 or `question-multi` in the host console before the next send to try other inputs.
 Protocol/provider tests do not by themselves prove question-panel rendering;
 verify the visible native controls separately.
+
+`InterceptNextRequest(method)` takes the next request for one method before the
+scenario applies it and sends no reply. A test can then disconnect and apply the
+captured parameters itself, for example through
+`Interactive.ResolveQuestionExternallyAsync`, to model a Gateway commit whose
+reply was lost. The request is recorded with outcome `intercepted`. Disposing the
+server cancels an unused interception. Intercepting a method that has a response
+gate fails the connection instead of skipping the gate.
 
 Runs are bounded to 256 sends and 100 sessions, transcripts to 1,000 entries,
 text input to 32,768 characters, and external questions to a five-minute timeout.

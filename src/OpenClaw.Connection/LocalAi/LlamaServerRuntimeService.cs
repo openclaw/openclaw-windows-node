@@ -339,6 +339,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         EnsureStartedAsync(cancellationToken, null);
 
     private StartProgress? _explicitStartProgress;
+    private bool _preserveEndpointOnPublicationFailure;
 
     private sealed class StartProgress(IProgress<LocalAiRuntimeStartStage> target, CancellationToken cancellationToken)
         : IProgress<LocalAiRuntimeStartStage>, IDisposable
@@ -518,6 +519,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     public async Task<LocalAiRuntimeSnapshot> RestartAsync(CancellationToken cancellationToken = default)
     {
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        _preserveEndpointOnPublicationFailure = false;
         bool admitted = false;
         bool completedSuccessfully = false;
         try
@@ -544,7 +546,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                 LocalAiRuntimeSnapshot restarted = await EnsureStartedCoreAsync(cancellationToken)
                     .ConfigureAwait(false);
                 if (restarted.State is LocalAiRuntimeState.Failed or LocalAiRuntimeState.NotInstalled &&
-                    restartInstall is not null)
+                    restartInstall is not null && !_preserveEndpointOnPublicationFailure)
                 {
                     LocalAiResolvedInstall cleanupInstall = _install ?? restartInstall;
                     bool withdrawn = await WithdrawRouteAsync(
@@ -581,14 +583,14 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 LocalAiResolvedInstall? interruptedInstall = restartInstall ?? _install;
-                if (interruptedInstall is not null)
+                if (interruptedInstall is not null && !_preserveEndpointOnPublicationFailure)
                     await CompleteInterruptedRestartAsync(interruptedInstall, "interrupted").ConfigureAwait(false);
                 throw;
             }
             catch (OperationCanceledException)
             {
                 LocalAiResolvedInstall? canceledInstall = restartInstall ?? _install;
-                if (canceledInstall is not null)
+                if (canceledInstall is not null && !_preserveEndpointOnPublicationFailure)
                     await CompleteInterruptedRestartAsync(canceledInstall, "canceled").ConfigureAwait(false);
                 throw;
             }
@@ -603,6 +605,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
 
     private async Task<LocalAiRuntimeSnapshot> EnsureStartedCoreAsync(CancellationToken cancellationToken)
     {
+        _preserveEndpointOnPublicationFailure = false;
         if (!await TryLoadInstallAsync(cancellationToken).ConfigureAwait(false))
             return Snapshot;
 
@@ -683,8 +686,11 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             string? draftModelPath = GetRuntimeDraftModelPath();
             if (draftModelPath is not null)
                 draftModelPath = ResolveChildProcessPath(draftModelPath);
-            // The projector is the last additional asset, after the draft checkpoint.
-            string? projectorPath = LlamaServerRouterConfiguration.ResolveInstalledPlan(install).Model.Recipe.VisionProjector is null
+            LocalModelInfo model = LlamaServerRouterConfiguration.ResolveInstalledPlan(install).Model;
+            LlamaServerRouterConfiguration.ValidateSplitWeightsColocated(model, _runtimeModelPath,
+                [.. _verifiedAdditionalAssets.Select(asset => ResolveChildProcessPath(asset.ResolvedPath))]);
+            // The projector is the last additional asset, after the draft checkpoint and weight shards.
+            string? projectorPath = model.Recipe.VisionProjector is null
                 ? null
                 : ResolveChildProcessPath(_verifiedAdditionalAssets[^1].ResolvedPath);
             LlamaServerRouterLaunchPlan launchPlan = LlamaServerRouterConfiguration.BuildForVerifiedRuntime(
@@ -741,7 +747,10 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             return await FailStartupAsync(
                     LocalAiRuntimeState.Failed,
                     Sanitize(ex.Message),
-                    install)
+                    install,
+                    detailCode: ex is SplitWeightsNotColocatedException
+                        ? LocalAiRuntimeDetailCode.SplitWeightsNotColocated
+                        : LocalAiRuntimeDetailCode.None)
                 .ConfigureAwait(false);
         }
 
@@ -811,10 +820,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                             .ConfigureAwait(false);
                         if (!published.Success)
                         {
-                            return await FailStartupAsync(
-                                    LocalAiRuntimeState.Failed,
-                                    published.Detail ?? "The Local AI gateway provider could not be safely published.",
-                                    _install)
+                            return await FailPublicationAsync(
+                                    published, _install,
+                                    "The Local AI gateway provider could not be safely published.")
                                 .ConfigureAwait(false);
                         }
 
@@ -1046,10 +1054,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                         }
                         else
                         {
-                            await FailStartupAsync(
-                                    LocalAiRuntimeState.Failed,
-                                    recovered.Detail ?? "The canceled Local AI endpoint refresh could not restore gateway routing.",
-                                    install)
+                            await FailPublicationAsync(
+                                    recovered, install,
+                                    "The canceled Local AI endpoint refresh could not restore gateway routing.")
                                 .ConfigureAwait(false);
                         }
                     }
@@ -1074,10 +1081,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                 }
                 if (!published.Success)
                 {
-                    return await FailStartupAsync(
-                            LocalAiRuntimeState.Failed,
-                            published.Detail ?? "The verified Local AI endpoint could not be republished.",
-                            _install ?? install)
+                    return await FailPublicationAsync(
+                            published, _install ?? install,
+                            "The verified Local AI endpoint could not be republished.")
                         .ConfigureAwait(false);
                 }
             }
@@ -1483,11 +1489,23 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         }
     }
 
+    private Task<LocalAiRuntimeSnapshot> FailPublicationAsync(
+        LocalAiEndpointLifecycleResult result, LocalAiResolvedInstall install, string fallbackDetail)
+    {
+        string detail = result.Detail ?? fallbackDetail;
+        if (!result.PreserveEndpoint)
+            return FailStartupAsync(LocalAiRuntimeState.Failed, detail, install);
+        _preserveEndpointOnPublicationFailure = true;
+        _gatewayRouteRequiresResolution = true;
+        return Task.FromResult(PublishManagedFailure(detail));
+    }
+
     private async Task<LocalAiRuntimeSnapshot> FailStartupAsync(
         LocalAiRuntimeState state,
         string detail,
         LocalAiResolvedInstall? routeToWithdraw = null,
-        bool stopUnsafeListener = false)
+        bool stopUnsafeListener = false,
+        LocalAiRuntimeDetailCode detailCode = LocalAiRuntimeDetailCode.None)
     {
         bool withdrawalFailed = routeToWithdraw is not null &&
             !await WithdrawRouteAsync(routeToWithdraw, "after a failed start").ConfigureAwait(false);
@@ -1511,7 +1529,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             return PublishTerminalCleanupFailure(
                 $"{detail} The Local AI route could not be safely disabled.");
         }
-        return Publish(state, LocalAiOwnership.None, detail);
+        // The code applies only when the published detail is exactly the one it names.
+        return Publish(state, LocalAiOwnership.None, detail, detailCode: detailCode);
     }
 
     private async Task CancelStartupAsync(
@@ -1590,6 +1609,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         LocalAiResolvedInstall install,
         CancellationToken cancellationToken)
     {
+        _preserveEndpointOnPublicationFailure = false;
         LocalAiEndpointLifecycleResult result = await _options.EndpointLifecycle
             .PublishAsync(install, cancellationToken, _explicitStartProgress)
             .ConfigureAwait(false);
@@ -1998,7 +2018,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         string? detail,
         int? processId = null,
         DateTimeOffset? processStartedAtUtc = null,
-        LocalAiModelAvailabilityState modelState = LocalAiModelAvailabilityState.Unknown)
+        LocalAiModelAvailabilityState modelState = LocalAiModelAvailabilityState.Unknown,
+        LocalAiRuntimeDetailCode detailCode = LocalAiRuntimeDetailCode.None)
     {
         DateTimeOffset now = _platform.UtcNow;
         if (state == LocalAiRuntimeState.NotInstalled)
@@ -2022,6 +2043,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             _install?.Manifest.DraftValueCachePrecision)
         {
             GatewayRouteRequiresResolution = _gatewayRouteRequiresResolution,
+            DetailCode = detailCode,
         };
         lock (_snapshotGate)
             _snapshot = value;

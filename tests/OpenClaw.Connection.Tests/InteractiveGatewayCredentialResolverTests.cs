@@ -24,6 +24,32 @@ public class InteractiveGatewayCredentialResolverTests : IDisposable
     }
 
     [Fact]
+    public void TryResolve_TailscaleSignIn_DoesNotFallBackToLegacySharedToken()
+    {
+        var record = new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "wss://gateway.tail1.ts.net",
+            SharedGatewayToken = "shared",
+            OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
+        };
+        _registry.AddOrUpdate(record);
+        _registry.SetActive(record.Id);
+
+        var resolved = InteractiveGatewayCredentialResolver.TryResolve(
+            _registry,
+            _tempDir,
+            _identityReader,
+            record.Url,
+            "legacy-shared",
+            null,
+            out var credential);
+
+        Assert.False(resolved);
+        Assert.Null(credential);
+    }
+
+    [Fact]
     public void TryResolve_UsesActiveGatewaySharedToken()
     {
         var record = new GatewayRecord

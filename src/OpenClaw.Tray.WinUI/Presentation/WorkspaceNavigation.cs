@@ -8,10 +8,13 @@
 
 namespace OpenClawTray.Presentation;
 
-/// <summary>Identifies a top-level Workspace page.</summary>
+/// <summary>
+/// Identifies a top-level Workspace page. <see cref="AskOpenClaw"/> is the Home page's second tab:
+/// OpenClaw's built-in setup and repair helper, kept separate from the agent chat history.
+/// </summary>
 internal enum WorkspacePageId
 {
-    Home, Notifications, Settings
+    Home, Notifications, Settings, AskOpenClaw
 }
 
 internal enum CompanionPageId
@@ -74,6 +77,7 @@ internal static class WorkspaceNavigation
         {
             ["home"] = WorkspacePageId.Home,
             ["notifications"] = WorkspacePageId.Notifications,
+            ["ask-openclaw"] = WorkspacePageId.AskOpenClaw,
         };
 
     private static readonly HashSet<string> DeprecatedRoutes = new(StringComparer.Ordinal)
@@ -83,6 +87,20 @@ internal static class WorkspaceNavigation
         "sessions", "usage", "activity", "tasks", "meetings", "apps", "portals", "more",
         "agentevents"
     };
+
+    /// <summary>Tool error for <c>workspace:ask-openclaw</c> when the connected Gateway does not offer the helper.</summary>
+    public const string AskOpenClawUnavailableError =
+        "Ask OpenClaw is not available. Connect to a Gateway that offers openclaw.chat with operator.admin access.";
+
+    /// <summary>
+    /// Returns a tool error when <paramref name="tag"/> opens the Ask OpenClaw tab but the connected Gateway
+    /// does not offer the helper, so callers can refuse before opening a window. Otherwise null.
+    /// </summary>
+    public static string? UnavailableRouteError(string? tag, bool askOpenClawAvailable) =>
+        !askOpenClawAvailable && TryResolveWorkspace(tag, out var destination) &&
+        destination.Page == WorkspacePageId.AskOpenClaw
+            ? AskOpenClawUnavailableError
+            : null;
 
     /// <summary>Dispatches a route to the Workspace host or companion navigation host.</summary>
     public static void Dispatch(
@@ -104,7 +122,7 @@ internal static class WorkspaceNavigation
         }
 
         if (tag!.StartsWith("workspace:", StringComparison.Ordinal))
-            throw new ArgumentException("Unknown Workspace route. Use workspace:home or workspace:notifications.", nameof(tag));
+            throw new ArgumentException("Unknown Workspace route. Use workspace:home, workspace:ask-openclaw or workspace:notifications.", nameof(tag));
 
         if (tag != "command-center" &&
             HubPageRegistry.ResolvePage(HubPageRegistry.NormalizeTag(tag, "main")) is null)
@@ -313,6 +331,25 @@ internal sealed class WorkspaceNavigationHistory
         RemoveSettingsEntries(shouldRemove);
         var currentChanged = Current is { Page: WorkspacePageId.Settings, CompanionTag: { } tag } &&
             shouldRemove(tag);
+        if (currentChanged)
+            SetCurrent(fallback);
+        CollapseAdjacentDuplicates();
+        return currentChanged;
+    }
+
+    /// <summary>
+    /// Removes the Ask OpenClaw tab from Back/Forward and from <see cref="Current"/> when the helper is
+    /// unavailable on the connected Gateway or the Gateway changed. A pruned Current becomes
+    /// <paramref name="fallback"/> without a history entry. Returns true when Current changed.
+    /// </summary>
+    public bool PruneAskOpenClaw(WorkspaceDestination fallback)
+    {
+        static bool Match(WorkspaceDestination destination) => destination.Page == WorkspacePageId.AskOpenClaw;
+        RemoveFrom(_back, Match);
+        RemoveFrom(_forward, Match);
+        if (Match(_appDestination))
+            _appDestination = new(WorkspacePageId.Home);
+        var currentChanged = Match(Current);
         if (currentChanged)
             SetCurrent(fallback);
         CollapseAdjacentDuplicates();

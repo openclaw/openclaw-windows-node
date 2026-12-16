@@ -61,7 +61,7 @@ from the expected HEAD, and that UI evidence shows the asserted state.
 | App will not start, exits, or opens the wrong instance | `openclaw-tray.log`, `crash.log`, `run.marker`, activation arguments, runtime identity | Startup, single-instance, activation, migration admission, or crash handling |
 | Setup fails before Companion is usable | Latest setup JSONL and matching journal, failed step, command exit/timeout, rollback result | Setup pipeline or host prerequisite, not automatically a product runtime defect |
 | WSL Gateway is installed but unavailable | WSL service status and journal as user `openclaw`, then Windows reachability | Gateway service/runtime or Windows-to-WSL reachability |
-| Native Gateway is installed but unavailable | Setup page status, **Collect Gateway diagnostics**, **View setup log**, or `clawctl gateway-service status` | Package service, isolated session, listener ownership, or native runtime readiness |
+| Native Gateway is installed but unavailable | Setup page status, **Collect Gateway diagnostics**, **Open log file**, or `clawctl gateway-service status` | Package service, isolated session, listener ownership, or native runtime readiness |
 | Companion is disconnected or pairing is pending | `app.connection.status`, `app.connection.gateways`, pending approvals, connection event timeline | Registry, credential, protocol, operator, node, or approval state |
 | Local MCP is unavailable | Selected profile, `mcp-token.txt` existence, listener state, `winnode --list-tools` | Local MCP startup/authentication, not Gateway pairing |
 | Command is absent | Live `tools/list`, capability settings, disabled commands, Gateway allowlist | Registration or gating before invocation |
@@ -222,7 +222,8 @@ setup/admission evidence. They are not proof that later Companion runtime code
 is defective.
 
 For an installed native Gateway that cannot start, prefer the setup page's
-**Collect Gateway diagnostics** and **View setup log** actions. The former runs
+**Collect Gateway diagnostics** and **Open log file** (under **Detailed
+activity**) actions. The former runs
 `clawctl collect-logs --json` and creates a redacted ZIP under package-owned
 state; review it before sharing. `clawctl gateway-service status` is the
 read-only lifecycle probe named by startup timeout guidance.

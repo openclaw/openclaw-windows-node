@@ -78,7 +78,7 @@ public sealed class ChatComposerSessionTests
         using var store = new SettingsStore(new SettingsManager(temp.Path), dispatcher);
         var factory = new ChatComposerFactory(dispatcher, store, new SandboxStatusStore());
         var provider = new FakeChatDataProviderForComposerTests();
-        var hostActions = new ChatComposerHostActions(null, () => { }, null, null);
+        var hostActions = new ChatComposerHostActions(null, _ => { }, null, null);
 
         var session = factory.Create(provider, hostActions, initialSpeakerMuted: false);
 
@@ -212,6 +212,9 @@ public sealed class ChatComposerSessionTests
         await cleanedUp.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(session.ViewModel.IsRecording);
         Assert.Equal(1, calls);
+        Assert.Empty(session.ViewModel.Draft);
+        Assert.Empty(session.ViewModel.PendingAttachments);
+        session.ApplyInputs(MakeInputs("first"));
         Assert.Equal("Retain this draft", session.ViewModel.Draft);
         Assert.Same(attachment, Assert.Single(session.ViewModel.PendingAttachments));
 

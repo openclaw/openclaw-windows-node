@@ -493,6 +493,14 @@ begin
       mbInformation, MB_OK);
 end;
 
+const
+  { ITaskFolder.RegisterTaskDefinition creation flags (TASK_CREATION). }
+  TaskSchedulerUpdate = $4;
+  { Keep the task's security descriptor as it is: do not add a read ACE for its principal. }
+  TaskSchedulerDontAddPrincipalAce = $10;
+  { Saving the definition must not start the task through a registration trigger. }
+  TaskSchedulerIgnoreRegistrationTriggers = $20;
+
 procedure MigrateLegacyBackgroundLaunch;
 var
   ExecutablePath: string;
@@ -500,9 +508,9 @@ var
   ActionPath: string;
   ActionArguments: string;
   Scheduler: Variant;
-  Task: Variant;
+  Folder: Variant;
+  Definition: Variant;
   Action: Variant;
-  ResultCode: Integer;
 begin
   ExecutablePath := ExpandConstant('{app}\{#MyAppExeName}');
   { Only migrate the exact old argument-free registration for this installation. }
@@ -522,10 +530,12 @@ begin
   try
     Scheduler := CreateOleObject('Schedule.Service');
     Scheduler.Connect;
-    Task := Scheduler.GetFolder('\').GetTask('{#MyStartupTaskName}');
-    if Task.Definition.Actions.Count <> 1 then
+    Folder := Scheduler.GetFolder('\');
+    { Each Definition read returns a copy, so keep the one that is changed and saved. }
+    Definition := Folder.GetTask('{#MyStartupTaskName}').Definition;
+    if Definition.Actions.Count <> 1 then
       Exit;
-    Action := Task.Definition.Actions.Item(1);
+    Action := Definition.Actions.Item(1);
     { Only executable actions expose Path and Arguments. Other action types
       fail the guarded lookup below without changing the task. }
     ActionPath := Action.Path;
@@ -533,17 +543,25 @@ begin
     if (CompareText(RemoveQuotes(ActionPath), ExecutablePath) <> 0) or
         (Trim(ActionArguments) <> '') then
       Exit;
-
-    { /Change preserves the existing task's triggers, principal, and enabled state. }
-    if Exec(ExpandConstant('{sys}\schtasks.exe'),
-        '/Change /TN ' + AddQuotes('{#MyStartupTaskName}') +
-        ' /TR ' + AddQuotes('\"' + ExecutablePath + '\" --background'),
-        '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-      Log('Migrated existing scheduled task to background launch.')
-    else
-      Log('Could not migrate startup task. Re-enable Start with Windows in Settings.');
   except
     Log('No migratable startup task: ' + GetExceptionMessage);
+    Exit;
+  end;
+
+  { Save the changed definition through the Task Scheduler API, not schtasks /Change.
+    schtasks asks for the run-as password on a hidden console, so setup waited forever.
+    Keeping the task's own principal and logon type preserves its triggers, account and
+    enabled state. If Task Scheduler refuses the update, the error is logged and setup
+    carries on. }
+  try
+    Action.Arguments := '--background';
+    Folder.RegisterTaskDefinition('{#MyStartupTaskName}', Definition,
+      TaskSchedulerUpdate or TaskSchedulerDontAddPrincipalAce or TaskSchedulerIgnoreRegistrationTriggers,
+      Unassigned, Unassigned, Definition.Principal.LogonType);
+    Log('Migrated existing scheduled task to background launch.');
+  except
+    Log('Could not migrate startup task. Re-enable Start with Windows in Settings. ' +
+      GetExceptionMessage);
   end;
 end;
 
@@ -847,8 +865,14 @@ begin
 
   if UninstallSilent() then
   begin
-    LocalGatewayCleanupRequested := True;
-    Log('Silent uninstall: local gateway cleanup will run automatically.');
+    // Nobody can answer the dialog below, and package managers uninstall silently by default.
+    // Removing the WSL gateway is unrecoverable, so an unattended caller has to ask for it.
+    LocalGatewayCleanupRequested :=
+      CompareText(ExpandConstant('{param:RemoveLocalGateway|no}'), 'yes') = 0;
+    if LocalGatewayCleanupRequested then
+      Log('Silent uninstall: /RemoveLocalGateway=yes requested local gateway cleanup.')
+    else
+      Log('Silent uninstall: preserving the {#MyDistroName} WSL distro and generated state. Pass /RemoveLocalGateway=yes to remove them.');
   end
   else
   begin
@@ -985,15 +1009,64 @@ begin
   Log('User continued uninstall after local gateway cleanup failed; generated state will be preserved.');
 end;
 
+procedure DeleteGeneratedChild(const ChildName: String; const IsDirectory: Boolean);
+var
+  ChildPath: String;
+begin
+  ChildPath := AddBackslash(ExpandConstant('{app}')) + ChildName;
+  if not MigrationPathIsOrdinary(ChildPath) then
+  begin
+    Log('Ownership uncertain: generated child path is redirected or unreadable; leaving it in place: ' + ChildName);
+    Exit;
+  end;
+  // A named directory can hold files the installer did not create.
+  // Leave the directory and log it instead of deleting its contents.
+  if IsDirectory then
+  begin
+    if DirExists(ChildPath) then
+      Log('Ownership uncertain: generated directory may contain unrelated files; leaving it in place: ' + ChildName);
+    Exit;
+  end;
+  if FileExists(ChildPath) then
+  begin
+    if not DeleteFile(ChildPath) then
+      Log('Generated file could not be deleted: ' + ChildName);
+  end
+end;
+
 procedure DeleteGeneratedAppState;
+var
+  AppDir: String;
+  GeneratedRoot: String;
 begin
   if not LocalGatewayCleanupSucceeded then
     Exit;
 
-  if DelTree(ExpandConstant('{app}'), True, True, True) then
-    Log('Deleted generated app state from {app}.')
-  else
-    Log('Generated app state in {app} could not be fully deleted; continuing uninstall.');
+  // {app} is the install folder. Only delete generated children when that
+  // folder is the generated-data root. A custom install directory keeps
+  // files the user already had there.
+  AppDir := AddBackslash(ExpandConstant('{app}'));
+  GeneratedRoot := AddBackslash(ExpandConstant('{localappdata}\{#MyInstallDir}'));
+  if CompareText(AppDir, GeneratedRoot) <> 0 then
+  begin
+    Log('Ownership uncertain: {app} is not the generated-data root; leaving generated children in place.');
+    Exit;
+  end;
+
+  DeleteGeneratedChild('Logs', True);
+  DeleteGeneratedChild('wsl-keepalive', True);
+  DeleteGeneratedChild('WebView2', True);
+  DeleteGeneratedChild('canvas', True);
+  DeleteGeneratedChild('native-cli', True);
+  DeleteGeneratedChild('setup-state.json', False);
+  DeleteGeneratedChild('run.marker', False);
+  DeleteGeneratedChild('exec-approvals.json', False);
+  DeleteGeneratedChild('exec-policy.json', False);
+  DeleteGeneratedChild('openclaw-tray.log', False);
+  DeleteGeneratedChild('uninstall-gateway-result.json', False);
+  DeleteGeneratedChild('uninstall-gateway-error.log', False);
+  DeleteGeneratedChild('uninstall-gateway-wsl.log', False);
+  Log('Finished generated app state cleanup; uncertain or unavailable children were preserved.');
 end;
 
 procedure RemoveAppAutoStart;

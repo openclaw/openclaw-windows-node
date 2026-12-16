@@ -110,7 +110,7 @@ public sealed class AiReadyPageRenderingTests(UIThreadFixture ui, ITestOutputHel
                 listener.Flush();
                 Assert.StartsWith(expected, Assert.IsType<TextBlock>(page.FindName("Detail")).Text);
                 Assert.DoesNotContain("private fixture content", trace.ToString());
-                Assert.Contains("phase: " + phase, trace.ToString());
+                Assert.DoesNotContain("Setup completion failed", trace.ToString());
                 Assert.False(Assert.IsType<ProgressBar>(page.FindName("Progress")).Visibility == Visibility.Visible);
                 Assert.Equal(Visibility.Collapsed, Assert.IsType<Button>(page.FindName("BackButton")).Visibility);
                 var readiness = Assert.IsType<Button>(page.FindName("RetryButton"));

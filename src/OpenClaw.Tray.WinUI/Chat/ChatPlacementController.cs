@@ -57,8 +57,8 @@ internal sealed class ChatPlacementController(
     // Accepted Gateway mutations outlive navigation. Keep their intent and drain state with the session.
     private readonly Dictionary<(string ThreadId, string AgentId), LocationIntent> _intents = new();
     private bool _draftNeedsSelection;
-    private string? _activeSendThreadId;
-    private long _activeSendId;
+    private readonly Dictionary<long, string> _activeSendThreadsById = new();
+    private readonly HashSet<string> _activeSendThreadIds = new(StringComparer.Ordinal);
     private long _sendOperationId;
     private readonly HashSet<string> _knownCreatedSessionKeys = new(StringComparer.Ordinal);
     private LocationIntent? _intent;
@@ -80,7 +80,8 @@ internal sealed class ChatPlacementController(
     internal bool CanEdit
     {
         get { lock (_gate) return !_disposed && _canEdit && !_state.Preparing &&
-            _activeSendThreadId != _threadId && _draft?.GatewaySessionKey is null; }
+            (_threadId is not { } threadId || !_activeSendThreadIds.Contains(threadId)) &&
+            _draft?.GatewaySessionKey is null; }
     }
     internal bool RequiresPreparation
     {
@@ -107,11 +108,11 @@ internal sealed class ChatPlacementController(
         lock (_gate)
         {
             if (_disposed || _threadId != threadId || _epoch is not { } epoch ||
-                _activeSendThreadId is not null)
+                _activeSendThreadIds.Contains(threadId))
                 return null;
             var id = ++_sendOperationId;
-            _activeSendId = id;
-            _activeSendThreadId = threadId;
+            _activeSendThreadsById.Add(id, threadId);
+            _activeSendThreadIds.Add(threadId);
             lease = new(this, id, threadId, _generation, epoch,
                 _draft?.GatewaySessionKey is null && (_intent?.Dirty == true || _draftNeedsSelection));
         }
@@ -122,7 +123,9 @@ internal sealed class ChatPlacementController(
     private bool IsCurrentSend(long id, string threadId, int generation, long epoch, bool requiresPreparation)
     {
         lock (_gate)
-            return !_disposed && _activeSendId == id && _activeSendThreadId == threadId &&
+            return !_disposed &&
+                _activeSendThreadsById.TryGetValue(id, out var activeThreadId) &&
+                string.Equals(activeThreadId, threadId, StringComparison.Ordinal) &&
                 _generation == generation && _threadId == threadId && _epoch == epoch &&
                 gateway.ConnectionEpoch == epoch &&
                 (!requiresPreparation || _targetEmpty && _historyReady);
@@ -132,8 +135,9 @@ internal sealed class ChatPlacementController(
     {
         lock (_gate)
         {
-            if (_disposed || _activeSendId != id) return;
-            _activeSendThreadId = null;
+            if (!_activeSendThreadsById.Remove(id, out var threadId)) return;
+            _activeSendThreadIds.Remove(threadId);
+            if (_disposed) return;
         }
         Notify();
     }

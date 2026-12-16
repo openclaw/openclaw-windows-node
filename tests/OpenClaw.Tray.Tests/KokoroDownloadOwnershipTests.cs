@@ -4,6 +4,15 @@ namespace OpenClaw.Tray.Tests;
 
 public sealed class KokoroDownloadOwnershipTests
 {
+    private const string HarnessTimeoutVariable = "OPENCLAW_TEST_KOKORO_HARNESS_TIMEOUT_SECONDS";
+    // Bounds one cold pwsh run, which compiles the extracted production methods with Add-Type before the
+    // scenario. That takes about 2 s idle, but on loaded hosted runners the first scenario exceeded 45 s while
+    // sibling cold-process tests took 26-42 s. This is a hang guard, not a behavior gate: the harness bounds
+    // each scenario continuation itself.
+    private static readonly TimeSpan HarnessTimeout =
+        int.TryParse(Environment.GetEnvironmentVariable(HarnessTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(120);
+
     [Theory]
     [InlineData("success")]
     [InlineData("canceled")]
@@ -44,7 +53,7 @@ public sealed class KokoroDownloadOwnershipTests
             ?? throw new InvalidOperationException("Could not start the Kokoro source-method harness.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var timeout = new CancellationTokenSource(HarnessTimeout);
         try
         {
             await process.WaitForExitAsync(timeout.Token);

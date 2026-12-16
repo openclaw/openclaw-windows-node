@@ -37,6 +37,13 @@ public partial class App
             var tcs = new TaskCompletionSource<object?>();
             var queued = _dispatcherQueue?.TryEnqueue(() =>
             {
+                // Refuse before opening a window, as for unknown workspace: routes.
+                if (WorkspaceNavigation.UnavailableRouteError(page,
+                        GatewayClient is { } client && SystemAgentChatClient.IsAvailable(client)) is { } refusal)
+                {
+                    tcs.SetResult(new { navigated = false, error = refusal });
+                    return;
+                }
                 try { ShowHub(page); tcs.SetResult(new { navigated = true, page }); }
                 catch (Exception ex)
                 {

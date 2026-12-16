@@ -711,8 +711,10 @@ public sealed class ChatPlacementControllerTests
         Assert.False(await sending);
         Assert.Equal(1, context.Port.PatchDraftOptionsCallCount);
         Assert.Equal(0, context.Port.SendMessageCallCount);
-        Assert.Equal("keep this", context.Vm.Draft);
+        Assert.Empty(context.Vm.Draft);
         Assert.Null(context.Placement.State.Error);
+        context.Session.ApplyInputs(Inputs() with { PlacementDraft = draft });
+        Assert.Equal("keep this", context.Vm.Draft);
     }
 
     [Fact]
@@ -1186,6 +1188,237 @@ public sealed class ChatPlacementControllerTests
             events);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GatewayDefaultDraft_RemovalDuringSendDoesNotPublishPromotion(bool discardGatewaySession)
+    {
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        var events = new List<string>();
+        context.SessionCreated = sessionKey => events.Add($"created:{sessionKey}");
+        context.SessionPromoted = (_, sessionKey) => events.Add($"promoted:{sessionKey}");
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementDraft = draft
+        });
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Vm.SetDraft("first message");
+
+        var sending = context.Composer.SendAsync();
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+
+        context.Composer.DiscardConversationDraft(discardGatewaySession
+            ? "agent:main:gateway-default"
+            : draft.Key);
+        context.Port.SendMessageGate.SetResult(true);
+
+        Assert.True(await sending);
+        Assert.Equal(discardGatewaySession, !draft.IsCompleted);
+        Assert.Equal(discardGatewaySession, context.Composer.FindDraft(draft.Key) is not null);
+        if (discardGatewaySession)
+        {
+            Assert.Null(draft.GatewaySessionKey);
+            Assert.Empty(context.Vm.Draft);
+        }
+        Assert.Empty(context.PromotedSessions);
+        Assert.Empty(events);
+    }
+
+    [Fact]
+    public async Task RemovingMaterializedGatewaySession_PreservesLocalDraftAndAllowsRetry()
+    {
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementDraft = draft
+        });
+        context.Vm.SetDraft("keep this after removal");
+        context.Port.SendFailureOutcome = ChatSendOutcome.Deferred;
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(false);
+
+        Assert.False(await context.Composer.SendAsync());
+        Assert.Equal("keep this after removal", context.Vm.Draft);
+        Assert.Equal("agent:main:gateway-default", draft.GatewaySessionKey);
+
+        context.Composer.DiscardConversationDraft("agent:main:gateway-default");
+
+        Assert.Equal("keep this after removal", context.Vm.Draft);
+        Assert.Null(draft.GatewaySessionKey);
+
+        context.Port.CreateDefaultDraftSessionGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.CreateDefaultDraftSessionGate.SetResult(new SessionCreateResult
+        {
+            Ok = true,
+            Key = "agent:main:gateway-default-recreated"
+        });
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(true);
+
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal(2, context.Port.CreateDefaultDraftSessionCallCount);
+        Assert.Equal("agent:main:gateway-default-recreated", context.Port.LastSendMessageCall?.ThreadId);
+    }
+
+    [Fact]
+    public async Task RemovingGatewaySessionDuringCreation_DetachesDraftAndAllowsRetry()
+    {
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementDraft = draft
+        });
+        context.Port.CreateDefaultDraftSessionGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Vm.SetDraft("keep this after removal");
+
+        var sending = context.Composer.SendAsync();
+        Assert.Equal(1, context.Port.CreateDefaultDraftSessionCallCount);
+        context.Composer.DiscardConversationDraft("agent:main:removed-during-create");
+
+        context.Port.CreateDefaultDraftSessionGate.SetResult(new SessionCreateResult
+        {
+            Ok = true,
+            Key = "agent:main:removed-during-create"
+        });
+
+        Assert.False(await sending.WaitAsync(DiscoveryTimeout));
+        Assert.Equal("keep this after removal", context.Vm.Draft);
+        Assert.Null(draft.GatewaySessionKey);
+
+        context.Port.CreateDefaultDraftSessionGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.CreateDefaultDraftSessionGate.SetResult(new SessionCreateResult
+        {
+            Ok = true,
+            Key = "agent:main:recreated-after-removal"
+        });
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(true);
+
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal(2, context.Port.CreateDefaultDraftSessionCallCount);
+        Assert.Equal("agent:main:recreated-after-removal", context.Port.LastSendMessageCall?.ThreadId);
+    }
+
+    [Fact]
+    public async Task AcceptedSendRemovedDuringFlight_DoesNotRestoreSubmittedTextToLocalDraft()
+    {
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementTargetIsNew = false,
+            PlacementTargetIsEmpty = false,
+            PlacementDraft = draft
+        });
+        draft.RememberGatewaySessionKey("gateway-session");
+
+        context.Vm.ApplyInputs(Inputs("gateway-session") with
+        {
+            Revision = 3,
+            PlacementTargetIsNew = false,
+            PlacementTargetIsEmpty = false
+        });
+        context.Vm.SetDraft("Gateway draft");
+        context.Vm.ApplyInputs(Inputs(draft.Key) with
+        {
+            Revision = 4,
+            PlacementTargetIsNew = false,
+            PlacementTargetIsEmpty = false,
+            PlacementDraft = draft
+        });
+        context.Vm.SetDraft("Submitted local text");
+        context.Vm.BindMaterializedDraft(draft.Key, "gateway-session");
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var sending = context.Composer.SendAsync();
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+        Assert.Empty(context.Vm.Draft);
+
+        context.Composer.DiscardConversationDraft("gateway-session");
+        context.Port.SendMessageGate.SetResult(true);
+
+        Assert.True(await sending);
+        Assert.Empty(context.Vm.Draft);
+        Assert.Null(draft.GatewaySessionKey);
+    }
+
+    [Fact]
+    public async Task RemovingPendingSessionSend_DoesNotBlockAnotherSessionBeforeItSettles()
+    {
+        using var context = new Context(targetIsNew: false);
+        context.Session.ApplyInputs(Inputs("session-a") with
+        {
+            PlacementTargetIsEmpty = false,
+            PlacementTargetIsNew = false,
+            PlacementRequiresCreation = false
+        });
+        context.Vm.SetDraft("send from A");
+        var gateA = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate = gateA;
+
+        var sendingA = context.Composer.SendAsync();
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+        Assert.True(context.Vm.IsSending);
+
+        context.Composer.DiscardConversationDraft("session-a");
+        context.Session.ApplyInputs(Inputs("session-b") with
+        {
+            PlacementTargetIsEmpty = false,
+            PlacementTargetIsNew = false,
+            PlacementRequiresCreation = false
+        });
+        Assert.False(context.Vm.IsSending);
+        context.Vm.SetDraft("send from B");
+        var gateB = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate = gateB;
+
+        var sendingB = context.Composer.SendAsync();
+        Assert.Equal(2, context.Port.SendMessageCallCount);
+        Assert.True(context.Vm.IsSending);
+        gateB.SetResult(true);
+        Assert.True(await sendingB.WaitAsync(DiscoveryTimeout));
+        Assert.False(context.Composer.IsSendInProgress);
+
+        gateA.SetResult(false);
+        Assert.False(await sendingA.WaitAsync(DiscoveryTimeout));
+        Assert.False(context.Vm.IsSending);
+    }
+
+    [Fact]
+    public async Task MaterializedSessionProjection_ClearsDiscardFence()
+    {
+        using var context = new Context(targetIsNew: true);
+        context.Composer.DiscardConversationDraft(Key);
+        context.Session.ApplyInputs(Inputs(Key) with { PlacementTargetIsNew = false });
+        context.Vm.SetDraft("send after automatic selection");
+
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+    }
+
+    [Fact]
+    public async Task RepeatedMaterializedProjection_DoesNotClearDiscardFence()
+    {
+        using var context = new Context(targetIsNew: false);
+        context.Composer.DiscardConversationDraft(Key);
+        context.Session.ApplyInputs(Inputs(Key) with { PlacementTargetIsNew = false });
+        context.Vm.SetDraft("must not send from the removed session");
+
+        Assert.False(await context.Composer.SendAsync());
+        Assert.Equal(0, context.Port.SendMessageCallCount);
+    }
+
     [Fact]
     public async Task GatewayDefaultDraft_LateSendAcceptanceDoesNotOverrideNewerNavigation()
     {
@@ -1210,6 +1443,77 @@ public sealed class ChatPlacementControllerTests
         Assert.True(await sending);
         Assert.Equal("agent:main:newer-selection", selected);
         Assert.Contains((draft.Key, "agent:main:gateway-default"), context.PromotedSessions);
+    }
+
+    [Fact]
+    public async Task GatewayDefaultDraft_PromotionRetainsTypingEnteredAfterDispatch()
+    {
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementDraft = draft
+        });
+        context.SessionPromoted = (_, sessionKey) => context.Session.ApplyInputs(
+            Inputs(sessionKey) with { PlacementTargetIsNew = false });
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Vm.SetDraft("First message");
+
+        var sending = context.Composer.SendAsync();
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+        Assert.Empty(context.Vm.Draft);
+        context.Vm.SetDraft("Next message");
+        var attachment = new ChatAttachment { FileName = "next.txt" };
+        context.Vm.AddAttachments([attachment]);
+        context.Port.SendMessageGate.SetResult(true);
+
+        Assert.True(await sending);
+        Assert.Equal("agent:main:gateway-default", context.Vm.Inputs?.CurrentThread.Id);
+        Assert.Equal("Next message", context.Vm.Draft);
+        Assert.Same(attachment, Assert.Single(context.Vm.PendingAttachments));
+    }
+
+    [Fact]
+    public async Task GatewayDefaultDraft_PromotionMergesFollowUpIntoExistingSessionDraft()
+    {
+        using var context = new Context();
+        var draft = ChatDraft.Create(agentId: null, useGatewayDefaultAgent: true);
+        context.Composer.RegisterDraft(draft);
+        context.Session.ApplyInputs(Inputs("agent:main:gateway-default") with
+        {
+            PlacementTargetIsNew = false
+        });
+        context.Vm.SetDraft("Gateway draft");
+        var gatewayAttachment = new ChatAttachment { FileName = "gateway.txt" };
+        context.Vm.AddAttachments([gatewayAttachment]);
+
+        context.Session.ApplyInputs(Inputs(draft.Key) with
+        {
+            PlacementRequiresCreation = false,
+            PlacementDraft = draft
+        });
+        context.SessionPromoted = (_, sessionKey) => context.Session.ApplyInputs(
+            Inputs(sessionKey) with { PlacementTargetIsNew = false });
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Vm.SetDraft("First message");
+        var submittedAttachment = new ChatAttachment { FileName = "submitted.txt" };
+        context.Vm.AddAttachments([submittedAttachment]);
+
+        var sending = context.Composer.SendAsync();
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+        context.Vm.SetDraft("Local follow-up");
+        var followUpAttachment = new ChatAttachment { FileName = "follow-up.txt" };
+        context.Vm.AddAttachments([followUpAttachment]);
+        context.Port.SendMessageGate.SetResult(true);
+
+        Assert.True(await sending);
+        Assert.Equal("agent:main:gateway-default", context.Vm.Inputs?.CurrentThread.Id);
+        Assert.Equal("Gateway draft\nLocal follow-up", context.Vm.Draft);
+        Assert.Equal(
+            new[] { "gateway.txt", "follow-up.txt" },
+            context.Vm.PendingAttachments.Select(attachment => attachment.FileName));
     }
 
     [Fact]
@@ -1459,6 +1763,7 @@ public sealed class ChatPlacementControllerTests
         context.Placement.SelectEnvironment("node:windows");
         context.Vm.SetDraft("keep until confirmed");
         var sending = context.Composer.SendAsync();
+        Assert.Empty(context.Vm.Draft);
         try
         {
             context.Session.ApplyInputs(Inputs() with
@@ -1469,7 +1774,7 @@ public sealed class ChatPlacementControllerTests
             completion.SetResult();
             Assert.False(sending.IsCompleted);
             Assert.Equal(0, context.Port.SendMessageCallCount);
-            Assert.Equal("keep until confirmed", context.Vm.Draft);
+            Assert.Empty(context.Vm.Draft);
 
             context.Session.ApplyInputs(Inputs() with
             {
@@ -1530,7 +1835,10 @@ public sealed class ChatPlacementControllerTests
             }
             Assert.False(await sending);
             Assert.Equal(0, context.Port.SendMessageCallCount);
-            Assert.Equal("keep", context.Vm.Draft);
+            // Disposal discards the mount's composer and its drafts; only a live
+            // composer can show the restored input.
+            if (change != "dispose")
+                Assert.Equal("keep", context.Vm.Draft);
         }
         finally
         {

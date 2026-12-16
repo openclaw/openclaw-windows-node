@@ -63,14 +63,21 @@ public partial class OpenClawGatewayClient
         {
             // Read-only preflight failures are safe to correct. An acceptance rejection after dispatch
             // is not generally safe to reparameterize, even if its top-level code is INVALID_REQUEST.
-            if (!AdvertisedServerMethods.Contains("environments.list", StringComparer.Ordinal))
-                throw new GatewayTaskCloudProfileException();
-            var catalog = await TaskSuggestionRequestAsync("environments.list", new { projection = "profiles" },
-                epoch, TaskSuggestionReadTimeoutMs).ConfigureAwait(false);
-            if (!catalog.TryGetProperty("profiles", out var profiles) || profiles.ValueKind != JsonValueKind.Array
-                || !profiles.EnumerateArray().Any(profile => profile.TryGetProperty("id", out var id)
-                    && id.GetString() == request.CloudProfileId))
-                throw new GatewayTaskCloudProfileException();
+            try
+            {
+                if (!AdvertisedServerMethods.Contains("environments.list", StringComparer.Ordinal))
+                    throw new GatewayTaskCloudProfileException();
+                var catalog = await TaskSuggestionRequestAsync("environments.list", new { projection = "profiles" },
+                    epoch, TaskSuggestionReadTimeoutMs).ConfigureAwait(false);
+                if (!catalog.TryGetProperty("profiles", out var profiles) || profiles.ValueKind != JsonValueKind.Array
+                    || !profiles.EnumerateArray().Any(profile => profile.TryGetProperty("id", out var id)
+                        && id.GetString() == request.CloudProfileId))
+                    throw new GatewayTaskCloudProfileException();
+            }
+            catch (Exception ex) when (ex is not GatewayTaskCloudProfileException)
+            {
+                throw new GatewayTaskCloudProfileException(ex);
+            }
         }
         var parameters = new Dictionary<string, object> { ["taskId"] = request.TaskId, ["mode"] = request.Mode };
         if (request.CloudProfileId is not null) parameters["cloudProfileId"] = request.CloudProfileId;

@@ -56,6 +56,31 @@ public class CredentialResolverTests
     }
 
     [Fact]
+    public void TailscaleSignIn_NeverHandsTheSharedTokenToTheOperatorOrDashboard()
+    {
+        var record = new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "wss://gateway.tail1.ts.net",
+            SharedGatewayToken = "shared",
+            OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
+        };
+        _mockReader.OperatorToken = null;
+
+        var operatorResolution = _resolver.ResolveOperatorDetailed(record, "/id");
+        Assert.Null(operatorResolution.Credential);
+        // The user sees how to recover, not advice to add the shared token this mode ignores.
+        Assert.Equal(
+            $"No operator credential available. {CredentialResolver.PersonalSignInNeedsPairingDetail}",
+            CredentialResolutionFailureFormatter.Format(ConnectionCredentialRole.Operator, operatorResolution));
+        // The node connection keeps the shared token.
+        Assert.Equal("shared", _resolver.ResolveNode(record, "/id")?.Token);
+
+        var paired = new GatewayCredential("paired-tok", false, CredentialResolver.SourceDeviceToken);
+        Assert.Equal(paired, InteractiveGatewayCredentialResolver.ResolveForAssistantMediaHttpSurface(record, paired));
+    }
+
+    [Fact]
     public void ResolveOperatorDetailed_SharedTokenOnly_IsResolvedNotFallback()
     {
         var record = new GatewayRecord

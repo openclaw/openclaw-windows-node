@@ -20,14 +20,6 @@ internal partial record NativeChatWelcomeAvatarElement;
 /// <summary>Native welcome content. The composer owns its header; the root places secondary content below it.</summary>
 internal static class ReactorChatWelcome
 {
-    private static readonly (string Id, string ResourceKey)[] Suggestions =
-    [
-        ("whatCanYouDo", "Chat_Welcome_WhatCanYouDo"),
-        ("summarizeRecentSessions", "Chat_Welcome_SummarizeRecentSessions"),
-        ("configureChannel", "Chat_Welcome_ConfigureChannel"),
-        ("checkSystemHealth", "Chat_Welcome_CheckSystemHealth")
-    ];
-
     internal static Element Header(WorkspaceAgent agent, double viewportWidth) =>
         VStack(8,
             NativeChatWelcomeAvatarElement.NativeChatWelcomeAvatar()
@@ -53,7 +45,8 @@ internal static class ReactorChatWelcome
         IReadOnlyList<ChatThread> recents,
         Action<string>? onRecentPicked,
         Action<string>? onSuggestionPicked,
-        bool disabled)
+        bool disabled,
+        bool askOpenClawAvailable = false)
     {
         var children = new List<Element>();
         if (recents.Count > 0)
@@ -65,7 +58,7 @@ internal static class ReactorChatWelcome
         }
         else
         {
-            foreach (var (id, resourceKey) in Suggestions)
+            foreach (var (id, resourceKey) in ChatWelcomePresentation.Suggestions(askOpenClawAvailable))
             {
                 var prompt = LocalizationHelper.GetString(resourceKey);
                 children.Add(Choice(prompt, "ChatSuggestion_" + id,

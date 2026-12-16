@@ -1,4 +1,5 @@
 using System;
+using OpenClaw.Shared;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -21,7 +22,7 @@ namespace OpenClawTray.Chat;
 /// </remarks>
 internal sealed record ChatComposerHostActions(
     Func<string, string?, Task<bool>>? ConfirmResetAsync,
-    Action? AttachmentPickerRequest,
+    Action<Action<IReadOnlyList<ChatAttachment>>>? AttachmentPickerRequest,
     Func<CancellationToken, Action?, Task<string?>>? VoiceCaptureRequest,
     Action<bool>? SpeakerMuteChanged,
     Action? SessionNavigationStarting = null,

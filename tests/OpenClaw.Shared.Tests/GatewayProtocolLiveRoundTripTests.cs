@@ -207,6 +207,70 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaskSuggestions_CloudPreflightReadFailureAllowsCorrectionWithoutDispatch(bool malformedProfile)
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new
+        {
+            type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.admin" } },
+            features = new { methods = new[] { "taskSuggestions.accept", "environments.list" },
+                capabilities = new[] { "taskSuggestions.acceptModes" } }
+        });
+        var failRead = true;
+        server.OnMethod("environments.list", _ =>
+        {
+            if (!failRead) return new { profiles = new[] { new { id = "valid-profile" } } };
+            if (malformedProfile) return new { profiles = new[] { new { id = 42 } } };
+            return LoopbackResponse.Reject("UNAVAILABLE", "Synthetic profile catalog failure.");
+        });
+        server.OnMethod("taskSuggestions.accept", _ => new { taskId = "task_1", key = "new-session" });
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+
+        var error = await Record.ExceptionAsync(
+            () => client.AcceptTaskSuggestionAsync(new("task_1", "cloud", "typo"), epoch));
+        Assert.False(server.HasFrame("taskSuggestions.accept"));
+        Assert.NotNull(Assert.IsType<GatewayTaskCloudProfileException>(error).InnerException);
+
+        failRead = false;
+        Assert.Equal("new-session", await client.AcceptTaskSuggestionAsync(new("task_1", "cloud", "valid-profile"), epoch));
+        Assert.Equal(2, server.FrameCount("environments.list"));
+        Assert.Equal(1, server.FrameCount("taskSuggestions.accept"));
+        using var frame = JsonDocument.Parse(server.FrameFor("taskSuggestions.accept"));
+        Assert.Equal("valid-profile", frame.RootElement.GetProperty("params").GetProperty("cloudProfileId").GetString());
+    }
+
+    [Fact]
+    public async Task TaskSuggestions_CloudAcceptanceFailureIsNotAPreflightRejection()
+    {
+        using var server = new LoopbackGatewayServer();
+        server.EnableHandshake();
+        server.OnMethod("connect", _ => new
+        {
+            type = "hello-ok", protocol = 4,
+            auth = new { scopes = new[] { "operator.admin" } },
+            features = new { methods = new[] { "taskSuggestions.accept", "environments.list" },
+                capabilities = new[] { "taskSuggestions.acceptModes" } }
+        });
+        server.OnMethod("environments.list", _ => new { profiles = new[] { new { id = "valid-profile" } } });
+        server.OnMethod("taskSuggestions.accept", _ => LoopbackResponse.Reject("UNAVAILABLE", "Synthetic accept failure."));
+        using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
+        await ConnectAndWaitAsync(client, server, configureHandshake: false);
+
+        var error = await Record.ExceptionAsync(() => client.AcceptTaskSuggestionAsync(
+            new("task_1", "cloud", "valid-profile"), client.SessionMutationConnectionEpoch!.Value));
+        Assert.NotNull(error);
+        Assert.IsNotType<GatewayTaskCloudProfileException>(error);
+        Assert.Equal("UNAVAILABLE", GatewayRequestErrors.Code(error));
+        Assert.Equal(1, server.FrameCount("taskSuggestions.accept"));
+    }
+
+    [Theory]
     [InlineData(null, false)]
     [InlineData("research", false)]
     [InlineData(null, true)]

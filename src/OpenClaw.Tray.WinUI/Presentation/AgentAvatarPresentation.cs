@@ -99,7 +99,7 @@ internal static class AgentAvatarPresentation
             background, pale, Hsl(hue, 0.55, 0.18));
     }
 
-    private static AgentAvatarColor Hsl(double hue, double saturation, double lightness)
+    internal static AgentAvatarColor Hsl(double hue, double saturation, double lightness)
     {
         var chroma = (1 - Math.Abs(2 * lightness - 1)) * saturation;
         var sector = hue / 60;

@@ -19,6 +19,49 @@ public sealed class ChatSubagentPresentationTests
         SubagentRunState = subagentRunState, BackgroundProcessCount = backgroundProcessCount,
     };
 
+    [Fact]
+    public void MergeChildren_KeepsRosterOrderSwapsInLiveRowsAndAddsLiveOnlyChildren()
+    {
+        var current = Child("same") with { Title = "Current" };
+        var liveOnly = Child("live-only");
+        var result = ChatSubagentPresentation.MergeChildren("parent",
+        [
+            Child("same") with { Title = "Paged" },
+            Child("paged-only"),
+            Child("same") with { Title = "Repeated page row" },
+            Child("archived") with { IsArchived = true },
+            Child("other-parent") with { ParentSessionKey = "other" },
+        ], [liveOnly, current]);
+
+        Assert.Equal(["same", "paged-only", "live-only"], result.Select(child => child.Id));
+        Assert.Same(current, result[0]);
+        Assert.Same(liveOnly, result[2]);
+    }
+
+    [Fact]
+    public void RosterIsIncompleteOnlyWhenTheReadConfirmsMissingRows()
+    {
+        var incomplete = new ChatSessionDetailsChildren([], IsComplete: false);
+        var complete = new ChatSessionDetailsChildren([], IsComplete: true);
+
+        Assert.False(ChatSubagentPresentation.IsRosterIncomplete(ChatSessionDetailsReadState.Loading, null));
+        Assert.False(ChatSubagentPresentation.IsRosterIncomplete(ChatSessionDetailsReadState.Unavailable, null));
+        Assert.True(ChatSubagentPresentation.IsRosterIncomplete(ChatSessionDetailsReadState.Partial, incomplete));
+        Assert.True(ChatSubagentPresentation.IsRosterIncomplete(ChatSessionDetailsReadState.Available, incomplete));
+        Assert.False(ChatSubagentPresentation.IsRosterIncomplete(ChatSessionDetailsReadState.Available, complete));
+    }
+
+    [Fact]
+    public void SelectionUsesPagedChildUntilTheCurrentSnapshotMaterializesIt()
+    {
+        var paged = Child("child") with { Title = "Paged child" };
+        var current = Child("child") with { Title = "Current child" };
+
+        Assert.Same(paged, ChatLifecycleSelectionPolicy.ResolveSelectedThread("child", [], paged));
+        Assert.Same(current, ChatLifecycleSelectionPolicy.ResolveSelectedThread("child", [current], paged));
+        Assert.Null(ChatLifecycleSelectionPolicy.ResolveSelectedThread("other", [], paged));
+    }
+
     [Theory]
     [InlineData(ChatActivity.Working, false, "failed", "Working")]
     [InlineData(ChatActivity.AwaitingPermission, false, null, "AwaitingApproval")]

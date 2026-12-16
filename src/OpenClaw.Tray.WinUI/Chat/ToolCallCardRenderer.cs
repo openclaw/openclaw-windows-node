@@ -43,8 +43,8 @@ internal static class ToolCallCardRenderer
         ChatTimelinePresentationContext props,
         ChatTimelineItem entry,
         bool isNested = false,
-        IReadOnlyList<ChatToolCallNode>? children = null) =>
-        Component<ToolResultCard, ToolResultCardProps>(new(props, entry, isNested, children))
+        IReadOnlyList<ChatToolCallNode>? children = null, (int Position, int Size)? set = null) =>
+        Component<ToolResultCard, ToolResultCardProps>(new(props, entry, isNested, children, Set: set))
             .WithKey($"tool-result:{entry.Id}");
 
     internal static Element BuildStandaloneCore(
@@ -52,7 +52,8 @@ internal static class ToolCallCardRenderer
         ChatToolOutputResult? recovered, Element recovery, Action onCollapse,
         bool showChevron = false, Action<bool>? onHeaderHover = null, Action<bool>? onHeaderFocus = null,
         Action<string, bool>? onExpansionChanged = null, IReadOnlyList<ChatToolCallNode>? children = null,
-        bool revealDetails = false, IReadOnlySet<string>? closingKeys = null, string? toggledKey = null)
+        bool revealDetails = false, IReadOnlySet<string>? closingKeys = null, string? toggledKey = null,
+        (int Position, int Size)? set = null)
     {
         var details = BuildDetails(entry, recovered, reserveActionSpace: IsCommand(entry),
             preview: props.OnOpenToolDetails is not null && props.SessionId is not null);
@@ -105,6 +106,9 @@ internal static class ToolCallCardRenderer
             statusLabel: $"{displayedStatus}|{statusLabel}|{diffStat?.Added}|{diffStat?.Removed}");
         var accessibleTitle = rowText is null ? toolName
             : string.IsNullOrWhiteSpace(detail) ? rowText : $"{rowText} {detail}";
+        if (row.Title is not null && ChatToolRowPresentation.AccessibleCommand(entry) is { Length: > 0 } command
+            && command != row.Title)
+            accessibleTitle += $": {command}";
         // With an expansion state the Expander carries only the header, and the details render
         // below it: they grow open and shrink closed with real layout instead of the stock content
         // slide. A closing row keeps them briefly so they can shrink away.
@@ -178,6 +182,8 @@ internal static class ToolCallCardRenderer
             .HelpText(preview)
             .WithKey($"tool-expander:{entry.Id}:collapse:{props.ToolCallsCollapseVersion}");
 
+        if (set is { } siblings)
+            expander = expander.PositionInSet(siblings.Position, siblings.Size);
         if (isNested)
         {
             expander = expander
@@ -224,10 +230,7 @@ internal static class ToolCallCardRenderer
         bool revealOnMount,
         string? toggledKey)
     {
-        var rows = children
-            .Select(child => BuildStandalone(props, child.Tool, isNested: true, child.Children)
-                .WithKey($"child:{child.Tool.Id}"))
-            .ToList();
+        var rows = BuildSiblingTools(props, children, "child").ToList();
         if (ownDetails is not null)
         {
             var inputKey = expansionKey + "|input";
@@ -621,20 +624,11 @@ internal static class ToolCallCardRenderer
                     0,
                     [
                         WorkDivider("work-separator"),
-                        .. ChatToolActivityPresentation.ProjectWork(work, props.SessionId, props.TimelineGeneration)
-                            .Select(row => (row.IsActivityGroup
-                                    ? BuildActivity(props, row, props.ToolExpansionState ?? new(), buildWorkEntry)
-                                    : row.Entry!.Kind == ChatTimelineItemKind.ToolCall
-                                        ? BuildStandalone(props, row.Entry, isNested: true)
-                                        : buildWorkEntry?.Invoke(row.Entry) ?? Empty())
-                                .WithKey($"work-row:{row.Key}")),
+                        .. BuildWorkRows(props, work, buildWorkEntry),
                     ])
                 : VStack(
                     0,
-                    ChatToolActivityPresentation.GroupNested(activity.Tools)
-                        .Select(root => BuildStandalone(props, root.Tool, isNested: true, root.Children)
-                            .WithKey($"activity-entry:{root.Tool.Id}"))
-                        .ToArray());
+                    BuildSiblingTools(props, ChatToolActivityPresentation.GroupNested(activity.Tools), "activity-entry").ToArray());
         if (showDetails)
             details = ChatMotion.Host(details)
                 .ExpandOnMount(ChatMotion.DisclosureRevealMilliseconds, enabled: revealDetails && isExpanded)
@@ -718,6 +712,27 @@ internal static class ToolCallCardRenderer
 
     internal static string FormatSummary(ChatToolActivitySummary summary)
         => ChatToolActivityFormatter.Format(summary, CreateFormatTemplates());
+
+    private static IEnumerable<Element> BuildSiblingTools(ChatTimelinePresentationContext props,
+        IReadOnlyList<ChatToolCallNode> nodes, string keyPrefix) =>
+        nodes.Select((node, i) => BuildStandalone(props, node.Tool, isNested: true, node.Children, (i + 1, nodes.Count))
+            .WithKey($"{keyPrefix}:{node.Tool.Id}"));
+
+    private static IEnumerable<Element> BuildWorkRows(ChatTimelinePresentationContext props,
+        IReadOnlyList<ChatTimelineItem> work, Func<ChatTimelineItem, Element>? buildWorkEntry)
+    {
+        var rows = ChatToolActivityPresentation.ProjectWork(work, props.SessionId, props.TimelineGeneration);
+        var count = rows.Count(row => row.Entry?.Kind == ChatTimelineItemKind.ToolCall);
+        var position = 0;
+        foreach (var row in rows)
+        {
+            var element = row.IsActivityGroup ? BuildActivity(props, row, props.ToolExpansionState ?? new(), buildWorkEntry)
+                : row.Entry!.Kind == ChatTimelineItemKind.ToolCall
+                    ? BuildStandalone(props, row.Entry, isNested: true, set: (++position, count))
+                    : buildWorkEntry?.Invoke(row.Entry) ?? Empty();
+            yield return element.WithKey($"work-row:{row.Key}");
+        }
+    }
 
     /// <summary>Row text in web order: a subagent's label, a command's purpose or prompt, then verb and target.</summary>
     internal static string? RowText(ChatToolRowView row)
@@ -1118,7 +1133,8 @@ internal sealed record ToolResultCardProps(
     bool IsNested,
     IReadOnlyList<ChatToolCallNode>? Children = null,
     bool IsPanel = false,
-    bool IsActive = true);
+    bool IsActive = true,
+    (int Position, int Size)? Set = null);
 
 internal sealed class ToolResultCard : Component<ToolResultCardProps>
 {
@@ -1239,7 +1255,7 @@ internal sealed class ToolResultCard : Component<ToolResultCardProps>
             timeline, entry, Props.IsNested, result, recovery, operation.Close,
             hovered || focused, value => setHovered(value), value => setFocused(value),
             OnExpansionChanged, Props.Children, revealDetails.Current && !reducedMotion,
-            closingKeys.Current, toggledKey.Current);
+            closingKeys.Current, toggledKey.Current, Props.Set);
     }
 }
 

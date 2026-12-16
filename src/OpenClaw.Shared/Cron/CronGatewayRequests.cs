@@ -21,6 +21,19 @@ public static class CronGatewayRequests
         return CronJsonReader.ParseListPage(payload, query.Offset);
     }
 
+    public static async Task<CronListPage> ListOnConnectionAsync(
+        IOperatorGatewayClient client,
+        CronListQuery query,
+        long connectionEpoch,
+        int timeoutMs = DefaultTimeoutMs,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = await client.SendWizardRequestOnConnectionAsync(
+            "cron.list", query.ToParameters(), connectionEpoch, timeoutMs, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return CronJsonReader.ParseListPage(payload, query.Offset);
+    }
+
     public static async Task<CronSchedulerStatus> StatusAsync(IOperatorGatewayClient client, int timeoutMs = DefaultTimeoutMs)
     {
         var payload = await client.SendWizardRequestAsync("cron.status", new JsonObject(), timeoutMs).ConfigureAwait(false);

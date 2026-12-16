@@ -53,6 +53,7 @@ internal sealed partial class ChatComposerController
         if (_disposed)
             return;
 
+        var appendToDraft = _vm.CreateAttachmentAppender();
         CancellationTokenSource cancellation;
         CancellationTokenSource? superseded;
         int operation;
@@ -107,7 +108,7 @@ internal sealed partial class ChatComposerController
                     && operation == _pasteOperation
                     && ReferenceEquals(_pasteCancellation, cancellation))
                 {
-                    _vm.AddAttachments(new[] { attachment });
+                    appendToDraft(new[] { attachment });
                 }
             }
         }

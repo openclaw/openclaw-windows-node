@@ -109,7 +109,7 @@ public static class ReactorChatHostExtensions
         IChatComposerFactory composerFactory,
         IChatDataProvider provider,
         Func<CancellationToken, Action?, Task<string?>>? onVoiceRequest,
-        Action? onAttachClick,
+        Action<Action<IReadOnlyList<ChatAttachment>>>? onAttachClick,
         Action<bool>? onSpeakerMuteChanged,
         bool initialMuted,
         Action onSandboxSettingsClick,
@@ -182,7 +182,9 @@ public static class ReactorChatHostExtensions
         string userDisplayName = "",
         ImageSource? userProfilePicture = null,
         ChatDashboardBinding? dashboards = null,
-        bool compact = false)
+        bool compact = false,
+        bool askOpenClawAvailable = false,
+        Func<OpenClawReactorChatRootProps, OpenClawReactorChatRootProps>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(composerSession);
         MountedReactorChat? mounted = null;
@@ -215,7 +217,10 @@ public static class ReactorChatHostExtensions
                 Compact: compact)
             {
                 Dashboards = dashboards,
+                AskOpenClawAvailable = askOpenClawAvailable,
             };
+            if (configure is not null)
+                props = configure(props);
             var host = new ReactorHostControl();
             mounted = new MountedReactorChat(target, host, callbacks, props);
             host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
@@ -260,12 +265,25 @@ public sealed class MountedReactorChat(
         host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
     }
 
-    internal string? CurrentThreadId => session.ViewModel.Inputs?.CurrentThread.Id;
+    internal void ApplyAskOpenClawAvailable(bool available)
+    {
+        if (_disposed != 0 || props.AskOpenClawAvailable == available)
+            return;
+
+        props = props with { AskOpenClawAvailable = available };
+        host.Mount(_ => Component<OpenClawReactorChatRoot, OpenClawReactorChatRootProps>(props));
+    }
+
+    internal ChatThread? CurrentThread => session.ViewModel.Inputs?.CurrentThread;
+    internal string? CurrentThreadId => CurrentThread?.Id;
     internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
 
     internal ChatConversationPanelState ConversationPanels => props.Panels;
 
     internal bool TrySelectSession(string sessionKey) => session.Controller.TrySelectSession(sessionKey);
+
+    internal void DiscardConversationDraft(string sessionKey) =>
+        session.Controller.DiscardConversationDraft(sessionKey);
 
     internal void RegisterDraft(ChatDraft draft) => session.Controller.RegisterDraft(draft);
 
@@ -278,6 +296,25 @@ public sealed class MountedReactorChat(
     internal void SetHostVisible(bool visible) => session.SetHostVisible(visible);
 
     internal void FocusInput() => session.RequestInputFocus();
+
+    /// <summary>
+    /// Best-effort composer prefill: never replaces text or attachments the user already has, never sends,
+    /// and never moves focus. Returns false when nothing was written.
+    /// </summary>
+    internal bool TryPrefillDraft(string text)
+    {
+        if (_disposed != 0 || string.IsNullOrWhiteSpace(text) ||
+            session.ViewModel.Draft.Length != 0 || session.ViewModel.PendingAttachments.Count != 0)
+            return false;
+        session.ViewModel.SetDraft(text);
+        return true;
+    }
+
+    internal void ClearComposerDraft()
+    {
+        if (_disposed == 0)
+            session.ViewModel.SetDraft(string.Empty);
+    }
 
     public void AttachFiles(IReadOnlyList<ChatAttachment> attachments) =>
         callbacks.AttachFiles?.Invoke(attachments);

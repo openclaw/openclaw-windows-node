@@ -95,13 +95,97 @@ public sealed class ChatComposerControllerTests
         Assert.True(controller.HasUnsentComposerContent);
         Assert.True(changes > 0);
 
-        vm.ClearDraft();
+        vm.SetDraft(string.Empty);
         var attachment = new ChatAttachment { FileName = "notes.txt" };
         vm.AddAttachments([attachment]);
         Assert.True(controller.HasUnsentComposerContent);
 
         vm.RemoveAttachment(attachment);
         Assert.False(controller.HasUnsentComposerContent);
+    }
+
+    [Fact]
+    public void AttachmentPickerCompletionTargetsConversationWherePickerWasOpened()
+    {
+        Action<IReadOnlyList<ChatAttachment>>? completePicker = null;
+        var actions = new ChatComposerHostActions(
+            null,
+            addAttachments => completePicker = addAttachments,
+            null,
+            null);
+        var (vm, controller, _, _) = MakeController(actions);
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft("First conversation draft");
+            actions.AttachmentPickerRequest!(controller.CreateAttachmentAppender());
+            vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+            vm.SetDraft("Second conversation draft");
+
+            var attachment = new ChatAttachment { FileName = "selected.txt" };
+            completePicker!([attachment]);
+
+            Assert.Equal("Second conversation draft", vm.Draft);
+            Assert.Empty(vm.PendingAttachments);
+            vm.ApplyInputs(MakeInputs(revision: 3));
+            Assert.Equal("First conversation draft", vm.Draft);
+            Assert.Same(attachment, Assert.Single(vm.PendingAttachments));
+        }
+    }
+
+    [Fact]
+    public async Task ComposerContentState_RetainsHiddenDraftsAndInFlightSends()
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft("First conversation draft");
+            var hiddenAttachment = new ChatAttachment { FileName = "hidden.txt" };
+            vm.AddAttachments([hiddenAttachment]);
+            vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+
+            Assert.True(controller.HasUnsentComposerContent);
+
+            vm.ApplyInputs(MakeInputs(revision: 3));
+            vm.SetDraft(string.Empty);
+            vm.SetDraft("Submitted message");
+            port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var sending = controller.SendAsync();
+            Assert.Empty(vm.Draft);
+            Assert.True(controller.HasUnsentComposerContent);
+
+            port.SendMessageGate.SetResult(true);
+            Assert.True(await sending);
+            Assert.False(controller.HasUnsentComposerContent);
+        }
+    }
+
+    [Fact]
+    public async Task VoiceTranscriptIsAppliedToConversationWhereCaptureStarted()
+    {
+        var capture = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanedUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var actions = new ChatComposerHostActions(
+            null, null, (_, _) => capture.Task, null);
+        var (vm, controller, _, _) = MakeController(actions);
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft("First draft");
+            controller.TestOnlyVoiceOperationCleanedUp = () => cleanedUp.TrySetResult();
+            controller.StartVoiceRecording();
+
+            vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+            vm.SetDraft("Second draft");
+            capture.SetResult("dictated text");
+            await cleanedUp.Task.WaitAsync(ReentrancyHangGuard);
+
+            Assert.Equal("Second draft", vm.Draft);
+            vm.ApplyInputs(MakeInputs(revision: 3));
+            Assert.Equal("First draft dictated text", vm.Draft);
+        }
     }
 
     [Theory]
@@ -225,6 +309,69 @@ public sealed class ChatComposerControllerTests
         Assert.Equal("original edited further", vm.Draft);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendAsync_ClearsImmediatelyAndSettlesOnlyTheOriginatingConversation(bool accepted)
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft("Send from the first conversation");
+            var submittedAttachment = new ChatAttachment { FileName = "submitted.txt" };
+            vm.AddAttachments([submittedAttachment]);
+            port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var sending = controller.SendAsync();
+            Assert.False(sending.IsCompleted);
+            Assert.Empty(vm.Draft);
+            Assert.Empty(vm.PendingAttachments);
+
+            vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-2")));
+            vm.SetDraft("Keep the second conversation draft");
+            var secondAttachment = new ChatAttachment { FileName = "second.txt" };
+            vm.AddAttachments([secondAttachment]);
+            port.SendMessageGate.SetResult(accepted);
+            Assert.Equal(accepted, await sending);
+            Assert.Equal("Keep the second conversation draft", vm.Draft);
+            Assert.Same(secondAttachment, Assert.Single(vm.PendingAttachments));
+
+            vm.ApplyInputs(MakeInputs(revision: 3));
+            Assert.Equal(accepted ? string.Empty : "Send from the first conversation", vm.Draft);
+            if (accepted)
+                Assert.Empty(vm.PendingAttachments);
+            else
+                Assert.Same(submittedAttachment, Assert.Single(vm.PendingAttachments));
+        }
+    }
+
+    [Fact]
+    public async Task SendAsync_RejectionDoesNotOverwriteNewTypingOrLoseSubmittedAttachments()
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft("Submitted text");
+            var submitted = new ChatAttachment { FileName = "submitted.txt" };
+            vm.AddAttachments([submitted]);
+            port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var sending = controller.SendAsync();
+
+            vm.SetDraft("New typing");
+            var added = new ChatAttachment { FileName = "added.txt" };
+            vm.AddAttachments([added]);
+            port.SendMessageGate.SetResult(false);
+
+            Assert.False(await sending);
+            Assert.Equal("Submitted text\nNew typing", vm.Draft);
+            Assert.Collection(vm.PendingAttachments,
+                attachment => Assert.Same(submitted, attachment),
+                attachment => Assert.Same(added, attachment));
+        }
+    }
+
     [Fact]
     public async Task SendAsync_AttachmentAddedWhileInFlight_SurvivesAcceptedSend()
     {
@@ -262,6 +409,115 @@ public sealed class ChatComposerControllerTests
     }
 
     [Fact]
+    public async Task DiscardingSessionDuringPreparation_FencesItsSendWithoutBlockingOtherSessions()
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            controller.BindSelectionHandoff(_ => { });
+            vm.SetDraft("remove this");
+            var preparationReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishPreparation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            controller.TestOnlyAfterEntryBeforePortInvocation = async () =>
+            {
+                preparationReached.SetResult();
+                await finishPreparation.Task.WaitAsync(ReentrancyHangGuard);
+            };
+
+            var sendingRemovedSession = controller.SendAsync();
+            try
+            {
+                await preparationReached.Task.WaitAsync(ReentrancyHangGuard);
+                controller.DiscardConversationDraft("session-1");
+                Assert.True(controller.TrySelectSession("session-1"));
+            }
+            finally
+            {
+                finishPreparation.TrySetResult();
+            }
+
+            Assert.False(await sendingRemovedSession.WaitAsync(ReentrancyHangGuard));
+            Assert.Equal(0, port.SendMessageCallCount);
+            Assert.Empty(vm.Draft);
+            Assert.False(vm.IsSending);
+
+            controller.TestOnlyAfterEntryBeforePortInvocation = null;
+            vm.ApplyInputs(MakeInputs(revision: 2, thread: MakeThread("session-1")));
+            vm.SetDraft("send again after reopening");
+            Assert.True(await controller.SendAsync());
+            Assert.Equal(1, port.SendMessageCallCount);
+
+            vm.ApplyInputs(MakeInputs(revision: 3, thread: MakeThread("session-2")));
+            vm.SetDraft("keep this");
+            Assert.True(await controller.SendAsync());
+            Assert.Equal(2, port.SendMessageCallCount);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendAsync_ClearsSubmittedPrefixAndKeepsTypingDuringPreparation(bool accepted)
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft("Submitted message");
+            var preparationReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishPreparation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            controller.TestOnlyAfterEntryBeforePortInvocation = async () =>
+            {
+                preparationReached.SetResult();
+                await finishPreparation.Task.WaitAsync(ReentrancyHangGuard);
+            };
+            port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var sending = controller.SendAsync();
+            await preparationReached.Task.WaitAsync(ReentrancyHangGuard);
+            vm.SetDraft("Submitted message plus follow-up");
+            finishPreparation.SetResult();
+            port.SendMessageGate.SetResult(accepted);
+
+            Assert.Equal(accepted, await sending.WaitAsync(ReentrancyHangGuard));
+            Assert.Equal(accepted ? " plus follow-up" : "Submitted message plus follow-up", vm.Draft);
+            Assert.Equal("Submitted message", port.LastSendMessageCall?.Message);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendAsync_ThrowingOrCancelledDispatchRestoresContentAndReleasesSendGate(bool cancelled)
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft("Restore this message");
+            var attachment = new ChatAttachment { FileName = "restore.txt" };
+            vm.AddAttachments([attachment]);
+            port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var sending = controller.SendAsync();
+            Assert.Empty(vm.Draft);
+            Assert.Empty(vm.PendingAttachments);
+            if (cancelled)
+                port.SendMessageGate.SetCanceled();
+            else
+                port.SendMessageGate.SetException(new InvalidOperationException("Dispatch failed"));
+
+            Assert.False(await sending);
+            Assert.Equal("Restore this message", vm.Draft);
+            Assert.Same(attachment, Assert.Single(vm.PendingAttachments));
+            Assert.False(vm.IsSending);
+            port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            port.SendMessageGate.SetResult(true);
+            Assert.True(await controller.SendAsync());
+        }
+    }
+
+    [Fact]
     public async Task SendAsync_OneOperationAtATime_SecondCallWhileSendingIsBlocked()
     {
         var (vm, controller, port, _) = MakeController();
@@ -281,15 +537,9 @@ public sealed class ChatComposerControllerTests
     [Fact]
     public async Task SendAsync_TwiceBeforeVmDrain_WithHeldDispatcher_OnlyOnePortInvocationThenAllowedAfterCompletion()
     {
-        // Reproduces the exact gap the controller-owned interlocked send gate
-        // closes: with a dispatcher that does not currently have thread access
-        // and holds enqueued work (simulating an async-dispatched UI thread),
-        // ChatComposerViewModel.SetSending(true)'s Mutate() call is only
-        // *queued*, not yet applied — so IsSending cannot be relied upon to
-        // block a second concurrent SendAsync() call issued before that queued
-        // mutation drains. The controller must gate single-flight send with its
-        // own state (_sendGate), independent of the VM's rendered/projected
-        // IsSending value.
+        // A dispatcher that holds enqueued work leaves the projected busy state
+        // stale. The controller's per-conversation operation gate must still
+        // prevent a duplicate provider call for the same conversation.
         var dispatcher = new RecordingUiDispatcher { HasThreadAccess = false, RunEnqueuedImmediately = false };
         var (vm, controller, port, _) = MakeController(dispatcher: dispatcher);
         vm.SetDraft("first");
@@ -298,10 +548,7 @@ public sealed class ChatComposerControllerTests
 
         var firstSend = controller.SendAsync();
 
-        // The VM's SetSending(true) mutation is only queued on the held
-        // dispatcher right now, not yet applied — proving this is exactly the
-        // scenario where rendered VM state cannot be trusted as the
-        // single-flight guard.
+        // The VM's busy-state mutation is queued, not yet applied.
         Assert.False(vm.IsSending);
 
         var secondAccepted = await controller.SendAsync();

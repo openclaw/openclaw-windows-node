@@ -53,6 +53,26 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
         }
     }
 
+    internal bool ForgetGatewaySessionKey(string sessionKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        lock (_creationGate)
+        {
+            if (!string.Equals(_gatewaySessionKey, sessionKey, StringComparison.Ordinal))
+                return false;
+
+            _gatewaySessionKey = null;
+            _creationTask = null;
+            _creationOutcomeUncertain = false;
+            _lastSendText = null;
+            _lastSendAttachments = null;
+            _lastSendIdempotencyKey = null;
+            _lastSendSessionId = null;
+            _uncertainSendAttempts.Clear();
+            return true;
+        }
+    }
+
     internal string GetSendIdempotencyKey(
         string message,
         IReadOnlyList<ChatAttachment> attachments,

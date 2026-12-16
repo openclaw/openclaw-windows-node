@@ -11,6 +11,15 @@ A successful native request is not approval, a Store commit, certification, or
 public rollout. The existing stable-promotion approval, signing, GitHub release,
 MSIX version reservation, and install/upgrade acceptance remain separate gates.
 
+For the Companion-to-Gateway pairing and the separate GitHub-to-Store publishing
+relationships, use the
+[coordination matrix](RELEASING.md#companion-and-gateway-coordination-matrix).
+GitHub Companion alphas feed the Windows app beta flight; Gateway packaging
+betas feed the Gateway beta flight. Stable releases feed each product's public
+listing. The publisher API names these Store destinations `development` and
+`production`, respectively. GitHub publication alone does not establish that
+the corresponding Store version is available.
+
 ## Required administrator cutover
 
 Verify the central [administrator cutover](https://github.com/openclaw/releases/blob/main/docs/windows-store-publishing.md#administrator-cutover)
@@ -132,6 +141,14 @@ Store product and submission IDs, metadata-preservation evidence, and commit
 result. Partner Center's `CommitStarted` means commit accepted, not certification
 or public rollout completed. Follow those states in Partner Center.
 
+GitHub Actions status and Microsoft distribution status answer different
+questions. Inspect the
+[central publishing runs](https://github.com/openclaw/releases/actions/workflows/windows-store-publish.yml)
+for request processing, approval, and submission evidence. Check Partner Center
+for certification, publication, and rollout of the exact app or flight
+submission. Do not treat a successful publishing workflow as proof that testers
+or public users can install the package.
+
 If request dispatch fails or its response is lost, inspect central Actions for
 an existing request before retrying. If central source verification fails,
 resolve the reported source, witness, or artifact issue rather than bypassing
@@ -153,3 +170,23 @@ Promotion keeps its product source separate from the main pipeline commit.
 Releases predating the witness cannot be selected. This request adapter does
 not duplicate that authorization policy or accept caller-supplied product
 identities, artifact hashes, scripts, or publishing credentials.
+
+## Future distribution-status dashboard
+
+A read-only dashboard in GitHub Actions or `team.openclaw.ai` is a possible
+follow-up, not a capability added by this documentation. It could show both
+products' beta-flight and public channels with their GitHub source release,
+package version, submission/flight identity, workflow and approval state,
+Microsoft certification/publication state, rollout information, evidence links,
+and last-checked time. Unknown or stale Microsoft state must remain distinct
+from published or available.
+
+Authoritative Microsoft status would require authenticated Partner Center
+queries, such as the
+[app submission status API](https://learn.microsoft.com/en-us/windows/uwp/monetize/get-status-for-an-app-submission)
+and the
+[flight submission status API](https://learn.microsoft.com/en-us/windows/uwp/monetize/get-status-for-a-flight-submission).
+Any future collector should stay within the central publisher's approved
+authentication boundary, perform read-only queries, and expose only sanitized
+status data to the dashboard. It must not submit, approve, retry publication,
+or expose publishing credentials merely to refresh status.

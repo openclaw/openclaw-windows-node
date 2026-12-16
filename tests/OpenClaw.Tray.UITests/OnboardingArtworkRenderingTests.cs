@@ -182,6 +182,10 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
             Assert.Equal(2, Input(source, "Accessory"));
             mascot.Accessory = OnboardingMascotAccessory.None;
             Assert.Equal(1, Input(source, "Accessory"));
+            mascot.Accessory = OnboardingMascotAccessory.SantaHat;
+            Assert.Equal(3, Input(source, "Accessory"));
+            await Assert.IsAssignableFrom<IAnimatedVisual>(Field(source, "_visual")).RootVisual.Compositor.RequestCommitAsync();
+            Assert.Null(player.Diagnostics);
             ui.Container.Children.Clear();
             await TestSupport.WaitForRenderedConditionAsync(
                 () => !mascot.IsLoaded && player.Source is null, "seeded mascot source detached");
@@ -229,47 +233,53 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
     /// <summary>
     /// Unloading must leave the mouth controllers to their animations. A closed controller that is
     /// finalized before Composition's next commit is rebuilt after it was destroyed, which fail-fasts
-    /// the testhost (0xC0000409) rather than failing an assertion. Finalizing continuously while
-    /// mascots unload reaches that window.
+    /// the testhost (0xC0000409) rather than failing an assertion. Each cycle holds the UI thread just
+    /// after unload, so one collection finalizes the visual before that commit. Continuous collections
+    /// starved the UI thread under coverage instead.
     /// </summary>
     [Fact]
-    public async Task UnloadedMascots_SurviveConcurrentFinalization()
+    public async Task UnloadedMascots_SurviveFinalizationBeforeTheNextCommit()
     {
-        const int cycles = 8;
+        const int cycles = 4;
+        var budget = TestSupport.RenderedConditionTimeout;
         await ui.ResetContainerAsync();
-        using var stop = new CancellationTokenSource();
-        var finalizing = Task.Factory.StartNew(() =>
+        for (var cycle = 0; cycle < cycles; cycle++)
         {
-            while (!stop.IsCancellationRequested)
+            OnboardingMascot mascot = null!;
+            WeakReference visual = null!;
+            await ui.RunOnUIAsync(async () =>
             {
+                mascot = new OnboardingMascot { IsAnimationEnabled = false };
+                // The field, not a visual-tree walk, which can throw while finalizers release objects.
+                var player = (AnimatedVisualPlayer)Field(mascot, "_player")!;
+                ui.Container.Children.Add(mascot);
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () => mascot.IsLoaded && player.IsAnimatedVisualLoaded, $"mascot {cycle} native visual");
+                visual = new WeakReference(Field(player.Source!, "_visual"));
+            });
+            // Finalize unrelated garbage while the UI thread is free, so the held collection only
+            // has this mascot's objects and no finalizer has to wait for the held UI thread.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            var unloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var held = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var hold = new ManualResetEventSlim();
+            await ui.RunOnUIAsync(() =>
+            {
+                // Added after the mascot's own handler, so it runs once the visual is disposed.
+                mascot.Unloaded += (_, _) => { if (unloaded.TrySetResult()) held.TrySetResult(hold.Wait(budget)); };
+                ui.Container.Children.Clear();
+            });
+            try
+            {
+                await unloaded.Task.WaitAsync(budget);
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
-                Thread.Yield();
+                Assert.False(visual.IsAlive, $"Mascot {cycle} visual survived the held collection.");
             }
-        }, TaskCreationOptions.LongRunning);
-        try
-        {
-            for (var cycle = 0; cycle < cycles; cycle++)
-            {
-                await ui.RunOnUIAsync(async () =>
-                {
-                    var mascot = new OnboardingMascot { IsAnimationEnabled = false };
-                    // The field, not a visual-tree walk, which can throw while finalizers release objects.
-                    var player = (AnimatedVisualPlayer)Field(mascot, "_player")!;
-                    ui.Container.Children.Add(mascot);
-                    await TestSupport.WaitForRenderedConditionAsync(
-                        () => mascot.IsLoaded && player.IsAnimatedVisualLoaded, $"mascot {cycle} native visual");
-                    ui.Container.Children.Clear();
-                    await TestSupport.WaitForRenderedConditionAsync(
-                        () => !mascot.IsLoaded && player.Source is null, $"mascot {cycle} source detached");
-                    await OnboardingNativeProof.NextCompositionAsync();
-                });
-            }
-        }
-        finally
-        {
-            stop.Cancel();
-            await finalizing.WaitAsync(TestSupport.RenderedConditionTimeout);
+            finally { hold.Set(); }
+            Assert.True(await held.Task.WaitAsync(budget), $"Mascot {cycle} UI hold expired before finalization finished.");
+            await ui.RunOnUIAsync(() => OnboardingNativeProof.NextCompositionAsync());
         }
     }
 
@@ -385,6 +395,37 @@ public sealed class OnboardingArtworkRenderingTests(UIThreadFixture ui, ITestOut
                     () => mascots.All(m => !m.IsLoaded && Player(m).Source is null),
                     "independent mascot sources detached");
             }
+        });
+    }
+
+    [Theory]
+    [InlineData(ElementTheme.Light)]
+    [InlineData(ElementTheme.Dark)]
+    [Trait("Category", "NativeOnboardingProof")]
+    public async Task NativeMascot_SantaHatPaintsAboveTheHeadWithoutAnimation(ElementTheme theme)
+    {
+        await WithNativeMascotWindowAsync(theme, animation: false, async (window, mascot) =>
+        {
+            using var bare = await OnboardingNativeProof.CaptureAsync(window,
+                $"holiday-lobster-{theme}-bare", output, ["Static halo reference", "Owned window proof"]);
+            mascot.Accessory = OnboardingMascotAccessory.SantaHat;
+            using var santa = await OnboardingNativeProof.CaptureAsync(window,
+                $"holiday-lobster-{theme}-santa", output, ["Static halo reference", "Owned window proof"]);
+            var region = OnboardingNativeProof.ClientPixels(window, mascot, santa);
+            var hat = System.Drawing.Rectangle.FromLTRB(
+                region.Left + region.Width * 35 / 100, region.Top + region.Height * 8 / 100,
+                region.Left + region.Width * 70 / 100, region.Top + region.Height * 26 / 100);
+            OnboardingNativeProof.AssertChanged(bare, santa, hat);
+            Assert.True(CountChannelPixels(santa, hat, color => color.R > 150 && color.G < 80 && color.B < 80) > 40,
+                "The red Santa hat must paint above the lobster's head.");
+            if (theme == ElementTheme.Light)
+            {
+                Assert.True(CountChannelPixels(santa, hat, color =>
+                    color.R < 180 && color.G < 180 && color.B < 180) == 0,
+                    "The Santa hat must not have a dark outline on the light surface.");
+            }
+            Assert.False(Player(mascot).IsPlaying);
+            OnboardingNativeProof.AssertSourceUnchanged();
         });
     }
 

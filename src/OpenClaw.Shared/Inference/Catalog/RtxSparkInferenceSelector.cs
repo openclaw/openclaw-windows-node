@@ -22,6 +22,9 @@ internal static class RtxSparkInferenceSelector
     // sizes; only the 48GB boundary is hardware-verified today.
     private const long DecimalGigabyte = 1_000_000_000L;
 
+    // Below the smallest shipping SKU (32GB) nothing is recommended: the 32GB recipe
+    // itself would not fit.
+    private static readonly long s_boundary16_32 = GeometricMidpointBytes(16, 32);
     private static readonly long s_boundary32_48 = GeometricMidpointBytes(32, 48);
     private static readonly long s_boundary48_64 = GeometricMidpointBytes(48, 64);
     private static readonly long s_boundary64_128 = GeometricMidpointBytes(64, 128);
@@ -37,11 +40,43 @@ internal static class RtxSparkInferenceSelector
 
         return totalBytes switch
         {
-            _ when totalBytes < s_boundary32_48 => null, // 32GB SKU: no local AI recommended
+            _ when totalBytes < s_boundary16_32 => null, // smaller than any shipping SKU: no local AI recommended
+            _ when totalBytes < s_boundary32_48 => Recipe(
+                LocalModelCatalog.Inkling2MiniIq3XxsModelId,
+                LocalModelCatalog.Inkling2MiniRecipeProfileId),
+            _ => Recipe(LocalModelCatalog.Qwen4_35BModelId),
+        };
+    }
+
+    /// <summary>
+    /// Returns the pick this SKU recommended before Qwen4, or null for the 32GB SKU
+    /// (which had no earlier recommendation). Installs of that model recorded this
+    /// profile and GPU binding, so selecting the model again must reproduce them for
+    /// repair and runtime upgrades to match.
+    /// </summary>
+    internal static (LocalModelInfo Model, LocalInferenceRunProfile Profile)? SelectFormerDefault(GpuInfo sparkGpu)
+    {
+        ArgumentNullException.ThrowIfNull(sparkGpu);
+        long totalBytes = LocalInferenceQualificationPolicy.GetEffectiveTotalMemoryBytes(sparkGpu);
+
+        return totalBytes switch
+        {
+            _ when totalBytes < s_boundary32_48 => null,
             _ when totalBytes < s_boundary48_64 => Recipe(LocalModelCatalog.Qwen35B_Q4KSModelId),
             _ when totalBytes < s_boundary64_128 => Recipe(LocalModelCatalog.Qwen38_27BModelId, ReducedQ8_0ProfileId),
             _ => Recipe(LocalModelCatalog.Qwen38_27B_DFlashModelId),
         };
+    }
+
+    /// <summary>
+    /// True for the 32GB SKU. Memory is shared with Windows there, so a recipe can pass the
+    /// generic capacity fit-test against the CUDA-visible total without really fitting.
+    /// </summary>
+    internal static bool Is32GbSku(GpuInfo sparkGpu)
+    {
+        ArgumentNullException.ThrowIfNull(sparkGpu);
+        long totalBytes = LocalInferenceQualificationPolicy.GetEffectiveTotalMemoryBytes(sparkGpu);
+        return totalBytes >= s_boundary16_32 && totalBytes < s_boundary32_48;
     }
 
     private const string ReducedQ8_0ProfileId = "ctx-131072-q8_0";

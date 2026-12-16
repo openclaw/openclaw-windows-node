@@ -151,6 +151,39 @@ public sealed class SessionActionsWiringTests
     }
 
     [Fact]
+    public void ConfirmedSessionDeletes_ReleaseRetainedWorkspaceDrafts()
+    {
+        var sessions = ReadSource("src", "OpenClaw.Tray.WinUI", "Sessions", "SessionsHubController.cs");
+        var page = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "SessionsPage.xaml.cs");
+        var app = ReadSource("src", "OpenClaw.Tray.WinUI", "App.xaml.cs");
+        var workspace = ReadSource("src", "OpenClaw.Tray.WinUI", "Windows", "WorkspaceWindow.xaml.cs");
+
+        sessions = sessions.Replace("\r\n", "\n");
+        page = page.Replace("\r\n", "\n");
+        Assert.Contains(
+            "if (outcome.Deleted)\n        {\n            CloseDetails(row.Key);\n            _host.SessionDeleted(row.Key);\n        }",
+            sessions);
+        Assert.Contains(
+            "void ISessionsHubHost.SessionDeleted(string sessionKey) =>\n        CurrentApp.NotifySessionDeleted(sessionKey);",
+            page);
+        Assert.Contains("internal void NotifySessionDeleted(string sessionKey)", app);
+        Assert.Contains("workspace.OnSessionDeleted(sessionKey);", app);
+        Assert.Contains("internal void OnSessionDeleted(string key) => LeaveSession(key);", workspace);
+
+        var responseAwareOperation = app.IndexOf(
+            "new WorkspaceSessionOperation(client, () => _connectionManager?.OperatorClient)",
+            StringComparison.Ordinal);
+        Assert.True(responseAwareOperation >= 0);
+        var confirmationPrompt = app.IndexOf("await ConfirmSessionActionAsync(", responseAwareOperation, StringComparison.Ordinal);
+        Assert.True(confirmationPrompt > responseAwareOperation);
+        var confirmedDelete = app.IndexOf("await deleteOperation.DeleteAsync(sessionKey);", confirmationPrompt, StringComparison.Ordinal);
+        Assert.True(confirmedDelete > confirmationPrompt);
+        var deleteNotification = app.IndexOf("NotifySessionDeleted(sessionKey);", confirmedDelete, StringComparison.Ordinal);
+        Assert.True(deleteNotification > confirmedDelete);
+        Assert.DoesNotContain("client.DeleteSessionAsync(sessionKey, deleteTranscript: true)", app);
+    }
+
+    [Fact]
     public void App_SessionActions_UsePlanner_NotInlineCopy()
     {
         var source = ReadSource("src", "OpenClaw.Tray.WinUI", "App.xaml.cs");

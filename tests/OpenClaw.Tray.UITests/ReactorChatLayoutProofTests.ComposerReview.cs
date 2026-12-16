@@ -20,6 +20,58 @@ namespace OpenClaw.Tray.UITests;
 public sealed partial class ReactorChatLayoutProofTests
 {
     [Fact]
+    public async Task ComposerDraft_DispatchClearsNativeTextAndSessionSwitchRestoresOnlyItsOwnDraft()
+    {
+        await WithChatAsync(800, async (surface, _, session, provider) =>
+        {
+            var acknowledgement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.SendMessageGate = acknowledgement;
+            Task<bool>? sending = null;
+            try
+            {
+                await ui.RunOnUIAsync(() =>
+                {
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Send this now";
+                    sending = session.Controller.SendAsync();
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => FindControl<TextBox>(surface, "ChatComposerInput").Text.Length == 0,
+                    "the native editor clears before send acknowledgement"));
+                Assert.False(sending!.IsCompleted);
+                await ui.RunOnUIAsync(() =>
+                {
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Keep the first chat draft";
+                    Assert.True(session.Controller.TrySelectSession("other"));
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => session.ViewModel.Inputs?.CurrentThread.Id == "other" &&
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text.Length == 0,
+                    "the other chat has its own empty draft"));
+                await ui.RunOnUIAsync(() =>
+                    FindControl<TextBox>(surface, "ChatComposerInput").Text = "Keep the second chat draft");
+
+                acknowledgement.SetResult();
+                Assert.True(await sending);
+                await ui.RunOnUIAsync(() =>
+                {
+                    Assert.Equal("Keep the second chat draft",
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text);
+                    Assert.True(session.Controller.TrySelectSession("proof"));
+                });
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                    () => session.ViewModel.Inputs?.CurrentThread.Id == "proof" &&
+                        FindControl<TextBox>(surface, "ChatComposerInput").Text == "Keep the first chat draft",
+                    "returning to the first chat restores its unsent draft"));
+                Assert.Equal(new[] { ("proof", "Send this now") }, provider.SentMessages);
+            }
+            finally
+            {
+                acknowledgement.TrySetResult();
+            }
+        });
+    }
+
+    [Fact]
     public async Task ComposerContrast_UpdatesMountedSurfacesAndClearsPooledPlaceholder()
     {
         var oldProbe = ChatThemeChanges.IsHighContrast;

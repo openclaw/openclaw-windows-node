@@ -216,6 +216,9 @@ public sealed partial class SessionsPage : Page, ISessionsHubHost, ISettingsPage
         }
     }
 
+    void ISessionsHubHost.SessionDeleted(string sessionKey) =>
+        CurrentApp.NotifySessionDeleted(sessionKey);
+
     void ISessionsHubHost.OpenChat(string sessionKey)
     {
         CurrentApp.PendingChatSessionKey = sessionKey;

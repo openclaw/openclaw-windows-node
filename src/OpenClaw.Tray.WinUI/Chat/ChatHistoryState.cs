@@ -252,6 +252,15 @@ internal sealed class ChatHistoryState
                 ? target with { ToolResultDiffFacts = facts } : target;
     }
 
+    // A repeated message with its own Gateway identity is distinct, even with the same text and time.
+    private static bool HasConflictingMessageIdentity(ChatEntryMetadata? live, ChatEntryMetadata? history) =>
+        (live?.GatewayMessageId is { Length: > 0 } liveId &&
+         history?.GatewayMessageId is { Length: > 0 } historyId &&
+         !string.Equals(liveId, historyId, StringComparison.Ordinal)) ||
+        (live?.OpenClawSeq is { } liveSeq &&
+         history?.OpenClawSeq is { } historySeq &&
+         liveSeq != historySeq);
+
     internal static (ChatTimelineState Timeline, Dictionary<string, ChatEntryMetadata> Metadata)
         PrependOlderPage(ChatHistoryRebuildPlan plan, ChatTimelineState prior,
             IReadOnlyDictionary<string, ChatEntryMetadata> priorMetadata)
@@ -290,7 +299,9 @@ internal sealed class ChatHistoryState
             }
             if (detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
                 existing.Kind == entry.Kind && existing.Text == entry.Text &&
-                priorMetadata.TryGetValue(existing.Id, out var existingDetail) && existingDetail.Timestamp == timestamp))
+                priorMetadata.TryGetValue(existing.Id, out var existingDetail) &&
+                existingDetail.Timestamp == timestamp &&
+                !HasConflictingMessageIdentity(existingDetail, detail)))
                 continue;
             var id = $"e{nextId++}";
             entries.Add(entry with { Id = id });
@@ -571,7 +582,10 @@ internal sealed class ChatHistoryState
                 var match = rebuiltTimes.FindIndex(value =>
                     Math.Abs(value.Timestamp - priorSeconds) <= 2 &&
                     value.Entry.Presentation?.StreamItemId is null &&
-                    !HasConflictingToolIdentity(entry, value.Entry));
+                    !HasConflictingToolIdentity(entry, value.Entry) &&
+                    !HasConflictingMessageIdentity(
+                        metadata,
+                        rebuiltMetadata.GetValueOrDefault(value.Entry.Id)));
                 if (match >= 0)
                 {
                     remappedEntryIds[entry.Id] = rebuiltTimes[match].Entry.Id;
