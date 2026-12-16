@@ -866,7 +866,55 @@ public class LocalInferenceQualificationTests
 
         if (hiddenModelId is not null)
             Assert.Contains(hiddenModelId, qualifying);
-        Assert.Equal(qualifying.Where(id => id != hiddenModelId), offered);
+        // The 24 GB Qwen4 quantization has its own listing rule, covered below.
+        Assert.Equal(
+            qualifying.Where(id => id != hiddenModelId && id != LocalModelCatalog.Qwen4_35B_Iq4XsModelId),
+            offered.Where(id => id != LocalModelCatalog.Qwen4_35B_Iq4XsModelId));
+    }
+
+    // Pickers list one Qwen4 quantization: UD-IQ4_XS where Q4_K_M does not qualify (24 GiB
+    // cards), never on a 32 GB Spark alone, and always when it is the configured model.
+    [Theory]
+    [InlineData(24, 0, null, true)]
+    [InlineData(32, 0, null, false)]
+    [InlineData(96, 0, null, false)]
+    [InlineData(32, 0, LocalModelCatalog.Qwen4_35B_Iq4XsModelId, true)]
+    [InlineData(0, 30, null, false)]
+    [InlineData(0, 45, null, false)]
+    [InlineData(16, 0, null, false)]
+    public void OfferedPlans_ListQwen4Iq4XsOnlyWhereQ4KMDoesNotQualify(
+        long discreteGiB, long sparkGiB, string? configuredModelId, bool listed)
+    {
+        var gpus = new List<GpuInfo>();
+        if (sparkGiB > 0)
+            gpus.Add(Gpu("NVIDIA RTX Spark N1X", "GPU-spark", sparkGiB, sparkGiB));
+        if (discreteGiB > 0)
+            gpus.Add(Gpu("NVIDIA GeForce RTX 5090", "GPU-discrete", discreteGiB, discreteGiB));
+        HostHardwareInfo hardware = Hardware(
+            sparkGiB > 0 ? RuntimeArchitecture.Arm64 : RuntimeArchitecture.X64, gpus.ToArray());
+
+        string[] offered = LocalInferenceEligibility
+            .OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id), configuredModelId)
+            .Select(plan => plan.Model.Id)
+            .ToArray();
+
+        Assert.Equal(listed, offered.Contains(LocalModelCatalog.Qwen4_35B_Iq4XsModelId));
+    }
+
+    // The option never displaces the 24 GiB default, and an explicit request for it qualifies.
+    [Fact]
+    public void Evaluate_Qwen4Iq4XsIsAnOptionOn24GiBCardsNotTheDefault()
+    {
+        HostHardwareInfo hardware =
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 4090", "GPU-4090", totalGiB: 24, freeGiB: 24));
+
+        Assert.Equal(LocalModelCatalog.Inkling2MiniQ4KXlModelId,
+            LocalInferenceEligibility.Evaluate(hardware).Plan?.Model.Id);
+        LocalInferenceEligibilityResult requested =
+            LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Qwen4_35B_Iq4XsModelId);
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, requested.Status);
+        Assert.Equal("ctx-93184-q8_0", requested.Plan?.Profile.Id);
+        Assert.Equal(LocalInferenceModelSelectionOrigin.Explicit, requested.Plan?.ModelSelectionOrigin);
     }
 
     [Fact]

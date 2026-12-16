@@ -149,6 +149,33 @@ disk shortage for Qwen4.
 Qwen4's chat template accepts only the Off, Low, High and XHigh efforts. The
 Gateway hides Minimal, and Medium, the default level, sends High.
 
+### Qwen4 on 24 GB GPUs
+
+A 24 GB GPU can choose **Qwen4 35B-A3B (UD-IQ4_XS)** instead of its Inkling 2
+Mini default. It is an option only, never a default, and model pickers list it
+only where the Q4_K_M recipe does not qualify. A 32 GB RTX Spark does not list
+it: memory is shared with Windows there.
+
+It follows NVIDIA's Windows llama.cpp recipe for 24 GB GeForce RTX GPUs
+(`models/qwen/qwen4-35b-a3b/geforce-rtx/windows/llama-cpp/23gb/iq4-xs/vision-mtp`
+in NVIDIA's inference recipes): unsloth's UD-IQ4_XS weights in two splits with
+the MTP head embedded, the F16 vision projector, 93,184 context tokens with Q8_0
+KV, batch 1,024, micro-batch 512, three draft tokens and backend sampling. The
+second split is the same 11.5 GB n-gram table, kept out of GPU memory.
+
+The recipe was installed and run on an RTX 3090 with nothing else on the card
+(driver 621.47, llama.cpp b13171, Companion's own generated launch settings).
+After a chat, a tool call, an image and an 84,992-token prompt, GPU memory in
+use peaked at 22,800 MiB with no spill into shared memory. The profile requires
+23,279 MiB, 479 MiB above that peak. An idle 24 GB card reports about 23,336 MiB
+free, so this tier cannot keep the half GiB the Q4_K_M tiers keep. When other
+apps or a display use the card, the NVIDIA driver moves the overflow into system
+memory and generation slows down.
+
+The download is about 32.9 GB. Setup asks for 31 GiB free for the Hugging Face
+cache and about 21 GiB for the runtime and its copy of the first split, or
+52 GiB when they share a volume.
+
 ## Inkling 2 Mini profiles
 
 Thinking Machines' Inkling 2 Mini is cataloged in two quantizations. Each
@@ -203,10 +230,11 @@ So both reserves hold. The larger reserve keeps more room for a discrete GPU
 that also drives the display, so a 16 GB card runs 65,536 tokens, while the
 32 GB RTX Spark and 24 GB cards run 131,072.
 
-Inkling 2 Mini runs on the same pinned llama.cpp b13075 runtime (CUDA 13.5) as
+Inkling 2 Mini runs on the same pinned llama.cpp runtime (b13171, CUDA 13.5) as
 the other standard models, with the same driver check (CUDA 13 support). NVIDIA's
 24 GB recipe names a b12949 preview build; its UD-Q4_K_XL install and inference
-were checked on the official b13075 release on an RTX Spark.
+were checked on the official b13075 release on an RTX Spark, before the runtime
+moved to b13171.
 
 ## Experimental Bonsai 2 profile
 

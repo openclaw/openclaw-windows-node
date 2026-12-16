@@ -233,6 +233,11 @@ public static partial class LocalModelCatalog
     public const string NemotronBoltModelId = "nemotron-3.5-bolt-74b-a9b-24gb";
     public const string Qwen38_27BModelId = "qwen3.8-27b-mtp-ud-q4-k-m";
     public const string Qwen4_35BModelId = "qwen4-35b-a3b-mtp-q4-k-m";
+    /// <summary>
+    /// NVIDIA's Qwen4 recipe for 24 GB GPUs: unsloth's UD-IQ4_XS weights with Q8_0 KV. An
+    /// option where <see cref="Qwen4_35BModelId"/> does not fit, never the default.
+    /// </summary>
+    public const string Qwen4_35B_Iq4XsModelId = "qwen4-35b-a3b-mtp-ud-iq4-xs";
     public const string Qwen35BModelId = "qwen3.6-35b-a3b-mtp-q4-k-m";
     public const string Qwen27BModelId = "qwen3.6-27b-mtp-q4-k-m";
     /// <summary>
@@ -260,6 +265,8 @@ public static partial class LocalModelCatalog
     public const int IntermediateContextTokens = 196_608;
     public const int ReducedContextTokens = 131_072;
     public const int MinimumContextTokens = 65_536;
+    /// <summary>The 24 GB Qwen4 recipe's context (93,184 tokens); see <see cref="Qwen4_35B_Iq4XsModelId"/>.</summary>
+    public const int Qwen4Iq4XsContextTokens = 93_184;
     /// <summary>RTX Spark 48GB-SKU context tier (98,304 tokens); see <see cref="Qwen35B_Q4KSModelId"/>.</summary>
     public const int RtxSpark48GbContextTokens = 98_304;
 
@@ -279,6 +286,10 @@ public static partial class LocalModelCatalog
     private static readonly HuggingFaceRevisionSource s_qwen4_35BSource = new(
         "ggml-org/Qwen4-35B-A3B-GGUF",
         "a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11");
+
+    private static readonly HuggingFaceRevisionSource s_qwen4_35BUnslothSource = new(
+        "unsloth/Qwen4-35B-A3B-GGUF",
+        "3260a77d6f04ad2a5b227b1915b6a1d148140fad");
 
     private static readonly HuggingFaceRevisionSource s_qwen35BSource = new(
         "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
@@ -375,6 +386,54 @@ public static partial class LocalModelCatalog
                         "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
                         4_897_230_240,
                         "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"),
+                ],
+            },
+            // unsloth publishes UD-IQ4_XS as two splits with the MTP head embedded in the
+            // first. The second is the n-gram embedding table, which llama-server reads from
+            // disk on demand. Batching, draft length, KV precision and sampling follow NVIDIA's
+            // Windows recipe for 24 GB GeForce RTX GPUs.
+            new LocalModelInfo(
+                Qwen4_35B_Iq4XsModelId,
+                "Qwen4 35B-A3B (UD-IQ4_XS)",
+                "Qwen4",
+                "UD-IQ4_XS",
+                ModelArtifact(
+                    Qwen4_35B_Iq4XsModelId,
+                    s_qwen4_35BUnslothSource,
+                    "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                    20_516_282_464,
+                    "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"),
+                Recipe(
+                    fullAttentionLayerCount: 10,
+                    keyValueHeadCount: 2,
+                    temperature: 1.0,
+                    batchTokens: 1_024,
+                    microBatchTokens: 512,
+                    speculativeDraftMaxTokens: 3,
+                    perLayerEmbeddingBytes: 11_520_258_048,
+                    visionProjector: ModelArtifact(
+                        "qwen4-35b-a3b-ud-mmproj-f16",
+                        s_qwen4_35BUnslothSource,
+                        "mmproj-F16.gguf",
+                        899_283_200,
+                        "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"),
+                    backendSampling: true),
+                IsDefault: false,
+                IsExplicitAlternative: true,
+                SupportsVision: true,
+                RecommendationPriority: 0,
+                // Holds the 32.9 GB download in the cache.
+                MinimumFreeDiskBytes: 31L * 1024 * 1024 * 1024,
+                ReasoningProfile: LocalModelReasoningProfile.Qwen4)
+            {
+                WeightShards =
+                [
+                    ModelArtifact(
+                        "qwen4-35b-a3b-ud-iq4-xs-split-2",
+                        s_qwen4_35BUnslothSource,
+                        "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+                        11_520_258_240,
+                        "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
                 ],
             },
             new LocalModelInfo(
@@ -572,6 +631,8 @@ public static partial class LocalModelCatalog
                         ? CreateNemotronBoltProfiles()
                         : string.Equals(model.Id, Qwen4_35BModelId, StringComparison.Ordinal)
                             ? CreateQwen4Profiles(model)
+                        : string.Equals(model.Id, Qwen4_35B_Iq4XsModelId, StringComparison.Ordinal)
+                            ? CreateQwen4Iq4XsProfiles(model)
                         : IsInkling2Mini(model.Id)
                             ? CreateInkling2MiniProfiles()
                             : CreateProfiles(model))))
@@ -766,6 +827,17 @@ public static partial class LocalModelCatalog
         Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 3L * 1024 * 1024 * 1024),
     ];
 
+    // The recipe's one tier: 93,184 tokens with Q8_0 KV. Measured on an RTX 3090 with
+    // llama-server b13171 and the vision projector loaded, the same way as
+    // CreateQwen4Profiles, it peaked at 22,800 MiB. An idle 24 GB card reports about
+    // 23,336 MiB free, which leaves no room for the half-GiB guard the other Qwen4 tiers
+    // keep: this reserve keeps 479 MiB, and the driver spills into system memory when
+    // other apps use the card.
+    private static LocalInferenceRunProfile[] CreateQwen4Iq4XsProfiles(LocalModelInfo model) =>
+    [
+        Profile(model, Qwen4Iq4XsContextTokens, KvCachePrecision.Q8_0, 7L * 256 * 1024 * 1024),
+    ];
+
     private static LocalInferenceRunProfile Profile(
         LocalModelInfo model,
         int contextTokens,
@@ -816,7 +888,8 @@ public static partial class LocalModelCatalog
         int speculativeDraftMaxTokens = 3,
         PinnedArtifact? draftWeights = null,
         long perLayerEmbeddingBytes = 0,
-        PinnedArtifact? visionProjector = null) =>
+        PinnedArtifact? visionProjector = null,
+        bool backendSampling = false) =>
         new(
             batchTokens: batchTokens,
             microBatchTokens: microBatchTokens,
@@ -837,5 +910,6 @@ public static partial class LocalModelCatalog
                 PresencePenalty: 0.0),
             draftWeights: draftWeights,
             visionProjector: visionProjector,
-            perLayerEmbeddingBytes: perLayerEmbeddingBytes);
+            perLayerEmbeddingBytes: perLayerEmbeddingBytes,
+            backendSampling: backendSampling);
 }

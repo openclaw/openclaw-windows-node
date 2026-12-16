@@ -105,4 +105,90 @@ public class Qwen4CatalogTests
         Assert.Equal(10, recipe.FullAttentionLayerCount);
         Assert.Equal(2, recipe.KeyValueHeadCount);
     }
+
+    [Fact]
+    public void Qwen4Iq4Xs_PinsBothWeightSplitsAndTheVisionProjector()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_Iq4XsModelId)!;
+
+        Assert.Equal("UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", model.Weights.RelativePath);
+        Assert.Equal(
+            ["UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"],
+            model.WeightShards.Select(shard => shard.RelativePath).ToArray());
+        // The MTP head is embedded in the first split.
+        Assert.Null(model.Recipe.DraftWeights);
+        Assert.Equal("mmproj-F16.gguf", model.Recipe.VisionProjector?.RelativePath);
+        Assert.True(model.SupportsVision);
+        Assert.Equal(LocalModelReasoningProfile.Qwen4, model.ReasoningProfile);
+        Assert.Equal(20_516_282_464 + 11_520_258_240 + 899_283_200,
+            LocalModelCatalog.TotalDownloadSizeBytes(model));
+        Assert.True(model.MinimumFreeDiskBytes >= LocalModelCatalog.TotalDownloadSizeBytes(model));
+    }
+
+    [Fact]
+    public void Qwen4Iq4Xs_KeepsItsNGramTableOutOfGpuMemory()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_Iq4XsModelId)!;
+
+        Assert.Equal(PerLayerEmbeddingBytes, model.Recipe.PerLayerEmbeddingBytes);
+        Assert.Equal(LocalModelCatalog.TotalDownloadSizeBytes(model) - PerLayerEmbeddingBytes,
+            LocalModelCatalog.GpuResidentSizeBytes(model));
+    }
+
+    // NVIDIA's Windows recipe for 24 GB GeForce RTX GPUs.
+    [Fact]
+    public void Qwen4Iq4Xs_UsesThe24GbRecipe()
+    {
+        LocalModelRunRecipe recipe = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_Iq4XsModelId)!.Recipe;
+
+        Assert.Equal(SpeculativeDecodingMode.DraftMtp, recipe.SpeculativeDecoding);
+        Assert.Equal(3, recipe.SpeculativeDraftMaxTokens);
+        Assert.Equal(1_024, recipe.BatchTokens);
+        Assert.Equal(512, recipe.MicroBatchTokens);
+        Assert.Equal(1, recipe.ParallelRequests);
+        Assert.True(recipe.BackendSampling);
+        Assert.Equal(10, recipe.FullAttentionLayerCount);
+        Assert.Equal(2, recipe.KeyValueHeadCount);
+    }
+
+    // One tier, which fits a 24 GiB card's whole memory with Q8_0 KV.
+    [Fact]
+    public void Qwen4Iq4Xs_OffersOneTierThatFitsA24GbGpu()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_Iq4XsModelId)!;
+        LocalInferenceRunProfile profile = Assert.Single(LocalModelCatalog.GetProfiles(model));
+
+        Assert.Equal("ctx-93184-q8_0", profile.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4Iq4XsContextTokens, profile.ContextTokens);
+        Assert.Equal(KvCachePrecision.Q8_0, profile.DraftKeyCachePrecision);
+        Assert.True(LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(model, profile) < 24L * 1024 * 1024 * 1024);
+    }
+
+    // Peak GPU memory llama-server b13171 used on an idle RTX 3090 with the app's preset:
+    // an 84,992-token prompt after a chat, a tool call and an image. The requirement stays
+    // above that peak and within the memory that card reported free.
+    [Fact]
+    public void Qwen4Iq4Xs_RequirementSitsBetweenTheMeasuredPeakAndAnIdle24GbCard()
+    {
+        const long measuredPeakBytes = 22_800L * 1024 * 1024;
+        const long idleRtx3090FreeBytes = 24_469_569_536;
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_Iq4XsModelId)!;
+        long required = LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(
+            model, LocalModelCatalog.GetProfiles(model)[0]);
+
+        Assert.True(required >= measuredPeakBytes + 448L * 1024 * 1024);
+        Assert.True(required <= idleRtx3090FreeBytes);
+    }
+
+    // An option only: never the catalog default and never a default-pick candidate.
+    [Fact]
+    public void Qwen4Iq4Xs_IsNeverADefault()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_Iq4XsModelId)!;
+
+        Assert.False(model.IsDefault);
+        Assert.True(model.IsExplicitAlternative);
+        Assert.Equal(0, model.RecommendationPriority);
+        Assert.Contains(model, LocalModelCatalog.Models);
+    }
 }
