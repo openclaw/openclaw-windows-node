@@ -52,7 +52,12 @@ internal static class LegacyStartupDeviceToken
 
         var legacy = resolveFromDirectory(legacySettingsDirectory);
         if (!ShouldCopyLegacyIdentity(legacy, legacySettingsDirectory))
-            return new(primary, perGatewayIdentityDirectory, Copied: false, CopyError: null);
+        {
+            // With no other credential, startup still reports the unusable legacy identity.
+            return primary.Credential is null && IsIdentityFailure(legacy)
+                ? new(legacy, legacySettingsDirectory, Copied: false, CopyError: null)
+                : new(primary, perGatewayIdentityDirectory, Copied: false, CopyError: null);
+        }
 
         var copyError = TryCopyLegacyIdentity(
             perGatewayIdentityDirectory,
@@ -118,6 +123,10 @@ internal static class LegacyStartupDeviceToken
         builder.Append(uri.Fragment);
         return builder.ToString();
     }
+
+    private static bool IsIdentityFailure(GatewayCredentialResolution resolution) =>
+        (resolution.PrimaryStatus ?? resolution.Status) is GatewayCredentialResolutionStatus.Corrupt
+            or GatewayCredentialResolutionStatus.Unreadable;
 
     private static bool ShouldCopyLegacyIdentity(
         GatewayCredentialResolution legacy,

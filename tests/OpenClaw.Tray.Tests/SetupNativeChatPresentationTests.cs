@@ -452,6 +452,7 @@ public sealed class SetupNativeChatPresentationTests
     [InlineData("session")]
     [InlineData("signer")]
     [InlineData("persisted identity")]
+    [InlineData("unreadable binding")]
     [InlineData("final client race")]
     [InlineData("final state race")]
     public void FullExistingAuthorityChecksStillBlockWithoutRendering(string mismatch)
@@ -463,6 +464,9 @@ public sealed class SetupNativeChatPresentationTests
         if (mismatch == "session") h.Client.Session = "agent:verified:different";
         if (mismatch == "signer") h.Client.Signer = "another-signer";
         if (mismatch == "persisted identity") File.Delete(identity.IdentityFile);
+        if (mismatch == "unreadable binding")
+            Directory.CreateDirectory(Path.Combine(
+                Path.GetDirectoryName(identity.IdentityFile)!, LegacyStartupDeviceToken.BoundUrlFileName));
         if (mismatch.StartsWith("final", StringComparison.Ordinal))
         {
             h.Manager.OnClientRead = count =>

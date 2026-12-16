@@ -158,6 +158,33 @@ public class LegacyStartupDeviceTokenTests : IDisposable
     }
 
     [Fact]
+    public void Prefer_CorruptLegacyIdentityWithoutOtherCredential_ReportsTheLegacyFailure()
+    {
+        File.WriteAllText(
+            Path.Combine(_legacyDir, LegacyStartupDeviceToken.IdentityFileName),
+            "{not-json");
+        var perGateway = DirectoryFor("gateway");
+        var record = RecordWithWeakerTokens() with { SharedGatewayToken = null, BootstrapToken = null };
+
+        var choice = LegacyStartupDeviceToken.Prefer(
+            _resolver.ResolveOperatorDetailed(record, perGateway),
+            record.Url,
+            record.Url,
+            perGateway,
+            _legacyDir,
+            dir => _resolver.ResolveOperatorDetailed(record, dir));
+
+        Assert.False(choice.Copied);
+        Assert.Null(choice.CopyError);
+        Assert.Equal(_legacyDir, choice.IdentityDirectory);
+        Assert.Null(choice.Resolution.Credential);
+        Assert.Equal(
+            GatewayCredentialResolutionStatus.Corrupt,
+            choice.Resolution.PrimaryStatus ?? choice.Resolution.Status);
+        Assert.False(File.Exists(Path.Combine(perGateway, LegacyStartupDeviceToken.IdentityFileName)));
+    }
+
+    [Fact]
     public void Prefer_DoesNotCopy_WhenGatewayUrlDiffers()
     {
         WriteLegacyIdentity("paired-tok", null);

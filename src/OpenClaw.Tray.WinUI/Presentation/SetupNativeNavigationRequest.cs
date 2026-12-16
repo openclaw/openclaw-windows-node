@@ -29,8 +29,16 @@ internal sealed record SetupNativeNavigationRequest(SetupNativeCompletion Comple
             client.IsConnectedToGateway && snapshot.OperatorState == RoleConnectionState.Connected);
         if (registry is null || active is null || string.IsNullOrWhiteSpace(client.AuthenticatedSigningDeviceId))
             throw new SetupNativeOwnershipException();
-        var identityDirectory = LegacyStartupDeviceToken.SelectIdentityDirectory(
-            registry, Completion.Verification.GatewayId, active.Url);
+        string identityDirectory;
+        try
+        {
+            identityDirectory = LegacyStartupDeviceToken.SelectIdentityDirectory(
+                registry, Completion.Verification.GatewayId, active.Url);
+        }
+        catch (DeviceIdentityLoadException)
+        {
+            throw new SetupNativeOwnershipException();
+        }
         if (SetupCompletionAuthority.CaptureIdentity(identityDirectory, client.AuthenticatedSigningDeviceId)
             != Completion.Verification.IdentityBinding)
             throw new SetupNativeOwnershipException();
