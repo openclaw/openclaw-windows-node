@@ -749,7 +749,8 @@ public class LocalizationValidationTests
     [InlineData(12, 12, false, "The runtime volume needs 13 GiB free.")]
     [InlineData(13, 11, false, "The model cache volume needs 12 GiB free.")]
     [InlineData(12, 11, false, "The runtime volume needs 13 GiB free and the model cache volume needs 12 GiB free.")]
-    [InlineData(100, 23, true, "Local AI needs 24 GiB free for the runtime and model cache together because it cannot confirm separate volumes.")]
+    [InlineData(23, 23, true, "Local AI needs 24 GiB free for the runtime and model cache together.")]
+    [InlineData(100, 23, true, "Local AI needs 24 GiB free for the runtime and model cache together.")]
     public void LocalAi_DiskWarningNamesOnlyShortDestinations(int runtime, int cache, bool shared, string expected)
     {
         const long gib = 1L << 30;

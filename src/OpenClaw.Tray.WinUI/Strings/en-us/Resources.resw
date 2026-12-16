@@ -7562,7 +7562,7 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="SandboxPage_WindowsCompatibilityText" xml:space="preserve"><value>This Windows version cannot provide the required MXC containment. Approved commands run directly on this computer. Sandbox file, network, clipboard and Windows UI restrictions are not enforced. Saved permissions are preserved and command approvals remain active. Update Windows to enable containment. Companion's own minimum Windows version still applies.</value></data>
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>The preferred {0} profile does not fit this hardware. Setup can use {1} with {2:N0} context tokens. Review this profile in setup before installing.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>This profile requires at least {0} of system RAM.</value></data>
-  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Local AI needs {0} free for the runtime and model cache together because it cannot confirm separate volumes.</value></data>
+  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Local AI needs {0} free for the runtime and model cache together.</value></data>
   <data name="LocalAi_Reason_RuntimeDiskSpace" xml:space="preserve"><value>The runtime volume needs {0} free.</value></data>
   <data name="LocalAi_Reason_CacheDiskSpace" xml:space="preserve"><value>The model cache volume needs {0} free.</value></data>
   <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>The runtime volume needs {0} free and the model cache volume needs {1} free.</value></data>

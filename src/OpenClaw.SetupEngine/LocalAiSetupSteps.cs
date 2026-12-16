@@ -153,7 +153,7 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         return shortage switch
         {
             { SharedBytes: > 0 } =>
-                $"Local AI needs {GiB(shortage.SharedBytes)} GiB free for the runtime and model cache together because it cannot confirm separate volumes.",
+                $"Local AI needs {GiB(shortage.SharedBytes)} GiB free for the runtime and model cache together.",
             { RuntimeBytes: > 0, ModelCacheBytes: > 0 } =>
                 $"Local AI needs {GiB(shortage.RuntimeBytes)} GiB free on the runtime volume and {GiB(shortage.ModelCacheBytes)} GiB free on the model cache volume.",
             { RuntimeBytes: > 0 } => $"Local AI needs {GiB(shortage.RuntimeBytes)} GiB free on the runtime volume.",

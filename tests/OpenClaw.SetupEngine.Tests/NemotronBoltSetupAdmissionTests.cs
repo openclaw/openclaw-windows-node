@@ -208,7 +208,7 @@ public class NemotronBoltSetupAdmissionTests
         if (expected == StepOutcome.Success)
             Assert.Equal(selectedModelId, context.LocalAiEligibility!.Plan!.Model.Id);
         else
-            Assert.Contains(nameof(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace), result.Message);
+            Assert.Equal("InsufficientDiskSpace: Local AI needs 24 GiB free for the runtime and model cache together.", result.Message);
     }
 
     // A headless --config rerun (no UI receipt hint) that leaves the pick to setup, or names the
