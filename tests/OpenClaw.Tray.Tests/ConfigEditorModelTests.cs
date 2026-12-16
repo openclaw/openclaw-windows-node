@@ -1153,6 +1153,29 @@ public class ConfigEditorModelTests
         Assert.Equal("secrets[0].value", blocked);
     }
 
+    // Gateway matches an entry whose id is an env reference by position, so a visible id
+    // moved onto the masked entry must not steer the check away from that mask.
+    [Fact]
+    public void GatewayRedactionMask_PlaceholderOverMaskedEntryWithMovedVisibleId_IsRefused()
+    {
+        using var stored = JsonDocument.Parse("""
+        { "secrets": [
+          { "slot": 1, "value": "__OPENCLAW_REDACTED__" },
+          { "slot": 2, "id": "${SECOND_ID}", "value": "${ALT}" } ] }
+        """);
+        using var list = JsonDocument.Parse("""
+        [ { "slot": 1, "id": "${SECOND_ID}", "value": "***" },
+          { "slot": 2, "value": "${ALT}" } ]
+        """);
+        var changes = new Dictionary<string, object?> { ["secrets"] = list.RootElement.Clone() };
+
+        var plan = ConfigEditorModel.PrepareSave(stored.RootElement, changes, null);
+        var blocked = ConfigEditorModel.FindUneditedRedactionSentinel(
+            plan.Updated, changes.Keys, stored.RootElement, plan.ReplacePaths);
+
+        Assert.Equal("secrets[0].value", blocked);
+    }
+
     // The SecretRef exception reads the loaded object, so a typed id stays editable through a parent
     // edit or a list entry, and adding source to a masked non-SecretRef id does not unlock it.
     [Theory]

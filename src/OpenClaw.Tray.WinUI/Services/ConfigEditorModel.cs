@@ -676,11 +676,14 @@ internal static class ConfigEditorModel
             var nextOuter = outermostNonIdArray;
             if (nextOuter is null && baseDocument.ValueKind == JsonValueKind.Array && !idKeyed && path.Length > 0)
                 nextOuter = path;
+            JsonElement[]? loadedItems = null;
+            Dictionary<string, int>? loadedIds = null;
             var index = 0;
             foreach (var item in updated.EnumerateArray())
             {
                 var childPath = $"{path}[{index}]";
                 var childBase = default(JsonElement);
+                var namedBase = default(JsonElement);
                 if (idKeyed && TryGetObjectId(item, out var id) &&
                     TryFindArrayItemById(baseDocument, id, out var matched))
                 {
@@ -688,22 +691,26 @@ internal static class ConfigEditorModel
                 }
                 else if (!idKeyed && baseDocument.ValueKind == JsonValueKind.Array)
                 {
-                    // A masked id puts the list in position order, but an entry whose
-                    // visible id names one loaded entry is still that entry.
+                    loadedItems ??= baseDocument.EnumerateArray().ToArray();
+                    if (index < loadedItems.Length)
+                        childBase = loadedItems[index];
+                    // A masked id puts the list in position order, but an entry whose visible
+                    // id names one other loaded entry may be that entry, so check it against both.
                     if (EntryId(item) is { } visibleId &&
-                        TryFindOnlyArrayItemById(baseDocument, visibleId, out var named))
+                        (loadedIds ??= IndexUniqueIds(loadedItems)).TryGetValue(visibleId, out var named) &&
+                        named != index)
                     {
-                        childBase = named;
-                    }
-                    else if (index < baseDocument.GetArrayLength())
-                    {
-                        childBase = baseDocument[index];
+                        namedBase = loadedItems[named];
                     }
                 }
 
-                index++;
-                var hit = FindBlockedRedactionSentinel(
+                var hit = namedBase.ValueKind == JsonValueKind.Undefined
+                    ? null
+                    : FindBlockedRedactionSentinel(
+                        item, namedBase, childPath, edited, baseRoot, submittedRoot, nextOuter, replaced, true, false);
+                hit ??= FindBlockedRedactionSentinel(
                     item, childBase, childPath, edited, baseRoot, submittedRoot, nextOuter, replaced, true, false);
+                index++;
                 if (hit != null)
                     return hit;
             }
@@ -1116,25 +1123,23 @@ internal static class ConfigEditorModel
         return false;
     }
 
-    private static bool TryFindOnlyArrayItemById(JsonElement array, string id, out JsonElement item)
+    // Maps each id that names exactly one loaded entry to that entry's index.
+    private static Dictionary<string, int> IndexUniqueIds(JsonElement[] items)
     {
-        item = default;
-        var found = false;
-        foreach (var candidate in array.EnumerateArray())
+        var unique = new Dictionary<string, int>(StringComparer.Ordinal);
+        var duplicated = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < items.Length; index++)
         {
-            if (EntryId(candidate) != id)
+            if (EntryId(items[index]) is not { } id || duplicated.Contains(id))
                 continue;
-            if (found)
+            if (!unique.TryAdd(id, index))
             {
-                item = default;
-                return false;
+                unique.Remove(id);
+                duplicated.Add(id);
             }
-
-            item = candidate;
-            found = true;
         }
 
-        return found;
+        return unique;
     }
 
     private static void SetPath(JsonNode node, string dotPath, JsonNode? value)
