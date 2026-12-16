@@ -2909,7 +2909,7 @@
     <value>{0} сообщает о проблеме с оплатой</value>
   </data>
   <data name="Chat_RunFailure_RepeatCount" xml:space="preserve">
-    <value>повторов: {0}</value>
+    <value>сбоев подряд: {0}</value>
   </data>
   <data name="Chat_RunFailure_CopyError" xml:space="preserve">
     <value>Копировать ошибку</value>
@@ -3327,7 +3327,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Требуется одобрение выполнения</value>
   </data>
   <data name="Chat_Permission_Subtitle" xml:space="preserve">
-    <value>Для выполнения указанной ниже команды на этом компаньоне Windows требуется подтверждение. Выберите «Разрешить один раз», чтобы продолжить, «Разрешить всегда», чтобы запомнить эту команду, или «Запретить», чтобы отменить.</value>
+    <value>Для выполнения указанной ниже команды на этом компаньоне Windows требуется подтверждение. Выберите «Разрешить один раз», чтобы продолжить, «Разрешить всегда», чтобы запомнить эту команду, или «Запретить один раз», чтобы отменить.</value>
   </data>
   <data name="Chat_Permission_Caption" xml:space="preserve">
     <value>«Разрешить один раз» действует только для этого запроса. «Разрешить всегда» сохраняет точное правило разрешения, когда это возможно.</value>
@@ -5396,7 +5396,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>1 подтверждение ждёт вас</value>
   </data>
   <data name="ConnectionPage_ApprovalsPlural" xml:space="preserve">
-    <value>Ожидают вашего одобрения: {0}</value>
+    <value>Ожидают вашего подтверждения: {0}</value>
   </data>
   <data name="ConnectionPage_DeviceLabel" xml:space="preserve">
     <value>Устройство · {0}</value>
@@ -6978,7 +6978,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="Onboarding_Ready_TimeoutConnection" xml:space="preserve"><value>Время ожидания подключения к нативному Gateway истекло. Проверьте готовность Gateway и повторите попытку.</value></data>
   <data name="Onboarding_Ready_TimeoutModelRecovery" xml:space="preserve"><value>Время ожидания восстановления Local AI истекло. Проверьте состояние Local AI и повторите попытку.</value></data>
   <data name="Onboarding_Ready_TimeoutModelVerification" xml:space="preserve"><value>Истекло время проверки выбранной модели ИИ. Убедитесь, что модель отвечает, затем повторите попытку.</value></data>
-  <data name="Onboarding_Ready_TimeoutGatewayStartup" xml:space="preserve"><value>Истекло время запуска встроенного шлюза или подтверждения его прослушивателя. Проверьте состояние шлюза и повторите попытку.</value></data>
+  <data name="Onboarding_Ready_TimeoutGatewayStartup" xml:space="preserve"><value>Истекло время запуска нативного Gateway или подтверждения его прослушивателя. Проверьте состояние Gateway и повторите попытку.</value></data>
   <data name="Onboarding_Ready_VerifyingFailed" xml:space="preserve"><value>Проверка ИИ сейчас недоступна. Проверьте подключение к Gateway и готовность модели, затем выберите снова или вернитесь к настройке ИИ.</value></data>
   <data name="Onboarding_Ready_FinalizingFailed" xml:space="preserve"><value>Не удалось завершить настройку Windows. Ваш выбор не был запущен. Выберите снова, чтобы повторить, или вернитесь к настройке ИИ.</value></data>
   <data name="Onboarding_Ready_OpeningFailed" xml:space="preserve"><value>Приложению не удалось открыть выбранное место назначения. Выберите снова, чтобы повторить попытку.</value></data>
@@ -7220,7 +7220,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Перейти на версию из Store?</value>
   </data>
   <data name="Migration2_InnoConsent" xml:space="preserve">
-    <value>Открывается Microsoft Store, чтобы установить версию из Store. Когда вы её откроете, это приложение может закрыться, а перенос завершится без повторного запроса.
+    <value>Открывается Microsoft Store, чтобы установить версию из Store. Когда вы её откроете, это приложение может закрыться, а перенос может завершиться без повторного запроса.
 
 Ваши настройки, Gateway, файлы и модели останутся на месте.</value>
   </data>
@@ -7252,12 +7252,12 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Onboarding_Wsl_Title.Text" xml:space="preserve"><value>Установить локальный WSL-шлюз</value></data>
   <data name="Onboarding_Native_CheckingSupport" xml:space="preserve"><value>Проверка поддержки нативного Gateway...</value></data>
   <data name="Onboarding_Native_SupportAvailable" xml:space="preserve"><value>Поддержка нативного gateway доступна на этом устройстве.</value></data>
-  <data name="Onboarding_Native_SupportUnavailable" xml:space="preserve"><value>Windows сообщает, что возможность сеанса изоляции, необходимая встроенному gateway, недоступна. Одна лишь более новая версия Windows не гарантирует её наличие. Вместо этого можно установить локальный WSL gateway или подключиться к существующему gateway.
+  <data name="Onboarding_Native_SupportUnavailable" xml:space="preserve"><value>Windows сообщает, что возможность сеанса изоляции, необходимая нативному Gateway, недоступна. Одна лишь более новая версия Windows не гарантирует её наличие. Вместо этого можно установить локальный WSL gateway или подключиться к существующему gateway.
 
 Если нужно обновить Windows, можно присоединиться к программе Windows Insider, выбрать канал Beta или Experimental и при регистрации выбрать Windows 11, версия 26H1 в разделе дополнительных параметров. Возврат к Windows 11, версия 25H2/26H2 требует чистой переустановки.
 
 После регистрации вернитесь в «Параметры &gt; Центр обновления Windows» и проверьте обновления. Появление обновления может занять несколько минут. Доступность функций может зависеть от устройства. Можно снова открыть эту страницу, чтобы повторить проверку поддержки.</value></data>
-  <data name="Onboarding_Native_SupportUnavailableLead" xml:space="preserve"><value>Windows сообщает, что возможность сеанса изоляции, необходимая встроенному gateway, недоступна.</value></data>
+  <data name="Onboarding_Native_SupportUnavailableLead" xml:space="preserve"><value>Windows сообщает, что возможность сеанса изоляции, необходимая нативному Gateway, недоступна.</value></data>
   <data name="Onboarding_Native_SupportUnavailableAlternatives" xml:space="preserve"><value>Вместо этого можно установить локальный WSL gateway или подключиться к существующему gateway.</value></data>
   <data name="Onboarding_Native_SupportUnavailableInsiderProgram" xml:space="preserve"><value>программе Windows Insider</value></data>
   <data name="Onboarding_Native_SupportUnavailableChannels" xml:space="preserve"><value>Beta или Experimental</value></data>
@@ -7779,7 +7779,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Нагрузка (1 мин)</value>
   </data>
   <data name="Systems_Stats_Cores" xml:space="preserve">
-    <value>Ядер: {0}</value>
+    <value>ядер: {0}</value>
   </data>
   <data name="Systems_Stats_Cpu" xml:space="preserve">
     <value>Количество CPU</value>
@@ -8114,7 +8114,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Chat_Activity_FailedCount" xml:space="preserve"><value>{0} не удалось</value></data>
   <data name="Chat_Tool_SubagentRunning" xml:space="preserve"><value>выполняется</value></data>
   <data name="Chat_Tool_SubagentStopped" xml:space="preserve"><value>остановлено</value></data>
-  <data name="Chat_Tool_FilesCount" xml:space="preserve"><value>Файлов: {0}</value></data>
+  <data name="Chat_Tool_FilesCount" xml:space="preserve"><value>файлов: {0}</value></data>
   <data name="Chat_ToolVerb_Read" xml:space="preserve"><value>Чтение</value></data>
   <data name="Chat_ToolVerb_Edit" xml:space="preserve"><value>Изменить</value></data>
   <data name="Chat_ToolVerb_Editing" xml:space="preserve"><value>Редактирование</value></data>
@@ -8272,7 +8272,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Inbox_ApprovalHostDevice" xml:space="preserve"><value>Устройство</value></data>
   <data name="Inbox_ApprovalHostSandbox" xml:space="preserve"><value>Песочница</value></data>
   <data name="Inbox_ApprovalScopeStandingGrantFormat" xml:space="preserve"><value>«Разрешить всегда» выполняет эту точную команду для «{0}» без запроса до отзыва (можно отозвать)</value></data>
-  <data name="Inbox_ApprovalScopeStandingGrantDaysFormat" xml:space="preserve"><value>«Разрешить всегда» выполняет эту точную команду для «{0}» без запроса в течение {1} дней (с возможностью отзыва)</value></data>
+  <data name="Inbox_ApprovalScopeStandingGrantDaysFormat" xml:space="preserve"><value>«Разрешить всегда» выполняет эту точную команду для «{0}» без запроса в течение {1} дн. (с возможностью отзыва)</value></data>
   <data name="Inbox_ApprovalScopeMessageSendFormat" xml:space="preserve"><value>Отправляет {0} получателю(ям) через {1}</value></data>
   <data name="Inbox_ApprovalScopePaymentFormat" xml:space="preserve"><value>Платёж {0} {1} получателю {2}</value></data>
   <data name="Inbox_ApprovalScopeExternalPostFormat" xml:space="preserve"><value>Публикует во внешнюю систему {0}</value></data>
@@ -9519,7 +9519,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Usage_Overview_Errors" xml:space="preserve"><value>Ошибки</value></data>
   <data name="Usage_Overview_NoAgentData" xml:space="preserve"><value>Нет данных агента</value></data>
   <data name="Usage_Overview_Unpriced" xml:space="preserve"><value>Без цены</value></data>
-  <data name="Usage_Overview_ErrorsCountFormat" xml:space="preserve"><value>Ошибок: {0}</value></data>
+  <data name="Usage_Overview_ErrorsCountFormat" xml:space="preserve"><value>{0} ошибок</value></data>
   <data name="Usage_Providers_Title" xml:space="preserve"><value>Лимиты провайдера</value></data>
   <data name="Usage_Providers_Loading" xml:space="preserve"><value>Загрузка использования провайдеров</value></data>
   <data name="Usage_Providers_Empty" xml:space="preserve"><value>Ни один провайдер не сообщает об использовании плана.</value></data>
@@ -9647,25 +9647,25 @@ Setup восстанавливает файлы установки. Миграц
     <value>В архиве</value>
   </data>
   <data name="SessionsHub_ArchivedFormat" xml:space="preserve">
-    <value>«{0}» архивирована.</value>
+    <value>«{0}» архивирован.</value>
   </data>
   <data name="SessionsHub_ArchiveFailed" xml:space="preserve">
     <value>Не удалось архивировать сеанс</value>
   </data>
   <data name="SessionsHub_ArchiveReasonAge" xml:space="preserve">
-    <value>Автоматически архивирована после периода неактивности</value>
+    <value>Автоматически архивирован после периода неактивности</value>
   </data>
   <data name="SessionsHub_ArchiveReasonCap" xml:space="preserve">
     <value>Автоматически архивирован, чтобы не превышать лимит активных сеансов</value>
   </data>
   <data name="SessionsHub_ArchiveReasonManual" xml:space="preserve">
-    <value>Архивирована человеком</value>
+    <value>Архивирован человеком</value>
   </data>
   <data name="SessionsHub_ArchiveReasonRestart" xml:space="preserve">
-    <value>Архивирована при восстановлении после перезапуска Gateway</value>
+    <value>Архивирован при восстановлении после перезапуска Gateway</value>
   </data>
   <data name="SessionsHub_ArchiveReasonStaleDashboard" xml:space="preserve">
-    <value>Архивирована, так как её панель больше не использовалась</value>
+    <value>Архивирован, так как его панель больше не использовалась</value>
   </data>
   <data name="SessionsHub_ChannelWebchat" xml:space="preserve">
     <value>Веб-чат</value>
@@ -9674,7 +9674,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Контрольные точки</value>
   </data>
   <data name="SessionsHub_CleanDone" xml:space="preserve">
-    <value>Очистка завершена. Удалено рабочих копий: {0}, удалено потерянных копий: {1}, очищено снимков: {2}.</value>
+    <value>Очистка завершена. Удалено рабочих деревьев: {0}, удалено потерянных копий: {1}, очищено снимков: {2}.</value>
   </data>
   <data name="SessionsHub_CleanFailed" xml:space="preserve">
     <value>Очистка не завершена</value>
@@ -10201,10 +10201,10 @@ Setup восстанавливает файлы установки. Миграц
     <value>{0} из {1} контекста</value>
   </data>
   <data name="SessionsHub_TranscriptArchivedExcludedMany" xml:space="preserve">
-    <value>Также совпадают архивные сеансы: {0}. Выберите «Все» или «Архивные», чтобы включить их.</value>
+    <value>Также совпадают архивные сеансы: {0}. Выберите «Все» или «В архиве», чтобы включить их.</value>
   </data>
   <data name="SessionsHub_TranscriptArchivedExcludedOne" xml:space="preserve">
-    <value>Также совпадает 1 архивный сеанс. Выберите «Все» или «Архивные», чтобы включить его.</value>
+    <value>Также совпадает 1 архивный сеанс. Выберите «Все» или «В архиве», чтобы включить его.</value>
   </data>
   <data name="SessionsHub_TranscriptFailed" xml:space="preserve">
     <value>Поиск не завершён</value>
@@ -10418,7 +10418,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="SessionsHub_CompletedShown" xml:space="preserve"><value>завершено, показано</value></data>
   <data name="SessionsHub_UnroutedHidden" xml:space="preserve"><value>без маршрута, скрыто</value></data>
   <data name="SessionsHub_UnroutedShown" xml:space="preserve"><value>без маршрута, показано</value></data>
-  <data name="SessionsHub_ArchivedNamedChannel" xml:space="preserve"><value>«{0}» архивирована ({1}).</value></data>
+  <data name="SessionsHub_ArchivedNamedChannel" xml:space="preserve"><value>«{0}» архивирован ({1}).</value></data>
   <data name="SessionsHub_DismissNotice" xml:space="preserve"><value>Закрыть уведомление</value></data>
   <data name="Onboarding_Steps_ChooseTools" xml:space="preserve"><value>Выберите инструменты ПК</value></data>
   <data name="Onboarding_Steps_ChooseToolsDetail" xml:space="preserve"><value>Начните с подходящего вам уровня доступа.</value></data>
