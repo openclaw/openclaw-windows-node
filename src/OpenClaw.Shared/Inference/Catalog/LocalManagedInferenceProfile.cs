@@ -42,8 +42,13 @@ public sealed record LocalManagedInferenceProfile(
             ? disk.RequiredBytes(RuntimeDiskBytes(disk.SharesVolume), MinimumFreeDiskBytes)
             : MinimumFreeDiskBytes;
 
-    internal LocalInferenceEligibilityFailureCode CheckHostResources(HostHardwareInfo hardware, bool installed)
+    internal LocalInferenceEligibilityFailureCode CheckHostResources(HostHardwareInfo hardware, bool installed) =>
+        CheckHostResources(hardware, installed, out _);
+
+    internal LocalInferenceEligibilityFailureCode CheckHostResources(
+        HostHardwareInfo hardware, bool installed, out LocalAiDiskShortage? shortage)
     {
+        shortage = null;
         if (MinimumSystemMemoryBytes > 0)
         {
             if (hardware.TotalPhysicalMemoryBytes is null)
@@ -56,7 +61,8 @@ public sealed record LocalManagedInferenceProfile(
         {
             if (hardware.LocalAiDiskSpace is not { } disk)
                 return LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete;
-            if (!disk.Fits(RuntimeDiskBytes(disk.SharesVolume), MinimumFreeDiskBytes))
+            shortage = disk.Shortage(RuntimeDiskBytes(disk.SharesVolume), MinimumFreeDiskBytes);
+            if (shortage is not null)
                 return LocalInferenceEligibilityFailureCode.InsufficientDiskSpace;
         }
         return LocalInferenceEligibilityFailureCode.None;

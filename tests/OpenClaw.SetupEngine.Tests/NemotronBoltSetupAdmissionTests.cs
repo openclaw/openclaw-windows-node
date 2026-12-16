@@ -75,7 +75,11 @@ public class NemotronBoltSetupAdmissionTests
         Assert.Equal(expected, result.Outcome);
         Assert.Equal(13L << 30, context.LocalAiEligibility!.RequiredDiskBytes);
         if (expected == StepOutcome.FailedTerminal)
+        {
             Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, context.LocalAiEligibility.FailureCode);
+            Assert.Contains("13 GiB free on the runtime volume", result.Message);
+            Assert.DoesNotContain(destination, result.Message);
+        }
         Assert.False(Directory.Exists(destination));
     }
 

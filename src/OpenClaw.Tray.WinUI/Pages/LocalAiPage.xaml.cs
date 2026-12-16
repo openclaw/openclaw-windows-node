@@ -9,6 +9,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using OpenClaw.SetupEngine.UI;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Inference.Catalog;
 using OpenClawTray.Helpers;
@@ -223,7 +224,9 @@ public sealed partial class LocalAiPage : Page
 
         if (viewModel.SwitchError is { } error)
         {
-            ModelSwitchStatusText.Text = error;
+            ModelSwitchStatusText.Text = viewModel.SwitchDiskShortage is { } shortage
+                ? LocalAiDiskSpaceText.Format(shortage, LocalizationHelper.Format)
+                : error;
             ModelSwitchStatusText.Foreground = ResolveBrush("SystemFillColorCriticalBrush");
             ModelSwitchStatusText.Visibility = Visibility.Visible;
         }
@@ -344,8 +347,8 @@ public sealed partial class LocalAiPage : Page
                     : LocalizationHelper.GetString("LocalAi_Reason_UnknownMemoryAmount")),
         LocalInferenceUnavailableReasonKind.InsufficientSystemMemory =>
             LocalizationHelper.Format("LocalAi_Reason_InsufficientSystemMemory", FormatGigabytes(reason.RequiredSystemGigabytes)),
-        LocalInferenceUnavailableReasonKind.InsufficientDiskSpace =>
-            LocalizationHelper.Format("LocalAi_Reason_InsufficientDiskSpace", FormatGigabytes(reason.RequiredDiskGigabytes)),
+        LocalInferenceUnavailableReasonKind.InsufficientDiskSpace when reason.DiskShortage is { } shortage =>
+            LocalAiDiskSpaceText.Format(shortage, LocalizationHelper.Format),
         LocalInferenceUnavailableReasonKind.DriverTooOld =>
             LocalizationHelper.Format(
                 "LocalAi_Reason_DriverTooOld",

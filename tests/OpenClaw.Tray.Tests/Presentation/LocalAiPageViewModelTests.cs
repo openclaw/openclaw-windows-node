@@ -830,6 +830,22 @@ public sealed class LocalAiPageViewModelTests
     }
 
     [Fact]
+    public async Task ModelSwitch_DiskWarningClearsWhenSelectionChanges()
+    {
+        var switcher = new FakeLocalAiModelSwitcher
+        {
+            SwitchFailure = new LocalAiModelSwitchException("Not enough space.") { DiskShortage = new(ModelCacheBytes: 1L << 30) },
+        };
+        using var viewModel = await CreateActivatedSwitchViewModelAsync(switcher);
+        viewModel.CustomModelReference = "owner/model-GGUF";
+        Assert.False(await viewModel.ApplyModelAsync());
+        Assert.Equal(1L << 30, viewModel.SwitchDiskShortage?.ModelCacheBytes);
+
+        viewModel.CustomModelReference = "owner/other-GGUF";
+        Assert.Null(viewModel.SwitchDiskShortage);
+    }
+
+    [Fact]
     public async Task CancelDuringDownload_ReportsCanceledAndReenablesApply()
     {
         var switcher = new FakeLocalAiModelSwitcher { BlockSwitch = true };

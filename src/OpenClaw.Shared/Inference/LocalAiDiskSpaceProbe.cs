@@ -4,6 +4,13 @@ using System.Runtime.InteropServices;
 
 namespace OpenClaw.Shared.Inference;
 
+/// <summary>Required free space only for destinations that failed admission, without any paths.</summary>
+public sealed record LocalAiDiskShortage(long RuntimeBytes = 0, long ModelCacheBytes = 0, long SharedBytes = 0)
+{
+    /// <summary>Round up for display so following the guidance always meets the byte threshold.</summary>
+    public static decimal GiB(long bytes) => Math.Ceiling(bytes * 10m / (1L << 30)) / 10m;
+}
+
 /// <summary>Installation destinations, including whether their budgets consume the same volume.</summary>
 public sealed record LocalAiDiskSpaceInfo(long RuntimeAvailableBytes, long ModelCacheAvailableBytes, bool SharesVolume)
 {
@@ -14,10 +21,22 @@ public sealed record LocalAiDiskSpaceInfo(long RuntimeAvailableBytes, long Model
         SharesVolume ? checked(runtimeBytes + modelCacheBytes) : Math.Max(runtimeBytes, modelCacheBytes);
 
     /// <summary>Whether each destination has room for its own files, added together when they share a volume.</summary>
-    public bool Fits(long runtimeBytes, long modelCacheBytes) =>
-        SharesVolume
-            ? AvailableBytes >= checked(runtimeBytes + modelCacheBytes)
-            : RuntimeAvailableBytes >= runtimeBytes && ModelCacheAvailableBytes >= modelCacheBytes;
+    public bool Fits(long runtimeBytes, long modelCacheBytes) => Shortage(runtimeBytes, modelCacheBytes) is null;
+
+    internal LocalAiDiskShortage? Shortage(long runtimeBytes, long modelCacheBytes)
+    {
+        if (SharesVolume)
+        {
+            long total = RequiredBytes(runtimeBytes, modelCacheBytes);
+            return AvailableBytes < total ? new(SharedBytes: total) : null;
+        }
+
+        bool runtimeShort = RuntimeAvailableBytes < runtimeBytes;
+        bool cacheShort = ModelCacheAvailableBytes < modelCacheBytes;
+        return runtimeShort || cacheShort
+            ? new(runtimeShort ? runtimeBytes : 0, cacheShort ? modelCacheBytes : 0)
+            : null;
+    }
 }
 
 internal static class LocalAiDiskSpaceProbe

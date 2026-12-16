@@ -30,7 +30,8 @@ public sealed record LocalInferenceUnavailableReason(
     string? DetectedDriverVersion,
     string MinimumDriverVersion,
     double RequiredSystemGigabytes = 0,
-    double RequiredDiskGigabytes = 0);
+    double RequiredDiskGigabytes = 0,
+    LocalAiDiskShortage? DiskShortage = null);
 
 public static class LocalInferenceEligibilityDiagnostics
 {
@@ -72,7 +73,8 @@ public static class LocalInferenceEligibilityDiagnostics
             eligibility.SelectedGpu?.DriverVersion,
             LocalInferenceEligibility.MinimumNvidiaDriverVersion.ToString(),
             ToGigabytes(eligibility.RequiredSystemMemoryBytes),
-            ToGigabytes(eligibility.RequiredDiskBytes));
+            ToGigabytes(eligibility.RequiredDiskBytes),
+            eligibility.DiskShortage);
     }
 
     private static double ToGigabytes(long bytes) => bytes / (1024d * 1024d * 1024d);

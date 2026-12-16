@@ -44,7 +44,8 @@ public sealed record LocalInferenceEligibilityResult(
     long RequiredSystemMemoryBytes = 0,
     long? DetectedSystemMemoryBytes = null,
     long RequiredDiskBytes = 0,
-    long? AvailableDiskBytes = null)
+    long? AvailableDiskBytes = null,
+    LocalAiDiskShortage? DiskShortage = null)
 {
     public bool CanInstall => Status is
         LocalInferenceEligibilityStatus.Eligible or
@@ -214,7 +215,7 @@ public static class LocalInferenceEligibility
             return Unsupported(LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete);
 
         var managedProfile = new LocalManagedInferenceProfile(plan.Runtime, plan.Model, plan.Profile);
-        LocalInferenceEligibilityFailureCode resourceFailure = managedProfile.CheckHostResources(hardware, installed);
+        LocalInferenceEligibilityFailureCode resourceFailure = managedProfile.CheckHostResources(hardware, installed, out var shortage);
         bool resourcesBlocked = selected.Status != LocalInferenceEligibilityStatus.Unsupported &&
             resourceFailure != LocalInferenceEligibilityFailureCode.None;
 
@@ -231,7 +232,8 @@ public static class LocalInferenceEligibility
             managedProfile.MinimumSystemMemoryBytes,
             hardware.TotalPhysicalMemoryBytes,
             installed ? 0 : managedProfile.RequiredDiskBytes(hardware),
-            hardware.LocalAiDiskSpace?.AvailableBytes);
+            hardware.LocalAiDiskSpace?.AvailableBytes,
+            resourcesBlocked ? shortage : null);
     }
 
     private static LocalInferenceEligibilityResult Unsupported(

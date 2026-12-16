@@ -7495,7 +7495,10 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="SandboxPage_WindowsCompatibilityText" xml:space="preserve"><value>Cette version de Windows ne fournit pas l'isolation MXC requise. Les commandes approuvées s'exécutent directement sur cet ordinateur. Les restrictions de fichiers, de réseau, de presse-papiers et d'interface Windows ne sont pas appliquées. Les autorisations enregistrées sont conservées et les approbations de commandes restent actives. Mettez Windows à jour pour activer l'isolation. La version minimale de Windows requise par Companion reste applicable.</value></data>
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>Le profil préféré {0} ne convient pas à ce matériel. La configuration peut utiliser {1} avec {2:N0} jetons de contexte. Vérifiez ce profil dans la configuration avant de l’installer.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>Ce profil nécessite au moins {0} de mémoire vive système.</value></data>
-  <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>Ce profil nécessite au moins {0} libres sur les volumes du cache des modèles et du moteur.</value></data>
+  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Impossible de confirmer que les volumes sont distincts. Il faut donc {0} d’espace libre pour le moteur et le cache des modèles réunis.</value></data>
+  <data name="LocalAi_Reason_RuntimeDiskSpace" xml:space="preserve"><value>Le volume du moteur nécessite {0} d’espace libre.</value></data>
+  <data name="LocalAi_Reason_CacheDiskSpace" xml:space="preserve"><value>Le volume du cache des modèles nécessite {0} d’espace libre.</value></data>
+  <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>Il faut {0} d’espace libre sur le volume du moteur et {1} sur celui du cache des modèles.</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>Non vérifié</value>
   </data>

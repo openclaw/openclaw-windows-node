@@ -898,6 +898,13 @@ public class LocalInferenceQualificationTests
             path => path == cache ? cachePath : runtimePath, _ => 13 * GiB);
         Assert.True(disk.SharesVolume);
         Assert.False(disk.Fits(12 * GiB, 12 * GiB));
+        var hardware = Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA RTX", "GPU-16", 16, 16)) with
+        {
+            LocalAiDiskSpace = disk,
+        };
+        var result = LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Inkling2MiniIq3XxsModelId);
+        Assert.Equal(new LocalAiDiskShortage(SharedBytes: 24 * GiB),
+            LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result).DiskShortage);
     }
 
     [Fact]

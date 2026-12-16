@@ -7544,7 +7544,10 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="SandboxPage_WindowsCompatibilityText" xml:space="preserve"><value>Esta versão do Windows não oferece o isolamento MXC necessário. Os comandos aprovados são executados diretamente neste computador. As restrições de arquivos, rede, área de transferência e interface do Windows não são aplicadas. As permissões salvas são preservadas e as aprovações de comandos continuam ativas. Atualize o Windows para habilitar o isolamento. A versão mínima do Windows exigida pelo Companion continua válida.</value></data>
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>O perfil preferido {0} não cabe neste hardware. A configuração pode usar {1} com {2:N0} tokens de contexto. Revise este perfil na configuração antes de instalar.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>Este perfil requer pelo menos {0} de RAM do sistema.</value></data>
-  <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>Este perfil requer pelo menos {0} livres nos volumes do cache de modelos e do mecanismo.</value></data>
+  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Como não foi possível confirmar que os volumes são distintos, são necessários {0} livres para o mecanismo e o cache de modelos juntos.</value></data>
+  <data name="LocalAi_Reason_RuntimeDiskSpace" xml:space="preserve"><value>O volume do mecanismo precisa de {0} livres.</value></data>
+  <data name="LocalAi_Reason_CacheDiskSpace" xml:space="preserve"><value>O volume do cache de modelos precisa de {0} livres.</value></data>
+  <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>O volume do mecanismo precisa de {0} livres e o volume do cache de modelos precisa de {1} livres.</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>Não verificado</value>
   </data>

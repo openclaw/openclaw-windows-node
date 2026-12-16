@@ -114,6 +114,8 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         {
             if (eligibility.Status == LocalInferenceEligibilityStatus.EligibleButBusy)
                 return StepResult.Terminal("The selected Local AI profile no longer fits available memory. Free memory and recheck before continuing.");
+            if (eligibility.DiskShortage is { } shortage)
+                return StepResult.Terminal($"{eligibility.FailureCode}: {DescribeDiskShortage(shortage)}");
             return StepResult.Terminal(
                 $"This system does not meet the Local AI requirements " +
                 $"({eligibility.FailureCode}, {eligibility.SelectionFailureCode}).");
@@ -143,6 +145,20 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
 
         return StepResult.Ok(
             $"Selected {eligibility.Plan.Model.DisplayName} for {eligibility.SelectedGpu.Name}.");
+    }
+
+    internal static string DescribeDiskShortage(LocalAiDiskShortage shortage)
+    {
+        static decimal GiB(long bytes) => LocalAiDiskShortage.GiB(bytes);
+        return shortage switch
+        {
+            { SharedBytes: > 0 } =>
+                $"Local AI needs {GiB(shortage.SharedBytes)} GiB free for the runtime and model cache together because it cannot confirm separate volumes.",
+            { RuntimeBytes: > 0, ModelCacheBytes: > 0 } =>
+                $"Local AI needs {GiB(shortage.RuntimeBytes)} GiB free on the runtime volume and {GiB(shortage.ModelCacheBytes)} GiB free on the model cache volume.",
+            { RuntimeBytes: > 0 } => $"Local AI needs {GiB(shortage.RuntimeBytes)} GiB free on the runtime volume.",
+            _ => $"Local AI needs {GiB(shortage.ModelCacheBytes)} GiB free on the model cache volume.",
+        };
     }
 
     // An unreadable receipt keeps the fresh-install rules; repair owns reporting it.
