@@ -122,23 +122,37 @@ be made the default.
 ## Qwen4 35B-A3B profile
 
 The default profile uses ggml-org's **Qwen4 35B-A3B Q4_K_M** GGUF, published
-as three splits, with its separately published Q8_0 MTP head and Q8_0 vision
+as three splits, with its separately published Q4_0 MTP head and Q8_0 vision
 projector, so it can read images. The first split
 holds only metadata. The second includes an 11.5 GB n-gram embedding table.
 llama-server keeps that table in mapped CPU memory and reads the rows it needs
 from disk, so GPU accounting leaves it out: the GPU-resident weights are about
-23.4 GB. All splits must sit side by side under their original names in the
+23.1 GB. All splits must sit side by side under their original names in the
 Hugging Face cache, or Local AI refuses to start.
 
-The recipe uses MTP with two draft tokens, a 2,048-token micro-batch and one
-parallel request. A 32 GB GPU gets 131,072 context tokens with F16 KV; 24 GB GPUs
-get [Inkling 2 Mini (UD-Q4_K_XL)](#inkling-2-mini-profiles) instead, because even
-the smallest profile needs more than 24 GiB. Its
+The recipe uses MTP with two draft tokens, a 2,048-token micro-batch, backend
+sampling and one parallel request, as NVIDIA's Windows recipe for the RTX 5090
+does. A 32 GB GPU gets that recipe's 196,608 context tokens with F16 KV; 24 GB
+GPUs get [Inkling 2 Mini (UD-Q4_K_XL)](#inkling-2-mini-profiles) instead, because
+even the smallest profile needs more than 24 GiB. Its
 workspace reserves come from peak memory measured on an RTX PRO 6000 with
-llama.cpp b13075 and the vision projector loaded, filling each context and then
-answering an image request.
+llama.cpp b13171 and the vision projector loaded, answering an image request and
+then filling each context:
 
-The download is about 35.5 GB, plus an 11 MB compatibility copy of the first
+| Profile | Measured peak | Required |
+| --- | --- | --- |
+| 262,144, F16 KV | 31,867 MiB | 34,298 MiB |
+| 196,608, F16 KV | 29,763 MiB | 30,330 MiB |
+| 131,072, F16 KV | 27,579 MiB | 28,154 MiB |
+| 131,072, Q8_0 KV | 26,285 MiB | 26,834 MiB |
+| 65,536, F16 KV | 25,591 MiB | 26,234 MiB |
+| 65,536, Q8_0 KV | 24,867 MiB | 25,574 MiB |
+
+An idle RTX 5090 reports about 30,930 MiB free of 32,607 MiB, so 196,608 tokens
+fit it. Profiles are picked by total memory, so the 262,144 requirement is kept
+above a 32 GB card's total: its measured peak is more than that card has free.
+
+The download is about 34.6 GB, plus an 11 MB compatibility copy of the first
 split. Setup asks for 34 GiB free for the Hugging Face cache and about 2 GiB for the
 runtime and that copy, or 36 GiB when they share a volume. Without that space, a
 discrete GPU is offered the next model whose download fits: Inkling 2 Mini

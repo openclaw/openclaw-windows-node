@@ -316,7 +316,7 @@ public class LocalInferenceQualificationTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(expectedRuntimeId, result.Plan?.Runtime.Id);
         Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
-        Assert.Equal(LocalModelCatalog.ReducedContextTokens, result.Plan?.Profile.ContextTokens);
+        Assert.Equal(LocalModelCatalog.IntermediateContextTokens, result.Plan?.Profile.ContextTokens);
         Assert.Equal(KvCachePrecision.F16, result.Plan?.Profile.KeyCachePrecision);
     }
 
@@ -745,14 +745,14 @@ public class LocalInferenceQualificationTests
         {
             (TotalBytes: 34_190_458_880L, FreeBytes: 32_432_455_680L,
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
-                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                ContextTokens: LocalModelCatalog.IntermediateContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 31_246_338_144L),
+                RequiredBytes: 31_803_115_616L),
             (TotalBytes: 34_162_016_256L, FreeBytes: 32_499_564_544L,
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
-                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                ContextTokens: LocalModelCatalog.IntermediateContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 31_246_338_144L),
+                RequiredBytes: 31_803_115_616L),
             (TotalBytes: 24 * GiB, FreeBytes: 24 * GiB,
                 ModelId: LocalModelCatalog.Inkling2MiniQ4KXlModelId,
                 ContextTokens: LocalModelCatalog.ReducedContextTokens,
@@ -1185,7 +1185,7 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan!.Model.Id);
         Assert.Equal(LocalModelCatalog.NativeContextTokens, result.Plan.Profile.ContextTokens);
-        Assert.Equal(36_883_482_720L, result.RequiredTotalMemoryBytes);
+        Assert.Equal(35_963_865_184L, result.RequiredTotalMemoryBytes);
 
         // 45 GiB (48.32e9) under-states what a real 48GB-SKU Spark reports through
         // cuMemGetInfo (48.72e9 measured), so a fit here is the conservative check that

@@ -16,10 +16,10 @@ public class Qwen4CatalogTests
         Assert.Equal(
             ["Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf"],
             model.WeightShards.Select(shard => shard.RelativePath).ToArray());
-        Assert.Equal("mtp-Qwen4-35B-A3B-Q8_0.gguf", model.Recipe.DraftWeights?.RelativePath);
+        Assert.Equal("mtp-Qwen4-35B-A3B-Q4_0.gguf", model.Recipe.DraftWeights?.RelativePath);
         Assert.Equal("mmproj-Qwen4-35B-A3B-Q8_0.gguf", model.Recipe.VisionProjector?.RelativePath);
         Assert.True(model.SupportsVision);
-        Assert.Equal(10_948_032 + 27_989_660_224 + 4_897_230_240 + 2_006_806_176 + 614_194_208,
+        Assert.Equal(10_948_032 + 27_989_660_224 + 4_897_230_240 + 1_087_188_640 + 614_194_208,
             LocalModelCatalog.TotalDownloadSizeBytes(model));
     }
 
@@ -60,7 +60,7 @@ public class Qwen4CatalogTests
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
 
         Assert.Equal(
-            ["ctx-262144-f16", "ctx-131072-f16", "ctx-131072-q8_0", "ctx-65536-f16", "ctx-65536-q8_0"],
+            ["ctx-262144-f16", "ctx-196608-f16", "ctx-131072-f16", "ctx-131072-q8_0", "ctx-65536-f16", "ctx-65536-q8_0"],
             LocalModelCatalog.GetProfiles(model).Select(profile => profile.Id).ToArray());
     }
 
@@ -75,22 +75,40 @@ public class Qwen4CatalogTests
             Assert.True(LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(model, profile) > 24L * 1024 * 1024 * 1024));
     }
 
-    // Peak GPU memory llama-server b13075 used on an RTX PRO 6000 with the ggml-org
-    // recipe, its vision projector and the app's preset settings, filling each context
-    // to within 8,192 tokens and then answering an image request.
+    // Peak GPU memory, in MiB, that llama-server b13171 used on an RTX PRO 6000 with the
+    // ggml-org recipe, its Q4_0 MTP head, its vision projector and the app's preset
+    // settings, filling each context to within 8,192 tokens after an image request.
     [Theory]
-    [InlineData("ctx-262144-f16", 36_181_114_880)]
-    [InlineData("ctx-131072-f16", 30_548_164_608)]
-    [InlineData("ctx-131072-q8_0", 29_453_451_264)]
-    [InlineData("ctx-65536-f16", 27_721_203_712)]
-    [InlineData("ctx-65536-q8_0", 27_236_761_600)]
-    public void Qwen4Profiles_KeepHalfAGibibyteAboveMeasuredPeaks(string profileId, long measuredBytes)
+    [InlineData("ctx-262144-f16", 31_867)]
+    [InlineData("ctx-196608-f16", 29_763)]
+    [InlineData("ctx-131072-f16", 27_579)]
+    [InlineData("ctx-131072-q8_0", 26_285)]
+    [InlineData("ctx-65536-f16", 25_591)]
+    [InlineData("ctx-65536-q8_0", 24_867)]
+    public void Qwen4Profiles_KeepHalfAGibibyteAboveMeasuredPeaks(string profileId, long measuredMiB)
     {
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
         LocalInferenceRunProfile profile = LocalModelCatalog.FindProfile(model, profileId)!;
 
         Assert.True(LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(model, profile) >=
-            measuredBytes + 512L * 1024 * 1024);
+            (measuredMiB + 512) * 1024 * 1024);
+    }
+
+    // An RTX 5090 reports about 34.19 GB in total and 32.43 GB free when idle. It runs
+    // NVIDIA's 196,608-token recipe, which fits that free memory. 262,144 tokens must not
+    // fit its total, because its measured peak is above what the card has free.
+    [Fact]
+    public void Qwen4_A32GbCardRuns196KAndNever262K()
+    {
+        const long rtx5090TotalBytes = 34_190_458_880;
+        const long rtx5090IdleFreeBytes = 32_432_455_680;
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        long Required(string profileId) => LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(
+            model, LocalModelCatalog.FindProfile(model, profileId)!);
+
+        Assert.True(Required("ctx-262144-f16") > rtx5090TotalBytes);
+        Assert.True(Required("ctx-196608-f16") <= rtx5090IdleFreeBytes);
+        Assert.True(model.Recipe.BackendSampling);
     }
 
     [Fact]

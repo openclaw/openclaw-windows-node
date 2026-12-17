@@ -351,23 +351,24 @@ public static partial class LocalModelCatalog
                     microBatchTokens: 2_048,
                     speculativeDraftMaxTokens: 2,
                     draftWeights: ModelArtifact(
-                        "qwen4-35b-a3b-mtp-q8-0",
+                        "qwen4-35b-a3b-mtp-q4-0",
                         s_qwen4_35BSource,
-                        "mtp-Qwen4-35B-A3B-Q8_0.gguf",
-                        2_006_806_176,
-                        "26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2"),
+                        "mtp-Qwen4-35B-A3B-Q4_0.gguf",
+                        1_087_188_640,
+                        "a0ffbc982c16e9a51d47a1cd71259ee1aef68bcf37f1435b1d6df23949e2ae57"),
                     perLayerEmbeddingBytes: 11_520_258_048,
                     visionProjector: ModelArtifact(
                         "qwen4-35b-a3b-mmproj-q8-0",
                         s_qwen4_35BSource,
                         "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
                         614_194_208,
-                        "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491")),
+                        "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491"),
+                    backendSampling: true),
                 IsDefault: true,
                 IsExplicitAlternative: false,
                 SupportsVision: true,
                 RecommendationPriority: 500,
-                // Holds the 35.5 GB download in the cache. The compatibility copy of
+                // Holds the 34.6 GB download in the cache. The compatibility copy of
                 // the metadata-only first split is 11 MB.
                 MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
                 ReasoningProfile: LocalModelReasoningProfile.Qwen4)
@@ -813,18 +814,21 @@ public static partial class LocalModelCatalog
         Profile(model, RtxSpark48GbContextTokens, KvCachePrecision.F16),
     ];
 
-    // Qwen4's workspace reserves are measured on an RTX PRO 6000 with llama-server b13075,
-    // the 2,048-token micro-batch and the vision projector loaded: each context filled to
-    // within 8,192 tokens, then an image request. Each reserve keeps at least half a GiB
-    // above that peak. The 196K and 262K Q8_0 tiers are left out: they would fit a 32 GB
-    // card's total memory but not the memory Windows leaves free on it.
+    // Qwen4's workspace reserves are measured on an RTX PRO 6000 with llama-server b13171,
+    // the Q4_0 MTP head, the 2,048-token micro-batch and the vision projector loaded: each
+    // context filled to within 8,192 tokens, then an image request. Each reserve keeps at
+    // least half a GiB above that peak. A 32 GB card runs 196,608 tokens, NVIDIA's RTX 5090
+    // recipe. The 262,144 reserve is larger than its measurement needs, on purpose: tiers
+    // are picked by total memory, and 262,144 would fit a 32 GB card's total but not the
+    // memory Windows leaves free on it. The 196K and 262K Q8_0 tiers are left out.
     private static LocalInferenceRunProfile[] CreateQwen4Profiles(LocalModelInfo model) =>
     [
         Profile(model, NativeContextTokens, KvCachePrecision.F16, 13L * 512 * 1024 * 1024),
-        Profile(model, ReducedContextTokens, KvCachePrecision.F16, 4L * 1024 * 1024 * 1024),
-        Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 9L * 512 * 1024 * 1024),
-        Profile(model, MinimumContextTokens, KvCachePrecision.F16, 3L * 1024 * 1024 * 1024),
-        Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 3L * 1024 * 1024 * 1024),
+        Profile(model, IntermediateContextTokens, KvCachePrecision.F16, 4L * 1024 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.F16, 13L * 256 * 1024 * 1024),
+        Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 13L * 256 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.F16, 11L * 256 * 1024 * 1024),
+        Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 11L * 256 * 1024 * 1024),
     ];
 
     // The recipe's one tier: 93,184 tokens with Q8_0 KV. Measured on an RTX 3090 with
