@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using OpenClawTray.Windows;
 using Xunit;
 
@@ -30,12 +31,7 @@ public sealed class A2UICanvasSurfaceLayoutTests
             keptText = new TextBlock { Text = "kept surface" };
             kept = new ScrollViewer { Content = keptText };
             var dropped = new ScrollViewer { Content = new TextBlock { Text = "dropped surface" } };
-            tabView = new TabView
-            {
-                IsAddTabButtonVisible = false,
-                Width = 320,
-                Height = 240,
-            };
+            tabView = new TabView { IsAddTabButtonVisible = false };
             var keptTab = new TabViewItem { Header = "kept", Content = kept, Tag = "kept" };
             var droppedTab = new TabViewItem { Header = "dropped", Content = dropped, Tag = "dropped" };
             tabs["kept"] = keptTab;
@@ -45,21 +41,41 @@ public sealed class A2UICanvasSurfaceLayoutTests
             host = new ContentControl();
             _ui.Container.Children.Add(tabView);
             _ui.Container.Children.Add(host);
-            tabView.ApplyTemplate();
             tabView.SelectedItem = keptTabSelected ? keptTab : droppedTab;
-            // Give the tab a real slot so its content presenter can claim the
-            // selected scroller. That claim is asynchronous. A null parent here
-            // is not a failed move. If the presenter owns the scroller and the
-            // move forgets to release it, assigning the host content throws.
-            var slot = new Windows.Foundation.Size(320, 240);
-            tabView.Measure(slot);
-            tabView.Arrange(new Windows.Foundation.Rect(0, 0, 320, 240));
             _ui.Container.UpdateLayout();
         });
         await _ui.YieldToRenderAsync();
 
-        await _ui.RunOnUIAsync(() =>
+        await _ui.RunOnUIAsync(async () =>
         {
+            // TabView copies the selected item into TabContentPresenter from
+            // OnLoaded, or from a selection change after that template exists.
+            // On the CI desktop the parent is still null after one layout yield,
+            // so this theory failed before MoveToSingleHost ran. Wait for the
+            // presenter, and re-select once if the first selection was too early.
+            if (keptTabSelected)
+            {
+                var reselected = false;
+                await TestSupport.WaitForRenderedConditionAsync(
+                    () =>
+                    {
+                        if (VisualTreeHelper.GetParent(kept) != null)
+                            return true;
+                        if (!reselected && tabView.IsLoaded)
+                        {
+                            reselected = true;
+                            tabView.SelectedItem = tabs["dropped"];
+                            tabView.UpdateLayout();
+                            tabView.SelectedItem = tabs["kept"];
+                            tabView.UpdateLayout();
+                        }
+
+                        return VisualTreeHelper.GetParent(kept) != null;
+                    },
+                    "selected tab presenter to adopt the remaining scroller",
+                    () => $"loaded={tabView.IsLoaded}");
+            }
+
             CanvasSurfacePlacement.MoveToSingleHost(host, tabView, tabs, kept);
             CanvasSurfacePlacement.MoveToSingleHost(host, tabView, tabs, kept);
             _ui.Container.UpdateLayout();
