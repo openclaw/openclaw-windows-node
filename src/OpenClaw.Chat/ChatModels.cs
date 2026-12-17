@@ -112,6 +112,8 @@ public record ChatThread
 {
     public required string Id { get; init; }
     public required string Title { get; init; }
+    /// <summary>True for a Gateway roster entry, not a thread inferred from a job or tool event.</summary>
+    public bool IsGatewayListed { get; init; }
     public string? AgentId { get; init; }
     public string? ParentSessionKey { get; init; }
     public string? CurrentActivity { get; init; }

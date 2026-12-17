@@ -2154,8 +2154,10 @@ public sealed class ChatPlacementControllerTests
         }
     }
 
-    [Fact]
-    public async Task RemotePlacement_DeclaresTheCreatedSession_WhileItIsDispatched()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RemotePlacement_DeclaresTheCreatedSession_WhileItIsDispatched(bool dispatchFails)
     {
         // sessions.create confirmed the session and sessions.dispatch can take a while on the other machine. Meanwhile
         // the draft is shown as that session, also when the user opens another chat and comes back before any message.
@@ -2200,6 +2202,16 @@ public sealed class ChatPlacementControllerTests
             await dispatching.Task.WaitAsync(DiscoveryTimeout);
             Assert.Equal(0, context.Port.SendMessageCallCount);
             Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+            if (dispatchFails)
+            {
+                dispatch.SetException(new TimeoutException("Dispatch reply lost"));
+                await sending.WaitAsync(DiscoveryTimeout);
+                context.Placement.SelectEnvironment("local:gateway");
+                Assert.Equal("local:gateway", context.Placement.State.Selection?.Environment.Id);
+                Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+                Assert.Null(context.Session.NewChat);
+                return;
+            }
 
             context.Session.ApplyInputs(Inputs("agent:main:second") with
             {

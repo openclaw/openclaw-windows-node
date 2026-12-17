@@ -44,7 +44,8 @@ internal sealed class ChatShownConversation
     public void Mounting(object provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
-        if (_provider is not null && !IsPrevious(provider))
+        // Even the first mount may follow a switch since navigation checked the roster.
+        if ((_provider is not null || Requested is not null) && !IsPrevious(provider))
             AwaitingListedChat = true;
         _provider = new WeakReference<object>(provider);
     }

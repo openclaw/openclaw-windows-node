@@ -10,6 +10,19 @@ namespace OpenClaw.Tray.Tests.Chat;
 public sealed class ChatShownConversationTests
 {
     [Fact]
+    public void Promotion_DoesNotAuthorizeALaterToastAfterRemoval()
+    {
+        var shown = new ChatShownConversation();
+        shown.Mounting(new object());
+        shown.Request("agent:main:x", fromDraft: true);
+        Assert.False(shown.AwaitingListedChat);
+        shown.Clear();
+
+        shown.Request("agent:main:x", []);
+        Assert.True(shown.AwaitingListedChat);
+    }
+
+    [Fact]
     public void EventOnlyRowAndRefreshOfPreviousChat_CannotConfirmPendingNavigation()
     {
         var shown = new ChatShownConversation();

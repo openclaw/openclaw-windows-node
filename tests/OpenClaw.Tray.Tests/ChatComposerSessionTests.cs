@@ -418,7 +418,8 @@ public sealed class ChatComposerSessionTests
         session.ApplyInputs(MakeInputs("agent:main:pending") with { PlacementTargetIsNew = true });
         Assert.False(session.ShowsListedChat);
         Assert.Equal(0, resyncs);
-        session.ApplyInputs(MakeInputs("agent:main:pending"));
+        var pending = MakeInputs("agent:main:pending");
+        session.ApplyInputs(pending with { CurrentThread = pending.CurrentThread with { IsGatewayListed = true } });
         Assert.True(session.ShowsListedChat);
         Assert.Equal(1, resyncs);
         Assert.Single(rendered);

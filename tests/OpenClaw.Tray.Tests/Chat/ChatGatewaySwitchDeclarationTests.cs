@@ -105,6 +105,36 @@ public sealed class ChatGatewaySwitchDeclarationTests
     }
 
     [Fact]
+    public void FirstMountAfterAQueuedNavigation_CannotReuseAnotherProvidersListing()
+    {
+        using var page = new Page();
+        // The page has no composer yet. A lists the key at queue time but B owns the first mount.
+        page.Navigate(PreviousGatewayChat, listed: true);
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Project(PreviousGatewayChat, listed: false);
+        Assert.Empty(page.CurrentWire.Calls);
+
+        page.Navigate(NewGatewayChat, listed: true);
+        page.Project(NewGatewayChat, listed: true);
+        Assert.Equal(new[] { NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void EventOnlyThread_DoesNotConfirmAnUnlistedToastUntilTheRosterArrives()
+    {
+        using var page = new Page();
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Navigate(NewGatewayChat);
+        var row = new SessionInfo { Key = NewGatewayChat };
+        page.ProjectThread(ChatSnapshotProjector.ToThread(row, "Event only"));
+        Assert.Empty(page.CurrentWire.Calls);
+
+        row.IsGatewayListed = true;
+        page.ProjectThread(ChatSnapshotProjector.ToThread(row, "Event only"));
+        Assert.Equal(new[] { NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
     public void OldToastAfterSwitch_ClearsTheCurrentChatWithoutDeclaringTheUnlistedKey()
     {
         using var page = new Page();
@@ -276,16 +306,14 @@ public sealed class ChatGatewaySwitchDeclarationTests
 
         /// <summary>The chat view projects a thread: one the provider lists, or a compose-only selection or draft.</summary>
         public void Project(string threadId, bool listed, ChatDraft? draft = null) =>
+            ProjectThread(ChatSnapshotProjector.ToThread(
+                new SessionInfo { Key = threadId, IsGatewayListed = listed }, threadId), !listed, draft);
+
+        public void ProjectThread(ChatThread thread, bool composeOnly = false, ChatDraft? draft = null) =>
             Composer!.ApplyInputs(new ChatComposerInputs(
-                "connected", false,
-                new ChatThread
-                {
-                    Id = threadId, Title = threadId, AgentId = "main",
-                    Status = ChatThreadStatus.Running, Activity = ChatActivity.Idle,
-                },
-                [], null, false, [], null, false)
+                "connected", false, thread, [], null, false, [], null, false)
             {
-                PlacementTargetIsNew = !listed,
+                PlacementTargetIsNew = composeOnly,
                 PlacementDraft = draft,
             });
 

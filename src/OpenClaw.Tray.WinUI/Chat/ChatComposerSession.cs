@@ -122,7 +122,7 @@ public sealed class ChatComposerSession : IDisposable
     // displayed thread's agent, not the one the Gateway will pick, so its target names no agent.
     private bool UpdateNewChat(ChatComposerInputs inputs)
     {
-        var newChat = inputs.PlacementDraft is { IsCompleted: false, GatewaySessionKey: null } draft &&
+        var newChat = inputs.PlacementDraft is { IsCompleted: false, ViewedSessionKey: null } draft &&
             draft.PlacementSelection?.Environment.IsLocal != false &&
             (draft.UsesGatewayDefaultAgent
                 ? NewChatTarget.ForGatewayDefaultAgent(inputs.CurrentThread.Model)
@@ -168,7 +168,7 @@ public sealed class ChatComposerSession : IDisposable
         }
         if (!string.Equals(previousThread, inputs.CurrentThread.Id, StringComparison.Ordinal))
             HostActions.SpeechTargetChanged?.Invoke(inputs.CurrentThread.Id);
-        var listed = !inputs.PlacementTargetIsNew || inputs.PlacementDraft is not null;
+        var listed = inputs.CurrentThread.IsGatewayListed || inputs.PlacementDraft is not null;
         var listedChanged = listed != ShowsListedChat;
         ShowsListedChat = listed;
         var viewedChanged = UpdateViewedChat(inputs);

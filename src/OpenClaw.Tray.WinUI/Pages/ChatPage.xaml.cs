@@ -395,15 +395,13 @@ public sealed partial class ChatPage : Page
             _sessionRemoved = false;
     }
 
-    // Toast activation can queue a key before Workspace renders a destination. The retained sidebar
-    // is not authoritative for either path; use the active provider or a draft it already owns.
+    // Toast activation can queue a key before Workspace renders a destination. Neither a retained
+    // sidebar row nor a past creation proves the session still exists. Only a live promotion below
+    // can bypass this check; the composer confirms its own drafts when it projects them.
     private void RequestConversation(string? sessionKey)
     {
         var provider = string.IsNullOrWhiteSpace(sessionKey) ? null : CurrentApp.ChatProvider;
-        var fromDraft = provider is not null && sessionKey is not null &&
-            ReferenceEquals(_draftAuthorityIdentity, GetDraftAuthorityIdentity(provider)) &&
-            (_knownCreatedSessionKeys.Contains(sessionKey) || _pendingDrafts.ContainsKey(sessionKey));
-        _shownConversation.Request(sessionKey, provider?.GatewayBridge.GetSessionList(), fromDraft);
+        _shownConversation.Request(sessionKey, provider?.GatewayBridge.GetSessionList());
     }
 
     internal void InvalidatePendingSessionNavigation() => _reactorHost?.InvalidatePendingSessionNavigation();
