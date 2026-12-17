@@ -1763,16 +1763,21 @@ public static class ChatTimelineReducer
     /// characters and at least half of that bubble, and it has to be the
     /// whole bubble, the whole incoming frame, or a shared prefix that ends
     /// at a newline while the stored bubble's unmatched tail starts with
-    /// whitespace. A later reply that only starts like an earlier bubble
-    /// keeps that opening. Returns the original text when
+    /// whitespace. Otherwise a later reply that only shares an opening with an
+    /// earlier bubble keeps that opening. Text alone cannot always tell a new
+    /// reply from a repeated segment, so a reply that starts with the whole
+    /// earlier bubble is still peeled. Returns the original text when
     /// no prior assistant is found in the turn or when the overlap is too
     /// small to be a repeated segment.
     ///
-    /// Used by both the fast-path replace and the new-bubble create paths so
-    /// the same rule applies regardless of which branch UpsertAssistant takes.
-    /// The newline case covers a prior bubble whose stored text grew a
-    /// divergent tail after a late agent.message.delta append: the cumulative
-    /// frame still continues at a newline after the original segment.
+    /// Used by the fast-path replace, scan-back reconcile and new-bubble
+    /// create paths so the same rule applies regardless of which branch
+    /// UpsertAssistant takes. The newline case is a compatibility heuristic
+    /// for a stored bubble that no longer matches the start of the frame,
+    /// for example one that grew a tail from a ChatMessageDeltaEvent. Live
+    /// assistant reply text currently arrives only as chat frames
+    /// (ChatEventMapper ignores agent assistant streams); commentary rows
+    /// from ChatPreambleEvent are separate assistant entries in the walk.
     ///
     /// CALLER CONTRACT — <paramref name="excludeIndex"/>: when this strip is
     /// applied to compute the merged text for an EXISTING assistant entry
@@ -1835,10 +1840,10 @@ public static class ChatTimelineReducer
             // Peel only when this frame repeats the whole bubble, when this
             // frame is contained in that bubble (the duplicate resend above),
             // or when a cumulative segment follows the shared prefix and the
-            // stored bubble's unmatched tail starts with whitespace. That tail
-            // is a late delta append. A shared opening that stops on a
-            // punctuation mark, or that continues on the same line, is a new
-            // reply.
+            // stored bubble's unmatched tail starts with whitespace (the
+            // compatibility case described above). A shared opening that
+            // stops on a punctuation mark, or that continues on the same
+            // line, is treated as a new reply.
             var repeatsWholePrior = lcp == prior.Text.Length;
             var incomingIsInsidePrior = lcp == remaining.Length;
             var cumulativeSegmentFollows = lcp < remaining.Length &&

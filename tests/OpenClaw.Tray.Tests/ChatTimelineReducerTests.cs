@@ -2593,6 +2593,83 @@ public class ChatTimelineReducerTests
     }
 
     [Fact]
+    public void IndependentReply_KeepsASharedOpeningWhileStreaming()
+    {
+        const string earlier = "Checking.";
+        const string reply = "Checking the gateway status now.";
+
+        var state = ChatTimelineReducer.Apply(
+            ChatTimelineState.Initial(),
+            new ChatUserMessageEvent("What is the gateway doing?"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(earlier, ReconcilePrevious: true, IsStreaming: false));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolStartEvent("status", "status", ToolCallId: "tc-status"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolOutputEvent("", ToolCallId: "tc-status"));
+        // The first partial frame creates the bubble; later frames replace it in place.
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent("Checking the", ReconcilePrevious: true, IsStreaming: true));
+        var partial = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, partial.Count);
+        Assert.Equal("Checking the", partial[1].Text);
+        Assert.Equal(partial[1].Id, state.ActiveAssistantId);
+
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent("Checking the gateway", ReconcilePrevious: true, IsStreaming: true));
+        var growing = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, growing.Count);
+        Assert.Equal("Checking the gateway", growing[1].Text);
+        Assert.Equal(partial[1].Id, growing[1].Id);
+        Assert.True(growing[1].IsStreaming);
+
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(reply, ReconcilePrevious: true, IsStreaming: false));
+
+        var assistants = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, assistants.Count);
+        Assert.Equal(earlier, assistants[0].Text);
+        Assert.Equal(reply, assistants[1].Text);
+        Assert.Equal(partial[1].Id, assistants[1].Id);
+        Assert.False(assistants[1].IsStreaming);
+    }
+
+    [Fact]
+    public void IndependentReply_KeepsASharedOpeningWhenReconciledAfterTurnEnd()
+    {
+        const string earlier = "Checking.";
+        const string reply = "Checking the gateway status now.";
+
+        var state = ChatTimelineReducer.Apply(
+            ChatTimelineState.Initial(),
+            new ChatUserMessageEvent("What is the gateway doing?"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(earlier, ReconcilePrevious: true, IsStreaming: false));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolStartEvent("status", "status", ToolCallId: "tc-status"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatToolOutputEvent("", ToolCallId: "tc-status"));
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent("Checking the gateway", ReconcilePrevious: true, IsStreaming: true));
+        state = ChatTimelineReducer.Apply(state, new ChatTurnEndEvent());
+
+        Assert.Null(state.ActiveAssistantId);
+        var beforeFinal = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, beforeFinal.Count);
+        Assert.Equal("Checking the gateway", beforeFinal[1].Text);
+
+        // The late final goes through the scan-back reconcile, not the fast path.
+        state = ChatTimelineReducer.Apply(state,
+            new ChatMessageEvent(reply, ReconcilePrevious: true, IsStreaming: false));
+
+        var assistants = state.Entries.Where(e => e.Kind == ChatTimelineItemKind.Assistant).ToList();
+        Assert.Equal(2, assistants.Count);
+        Assert.Equal(earlier, assistants[0].Text);
+        Assert.Equal(reply, assistants[1].Text);
+        Assert.Equal(beforeFinal[1].Id, assistants[1].Id);
+    }
+
+    [Fact]
     public void IntraTurnFinalResend_AfterTools_IsTreatedAsNoop()
     {
         // Regression for the live-app duplicate-bubble bug: after a
