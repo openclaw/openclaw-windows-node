@@ -69,6 +69,19 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
                 _placementIntent = saved with { RequiresPreparation = true };
     }
 
+    // WebView can own the page while its inactive native drafts survive for the next mount.
+    internal static void ForgetUnmountedSession(IEnumerable<ChatDraft> drafts, string sessionKey)
+    {
+        foreach (var draft in drafts)
+        {
+            if (draft.IsCompleted) continue;
+            if (draft.Key == sessionKey)
+                draft.ForgetPlacementSession();
+            else
+                draft.ForgetGatewaySessionKey(sessionKey);
+        }
+    }
+
     internal string TargetKey => GatewaySessionKey ?? Key;
     internal void RememberGatewaySessionKey(string sessionKey)
     {

@@ -1015,6 +1015,42 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
+    public async Task RemovedSessionBetweenMounts_DoesNotReturnWithARetainedDraft()
+    {
+        var placed = new ChatDraft(Key, "main");
+        var assigned = ChatDraft.Create(null, useGatewayDefaultAgent: true);
+        var other = ChatDraft.Create("main");
+        other.RememberGatewaySessionKey("agent:main:other");
+        var retained = new[] { placed, assigned, other };
+        using (var first = new Context())
+        {
+            foreach (var draft in retained) first.Composer.RegisterDraft(draft);
+            first.Session.ApplyInputs(Inputs() with { PlacementDraft = placed, PlacementRequiresCreation = true });
+            first.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            first.Port.SendMessageGate.SetResult(false);
+            first.Vm.SetDraft("first message");
+            Assert.False(await first.Composer.SendAsync());
+            Assert.Equal(Key, first.Session.ViewedChat?.SessionKey);
+            first.Vm.SetDraft("");
+            assigned.RememberGatewaySessionKey("agent:main:assigned");
+        }
+
+        ChatDraft.ForgetUnmountedSession(retained, Key);
+        ChatDraft.ForgetUnmountedSession(retained, "agent:main:assigned");
+
+        using var next = new Context();
+        foreach (var draft in retained) next.Composer.RegisterDraft(draft);
+        next.Session.ApplyInputs(Inputs() with { PlacementDraft = placed, PlacementRequiresCreation = true });
+        Assert.Null(next.Session.ViewedChat);
+        Assert.True(next.Placement.RequiresPreparation);
+        next.Session.ApplyInputs(Inputs(assigned.Key) with { PlacementDraft = assigned });
+        Assert.Null(next.Session.ViewedChat);
+        Assert.NotNull(next.Session.NewChat);
+        next.Session.ApplyInputs(Inputs(other.Key) with { PlacementDraft = other });
+        Assert.Equal("agent:main:other", next.Session.ViewedChat?.SessionKey);
+    }
+
+    [Fact]
     public async Task RemovingASameKeyPlacementAfterARefusedSend_DoesNotRedeclareItOnReturn()
     {
         using var context = new Context();
@@ -2193,6 +2229,7 @@ public sealed class ChatPlacementControllerTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
+    [InlineData(true, true)]
     public async Task RemotePlacement_DeclaresTheCreatedSession_WhileItIsDispatched(bool dispatchFails, bool removeDuringDispatch)
     {
         // sessions.create confirmed the session and sessions.dispatch can take a while on the other machine. Meanwhile
@@ -2242,11 +2279,20 @@ public sealed class ChatPlacementControllerTests
             {
                 context.Composer.DiscardConversationDraft(Key);
                 Assert.Null(context.Session.ViewedChat);
-                dispatch.SetResult(System.Text.Json.JsonSerializer.SerializeToElement(
-                    new { ok = true, key = Key, placement = new { state = "active" } }));
+                if (dispatchFails)
+                    dispatch.SetException(new TimeoutException("Dispatch reply lost after removal"));
+                else
+                    dispatch.SetResult(System.Text.Json.JsonSerializer.SerializeToElement(
+                        new { ok = true, key = Key, placement = new { state = "active" } }));
                 Assert.False(await sending.WaitAsync(DiscoveryTimeout));
                 Assert.Null(context.Session.ViewedChat);
                 Assert.True(context.Placement.RequiresPreparation);
+                if (dispatchFails)
+                {
+                    // Removal invalidates presence, not the uncertainty of an admitted remote mutation.
+                    Assert.False(await context.Placement.PrepareAsync(Key, default));
+                    Assert.Equal(ChatPlacementError.Interrupted, context.Placement.State.Error);
+                }
                 Assert.Equal(0, context.Port.SendMessageCallCount);
                 return;
             }

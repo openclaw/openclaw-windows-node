@@ -494,7 +494,10 @@ public sealed partial class ChatPage : Page
     internal void DiscardSessionDraft(string key)
     {
         _knownCreatedSessionKeys.Remove(key);
-        _reactorHost?.DiscardConversationDraft(key);
+        if (_reactorHost is { } host)
+            host.DiscardConversationDraft(key);
+        else
+            ChatDraft.ForgetUnmountedSession(_pendingDrafts.Values, key);
     }
 
     private void ShowRemovedSession()
