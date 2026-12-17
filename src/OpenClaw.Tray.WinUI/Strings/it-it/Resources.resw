@@ -10162,7 +10162,7 @@ Se lo rimuovi comunque, le modifiche non sottoposte a commit nell'albero di lavo
     <value>Alberi di lavoro</value>
   </data>
   <data name="SessionsHub_Thinking" xml:space="preserve">
-    <value>Livello di ragionamento</value>
+    <value>Livello di riflessione</value>
   </data>
   <data name="SessionsHub_ThinkingHigh" xml:space="preserve">
     <value>Alto</value>
