@@ -92,7 +92,7 @@ public sealed partial class ChatPage : Page
     /// </summary>
     internal bool ShowsNativeConversation =>
         _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible &&
-        ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, CurrentApp.ChatProvider) &&
+        ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, (App.Current as App)?.ChatProvider) &&
         !_shownConversation.AwaitingListedChat;
 
     /// <summary>The conversation the native composer last rendered; null for an uncreated draft.</summary>
@@ -399,7 +399,7 @@ public sealed partial class ChatPage : Page
     // sidebar row nor a past creation proves the session still exists.
     private void RequestConversation(string? sessionKey)
     {
-        var provider = string.IsNullOrWhiteSpace(sessionKey) ? null : CurrentApp.ChatProvider;
+        var provider = string.IsNullOrWhiteSpace(sessionKey) ? null : (App.Current as App)?.ChatProvider;
         var currentDraft = _reactorHost?.CurrentThreadId is { } threadId ? _reactorHost.FindDraft(threadId) : null;
         _shownConversation.Request(sessionKey, provider?.GatewayBridge.GetSessionList(), provider, currentDraft);
     }
