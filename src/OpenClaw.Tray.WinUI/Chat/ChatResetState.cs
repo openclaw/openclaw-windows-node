@@ -71,7 +71,8 @@ internal sealed class ChatResetState
     private readonly record struct AcceptedLifecycleFloor(
         string RunId,
         long Generation,
-        long TimestampMs);
+        long TimestampMs,
+        bool Settled = false);
 
     internal long LifecycleStartSequence => _lifecycleStartSequence;
     internal bool IsAwaitingUserMessage(string threadId) =>
@@ -198,11 +199,17 @@ internal sealed class ChatResetState
     internal void CompleteRun(string threadId, string? runId, bool keepAcceptedFloor = false)
     {
         _pendingLocalSubmissions.Remove(threadId);
-        if (keepAcceptedFloor ||
-            !_acceptedLifecycleFloors.TryGetValue(
+        if (!_acceptedLifecycleFloors.TryGetValue(
                 threadId,
                 out var floor))
         {
+            return;
+        }
+        if (keepAcceptedFloor)
+        {
+            // The settled run's trailing chat frames can still carry pre-reset timestamps.
+            if (string.Equals(floor.RunId, runId, StringComparison.Ordinal))
+                _acceptedLifecycleFloors[threadId] = floor with { Settled = true };
             return;
         }
         if (string.IsNullOrEmpty(runId) ||
@@ -311,7 +318,9 @@ internal sealed class ChatResetState
                 ? !IsPreResetTimestamp(threadId, timestampMs)
                 : IsTimestampAcceptedForRun(
                     threadId,
-                    string.IsNullOrWhiteSpace(runId) ? activeRunId : runId,
+                    !string.IsNullOrWhiteSpace(runId)
+                        ? runId
+                        : activeRunId ?? SettledFloorRunId(threadId),
                     timestampMs);
             return new(
                 !timestampAccepted,
@@ -506,6 +515,12 @@ internal sealed class ChatResetState
             string.Equals(floor.RunId, runId, StringComparison.Ordinal) &&
             eventTimestampMs >= floor.TimestampMs;
     }
+
+    // A run settled from a retained terminal is no longer active, so run-less trailing frames use its floor.
+    private string? SettledFloorRunId(string threadId) =>
+        _acceptedLifecycleFloors.TryGetValue(threadId, out var floor) && floor.Settled
+            ? floor.RunId
+            : null;
 
     private void LowerAcceptedLifecycleFloor(
         string threadId,

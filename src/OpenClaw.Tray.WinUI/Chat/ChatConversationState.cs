@@ -2479,7 +2479,7 @@ internal sealed class ChatConversationState
         IReadOnlyList<ChatAttachmentPresentation>? attachments = null,
         string attachmentCorrelationSignature = "",
         bool hasMediaEnvelope = false,
-        bool runSettledWhenGateOpened = false)
+        string? settledRunId = null)
     {
         var threadId = message.SessionKey!;
         lock (_gate)
@@ -2511,8 +2511,11 @@ internal sealed class ChatConversationState
                 attachmentCorrelationSignature,
                 metadata,
                 context);
-            if (runSettledWhenGateOpened &&
-                EndTurnReopenedBySettledRemoteUserLocked(threadId, turnWasActive))
+            if (EndTurnReopenedBySettledRemoteUserLocked(
+                    threadId,
+                    turnWasActive,
+                    settledRunId,
+                    message.RunId))
             {
                 remoteSnapshot = BuildSnapshotLocked(context);
             }
@@ -2520,11 +2523,18 @@ internal sealed class ChatConversationState
         }
     }
 
-    // A remote user frame can open the reset gate after its run already settled.
-    // Its row starts a turn that no lifecycle end will close, so close it here.
-    private bool EndTurnReopenedBySettledRemoteUserLocked(string threadId, bool turnWasActive)
+    // A remote user row can arrive after the reset gate already settled its run.
+    // That row starts a turn no lifecycle end will close, so close it here.
+    private bool EndTurnReopenedBySettledRemoteUserLocked(
+        string threadId,
+        bool turnWasActive,
+        string? settledRunId,
+        string? userRunId)
     {
-        if (turnWasActive ||
+        if (string.IsNullOrEmpty(settledRunId) ||
+            !string.IsNullOrEmpty(userRunId) &&
+            !string.Equals(userRunId, settledRunId, StringComparison.Ordinal) ||
+            turnWasActive ||
             _lifecycle.HasActiveRun(threadId) ||
             !GetOrCreateTimelineLocked(threadId).TurnActive)
         {
@@ -3475,7 +3485,8 @@ internal sealed class ChatConversationState
         GatewayMediaMessageProjectionResult projection,
         IReadOnlyList<ChatAttachmentPresentation> attachments,
         bool openResetGate,
-        ChatProjectionContext context)
+        ChatProjectionContext context,
+        string? settledRunId = null)
     {
         lock (_gate)
         {
@@ -3510,8 +3521,13 @@ internal sealed class ChatConversationState
                     attachments),
                 metadata,
                 context);
-            if (openedLifecycle?.CompletionPhase is not null &&
-                EndTurnReopenedBySettledRemoteUserLocked(threadId, turnWasActive))
+            if (EndTurnReopenedBySettledRemoteUserLocked(
+                    threadId,
+                    turnWasActive,
+                    openedLifecycle?.CompletionPhase is not null
+                        ? openedLifecycle.CompletedRunId
+                        : settledRunId,
+                    message.RunId))
             {
                 snapshot = BuildSnapshotLocked(context);
             }

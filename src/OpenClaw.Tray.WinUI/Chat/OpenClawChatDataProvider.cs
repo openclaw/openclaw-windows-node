@@ -2097,7 +2097,9 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                     projection?.Attachments,
                     projection?.AttachmentCorrelationSignature ?? "",
                     projection?.HasMediaEnvelope ?? false,
-                    runSettledWhenGateOpened: gate.OpenedLifecycle?.CompletionPhase is not null);
+                    settledRunId: gate.OpenedLifecycle is { CompletionPhase: not null } settled
+                        ? settled.CompletedRunId
+                        : null);
                 if (reconciled.Snapshot is not null)
                     Publish(reconciled.Snapshot);
             }
@@ -2260,7 +2262,14 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             }
         }
         if (transition.FetchRemoteUser)
-            _ = FetchRemoteUserMessageAsync(threadId);
+        {
+            // A start that opened the reset gate may have settled its run from a retained terminal.
+            _ = FetchRemoteUserMessageAsync(
+                threadId,
+                settledRunId: transition.CompletionPhase is not null
+                    ? transition.CompletedRunId
+                    : null);
+        }
 
         ChatTelemetryTracker.PreparedTurnCompletion? completion = null;
         if (transition.CompletionPhase is { } phase)
@@ -2553,7 +2562,10 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         });
     }
 
-    private async Task FetchRemoteUserMessageAsync(string threadId, bool openResetGateOnSuccess = false)
+    private async Task FetchRemoteUserMessageAsync(
+        string threadId,
+        bool openResetGateOnSuccess = false,
+        string? settledRunId = null)
     {
         var telemetryReason = openResetGateOnSuccess
             ? ChatBackfillTelemetryReason.ResetReconciliation
@@ -2610,7 +2622,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                 projection,
                 projectedAttachments,
                 openResetGateOnSuccess,
-                ProjectionContext());
+                ProjectionContext(),
+                settledRunId);
             if (transition is null)
                 return;
 #if OPENCLAW_TRAY_TESTS
