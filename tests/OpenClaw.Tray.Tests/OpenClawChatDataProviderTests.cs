@@ -7723,6 +7723,64 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Reset_TerminalBeforeEcho_LateFinalDoesNotEndTheQueuedFollowUp()
+    {
+        Func<Task>? drain = null;
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            new[] { MainSession() },
+            queueDrainScheduler: work =>
+            {
+                drain = work;
+                return Task.CompletedTask;
+            });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+            await provider.SendMessageAsync("main", "hello");
+            await provider.SendMessageAsync("main", "next");
+
+            var when = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "new-run");
+            start.Ts = when;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "new-run");
+            end.Ts = when + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = when + 2,
+            });
+            await drain!();
+            Assert.Equal(["hello", "next"], bridge.SentMessages);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "assistant",
+                State = "final",
+                Text = "late hello reply",
+                RunId = "new-run",
+                Ts = when + 3,
+            });
+
+            var timeline = snapshots[^1].Timelines["main"];
+            Assert.True(timeline.TurnActive);
+            Assert.Contains(timeline.Entries, entry => entry.Text == "late hello reply");
+        }
+    }
+
+    [Fact]
     public async Task Reset_EndBeforeStart_PublishesSettledSnapshotAndIgnoresReplay()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
