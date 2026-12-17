@@ -163,6 +163,31 @@ disk shortage for Qwen4.
 Qwen4's chat template accepts only the Off, Low, High and XHigh efforts. The
 Gateway hides Minimal, and Medium, the default level, sends High.
 
+### Qwen4 on 96 GB GPUs
+
+A GPU that holds the recipe's full context defaults to **Qwen4 35B-A3B (UD-Q4_K_M)**,
+NVIDIA's Windows llama.cpp recipe for the RTX PRO 6000
+(`models/qwen/qwen4-35b-a3b/rtx-pro/windows/llama-cpp/q4-k-m` in NVIDIA's
+inference recipes). It uses unsloth's UD-Q4_K_M weights in two splits with the
+MTP head embedded, the F16 vision projector, three draft tokens, a 2,048-token
+micro-batch, backend sampling and the model's full trained context of 1,048,576
+tokens with F16 KV. Its memory requirement is the only gate: a GPU with at least
+60,802 MiB of total memory gets it, and model pickers list it only there, beside
+the ggml-org Q4_K_M recipe, which stays available. Smaller GPUs keep the ggml-org
+recipe, and RTX Spark keeps its own fixed choices.
+
+The recipe has that one context tier. Measured on an RTX PRO 6000 with llama.cpp b13171 and Companion's own
+generated launch settings, the same way as the Q4_K_M profiles, GPU memory in use
+peaked at 59,970 MiB; the profile requires 60,802 MiB. A 1,040,384-token prompt
+took 198 seconds.
+
+The large context costs speed: short answers generated at 103 to 122 tokens per
+second, against 173 to 254 for the same weights run at 262,144 tokens.
+
+The download is about 36.1 GB. Setup asks for 34 GiB free for the Hugging Face
+cache and about 24 GiB for the runtime and its copy of the first split, or
+58 GiB when they share a volume. With less, the card takes the ggml-org recipe.
+
 ### Qwen4 on 24 GB GPUs
 
 A 24 GB GPU can choose **Qwen4 35B-A3B (UD-IQ4_XS)** instead of its Inkling 2

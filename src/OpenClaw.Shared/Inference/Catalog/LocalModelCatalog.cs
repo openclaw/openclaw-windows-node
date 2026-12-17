@@ -238,6 +238,14 @@ public static partial class LocalModelCatalog
     /// option where <see cref="Qwen4_35BModelId"/> does not fit, never the default.
     /// </summary>
     public const string Qwen4_35B_Iq4XsModelId = "qwen4-35b-a3b-mtp-ud-iq4-xs";
+    /// <summary>
+    /// NVIDIA's Qwen4 recipe for the RTX PRO 6000: unsloth's UD-Q4_K_M weights at the model's
+    /// full trained context. The default wherever that context fits in GPU memory, and
+    /// listed only there.
+    /// </summary>
+    public const string Qwen4_35B_UnslothModelId = "qwen4-35b-a3b-mtp-ud-q4-k-m";
+    /// <summary>Qwen4's trained context (1,048,576 tokens), which the 96 GB recipe runs.</summary>
+    public const int Qwen4TrainedContextTokens = 1_048_576;
     public const string Qwen35BModelId = "qwen3.6-35b-a3b-mtp-q4-k-m";
     public const string Qwen27BModelId = "qwen3.6-27b-mtp-q4-k-m";
     /// <summary>
@@ -330,6 +338,54 @@ public static partial class LocalModelCatalog
                 SupportsVision: false,
                 RecommendationPriority: 400,
                 ReasoningProfile: LocalModelReasoningProfile.Qwen38),
+            // unsloth publishes UD-Q4_K_M as two splits with the MTP head embedded in the
+            // first. The second is the n-gram embedding table. Draft length, batching, the
+            // F16 projector and the full trained context follow NVIDIA's Windows recipe for
+            // the RTX PRO 6000. Its one tier's memory requirement is the only gate, so it is
+            // the default on any GPU that holds the full context.
+            new LocalModelInfo(
+                Qwen4_35B_UnslothModelId,
+                "Qwen4 35B-A3B (UD-Q4_K_M)",
+                "Qwen4",
+                "UD-Q4_K_M",
+                ModelArtifact(
+                    Qwen4_35B_UnslothModelId,
+                    s_qwen4_35BUnslothSource,
+                    "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+                    23_664_328_800,
+                    "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433"),
+                Recipe(
+                    fullAttentionLayerCount: 10,
+                    keyValueHeadCount: 2,
+                    temperature: 1.0,
+                    microBatchTokens: 2_048,
+                    speculativeDraftMaxTokens: 3,
+                    perLayerEmbeddingBytes: 11_520_258_048,
+                    visionProjector: ModelArtifact(
+                        "qwen4-35b-a3b-ud-mmproj-f16",
+                        s_qwen4_35BUnslothSource,
+                        "mmproj-F16.gguf",
+                        899_283_200,
+                        "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"),
+                    backendSampling: true),
+                IsDefault: false,
+                IsExplicitAlternative: false,
+                SupportsVision: true,
+                RecommendationPriority: 600,
+                // Holds the 36.1 GB download in the cache.
+                MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
+                ReasoningProfile: LocalModelReasoningProfile.Qwen4)
+            {
+                WeightShards =
+                [
+                    ModelArtifact(
+                        "qwen4-35b-a3b-ud-q4-k-m-split-2",
+                        s_qwen4_35BUnslothSource,
+                        "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+                        11_520_258_240,
+                        "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
+                ],
+            },
             // ggml-org publishes Qwen4 as three splits. The first holds only metadata,
             // the second includes the n-gram embedding table, which llama-server reads
             // from disk on demand.
@@ -634,6 +690,8 @@ public static partial class LocalModelCatalog
                             ? CreateQwen4Profiles(model)
                         : string.Equals(model.Id, Qwen4_35B_Iq4XsModelId, StringComparison.Ordinal)
                             ? CreateQwen4Iq4XsProfiles(model)
+                        : string.Equals(model.Id, Qwen4_35B_UnslothModelId, StringComparison.Ordinal)
+                            ? CreateQwen4UnslothProfiles(model)
                         : IsInkling2Mini(model.Id)
                             ? CreateInkling2MiniProfiles()
                             : CreateProfiles(model))))
@@ -829,6 +887,15 @@ public static partial class LocalModelCatalog
         Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 13L * 256 * 1024 * 1024),
         Profile(model, MinimumContextTokens, KvCachePrecision.F16, 11L * 256 * 1024 * 1024),
         Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 11L * 256 * 1024 * 1024),
+    ];
+
+    // The 96 GB recipe's one tier: the full trained context with F16 KV. The recipe is
+    // offered only on cards that hold it, so it needs no smaller tier. The reserve is
+    // measured on an RTX PRO 6000 with llama-server b13171, the same way as
+    // CreateQwen4Profiles.
+    private static LocalInferenceRunProfile[] CreateQwen4UnslothProfiles(LocalModelInfo model) =>
+    [
+        Profile(model, Qwen4TrainedContextTokens, KvCachePrecision.F16, 29L * 512 * 1024 * 1024),
     ];
 
     // The recipe's one tier: 93,184 tokens with Q8_0 KV. Measured on an RTX 3090 with

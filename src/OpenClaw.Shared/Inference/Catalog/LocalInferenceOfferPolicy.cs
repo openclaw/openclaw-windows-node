@@ -60,7 +60,8 @@ internal static class LocalInferenceOfferPolicy
             return !largerInklingListed;
         if (IsModel(plan, LocalModelCatalog.Qwen4_35B_Iq4XsModelId))
             return listSmallerQwen4;
-        return true;
+        // The full-context Qwen4 recipe is listed only where it is the default.
+        return !IsModel(plan, LocalModelCatalog.Qwen4_35B_UnslothModelId);
     }
 
     private static bool IsSharedMemory32GbSparkOnly(HostHardwareInfo hardware) =>

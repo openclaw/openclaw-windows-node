@@ -1,5 +1,6 @@
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
+using RuntimeArchitecture = System.Runtime.InteropServices.Architecture;
 
 namespace OpenClaw.Shared.Tests;
 
@@ -123,6 +124,106 @@ public class Qwen4CatalogTests
         Assert.Equal(10, recipe.FullAttentionLayerCount);
         Assert.Equal(2, recipe.KeyValueHeadCount);
     }
+
+    // NVIDIA's Windows recipe for the RTX PRO 6000.
+    [Fact]
+    public void UnslothQwen4_PinsItsSplitsAndF16ProjectorWithTheEmbeddedMtpHead()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_UnslothModelId)!;
+        LocalModelRunRecipe recipe = model.Recipe;
+
+        Assert.Equal("UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", model.Weights.RelativePath);
+        Assert.Equal(
+            ["UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"],
+            model.WeightShards.Select(shard => shard.RelativePath).ToArray());
+        Assert.Null(recipe.DraftWeights);
+        Assert.Equal("mmproj-F16.gguf", recipe.VisionProjector?.RelativePath);
+        Assert.True(model.SupportsVision);
+        Assert.Equal(23_664_328_800 + 11_520_258_240 + 899_283_200, LocalModelCatalog.TotalDownloadSizeBytes(model));
+        Assert.True(model.MinimumFreeDiskBytes >= LocalModelCatalog.TotalDownloadSizeBytes(model));
+        Assert.Equal(PerLayerEmbeddingBytes, recipe.PerLayerEmbeddingBytes);
+        Assert.Equal(SpeculativeDecodingMode.DraftMtp, recipe.SpeculativeDecoding);
+        Assert.Equal(3, recipe.SpeculativeDraftMaxTokens);
+        Assert.Equal(4_096, recipe.BatchTokens);
+        Assert.Equal(2_048, recipe.MicroBatchTokens);
+        Assert.True(recipe.BackendSampling);
+        Assert.False(model.IsDefault);
+        Assert.Equal(LocalModelReasoningProfile.Qwen4, model.ReasoningProfile);
+        Assert.Equal("ctx-1048576-f16", Assert.Single(LocalModelCatalog.GetProfiles(model)).Id);
+    }
+
+    // Peak GPU memory llama-server b13171 used on an RTX PRO 6000 with the unsloth recipe,
+    // its F16 projector and the app's preset settings, measured like the ggml-org peaks.
+    [Fact]
+    public void UnslothQwen4Profile_KeepsHalfAGibibyteAboveItsMeasuredPeak()
+    {
+        const long measuredMiB = 59_970;
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_UnslothModelId)!;
+
+        Assert.True(LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(
+            model, LocalModelCatalog.GetProfiles(model)[0]) >= (measuredMiB + 512) * 1024 * 1024);
+    }
+
+    // The unsloth recipe is the default wherever its full context fits in GPU memory, on
+    // either architecture. The first row is an RTX PRO 6000's reading, the third an RTX
+    // 5090's, and the 59 GiB row sits just under the recipe's requirement.
+    [Theory]
+    [InlineData(RuntimeArchitecture.X64, 102_641_958_912, 101_000_000_000, LocalModelCatalog.Qwen4_35B_UnslothModelId, 1_048_576)]
+    [InlineData(RuntimeArchitecture.X64, 51_527_024_640, 50_000_000_000, LocalModelCatalog.Qwen4_35BModelId, 262_144)]
+    [InlineData(RuntimeArchitecture.X64, 34_190_458_880, 32_432_455_680, LocalModelCatalog.Qwen4_35BModelId, 196_608)]
+    [InlineData(RuntimeArchitecture.X64, 63_350_767_616, 62_000_000_000, LocalModelCatalog.Qwen4_35BModelId, 262_144)]
+    [InlineData(RuntimeArchitecture.X64, 85_899_345_920, 84_000_000_000, LocalModelCatalog.Qwen4_35B_UnslothModelId, 1_048_576)]
+    [InlineData(RuntimeArchitecture.Arm64, 102_641_958_912, 101_000_000_000, LocalModelCatalog.Qwen4_35B_UnslothModelId, 1_048_576)]
+    public void DefaultPick_UsesUnslothWhereItsFullContextFits(
+        RuntimeArchitecture architecture, long totalBytes, long freeBytes, string expectedModelId, int expectedContextTokens)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Host(architecture, totalBytes, freeBytes, new LocalAiDiskSpaceInfo(500 * GiB, 500 * GiB, SharesVolume: true)));
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(expectedModelId, result.Plan?.Model.Id);
+        Assert.Equal(expectedContextTokens, result.Plan?.Profile.ContextTokens);
+        Assert.Equal(LocalInferenceModelSelectionOrigin.Default, result.Plan?.ModelSelectionOrigin);
+    }
+
+    // unsloth's first split holds real weights, so its compatibility copy is 23.7 GB and a
+    // shared volume needs about 58 GiB. With less, the 96 GB card takes the ggml-org recipe.
+    [Fact]
+    public void DefaultPick_FallsBackToGgmlOrgWhenDiskCannotHoldUnsloth()
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Host(RuntimeArchitecture.X64, 102_641_958_912, 101_000_000_000, new LocalAiDiskSpaceInfo(40 * GiB, 40 * GiB, SharesVolume: true)));
+
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+    }
+
+    // Pickers list the unsloth recipe only where it is the default, beside the ggml-org one.
+    [Theory]
+    [InlineData(102_641_958_912, true)]
+    [InlineData(51_527_024_640, false)]
+    [InlineData(34_190_458_880, false)]
+    public void OfferedPlans_ListUnslothOnlyWhereItIsTheDefault(long totalBytes, bool listed)
+    {
+        HostHardwareInfo hardware = Host(RuntimeArchitecture.X64, totalBytes, totalBytes,
+            new LocalAiDiskSpaceInfo(500 * GiB, 500 * GiB, SharesVolume: true));
+
+        string[] offered = LocalInferenceEligibility
+            .OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id))
+            .Select(plan => plan.Model.Id)
+            .ToArray();
+
+        Assert.Equal(listed, offered.Contains(LocalModelCatalog.Qwen4_35B_UnslothModelId));
+        Assert.Contains(LocalModelCatalog.Qwen4_35BModelId, offered);
+    }
+
+    private const long GiB = 1024L * 1024 * 1024;
+
+    private static HostHardwareInfo Host(RuntimeArchitecture architecture, long totalBytes, long freeBytes, LocalAiDiskSpaceInfo disk) =>
+        new(architecture, 64 * GiB, 48 * GiB,
+            [new GpuInfo(GpuVendor.Nvidia, "NVIDIA arbitrary adapter", totalBytes, freeBytes,
+                DriverVersion: "616.30", CudaMajorVersion: 13, StableId: "GPU-capacity")],
+            false, disk);
 
     [Fact]
     public void Qwen4Iq4Xs_PinsBothWeightSplitsAndTheVisionProjector()

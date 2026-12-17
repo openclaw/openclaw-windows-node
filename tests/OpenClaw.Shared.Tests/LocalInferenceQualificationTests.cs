@@ -725,12 +725,13 @@ public class LocalInferenceQualificationTests
     {
         // A priority-0, IsExplicitAlternative model must never win the generic
         // default/fallback pick regardless of available memory. The guard in
-        // SelectDefaultModelAndProfile keeps that true as the catalog grows.
+        // SelectDefaultModelAndProfile keeps that true as the catalog grows. An x64 GPU
+        // this large gets the unsloth Qwen4 recipe.
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA arbitrary huge adapter", "GPU-huge", totalGiB: 200, freeGiB: 200)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35B_UnslothModelId, result.Plan?.Model.Id);
         Assert.DoesNotContain(
             LocalModelCatalog.Models,
             m => m.RecommendationPriority == 0 && m.IsExplicitAlternative && m.Id == result.Plan!.Model.Id);
@@ -866,10 +867,11 @@ public class LocalInferenceQualificationTests
 
         if (hiddenModelId is not null)
             Assert.Contains(hiddenModelId, qualifying);
-        // The 24 GB Qwen4 quantization has its own listing rule, covered below.
+        // The 24 GB and 96 GB Qwen4 recipes have their own listing rules, covered separately.
+        string[] ownRule = [LocalModelCatalog.Qwen4_35B_Iq4XsModelId, LocalModelCatalog.Qwen4_35B_UnslothModelId];
         Assert.Equal(
-            qualifying.Where(id => id != hiddenModelId && id != LocalModelCatalog.Qwen4_35B_Iq4XsModelId),
-            offered.Where(id => id != LocalModelCatalog.Qwen4_35B_Iq4XsModelId));
+            qualifying.Where(id => id != hiddenModelId && !ownRule.Contains(id)),
+            offered.Where(id => !ownRule.Contains(id)));
     }
 
     // Pickers list one Qwen4 quantization: UD-IQ4_XS where Q4_K_M does not qualify (24 GiB
