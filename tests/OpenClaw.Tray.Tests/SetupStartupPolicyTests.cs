@@ -40,6 +40,19 @@ public sealed class SetupStartupPolicyTests
     }
 
     [Theory]
+    [InlineData(0, true)] // Value present.
+    [InlineData(2, false)] // ERROR_FILE_NOT_FOUND: value or Run key missing.
+    [InlineData(3, false)] // ERROR_PATH_NOT_FOUND.
+    [InlineData(5, true)] // ERROR_ACCESS_DENIED is not absence.
+    [InlineData(1018, true)] // ERROR_KEY_DELETED: .NET GetValue returns null here.
+    public void FailedOff_UnconfirmedRunValueQueryStaysOn(int queryStatus, bool staysOn)
+    {
+        Assert.Equal(staysOn, SetupStartupPolicy.RunValueStillRegistered(queryStatus));
+        Assert.Equal(staysOn, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+            false, () => SetupStartupPolicy.RunValueStillRegistered(queryStatus), () => false));
+    }
+
+    [Theory]
     [InlineData(StartupTaskInspection.Absent)]
     [InlineData(StartupTaskInspection.Different)]
     [InlineData(StartupTaskInspection.Unknown)]

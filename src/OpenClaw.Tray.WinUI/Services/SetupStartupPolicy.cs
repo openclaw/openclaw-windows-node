@@ -71,6 +71,15 @@ internal static class SetupStartupPolicy
     public static bool TaskQueryStillRegistered(StartupTaskInspection? inspection) =>
         inspection is not StartupTaskInspection.Absent;
 
+    /// <summary>
+    /// A Run-value query counts as still registered unless Windows reports the value or
+    /// key not found. Access denied and other errors are not absence.
+    /// </summary>
+    public static bool RunValueStillRegistered(int queryStatus) =>
+        queryStatus is not (ErrorFileNotFound or ErrorPathNotFound);
+
+    private const int ErrorFileNotFound = 2, ErrorPathNotFound = 3;
+
     public static async Task ApplyClassicPreferenceAsync(bool? preference, Func<bool, Task> apply, Func<Task> warn)
     {
         if (preference is not { } enabled) return;

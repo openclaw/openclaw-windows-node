@@ -339,6 +339,9 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null)", present);
         Assert.Contains("SetupStartupPolicy.TaskQueryStillRegistered(", present);
         Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", present);
+        // GetValue returns null on query errors, so the Run value uses the same status read as Off.
+        Assert.Contains("SetupStartupPolicy.RunValueStillRegistered(QueryUnpackagedRunValue())", present);
+        Assert.DoesNotContain(".GetValue(", present);
 
         // Setup: Run-key and task cleanup must not depend on the shortcut removal.
         var setup = MethodBody(source, "public static Task ApplySetupPreferenceAsync(bool enable)");

@@ -43,17 +43,9 @@ public static class AutoStartManager
 
     private static bool IsUnpackagedRegistrationPresent()
     {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(RegistryKey, false);
-            if (key?.GetValue(AppName) != null)
-                return true;
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
-        {
-            // A failed Run-key read is not proof the value is gone.
+        // GetValue returns null on query errors too; a failed read is not proof the value is gone.
+        if (SetupStartupPolicy.RunValueStillRegistered(QueryUnpackagedRunValue()))
             return true;
-        }
 
         try
         {
