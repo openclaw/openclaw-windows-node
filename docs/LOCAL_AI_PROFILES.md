@@ -172,8 +172,8 @@ projector, three draft tokens and backend sampling:
 
 - **Qwen4 35B-A3B (UD-Q4_K_M)**, the RTX PRO 6000 recipe, runs the model's full
   trained context of 1,048,576 tokens with F16 KV. It is the default on any GPU
-  with at least 60,802 MiB of total memory, and model pickers list it only
-  there. Its measured peak on an RTX PRO 6000 is 59,970 MiB. Setup asks for
+  with at least 61,314 MiB of total memory, and model pickers list it only
+  there. Its measured peak on an RTX PRO 6000 is 60,635 MiB. Setup asks for
   58 GiB free when the runtime and cache share a volume; with less, the card
   takes the ggml-org recipe.
 - **Qwen4 35B-A3B (UD-IQ4_XS)**, the 24 GB GeForce RTX recipe, runs 93,184

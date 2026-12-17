@@ -185,11 +185,11 @@ public class Qwen4CatalogTests
     }
 
     // Peak GPU memory llama-server b13171 used on an RTX PRO 6000 with the unsloth recipe,
-    // its F16 projector and the app's preset settings, measured like the ggml-org peaks.
+    // its F16 projector and the app's preset settings.
     [Fact]
     public void UnslothQwen4Profile_KeepsHalfAGibibyteAboveItsMeasuredPeak()
     {
-        const long measuredMiB = 59_970;
+        const long measuredMiB = 60_635;
         LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_UnslothModelId)!;
 
         Assert.True(LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(
