@@ -18,7 +18,7 @@ internal static class AutoStartSettingsApplier
                 if (inspectTask() == StartupTaskInspection.Absent)
                 {
                     var status = queryRunValue();
-                    if (!SetupStartupPolicy.RunValueStillRegistered(status))
+                    if (SetupStartupPolicy.RunValueRegistration(status) == false)
                         return;
                     if (status != 0)
                         Logger.Warn($"Failed to query the auto-start Run value: Windows error {status}.");

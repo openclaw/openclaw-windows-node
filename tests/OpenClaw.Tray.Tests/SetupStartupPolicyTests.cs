@@ -27,29 +27,31 @@ public sealed class SetupStartupPolicyTests
     }
 
     [Theory]
-    [InlineData(StartupTaskInspection.Unknown, true)]
-    [InlineData(StartupTaskInspection.Different, true)]
-    [InlineData(StartupTaskInspection.ExpectedEnabled, true)]
-    [InlineData(StartupTaskInspection.Absent, false)]
-    public void FailedOff_UnconfirmedTaskQueryStaysOn(StartupTaskInspection inspection, bool staysOn)
+    [InlineData(StartupTaskInspection.Different, true, true, true)]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, true, true, true)]
+    [InlineData(StartupTaskInspection.Absent, false, false, false)]
+    [InlineData(StartupTaskInspection.Unknown, null, false, false)] // No answer: the Off request stands.
+    [InlineData(null, null, false, false)] // The query threw.
+    [InlineData(StartupTaskInspection.Unknown, null, true, true)] // A failed On keeps On.
+    public void FailedChange_OnlyAConfirmedTaskOverridesTheRequest(
+        StartupTaskInspection? inspection, bool? registered, bool requested, bool stored)
     {
-        Assert.Equal(inspection is not StartupTaskInspection.Absent,
-            SetupStartupPolicy.TaskQueryStillRegistered(inspection));
-        Assert.Equal(staysOn, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
-            false, () => SetupStartupPolicy.TaskQueryStillRegistered(inspection), () => false));
+        Assert.Equal(registered, SetupStartupPolicy.TaskRegistration(inspection));
+        Assert.Equal(stored, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+            requested, () => SetupStartupPolicy.TaskRegistration(inspection), () => false));
     }
 
     [Theory]
-    [InlineData(0, true)] // Value present.
-    [InlineData(2, false)] // ERROR_FILE_NOT_FOUND: value or Run key missing.
-    [InlineData(3, false)] // ERROR_PATH_NOT_FOUND.
-    [InlineData(5, true)] // ERROR_ACCESS_DENIED is not absence.
-    [InlineData(1018, true)] // ERROR_KEY_DELETED: .NET GetValue returns null here.
-    public void FailedOff_UnconfirmedRunValueQueryStaysOn(int queryStatus, bool staysOn)
+    [InlineData(0, true, true)] // Value present.
+    [InlineData(2, false, false)] // ERROR_FILE_NOT_FOUND: value or Run key missing.
+    [InlineData(3, false, false)] // ERROR_PATH_NOT_FOUND.
+    [InlineData(5, null, false)] // ERROR_ACCESS_DENIED is no answer, not absence.
+    [InlineData(1018, null, false)] // ERROR_KEY_DELETED: .NET GetValue returns null here.
+    public void FailedOff_OnlyAConfirmedRunValueStaysOn(int queryStatus, bool? registered, bool stored)
     {
-        Assert.Equal(staysOn, SetupStartupPolicy.RunValueStillRegistered(queryStatus));
-        Assert.Equal(staysOn, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
-            false, () => SetupStartupPolicy.RunValueStillRegistered(queryStatus), () => false));
+        Assert.Equal(registered, SetupStartupPolicy.RunValueRegistration(queryStatus));
+        Assert.Equal(stored, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+            false, () => SetupStartupPolicy.RunValueRegistration(queryStatus), () => false));
     }
 
     [Theory]

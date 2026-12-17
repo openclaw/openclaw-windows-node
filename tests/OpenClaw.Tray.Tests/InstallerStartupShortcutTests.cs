@@ -109,15 +109,17 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         Assert.True(enabled);
     }
 
-    [Fact]
-    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing()
+    [Theory]
+    [InlineData(false)] // Run value and logon task confirmed gone.
+    [InlineData(null)] // Windows could not say whether they survived.
+    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing(bool? registered)
     {
         var path = WriteShortcut();
         bool stored;
         using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Assert.ThrowsAny<IOException>(RemoveShortcut);
-            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => false, ShortcutExists);
+            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => registered, ShortcutExists);
         }
 
         Assert.False(stored);
@@ -145,7 +147,9 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     [InlineData(false, true, true, true)]
     [InlineData(false, true, false, true)]
     [InlineData(false, false, true, false)]
-    public void FailedChange_ReportsASurvivingLogonTaskAndOtherwiseWhatCanLaunchTheApp(bool requested, bool registered, bool shortcut, bool expected)
+    [InlineData(false, null, true, false)] // No answer after a failed Off: Off stands.
+    [InlineData(true, null, false, true)] // No answer after a failed On: On stands.
+    public void FailedChange_ReportsASurvivingLogonTaskAndOtherwiseWhatCanLaunchTheApp(bool requested, bool? registered, bool shortcut, bool expected)
         => Assert.Equal(expected, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(requested, () => registered, () => shortcut));
 
     [Fact]
@@ -330,17 +334,20 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         Assert.Contains("InstallerStartupShortcut.Exists(",
             MethodBody(source, "public static bool IsAutoStartEnabled()"));
 
-        // A failed Off stores On only when the logon task or Run key is still present.
+        // A failed Off stores On only when Windows confirms the logon task or Run key survived.
         var failed = MethodBody(source, "public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)");
         Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(\n                    requested,\n                    IsUnpackagedRegistrationPresent,",
             failed.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("IsAutoStartEnabled", failed);
-        var present = MethodBody(source, "private static bool IsUnpackagedRegistrationPresent()");
+        var present = MethodBody(source, "private static bool? IsUnpackagedRegistrationPresent()");
         Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null)", present);
-        Assert.Contains("SetupStartupPolicy.TaskQueryStillRegistered(", present);
+        Assert.Contains("SetupStartupPolicy.TaskRegistration(task)", present);
         Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", present);
+        // Any inspection failure is no answer; an exception must not escape ApplyAutoStart's recovery.
+        Assert.Contains("catch (Exception ex)", present);
+        Assert.DoesNotContain(" when (", present);
         // GetValue returns null on query errors, so the Run value uses the same status read as Off.
-        Assert.Contains("SetupStartupPolicy.RunValueStillRegistered(QueryUnpackagedRunValue())", present);
+        Assert.Contains("SetupStartupPolicy.RunValueRegistration(QueryUnpackagedRunValue())", present);
         Assert.DoesNotContain(".GetValue(", present);
 
         // Setup: Run-key and task cleanup must not depend on the shortcut removal.

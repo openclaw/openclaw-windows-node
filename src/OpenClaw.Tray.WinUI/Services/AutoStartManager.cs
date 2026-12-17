@@ -37,26 +37,36 @@ public static class AutoStartManager
         if (PackageHelper.IsPackaged)
             return IsPackagedAutoStartEnabled();
 
-        return IsUnpackagedRegistrationPresent()
+        return IsUnpackagedRegistrationPresent() is not false
             || InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName);
     }
 
-    private static bool IsUnpackagedRegistrationPresent()
+    // True when Windows confirms the Run value or logon task, false when it confirms both
+    // are gone, and null when it cannot answer.
+    private static bool? IsUnpackagedRegistrationPresent()
     {
-        // GetValue returns null on query errors too; a failed read is not proof the value is gone.
-        if (SetupStartupPolicy.RunValueStillRegistered(QueryUnpackagedRunValue()))
+        // GetValue returns null on query errors too, so read the status instead.
+        var runValue = SetupStartupPolicy.RunValueRegistration(QueryUnpackagedRunValue());
+        if (runValue == true)
             return true;
 
+        StartupTaskInspection? task;
         try
         {
-            return SetupStartupPolicy.TaskQueryStillRegistered(
-                WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null));
+            task = WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or COMException or UnauthorizedAccessException
-            or IOException or System.ComponentModel.Win32Exception)
+        catch (Exception ex)
         {
-            return true;
+            Logger.Warn($"Failed to inspect the Windows startup task: {ex.Message}");
+            task = null;
         }
+
+        return SetupStartupPolicy.TaskRegistration(task) switch
+        {
+            true => true,
+            false => runValue,
+            null => null,
+        };
     }
 
     private static string StartupDirectory =>
@@ -148,7 +158,8 @@ public static class AutoStartManager
     /// and Run key are gone, even if the installer shortcut survived, so a later save
     /// retries that shortcut and does not register a task. A task or Run key that is
     /// still present stays On, so Settings does not show Off while Windows still starts
-    /// the app. Turning the toggle off again retries removal.
+    /// the app. Turning the toggle off again retries removal. When Windows cannot say
+    /// whether either survived, the requested value stands.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {

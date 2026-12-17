@@ -51,32 +51,45 @@ internal static class SetupStartupPolicy
         return false;
     }
 
-    // A failed Off stays Off when the logon task and Run key are gone, even if the
+    // registrationExists is true when Windows confirms a logon task or Run value, false
+    // when it confirms both are gone, and null when it cannot answer.
+    // A task or Run value that is still present is On: Settings must not show Off while
+    // Windows still starts the app. Turning the toggle off again retries removal.
+    // A failed Off stays Off when the logon task and Run value are gone, even if the
     // installer shortcut survived. Storing On in that case would register a task on
     // the next settings save and stop launch reconciliation from retrying the shortcut.
-    // A task or Run key that is still present is On: Settings must not show Off while
-    // Windows still starts the app. Turning the toggle off again retries removal.
-    public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool> registrationExists,
-        Func<bool> shortcutExists)
+    // When Windows cannot answer, the request stands: only a definite answer may
+    // overwrite the user's intent, so the next save retries removal instead of
+    // registering startup again.
+    public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool?> registrationExists,
+        Func<bool> shortcutExists) => registrationExists() switch
+        {
+            true => true,
+            null => requested,
+            false => requested && shortcutExists(),
+        };
+
+    /// <summary>
+    /// Reads a strict task inspection: Absent is confirmed absence, Unknown or a failed
+    /// query (null) is no answer, and any task found is present.
+    /// </summary>
+    public static bool? TaskRegistration(StartupTaskInspection? inspection) => inspection switch
     {
-        if (registrationExists())
-            return true;
-        return requested && shortcutExists();
-    }
+        StartupTaskInspection.Absent => false,
+        null or StartupTaskInspection.Unknown => null,
+        _ => true,
+    };
 
     /// <summary>
-    /// A task query counts as still registered unless it confirms the task is gone.
-    /// Unknown and a failed query are not absence: storing Off would hide a logon task.
+    /// Reads a RegGetValueW status for the Run value: success is present, file or path
+    /// not found is absent, and any other error (for example access denied) is no answer.
     /// </summary>
-    public static bool TaskQueryStillRegistered(StartupTaskInspection? inspection) =>
-        inspection is not StartupTaskInspection.Absent;
-
-    /// <summary>
-    /// A Run-value query counts as still registered unless Windows reports the value or
-    /// key not found. Access denied and other errors are not absence.
-    /// </summary>
-    public static bool RunValueStillRegistered(int queryStatus) =>
-        queryStatus is not (ErrorFileNotFound or ErrorPathNotFound);
+    public static bool? RunValueRegistration(int queryStatus) => queryStatus switch
+    {
+        0 => true,
+        ErrorFileNotFound or ErrorPathNotFound => false,
+        _ => null,
+    };
 
     private const int ErrorFileNotFound = 2, ErrorPathNotFound = 3;
 
