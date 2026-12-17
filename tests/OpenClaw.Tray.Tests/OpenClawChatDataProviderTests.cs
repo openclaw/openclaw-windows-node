@@ -7823,6 +7823,153 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Reset_RetainedEnd_KeepsTheSkewedFinalReplyForThatRun()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+            await provider.SendMessageAsync("main", "hello");
+
+            var skewed = DateTimeOffset.UtcNow.AddSeconds(-5).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "skewed-run");
+            start.Ts = skewed;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "skewed-run");
+            end.Ts = skewed + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = skewed + 2,
+            });
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "assistant",
+                State = "final",
+                Text = "skewed reply",
+                RunId = "skewed-run",
+                Ts = skewed + 3,
+            });
+
+            var timeline = snapshots[^1].Timelines["main"];
+            Assert.False(timeline.TurnActive);
+            Assert.Single(
+                timeline.Entries,
+                entry => entry.Kind == ChatTimelineItemKind.Assistant &&
+                         entry.Text == "skewed reply");
+        }
+    }
+
+    [Fact]
+    public async Task Reset_RemoteUserAfterRetainedEnd_LeavesTheTurnIdle()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+
+            var fresh = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "remote-run");
+            start.Ts = fresh;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "remote-run");
+            end.Ts = fresh + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                State = "final",
+                Text = "fresh remote user",
+                Ts = fresh,
+                OpenClawId = "remote-user",
+            });
+
+            var timeline = snapshots[^1].Timelines["main"];
+            Assert.Single(
+                timeline.Entries,
+                entry => entry.Kind == ChatTimelineItemKind.User &&
+                         entry.Text == "fresh remote user");
+            Assert.False(timeline.TurnActive);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_RemoteBackfillAfterRetainedEnd_LeavesTheTurnIdle()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main",
+            Messages =
+            [
+                new ChatMessageInfo
+                {
+                    SessionKey = "main",
+                    Role = "user",
+                    Text = "timestamp-less remote user",
+                    Ts = 0,
+                    OpenClawId = "remote-user",
+                },
+            ]
+        });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+
+            var fresh = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "backfill-run");
+            start.Ts = fresh;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "backfill-run");
+            end.Ts = fresh + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                State = "final",
+                Text = "timestamp-less remote user",
+                Ts = 0,
+                OpenClawId = "remote-user",
+            });
+
+            await WaitForConditionAsync(
+                () => snapshots.Count > 0 &&
+                      snapshots[^1].Timelines["main"].Entries.Any(entry =>
+                          entry.Kind == ChatTimelineItemKind.User &&
+                          entry.Text == "timestamp-less remote user"),
+                attempts: 200);
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+        }
+    }
+
+    [Fact]
     public async Task SessionResetCompletion_DropsLiveEventsFromPreResetSubmittedRun()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });

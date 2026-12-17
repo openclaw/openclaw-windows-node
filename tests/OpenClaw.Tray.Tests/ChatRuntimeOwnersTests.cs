@@ -341,6 +341,93 @@ public sealed class ChatConversationStateTests
         Assert.False(state.Snapshot(context).Timelines["main"].TurnActive);
     }
 
+    private static AgentEventInfo ResetLifecycleEvent(string runId, string phase, long ts)
+    {
+        using var data = JsonDocument.Parse($$"""{"phase":"{{phase}}"}""");
+        return new AgentEventInfo
+        {
+            Stream = "lifecycle",
+            SessionKey = "main",
+            RunId = runId,
+            Ts = ts,
+            Data = data.RootElement.Clone(),
+        };
+    }
+
+    private static (ChatConversationState State, ChatProjectionContext Context, long When) ResetWithLocalSend(
+        string nonce)
+    {
+        var state = new ChatConversationState(
+            ConnectionStatus.Connected,
+            lastChatState: null,
+            seedModels: null);
+        var context = new ChatProjectionContext("main", HasHandshakeSnapshot: true);
+        state.Load([new SessionInfo { Key = "main", IsMain = true }], context);
+        state.ResetThread("main", context);
+        var sentAt = DateTimeOffset.UtcNow;
+        state.AdmitMessage("main", "hello", "hello", nonce, attachments: null, sentAt, context);
+        return (state, context, sentAt.AddSeconds(2).ToUnixTimeMilliseconds());
+    }
+
+    private static ChatMessageInfo ResetEcho(long ts) =>
+        new() { SessionKey = "main", Role = "user", Text = "hello", Ts = ts };
+
+    [Fact]
+    public void Reset_FirstRetainedTerminalWins()
+    {
+        var (state, context, when) = ResetWithLocalSend("nonce-first-terminal");
+
+        Assert.False(state.ProcessAgentEvent(ResetLifecycleEvent("new-run", "start", when), "main", context).Process);
+        Assert.False(state.ProcessAgentEvent(ResetLifecycleEvent("new-run", "error", when + 1), "main", context).Process);
+        Assert.False(state.ProcessAgentEvent(ResetLifecycleEvent("new-run", "end", when + 2), "main", context).Process);
+        var gate = state.GateIncomingChatMessage(ResetEcho(when + 3), context);
+
+        Assert.Equal("error", gate.OpenedLifecycle?.CompletionPhase);
+    }
+
+    [Fact]
+    public void Reset_RetainedTerminalsAreBoundedPerThread()
+    {
+        var (state, context, when) = ResetWithLocalSend("nonce-bounded-terminals");
+
+        for (var index = 0; index <= 8; index++)
+            state.ProcessAgentEvent(ResetLifecycleEvent($"run-{index}", "end", when + index), "main", context);
+        Assert.False(state.ProcessAgentEvent(ResetLifecycleEvent("run-0", "start", when + 9), "main", context).Process);
+        var gate = state.GateIncomingChatMessage(ResetEcho(when + 10), context);
+
+        Assert.Equal("run-0", gate.OpenedLifecycle?.Event.RunId);
+        Assert.Null(gate.OpenedLifecycle?.CompletionPhase);
+        Assert.True(state.Snapshot(context).Timelines["main"].TurnActive);
+    }
+
+    [Fact]
+    public void Reset_RejectedOpeningStart_DoesNotSettleALaterRun()
+    {
+        var state = new ChatConversationState(
+            ConnectionStatus.Connected,
+            lastChatState: null,
+            seedModels: null);
+        var context = new ChatProjectionContext("main", HasHandshakeSnapshot: true);
+        state.Load([new SessionInfo { Key = "main", IsMain = true }], context);
+        var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Assert.True(state.ProcessAgentEvent(ResetLifecycleEvent("old-run", "start", before), "main", context).Process);
+        state.ResetThread("main", context);
+        var sentAt = DateTimeOffset.UtcNow;
+        state.AdmitMessage("main", "hello", "hello", "nonce-rejected-open", attachments: null, sentAt, context);
+        var when = sentAt.AddSeconds(2).ToUnixTimeMilliseconds();
+
+        Assert.False(state.ProcessAgentEvent(ResetLifecycleEvent("old-run", "end", when), "main", context).Process);
+        state.GateIncomingChatMessage(ResetEcho(when + 1), context);
+        Assert.False(state.ProcessAgentEvent(ResetLifecycleEvent("old-run", "end", when + 2), "main", context).Process);
+        Assert.False(state.ProcessAgentEvent(ResetLifecycleEvent("old-run", "start", when + 3), "main", context).Process);
+
+        var next = state.ProcessAgentEvent(ResetLifecycleEvent("next-run", "start", when + 4), "main", context);
+
+        Assert.True(next.Process);
+        Assert.Null(next.CompletionPhase);
+        Assert.True(state.Snapshot(context).Timelines["main"].TurnActive);
+    }
+
     [Fact]
     public async Task HistoryGeneration_WaitsForLoaderActivation()
     {

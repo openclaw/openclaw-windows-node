@@ -39,7 +39,7 @@ internal sealed class ChatResetState
         _pendingLocalSubmissions = new();
     private readonly Dictionary<string, List<PendingLifecycleStart>>
         _pendingLifecycleStarts = new();
-    private readonly Dictionary<string, Dictionary<string, AgentEventInfo>>
+    private readonly Dictionary<string, List<AgentEventInfo>>
         _pendingTerminals = new(StringComparer.Ordinal);
     private AgentEventInfo? _openedTerminal;
     private string? _openedTerminalThread;
@@ -195,10 +195,11 @@ internal sealed class ChatResetState
             _pendingLocalSubmissions.Remove(threadId);
     }
 
-    internal void CompleteRun(string threadId, string? runId)
+    internal void CompleteRun(string threadId, string? runId, bool keepAcceptedFloor = false)
     {
         _pendingLocalSubmissions.Remove(threadId);
-        if (!_acceptedLifecycleFloors.TryGetValue(
+        if (keepAcceptedFloor ||
+            !_acceptedLifecycleFloors.TryGetValue(
                 threadId,
                 out var floor))
         {
@@ -878,31 +879,44 @@ internal sealed class ChatResetState
         }
     }
 
-    internal AgentEventInfo? TakeOpenedTerminal(string threadId)
+    internal AgentEventInfo? TakeOpenedTerminal(string threadId, string? runId)
     {
         if (!string.Equals(_openedTerminalThread, threadId, StringComparison.Ordinal))
             return null;
         var terminal = _openedTerminal;
         _openedTerminal = null;
         _openedTerminalThread = null;
-        return terminal;
+        // Only the run that opened the gate may settle; anything else is stale.
+        return !string.IsNullOrEmpty(runId) &&
+               string.Equals(terminal?.RunId, runId, StringComparison.Ordinal)
+            ? terminal
+            : null;
     }
 
     private void RememberResetTerminal(string threadId, AgentEventInfo evt)
     {
         if (string.IsNullOrEmpty(evt.RunId))
             return;
-        if (!_pendingTerminals.TryGetValue(threadId, out var byRun))
+        if (!_pendingTerminals.TryGetValue(threadId, out var terminals))
         {
-            byRun = new Dictionary<string, AgentEventInfo>(StringComparer.Ordinal);
-            _pendingTerminals[threadId] = byRun;
+            terminals = [];
+            _pendingTerminals[threadId] = terminals;
         }
-        byRun[evt.RunId] = evt;
+        // Like a live run, the first terminal settles it and later ones are ignored.
+        if (terminals.Exists(item =>
+                string.Equals(item.RunId, evt.RunId, StringComparison.Ordinal)))
+        {
+            return;
+        }
+        terminals.Add(evt);
+        if (terminals.Count > 8)
+            terminals.RemoveRange(0, terminals.Count - 8);
         if (!_pendingLifecycleStarts.TryGetValue(threadId, out var pending))
             return;
         for (var index = 0; index < pending.Count; index++)
         {
-            if (!string.Equals(
+            if (pending[index].Terminal is not null ||
+                !string.Equals(
                     pending[index].Event.RunId,
                     evt.RunId,
                     StringComparison.Ordinal))
@@ -916,12 +930,12 @@ internal sealed class ChatResetState
     private AgentEventInfo? TerminalForRun(string threadId, string? runId)
     {
         if (string.IsNullOrEmpty(runId) ||
-            !_pendingTerminals.TryGetValue(threadId, out var byRun) ||
-            !byRun.TryGetValue(runId, out var terminal))
+            !_pendingTerminals.TryGetValue(threadId, out var terminals))
         {
             return null;
         }
-        return terminal;
+        return terminals.Find(item =>
+            string.Equals(item.RunId, runId, StringComparison.Ordinal));
     }
 
     private void StageOpenedTerminal(string threadId, AgentEventInfo? terminal)

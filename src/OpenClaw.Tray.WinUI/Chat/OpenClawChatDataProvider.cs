@@ -2096,7 +2096,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                     ProjectionContext(),
                     projection?.Attachments,
                     projection?.AttachmentCorrelationSignature ?? "",
-                    projection?.HasMediaEnvelope ?? false);
+                    projection?.HasMediaEnvelope ?? false,
+                    runSettledWhenGateOpened: gate.OpenedLifecycle?.CompletionPhase is not null);
                 if (reconciled.Snapshot is not null)
                     Publish(reconciled.Snapshot);
             }
