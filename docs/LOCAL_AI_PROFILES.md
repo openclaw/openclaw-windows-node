@@ -79,9 +79,12 @@ CUDA facts determine GPU capacity. Free VRAM indicates a busy GPU and never
 causes an automatic model downgrade. Unknown required facts remain retryable.
 Existing installed receipts do not require download space again. Explicit model
 requests and installed receipts are not silently switched to another model.
-RTX Spark uses a per-SKU table instead, which recommends Qwen4 35B-A3B at 262,144
-context tokens on the 48, 64 and 128 GB SKUs, and
-[Inkling 2 Mini](#inkling-2-mini-profiles) on the 32 GB SKU.
+RTX Spark uses a per-SKU table instead, which recommends Qwen4 35B-A3B on the 48,
+64 and 128 GB SKUs and [Inkling 2 Mini](#inkling-2-mini-profiles) on the 32 GB
+SKU. The 64 and 128 GB SKUs run NVIDIA's RTX Spark recipe for Qwen4: 763,904
+context tokens with F16 KV and a 1,024-token batch and micro-batch. That recipe
+needs 47.27 GiB of GPU memory, more than a 48 GB SKU shows (about 45.25 GiB), so
+the 48 GB SKU runs 262,144 context tokens.
 
 ## Changing the model
 

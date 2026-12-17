@@ -222,6 +222,12 @@ public sealed record LocalInferenceRunProfile
     public KvCachePrecision DraftKeyCachePrecision { get; }
     public KvCachePrecision DraftValueCachePrecision { get; }
     public long RuntimeWorkspaceBytes { get; }
+
+    /// <summary>Batch size for this profile, or null to use the model recipe's.</summary>
+    public int? BatchTokens { get; init; }
+
+    /// <summary>Micro-batch size for this profile, or null to use the model recipe's.</summary>
+    public int? MicroBatchTokens { get; init; }
 }
 
 /// <summary>
@@ -275,6 +281,11 @@ public static partial class LocalModelCatalog
     public const int MinimumContextTokens = 65_536;
     /// <summary>The 24 GB Qwen4 recipe's context (93,184 tokens); see <see cref="Qwen4_35B_Iq4XsModelId"/>.</summary>
     public const int Qwen4Iq4XsContextTokens = 93_184;
+    /// <summary>
+    /// Qwen4 Q4_K_M's context on a 64 GB or larger RTX Spark (763,904 tokens), from NVIDIA's
+    /// RTX Spark recipe; see <see cref="GetRtxSparkProfiles"/>.
+    /// </summary>
+    public const int Qwen4RtxSparkContextTokens = 763_904;
     /// <summary>RTX Spark 48GB-SKU context tier (98,304 tokens); see <see cref="Qwen35B_Q4KSModelId"/>.</summary>
     public const int RtxSpark48GbContextTokens = 98_304;
 
@@ -708,6 +719,15 @@ public static partial class LocalModelCatalog
                 entry => entry.profiles,
                 StringComparer.OrdinalIgnoreCase);
 
+    // Profiles only RtxSparkInferenceSelector picks. They stay out of GetProfiles, so the
+    // generic fit-test never offers them on a discrete GPU.
+    private static readonly IReadOnlyDictionary<string, ReadOnlyCollection<LocalInferenceRunProfile>>
+        s_rtxSparkProfilesByModel = new Dictionary<string, ReadOnlyCollection<LocalInferenceRunProfile>>(
+            StringComparer.OrdinalIgnoreCase)
+        {
+            [Qwen4_35BModelId] = Array.AsReadOnly(CreateQwen4RtxSparkProfiles(Find(Qwen4_35BModelId)!)),
+        };
+
     private static readonly ReadOnlyCollection<LocalModelInfo> s_explicitAlternatives =
         Array.AsReadOnly(s_models.Where(model => model.IsExplicitAlternative).ToArray());
 
@@ -736,11 +756,28 @@ public static partial class LocalModelCatalog
         string.Equals(id, NemotronBoltModelId, StringComparison.OrdinalIgnoreCase) ||
         LocalCustomModel.IsCustomId(id);
 
+    /// <summary>
+    /// The model's profiles that apply only to RTX Spark, largest context first. Empty for
+    /// models without one.
+    /// </summary>
+    public static IReadOnlyList<LocalInferenceRunProfile> GetRtxSparkProfiles(LocalModelInfo model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        return model.CustomRecipe is null &&
+            s_rtxSparkProfilesByModel.TryGetValue(model.Id, out ReadOnlyCollection<LocalInferenceRunProfile>? profiles)
+            ? profiles
+            : [];
+    }
+
+    // Receipts name any profile an install could have recorded, RTX Spark's included.
+    private static IEnumerable<LocalInferenceRunProfile> GetReceiptProfiles(LocalModelInfo model) =>
+        GetProfiles(model).Concat(GetRtxSparkProfiles(model));
+
     /// <summary>Finds a profile by its stable receipt identifier.</summary>
     public static LocalInferenceRunProfile? FindProfile(LocalModelInfo model, string? profileId) =>
         string.IsNullOrWhiteSpace(profileId)
             ? null
-            : GetProfiles(model).SingleOrDefault(profile =>
+            : GetReceiptProfiles(model).SingleOrDefault(profile =>
                 string.Equals(profile.Id, profileId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Finds a profile by its persisted capacity and cache-precision settings.</summary>
@@ -751,7 +788,7 @@ public static partial class LocalModelCatalog
         KvCachePrecision valueCachePrecision,
         KvCachePrecision draftKeyCachePrecision,
         KvCachePrecision draftValueCachePrecision) =>
-        GetProfiles(model).SingleOrDefault(profile =>
+        GetReceiptProfiles(model).SingleOrDefault(profile =>
             profile.ContextTokens == contextTokens &&
             profile.KeyCachePrecision == keyCachePrecision &&
             profile.ValueCachePrecision == valueCachePrecision &&
@@ -887,6 +924,19 @@ public static partial class LocalModelCatalog
         Profile(model, ReducedContextTokens, KvCachePrecision.Q8_0, 13L * 256 * 1024 * 1024),
         Profile(model, MinimumContextTokens, KvCachePrecision.F16, 11L * 256 * 1024 * 1024),
         Profile(model, MinimumContextTokens, KvCachePrecision.Q8_0, 11L * 256 * 1024 * 1024),
+    ];
+
+    // NVIDIA's RTX Spark recipe for Qwen4 Q4_K_M: 763,904 tokens with F16 KV and a
+    // 1,024-token batch and micro-batch. The recipe states a minimum of 47.27 GiB of GPU
+    // memory, and this reserve makes the profile require that much, so a 48 GB Spark
+    // (about 45.25 GiB visible) keeps the 262,144 tier and 64 GB and larger ones get this.
+    private static LocalInferenceRunProfile[] CreateQwen4RtxSparkProfiles(LocalModelInfo model) =>
+    [
+        Profile(model, Qwen4RtxSparkContextTokens, KvCachePrecision.F16, 39L * 256 * 1024 * 1024) with
+        {
+            BatchTokens = 1_024,
+            MicroBatchTokens = 1_024,
+        },
     ];
 
     // The 96 GB recipe's one tier: the full trained context with F16 KV. The recipe is

@@ -328,9 +328,9 @@ public class LocalInferenceQualificationTests
     [InlineData(15, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0")] // small carveout: 65K fallback
     [InlineData(20, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0")] // 32GB SKU, 12 GiB carveout (reads 22.19e9)
     [InlineData(30, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0")] // 32GB SKU -> Inkling 2 Mini (UD-IQ3_XXS)
-    [InlineData(45, LocalModelCatalog.Qwen4_35BModelId)] // 48GB SKU
-    [InlineData(62, LocalModelCatalog.Qwen4_35BModelId)] // 64GB SKU
-    [InlineData(120, LocalModelCatalog.Qwen4_35BModelId)] // 128GB SKU
+    [InlineData(45, LocalModelCatalog.Qwen4_35BModelId, "ctx-262144-f16")] // 48GB SKU: 763,904 needs 47.27 GiB
+    [InlineData(62, LocalModelCatalog.Qwen4_35BModelId, "ctx-763904-f16")] // 64GB SKU -> NVIDIA's RTX Spark recipe
+    [InlineData(120, LocalModelCatalog.Qwen4_35BModelId, "ctx-763904-f16")] // 128GB SKU
     public void Evaluate_RoutesRtxSparkByFixedSkuTable(long totalGiB, string? expectedModelId, string? expectedProfileId = null)
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(

@@ -125,6 +125,38 @@ public class Qwen4CatalogTests
         Assert.Equal(2, recipe.KeyValueHeadCount);
     }
 
+    // NVIDIA's RTX Spark recipe states a minimum of 47.27 GiB. The Spark tier requires that
+    // much, so a 48 GB Spark (48,585,498,624 bytes visible) cannot select it.
+    [Fact]
+    public void Qwen4RtxSparkProfile_RequiresNvidiasStatedMinimum()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        LocalInferenceRunProfile profile = Assert.Single(LocalModelCatalog.GetRtxSparkProfiles(model));
+
+        Assert.Equal("ctx-763904-f16", profile.Id);
+        Assert.Equal(KvCachePrecision.F16, profile.KeyCachePrecision);
+        Assert.Equal(1_024, profile.BatchTokens);
+        Assert.Equal(1_024, profile.MicroBatchTokens);
+        long required = LocalInferenceEligibility.GetRequiredMemoryBytes(model, profile);
+        long statedMinimum = (long)(47.27 * GiB);
+        Assert.InRange(required, statedMinimum, statedMinimum + 64L * 1024 * 1024);
+        Assert.True(required > 48_585_498_624);
+    }
+
+    // The Spark tier is resolved from a receipt but never offered by the generic fit-test,
+    // so a discrete GPU of any size keeps the model's own tiers.
+    [Fact]
+    public void Qwen4RtxSparkProfile_IsFoundByReceiptButNotListedForDiscreteGpus()
+    {
+        LocalModelInfo model = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+
+        Assert.DoesNotContain(LocalModelCatalog.GetProfiles(model), profile => profile.BatchTokens is not null);
+        Assert.NotNull(LocalModelCatalog.FindProfile(model, "ctx-763904-f16"));
+        Assert.NotNull(LocalModelCatalog.FindProfile(model, LocalModelCatalog.Qwen4RtxSparkContextTokens,
+            KvCachePrecision.F16, KvCachePrecision.F16, KvCachePrecision.F16, KvCachePrecision.F16));
+        Assert.Empty(LocalModelCatalog.GetRtxSparkProfiles(LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_UnslothModelId)!));
+    }
+
     // NVIDIA's Windows recipe for the RTX PRO 6000.
     [Fact]
     public void UnslothQwen4_PinsItsSplitsAndF16ProjectorWithTheEmbeddedMtpHead()

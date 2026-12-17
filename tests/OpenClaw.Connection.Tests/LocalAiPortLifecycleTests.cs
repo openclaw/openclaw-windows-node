@@ -349,9 +349,46 @@ public sealed partial class LocalAiPortLifecycleTests
     [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 131072, 256, null)]
     public void Inkling2MiniPreset_UsesTheRecipeLaunchSettings(string modelId, int context, int batch, string? imageMaxTokens)
     {
-        using var temp = new TempDirectory("inkling2-preset-");
+        string[] preset = BuildPreset(modelId, context, out LocalAiResolvedInstall install);
+
+        Assert.Contains($"mmproj = {install.Manifest.AdditionalModelPathsOrEmpty[^1]}", preset);
+        Assert.Contains($"ctx-size = {context}", preset);
+        Assert.Contains("cache-type-k = q8_0", preset);
+        Assert.Contains("cache-type-v = q8_0", preset);
+        Assert.Contains($"batch-size = {batch}", preset);
+        Assert.Contains("ubatch-size = 256", preset);
+        Assert.Contains("cache-ram = 0", preset);
+        Assert.Contains("ctx-checkpoints = 1", preset);
+        Assert.Contains("backend-sampling = true", preset);
+        if (imageMaxTokens is null)
+            Assert.DoesNotContain(preset, line => line.StartsWith("image-max-tokens", StringComparison.Ordinal));
+        else
+            Assert.Contains($"image-max-tokens = {imageMaxTokens}", preset);
+    }
+
+    // Qwen4's RTX Spark tier carries its own batch sizes, from NVIDIA's RTX Spark recipe.
+    // The other tiers keep the model recipe's.
+    [Theory]
+    [InlineData(LocalModelCatalog.Qwen4RtxSparkContextTokens, 1024, 1024)]
+    [InlineData(LocalModelCatalog.NativeContextTokens, 4096, 2048)]
+    public void Qwen4Preset_UsesTheProfileBatchSizes(int context, int batch, int microBatch)
+    {
+        string[] preset = BuildPreset(LocalModelCatalog.Qwen4_35BModelId, context, out _);
+
+        Assert.Contains($"ctx-size = {context}", preset);
+        Assert.Contains("cache-type-k = f16", preset);
+        Assert.Contains($"batch-size = {batch}", preset);
+        Assert.Contains($"ubatch-size = {microBatch}", preset);
+        Assert.Contains("backend-sampling = true", preset);
+    }
+
+    private static string[] BuildPreset(string modelId, int context, out LocalAiResolvedInstall resolved)
+    {
+        using var temp = new TempDirectory("local-ai-preset-");
         var paths = new LocalAiPaths(temp.Path);
         LocalModelInfo model = LocalModelCatalog.Find(modelId)!;
+        LocalInferenceRunProfile profile = LocalModelCatalog.GetProfiles(model)
+            .Concat(LocalModelCatalog.GetRtxSparkProfiles(model)).First(candidate => candidate.ContextTokens == context);
         ImmutableArray<PinnedArtifact> additional = LocalModelCatalog.AdditionalArtifacts(model);
         var source = (HuggingFaceRevisionSource)model.Weights.Source;
         string cache = temp.Combine("hf");
@@ -376,23 +413,12 @@ public sealed partial class LocalAiPortLifecycleTests
             AdditionalModelAssets = additional.Select(Receipt).ToImmutableArray(),
             AdditionalModelPaths = additional.Select(Snapshot).ToImmutableArray(),
             ContextLength = context,
+            KeyCachePrecision = profile.KeyCachePrecision, ValueCachePrecision = profile.ValueCachePrecision,
+            DraftKeyCachePrecision = profile.DraftKeyCachePrecision, DraftValueCachePrecision = profile.DraftValueCachePrecision,
         });
 
-        string[] preset = LlamaServerRouterConfiguration.Build(paths, install).PresetContent.Split(Environment.NewLine);
-
-        Assert.Contains($"mmproj = {install.Manifest.AdditionalModelPathsOrEmpty[^1]}", preset);
-        Assert.Contains($"ctx-size = {context}", preset);
-        Assert.Contains("cache-type-k = q8_0", preset);
-        Assert.Contains("cache-type-v = q8_0", preset);
-        Assert.Contains($"batch-size = {batch}", preset);
-        Assert.Contains("ubatch-size = 256", preset);
-        Assert.Contains("cache-ram = 0", preset);
-        Assert.Contains("ctx-checkpoints = 1", preset);
-        Assert.Contains("backend-sampling = true", preset);
-        if (imageMaxTokens is null)
-            Assert.DoesNotContain(preset, line => line.StartsWith("image-max-tokens", StringComparison.Ordinal));
-        else
-            Assert.Contains($"image-max-tokens = {imageMaxTokens}", preset);
+        resolved = install;
+        return LlamaServerRouterConfiguration.Build(paths, install).PresetContent.Split(Environment.NewLine);
     }
 
     [Fact]
