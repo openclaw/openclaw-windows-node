@@ -5,7 +5,7 @@ namespace OpenClaw.Shared.Tests;
 
 /// <summary>
 /// <c>sessions.newChat.shown</c> parameters, checked against the web Control UI's rules
-/// (openclaw/openclaw ui/src/pages/new-session/new-chat-preload.ts): an agent is required, a model is
+/// (openclaw/openclaw ui/src/pages/new-session/new-chat-shown.ts): an agent is required, a model is
 /// sent only when one was picked, and nothing is sent unless hello-ok advertises the method.
 /// </summary>
 public sealed class NewChatShownTests

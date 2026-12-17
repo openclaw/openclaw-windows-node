@@ -207,6 +207,44 @@ public sealed class ChatSessionViewersTests
     private static readonly string[] FocusMethods = [SessionViewerPresence.Method, SessionViewerFocus.Method];
 
     [Fact]
+    public void QueuedFocus_DoesNotCarryOverToAReplacementConnection()
+    {
+        using var harness = new Harness();
+        harness.Wire.Methods = FocusMethods;
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Viewers.Focus(harness.Window);
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Empty(harness.Wire.FocusCalls);
+        Assert.Equal(new long[] { 1, 2 }, harness.Wire.Calls.Select(call => call.Epoch));
+    }
+
+    [Theory]
+    [InlineData("INVALID_REQUEST", null)]
+    [InlineData("FORBIDDEN", "MISSING_SCOPE")]
+    public void RejectedSet_WaitsForAChangeOrNewConnection(string code, string? detail)
+    {
+        using var harness = new Harness();
+        harness.Wire.Reply = _ => Task.FromException(GatewayRequestErrors.Create("rejected", code, detail));
+        harness.Viewers.Show(harness.Window, MainChat);
+        harness.Drain();
+        harness.Clock.Advance(TimeSpan.FromMinutes(10));
+        harness.Wire.RaiseStatus(ConnectionStatus.Connected);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+        Assert.Empty(harness.ScheduledRetries);
+
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        harness.Viewers.Show(harness.Window, OtherChat);
+        harness.Drain();
+        harness.Viewers.Show(harness.Window, null);
+        harness.Drain();
+        Assert.Equal(new[] { "agent:main:main", "agent:main:main", "agent:main:other", "" }, harness.Wire.DeclaredKeys);
+    }
+
+    [Fact]
     public void ActivatedWindow_ReportsItsChatAsFocused_ThoughTheSetDidNotChange()
     {
         // The Gateway ignores an unchanged set, so the user's return to the chat is a report of its own.

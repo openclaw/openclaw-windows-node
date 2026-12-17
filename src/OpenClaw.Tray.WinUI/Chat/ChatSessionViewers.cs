@@ -4,7 +4,7 @@
 // - each surface reports the chat it shows; the union is declared at most once per dispatcher turn;
 // - an unchanged set is not resent on the same connection, and every new connection is told again;
 // - one declaration is in flight at a time; a newer one retires the older;
-// - a failed declaration is retried after 30 s, doubling to at most 5 minutes; only a different set or a
+// - a transient failure is retried after 30 s, doubling to at most 5 minutes; only a different set or a
 //   new connection sends sooner, and a different set, a new connection or a success restarts that backoff
 //   (a chat reported with other details that declare the same set changes nothing);
 // - nothing is sent unless hello-ok advertises the method, so older Gateways never receive it, and an
@@ -56,8 +56,8 @@ public sealed class ChatSessionViewers : IDisposable
     private readonly Dictionary<object, ViewedChat> _shown = new(ReferenceEqualityComparer.Instance);
     private IOperatorGatewayClient? _client;
     private long? _epoch;
-    // What the Gateway holds for _epoch as far as this app knows; null after a failure (unknown).
-    private SessionViewerDeclaration? _declared = SessionViewerDeclaration.None;
+    // Suppress unchanged attempts, including definitive rejections. A transient failure clears this.
+    private SessionViewerDeclaration? _lastAttempted = SessionViewerDeclaration.None;
     private bool _unsupported;
     private Attempt? _attempt;
     // The set whose failure started the backoff; another set restarts it.
@@ -66,7 +66,7 @@ public sealed class ChatSessionViewers : IDisposable
     private object? _retryToken;
     private TimeSpan _nextRetryDelay;
     // Owners whose window was activated since the last synchronization.
-    private readonly HashSet<object> _focused = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, long> _focused = new(ReferenceEqualityComparer.Instance);
     private bool _focusUnsupported;
     // Cancelled when the client changes or on Dispose: focus reports on their way to that client end with it.
     private CancellationTokenSource _focusReports = new();
@@ -113,6 +113,7 @@ public sealed class ChatSessionViewers : IDisposable
             _client = client;
             // The new client may belong to another saved Gateway, which must not learn the chats shown for this one.
             _shown.Clear();
+            _focused.Clear();
             _epoch = null;
             retired = ForgetConnectionLocked();
             focusReports = _focusReports;
@@ -141,6 +142,7 @@ public sealed class ChatSessionViewers : IDisposable
             if (chat is null)
             {
                 if (!_shown.Remove(owner)) return;
+                _focused.Remove(owner);
             }
             else
             {
@@ -161,8 +163,9 @@ public sealed class ChatSessionViewers : IDisposable
         lock (_gate)
         {
             // Also after Dispose, which clears what the owners show.
-            if (!_shown.ContainsKey(owner)) return;
-            _focused.Add(owner);
+            if (!_shown.ContainsKey(owner) ||
+                _client is not { IsConnectedToGateway: true, SessionMutationConnectionEpoch: { } epoch }) return;
+            _focused[owner] = epoch;
         }
         Schedule();
     }
@@ -240,13 +243,13 @@ public sealed class ChatSessionViewers : IDisposable
                 // in flight.
                 if (_retryDeclaration is not null && !desired.Equals(_retryDeclaration))
                     ResetRetryLocked();
-                if (!desired.Equals(_declared) && _retryTimer is null)
+                if (!desired.Equals(_lastAttempted) && _retryTimer is null)
                 {
                     retired ??= RetireAttemptLocked();
                     CancelRetryTimerLocked();
                     attempt = new Attempt(current, desired, new CancellationTokenSource());
                     _attempt = attempt;
-                    _declared = desired;
+                    _lastAttempted = desired;
                 }
                 focus = TakeFocusLocked(client, current);
             }
@@ -269,7 +272,7 @@ public sealed class ChatSessionViewers : IDisposable
         if (_focusUnsupported || !SessionViewerFocus.IsAdvertised(client))
             return null;
         var chats = SessionViewerDeclaration.Create(
-            _focused.Where(_shown.ContainsKey).Select(owner => _shown[owner]), client.MainSessionKey);
+            _focused.Where(pair => pair.Value == epoch).Select(pair => _shown[pair.Key]), client.MainSessionKey);
         return chats.IsEmpty ? null : new FocusReport(chats, epoch, _focusReports.Token);
     }
 
@@ -329,19 +332,16 @@ public sealed class ChatSessionViewers : IDisposable
             {
                 current = true;
                 _attempt = null;
-                if (failure is null)
+                if (failure is null or NotSupportedException || IsPermanentRejection(failure))
                 {
                     ResetRetryLocked();
                 }
                 else
                 {
                     // The Gateway may or may not hold this set; the next synchronization sends it again.
-                    _declared = null;
-                    if (failure is not NotSupportedException)
-                    {
-                        _retryDeclaration = attempt.Declaration;
-                        retryDelay = ScheduleRetryLocked();
-                    }
+                    _lastAttempted = null;
+                    _retryDeclaration = attempt.Declaration;
+                    retryDelay = ScheduleRetryLocked();
                 }
             }
         }
@@ -351,6 +351,11 @@ public sealed class ChatSessionViewers : IDisposable
         if (failure is not null)
             LogFailure(failure, attempt.Declaration, retryDelay);
     }
+
+    private static bool IsPermanentRejection(Exception failure) =>
+        GatewayRequestErrors.TryGetCodes(failure, out var code, out var detail) &&
+        (code is "INVALID_REQUEST" or "FORBIDDEN" or "UNAUTHORIZED" or "NOT_PAIRED" or "NOT_LINKED" or "METHOD_NOT_FOUND" ||
+         detail == "MISSING_SCOPE");
 
     private void OnRetryDue(object token)
     {
@@ -389,7 +394,7 @@ public sealed class ChatSessionViewers : IDisposable
 
     private CancellationTokenSource? ForgetConnectionLocked()
     {
-        _declared = SessionViewerDeclaration.None;
+        _lastAttempted = SessionViewerDeclaration.None;
         _focusUnsupported = false;
         _unsupported = false;
         ResetRetryLocked();
@@ -418,6 +423,8 @@ public sealed class ChatSessionViewers : IDisposable
         var detail = $"{SessionViewerPresence.Method} ({declaration.SessionKeys.Count} chats)";
         if (failure is NotSupportedException)
             _logger.Info($"[ChatViewers] {detail}: not supported on this connection; not declaring again until it reconnects.");
+        else if (retryDelay is null)
+            _logger.Debug($"[ChatViewers] {detail} rejected ({GatewayRequestErrors.Code(failure)}); waiting for a different set or connection.");
         else
             _logger.Debug($"[ChatViewers] {detail} failed ({failure.GetType().Name}); retrying in {retryDelay?.TotalSeconds:0} s.");
     }

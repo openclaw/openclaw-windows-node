@@ -6,18 +6,19 @@
 // After the page mounts the composer from another chat provider (a switch to another saved Gateway, or a
 // new operator client), the request and the conversation it carries over were chosen on the previous
 // Gateway. The page then declares nothing until the composer shows a conversation the current provider
-// lists, or a new-chat draft of its own. A chat restored by Back or Forward that the current Gateway does
-// not list waits the same way: window history does not know which Gateway a chat came from.
+// lists, or a new-chat draft of its own. Unconfirmed navigation waits the same way: neither history nor
+// notification activation identifies the Gateway that supplied the key.
 //
 // Usage (ChatPage):
-//   _shown.Request(sessionKey);            // QueueSession or an active draft promotion
+//   _shown.Request(sessionKey, sessions, fromDraft);
 //   _shown.HandedOff(sessionKey);          // the page asked the composer to show it, or the composer committed it
 //   _shown.EndUnhandedRequest();           // another surface took it, or a mount has nothing pending
 //   _shown.ComposerRendered();             // the composer projected a different conversation
 //   _shown.Mounting(provider);             // before mounting the composer from a provider
-//   _shown.Restored(key, listed, thread);  // Back or Forward restored a chat, before its request
-//   _shown.ComposerShows(listedChat);      // after each projection
+//   _shown.ComposerShows(listedChat, threadId); // after each projection
 //   ChatVisibilityPolicy.DeclaredChat(shown && !_shown.AwaitingListedChat, _shown.Requested, composerChat, ...);
+
+using OpenClaw.Shared;
 
 namespace OpenClawTray.Chat;
 
@@ -52,31 +53,23 @@ internal sealed class ChatShownConversation
         _provider is { } known && known.TryGetTarget(out var previous) && ReferenceEquals(previous, provider);
 
     /// <summary>
-    /// Back or Forward restored <paramref name="sessionKey"/>. History keeps chat keys without their Gateway, so after a
-    /// switch to another saved Gateway the key can be the previous Gateway's. Unless the current Gateway lists it
-    /// (<paramref name="listed"/>) or the composer already shows it (<paramref name="composerThread"/>), the page waits
-    /// for a listed chat as after a mount from another provider.
-    /// </summary>
-    public void Restored(string sessionKey, bool listed, string? composerThread)
-    {
-        if (!listed && sessionKey != composerThread)
-            AwaitingListedChat = true;
-    }
-
-    /// <summary>
     /// The mounted composer projected its inputs; <paramref name="listedChat"/> when it shows a conversation its
     /// provider lists or a new-chat draft of its own, which ends the wait after a mount from another provider.
     /// </summary>
-    public void ComposerShows(bool listedChat)
+    public void ComposerShows(bool listedChat, string? threadId)
     {
-        if (listedChat)
+        // A refresh of the chat being left cannot confirm the pending destination.
+        if (listedChat && (Requested is null || Requested == threadId))
             AwaitingListedChat = false;
     }
 
     /// <summary>Navigation committed <paramref name="sessionKey"/>; the composer has not been asked yet.</summary>
-    public void Request(string? sessionKey)
+    public void Request(string? sessionKey, SessionInfo[]? sessions = null, bool fromDraft = false)
     {
         Requested = string.IsNullOrWhiteSpace(sessionKey) ? null : sessionKey;
+        if (Requested is not null)
+            AwaitingListedChat = !fromDraft &&
+                sessions?.Any(session => session.IsGatewayListed && session.Key == sessionKey) != true;
         _handedOff = false;
     }
 

@@ -7,7 +7,7 @@ namespace OpenClaw.Tray.Tests.Chat;
 
 /// <summary>
 /// Timing of the <c>sessions.newChat.shown</c> report. Expected behavior mirrors the web Control UI
-/// (openclaw/openclaw ui/src/pages/new-session/new-chat-preload.test.ts): report a shown new chat once while
+/// (openclaw/openclaw ui/src/pages/new-session/new-chat-shown.test.ts): report a shown new chat once while
 /// it stays the same, again when its agent or model changes, again when it is shown after being hidden and
 /// on a new connection; nothing while hidden or disconnected, nothing to a Gateway that does not advertise
 /// the method, and no retry after a failure. A report still on its way is withdrawn as soon as its new chat
@@ -91,18 +91,21 @@ public sealed class ChatNewChatSignalTests
     // A Gateway that accepted a report may queue its model load behind another; it starts unless told the page is gone.
     [Theory]
     [InlineData(true, true, 1)]
-    [InlineData(true, false, 0)]
+    [InlineData(true, false, 1)]
     [InlineData(false, true, 0)]
-    public void HiddenNewChat_IsWithdrawnOnce_OnlyAfterTheGatewayAcceptedItsReport(bool advertised, bool accepted, int withdrawals)
+    public void HiddenNewChat_IsWithdrawnOnce_EvenWhileTheReplyIsPending(bool advertised, bool accepted, int withdrawals)
     {
         using var harness = new Harness();
         if (!advertised) harness.Wire.Methods = [SessionViewerPresence.Method];
-        if (!accepted) harness.Wire.Reply = _ => new TaskCompletionSource().Task;
+        var reply = new TaskCompletionSource();
+        if (!accepted) harness.Wire.Reply = _ => reply.Task;
         harness.Signal.Show(harness.Window, MainOnQwen);
         harness.Drain();
 
         harness.Signal.Show(harness.Window, null);
         harness.Drain();
+        Assert.Equal(withdrawals, harness.Wire.Hidden.Count);
+        reply.SetResult();
         harness.Signal.Show(harness.Window, null);
         harness.Wire.RaiseStatus(ConnectionStatus.Connected);
         harness.Drain();
@@ -125,6 +128,46 @@ public sealed class ChatNewChatSignalTests
         harness.Drain();
 
         Assert.Single(harness.Wire.Calls);
+    }
+
+    [Fact]
+    public void PendingReports_OnlyWithdrawWhenTheLastOwnerLeavesOnTheSameConnection()
+    {
+        using var harness = new Harness();
+        var other = new object();
+        var reply = new TaskCompletionSource();
+        harness.Wire.Reply = _ => reply.Task;
+        harness.Signal.Show(harness.Window, Main);
+        harness.Signal.Show(other, WorkOnQwen);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, null);
+        harness.Drain();
+        Assert.Empty(harness.Wire.Hidden);
+
+        harness.Signal.Show(other, null);
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        reply.SetResult();
+        harness.Drain();
+        Assert.Empty(harness.Wire.Hidden);
+    }
+
+    [Fact]
+    public void UnknownMethodOnWithdrawal_StopsReportsOnlyOnThatConnection()
+    {
+        using var harness = new Harness();
+        harness.Wire.HiddenReply = Task.FromException(new NotSupportedException());
+        harness.Signal.Show(harness.Window, Main);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, null);
+        harness.Drain();
+        harness.Signal.Show(harness.Window, WorkOnQwen);
+        harness.Drain();
+        Assert.Single(harness.Wire.Calls);
+
+        harness.Wire.Reconnect(epoch: 2);
+        harness.Drain();
+        Assert.Equal(new[] { Main, WorkOnQwen }, harness.Wire.Targets);
     }
 
     [Fact]
@@ -303,7 +346,7 @@ public class NewChatGatewayProxy : DispatchProxy
     public IReadOnlyList<string> Methods { get; set; } = [SessionViewerPresence.Method, NewChatShown.Method];
     public Func<NewChatCall, Task> Reply { get; set; } = _ => Task.CompletedTask;
     public List<NewChatCall> Calls { get; } = [];
-    /// <summary>The <c>shown: false</c> requests, which always succeed.</summary>
+    public Task HiddenReply { get; set; } = Task.CompletedTask;
     public List<NewChatCall> Hidden { get; } = [];
     public IEnumerable<NewChatTarget> Targets => Calls.Select(call => call.Target);
     public int Subscribers => (_status?.GetInvocationList().Length ?? 0) + (_handshake?.GetInvocationList().Length ?? 0);
@@ -351,7 +394,7 @@ public class NewChatGatewayProxy : DispatchProxy
                 return Reply(call);
             case "ReportNewChatHiddenAsync":
                 Hidden.Add(new NewChatCall((NewChatTarget)args![0]!, (long)args[1]!, (CancellationToken)args[2]!));
-                return Task.CompletedTask;
+                return HiddenReply;
             default: throw new NotSupportedException(method.Name);
         }
     }

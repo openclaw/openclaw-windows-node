@@ -53,14 +53,11 @@ Gateway update instead of showing partial figures.
 `sessions.newChat.shown` and `sessions.viewers.focused` are the pinned methods
 that are not on upstream `main` yet. Both come from the Gateway pull request
 [openclaw/openclaw#216459](https://github.com/openclaw/openclaw/pull/216459).
-The `sessions.newChat.shown` entry was verified against that pull request (the
-commit is in its `notes`). The `sessions.viewers.focused` entry was verified on
-2026-12-09 against the pull request at `bef7e1eee61`: its schema takes the
-pinned fields as a closed object (`sessionKeys`, 0 to 32 keys of 1 to 512
-characters, and an optional non-empty `agentId`) and answers `{}`, and its
-hello-ok advertises the method under `operator.read`. In a run of the client against a Gateway built
-from that commit, activating a window with a chat on screen sent the report and
-the Gateway accepted it.
+Both entries were checked against `1995605d8c9c` on that pull request. Both
+use `operator.read` and answer `{}`. Windows omits the optional `agentRuntime`
+on a New chat report and withdraws it with `agentId` and `shown: false` on
+the same connection. Focus applies only to keys the connection already shows.
+The earlier live activation trace used a Gateway built from `bef7e1eee61`.
 Gateways without either method do not advertise it in hello-ok, so the client
 never sends it to them. Re-verify both entries once those changes merge.
 

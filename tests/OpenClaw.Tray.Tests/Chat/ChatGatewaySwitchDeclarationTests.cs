@@ -105,6 +105,64 @@ public sealed class ChatGatewaySwitchDeclarationTests
     }
 
     [Fact]
+    public void OldToastAfterSwitch_ClearsTheCurrentChatWithoutDeclaringTheUnlistedKey()
+    {
+        using var page = new Page();
+        page.SwitchClient(page.PreviousClient, page.PreviousProvider);
+        page.Navigate(PreviousGatewayChat);
+        page.Project(PreviousGatewayChat, listed: true);
+        page.SwitchClient(null, null);
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Navigate(NewGatewayChat);
+        page.Project(NewGatewayChat, listed: true);
+
+        // A toast carries just a key. It is no longer in the sidebar or the active provider's list.
+        page.Navigate(PreviousGatewayChat);
+        Assert.Equal(new[] { NewGatewayChat, "" }, page.CurrentWire.DeclaredKeys);
+        page.Project(PreviousGatewayChat, listed: false);
+        Assert.Equal(new[] { NewGatewayChat, "" }, page.CurrentWire.DeclaredKeys);
+
+        page.Navigate(NewGatewayChat);
+        page.Project(NewGatewayChat, listed: true);
+        Assert.Equal(new[] { NewGatewayChat, "", NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void ToastBeforeRoster_DeclaresTheSameChatOnlyOnceItBecomesListed()
+    {
+        using var page = new Page();
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Navigate(NewGatewayChat);
+        page.Project(NewGatewayChat, listed: false);
+        Assert.Empty(page.CurrentWire.Calls);
+
+        page.Project(NewGatewayChat, listed: true);
+        Assert.Equal(new[] { NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void ListedDestination_ReplacesAnUnconfirmedToastWithoutWaitingForAnotherRender()
+    {
+        using var page = new Page();
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Navigate(NewGatewayChat);
+        page.Project(NewGatewayChat, listed: true);
+        page.Navigate(PreviousGatewayChat);
+        // The composer still shows B. Re-selecting it may not produce a new projection.
+        page.Navigate(NewGatewayChat, listed: true);
+        Assert.Equal(new[] { NewGatewayChat, "", NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
+    public void ListedDestination_IsDeclaredBeforeTheComposerRendersIt()
+    {
+        using var page = new Page();
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        page.Navigate(NewGatewayChat, listed: true);
+        Assert.Equal(new[] { NewGatewayChat }, page.CurrentWire.DeclaredKeys);
+    }
+
+    [Fact]
     public void ChatPickedInTheChatView_IsDeclaredWhenCommitted_BeforeTheViewRendersIt()
     {
         // The composer commits the pick and the chat view renders it on a later pass. Meanwhile the Gateway must not
@@ -178,15 +236,14 @@ public sealed class ChatGatewaySwitchDeclarationTests
         }
 
         /// <summary>WorkspaceWindow.Navigate: history, then RenderDestination.</summary>
-        public void Navigate(string sessionKey)
+        public void Navigate(string sessionKey, bool listed = false)
         {
             History.Navigate(new WorkspaceDestination(WorkspacePageId.Home, sessionKey));
-            Render(sessionKey);
+            Render(sessionKey, listed);
         }
 
         /// <summary>
-        /// WorkspaceWindow.NavigateBack and NavigateForward: RenderRestoredDestination tells the page whether the
-        /// window's session list (the current Gateway's, <paramref name="listed"/>) has a restored chat, then renders it.
+        /// WorkspaceWindow.NavigateBack and NavigateForward use the same provider list as direct navigation.
         /// </summary>
         public void Back(IReadOnlyCollection<string> listed) => Restore(History.GoBack(), listed);
 
@@ -201,17 +258,15 @@ public sealed class ChatGatewaySwitchDeclarationTests
                 Sync();
                 return;
             }
-            // ChatPage.RestoreSession.
-            Shown.Restored(sessionKey, listed.Contains(sessionKey), Composer?.ViewModel.Inputs?.CurrentThread.Id);
-            Render(sessionKey);
+            Render(sessionKey, listed.Contains(sessionKey));
         }
 
         // WorkspaceWindow.RenderDestination for a chat: QueueSession, a sync, then the page's surface refresh.
-        private void Render(string sessionKey)
+        private void Render(string sessionKey, bool listed)
         {
             _chatVisible = true;
             _pendingSessionKey = sessionKey;
-            Shown.Request(sessionKey);
+            Shown.Request(sessionKey, listed ? [new SessionInfo { Key = sessionKey, IsGatewayListed = true }] : []);
             Sync();
             ShowSurface();
         }
@@ -271,13 +326,13 @@ public sealed class ChatGatewaySwitchDeclarationTests
                     if (!ReferenceEquals(Composer, mounted)) return;
                     Renders++;
                     Shown.ComposerRendered();
-                    Shown.ComposerShows(Composer?.ShowsListedChat == true);
+                    Shown.ComposerShows(Composer?.ShowsListedChat == true, Composer?.ViewModel.Inputs?.CurrentThread.Id);
                     Sync();
                 },
                 DeclarationChanged: () =>
                 {
                     if (!ReferenceEquals(Composer, mounted)) return;
-                    Shown.ComposerShows(Composer?.ShowsListedChat == true);
+                    Shown.ComposerShows(Composer?.ShowsListedChat == true, Composer?.ViewModel.Inputs?.CurrentThread.Id);
                     Sync();
                 }), false);
             Composer = mounted;
@@ -287,7 +342,7 @@ public sealed class ChatGatewaySwitchDeclarationTests
                 Shown.HandedOff(pendingSessionKey);
             if (mounted.ViewedChat is not null)
                 Shown.ComposerRendered();
-            Shown.ComposerShows(mounted.ShowsListedChat);
+            Shown.ComposerShows(mounted.ShowsListedChat, mounted.ViewModel.Inputs?.CurrentThread.Id);
             Sync();
         }
 

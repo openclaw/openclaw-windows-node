@@ -390,18 +390,21 @@ public sealed partial class ChatPage : Page
             InvalidateNativeSetupForNavigation();
         (App.Current as App)?.ChatSpeech?.SetSpeechTarget(sessionKey);
         _pendingSessionKey = sessionKey;
-        _shownConversation.Request(sessionKey);
+        RequestConversation(sessionKey);
         if (!string.IsNullOrEmpty(sessionKey))
             _sessionRemoved = false;
     }
 
-    /// <summary>
-    /// Back or Forward restores <paramref name="sessionKey"/>, which the current Gateway's session list has when
-    /// <paramref name="listed"/>. Call before <see cref="QueueSession"/>: a chat this Gateway does not list may be
-    /// the previous saved Gateway's, and is declared only once the composer shows a chat this one lists.
-    /// </summary>
-    internal void RestoreSession(string sessionKey, bool listed) =>
-        _shownConversation.Restored(sessionKey, listed, _reactorHost?.CurrentThreadId);
+    // Toast activation can queue a key before Workspace renders a destination. The retained sidebar
+    // is not authoritative for either path; use the active provider or a draft it already owns.
+    private void RequestConversation(string? sessionKey)
+    {
+        var provider = string.IsNullOrWhiteSpace(sessionKey) ? null : CurrentApp.ChatProvider;
+        var fromDraft = provider is not null && sessionKey is not null &&
+            ReferenceEquals(_draftAuthorityIdentity, GetDraftAuthorityIdentity(provider)) &&
+            (_knownCreatedSessionKeys.Contains(sessionKey) || _pendingDrafts.ContainsKey(sessionKey));
+        _shownConversation.Request(sessionKey, provider?.GatewayBridge.GetSessionList(), fromDraft);
+    }
 
     internal void InvalidatePendingSessionNavigation() => _reactorHost?.InvalidatePendingSessionNavigation();
 
@@ -549,7 +552,7 @@ public sealed partial class ChatPage : Page
             RememberCreatedSession(currentProvider, sessionKey);
         // The created conversation is what this page shows from now on, before the composer renders it.
         if (isActivePromotion && !_sessionRemoved)
-            _shownConversation.Request(sessionKey);
+            _shownConversation.Request(sessionKey, fromDraft: true);
         SessionPromoted?.Invoke(draftKey, sessionKey);
         if (!isActivePromotion || _sessionRemoved)
             return;
@@ -764,6 +767,8 @@ public sealed partial class ChatPage : Page
         var pendingSessionKey = _pendingSessionKey ?? (App.Current as App)?.PendingChatSessionKey;
         if (!string.IsNullOrEmpty(pendingSessionKey))
         {
+            if (_shownConversation.Requested != pendingSessionKey)
+                RequestConversation(pendingSessionKey);
             _deferredWebViewSessionKey = pendingSessionKey;
             _pendingSessionKey = null;
             if (App.Current is App currentApp)
@@ -867,13 +872,13 @@ public sealed partial class ChatPage : Page
             {
                 if (!ReferenceEquals(_reactorHost, mountedHost)) return;
                 _shownConversation.ComposerRendered();
-                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true);
+                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true, _reactorHost?.CurrentThreadId);
                 ViewedChatChanged?.Invoke();
             },
             onDeclarationChanged: () =>
             {
                 if (!ReferenceEquals(_reactorHost, mountedHost)) return;
-                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true);
+                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true, _reactorHost?.CurrentThreadId);
                 ViewedChatChanged?.Invoke();
             });
         foreach (var draft in newDrafts)
@@ -903,7 +908,7 @@ public sealed partial class ChatPage : Page
         // The first projection may have run inside Mount, before this host became current.
         if (mountedHost.ViewedChat is not null)
             _shownConversation.ComposerRendered();
-        _shownConversation.ComposerShows(mountedHost.ShowsListedChat);
+        _shownConversation.ComposerShows(mountedHost.ShowsListedChat, mountedHost.CurrentThreadId);
         ViewedChatChanged?.Invoke();
         CurrentApp.ChatSpeech?.SetSpeechTarget(_reactorHost?.CurrentThreadId ?? threadIdToMount);
 

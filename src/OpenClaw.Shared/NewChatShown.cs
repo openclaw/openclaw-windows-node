@@ -3,7 +3,7 @@
 // The Gateway answers {} at once and decides itself: it loads nothing for a cloud model, a local model it
 // does not manage, or a caller that could not start that chat. The reply carries no result.
 //
-// Parameters follow the web Control UI (openclaw/openclaw ui/src/pages/new-session/new-chat-preload.ts):
+// Parameters follow the web Control UI (openclaw/openclaw ui/src/pages/new-session/new-chat-shown.ts):
 // the agent that would own the chat and, only when the user picked one, the model (provider/model, as
 // sessions.create takes it); without a model the Gateway uses the agent's default. A chat that leaves its
 // agent to the Gateway names the default agent of the connection it is reported on (WithDefaultAgent).

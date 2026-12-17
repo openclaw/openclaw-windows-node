@@ -190,7 +190,7 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
         using var server = new LoopbackGatewayServer();
         server.EnableHandshake();
         server.OnMethod("connect", _ => new { type = "hello-ok", protocol = 4,
-            auth = new { scopes = new[] { "operator.write" } },
+            auth = new { scopes = new[] { "operator.read" } },
             features = new { methods = new[] { "sessions.viewers.set", "sessions.newChat.shown" } } });
         server.OnMethod("sessions.newChat.shown", _ => new { });
         using var client = new OpenClawGatewayClient(server.WebSocketUrl, "test-token", identityPath: _identityDir);
@@ -199,16 +199,21 @@ public sealed class GatewayProtocolLiveRoundTripTests : IDisposable
 
         await client.ReportNewChatShownAsync(NewChatTarget.Create("main", "llama-cpp/qwen3")!, epoch);
         await client.ReportNewChatShownAsync(NewChatTarget.Create("work")!, epoch);
+        await client.ReportNewChatHiddenAsync(NewChatTarget.Create("work", "llama-cpp/qwen3")!, epoch);
         await Assert.ThrowsAsync<GatewayRequestNotSentException>(
             () => client.ReportNewChatShownAsync(NewChatTarget.Create("main")!, epoch + 1));
+        await Assert.ThrowsAsync<GatewayRequestNotSentException>(
+            () => client.ReportNewChatHiddenAsync(NewChatTarget.Create("work")!, epoch + 1));
 
         PrintProof(server);
-        Assert.Equal(2, server.FrameCount("sessions.newChat.shown"));
+        Assert.Equal(3, server.FrameCount("sessions.newChat.shown"));
         using var picked = JsonDocument.Parse(server.FrameFor("sessions.newChat.shown"));
         Assert.Equal("""{"agentId":"main","model":"llama-cpp/qwen3"}""",
             picked.RootElement.GetProperty("params").GetRawText());
         using var agentDefault = JsonDocument.Parse(server.FrameFor("sessions.newChat.shown", occurrence: 1));
         Assert.Equal("""{"agentId":"work"}""", agentDefault.RootElement.GetProperty("params").GetRawText());
+        using var hidden = JsonDocument.Parse(server.FrameFor("sessions.newChat.shown", occurrence: 2));
+        Assert.Equal("""{"agentId":"work","shown":false}""", hidden.RootElement.GetProperty("params").GetRawText());
     }
 
     [Theory]

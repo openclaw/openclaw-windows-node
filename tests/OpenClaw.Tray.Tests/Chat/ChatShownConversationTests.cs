@@ -1,3 +1,4 @@
+using OpenClaw.Shared;
 using OpenClawTray.Chat;
 
 namespace OpenClaw.Tray.Tests.Chat;
@@ -8,6 +9,19 @@ namespace OpenClaw.Tray.Tests.Chat;
 /// </summary>
 public sealed class ChatShownConversationTests
 {
+    [Fact]
+    public void EventOnlyRowAndRefreshOfPreviousChat_CannotConfirmPendingNavigation()
+    {
+        var shown = new ChatShownConversation();
+        shown.Request("agent:main:x", [new SessionInfo { Key = "agent:main:x", IsGatewayListed = false }]);
+        shown.HandedOff("agent:main:x");
+        shown.ComposerShows(true, "agent:main:y");
+        Assert.True(shown.AwaitingListedChat);
+
+        shown.ComposerShows(true, "agent:main:x");
+        Assert.False(shown.AwaitingListedChat);
+    }
+
     [Fact]
     public void RequestThatIsNeverHandedOff_EndsWhenAnotherSurfaceOrAnEmptyMountTakesOver()
     {
