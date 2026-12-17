@@ -163,57 +163,21 @@ disk shortage for Qwen4.
 Qwen4's chat template accepts only the Off, Low, High and XHigh efforts. The
 Gateway hides Minimal, and Medium, the default level, sends High.
 
-### Qwen4 on 96 GB GPUs
+Two more Qwen4 recipes follow NVIDIA's Windows llama.cpp recipes. Both use
+unsloth's weights in two splits with the MTP head embedded, the F16 vision
+projector, three draft tokens and backend sampling:
 
-A GPU that holds the recipe's full context defaults to **Qwen4 35B-A3B (UD-Q4_K_M)**,
-NVIDIA's Windows llama.cpp recipe for the RTX PRO 6000
-(`models/qwen/qwen4-35b-a3b/rtx-pro/windows/llama-cpp/q4-k-m` in NVIDIA's
-inference recipes). It uses unsloth's UD-Q4_K_M weights in two splits with the
-MTP head embedded, the F16 vision projector, three draft tokens, a 2,048-token
-micro-batch, backend sampling and the model's full trained context of 1,048,576
-tokens with F16 KV. Its memory requirement is the only gate: a GPU with at least
-60,802 MiB of total memory gets it, and model pickers list it only there, beside
-the ggml-org Q4_K_M recipe, which stays available. Smaller GPUs keep the ggml-org
-recipe, and RTX Spark keeps its own fixed choices.
-
-The recipe has that one context tier. Measured on an RTX PRO 6000 with llama.cpp b13171 and Companion's own
-generated launch settings, the same way as the Q4_K_M profiles, GPU memory in use
-peaked at 59,970 MiB; the profile requires 60,802 MiB. A 1,040,384-token prompt
-took 198 seconds.
-
-The large context costs speed: short answers generated at 103 to 122 tokens per
-second, against 173 to 254 for the same weights run at 262,144 tokens.
-
-The download is about 36.1 GB. Setup asks for 34 GiB free for the Hugging Face
-cache and about 24 GiB for the runtime and its copy of the first split, or
-58 GiB when they share a volume. With less, the card takes the ggml-org recipe.
-
-### Qwen4 on 24 GB GPUs
-
-A 24 GB GPU can choose **Qwen4 35B-A3B (UD-IQ4_XS)** instead of its Inkling 2
-Mini default. It is an option only, never a default, and model pickers list it
-only where the Q4_K_M recipe does not qualify. A 32 GB RTX Spark does not list
-it: memory is shared with Windows there.
-
-It follows NVIDIA's Windows llama.cpp recipe for 24 GB GeForce RTX GPUs
-(`models/qwen/qwen4-35b-a3b/geforce-rtx/windows/llama-cpp/23gb/iq4-xs/vision-mtp`
-in NVIDIA's inference recipes): unsloth's UD-IQ4_XS weights in two splits with
-the MTP head embedded, the F16 vision projector, 93,184 context tokens with Q8_0
-KV, batch 1,024, micro-batch 512, three draft tokens and backend sampling. The
-second split is the same 11.5 GB n-gram table, kept out of GPU memory.
-
-The recipe was installed and run on an RTX 3090 with nothing else on the card
-(driver 621.47, llama.cpp b13171, Companion's own generated launch settings).
-After a chat, a tool call, an image and an 84,992-token prompt, GPU memory in
-use peaked at 22,800 MiB with no spill into shared memory. The profile requires
-23,279 MiB, 479 MiB above that peak. An idle 24 GB card reports about 23,336 MiB
-free, so this tier cannot keep the half GiB the Q4_K_M tiers keep. When other
-apps or a display use the card, the NVIDIA driver moves the overflow into system
-memory and generation slows down.
-
-The download is about 32.9 GB. Setup asks for 31 GiB free for the Hugging Face
-cache and about 21 GiB for the runtime and its copy of the first split, or
-52 GiB when they share a volume.
+- **Qwen4 35B-A3B (UD-Q4_K_M)**, the RTX PRO 6000 recipe, runs the model's full
+  trained context of 1,048,576 tokens with F16 KV. It is the default on any GPU
+  with at least 60,802 MiB of total memory, and model pickers list it only
+  there. Its measured peak on an RTX PRO 6000 is 59,970 MiB. Setup asks for
+  58 GiB free when the runtime and cache share a volume; with less, the card
+  takes the ggml-org recipe.
+- **Qwen4 35B-A3B (UD-IQ4_XS)**, the 24 GB GeForce RTX recipe, runs 93,184
+  tokens with Q8_0 KV, batch 1,024 and micro-batch 512. It is an option on
+  24 GB GPUs, never a default, listed only where Q4_K_M does not qualify and
+  not on a 32 GB RTX Spark. It requires 23,279 MiB; its measured peak on an
+  RTX 3090 is 22,800 MiB. Setup asks for 52 GiB free on a shared volume.
 
 ## Inkling 2 Mini profiles
 
@@ -271,9 +235,7 @@ that also drives the display, so a 16 GB card runs 65,536 tokens, while the
 
 Inkling 2 Mini runs on the same pinned llama.cpp runtime (b13171, CUDA 13.5) as
 the other standard models, with the same driver check (CUDA 13 support). NVIDIA's
-24 GB recipe names a b12949 preview build; its UD-Q4_K_XL install and inference
-were checked on the official b13075 release on an RTX Spark, before the runtime
-moved to b13171.
+24 GB recipe names a b12949 preview build.
 
 ## Experimental Bonsai 2 profile
 
