@@ -145,39 +145,110 @@ internal static class GatewayUpdateStatusLookup
 
 internal static class UpdateCheckPipeline
 {
+    internal static bool IsAlphaChannelEnabled => string.Equals(
+        Environment.GetEnvironmentVariable("OPENCLAW_UPDATE_CHANNEL")?.Trim(),
+        "alpha",
+        StringComparison.OrdinalIgnoreCase);
+
     public static async Task<UpdateCheckOutcome> CheckAsync(
         IUpdateCheckBoundary boundary,
         string currentVersion)
     {
         ArgumentNullException.ThrowIfNull(boundary);
 
-        if (await boundary.CheckForUpdatesAsync())
+        var allowAlpha = IsAlphaChannelEnabled;
+        var backendFound = await boundary.CheckForUpdatesAsync();
+        if (backendFound && !allowAlpha)
         {
             return new UpdateCheckOutcome(
                 UpdateFound: true,
                 SelectedRelease: boundary.GetSelectedRelease());
         }
 
+        var selected = SelectNewest(boundary, currentVersion, allowAlpha, _ => true);
+        if (selected is null)
+            return new UpdateCheckOutcome(UpdateFound: false);
+
+        if (backendFound && string.Equals(
+                selected.TagName,
+                boundary.GetSelectedRelease()?.TagName,
+                StringComparison.Ordinal))
+        {
+            return new UpdateCheckOutcome(UpdateFound: true, SelectedRelease: selected);
+        }
+
+        // Updatum orders System.Version values, which drop alpha/correction suffixes.
+        // Activate our exact winner so its metadata, download and install agree.
+        selected.Activate();
+        return new UpdateCheckOutcome(
+            UpdateFound: true,
+            SelectedRelease: selected,
+            ActivatedFallbackTag: selected.TagName);
+    }
+
+    /// <summary>
+    /// Applies extended-stable deferral to a completed check. Returns the outcome
+    /// to offer, or null when the update is deferred. When an ordinary winner is
+    /// deferred, the newest eligible security-critical release is activated and
+    /// offered instead, so a newer ordinary release cannot hide it.
+    /// </summary>
+    public static UpdateCheckOutcome? ApplyGatewayPolicy(
+        IUpdateCheckBoundary boundary,
+        string currentVersion,
+        UpdateCheckOutcome outcome,
+        GatewayUpdateStatus? gatewayStatus)
+    {
+        ArgumentNullException.ThrowIfNull(boundary);
+        ArgumentNullException.ThrowIfNull(outcome);
+
+        if (!CompanionUpdateSuppressionPolicy.ShouldSuppress(gatewayStatus, outcome))
+            return outcome;
+
+        var security = SelectNewest(
+            boundary,
+            currentVersion,
+            IsAlphaChannelEnabled,
+            release => UpdateReleasePolicy.Classify(release) ==
+                ReleaseSecurityClassification.Security);
+        if (security is null)
+            return null;
+
+        security.Activate();
+        return new UpdateCheckOutcome(
+            UpdateFound: true,
+            SelectedRelease: security,
+            ActivatedFallbackTag: security.TagName);
+    }
+
+    private static UpdateReleaseCandidate? SelectNewest(
+        IUpdateCheckBoundary boundary,
+        string currentVersion,
+        bool allowAlpha,
+        Func<UpdateReleaseCandidate, bool> include)
+    {
+        if (!OpenClawReleaseVersion.TryParse(currentVersion, out var current))
+            return null;
+
+        UpdateReleaseCandidate? selected = null;
+        var selectedVersion = current;
         foreach (var release in boundary.GetReleaseCandidates())
         {
             if (release.Draft ||
-                release.Prerelease ||
+                (!allowAlpha && release.Prerelease) ||
                 !release.Published ||
-                !OpenClawReleaseVersion.IsNewerStableRelease(
-                    release.TagName,
-                    currentVersion) ||
+                !OpenClawReleaseVersion.TryParse(release.TagName, out var version) ||
+                (!allowAlpha && version.Alpha is not null) ||
+                version.CompareTo(selectedVersion) <= 0 ||
+                !include(release) ||
                 !release.HasCompatibleAsset())
             {
                 continue;
             }
 
-            release.Activate();
-            return new UpdateCheckOutcome(
-                UpdateFound: true,
-                SelectedRelease: release,
-                ActivatedFallbackTag: release.TagName);
+            selected = release;
+            selectedVersion = version;
         }
 
-        return new UpdateCheckOutcome(UpdateFound: false);
+        return selected;
     }
 }
