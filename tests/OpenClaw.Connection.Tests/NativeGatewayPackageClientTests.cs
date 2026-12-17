@@ -16,6 +16,7 @@ public sealed class NativeGatewayPackageClientTests
     [InlineData("starting", 0)]
     [InlineData("unknown", 1)]
     [InlineData("stopped", 0)]
+    [InlineData("stopped", 1)]
     [InlineData("unhealthy", 1)]
     public async Task StatusPreservesReceiptBeforeListenerReadinessAndOnFailedInspection(string state, int exitCode)
     {
@@ -31,6 +32,7 @@ public sealed class NativeGatewayPackageClientTests
         Assert.Equal("11111111111111111111111111111111", status.Launch!.AttemptId);
         Assert.Empty(status.Listeners);
         Assert.Null(status.Port);
+        Assert.Null(status.FailureDetail);
     }
 
     [Theory]
@@ -75,6 +77,80 @@ public sealed class NativeGatewayPackageClientTests
         var status = await client.StatusAsync(s_package, default);
         Assert.False(status.SupportsLaunchReceipts);
         Assert.Null(status.Launch);
+    }
+
+    [Fact]
+    public async Task FailedStartDoesNotRequireASuccessReceiptToReportThePackageError()
+    {
+        var client = new NativeGatewayPackageClient((_, _, _) => Task.FromResult(new NativeGatewayCommandResult(1,
+            """{"ok":false,"schemaVersion":1,"command":"gateway-service start","integration":{"kind":"isolated-session","version":1,"gatewayLaunch":{"version":1}},"error":{"type":"cli_error","message":"Saved data requires maintenance."}}""")));
+
+        var error = await Assert.ThrowsAsync<NativeGatewayContractException>(() =>
+            client.StartAsync(s_package, "11111111111111111111111111111111", default));
+
+        Assert.Equal("Saved data requires maintenance.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("start")]
+    public async Task MalformedMaintenanceReceiptFailsClosed(string operation)
+    {
+        string command = $"gateway-service {operation}";
+        var root = JsonNode.Parse(
+            """{"ok":true,"schemaVersion":1,"command":"","integration":{"kind":"isolated-session","version":1,"gatewayLaunch":{"version":1}},"gateway":{"state":"stopped","maintenance":{"version":1,"direction":"newer","action":"repair","stores":[{"kind":"state","foundVersion":1,"supportedVersion":2}]},"launch":{"version":1,"attemptId":"11111111111111111111111111111111","disposition":"created"}}}""")!;
+        root["command"] = command;
+        var client = new NativeGatewayPackageClient((_, _, _) =>
+            Task.FromResult(new NativeGatewayCommandResult(0, root.ToJsonString())));
+
+        await Assert.ThrowsAsync<NativeGatewayContractException>(() => operation switch
+        {
+            "start" => client.StartAsync(s_package, "11111111111111111111111111111111", default),
+            _ => client.StatusAsync(s_package, default)
+        });
+    }
+
+    [Fact]
+    public async Task OlderDiagnosisWithANewerStoreDoesNotOfferMaintenanceGuidance()
+    {
+        var client = new NativeGatewayPackageClient((_, _, _) => Task.FromResult(new NativeGatewayCommandResult(1,
+            """{"ok":false,"schemaVersion":1,"command":"gateway-service status","integration":{"kind":"isolated-session","version":1},"gateway":{"state":"stopped","maintenance":{"version":1,"direction":"older","action":"repair","stores":[{"kind":"state","foundVersion":3,"supportedVersion":2}]}}}""")));
+        await Assert.ThrowsAsync<NativeGatewayContractException>(() => client.StatusAsync(s_package, default));
+    }
+
+    [Fact]
+    public async Task NonObjectMaintenanceStoreFailsClosedThroughTheLoggedContractPath()
+    {
+        var log = new RecordingLogger();
+        var client = new NativeGatewayPackageClient((_, _, _) => Task.FromResult(new NativeGatewayCommandResult(0,
+            """{"ok":true,"schemaVersion":1,"command":"gateway-service status","integration":{"kind":"isolated-session","version":1},"gateway":{"state":"stopped","maintenance":{"version":1,"direction":"older","action":"repair","stores":[1]}}}""")),
+            log);
+
+        await Assert.ThrowsAsync<NativeGatewayContractException>(() => client.StatusAsync(s_package, default));
+        Assert.Contains(log.Warnings, warning => warning.Contains("invalid maintenance receipt"));
+    }
+
+    [Theory]
+    [InlineData(1, false, "records-only", "recorded", "not-recorded", null)]
+    [InlineData(0, true, "lifecycle-busy", "unknown", "unknown", null)]
+    [InlineData(0, true, "unexpected", "recorded", "last-observed", true)]
+    [InlineData(1, false, "unexpected", "unknown", "unknown", null)]
+    [InlineData(1, true, "setup-required", "unknown", "unknown", null)]
+    [InlineData(0, true, "records-only", "unknown", "not-recorded", null)]
+    [InlineData(0, true, "records-only", "recorded", "running", true)]
+    [InlineData(0, true, "records-only", "recorded", "not-recorded", true)]
+    public async Task PassiveReadRejectsUnknownOrContradictoryResponses(
+        int exitCode, bool ok, string reason, string sessionState, string gatewayState, bool? expectedRunning)
+    {
+        var client = new NativeGatewayPackageClient((_, _, _) => Task.FromResult(new NativeGatewayCommandResult(
+            exitCode, JsonSerializer.Serialize(new
+            {
+                ok, schemaVersion = 1, command = "status",
+                integration = new { kind = "isolated-session", version = 1, gatewayRecovery = new { version = 1, passiveStatus = true } },
+                host = new { version = 1, observation = "cannot-inspect", reason, sessionState, gatewayState, expectedRunning }
+            }))));
+
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => client.GetPassiveRecoveryStatusAsync(s_package, default));
     }
 
     [Theory]

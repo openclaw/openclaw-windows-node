@@ -54,6 +54,9 @@ public sealed class CleanupStaleDistroStep : SetupStep
             // Distro not registered, but disk directory may still exist from prior crash
             if (Directory.Exists(wslDir))
             {
+                if (ctx.Config.PreserveExisting)
+                    return BuildPreservedExistingFailure(ctx, distro);
+
                 if (EnsureOrphanDirectoryCleanupAllowed(ctx, distro) is { } ownershipFailure)
                     return ownershipFailure;
 
@@ -70,6 +73,9 @@ public sealed class CleanupStaleDistroStep : SetupStep
             ctx.Logger.Decision("No stale distro found", "skip cleanup");
             return StepResult.Ok("No stale distro to clean");
         }
+
+        if (ctx.Config.PreserveExisting)
+            return BuildPreservedExistingFailure(ctx, distro);
 
         if (EnsureRegisteredDistroCleanupAllowed(
                 ctx,
@@ -147,7 +153,7 @@ public sealed class CleanupStaleDistroStep : SetupStep
             "No path-bound OpenClaw ownership marker matches the managed install path.");
     }
 
-    private static bool HasExplicitDestructiveConsent(
+    internal static bool HasExplicitDestructiveConsent(
         SetupContext ctx,
         string distroName)
         => ctx.Config.ConfirmDestructive ||
@@ -155,6 +161,15 @@ public sealed class CleanupStaleDistroStep : SetupStep
                ctx.Config.ConfirmedDestructiveDistroName,
                distroName,
                StringComparison.OrdinalIgnoreCase);
+
+    private static StepResult BuildPreservedExistingFailure(SetupContext ctx, string distroName)
+    {
+        ctx.Logger.Decision(
+            $"Existing WSL distro or data '{distroName}' appeared after setup was admitted",
+            "preserve existing data (replacement not authorized)");
+        return StepResult.Terminal(
+            $"Existing WSL distro or data for '{distroName}' appeared after setup was admitted and was preserved. Rerun setup to review the replacement.");
+    }
 
     private static StepResult BuildOwnershipFailure(
         SetupContext ctx,
@@ -165,7 +180,7 @@ public sealed class CleanupStaleDistroStep : SetupStep
             $"Existing WSL distro or data '{distroName}' is not proven app-owned: {failure}",
             "preserve existing data");
         var recovery = ctx.Config.Headless
-            ? "Rerun SetupEngine with --confirm-destructive to delete it."
+            ? "Remove it yourself, then retry; or run OpenClaw setup interactively and confirm its permanent replacement."
             : "Return to the start of OpenClaw setup and explicitly confirm its permanent replacement.";
         return StepResult.Terminal(
             $"Existing WSL distro or data for '{distroName}' is not proven to be managed by OpenClaw and was preserved. {recovery}");

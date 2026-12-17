@@ -55,6 +55,34 @@ internal static class ChatVisuals
         return null;
     }
 
+    /// <summary>
+    /// A stroked outline icon from 24-unit path data, scaled to <paramref name="size"/>.
+    /// <paramref name="style"/> names the Path style that supplies its stroke brush, unless
+    /// <paramref name="stroke"/> overrides it.
+    /// </summary>
+    internal static Element OutlineIcon(string data, string style, string automationId,
+        double size = 14, double strokeThickness = 1.75, Brush? stroke = null) =>
+        Factories.Viewbox(Factories.Path2D()
+                .StrokeThickness(strokeThickness)
+                .StrokeStartLineCap(PenLineCap.Round).StrokeEndLineCap(PenLineCap.Round)
+                .StrokeLineJoin(PenLineJoin.Round)
+                .Width(24).Height(24).Set(path =>
+                {
+                    var parsed = (Microsoft.UI.Xaml.Shapes.Path)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+                        $"<Path xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" Data=\"{data}\" />");
+                    // Geometry cannot belong to both the parsed and reconciled native Paths.
+                    var geometry = parsed.Data;
+                    parsed.Data = null;
+                    path.Data = geometry;
+                    path.Stretch = Stretch.None;
+                    path.Style = (Style)Application.Current.Resources[style];
+                    path.ClearValue(Microsoft.UI.Xaml.Shapes.Shape.StrokeProperty);
+                    if (stroke is not null)
+                        path.Stroke = stroke;
+                }))
+            .Stretch(Stretch.Uniform).Width(size).Height(size)
+            .AutomationId(automationId).AccessibilityView(Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+
     internal static void StopToolRowShimmers(FrameworkElement control)
     {
         // Reactor preview.16 tears down Expander.Content but does not visit its Header slot.
@@ -770,9 +798,6 @@ internal static class ChatVisuals
         flyout.Placement = FlyoutPlacementMode.TopEdgeAlignedLeft;
     }
 
-    internal static void StylePickerAccent(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatPickerAccentTextStyle"];
-
     internal static void StylePickerValue(TextBlock text) =>
         text.Style = (Style)Application.Current.Resources["ChatPickerValueTextStyle"];
 
@@ -888,13 +913,6 @@ internal static class ChatVisuals
 
     internal static void StyleFlyoutCaption(TextBlock text) =>
         text.Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
-
-    // A ThemeRef foreground replaces the element Style, so secondary flyout text carries its brush in its style.
-    internal static void StyleFlyoutSecondaryBody(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatFlyoutSecondaryBodyTextStyle"];
-
-    internal static void StyleFlyoutSecondaryCaption(TextBlock text) =>
-        text.Style = (Style)Application.Current.Resources["ChatFlyoutSecondaryCaptionTextStyle"];
 
     private static readonly ConditionalWeakTable<FrameworkElement, SizeChangedEventHandler> Observers = new();
 

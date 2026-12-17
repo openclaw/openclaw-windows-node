@@ -194,6 +194,10 @@ public class SettingsManager
     public bool ShowChatToolCalls { get => _data.ShowChatToolCalls; set => _data = _data with { ShowChatToolCalls = value }; }
     /// <summary>Show supplied assistant reasoning in the chat timeline.</summary>
     public bool ShowChatThinking { get => _data.ShowChatThinking; set => _data = _data with { ShowChatThinking = value }; }
+    /// <summary>Open chat web links outside Companion instead of in the Gateway-scoped browser panel.</summary>
+    public bool OpenChatLinksExternally { get => _data.OpenChatLinksExternally; set => _data = _data with { OpenChatLinksExternally = value }; }
+    /// <summary>Opt in to fetching passive previews for links hovered in chat.</summary>
+    public bool ShowChatLinkPreviews { get => _data.ShowChatLinkPreviews; set => _data = _data with { ShowChatLinkPreviews = value }; }
     /// <summary>Play audio feedback chimes on listen start/stop.</summary>
     public bool VoiceAudioFeedback { get => _data.VoiceAudioFeedback; set => _data = _data with { VoiceAudioFeedback = value }; }
     public bool NodeTtsEnabled { get => _data.NodeTtsEnabled; set => _data = _data with { NodeTtsEnabled = value }; }

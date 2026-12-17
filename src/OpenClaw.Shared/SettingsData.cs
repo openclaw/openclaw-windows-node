@@ -105,6 +105,10 @@ public record class SettingsData
     public bool ShowChatToolCalls { get; set; } = true;
     /// <summary>Show supplied assistant reasoning in the chat timeline (web <c>chatShowThinking</c>).</summary>
     public bool ShowChatThinking { get; set; } = true;
+    /// <summary>Open ordinary chat web links outside Companion instead of in its Gateway-scoped browser panel.</summary>
+    public bool OpenChatLinksExternally { get; set; }
+    /// <summary>Opt in to fetching passive previews for links hovered in chat.</summary>
+    public bool ShowChatLinkPreviews { get; set; }
     /// <summary>Play audio feedback chimes on listen start/stop.</summary>
     public bool VoiceAudioFeedback { get; set; } = true;
     public bool NodeTtsEnabled { get; set; } = false;

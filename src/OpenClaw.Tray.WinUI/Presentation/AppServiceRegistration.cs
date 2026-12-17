@@ -47,6 +47,7 @@ internal static class AppServiceRegistration
         services.AddSingleton(context.Settings);
         services.AddSingleton(context.ExecApprovalsStore);
         services.AddSingleton(context.PermissionsRuntimeHost);
+        services.AddSingleton(context.SessionEnding);
         if (context.LocalAiRuntime is not null)
             services.AddSingleton(context.LocalAiRuntime);
         if (context.LocalAiModelSwitcher is not null)

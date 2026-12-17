@@ -23,6 +23,10 @@ internal sealed class ChatDashboardBinding
 {
     private App? _app;
     private AppState? _appState;
+    private string? _availabilitySessionKey;
+    private bool _hasBoardContent;
+    private IBoardGatewayClient? _availabilityClient;
+    private int _availabilityConnectionRevision = -1;
 
     internal ChatDashboardBinding(DispatcherQueue dispatcher)
     {
@@ -37,6 +41,11 @@ internal sealed class ChatDashboardBinding
     }
 
     internal DashboardsPageState View { get; }
+
+    internal event Action? DashboardAvailabilityChanged;
+
+    internal bool HasBoardContentFor(string sessionKey) =>
+        string.Equals(_availabilitySessionKey, sessionKey, StringComparison.Ordinal) && _hasBoardContent;
 
     /// <summary>Session whose dashboard should open beside chat once that session is shown.</summary>
     internal string? PendingOpen { get; private set; }
@@ -74,13 +83,26 @@ internal sealed class ChatDashboardBinding
     internal Action Watch(ChatConversationPanelState panels, BoardSessionTarget target)
     {
         if (View.Client is not { } client || !View.Connected || !BoardAccessPolicy.CanRead(client))
+        {
+            _availabilityClient = null;
+            _availabilityConnectionRevision = View.ConnectionRevision;
+            ReportBoardAvailability(target.SessionKey, false);
             return static () => { };
+        }
+        if (!ReferenceEquals(_availabilityClient, client)
+            || _availabilityConnectionRevision != View.ConnectionRevision
+            || !string.Equals(_availabilitySessionKey, target.SessionKey, StringComparison.Ordinal))
+        {
+            _availabilityClient = client;
+            _availabilityConnectionRevision = View.ConnectionRevision;
+            ReportBoardAvailability(target.SessionKey, false);
+        }
         var current = true;
         var probing = false;
         var stale = false;
         void Probe()
         {
-            if (!current || !panels.CanRevealDashboard(target.SessionKey)) return;
+            if (!current) return;
             if (probing)
             {
                 // A change during an in-flight read may postdate its snapshot.
@@ -105,7 +127,9 @@ internal sealed class ChatDashboardBinding
             View.Post(() =>
             {
                 probing = false;
-                if (current && hasContent) panels.RevealDashboard(target);
+                if (!current) return;
+                ReportBoardAvailability(target.SessionKey, hasContent);
+                if (hasContent && panels.CanRevealDashboard(target.SessionKey)) panels.RevealDashboard(target);
                 else if (stale) Probe();
             });
         }
@@ -124,6 +148,16 @@ internal sealed class ChatDashboardBinding
 
     internal static bool HasContent(BoardSnapshot board) =>
         !board.Tabs.IsDefaultOrEmpty || !board.Widgets.IsDefaultOrEmpty;
+
+    private void ReportBoardAvailability(string sessionKey, bool hasContent)
+    {
+        if (string.Equals(_availabilitySessionKey, sessionKey, StringComparison.Ordinal)
+            && _hasBoardContent == hasContent)
+            return;
+        _availabilitySessionKey = sessionKey;
+        _hasBoardContent = hasContent;
+        DashboardAvailabilityChanged?.Invoke();
+    }
 
     internal void Attach(App app)
     {

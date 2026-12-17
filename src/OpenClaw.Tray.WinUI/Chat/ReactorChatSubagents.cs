@@ -13,7 +13,10 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace OpenClawTray.Chat;
 
-internal sealed record ReactorChatSubagentsProps(IReadOnlyList<ChatThread> Children, ChatConversationPanelState Panels);
+internal sealed record ReactorChatSubagentsProps(
+    IReadOnlyList<ChatThread> Children,
+    ChatConversationPanelState Panels,
+    bool IsIncomplete = false);
 
 /// <summary>Running and finished subagents with status, current activity and elapsed time.</summary>
 internal sealed class ReactorChatSubagents : Component<ReactorChatSubagentsProps>
@@ -58,6 +61,13 @@ internal sealed class ReactorChatSubagents : Component<ReactorChatSubagentsProps
             : VStack(ChatVisuals.BlockGap,
                 Group("Running", L("Chat_Subagents_Running", "Running"), summary.Running),
                 Group("Finished", L("Chat_Run_Finished", "Finished"), summary.Finished));
+        if (Props.IsIncomplete)
+        {
+            content = VStack(ChatVisuals.CompactGap, content,
+                TextBlock(L("Chat_SessionDetails_ChildRosterPartial", "Some subagents may not be shown."))
+                    .TextWrapping(TextWrapping.Wrap).Set(ChatVisuals.StyleSecondaryText)
+                    .Margin(ChatVisuals.DetailHorizontalInset));
+        }
         return Border(ScrollViewer(content.Margin(ChatVisuals.BlockGap))
                 .Set(scroll => scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled)
                 .AutomationId("ChatSubagentsList"))

@@ -68,6 +68,7 @@ public sealed class GatewayFixtureUpgradeTests
             var identityHashes = before.Keys.ToDictionary(id => id, id => IdentityHash(run, id));
             var activeId = ReadActiveId(run);
             Assert.Equal(run.Profile.GatewayId, activeId);
+            var linkSettingsBefore = ChatLinkSettings.ToDictionary(name => name, name => ReadPersistedBool(run, name));
             await run.WriteReportAsync("stable-profile-persisted");
             File.Copy(Path.Combine(run.ArtifactsDirectory, "run.json"), Path.Combine(run.ArtifactsDirectory, "stable-run.json"));
 
@@ -87,6 +88,12 @@ public sealed class GatewayFixtureUpgradeTests
                 Assert.Equal(identityHashes[id], IdentityHash(run, id));
             }
             await AssertPreferencesAsync(run);
+            // Any set makes the candidate save its full settings model. Link settings absent from
+            // the released profile must persist as their documented defaults (both false).
+            await run.InvokeAsync("app.settings.set", new { name = "NotifyInfo", value = "false" });
+            var linkSettingsAfter = ChatLinkSettings.ToDictionary(name => name, name => ReadPersistedBool(run, name));
+            foreach (var name in ChatLinkSettings)
+                Assert.Equal(linkSettingsBefore[name] ?? false, linkSettingsAfter[name]);
             Assert.Empty(run.Gateway.UnexpectedRequests);
             await File.WriteAllTextAsync(Path.Combine(run.ArtifactsDirectory, "profile-compatibility.json"),
                 JsonSerializer.Serialize(new
@@ -95,6 +102,7 @@ public sealed class GatewayFixtureUpgradeTests
                     stableAppSha256 = FileHash(stableApp), candidateAppSha256 = FileHash(candidateApp),
                     preservedPreferences = new { NotifyInfo = false, NotifyHealth = false,
                         EnableMcpServer = true, EnableNodeMode = false, AutoStart = false },
+                    linkSettingsBefore, linkSettingsAfter,
                     boundary = "Released portable app persistence -> candidate startup in the same isolated profile. Not installer, Store, native Gateway or WSL runtime proof."
                 }, new JsonSerializerOptions { WriteIndented = true }));
             await run.WriteReportAsync("passed");
@@ -115,6 +123,14 @@ public sealed class GatewayFixtureUpgradeTests
         Assert.False(persisted.RootElement.GetProperty("NotifyInfo").GetBoolean());
         Assert.False(persisted.RootElement.GetProperty("NotifyHealth").GetBoolean());
         Assert.Equal(run.Gateway.Endpoint.AbsoluteUri, persisted.RootElement.GetProperty("GatewayUrl").GetString());
+    }
+
+    private static readonly string[] ChatLinkSettings = ["OpenChatLinksExternally", "ShowChatLinkPreviews"];
+
+    private static bool? ReadPersistedBool(GatewayFixtureRun run, string name)
+    {
+        using var persisted = JsonDocument.Parse(File.ReadAllText(Path.Combine(run.Profile.DataDirectory, "settings.json")));
+        return persisted.RootElement.TryGetProperty(name, out var value) ? value.GetBoolean() : null;
     }
 
     private static Dictionary<string, JsonObject> ReadRecords(GatewayFixtureRun run) =>

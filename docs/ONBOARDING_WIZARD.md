@@ -629,9 +629,12 @@ last package status) and offers recovery actions:
 - **Collect Gateway diagnostics** runs `clawctl collect-logs --json` and reveals the
   package's redacted diagnostics ZIP.
 - **Open terminal** opens `clawctl pwsh` inside the isolated Gateway.
-- **View setup log** reveals `Logs\Setup\native-setup-<utc>.jsonl` under the Companion
-  data folder. It records setup steps, sanitized package commands and the runtime's
-  startup timeline, and the Debug page diagnostics bundle includes it.
+- **Open log file**, inside **Detailed activity**, selects this run's
+  `native-setup-<utc>.jsonl` in File Explorer. By default the file is in
+  `%APPDATA%\OpenClawTray\Logs\Setup`; see [Local setup fails](SETUP.md#local-setup-fails)
+  for Dev, isolated and MSIX locations. It records setup steps, sanitized package
+  commands and the runtime's startup timeline, and the Debug page diagnostics
+  bundle includes it.
 
 The timeout guidance names the override variable. **Retry setup** reruns the full flow.
 

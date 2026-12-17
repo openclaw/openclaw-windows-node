@@ -188,6 +188,7 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
                 ("Nightcap",Rgb(168,199,232),foreground), ("Band",Rgb(120,163,207),foreground),
                 ("CapOutline",Color.FromArgb(179,72,108,146),background),
                 ("GradCap",Rgb(28,31,38),foreground), ("GradOutline",Color.FromArgb(191,0,0,0),background),
+                ("SantaHat",Rgb(196,43,48),foreground), ("SantaTrim",Rgb(255,249,240),background),
                 ("Sweat",Rgb(128,212,255),highlight),
             }) Brush(name).Color = highContrast ? system : color;
         }
@@ -272,10 +273,15 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
             Bind(hat, "Offset", "Vector3(0,-14*(1-Clamp(m.Hat,0,1)),0)");
             Path(hat, new(45, 15), p => { p.AddCubicBezier(new(47, 7), new(54, 3), new(60, 3)); p.AddCubicBezier(new(66, 3), new(73, 7), new(75, 15)); }, Brush("Hat"), outline: Brush("HatOutline"));
             Rectangle(hat, new(41, 14), new(38, 5), Brush("Amber"), Brush("HatOutline"));
-            var night = Group(_body); var grad = Group(_body);
-            foreach (var (visual, accessory) in new[] { (night, 1), (grad, 2) })
+            var night = Group(_body); var grad = Group(_body); var santa = Group(_body);
+            foreach (var (visual, accessory) in new[]
             {
-                Bind(visual, "Opacity", $"((input.HardHat>0) || (input.Accessory!={accessory})) ? 0 : input.AccessoryEntrance");
+                (night, OnboardingMascotAccessory.Nightcap),
+                (grad, OnboardingMascotAccessory.GradCap),
+                (santa, OnboardingMascotAccessory.SantaHat),
+            })
+            {
+                Bind(visual, "Opacity", $"((input.HardHat>0) || (input.Accessory!={(int)accessory})) ? 0 : input.AccessoryEntrance");
                 Bind(visual, "Offset", "Vector3(0,-14*(1-input.AccessoryEntrance),0)");
             }
             Path(night, new(47, 14), p => { p.AddCubicBezier(new(53, 1), new(70, 0), new(86, 8)); p.AddCubicBezier(new(82, 11), new(77, 13), new(72, 14)); }, Brush("Nightcap"), outline: Brush("CapOutline"));
@@ -288,6 +294,21 @@ internal sealed class OnboardingMascotVisual(bool light, bool highContrast) : IA
             Path(tassel, new(60, 8), p => p.AddLine(new(72, 14)), Brush("Amber"), stroke: 1.2f);
             Ellipse(tassel, new(72, 14), new(2), Brush("Amber"));
             Ellipse(grad, new(60, 8), new(1.5f), Brush("Amber"));
+            Path(santa, new(41, 16), p =>
+            {
+                p.AddCubicBezier(new(44, 7), new(51, 1), new(61, 1));
+                p.AddCubicBezier(new(73, 1), new(85, 5), new(88, 14));
+                p.AddCubicBezier(new(82, 14), new(80, 9), new(75, 9));
+                p.AddCubicBezier(new(69, 9), new(73, 15), new(77, 17));
+            }, Brush("SantaHat"));
+            Path(santa, new(42, 13), p =>
+            {
+                p.AddCubicBezier(new(52, 12), new(67, 12), new(77, 13));
+                p.AddCubicBezier(new(82, 13), new(82, 21), new(77, 21));
+                p.AddCubicBezier(new(67, 20), new(52, 20), new(42, 21));
+                p.AddCubicBezier(new(37, 21), new(37, 13), new(42, 13));
+            }, Brush("SantaTrim"));
+            Ellipse(santa, new(88, 14), new(4.5f), Brush("SantaTrim"));
         }
 
         private void AddParticles()

@@ -31,6 +31,31 @@ public sealed class SessionsHubTests
         Assert.False(parameters.ContainsKey("archived"));
     }
 
+    [Fact]
+    public void Query_ScopesDirectChildPagingToTheRequestedParent()
+    {
+        var parameters = new SessionListQuery
+        {
+            AgentId = " research ",
+            SpawnedBy = " agent:research:parent ",
+            IncludeGlobal = false,
+            Limit = 100,
+            Offset = 100,
+        }.ToParameters(includePageSource: false);
+
+        Assert.Equal("research", parameters["agentId"]);
+        Assert.Equal("agent:research:parent", parameters["spawnedBy"]);
+        Assert.Equal(false, parameters["includeGlobal"]);
+        Assert.Equal(false, parameters["includeUnknown"]);
+        Assert.Equal(100, parameters["limit"]);
+        Assert.Equal(100, parameters["offset"]);
+        // Like the web child roster: active children only, without Sessions page attribution.
+        Assert.False(parameters.ContainsKey("archived"));
+        Assert.False(parameters.ContainsKey("source"));
+        Assert.False(parameters.ContainsKey("excludeDock"));
+        Assert.False(new SessionListQuery().ToParameters().ContainsKey("spawnedBy"));
+    }
+
     [Theory]
     [InlineData(SessionArchiveFilter.Archived, true)]
     [InlineData(SessionArchiveFilter.All, "all")]
@@ -88,6 +113,7 @@ public sealed class SessionsHubTests
 
         Assert.Equal(120, page.TotalCount);
         Assert.True(page.HasMore);
+        Assert.True(page.HasPagingMetadata);
         Assert.Equal(50, page.NextOffset);
         var row = Assert.Single(page.Sessions);
         Assert.Equal("direct", row.Kind);

@@ -54,6 +54,22 @@ public sealed class E2ESetupFixture : IAsyncLifetime
     private MirroredWslPortLease? _gatewayPortLease;
     private readonly Dictionary<string, string> _trayEnvironment = new(StringComparer.Ordinal);
     private Process? _trayProcess;
+    private static readonly TimeSpan SetupTargetReleasePollInterval = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// Hang guard for a tray that outlives its kill: the uninstall needs the shared setup-target
+    /// lease released. Overridable so a loaded runner is not failed by a slow process teardown.
+    /// </summary>
+    private static readonly TimeSpan SetupTargetReleaseTimeout = ResolveSetupTargetReleaseTimeout();
+
+    private static TimeSpan ResolveSetupTargetReleaseTimeout()
+    {
+        var raw = Environment.GetEnvironmentVariable("OPENCLAW_E2E_SETUP_TARGET_RELEASE_TIMEOUT_SECONDS");
+        return int.TryParse(raw, out var seconds) && seconds is > 0 and <= 300
+            ? TimeSpan.FromSeconds(seconds)
+            : TimeSpan.FromSeconds(20);
+    }
+
     public E2ESetupFixture()
         : this(settingsPatch: null)
     {
@@ -236,16 +252,21 @@ public sealed class E2ESetupFixture : IAsyncLifetime
     {
         Log("Teardown starting...");
 
+        Environment.SetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR", DataDir);
+        Environment.SetEnvironmentVariable("OPENCLAW_TRAY_APPDATA_DIR", RoamingAppDataRoot);
+        Environment.SetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR", LocalAppDataRoot);
+
         // 1-2. Dispose MCP client and stop the exact proof-owned tray.
         await StopTrayAsync();
+
+        // The tray holds the shared setup-target lease for its lifetime and the uninstall below
+        // opens that same target exclusively. Wait for the killed tray to release it instead of
+        // racing the process teardown.
+        await WaitForSetupTargetReleaseAsync();
 
         // 3. Uninstall via CLI
         Log("Running SetupEngine CLI uninstall...");
         var uninstallLogPath = Path.Combine(ArtifactDir, "uninstall-engine.jsonl");
-
-        Environment.SetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR", DataDir);
-        Environment.SetEnvironmentVariable("OPENCLAW_TRAY_APPDATA_DIR", RoamingAppDataRoot);
-        Environment.SetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR", LocalAppDataRoot);
 
         await UninstallAndRemoveOwnedRootsAsync(
             () => Program.Main(BuildUninstallArguments(_configPath, _distroName, uninstallLogPath)),
@@ -345,6 +366,70 @@ public sealed class E2ESetupFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Blocks until the shared setup-target lease is free. A tray killed a moment ago may still
+    /// own it while its process tears down, and the uninstall below opens that target exclusively.
+    /// </summary>
+    private async Task WaitForSetupTargetReleaseAsync()
+    {
+        var leasePath = SetupTargetLease.GetLeasePath(SetupContext.ResolveLocalDataDir());
+        var deadline = DateTime.UtcNow + SetupTargetReleaseTimeout;
+        var probes = 0;
+        do
+        {
+            probes++;
+            if (TryOpenSetupTargetExclusively(leasePath))
+            {
+                if (probes > 1)
+                    Log($"Waited {probes * SetupTargetReleasePollInterval.TotalMilliseconds:0}ms for the killed tray to release the shared setup target.");
+                return;
+            }
+
+            // Bounds the check rate for an observable condition, not a fixed settle delay.
+            await Task.Delay(SetupTargetReleasePollInterval); // test-timing-exception: polls the setup-target lease and exits as soon as the killed tray releases it
+        }
+        while (DateTime.UtcNow < deadline);
+
+        Log($"Warning: the shared setup target '{leasePath}' is still held after " +
+            $"{SetupTargetReleaseTimeout.TotalSeconds:0}s; OpenClaw processes: {DescribeOpenClawProcesses()}");
+    }
+
+    private static bool TryOpenSetupTargetExclusively(string leasePath)
+    {
+        try
+        {
+            using var probe = new FileStream(
+                leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static string DescribeOpenClawProcesses()
+    {
+        var names = new[] { "OpenClaw.Tray.WinUI", "OpenClaw.SetupEngine", "wsl" };
+        var parts = new List<string>();
+        foreach (var name in names)
+        {
+            foreach (var process in Process.GetProcessesByName(name))
+            {
+                using (process)
+                    parts.Add($"{name}({process.Id},started={FormatProcessStartTime(process)})");
+            }
+        }
+
+        return parts.Count == 0 ? "<none>" : string.Join(", ", parts);
+    }
+
+    private static string FormatProcessStartTime(Process process)
+    {
+        try { return process.StartTime.ToUniversalTime().ToString("O"); }
+        catch (Exception) { return "unknown"; }
+    }
+
     public async Task StartTrayAsync(bool waitForConnection = true)
     {
         if (_trayProcess is { HasExited: false })
@@ -424,16 +509,11 @@ public sealed class E2ESetupFixture : IAsyncLifetime
                 start = MirroredWslPortLease.CandidateRangeStart,
                 end = MirroredWslPortLease.CandidateRangeEnd,
             },
-            windowsDynamicTcpRanges = lease.WindowsPortState.DynamicRanges.Select(range => new
+            windowsDynamicTcpRange = new
             {
-                start = range.Start,
-                end = range.End,
-            }),
-            windowsExcludedTcpRanges = lease.WindowsPortState.ExcludedRanges.Select(range => new
-            {
-                start = range.Start,
-                end = range.End,
-            }),
+                start = lease.WindowsDynamicRange.Start,
+                end = lease.WindowsDynamicRange.End,
+            },
             selectionChecks = new[]
             {
                 "outside-windows-dynamic-range",
@@ -871,7 +951,12 @@ public sealed class E2ESetupFixture : IAsyncLifetime
 
             if (File.Exists(logPath))
             {
-                var lines = await File.ReadAllLinesAsync(logPath);
+                using var stream = File.Open(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var lines = new List<string>();
+                while (await reader.ReadLineAsync() is { } line)
+                    lines.Add(line);
+
                 lastLogTail = string.Join(Environment.NewLine, lines.TakeLast(20));
                 var match = lines.LastOrDefault(line =>
                     line.Contains(expectedStarted, StringComparison.Ordinal) ||

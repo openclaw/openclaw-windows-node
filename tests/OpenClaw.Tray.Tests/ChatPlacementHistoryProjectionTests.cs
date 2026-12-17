@@ -26,6 +26,36 @@ public sealed class ChatPlacementHistoryProjectionTests
         Assert.Null(threads[2].CurrentActivity);
     }
 
+    [Fact]
+    public void Project_CopiesOnlyTheReportedWorktreeAsKnownDetails()
+    {
+        var snapshot = ChatSnapshotProjector.Project(Input(ConnectionStatus.Connected) with
+        {
+            Sessions =
+            [
+                new()
+                {
+                    Key = "main",
+                    Worktree = new SessionWorktreeInfo
+                    {
+                        RepoRoot = @"D:\projects\repo",
+                        Branch = "feature/session-details",
+                    },
+                    ExecNode = "runner-7",
+                },
+                new() { Key = "node-only", ExecNode = "runner-7" },
+            ],
+        });
+
+        var main = snapshot.Threads.Single(thread => thread.Id == "main");
+        Assert.Equal(@"D:\projects\repo", main.Repository);
+        Assert.Equal("feature/session-details", main.Branch);
+        Assert.Null(main.HostName);
+        Assert.True(ChatSessionDetailsPresentation.HasEnvironment(main));
+        // Like the web, an execution node alone cannot tell the Gateway host from another computer.
+        Assert.False(ChatSessionDetailsPresentation.HasEnvironment(snapshot.Threads.Single(thread => thread.Id == "node-only")));
+    }
+
     [Theory]
     [InlineData(null, "Paused")]
     [InlineData(1, "Background")]

@@ -243,6 +243,22 @@ public sealed class CronModelTests
     }
 
     [Fact]
+    public void ListQuery_SendsExactSessionScopeWithoutChangingGlobalQueries()
+    {
+        var scoped = new CronListQuery
+        {
+            SessionKey = "agent:main:task",
+            SessionAgentId = "main",
+            Limit = 25,
+        }.ToParameters();
+
+        Assert.Equal("agent:main:task", scoped["sessionKey"]!.GetValue<string>());
+        Assert.Equal("main", scoped["sessionAgentId"]!.GetValue<string>());
+        Assert.False(new CronListQuery().ToParameters().ContainsKey("sessionKey"));
+        Assert.False(new CronListQuery().ToParameters().ContainsKey("sessionAgentId"));
+    }
+
+    [Fact]
     public void RunsQuery_ScopesExactJobsByIdAndOverviewsByAgent()
     {
         var job = new CronRunsQuery { JobId = "a", AgentId = "main", Statuses = ["error"], OldestFirst = true }.ToParameters();
