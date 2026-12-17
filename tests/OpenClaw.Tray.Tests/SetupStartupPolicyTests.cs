@@ -27,8 +27,10 @@ public sealed class SetupStartupPolicyTests
     }
 
     [Theory]
-    [InlineData(StartupTaskInspection.Different, true, true, true)]
+    [InlineData(StartupTaskInspection.Different, null, true, true)]
+    [InlineData(StartupTaskInspection.Different, null, false, false)]
     [InlineData(StartupTaskInspection.ExpectedEnabled, true, true, true)]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, true, false, true)]
     [InlineData(StartupTaskInspection.Absent, false, false, false)]
     [InlineData(StartupTaskInspection.Unknown, null, false, false)] // No answer: the Off request stands.
     [InlineData(null, null, false, false)] // The query threw.

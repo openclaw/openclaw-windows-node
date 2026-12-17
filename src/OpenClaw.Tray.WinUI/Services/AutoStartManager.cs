@@ -41,8 +41,11 @@ public static class AutoStartManager
             || InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName);
     }
 
-    // True when Windows confirms the Run value or logon task, false when it confirms both
-    // are gone, and null when it cannot answer.
+    // Unlike a name-only lookup, the strict executable check distinguishes our
+    // enabled logon task from a disabled task that still needs removal.
+    private static StartupTaskInspection InspectUnpackagedTask() =>
+        WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, Environment.ProcessPath);
+
     private static bool? IsUnpackagedRegistrationPresent()
     {
         // GetValue returns null on query errors too, so read the status instead.
@@ -53,7 +56,7 @@ public static class AutoStartManager
         StartupTaskInspection? task;
         try
         {
-            task = WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null);
+            task = InspectUnpackagedTask();
         }
         catch (Exception ex)
         {
@@ -156,10 +159,9 @@ public static class AutoStartManager
     /// policy. Unpackaged builds read the registry, scheduled task and installer Startup
     /// shortcut directly after a failed On. A failed Off stays Off when the logon task
     /// and Run key are gone, even if the installer shortcut survived, so a later save
-    /// retries that shortcut and does not register a task. A task or Run key that is
-    /// still present stays On, so Settings does not show Off while Windows still starts
-    /// the app. Turning the toggle off again retries removal. When Windows cannot say
-    /// whether either survived, the requested value stands.
+    /// retries that shortcut and does not register a task. Only an enabled matching
+    /// task or a surviving Run value restores On. A disabled or unverified task
+    /// still prevents confirmation, but is not a reason to re-enable startup.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {
@@ -175,7 +177,8 @@ public static class AutoStartManager
                 var enabled = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
                     requested,
                     IsUnpackagedRegistrationPresent,
-                    () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName));
+                    () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName),
+                    failure);
                 if (!requested && enabled)
                     Logger.Warn($"Windows startup is still registered. Turn Start with Windows off again to retry removal: {failure.Message}");
                 else if (!requested)
@@ -249,7 +252,7 @@ public static class AutoStartManager
             var taskName = AppIdentity.StartupTaskName;
             AutoStartSettingsApplier.DisableUnpackaged(
                 () => WindowsStartupTaskRegistration.Unregister(taskName),
-                () => WindowsStartupTaskRegistration.InspectStrict(taskName, null),
+                InspectUnpackagedTask,
                 QueryUnpackagedRunValue, StartupDirectory, AppIdentity.DisplayName);
             Logger.Info("Auto-start disabled");
             return;

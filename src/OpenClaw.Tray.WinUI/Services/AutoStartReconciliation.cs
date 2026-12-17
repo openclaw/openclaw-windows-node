@@ -41,6 +41,9 @@ internal sealed class AutoStartRefusedException : InvalidOperationException
     /// Transient non-answers and fixture refusals must stay retryable.
     /// </summary>
     public bool IsDurable { get; }
+
+    // A later failed query must not erase positive evidence from the removal attempt.
+    internal bool UnpackagedStartupConfirmed { get; init; }
 }
 
 /// <summary>

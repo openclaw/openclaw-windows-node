@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using OpenClaw.Shared;
+using OpenClaw.Tray.Tests.Presentation;
+using OpenClawTray.Presentation;
 using OpenClawTray.Services;
 
 namespace OpenClaw.Tray.Tests;
@@ -272,6 +274,56 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, 2, false)] // Disabled task, no Run value.
+    [InlineData(false, 5, false)] // An unreadable Run value is not evidence of startup.
+    [InlineData(false, 0, true)]  // A separate Run value survived.
+    [InlineData(true, 2, true)]   // The enabled task survived.
+    public async Task RefusedOff_LaterSaveOnlyEnablesConfirmedStartup(bool enabled, int runStatus, bool expected)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        using var store = new SettingsStore(settings, dispatcher);
+        var origin = store.CreateOrigin();
+        store.Update(origin, edit => edit.AutoStart = false);
+        var path = WriteShortcut();
+        var exe = Path.Combine(temp.Path, "Companion.exe");
+        var task = new StartupTaskDescription(enabled, "\\" + Name, exe, "--background", "", "S-1-5-21-123", true);
+        StartupTaskInspection Inspect() => WindowsStartupTaskRegistration.MatchesExpectedTask(
+            task, Name, exe, task.PrincipalSid) ? StartupTaskInspection.ExpectedEnabled : StartupTaskInspection.Different;
+
+        var failure = Assert.Throws<AutoStartRefusedException>(() =>
+            AutoStartSettingsApplier.DisableUnpackaged(() => { }, Inspect, () => runStatus, _startupDirectory, Name));
+        Assert.False(File.Exists(path));
+        var stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false,
+            () => SetupStartupPolicy.TaskRegistration(Inspect()), ShortcutExists, failure);
+        store.Update(origin, edit => edit.AutoStart = stored);
+        store.Update(origin, edit => edit.NotifyBuild = !settings.NotifyBuild);
+
+        var reloaded = new SettingsManager(temp.Path);
+        using var gate = new SemaphoreSlim(1, 1);
+        var writes = new List<bool>();
+        await AutoStartSettingsApplier.ApplyLatestAsync(gate, () => reloaded.AutoStart, value =>
+        {
+            writes.Add(value);
+            return Task.CompletedTask;
+        });
+        Assert.Equal(expected, Assert.Single(writes));
+    }
+
+    [Theory]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, 2)]
+    [InlineData(StartupTaskInspection.Absent, 0)]
+    public void RefusedOff_ConfirmedSurvivorDoesNotDependOnASecondQuery(StartupTaskInspection task, int runStatus)
+    {
+        var failure = Assert.Throws<AutoStartRefusedException>(() =>
+            AutoStartSettingsApplier.DisableUnpackaged(() => { }, () => task, () => runStatus, _startupDirectory, Name));
+
+        Assert.True(SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false,
+            () => throw new COMException("Second query unavailable"), ShortcutExists, failure));
+    }
+
+    [Theory]
     [InlineData(StartupTaskInspection.Unknown, 2)]
     [InlineData(StartupTaskInspection.Different, 2)]
     [InlineData(StartupTaskInspection.Absent, 0)] // Value still present.
@@ -327,20 +379,21 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         var settings = MethodBody(source, "private static void SetUnpackagedAutoStart(bool enable)");
         var beforeBestEffort = settings.ReplaceLineEndings("\n").Split("\n        try", 2)[0];
         Assert.Contains("WindowsStartupTaskRegistration.Unregister(taskName)", beforeBestEffort);
-        Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(taskName, null)", beforeBestEffort);
+        Assert.Contains("InspectUnpackagedTask,", beforeBestEffort);
+        Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, Environment.ProcessPath)", source);
         Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", beforeBestEffort);
 
         // Display read-back must see a surviving shortcut.
         Assert.Contains("InstallerStartupShortcut.Exists(",
             MethodBody(source, "public static bool IsAutoStartEnabled()"));
 
-        // A failed Off stores On only when Windows confirms the logon task or Run key survived.
+        // A failed Off stores On only for a confirmed enabled task or a surviving Run value.
         var failed = MethodBody(source, "public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)");
         Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(\n                    requested,\n                    IsUnpackagedRegistrationPresent,",
             failed.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("IsAutoStartEnabled", failed);
         var present = MethodBody(source, "private static bool? IsUnpackagedRegistrationPresent()");
-        Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, null)", present);
+        Assert.Contains("InspectUnpackagedTask()", present);
         Assert.Contains("SetupStartupPolicy.TaskRegistration(task)", present);
         Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", present);
         // Any inspection failure is no answer; an exception must not escape ApplyAutoStart's recovery.

@@ -51,10 +51,9 @@ internal static class SetupStartupPolicy
         return false;
     }
 
-    // registrationExists is true when Windows confirms a logon task or Run value, false
-    // when it confirms both are gone, and null when it cannot answer.
-    // A task or Run value that is still present is On: Settings must not show Off while
-    // Windows still starts the app. Turning the toggle off again retries removal.
+    // Only a confirmed enabled task or a surviving Run value may turn Off back to On.
+    // A disabled or mismatched task blocks successful removal but must not cause
+    // the next unrelated settings save to register startup.
     // A failed Off stays Off when the logon task and Run value are gone, even if the
     // installer shortcut survived. Storing On in that case would register a task on
     // the next settings save and stop launch reconciliation from retrying the shortcut.
@@ -62,22 +61,28 @@ internal static class SetupStartupPolicy
     // overwrite the user's intent, so the next save retries removal instead of
     // registering startup again.
     public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool?> registrationExists,
-        Func<bool> shortcutExists) => registrationExists() switch
+        Func<bool> shortcutExists, Exception? failure = null)
+    {
+        if (failure is AutoStartRefusedException { UnpackagedStartupConfirmed: true })
+            return true;
+
+        return registrationExists() switch
         {
             true => true,
             null => requested,
             false => requested && shortcutExists(),
         };
+    }
 
     /// <summary>
-    /// Reads a strict task inspection: Absent is confirmed absence, Unknown or a failed
-    /// query (null) is no answer, and any task found is present.
+    /// Only an exact enabled task proves startup. Different includes disabled tasks;
+    /// it proves neither that the app will launch nor that the task was removed.
     /// </summary>
     public static bool? TaskRegistration(StartupTaskInspection? inspection) => inspection switch
     {
         StartupTaskInspection.Absent => false,
-        null or StartupTaskInspection.Unknown => null,
-        _ => true,
+        StartupTaskInspection.ExpectedEnabled => true,
+        _ => null,
     };
 
     /// <summary>
