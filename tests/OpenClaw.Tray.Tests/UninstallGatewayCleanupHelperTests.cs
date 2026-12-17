@@ -187,6 +187,54 @@ public sealed class UninstallGatewayCleanupHelperTests
             ReadLines(stdout));
     }
 
+    [Fact]
+    public async Task DiagnosticPaths_StayOutOfCustomInstallRoot_AndKeepCallerLogPath()
+    {
+        using var temp = new TempDirectory("uninstall-gateway-");
+        File.WriteAllText(temp.Combine("pre-existing.txt"), "keep");
+
+        var stdout = await UninstallScriptHost.RunAsync(
+            temp,
+            [
+                "Resolve-LocalDataDir", "Test-GeneratedDataRoot", "Get-UninstallDiagnosticDir",
+                "Initialize-UninstallDiagnosticPaths", "Write-GatewayLog", "Write-GatewayResult",
+            ],
+            """
+            $DataDirectoryName = 'OpenClawTray'
+            $localRoot = Join-Path $AppRoot 'local-root'
+            $env:OPENCLAW_TRAY_LOCALAPPDATA_DIR = $localRoot
+            Remove-Item Env:OPENCLAW_TRAY_LOCAL_DATA_DIR -ErrorAction SilentlyContinue
+            $generated = Join-Path $localRoot $DataDirectoryName
+            $preset = $wslLogPath
+            Write-GatewayLog 'preset-log'
+            if ($wslLogPath -ne $preset) { throw "caller log path changed: $wslLogPath" }
+            if (-not (Test-Path -LiteralPath $preset)) { throw 'caller log was not written' }
+
+            $script:wslLogPath = $null
+            $script:resultPath = $null
+            $script:errorPath = $null
+            Write-GatewayResult -Succeeded $true -ExitCode 0 -Message 'cleanup ok'
+            $result = Join-Path $generated 'uninstall-gateway-result.json'
+            if (-not (Test-Path -LiteralPath $result)) { throw 'result missing from generated data' }
+            foreach ($name in @(
+                'uninstall-gateway-result.json',
+                'uninstall-gateway-error.log',
+                'uninstall-gateway-wsl.log')) {
+                if (Test-Path -LiteralPath (Join-Path $AppRoot $name)) {
+                    throw "$name landed in the install root"
+                }
+            }
+            Write-Output 'ok'
+            """);
+
+        Assert.Equal(["ok"], ReadLines(stdout));
+        Assert.Equal("keep", File.ReadAllText(temp.Combine("pre-existing.txt")));
+        Assert.Contains("preset-log", File.ReadAllText(temp.Combine("uninstall.log")));
+        Assert.Contains(
+            "cleanup ok",
+            File.ReadAllText(temp.Combine("local-root", "OpenClawTray", "uninstall-gateway-result.json")));
+    }
+
     private static string[] ReadLines(string stdout) =>
         stdout.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
 }

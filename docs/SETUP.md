@@ -139,7 +139,41 @@ Download and install WebView2 from [Microsoft](https://developer.microsoft.com/m
 - Make sure the OpenClaw gateway process is running.
 - Check Windows Firewall - if your gateway runs on a different machine, allow inbound traffic on port 18789.
 - See the log at `%LOCALAPPDATA%\OpenClawTray\openclaw-tray.log` for connection errors.
-- For easy-button setup, repair, or remove failures, start with `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.txt`; Copilot CLI/debugging tools can use `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.jsonl`.
+- For local setup failures, see [Local setup fails](#local-setup-fails).
+
+### Local setup fails
+
+In the setup window, select **Open log file** to show the current run's log in
+File Explorer. On the native Gateway setup page, it is inside **Detailed
+activity** and is hidden when setup could not create a log file. On the setup
+progress page, select **Show details** first.
+
+To find setup logs yourself, open `%APPDATA%\OpenClawTray\Logs\Setup`. This is
+the roaming profile, not `%LOCALAPPDATA%`. `<utc>` is the run's UTC start time
+in `yyyyMMdd-HHmmss` format.
+
+| Setup route | Log file |
+|---|---|
+| Native Gateway setup | `native-setup-<utc>.jsonl` |
+| Setup progress page (WSL Gateway setup and Local AI model downloads) | `setup-engine-<utc>.jsonl`, unless a setup log path is configured, for example with `OPENCLAW_SETUP_LOG_PATH` |
+
+The folder is different in these cases:
+
+- Dev builds use `%APPDATA%\OpenClawTray-Dev\Logs\Setup`.
+- A Companion started with `OPENCLAW_TRAY_DATA_DIR` uses
+  `<OPENCLAW_TRAY_DATA_DIR>\Logs\Setup`.
+- For MSIX installs, Windows can redirect the folder to
+  `%LOCALAPPDATA%\Packages\<CompanionPackageFamilyName>\LocalCache\Roaming\OpenClawTray\Logs\Setup`
+  (`OpenClawTray-Dev` for Dev). **Open log file** resolves the redirected
+  location for you.
+
+Older easy-button setup builds wrote `easy-setup-latest.txt`,
+`easy-setup-latest.jsonl` and per-run `setup-*.jsonl` traces under
+`%LOCALAPPDATA%\OpenClawTray\Logs\Setup`. Current setup does not create these
+files, so their absence does not mean setup never ran.
+
+Copy any logs you need before uninstalling Companion. Uninstall cleanup can
+remove its `Logs` folders.
 
 ### Need to inspect or edit the managed WSL gateway
 
@@ -160,7 +194,7 @@ See [issue #81](https://github.com/openclaw/openclaw-windows-node/issues/81) for
 - Make sure you paste the **entire** setup code - it's a single base64url-encoded string.
 - Check for accidental leading/trailing whitespace.
 - The code must be from a compatible gateway version. Try entering the gateway URL and token manually instead.
-- If the easy-button setup flow generated the code, check `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.txt` for the failing phase and next action.
+- If local setup generated the code, check its [setup log](#local-setup-fails) for the failed step.
 
 ### Connection test fails
 
@@ -168,7 +202,6 @@ See [issue #81](https://github.com/openclaw/openclaw-windows-node/issues/81) for
 - Check that your token is valid and hasn't expired.
 - If the gateway is on another machine, ensure Windows Firewall allows traffic on the gateway port.
 - See the log at `%LOCALAPPDATA%\OpenClawTray\openclaw-tray.log` for detailed error messages.
-- Easy-button setup diagnostics keep per-run JSONL traces at `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\setup-*.jsonl` and update `easy-setup-latest.txt`/`.jsonl` after each run.
 
 ### Wizard shows "offline"
 
@@ -192,7 +225,7 @@ OpenClaw Companion checks for updates automatically and shows a notification whe
 
 ## Uninstalling
 
-Go to **Settings → Apps → Installed apps**, find **OpenClaw Companion**, and click **Uninstall**. Alternatively, use **Add or Remove Programs** in the Control Panel. You'll be asked whether to also remove the local WSL gateway; choose **Yes** to unregister its WSL distro and generated state, or **No** to leave the gateway and that state in place. A silent uninstall (`/SILENT`, `/VERYSILENT`), including the default `winget uninstall`, leaves them in place; to remove them unattended, run `unins000.exe /VERYSILENT /NORESTART /RemoveLocalGateway=yes` from the install folder. Uninstallers from earlier releases, including v2026.11.3 (which the current WinGet package runs) and pre-releases up to v2026.11.12-alpha.1, still remove the gateway on a silent uninstall; to keep it with those versions, uninstall interactively and choose **No**.
+Go to **Settings → Apps → Installed apps**, find **OpenClaw Companion**, and click **Uninstall**. Alternatively, use **Add or Remove Programs** in the Control Panel. You'll be asked whether to also remove the local WSL gateway; choose **Yes** to unregister its WSL distro and the generated files in the generated-data folder, or **No** to leave the gateway and that state in place. Choosing **Yes** also removes the Logs folders under `%APPDATA%\OpenClawTray` and `%LOCALAPPDATA%\OpenClawTray`. It leaves `canvas`, `WebView2`, `native-cli`, and `wsl-keepalive` in the install folder. A custom install folder is not the generated-data folder, so files already there, including `wsl\OpenClawGateway`, stay. The uninstall result and its logs for that run are written in the generated-data folder, not in the custom install folder. A silent uninstall (`/SILENT`, `/VERYSILENT`), including the default `winget uninstall`, leaves them in place; to remove them unattended, run `unins000.exe /VERYSILENT /NORESTART /RemoveLocalGateway=yes` from the install folder. Uninstallers from earlier releases, including v2026.11.3 (which the current WinGet package runs) and pre-releases up to v2026.11.12-alpha.1, still remove the gateway on a silent uninstall; to keep it with those versions, uninstall interactively and choose **No**.
 
 For the **Inno installer**, interactive uninstall offers an unchecked Kokoro download-removal choice, independent of Gateway removal. Continue immediately to keep models, or choose **Check downloaded models** to see exact file paths and measured byte counts before enabling removal. The read-only check runs asynchronously, leaving Cancel available. Cancellation waits for the worker result before closing; an unconfirmed result aborts uninstall rather than enabling removal. Keeping models is the default, including silent uninstall. Only the catalog model and voices files whose current contents match their pinned hashes are eligible; other models, partial downloads, unknown files, shared caches, and directories are kept. Redirected paths, hard links, locked files, and unverified contents are not removed. Store migration or uncertain ownership suppresses removal at its final admission check. A custom `OPENCLAW_TRAY_DATA_DIR` disables this cleanup option.
 

@@ -260,18 +260,6 @@
   <data name="ActivityCloseButton.Content" xml:space="preserve">
     <value>Fermer</value>
   </data>
-  <data name="NotificationHistoryTitle.Text" xml:space="preserve">
-    <value>📋 Historique de notifications</value>
-  </data>
-  <data name="NotificationEmptyText.Text" xml:space="preserve">
-    <value>Aucune notification disponible</value>
-  </data>
-  <data name="NotificationClearAllButton.Content" xml:space="preserve">
-    <value>Tout effacer</value>
-  </data>
-  <data name="NotificationCloseButton.Content" xml:space="preserve">
-    <value>Fermer</value>
-  </data>
   <data name="WindowTitle_Settings" xml:space="preserve">
     <value>Paramètres: OpenClaw Tray</value>
   </data>
@@ -280,9 +268,6 @@
   </data>
   <data name="WindowTitle_ActivityStream" xml:space="preserve">
     <value>Flux d'activités: OpenClaw Tray</value>
-  </data>
-  <data name="WindowTitle_NotificationHistory" xml:space="preserve">
-    <value>Historique de notifications: OpenClaw Tray</value>
   </data>
   <data name="WindowTitle_WebChat" xml:space="preserve">
     <value>Discussion OpenClaw</value>
@@ -390,9 +375,6 @@
   </data>
   <data name="Menu_ActivityStream" xml:space="preserve">
     <value>Flux d'activité...</value>
-  </data>
-  <data name="Menu_NotificationHistory" xml:space="preserve">
-    <value>Historique de notifications...</value>
   </data>
   <data name="Menu_RunHealthCheck" xml:space="preserve">
     <value>Lancer une vérification de santé</value>
@@ -6405,6 +6387,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="LocalAiPage_Engine_Error" xml:space="preserve"><value>Erreur</value></data>
   <data name="LocalAiPage_Engine_Managed" xml:space="preserve"><value>Géré par OpenClaw</value></data>
   <data name="LocalAiPage_Engine_NotInstalled" xml:space="preserve"><value>Non installé</value></data>
+  <data name="LocalAiPage_Engine_SplitWeightsNotColocated" xml:space="preserve"><value>Les fichiers de poids fractionnés du modèle ne sont pas stockés ensemble, donc llama-server ne peut pas les charger. Supprimez le dossier snapshot du modèle dans le cache Hugging Face, puis relancez la configuration de l'IA locale.</value></data>
   <data name="LocalAiPage_Model_NotInstalled" xml:space="preserve"><value>Non installé</value></data>
   <data name="LocalAiPage_UnmanagedGateway_Title" xml:space="preserve"><value>L'IA locale nécessite un Gateway de cette application</value></data>
   <data name="LocalAiPage_UnmanagedGateway_Message" xml:space="preserve"><value>L'IA locale fonctionne uniquement avec un Gateway que cette application installe sur ce PC. Le Gateway actif n'a pas été installé par cette application, donc la configuration de l'IA locale ne peut pas l'utiliser. Pour utiliser l'IA locale, installez un Gateway local depuis Connexion.</value></data>

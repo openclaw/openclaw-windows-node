@@ -279,22 +279,6 @@
   <data name="ActivityCloseButton.Content" xml:space="preserve">
     <value>Fechar</value>
   </data>
-  <!-- ==================== NotificationHistoryWindow.xaml ==================== -->
-  <!-- Header -->
-  <data name="NotificationHistoryTitle.Text" xml:space="preserve">
-    <value>📋 Histórico de notificações</value>
-  </data>
-  <!-- Empty state -->
-  <data name="NotificationEmptyText.Text" xml:space="preserve">
-    <value>Nenhuma notificação ainda</value>
-  </data>
-  <!-- Buttons -->
-  <data name="NotificationClearAllButton.Content" xml:space="preserve">
-    <value>Limpar tudo</value>
-  </data>
-  <data name="NotificationCloseButton.Content" xml:space="preserve">
-    <value>Fechar</value>
-  </data>
   <!-- ==================== Runtime strings (C# code) ==================== -->
   <!-- Window titles -->
   <data name="WindowTitle_Settings" xml:space="preserve">
@@ -305,9 +289,6 @@
   </data>
   <data name="WindowTitle_ActivityStream" xml:space="preserve">
     <value>Fluxo de atividade: OpenClaw Tray</value>
-  </data>
-  <data name="WindowTitle_NotificationHistory" xml:space="preserve">
-    <value>Histórico de notificações: OpenClaw Tray</value>
   </data>
   <data name="WindowTitle_WebChat" xml:space="preserve">
     <value>Chat do OpenClaw</value>
@@ -419,9 +400,6 @@
   </data>
   <data name="Menu_ActivityStream" xml:space="preserve">
     <value>Fluxo de atividade...</value>
-  </data>
-  <data name="Menu_NotificationHistory" xml:space="preserve">
-    <value>Histórico de notificações...</value>
   </data>
   <data name="Menu_RunHealthCheck" xml:space="preserve">
     <value>Executar verificação do sistema</value>
@@ -6442,6 +6420,7 @@ Abrir Canais no painel web.</value>
   <data name="LocalAiPage_Engine_Error" xml:space="preserve"><value>Erro</value></data>
   <data name="LocalAiPage_Engine_Managed" xml:space="preserve"><value>Gerenciado pelo OpenClaw</value></data>
   <data name="LocalAiPage_Engine_NotInstalled" xml:space="preserve"><value>Não instalado</value></data>
+  <data name="LocalAiPage_Engine_SplitWeightsNotColocated" xml:space="preserve"><value>Os arquivos de pesos divididos do modelo não estão armazenados juntos, então o llama-server não consegue carregá-los. Exclua a pasta de snapshot do modelo no cache do Hugging Face e execute a configuração da IA local novamente.</value></data>
   <data name="LocalAiPage_Model_NotInstalled" xml:space="preserve"><value>Não instalado</value></data>
   <data name="LocalAiPage_UnmanagedGateway_Title" xml:space="preserve"><value>A IA local precisa de um Gateway deste aplicativo</value></data>
   <data name="LocalAiPage_UnmanagedGateway_Message" xml:space="preserve"><value>A IA local só funciona com um Gateway que este aplicativo instala neste PC. O Gateway ativo não foi instalado por este aplicativo, então a configuração da IA local não pode usá-lo. Para usar a IA local, instale um Gateway local em Conexão.</value></data>
