@@ -1027,13 +1027,26 @@ public sealed class ChatPlacementControllerTests
         context.Vm.SetDraft("first message");
         Assert.False(await context.Composer.SendAsync());
         Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+        Assert.Equal(1, context.Gateway.PrepareCalls);
+        var selection = context.Placement.State.Selection;
 
         context.Composer.DiscardConversationDraft(Key);
-        context.Session.ApplyInputs(Inputs("agent:main:other") with { PlacementTargetIsNew = false });
-        context.Session.ApplyInputs(inputs);
+        context.Composer.BindSelectionHandoff(key => context.Session.ApplyInputs(key == Key
+            ? inputs : Inputs(key) with { PlacementTargetIsNew = false }));
+        Assert.True(context.Composer.TrySelectSession("agent:main:other"));
+        Assert.True(context.Composer.TrySelectSession(Key));
         Assert.Null(context.Session.ViewedChat);
         Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, Key, context.Session.ViewedChat,
             context.Composer.FindDraft, "main"));
+
+        Assert.Equal(selection, context.Placement.State.Selection);
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(true);
+        context.Vm.SetDraft("after removal");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal(2, context.Gateway.PrepareCalls);
+        Assert.Equal((Key, Key), Assert.Single(context.PromotedSessions));
+        Assert.Null(context.Session.NewChat);
     }
 
     [Fact]
@@ -2177,9 +2190,10 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RemotePlacement_DeclaresTheCreatedSession_WhileItIsDispatched(bool dispatchFails)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task RemotePlacement_DeclaresTheCreatedSession_WhileItIsDispatched(bool dispatchFails, bool removeDuringDispatch)
     {
         // sessions.create confirmed the session and sessions.dispatch can take a while on the other machine. Meanwhile
         // the draft is shown as that session, also when the user opens another chat and comes back before any message.
@@ -2224,6 +2238,18 @@ public sealed class ChatPlacementControllerTests
             await dispatching.Task.WaitAsync(DiscoveryTimeout);
             Assert.Equal(0, context.Port.SendMessageCallCount);
             Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+            if (removeDuringDispatch)
+            {
+                context.Composer.DiscardConversationDraft(Key);
+                Assert.Null(context.Session.ViewedChat);
+                dispatch.SetResult(System.Text.Json.JsonSerializer.SerializeToElement(
+                    new { ok = true, key = Key, placement = new { state = "active" } }));
+                Assert.False(await sending.WaitAsync(DiscoveryTimeout));
+                Assert.Null(context.Session.ViewedChat);
+                Assert.True(context.Placement.RequiresPreparation);
+                Assert.Equal(0, context.Port.SendMessageCallCount);
+                return;
+            }
             if (dispatchFails)
             {
                 dispatch.SetException(new TimeoutException("Dispatch reply lost"));

@@ -213,19 +213,18 @@ internal sealed partial class ChatComposerController : IDisposable
         }
         // The removed session may be the one a placement on another machine created under this draft's own key and
         // is still dispatching: the draft is uncreated again.
-        if (_drafts.TryGetValue(sessionKey, out var placedDraft))
-        {
-            placedDraft.SetPlacementSessionCreated(false);
-            placedDraft.ForgetGatewaySessionKey(sessionKey);
-            _placement?.MarkDraftSessionRemoved(placedDraft);
-        }
+        _drafts.TryGetValue(sessionKey, out var placedDraft);
+        if (_placement is null)
+            placedDraft?.ForgetPlacementSession();
+        else
+            _placement.MarkSessionRemoved(sessionKey, placedDraft);
         var materializedDraft = _drafts.Values.FirstOrDefault(draft =>
             !string.Equals(draft.Key, sessionKey, StringComparison.Ordinal) &&
             string.Equals(draft.GatewaySessionKey, sessionKey, StringComparison.Ordinal));
         if (materializedDraft?.ForgetGatewaySessionKey(sessionKey) == true)
         {
             _vm.DiscardMaterializedSessionDraft(materializedDraft.Key, sessionKey);
-            _placement?.MarkDraftSessionRemoved(materializedDraft);
+            _placement?.MarkSessionRemoved(sessionKey, materializedDraft);
         }
         else
             _vm.DiscardConversationDraft(sessionKey);

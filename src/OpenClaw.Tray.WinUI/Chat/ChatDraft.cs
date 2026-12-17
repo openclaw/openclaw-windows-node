@@ -51,10 +51,22 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
         get { lock (_creationGate) return _gatewaySessionKey ?? (_placementSessionCreated ? Key : null); }
     }
 
-    /// <summary>The Gateway created (true) or removed (false) the session a placement prepares under this draft's key.</summary>
-    internal void SetPlacementSessionCreated(bool created)
+    internal void MarkPlacementSessionCreated()
     {
-        lock (_creationGate) _placementSessionCreated = created;
+        lock (_creationGate) _placementSessionCreated = true;
+    }
+
+    internal void ForgetPlacementSession()
+    {
+        lock (_creationGate)
+        {
+            _placementSessionCreated = false;
+            ForgetGatewaySessionKey(Key);
+        }
+        // Keep the choice, not the confirmation for the session that just disappeared.
+        lock (_placementGate)
+            if (_placementIntent is { } saved)
+                _placementIntent = saved with { RequiresPreparation = true };
     }
 
     internal string TargetKey => GatewaySessionKey ?? Key;

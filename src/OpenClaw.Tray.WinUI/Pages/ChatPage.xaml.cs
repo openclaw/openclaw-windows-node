@@ -481,9 +481,9 @@ public sealed partial class ChatPage : Page
         _chatUrl = null;
         _mountedThreadId = null;
         _reactorHost?.InvalidatePendingSessionNavigation();
+        DiscardSessionDraft(key);
         if (_reactorHost is { } host)
         {
-            host.DiscardConversationDraft(key);
             // Hide rather than dispose so drafts in other conversations survive removal.
             host.SetHostVisible(false);
         }
@@ -491,8 +491,11 @@ public sealed partial class ChatPage : Page
         ShowRemovedSession();
     }
 
-    internal void DiscardSessionDraft(string key) =>
+    internal void DiscardSessionDraft(string key)
+    {
+        _knownCreatedSessionKeys.Remove(key);
         _reactorHost?.DiscardConversationDraft(key);
+    }
 
     private void ShowRemovedSession()
     {

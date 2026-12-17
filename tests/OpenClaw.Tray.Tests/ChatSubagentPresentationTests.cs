@@ -52,6 +52,18 @@ public sealed class ChatSubagentPresentationTests
     }
 
     [Fact]
+    public void SelectionKeepsLiveDetailsAndOnlyTheMatchingPagedChildsListing()
+    {
+        var current = Child("child") with { Title = "Latest event" };
+        var listed = Child("child") with { Title = "Paged child", IsGatewayListed = true };
+
+        Assert.Same(current, ChatLifecycleSelectionPolicy.ResolveSelectedThread("child", [current], null));
+        Assert.Same(current, ChatLifecycleSelectionPolicy.ResolveSelectedThread("child", [current], listed with { Id = "other" }));
+        Assert.Equal(current with { IsGatewayListed = true },
+            ChatLifecycleSelectionPolicy.ResolveSelectedThread("child", [current], listed));
+    }
+
+    [Fact]
     public void SelectionUsesPagedChildUntilTheCurrentSnapshotMaterializesIt()
     {
         var paged = Child("child") with { Title = "Paged child" };
