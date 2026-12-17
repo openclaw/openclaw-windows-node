@@ -216,6 +216,7 @@ internal sealed partial class ChatComposerController : IDisposable
         if (_drafts.TryGetValue(sessionKey, out var placedDraft))
         {
             placedDraft.SetPlacementSessionCreated(false);
+            placedDraft.ForgetGatewaySessionKey(sessionKey);
             _placement?.MarkDraftSessionRemoved(placedDraft);
         }
         var materializedDraft = _drafts.Values.FirstOrDefault(draft =>

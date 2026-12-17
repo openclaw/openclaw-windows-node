@@ -396,12 +396,12 @@ public sealed partial class ChatPage : Page
     }
 
     // Toast activation can queue a key before Workspace renders a destination. Neither a retained
-    // sidebar row nor a past creation proves the session still exists. Only a live promotion below
-    // can bypass this check; the composer confirms its own drafts when it projects them.
+    // sidebar row nor a past creation proves the session still exists.
     private void RequestConversation(string? sessionKey)
     {
         var provider = string.IsNullOrWhiteSpace(sessionKey) ? null : CurrentApp.ChatProvider;
-        _shownConversation.Request(sessionKey, provider?.GatewayBridge.GetSessionList());
+        var currentDraft = _reactorHost?.CurrentThreadId is { } threadId ? _reactorHost.FindDraft(threadId) : null;
+        _shownConversation.Request(sessionKey, provider?.GatewayBridge.GetSessionList(), provider, currentDraft);
     }
 
     internal void InvalidatePendingSessionNavigation() => _reactorHost?.InvalidatePendingSessionNavigation();
@@ -549,9 +549,11 @@ public sealed partial class ChatPage : Page
         if (newlyKnown)
             RememberCreatedSession(currentProvider, sessionKey);
         // The created conversation is what this page shows from now on, before the composer renders it.
+        void ReplaceInHistory() => SessionPromoted?.Invoke(draftKey, sessionKey);
         if (isActivePromotion && !_sessionRemoved)
-            _shownConversation.Request(sessionKey, fromDraft: true);
-        SessionPromoted?.Invoke(draftKey, sessionKey);
+            _shownConversation.Promote(currentProvider, sessionKey, ReplaceInHistory);
+        else
+            ReplaceInHistory();
         if (!isActivePromotion || _sessionRemoved)
             return;
 

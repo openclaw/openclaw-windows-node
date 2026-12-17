@@ -10,15 +10,29 @@ namespace OpenClaw.Tray.Tests.Chat;
 public sealed class ChatShownConversationTests
 {
     [Fact]
+    public void Promotion_SurvivesTheHistoryRewriteBeforeTheRosterArrives()
+    {
+        var shown = new ChatShownConversation();
+        var provider = new object();
+        shown.Mounting(provider);
+        shown.Promote(provider, "agent:main:created", () => shown.Request("agent:main:created", [], provider));
+        Assert.False(shown.AwaitingListedChat);
+
+        shown.Promote(provider, "agent:main:created", () => shown.Request("agent:main:created", [], new object()));
+        Assert.True(shown.AwaitingListedChat);
+    }
+
+    [Fact]
     public void Promotion_DoesNotAuthorizeALaterToastAfterRemoval()
     {
         var shown = new ChatShownConversation();
-        shown.Mounting(new object());
-        shown.Request("agent:main:x", fromDraft: true);
+        var provider = new object();
+        shown.Mounting(provider);
+        shown.Promote(provider, "agent:main:x", () => { });
         Assert.False(shown.AwaitingListedChat);
         shown.Clear();
 
-        shown.Request("agent:main:x", []);
+        shown.Request("agent:main:x", [], provider);
         Assert.True(shown.AwaitingListedChat);
     }
 

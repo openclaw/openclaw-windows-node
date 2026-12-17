@@ -1015,6 +1015,28 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Fact]
+    public async Task RemovingASameKeyPlacementAfterARefusedSend_DoesNotRedeclareItOnReturn()
+    {
+        using var context = new Context();
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        var inputs = Inputs() with { PlacementDraft = draft, PlacementRequiresCreation = true };
+        context.Session.ApplyInputs(inputs);
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(false);
+        context.Vm.SetDraft("first message");
+        Assert.False(await context.Composer.SendAsync());
+        Assert.Equal(Key, context.Session.ViewedChat?.SessionKey);
+
+        context.Composer.DiscardConversationDraft(Key);
+        context.Session.ApplyInputs(Inputs("agent:main:other") with { PlacementTargetIsNew = false });
+        context.Session.ApplyInputs(inputs);
+        Assert.Null(context.Session.ViewedChat);
+        Assert.Null(ChatVisibilityPolicy.DeclaredChat(true, Key, context.Session.ViewedChat,
+            context.Composer.FindDraft, "main"));
+    }
+
+    [Fact]
     public async Task RemovingTheSessionOfARefusedDraft_EndsItsDeclaration_AndReportsTheDraftAsANewChatAgain()
     {
         // The Gateway-default location: sessions.create succeeded and the first message was refused, so the draft

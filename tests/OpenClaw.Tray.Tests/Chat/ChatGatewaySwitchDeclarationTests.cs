@@ -105,6 +105,24 @@ public sealed class ChatGatewaySwitchDeclarationTests
     }
 
     [Fact]
+    public void ReturningToTheSameDraft_DoesNotRequireAChangedProjection()
+    {
+        using var page = new Page();
+        page.SwitchClient(page.CurrentClient, page.CurrentProvider);
+        var draft = ChatDraft.Create("main");
+        page.Composer!.Controller.RegisterDraft(draft);
+        page.Navigate(draft.Key);
+        page.Project(draft.Key, listed: false, draft);
+        Assert.NotNull(page.ReportedNewChat);
+
+        page.History.Navigate(new WorkspaceDestination(WorkspacePageId.Settings));
+        page.Back(listed: []);
+        page.Project(draft.Key, listed: false, draft);
+        Assert.NotNull(page.ReportedNewChat);
+        Assert.Empty(page.CurrentWire.Calls);
+    }
+
+    [Fact]
     public void FirstMountAfterAQueuedNavigation_CannotReuseAnotherProvidersListing()
     {
         using var page = new Page();
@@ -251,6 +269,8 @@ public sealed class ChatGatewaySwitchDeclarationTests
         public WorkspaceNavigationHistory History { get; } = new();
         public ChatComposerSession? Composer { get; private set; }
         public int Renders { get; private set; }
+        public NewChatTarget? ReportedNewChat =>
+            ChatVisibilityPolicy.ReportedNewChat(ShowsNativeConversation, Shown.Requested, Composer?.NewChat);
 
         private bool ShowsNativeConversation =>
             Composer is not null &&
@@ -296,7 +316,9 @@ public sealed class ChatGatewaySwitchDeclarationTests
         {
             _chatVisible = true;
             _pendingSessionKey = sessionKey;
-            Shown.Request(sessionKey, listed ? [new SessionInfo { Key = sessionKey, IsGatewayListed = true }] : []);
+            var currentDraft = Composer?.Controller.FindDraft(Composer.ViewModel.Inputs?.CurrentThread.Id);
+            Shown.Request(sessionKey, listed ? [new SessionInfo { Key = sessionKey, IsGatewayListed = true }] : [],
+                _currentProvider, currentDraft);
             Sync();
             ShowSurface();
         }

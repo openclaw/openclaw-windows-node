@@ -10,7 +10,7 @@
 // notification activation identifies the Gateway that supplied the key.
 //
 // Usage (ChatPage):
-//   _shown.Request(sessionKey, sessions, fromDraft);
+//   _shown.Request(sessionKey, sessions, provider, currentDraft);
 //   _shown.HandedOff(sessionKey);          // the page asked the composer to show it, or the composer committed it
 //   _shown.EndUnhandedRequest();           // another surface took it, or a mount has nothing pending
 //   _shown.ComposerRendered();             // the composer projected a different conversation
@@ -26,6 +26,7 @@ namespace OpenClawTray.Chat;
 internal sealed class ChatShownConversation
 {
     private bool _handedOff;
+    private (object Provider, string Key)? _promotion;
     // Weak: comparing providers must not keep a detached one, and the history it loaded, alive while the page
     // stays open. A provider that was collected counts as another provider.
     private WeakReference<object>? _provider;
@@ -65,13 +66,37 @@ internal sealed class ChatShownConversation
     }
 
     /// <summary>Navigation committed <paramref name="sessionKey"/>; the composer has not been asked yet.</summary>
-    public void Request(string? sessionKey, SessionInfo[]? sessions = null, bool fromDraft = false)
+    public void Request(string? sessionKey, SessionInfo[]? sessions = null, object? provider = null,
+        ChatDraft? currentDraft = null)
     {
         Requested = string.IsNullOrWhiteSpace(sessionKey) ? null : sessionKey;
         if (Requested is not null)
-            AwaitingListedChat = !fromDraft &&
+        {
+            // Returning from Settings need not change the retained composer's projection.
+            var retained = provider is not null && IsPrevious(provider) &&
+                currentDraft is { IsCompleted: false } && currentDraft.Key == Requested;
+            var promoted = _promotion is { } active && ReferenceEquals(active.Provider, provider) &&
+                active.Key == Requested;
+            AwaitingListedChat = !retained && !promoted &&
                 sessions?.Any(session => session.IsGatewayListed && session.Key == sessionKey) != true;
+        }
         _handedOff = false;
+    }
+
+    // Replacing the draft in Workspace history synchronously queues the created key again. The
+    // creation confirms just this navigation, not a subsequent toast for a possibly deleted key.
+    public void Promote(object provider, string sessionKey, Action replaceInHistory)
+    {
+        _promotion = (provider, sessionKey);
+        try
+        {
+            Request(sessionKey, provider: provider);
+            replaceInHistory();
+        }
+        finally
+        {
+            _promotion = null;
+        }
     }
 
     /// <summary>The page asked the composer to show <paramref name="sessionKey"/> (selection or mount).</summary>
