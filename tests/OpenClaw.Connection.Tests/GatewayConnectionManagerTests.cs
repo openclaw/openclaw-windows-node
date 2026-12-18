@@ -753,10 +753,14 @@ public class GatewayConnectionManagerTests : IDisposable
         await manager.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    [Fact]
-    public async Task NativeGateway_AuthFailureDuringMaintenanceKeepsDeviceTokenAndShowsRecovery()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task NativeGateway_AuthFailureDuringMaintenanceKeepsDeviceTokenAndShowsRecovery(
+        int healthyAuthInspections)
     {
         SetupNativeGateway();
+        _registry.AddOrUpdate(_registry.GetById("native")! with { SharedGatewayToken = "fallback" });
         var identityDir = _registry.GetIdentityDirectory("native");
         var identity = new DeviceIdentity(identityDir, NullLogger.Instance);
         identity.Initialize();
@@ -767,7 +771,7 @@ public class GatewayConnectionManagerTests : IDisposable
         {
             BeforeInspect = () =>
             {
-                if (maintenanceError is not null)
+                if (maintenanceError is not null && healthyAuthInspections-- <= 0)
                     throw maintenanceError;
             },
         };
@@ -783,17 +787,24 @@ public class GatewayConnectionManagerTests : IDisposable
 
         // The client raises AuthenticationFailed and then Status=Error back-to-back, while the package
         // inspection is still running. The queued status handler must not replace the recovery result.
+        var afterStatusError = new TaskCompletionSource<GatewayConnectionSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        manager.StateChanged += (_, snapshot) =>
+        {
+            if (manager.Diagnostics.GetAll().Any(item => item.Message == "WebSocket error"))
+                afterStatusError.TrySetResult(snapshot);
+        };
         var lifecycle = _factory.CreatedClients[0];
         lifecycle.SimulateConnectionFailure(GatewayErrorKind.DeviceTokenMismatch);
-        lifecycle.SimulateAuthFailed("AUTH_DEVICE_TOKEN_MISMATCH");
+        lifecycle.SimulateAuthFailed("unauthorized: device token mismatch");
         lifecycle.SimulateStatusChanged(ConnectionStatus.Error);
         inspectGate.SetResult();
 
-        await WaitUntilAsync(() => manager.CurrentSnapshot.OperatorState == RoleConnectionState.Error);
-        Assert.Equal(GatewayErrorKind.Network, manager.CurrentSnapshot.OperatorErrorKind);
-        Assert.Equal(maintenanceError.Message, manager.CurrentSnapshot.OperatorError);
-        Assert.Same(maintenance, manager.CurrentSnapshot.GatewayMaintenance);
-        Assert.Same(capabilities, manager.CurrentSnapshot.GatewayRecoveryCapabilities);
+        var failure = await afterStatusError.Task.WaitAsync(StepTimeout);
+        Assert.Equal(RoleConnectionState.Error, failure.OperatorState);
+        Assert.Equal(GatewayErrorKind.Network, failure.OperatorErrorKind);
+        Assert.Equal(maintenanceError.Message, failure.OperatorError);
+        Assert.Same(maintenance, failure.GatewayMaintenance);
+        Assert.Same(capabilities, failure.GatewayRecoveryCapabilities);
         Assert.Single(_factory.CreatedClients);
         Assert.Equal("operator-token", DeviceIdentity.TryReadStoredDeviceTokenForRole(identityDir, "operator"));
         Assert.Equal("node-token", DeviceIdentity.TryReadStoredDeviceTokenForRole(identityDir, "node"));

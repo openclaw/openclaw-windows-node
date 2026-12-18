@@ -853,11 +853,10 @@ File-based logging with automatic rotation:
 - Rotation: When log exceeds 5MB, old log → `openclaw-tray.log.old`
 - Thread-safe: Uses lock for concurrent writes
 
-**Easy-button setup diagnostics:**
-- Human summary: `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.txt`
-- Machine-readable latest trace: `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\easy-setup-latest.jsonl`
-- Per-run traces: `%LOCALAPPDATA%\OpenClawTray\Logs\Setup\setup-*.jsonl`
-- Contents are redacted and cover setup phases, WSL commands, pairing, gateway checks, repair, and remove lifecycle steps.
+**Setup logs:**
+- Native Gateway setup: `%APPDATA%\OpenClawTray\Logs\Setup\native-setup-<utc>.jsonl`
+- Setup progress page (WSL Gateway setup and Local AI model downloads): `%APPDATA%\OpenClawTray\Logs\Setup\setup-engine-<utc>.jsonl`
+- Dev, isolated, MSIX and legacy easy-button locations: see [Local setup fails](docs/SETUP.md#local-setup-fails).
 
 **Log Levels:**
 - `INFO` - Normal operation (connections, events)

@@ -198,6 +198,66 @@ public sealed class NativeSharedFlowTests(UIThreadFixture ui, ITestOutputHelper 
     }
 
     [Fact]
+    public async Task CompletionFailureIsTracedOncePerAttemptWithoutRawText()
+    {
+        await WithNativeAsync(async (window, frame, _, _, _, _) =>
+        {
+            await Assert.IsType<AiSetupPage>(frame.Content).CloseAsync();
+            var proof = new GatewayAiSetupCompletion(SetupCompletionIntent.CustodianOnboarding,
+                "native-ui", new string('A', 64), Model, "main", 1,
+                IdentityBinding: new string('B', 64), SessionKey: "agent:main:main");
+            var attempts = 0;
+            using var owner = new SetupCompletionPreparation(proof,
+                _ => Task.CompletedTask,
+                (_, _) =>
+                {
+                    attempts++;
+                    throw Assert.IsType<SetupNativeCompletionTimeoutException>(Activator.CreateInstance(
+                        typeof(SetupNativeCompletionTimeoutException), BindingFlags.Instance | BindingFlags.NonPublic,
+                        binder: null, args: [SetupNativeCompletionPhase.Verification, new IOException("private fixture content")],
+                        culture: null));
+                },
+                (_, _) => throw new InvalidOperationException("Must not finalize"),
+                (_, _) => throw new InvalidOperationException("Must not publish"));
+            typeof(SetupWindow).GetField("_completionPreparation", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(window, owner);
+            frame.Navigate(typeof(AiCompletionPage));
+            var recovery = Assert.IsType<AiCompletionPage>(frame.Content);
+            using var trace = new StringWriter();
+            using var listener = new TextWriterTraceListener(trace);
+            Trace.Listeners.Add(listener);
+            try
+            {
+                int Reports()
+                {
+                    listener.Flush();
+                    return trace.ToString().Split(
+                        "Setup completion failed (SetupNativeCompletionTimeoutException; phase: Verification).").Length - 1;
+                }
+                await Assert.IsAssignableFrom<Task>(typeof(SetupWindow)
+                    .GetMethod("ObservePreparationAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(window, [owner, false]));
+                Assert.Equal(1, attempts);
+                Assert.Equal(1, Reports());
+
+                // Retry repaints the recorded failure before replaying; only the new attempt's failure is logged.
+                var retry = Find<Button>(recovery, "RetryButton");
+                Assert.Equal(Visibility.Visible, retry.Visibility);
+                typeof(AiCompletionPage).GetMethod("Retry_Click", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(recovery, [retry, new RoutedEventArgs()]);
+                await Assert.IsAssignableFrom<Task>(typeof(SetupWindow)
+                    .GetField("_preparationTask", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window));
+                Assert.Equal(2, attempts);
+                Assert.Equal(2, Reports());
+                Assert.DoesNotContain("private fixture content", trace.ToString());
+            }
+            finally { Trace.Listeners.Remove(listener); }
+            window.Close();
+            await WaitAsync(() => window.IsClosed, "setup closes after completion failure");
+        }, isolated: true);
+    }
+
+    [Fact]
     public async Task FailedReturnFromFinishingKeepsDiagnosticsWithoutRestoringNavigation()
     {
         var collections = new List<FrameworkElement>();

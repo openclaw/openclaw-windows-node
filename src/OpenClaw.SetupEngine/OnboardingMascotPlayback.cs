@@ -7,7 +7,7 @@ public enum OnboardingMascotMood
     Idle, Curious, Thinking, Working, Happy, Sad, Celebrating, Sleepy, Attentive,
 }
 
-public enum OnboardingMascotAccessory { None, Nightcap, GradCap }
+public enum OnboardingMascotAccessory { None, Nightcap, GradCap, SantaHat }
 
 internal enum OnboardingMascotClip
 {

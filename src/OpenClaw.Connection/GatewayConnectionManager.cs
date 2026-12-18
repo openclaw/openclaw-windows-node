@@ -829,7 +829,7 @@ public sealed class GatewayConnectionManager :
             lifecycle.AuthenticationFailed += (s, msg) =>
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
-                _ = HandleAuthenticationFailedAsync(msg, gen);
+                _ = HandleAuthenticationFailedAsync(msg, new GatewayAttemptStamp(gen, subscribedGatewayId));
             };
             lifecycle.DataClient.ConnectionFailure += (s, kind) =>
             {
@@ -2467,50 +2467,30 @@ public sealed class GatewayConnectionManager :
         }
     }
 
-    private async Task HandleAuthenticationFailedAsync(string message, long gen)
+    private async Task HandleAuthenticationFailedAsync(string message, GatewayAttemptStamp attempt)
     {
-        GatewayErrorKind failureKind;
-        GatewayAttemptStamp attempt;
-        string? identityPath;
+        // Keep both ownership inspections and publication under the same lease. The client's
+        // immediately following Status=Error must not publish a generic error between them.
+        using var lease = await ((IGatewayAttemptLeaseSource)this)
+            .AcquireCurrentAttemptAsync(attempt, CancellationToken.None).ConfigureAwait(false);
+        if (lease is null || attempt.GatewayRecordId is not { } gatewayId)
+            return;
+
+        var gen = attempt.LifecycleGeneration;
+        var failureKind = ReadOperatorFailureKind(gen) ?? GatewayErrorClassifier.ClassifyWithCode(message);
         NativeGatewayMaintenanceException? maintenanceError = null;
-        await _transitionSemaphore.WaitAsync();
         try
         {
-            if (Interlocked.Read(ref _generation) != gen) return;
-
-            failureKind =
-                ReadOperatorFailureKind(gen) ?? GatewayErrorClassifier.ClassifyWithCode(message);
-            var activeRecord = _activeGatewayRecordId is null
-                ? null
-                : _registry.GetById(_activeGatewayRecordId);
-            GatewayEndpointProvenance? provenance;
-            try
-            {
-                provenance = activeRecord?.NativePackageFamilyName is not null
-                    ? _nativeGatewayRuntime is not null
-                        ? await _nativeGatewayRuntime.InspectAsync(activeRecord, CancellationToken.None).ConfigureAwait(false)
-                        : new GatewayEndpointProvenance(GatewayEndpointProvenanceKind.UnknownListener, 0)
-                    : activeRecord is not null &&
-                      GatewayRecordEditing.ResolveManagedDistroName(activeRecord) is not null &&
-                      _endpointProvenanceProbe is not null
-                        ? await _endpointProvenanceProbe(activeRecord, CancellationToken.None).ConfigureAwait(false)
-                        : null;
-            }
-            catch (NativeGatewayMaintenanceException ex)
-            {
-                // The package now needs maintenance, so the rejected credential is not the cause:
-                // keep the device token and surface the recovery notice instead.
-                maintenanceError = ex;
-                provenance = null;
-            }
-            if (maintenanceError is not null)
-            {
-                // Publish before releasing the lock. The client raises Status=Error right after this
-                // event, and its queued handler would otherwise report a generic transport error.
-                if (IsCurrentGatewayAttempt(gen, activeRecord!.Id))
-                    PublishOperatorAuthenticationFailure(gen, message, GatewayErrorKind.Network, maintenanceError);
-                return;
-            }
+            var activeRecord = _registry.GetById(gatewayId);
+            var provenance = activeRecord?.NativePackageFamilyName is not null
+                ? _nativeGatewayRuntime is not null
+                    ? await _nativeGatewayRuntime.InspectAsync(activeRecord, CancellationToken.None).ConfigureAwait(false)
+                    : new GatewayEndpointProvenance(GatewayEndpointProvenanceKind.UnknownListener, 0)
+                : activeRecord is not null &&
+                  GatewayRecordEditing.ResolveManagedDistroName(activeRecord) is not null &&
+                  _endpointProvenanceProbe is not null
+                    ? await _endpointProvenanceProbe(activeRecord, CancellationToken.None).ConfigureAwait(false)
+                    : null;
             bool nativeInspectionUnavailable =
                 activeRecord?.NativePackageFamilyName is not null &&
                 provenance is not null && NativeGatewayEndpointSecurity.IsInspectionUnavailable(provenance);
@@ -2533,37 +2513,24 @@ public sealed class GatewayConnectionManager :
                     "Managed local gateway port is owned by a different or unverified process",
                     $"gatewayId={activeRecord.Id}");
             }
-            attempt = new GatewayAttemptStamp(gen, _activeGatewayRecordId);
-            identityPath = _activeIdentityPath;
-        }
-        finally
-        {
-            _transitionSemaphore.Release();
-        }
 
-        if (failureKind == GatewayErrorKind.DeviceTokenMismatch &&
-            identityPath is not null &&
-            await _bootstrapTokenLifecycle.TryScheduleOperatorTokenRecoveryAsync(
-                attempt,
-                identityPath,
-                message,
-                CancellationToken.None).ConfigureAwait(false))
-        {
-            return;
-        }
-
-        await _transitionSemaphore.WaitAsync();
-        try
-        {
-            if (!IsCurrentGatewayAttempt(gen, attempt.GatewayRecordId ?? string.Empty))
+            if (failureKind == GatewayErrorKind.DeviceTokenMismatch &&
+                _activeIdentityPath is { } identityPath &&
+                IsCurrentGatewayAttempt(gen, gatewayId) &&
+                await _bootstrapTokenLifecycle.TryScheduleOperatorTokenRecoveryUnderLeaseAsync(
+                    attempt, identityPath, message, CancellationToken.None).ConfigureAwait(false))
+            {
                 return;
-
-            PublishOperatorAuthenticationFailure(gen, message, failureKind, maintenanceError: null);
+            }
         }
-        finally
+        catch (NativeGatewayMaintenanceException ex)
         {
-            _transitionSemaphore.Release();
+            failureKind = GatewayErrorKind.Network;
+            maintenanceError = ex;
         }
+
+        if (IsCurrentGatewayAttempt(gen, gatewayId))
+            PublishOperatorAuthenticationFailure(gen, message, failureKind, maintenanceError);
     }
 
     private void PublishOperatorAuthenticationFailure(
@@ -2679,15 +2646,8 @@ public sealed class GatewayConnectionManager :
         {
             if (_nativeGatewayRuntime is null)
                 return false;
-            try
-            {
-                return (await _nativeGatewayRuntime.InspectAsync(record, cancellationToken).ConfigureAwait(false)).Kind ==
-                    GatewayEndpointProvenanceKind.ExpectedManagedGateway;
-            }
-            catch (NativeGatewayMaintenanceException)
-            {
-                return false;
-            }
+            return (await _nativeGatewayRuntime.InspectAsync(record, cancellationToken).ConfigureAwait(false)).Kind ==
+                GatewayEndpointProvenanceKind.ExpectedManagedGateway;
         }
         if (!GatewayCredentialRecoveryPolicy.IsTransportSafe(record, allowUnmanagedLoopback: true))
             return false;
