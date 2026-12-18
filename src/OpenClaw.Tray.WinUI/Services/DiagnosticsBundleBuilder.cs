@@ -40,16 +40,6 @@ internal static class DiagnosticsBundleBuilder
     private static readonly DiagnosticsTailOptions JsonlTail = StandardTail with { LineKind = DiagnosticsExportLineKind.Jsonl };
     private static readonly DiagnosticsTailOptions ShortJsonlTail = ShortTail with { LineKind = DiagnosticsExportLineKind.Jsonl };
 
-    public static string BuildCached(
-        GatewayCommandCenterState state,
-        IReadOnlyList<ConnectionDiagnosticEvent>? connectionEvents = null,
-        DiagnosticsBundlePaths? paths = null,
-        DateTimeOffset? now = null)
-    {
-        ArgumentNullException.ThrowIfNull(state);
-        return Build(state, connectionEvents, paths);
-    }
-
     public static string Build(
         GatewayCommandCenterState state,
         IReadOnlyList<ConnectionDiagnosticEvent>? connectionEvents = null,
@@ -197,11 +187,6 @@ internal static class DiagnosticsBundleBuilder
     {
         var fileName = Path.GetFileName(path);
         return string.IsNullOrWhiteSpace(fileName) ? "configured" : fileName;
-    }
-
-    internal static void ClearBundleCacheForTest()
-    {
-        // Preserved for existing tests; bundle generation is intentionally uncached.
     }
 
     private static IReadOnlyList<FileInfo> EnumerateLatestSetupLogFiles(string setupLogDirectory, int maxFiles) =>
