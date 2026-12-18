@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using OpenClaw.Connection.LocalAi;
@@ -24,11 +25,17 @@ internal interface ILocalAiGatewayAtomicConfigurationTransport
 internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayAtomicConfigurationTransport
 {
     private const int MaximumConfigBytes = 1024 * 1024;
+    // Publishing the provider replies after the Gateway hot-reloads it, which can exceed 15 s
+    // (same bound as GatewayFileAccessPolicySync's config writes). Withdrawals keep the
+    // shorter bound so shutdown teardown stays bounded.
+    private const int PublicationTimeoutMs = 60_000;
+    private const int RequestTimeoutMs = 15_000;
     private readonly IGatewayAiSetupTransport _transport;
     private readonly GatewayAiSetupRoute _owner;
     private readonly long _generation;
     public string? LastConfirmedHash { get; private set; }
     public Action? BeforeMutationDispatch { get; set; }
+    internal TimeSpan CancelledPublicationDrain { get; set; } = TimeSpan.FromMilliseconds(RequestTimeoutMs);
 
     public LocalAiGatewayRpcConfigurationTransport(
         NativeLocalAiGatewayTarget target, IGatewayAiSetupTransport transport)
@@ -78,9 +85,27 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
             : new { raw = patch.GetRawText(), baseHash = expected.Hash, replacePaths = replacements };
         // Once dispatched, drain the bounded request even when setup is cancelled.
         // A cancelled local wait cannot prove that a remote write was rolled back.
-        var response = await _transport.RequestMutationAsync("config.patch",
+        bool publishes = PublishesProvider(patch);
+        var journalGate = new object();
+        long dispatchedAt = 0;
+        long GetDispatchTime()
+        {
+            lock (journalGate) return dispatchedAt;
+        }
+        var request = _transport.RequestMutationAsync("config.patch",
             parameters,
-            15_000, ct, BeforeMutationDispatch).ConfigureAwait(false);
+            publishes ? PublicationTimeoutMs : RequestTimeoutMs, ct, () =>
+            {
+                lock (journalGate)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    BeforeMutationDispatch?.Invoke();
+                    dispatchedAt = Stopwatch.GetTimestamp();
+                }
+            });
+        var response = publishes
+            ? await DrainPublicationAsync(request, GetDispatchTime, ct).ConfigureAwait(false)
+            : await request.ConfigureAwait(false);
         if (!response.TryGetProperty("hash", out var hash) || hash.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(hash.GetString()) || hash.GetString()!.Length > 512)
             throw new InvalidDataException("The Gateway did not acknowledge the persisted configuration revision.");
@@ -104,6 +129,38 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
         return LocalAiGatewayProviderDefinition.EffortMetadataKeys.All(
             key => schema.Contains(key, StringComparison.Ordinal));
     }
+
+    // Shutdown cancels the wait: it then drains only as long as a withdrawal would, from dispatch.
+    // The receipt stays pending, and the next start settles it from Gateway readback.
+    private async Task<JsonElement> DrainPublicationAsync(
+        Task<JsonElement> request, Func<long> dispatchedAt, CancellationToken ct)
+    {
+        try
+        {
+            return await request.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (request.IsCompleted)
+                return await request.ConfigureAwait(false);
+            TimeSpan left = dispatchedAt() == 0
+                ? TimeSpan.Zero
+                : CancelledPublicationDrain - Stopwatch.GetElapsedTime(dispatchedAt());
+            if (left > TimeSpan.Zero)
+            {
+                try { return await request.WaitAsync(left).ConfigureAwait(false); }
+                catch (TimeoutException) { }
+            }
+            _ = request.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    private static bool PublishesProvider(JsonElement patch) =>
+        patch.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Object &&
+        models.TryGetProperty("providers", out var providers) && providers.ValueKind == JsonValueKind.Object &&
+        providers.TryGetProperty("llamacpp", out var provider) && provider.ValueKind == JsonValueKind.Object;
 
     private void RequireOwner()
     {

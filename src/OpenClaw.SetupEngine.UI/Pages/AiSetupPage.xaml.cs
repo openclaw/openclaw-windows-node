@@ -792,7 +792,10 @@ public sealed partial class AiSetupPage : Page, IAsyncDisposable
         }
         if (_localUse?.Expected is not null)
         {
-            // An uncertain Use retains intent but may leave the pre-Use client alive.
+            // An uncertain Use retains intent but may leave the pre-Use client alive. A native start
+            // it left with an unresolved route is retried explicitly first, which reconciles that route.
+            if (_args?.LocalAiHost is INativeSetupLocalAiHost localAi)
+                await localAi.RetryIncompleteNativeStartAsync(ct, CreateLocalProgress(ct));
             await ReleaseAsync(ct);
             _controller = null;
         }

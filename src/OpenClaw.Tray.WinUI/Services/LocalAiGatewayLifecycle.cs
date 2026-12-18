@@ -80,6 +80,7 @@ internal sealed class LocalAiGatewayLifecycle(
     private WslStartup? _wslStartup;
     private readonly object _recoveryGate = new();
     private bool _shuttingDown;
+    private readonly CancellationTokenSource _publicationShutdown = new();
     private sealed record EndpointRecovery(string GatewayId, string ModelRef, Uri Endpoint, string ConfigHash);
     private EndpointRecovery? _endpointRecovery;
 
@@ -448,6 +449,7 @@ internal sealed class LocalAiGatewayLifecycle(
             _shuttingDown = true;
             recovery = _resumeTask;
         }
+        _publicationShutdown.Cancel();
         if (recovery is not null) await recovery.ConfigureAwait(false);
     }
 
@@ -679,6 +681,10 @@ internal sealed class LocalAiGatewayLifecycle(
     {
         try
         {
+            using var publicationWait = reason is null
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct, _publicationShutdown.Token)
+                : null;
+            ct = publicationWait?.Token ?? ct;
             ct.ThrowIfCancellationRequested();
             progress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
             await using var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
@@ -706,6 +712,9 @@ internal sealed class LocalAiGatewayLifecycle(
                 RequireOwnedAllowlist(binding, config);
                 var provider = config["models"]?["providers"]?["llamacpp"];
                 var primary = config["agents"]?["defaults"]?["model"]?["primary"]?.GetValue<string>();
+                bool explicitPublication = _endpointRecovery is { } publication && publication.GatewayId == binding.GatewayId &&
+                    publication.Endpoint == install.Endpoint && publication.ModelRef == binding.ModelRef &&
+                    publication.ConfigHash == current.Hash;
                 if (current.Hash == binding.ConfigHash ||
                     provider is null && (primary == binding.PreviousPrimary || primary == binding.ModelRef))
                 {
@@ -737,9 +746,10 @@ internal sealed class LocalAiGatewayLifecycle(
                     recovery.Endpoint == install.Endpoint && recovery.ModelRef == binding.ModelRef &&
                     recovery.ConfigHash == current.Hash && reason == LocalAiQuiesceReason.EndpointCycle)
                     return LocalAiEndpointLifecycleResult.Ok();
-                else if (_endpointRecovery is { } publication && publication.GatewayId == binding.GatewayId &&
-                    publication.Endpoint == install.Endpoint && publication.ModelRef == binding.ModelRef &&
-                    publication.ConfigHash == current.Hash && reason is null)
+                else if (reason is null && (explicitPublication ||
+                    // A late or lost acknowledgement leaves no hash to adopt. The exact route the
+                    // publication writes, proven by the same inference, settles it without a replay.
+                    binding.Pending && IsPublishedRoute(binding, install, config)))
                 {
                     ct.ThrowIfCancellationRequested();
                     progress?.Report(LocalAiRuntimeStartStage.VerifyingEndpoint);
@@ -753,7 +763,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     // coordinator to receive its effort metadata when the Gateway
                     // accepts it; any other verified route is already published.
                     binding = binding with { Pending = false, ConfigHash = after.Hash };
-                    if (provider is null || !LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(
+                    if (!explicitPublication || provider is null || !LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(
                             provider.ToJsonString(), install, _credentials.GetOrCreate()))
                     {
                         _store.Save(binding);
@@ -831,6 +841,35 @@ internal sealed class LocalAiGatewayLifecycle(
         return settled;
     }
 
+    // The owned route a publication leaves: this listener's exact provider in the shape the
+    // pending write sent, the owned primary, and the Companion-added allowlist entry still empty.
+    private bool IsPublishedRoute(LocalAiNativeBinding binding, LocalAiResolvedInstall install, JsonNode config)
+    {
+        if (config["models"]?["providers"]?["llamacpp"] is not { } provider ||
+            config["agents"]?["defaults"]?["model"]?["primary"]?.GetValue<string>() != binding.ModelRef ||
+            binding.AddedAllowlistEntry &&
+            config["agents"]?["defaults"]?["models"]?[binding.ModelRef] is not JsonObject { Count: 0 })
+            return false;
+        string json = provider.ToJsonString();
+        string key = _credentials.GetOrCreate();
+        bool current = LocalAiGatewayProviderDefinition.MatchesProviderJson(json, install, key);
+        bool legacy = LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(json, install, key);
+        // Only a receipt that recorded a sent provider can be settled from readback. A pending
+        // withdrawal, or a receipt written before the shape was recorded, keeps needing recovery.
+        return binding.PendingLegacyProvider switch
+        {
+            true => legacy,
+            false => current,
+            null => false,
+        };
+    }
+
+    // Whether a write sends the provider without effort metadata; null when it sends no models.
+    private static bool? SentLegacyProvider(JsonObject outgoing) =>
+        outgoing["models"]?["providers"]?["llamacpp"]?["models"] is JsonArray { Count: > 0 } models
+            ? models[0]?["thinkingLevelMap"] is null && models[0]?["compat"]?["supportedReasoningEfforts"] is null
+            : null;
+
     private static void RequireOwnedAllowlist(LocalAiNativeBinding binding, JsonNode config)
     {
         if (binding.AddedAllowlistEntry &&
@@ -902,7 +941,12 @@ internal sealed class LocalAiGatewayLifecycle(
                 defaults["models"] = new JsonObject { [_binding.ModelRef] = null };
             }
             ct.ThrowIfCancellationRequested();
-            rpc.BeforeMutationDispatch = () => store.Save(_binding with { Pending = true });
+            bool? legacyProvider = SentLegacyProvider(outgoing);
+            rpc.BeforeMutationDispatch = () => store.Save(_binding with
+            {
+                Pending = true,
+                PendingLegacyProvider = legacyProvider,
+            });
             try
             {
                 await rpc.ApplyAsync(expected, JsonSerializer.SerializeToElement(outgoing),
