@@ -1246,6 +1246,50 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal(1, fixture.Rpc.Writes);
     }
 
+    [Theory]
+    [InlineData("publish-policy", true, 1)]
+    [InlineData("publish-route-edited", false, 1)]
+    [InlineData("publish-provider-edited", false, 1)]
+    [InlineData("publish-entry-edited", false, 1)]
+    [InlineData("publish-twice", false, 2)]
+    [InlineData("teardown-policy", true, 1)]
+    public async Task StaleRejectionAfterAConcurrentWriteIsRetriedOnceWhenTheRouteIsUntouched(
+        string scenario, bool success, int rejections)
+    {
+        // After a restart the file-access policy sync and the Local AI write race. The Gateway applies
+        // the first and refuses the second as stale, so nothing of ours was written.
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        if (scenario.StartsWith("teardown", StringComparison.Ordinal))
+            Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        string before = fixture.Rpc.Revision.ToString();
+        fixture.Rpc.ConcurrentWrites = scenario == "publish-twice" ? 2 : 1;
+        fixture.Rpc.ConcurrentWrite = scenario switch
+        {
+            "publish-route-edited" => config => config["agents"]!["defaults"]!["model"]!["primary"] = "other/model",
+            "publish-entry-edited" => config => config["agents"]!["defaults"]!["models"]![fixture.Model] =
+                new JsonObject { ["alias"] = "operator" },
+            "publish-provider-edited" => config => config["models"]!["providers"]!["llamacpp"] =
+                new JsonObject { ["baseUrl"] = "http://127.0.0.1:9999/v1" },
+            _ => config => config["gateway"] = new JsonObject { ["nodes"] = new JsonObject { ["fileAccess"] = "policy" } },
+        };
+
+        var result = scenario.StartsWith("teardown", StringComparison.Ordinal)
+            ? await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.Teardown)
+            : await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.Equal(success, result.Success);
+        Assert.Equal(rejections, fixture.Rpc.Rejections);
+        if (scenario == "teardown-policy")
+            Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        var binding = fixture.Store.Load()!;
+        // A refused write never leaves the receipt unconfirmed.
+        Assert.False(binding.Pending);
+        if (success) Assert.Equal(fixture.Rpc.Revision.ToString(), binding.ConfigHash);
+        if (scenario.EndsWith("-edited", StringComparison.Ordinal)) Assert.Equal(before, binding.ConfigHash);
+        if (success) Assert.Equal("policy", fixture.Rpc.Config["gateway"]!["nodes"]!["fileAccess"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task LandedWithdrawalWithLostReplyCanBeConfirmedAndReleased()
     {
@@ -2056,15 +2100,22 @@ public sealed class NativeLocalAiLifecycleTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task NativeMigrationUnconfirmedWriteRetainsRouteAndReceipt(bool persisted)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)] // two concurrent writes win both guarded attempts
+    public async Task NativeMigrationUnconfirmedWriteRetainsRouteAndReceipt(bool persisted, bool staleTwice)
     {
         using var fixture = new Fixture();
         await SeedLegacyPublishedProviderAsync(fixture);
         await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
-        fixture.Rpc.RejectMutationBeforeDispatch = !persisted;
+        fixture.Rpc.RejectMutationBeforeDispatch = !persisted && !staleTwice;
         fixture.Rpc.LoseReply = persisted;
+        if (staleTwice)
+        {
+            fixture.Rpc.ConcurrentWrites = 2;
+            fixture.Rpc.ConcurrentWrite = config =>
+                config["gateway"] = new JsonObject { ["nodes"] = new JsonObject { ["fileAccess"] = "policy" } };
+        }
 
         var failed = await fixture.Lifecycle.PublishAsync(fixture.Install);
 
@@ -2184,6 +2235,9 @@ public sealed class NativeLocalAiLifecycleTests
         public int Verifications { get; private set; }
         public bool RejectMutationBeforeDispatch { get; set; }
         public bool ConflictAtDispatch { get; set; }
+        public int ConcurrentWrites { get; set; }
+        public Action<JsonObject>? ConcurrentWrite { get; set; }
+        public int Rejections { get; private set; }
         public Func<CancellationToken, Task<JsonElement>>? ReadConfig { get; set; }
         public Func<CancellationToken, Task<JsonElement>>? VerifyResponse { get; set; }
         public Func<Task>? MutationPause { get; set; }
@@ -2238,6 +2292,16 @@ public sealed class NativeLocalAiLifecycleTests
             {
                 var payload = JsonSerializer.SerializeToElement(parameters);
                 if (ConflictAtDispatch) Revision++;
+                if (ConcurrentWrites > 0)
+                {
+                    // Another writer lands first; the Gateway then refuses this stale base, writing nothing.
+                    ConcurrentWrites--;
+                    ConcurrentWrite?.Invoke(Config);
+                    Revision++;
+                    Rejections++;
+                    throw GatewayRequestErrors.Create(
+                        "config changed since last load; re-run config.get and retry", "INVALID_REQUEST", null);
+                }
                 if (payload.GetProperty("baseHash").GetString() != Revision.ToString())
                     throw new InvalidOperationException("Configuration hash conflict.");
                 Assert.Equal(Revision.ToString(), payload.GetProperty("baseHash").GetString());

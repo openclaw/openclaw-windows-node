@@ -679,6 +679,24 @@ internal sealed class LocalAiGatewayLifecycle(
     {
         try
         {
+            return await RunNativeOnceAsync(install, reason, ct, progress, retried: false).ConfigureAwait(false);
+        }
+        catch (LocalAiGatewayWriteRejectedException)
+        {
+            // Another writer, such as the file-access policy sync, landed first and left this
+            // route untouched. The receipt now holds that revision: run the operation once more.
+            logger.Info("A concurrent Gateway config write landed first; retrying the Local AI change once on the new revision.");
+            return await RunNativeOnceAsync(install, reason, ct, progress, retried: true).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<LocalAiEndpointLifecycleResult> RunNativeOnceAsync(
+        LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
+        IProgress<LocalAiRuntimeStartStage>? progress, bool retried)
+    {
+        bool routeExisted = false;
+        try
+        {
             ct.ThrowIfCancellationRequested();
             progress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
             await using var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
@@ -692,6 +710,7 @@ internal sealed class LocalAiGatewayLifecycle(
             var rpc = new LocalAiGatewayRpcConfigurationTransport(target, transport);
             var current = await rpc.CaptureAsync(ct).ConfigureAwait(false);
             var config = JsonNode.Parse(current.Config.GetRawText())!;
+            routeExisted = config["models"]?["providers"]?["llamacpp"] is not null;
             binding = SettleUnconfirmedPrimary(binding, config);
             bool verifiedRecoveryPublication = false;
             if (reason == LocalAiQuiesceReason.Teardown && binding.AddedAllowlistEntry &&
@@ -785,11 +804,16 @@ internal sealed class LocalAiGatewayLifecycle(
             return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (LocalAiGatewayWriteRejectedException ex) when (ex.OwnedRouteUnchanged && !retried) { throw; }
         catch (Exception ex)
         {
             logger.Warn($"Native Local AI route requires reconciliation ({ex.GetType().Name}).");
             return LocalAiEndpointLifecycleResult.Failed(
-                "The original native Gateway route could not be safely updated. Its saved ownership or configuration changed, or it is offline. Reconnect it and review Local AI before retrying.");
+                "The original native Gateway route could not be safely updated. Its saved ownership or configuration changed, or it is offline. Reconnect it and review Local AI before retrying.") with
+            {
+                // A rejected write changed nothing, so an existing route still serves: keep its listener.
+                PreserveEndpoint = ex is LocalAiGatewayWriteRejectedException && reason is null && routeExisted,
+            };
         }
     }
 
@@ -853,6 +877,13 @@ internal sealed class LocalAiGatewayLifecycle(
             throw new LocalAiSelectionRejectedException("The Local AI installation belongs to a different Gateway or device identity.");
     }
 
+    // The parts of Gateway config a native Local AI operation owns or decides on.
+    private static bool SameOwnedRoute(LocalAiNativeBinding binding, JsonNode before, JsonNode after) =>
+        JsonNode.DeepEquals(before["models"]?["providers"]?["llamacpp"], after["models"]?["providers"]?["llamacpp"]) &&
+        JsonNode.DeepEquals(before["agents"]?["defaults"]?["model"]?["primary"], after["agents"]?["defaults"]?["model"]?["primary"]) &&
+        JsonNode.DeepEquals(before["agents"]?["defaults"]?["models"]?[binding.ModelRef],
+            after["agents"]?["defaults"]?["models"]?[binding.ModelRef]);
+
     private sealed class JournaledTransport(
         LocalAiGatewayRpcConfigurationTransport rpc, LocalAiNativeBindingStore store,
         LocalAiNativeBinding binding, bool teardown) : ILocalAiGatewayAtomicConfigurationTransport
@@ -908,6 +939,21 @@ internal sealed class LocalAiGatewayLifecycle(
                 await rpc.ApplyAsync(expected, JsonSerializer.SerializeToElement(outgoing),
                     ct, replacePaths).ConfigureAwait(false);
                 _applied = true;
+            }
+            catch (LocalAiGatewayWriteRejectedException)
+            {
+                // Nothing was written, so the receipt returns to its state before dispatch. A newer
+                // revision is adopted only when it left this route exactly as the write's base saw it.
+                store.Save(_binding);
+                var fresh = await rpc.CaptureAsync(ct).ConfigureAwait(false);
+                bool unchanged = SameOwnedRoute(_binding,
+                    JsonNode.Parse(expected.Config.GetRawText())!, JsonNode.Parse(fresh.Config.GetRawText())!);
+                if (unchanged)
+                {
+                    _binding = _binding with { ConfigHash = fresh.Hash };
+                    store.Save(_binding);
+                }
+                throw new LocalAiGatewayWriteRejectedException(unchanged);
             }
             finally
             {
