@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using OpenClaw.Connection;
 using OpenClaw.Shared;
+using OpenClaw.Shared.Telemetry;
 using OpenClaw.TestSupport;
 
 namespace OpenClawTray.Tests.Connection;
@@ -13,7 +14,9 @@ namespace OpenClawTray.Tests.Connection;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class NodeMcpTests
 {
-    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan HangGuard =
+        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_GATEWAY_STEP_TIMEOUT_SECONDS"), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
     private const string Secret = "synthetic-token-for-loopback";
     private const string Gateway = "wss://gateway.example.test";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -185,6 +188,34 @@ public sealed class NodeMcpTests
         Assert.Equal(1, server.Calls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnconfirmedWithdrawalReconcilesWithoutCallingTheRetiredTool(bool lostReply)
+    {
+        using var server = new MockMcp();
+        var capability = new NodeMcpCapability(Settings(server.Url));
+        var withdrawals = 0;
+        await capability.PublishAsync((tools, _) =>
+        {
+            if (tools.Length == 0 && ++withdrawals == 1)
+                return lostReply ? Task.FromException<JsonElement>(new TimeoutException()) : Task.FromResult(default(JsonElement));
+            return Task.FromResult(JsonSerializer.SerializeToElement(tools));
+        }, CancellationToken.None);
+
+        server.HideStatus = true;
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        Assert.Equal(1, withdrawals);
+        server.HideStatus = false;
+        var requests = server.Requests;
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        Assert.Equal(2, withdrawals);
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        Assert.Equal(2, withdrawals);
+        Assert.Equal(requests, server.Requests);
+        Assert.Equal(0, server.Calls);
+    }
+
     [Fact]
     public async Task HttpSysSocketDoesNotMatchThePinnedUserProcess()
     {
@@ -315,15 +346,24 @@ public sealed class NodeMcpTests
         gateway.Start();
         var url = "ws://" + address;
         using var connector = new NodeConnector(NullLogger.Instance);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var deadline = new CancellationTokenSource(HangGuard);
         var ct = deadline.Token;
         string? device = null;
         for (var pass = 0; pass < 3; pass++)
         {
+            var completed = new TaskCompletionSource<NodeInvokeCompletedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var telemetry = new TaskCompletionSource<NodeToolTelemetryCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Observe(object? sender, NodeClientCreatedEventArgs args)
+            {
+                args.Client.InvokeCompleted += (_, activity) => completed.TrySetResult(activity);
+                args.Client.ToolTelemetryCompleted += (_, result) => telemetry.TrySetResult(result);
+            }
+            connector.ClientCreated += Observe;
             var connecting = connector.ConnectAsync(url, new GatewayCredential("fixture", false, "test"), root.Path);
             var context = await gateway.GetContextAsync().WaitAsync(ct);
             using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
             await connecting.WaitAsync(ct);
+            connector.ClientCreated -= Observe;
             async Task Send(object frame) =>
                 await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(frame), WebSocketMessageType.Text, true, ct);
             async Task<JsonElement> Receive(string method)
@@ -352,6 +392,7 @@ public sealed class NodeMcpTests
             }
             else
             {
+                mock.ToolError = pass == 2;
                 await Send(new
                 {
                     type = "res", id = connect.GetProperty("id"), ok = true,
@@ -369,6 +410,13 @@ public sealed class NodeMcpTests
                 await Send(new { type = "res", id = refresh.GetProperty("id"), ok = true, payload = new { nodeId = device, tools = refresh.GetProperty("params").GetProperty("tools") } });
                 var result = (await Receive("node.invoke.result")).GetProperty("params");
                 Assert.True(result.GetProperty("ok").GetBoolean(), result.ToString());
+                Assert.Equal(mock.ToolError, result.GetProperty("payload").GetProperty("isError").GetBoolean());
+                var activity = await completed.Task.WaitAsync(ct);
+                var outcome = await telemetry.Task.WaitAsync(ct);
+                Assert.Equal(!mock.ToolError, activity.Ok);
+                Assert.DoesNotContain("answer 42", activity.Error ?? "");
+                Assert.Equal(mock.ToolError ? NodeToolOutcome.Failure : NodeToolOutcome.Success, outcome.Outcome);
+                Assert.Equal(mock.ToolError ? NodeToolErrorCategory.CommandFailed : NodeToolErrorCategory.None, outcome.ErrorCategory);
                 Assert.Contains("answer 42", result.GetProperty("payload").GetRawText());
                 Assert.DoesNotContain("block-private", result.GetRawText());
                 var resource = result.GetProperty("payload").GetProperty("content")[1].GetProperty("resource");
@@ -382,7 +430,9 @@ public sealed class NodeMcpTests
                     payload = new { id = "withdrawn", command = NodeMcpCapability.Command, paramsJSON = Request().Args.GetRawText() }
                 });
                 var withdrawn = await Receive("node.pluginTools.update");
-                await Send(new { type = "res", id = withdrawn.GetProperty("id"), ok = true, payload = new { nodeId = device, tools = Array.Empty<object>() } });
+                await Send(new { type = "res", id = withdrawn.GetProperty("id"), ok = true,
+                    payload = new { nodeId = pass == 1 ? device : "another-node",
+                        tools = pass == 1 ? JsonSerializer.SerializeToElement(Array.Empty<object>()) : withdrawn.GetProperty("params").GetProperty("tools") } });
                 var denied = (await Receive("node.invoke.result")).GetProperty("params");
                 Assert.False(denied.GetProperty("ok").GetBoolean());
                 Assert.Contains("PERMISSION_DENIED", denied.GetRawText());

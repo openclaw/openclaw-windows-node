@@ -74,6 +74,7 @@ public class WindowsNodeClient : WebSocketClientBase
     private readonly PendingRequestRegistry _progressRequests = new();
     private readonly ConcurrentDictionary<string, GatewayFileInvocation> _fileInvocations = new();
     private static readonly TimeSpan ProgressAckTimeout = TimeSpan.FromSeconds(5);
+    internal const string McpTimeoutMessage = "MCP timed out. Check whether the tool ran before retrying.";
 
     // Events
     public event EventHandler<NodeInvokeRequest>? InvokeReceived;
@@ -1201,9 +1202,18 @@ public class WindowsNodeClient : WebSocketClientBase
                 try
                 {
                     var frame = JsonSerializer.Serialize(new { type = "req", id, method, @params = new { tools } });
-                    if (!await SendRawAsync(frame, generation, token).ConfigureAwait(false))
+                    using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    budget.CancelAfter(ProgressAckTimeout);
+                    var send = SendRawAsync(frame, generation, budget.Token);
+                    // The transport owns a partial frame even when the catalog caller stops waiting.
+                    _ = send.ContinueWith(t => _logger.Debug($"[NODE] Catalog send failed: {t.Exception!.GetBaseException().GetType().Name}"),
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                    if (!await send.WaitAsync(budget.Token).ConfigureAwait(false))
+                    {
+                        token.ThrowIfCancellationRequested();
                         return default;
-                    return await pending.Task.WaitAsync(ProgressAckTimeout, token).ConfigureAwait(false);
+                    }
+                    return await pending.Task.WaitAsync(budget.Token).ConfigureAwait(false);
                 }
                 finally { _progressRequests.TryRemove(pending.Handle); }
             }, ct).ConfigureAwait(false);
@@ -1767,11 +1777,13 @@ public class WindowsNodeClient : WebSocketClientBase
             }
 
             stopwatch.Stop();
+            var mcpFailed = request.Command == Mcp.McpToolBridge.GatewayMcpCommand &&
+                diagnostic?.ErrorCategory == NodeToolErrorCategory.CommandFailed;
             RaiseInvokeCompleted(
                 request.Id,
                 request.Command,
-                response.Ok && response.FileOutcome is not { Ok: false },
-                response.FileOutcome?.Message ?? response.Error,
+                response.Ok && response.FileOutcome is not { Ok: false } && !mcpFailed,
+                mcpFailed ? "MCP_TOOL_ERROR" : response.FileOutcome?.Message ?? response.Error,
                 stopwatch.Elapsed);
         }
         // slopwatch-ignore: SW003 Caller cancellation has a protocol response; shutdown cancellation does not.
@@ -1802,8 +1814,17 @@ public class WindowsNodeClient : WebSocketClientBase
                 category);
             if (localCancellation)
             {
-                try { await sendErrorResponse("File channel closed or request timed out"); }
-                catch { }
+                try
+                {
+                    if (request.Command == Mcp.McpToolBridge.GatewayMcpCommand)
+                        await sendResponse(new NodeInvokeResponse { Id = request.Id, ErrorCode = "TIMEOUT", Error = McpTimeoutMessage });
+                    else
+                        await sendErrorResponse("File channel closed or request timed out");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug($"[NODE] Failed to deliver timeout: {ex.GetType().Name}");
+                }
             }
         }
         catch (Exception ex)

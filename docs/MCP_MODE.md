@@ -551,6 +551,9 @@ supported. Redirects, proxies, URL credentials, query strings and fragments
 are disabled. Each call opens a fresh session. Stateful tools are unsupported.
 Discovery has a shared 15-second budget. Calls have a 120-second limit and
 respect earlier node cancellation. Disconnect invalidates the catalog.
+If a call times out after dispatch, check the server before retrying. The tool
+may already have run. A delivered MCP result can contain `isError: true`;
+the Gateway receives the result and Windows records the tool failure.
 
 Protect the directory from other writers. DPAPI protects the stored credential
 under the current Windows user. Before writing HTTP bytes on each connection,
@@ -569,7 +572,8 @@ executableSha256 = (Get-FileHash -LiteralPath $owner.Path -Algorithm SHA256).Has
 ```
 
 Only use this option for a trusted standalone executable in a protected local
-installation directory. Never pin a shared interpreter, launcher or proxy.
+installation directory. Bind the listener explicitly to `127.0.0.1`, not
+`0.0.0.0`. Never pin a shared interpreter, launcher or proxy.
 Any instance of that binary under your account at that exact path can receive
 the token on the configured port. Hub checks the socket owner, Windows user,
 process image path from Windows and on-disk SHA-256 before sending HTTP.
@@ -593,6 +597,8 @@ same connection and requires a fresh effective acknowledgment before contacting
 the local server. Empty or missing acknowledgments grant no access. Each fresh
 MCP session checks current visibility before dispatch. If the requested tool is
 missing, ambiguous or app-only, the node withdraws it until rediscovery on reconnect.
+If the Gateway does not confirm withdrawal, its inventory may lag. The node
+still denies the tool and resubmits the reduced list on the next valid request.
 This uses a subset of Core's nodeHost.mcp.servers syntax. No wildcards,
 stdio, custom headers, or arbitrary endpoints are supported.
 

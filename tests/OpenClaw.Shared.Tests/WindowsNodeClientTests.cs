@@ -402,6 +402,68 @@ public class WindowsNodeClientTests
     /// fallback check that follows it).
     /// </summary>
     [Fact]
+    public async Task GatewayDeadline_ReportsMcpTimeoutWithoutClaimingTheToolStopped()
+    {
+        using var root = new TempDirectory();
+        using var client = new CapturingWindowsNodeClient("ws://localhost:18789", "fixture", root.Path);
+        var blocked = new BlockingCapability("mcp", "mcp.tools.call.v1");
+        client.RegisterCapability(blocked);
+        await InvokeProcessMessageAsync(client, """
+            {"type":"event","event":"node.invoke.request",
+             "payload":{"id":"deadline","command":"mcp.tools.call.v1","timeoutMs":1,"args":{}}}
+            """);
+        await blocked.AllCompletedTask.WaitAsync(StepTimeout);
+        var message = await WaitForSentMessageAsync(client, m => m.Contains("node.invoke.result", StringComparison.Ordinal));
+        using var doc = JsonDocument.Parse(message);
+        var result = doc.RootElement.GetProperty("params");
+        Assert.False(result.GetProperty("ok").GetBoolean());
+        var error = result.GetProperty("error");
+        Assert.DoesNotContain("File channel", error.GetProperty("message").GetString());
+        Assert.Equal("TIMEOUT", error.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task CatalogUpdate_CallerCanStopWaitingDuringAnInFlightSend()
+    {
+        using var root = new TempDirectory();
+        using var client = new PendingCatalogClient(root.Path);
+        await client.OpenAsync();
+        using var caller = new CancellationTokenSource();
+        Task<JsonElement>? update = null;
+        client.PublishPluginToolsAsync = (send, _) => update = send([], caller.Token);
+        HandleCorrelatedHelloOk(client, JsonSerializer.SerializeToElement(new
+        {
+            payload = new { type = "hello-ok", protocol = 4, auth = new { deviceToken = "fixture" } }
+        }));
+        try
+        {
+            await client.Sending.Task.WaitAsync(StepTimeout);
+            caller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => update!.WaitAsync(StepTimeout));
+            Assert.False(client.Written.Task.IsCompleted);
+        }
+        finally
+        {
+            client.Written.TrySetResult(true);
+        }
+    }
+
+    private sealed class PendingCatalogClient(string path) : WindowsNodeClient("ws://localhost:18789", "fixture", path)
+    {
+        public TaskCompletionSource Sending { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task OpenAsync() => OnConnectedAsync();
+
+        protected override Task<bool> SendRawAsync(string message, long generation, CancellationToken cancellationToken)
+        {
+            if (!message.Contains("node.pluginTools.update", StringComparison.Ordinal))
+                return Task.FromResult(true);
+            Sending.TrySetResult();
+            return Written.Task;
+        }
+    }
+
+    [Fact]
     public void HandleResponse_HelloOkWithDeviceToken_FiresPairingChangedExactlyOnce()
     {
         var dataPath = Path.Combine(Path.GetTempPath(), $"openclaw-node-test-{Guid.NewGuid():N}");

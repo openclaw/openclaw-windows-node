@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using OpenClaw.Shared;
+using OpenClaw.Shared.Telemetry;
 
 namespace OpenClaw.Connection;
 
@@ -89,6 +90,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         Func<object[], CancellationToken, Task<JsonElement>> publish, CancellationToken lifetime)
     {
         private readonly SemaphoreSlim _updates = new(0, 1);
+        private bool _withdrawalPending;
 
         public async Task PublishInitialAsync()
         {
@@ -100,14 +102,36 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
 
         public async Task<bool> UpdateAsync(CancellationToken token, (string Server, string Tool) target, bool retire = false)
         {
+            // Local retirement must survive a canceled wait or a lost Gateway reply.
+            if (retire)
+            {
+                lock (descriptors)
+                    _withdrawalPending |= descriptors.Remove(target);
+            }
             await _updates.WaitAsync(token);
             try
             {
-                if (!descriptors.ContainsKey(target)) return false;
-                if (retire) descriptors.Remove(target);
-                var effective = await publish(descriptors.Values.ToArray(), token);
-                return !retire && effective.ValueKind == JsonValueKind.Array &&
-                    effective.EnumerateArray().Any(d => IsApproved(d, target));
+                object[] snapshot;
+                lock (descriptors)
+                {
+                    if (!_withdrawalPending && !descriptors.ContainsKey(target)) return false;
+                    snapshot = descriptors.Values.ToArray();
+                }
+                var effective = await publish(snapshot, token);
+                if (effective.ValueKind != JsonValueKind.Array) return false;
+                lock (descriptors)
+                {
+                    // A catalog only shrinks until the next paired handshake.
+                    _withdrawalPending = descriptors.Count != snapshot.Length;
+                    if (!descriptors.ContainsKey(target)) return false;
+                }
+                return effective.EnumerateArray().Any(d => IsApproved(d, target));
+            }
+            catch (Exception ex) when (retire && !token.IsCancellationRequested &&
+                ex is TimeoutException or OperationCanceledException or IOException or System.Net.WebSockets.WebSocketException)
+            {
+                // Dispatch was denied locally. Keep the withdrawal pending, not an unknown tool outcome.
+                return false;
             }
             finally
             {
@@ -185,7 +209,7 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
         NodeInvokeResponse Fail(string code) => new() { Id = request.Id, ErrorCode = code, Error = code switch
         {
             "INVALID_REQUEST" => "Provide server and tool as strings and optional arguments as a JSON object.",
-            "TIMEOUT" => "MCP timed out. Check the local server before retrying.",
+            "TIMEOUT" => WindowsNodeClient.McpTimeoutMessage,
             "MCP_RESULT_WITHHELD" => "The tool ran but its result was withheld. Check for sensitive or oversized output before retrying.",
             "MCP_TOOL_ERROR" => "Companion could not confirm the MCP call's outcome. Check whether the tool ran before retrying. Verify the local server is running and its process pin and credentials are current.",
             "PERMISSION_DENIED" => "Check the local tool filter and the Gateway accepted catalog.",
@@ -242,7 +266,11 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                 });
                 if (ContainsCredential(payload, secret) || Encoding.UTF8.GetByteCount(payload.GetRawText()) > 524288)
                     return Fail("MCP_RESULT_WITHHELD");
-                return new NodeInvokeResponse { Id = request.Id, Ok = true, Payload = payload };
+                return new NodeInvokeResponse
+                {
+                    Id = request.Id, Ok = true, Payload = payload,
+                    Diagnostic = result.IsError == true ? new(NodeToolErrorCategory.CommandFailed) : null
+                };
             }, timeout.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || catalog.Lifetime.IsCancellationRequested)
