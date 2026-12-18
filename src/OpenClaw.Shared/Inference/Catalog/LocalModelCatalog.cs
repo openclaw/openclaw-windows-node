@@ -942,10 +942,10 @@ public static partial class LocalModelCatalog
     // The 96 GB recipe's one tier: the full trained context with F16 KV. The recipe is
     // offered only on cards that hold it, so it needs no smaller tier. The reserve is
     // measured on an RTX PRO 6000 with llama-server b13171, the same way as
-    // CreateQwen4Profiles, and covers the higher peak of a 630K-token turn.
+    // CreateQwen4Profiles.
     private static LocalInferenceRunProfile[] CreateQwen4UnslothProfiles(LocalModelInfo model) =>
     [
-        Profile(model, Qwen4TrainedContextTokens, KvCachePrecision.F16, 30L * 512 * 1024 * 1024),
+        Profile(model, Qwen4TrainedContextTokens, KvCachePrecision.F16, 29L * 512 * 1024 * 1024),
     ];
 
     // The recipe's one tier: 93,184 tokens with Q8_0 KV. Measured on an RTX 3090 with
