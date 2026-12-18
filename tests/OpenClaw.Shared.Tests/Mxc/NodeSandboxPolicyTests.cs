@@ -43,17 +43,18 @@ public sealed class NodeSandboxPolicyTests
         var store = new NodeSandboxPolicyStore(new SettingsData());
         var prepared = store.Capture();
         using var releaseSave = new ManualResetEventSlim();
-        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var save = Task.Run(() => store.Persist(new() { SystemRunAllowOutbound = true }, () =>
+        // Neither side of the blocked save handshake should need a free pool worker.
+        using var writing = new ManualResetEventSlim();
+        var save = Task.Factory.StartNew(() => store.Persist(new() { SystemRunAllowOutbound = true }, () =>
         {
-            writing.SetResult();
+            writing.Set();
             Assert.True(releaseSave.Wait(TimeSpan.FromSeconds(10)));
-        }));
+        }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         Task<int>? run = null;
         var called = false;
         try
         {
-            await writing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(writing.Wait(TimeSpan.FromSeconds(5)));
             run = store.Submit(prepared, () => { called = true; return Task.FromResult(42); }, default);
             Assert.False(run.IsCompleted);
             Assert.Same(prepared, store.Capture());
