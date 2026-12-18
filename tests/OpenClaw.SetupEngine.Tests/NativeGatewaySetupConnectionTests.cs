@@ -70,25 +70,33 @@ public sealed class NativeGatewaySetupConnectionTests
     public async Task Finalization_AsksAgainOnlyOnTheHealthyConnectionWhileTheGatewayIsNotReady(bool reconnectWhileWaiting)
     {
         var notReadyReplies = 0;
-        FixtureGatewayServer? gateway = null;
-        object Respond(string method, JsonElement parameters)
-        {
-            if (method != "openclaw.setup.verify" || Interlocked.Decrement(ref notReadyReplies) < 0)
-                return Reply(method, parameters);
-            if (reconnectWhileWaiting)
-                _ = Task.Run(async () => { await Task.Delay(200); await gateway!.CloseConnectionsAsync(); });
-            return new { ok = false, status = "unavailable", error = "Gateway settings are saved but not active yet." };
-        }
+        object Respond(string method, JsonElement parameters) =>
+            method != "openclaw.setup.verify" || Interlocked.Decrement(ref notReadyReplies) < 0
+                ? Reply(method, parameters)
+                : new { ok = false, status = "unavailable", error = "Gateway settings are saved but not active yet." };
         await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Respond), Token);
-        gateway = server;
-        using var fixture = CreateFixture(server, isolated: true);
+        var clock = new ManualTimeProvider();
+        // The first one-second wait starts only after the client has read the not-ready reply.
+        var waitingToAskAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        clock.TimerScheduled += due => { if (due == TimeSpan.FromSeconds(1)) waitingToAskAgain.TrySetResult(); };
+        using var fixture = CreateFixture(server, isolated: true, clock);
         await using var owner = await fixture.PrepareAsync();
         var proof = await CaptureCompletionAsync(owner);
         fixture.Events.Clear();
         var requestsBefore = server.Requests.Count;
+        var connectsBefore = server.Requests.Count(request => request.Method == "connect");
         Volatile.Write(ref notReadyReplies, 1);
 
         var completing = owner.CompleteVerifiedAsync(proof, new CapabilitiesConfig(), default).WaitAsync(FinalizationStepTimeout);
+        await waitingToAskAgain.Task.WaitAsync(FinalizationStepTimeout);
+        if (reconnectWhileWaiting)
+        {
+            // Replace the connection during the wait: the client reconnects on a new generation.
+            await server.CloseConnectionsAsync();
+            await server.WaitForCompletedRequestAsync("connect", occurrence: connectsBefore + 2)
+                .WaitAsync(FinalizationStepTimeout);
+        }
+        clock.Advance(TimeSpan.FromSeconds(1));
 
         if (reconnectWhileWaiting)
         {
