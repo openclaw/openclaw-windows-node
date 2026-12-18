@@ -6628,6 +6628,8 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="Onboarding_AiSetup_Rejected" xml:space="preserve"><value>Le fournisseur n'a pas pu activer ce modèle. Actualisez pour choisir à nouveau.</value></data>
   <data name="Onboarding_AiSetup_Unsupported" xml:space="preserve"><value>Ce Gateway ne prend pas en charge cette configuration IA. Utilisez la configuration classique.</value></data>
   <data name="Onboarding_AiSetup_Uncertain" xml:space="preserve"><value>Résultat non confirmé. Actualisez après la reconnexion du Gateway ou annulez la session. Aucune autre activation ne sera lancée.</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedSavedSetupChanged" xml:space="preserve"><value>Résultat non confirmé. La configuration de l’IA enregistrée a changé pendant cette tentative. Aucune autre activation ne sera lancée.</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedModelAlreadyConfigured" xml:space="preserve"><value>Résultat non confirmé. Un modèle était déjà configuré avant cette tentative. La configuration de l’IA enregistrée ne permet donc pas de confirmer le résultat. Aucune autre activation ne sera lancée.</value></data>
   <data name="Onboarding_AiSetup_AdminRequired" xml:space="preserve"><value>Un opérateur connecté avec les droits administrateur est requis. Terminez l'association, puis actualisez.</value></data>
   <data name="Onboarding_AiSetup_Failed" xml:space="preserve"><value>La configuration IA ne peut pas continuer. Vérifiez la connexion au Gateway, puis actualisez.</value></data>
   <data name="Onboarding_AiSetup_VerificationFailed" xml:space="preserve"><value>La vérification du modèle a échoué. La configuration n'est pas terminée.</value></data>

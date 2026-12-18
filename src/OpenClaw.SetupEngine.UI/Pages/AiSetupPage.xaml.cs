@@ -1453,12 +1453,17 @@ public sealed partial class AiSetupPage : Page, IAsyncDisposable
                 if (_controller is not null && _localObservation is not null)
                     AsyncEventHandlerGuard.Run(_localObservation.RefreshAsync, onError: ReportLocalObservationFailure);
             }
-            ShowError(error is LocalAiRepairRequiresStopException ? "LocalRepairRequiresStop" :
-                error is LocalAiSelectionRejectedException ? "LocalChanged" :
-                error is UnauthorizedAccessException ? "AdminRequired" :
-                Client?.Phase == GatewayAiSetupPhase.Prepared ? "PreparedChanged" :
-                _localExpectedModel is not null || Client?.RequiresReconciliation == true ? "Uncertain" : "Failed",
-                error.Message);
+            if (error is GatewayAiSetupUnconfirmedException unconfirmed)
+                // Companion owns this explanation, so it comes whole from the resources, not from the message.
+                ShowError(unconfirmed.Reason == GatewayAiSetupUnconfirmedReason.SavedSetupChanged
+                    ? "UnconfirmedSavedSetupChanged" : "UnconfirmedModelAlreadyConfigured");
+            else
+                ShowError(error is LocalAiRepairRequiresStopException ? "LocalRepairRequiresStop" :
+                    error is LocalAiSelectionRejectedException ? "LocalChanged" :
+                    error is UnauthorizedAccessException ? "AdminRequired" :
+                    Client?.Phase == GatewayAiSetupPhase.Prepared ? "PreparedChanged" :
+                    _localExpectedModel is not null || Client?.RequiresReconciliation == true ? "Uncertain" : "Failed",
+                    error.Message);
             Render();
         }
     }

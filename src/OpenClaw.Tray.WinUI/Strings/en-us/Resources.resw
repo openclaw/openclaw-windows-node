@@ -6696,6 +6696,8 @@ Open Channels in the web dashboard.</value>
   <data name="Onboarding_AiSetup_Rejected" xml:space="preserve"><value>The provider could not activate this model. Refresh to choose again.</value></data>
   <data name="Onboarding_AiSetup_Unsupported" xml:space="preserve"><value>This gateway does not support focused AI setup. Use classic setup instead.</value></data>
   <data name="Onboarding_AiSetup_Uncertain" xml:space="preserve"><value>The setup outcome is not confirmed. Refresh after the gateway reconnects, or cancel the current session. Another activation will not be started.</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedSavedSetupChanged" xml:space="preserve"><value>The setup outcome is not confirmed. The saved AI setup changed during this attempt. Another activation will not be started.</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedModelAlreadyConfigured" xml:space="preserve"><value>The setup outcome is not confirmed. A model was already configured before this attempt, so the saved AI setup cannot confirm the outcome. Another activation will not be started.</value></data>
   <data name="Onboarding_AiSetup_AdminRequired" xml:space="preserve"><value>AI setup requires a connected operator with administrator permission. Complete operator pairing, then refresh.</value></data>
   <data name="Onboarding_AiSetup_Failed" xml:space="preserve"><value>AI setup could not continue. Check the gateway connection, then refresh.</value></data>
   <data name="Onboarding_AiSetup_VerificationFailed" xml:space="preserve"><value>The selected model did not pass verification. Setup is not complete.</value></data>
