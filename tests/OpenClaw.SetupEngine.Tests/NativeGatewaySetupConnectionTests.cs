@@ -64,6 +64,50 @@ public sealed class NativeGatewaySetupConnectionTests
         Assert.Equal(eventCount, fixture.Events.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Finalization_AsksAgainOnlyOnTheHealthyConnectionWhileTheGatewayIsNotReady(bool reconnectWhileWaiting)
+    {
+        var notReadyReplies = 0;
+        FixtureGatewayServer? gateway = null;
+        object Respond(string method, JsonElement parameters)
+        {
+            if (method != "openclaw.setup.verify" || Interlocked.Decrement(ref notReadyReplies) < 0)
+                return Reply(method, parameters);
+            if (reconnectWhileWaiting)
+                _ = Task.Run(async () => { await Task.Delay(200); await gateway!.CloseConnectionsAsync(); });
+            return new { ok = false, status = "unavailable", error = "Gateway settings are saved but not active yet." };
+        }
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Respond), Token);
+        gateway = server;
+        using var fixture = CreateFixture(server, isolated: true);
+        await using var owner = await fixture.PrepareAsync();
+        var proof = await CaptureCompletionAsync(owner);
+        fixture.Events.Clear();
+        var requestsBefore = server.Requests.Count;
+        Volatile.Write(ref notReadyReplies, 1);
+
+        var completing = owner.CompleteVerifiedAsync(proof, new CapabilitiesConfig(), default).WaitAsync(FinalizationStepTimeout);
+
+        if (reconnectWhileWaiting)
+        {
+            // A replaced connection never receives the repeated check, and nothing is published.
+            await Assert.ThrowsAsync<SetupNativeOwnershipException>(() => completing);
+            Assert.False(owner.IsPublished);
+            Assert.Empty(fixture.Registry.GetAll());
+        }
+        else
+        {
+            await completing;
+            Assert.True(owner.IsPublished);
+            Assert.Equal(owner.Record.Id, fixture.Registry.ActiveGatewayId);
+            Assert.DoesNotContain("stop", fixture.Events);
+        }
+        Assert.Equal(reconnectWhileWaiting ? 1 : 2,
+            server.Requests.Skip(requestsBefore).Count(request => request.Method == "openclaw.setup.verify"));
+    }
+
     private static async Task<GatewayAiSetupCompletion> CaptureCompletionAsync(NativeGatewaySetupSession owner)
     {
         await using var connection = await NativeGatewaySetupConnection.ConnectAsync(owner);
