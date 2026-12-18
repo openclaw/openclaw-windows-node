@@ -3062,6 +3062,45 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public async Task ExpiredNodeRead_DoesNotPublishOverANewerListOrConsumeItsReply()
+    {
+        using var server = new LoopbackWebSocketServer();
+        using var identity = new TempDirectory("node-read-");
+        await server.StartAsync();
+        var helper = new GatewayClientTestHelper(gatewayUrl: server.WebSocketUrl, identityPath: identity.Path);
+        using var client = helper.Client;
+        await client.ConnectAsync();
+        helper.MarkHandshakeReady();
+        var updates = new System.Collections.Concurrent.ConcurrentQueue<GatewayNodeInfo[]>();
+        client.NodesUpdated += (_, nodes) => updates.Enqueue(nodes);
+
+        // The response timeout starts after the write. Expire it without racing a clock.
+        var expired = client.SendWizardRequestAsync("node.list", new { }, timeoutMs: 0);
+        var oldId = ReadRequestId(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        await Assert.ThrowsAsync<TimeoutException>(() => expired);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+
+        var fresh = client.SendWizardRequestAsync("node.list", new { });
+        var freshId = ReadRequestId(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        await server.SendTextAsync($$$"""{"type":"res","id":"{{{oldId}}}","ok":true,"payload":{"nodes":[]}}""");
+        await server.SendTextAsync($$$"""{"type":"res","id":"{{{freshId}}}","ok":true,"payload":{"nodes":[{"nodeId":"studio"}]}}""");
+        var payload = await fresh.WaitAsync(StepTimeout);
+        Assert.Equal("studio", payload.GetProperty("nodes")[0].GetProperty("nodeId").GetString());
+        Assert.Empty(updates);
+
+        // Only the app's tracked list can publish a removal, even with the same empty payload.
+        await client.RequestNodesAsync();
+        var trackedId = ReadRequestId(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        await server.SendTextAsync($$$"""{"type":"res","id":"{{{trackedId}}}","ok":true,"payload":{"nodes":[]}}""");
+        var probe = client.SendWizardRequestAsync("health");
+        var probeId = ReadRequestId(await server.ReceiveTextAsync().WaitAsync(StepTimeout));
+        await server.SendTextAsync($$$"""{"type":"res","id":"{{{probeId}}}","ok":true,"payload":{}}""");
+        await probe.WaitAsync(StepTimeout);
+        Assert.Empty(Assert.Single(updates));
+        Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
     public async Task SendWizardRequestAsync_DisposeBeforeResponse_ThrowsCancellationAndCleansTracking()
     {
         using var server = new LoopbackWebSocketServer();

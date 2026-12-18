@@ -2125,6 +2125,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         SendResponseRequestAsync(method, parameters, timeoutMs);
 
     private const string SearchRequestIdPrefix = "search:";
+    private const string NodeReadRequestIdPrefix = "nodes:";
 
     public Task<JsonElement> SendWizardRequestOnConnectionAsync(
         string method, object? parameters, long connectionEpoch, int timeoutMs = 30000) =>
@@ -2259,7 +2260,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             throw new GatewayRequestNotSentException($"{HandshakePendingError}; refusing to send '{method}'");
 
         _logger.Info($"[GatewayClient] Sending frame: {method}");
-        var requestId = (searchRead ? SearchRequestIdPrefix : "") + Guid.NewGuid().ToString();
+        var prefix = searchRead ? SearchRequestIdPrefix
+            : method == "node.list" ? NodeReadRequestIdPrefix
+            : "";
+        var requestId = prefix + Guid.NewGuid().ToString();
         var pending = _pendingRequests.RegisterWizard(requestId, method);
 
         try
@@ -3253,8 +3257,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         _pendingRequests.TryTake(requestId, out var pending);
         var requestMethod = pending?.Method;
-        // A cancelled detached search must not fall through to legacy payload-based roster updates.
-        if (pending is null && requestId?.StartsWith(SearchRequestIdPrefix, StringComparison.Ordinal) == true)
+        // Expired response-only reads must not become legacy roster updates.
+        if (pending is null && requestId is not null &&
+            (requestId.StartsWith(SearchRequestIdPrefix, StringComparison.Ordinal) ||
+             requestId.StartsWith(NodeReadRequestIdPrefix, StringComparison.Ordinal)))
             return;
 
         switch (pending?.Category)
