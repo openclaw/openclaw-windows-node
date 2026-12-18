@@ -1485,6 +1485,103 @@ public sealed class NativeLocalAiLifecycleTests
     }
 
     [Fact]
+    public async Task RestartResumesALostPublicationOnItsPortAndSettlesItWithoutAWrite()
+    {
+        // A publication landed but its reply was lost; the app then quit, which stopped llama-server.
+        using var fixture = new Fixture();
+        var restart = await RestartAfterLostPublicationAsync(fixture);
+
+        await restart.Lifecycle.ResumeAsync(restart.Runtime);
+
+        // The Gateway provider still points at the old listener: it comes back there, and inference
+        // through the Gateway settles the receipt. Only the original, lost write was ever sent.
+        Assert.Equal(LocalAiRuntimeState.Healthy, restart.Runtime.Snapshot.State);
+        Assert.Equal([fixture.Install.Endpoint!.Port], restart.StartedPorts);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+        Assert.Equal(1, fixture.Rpc.Writes);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Null(restart.Lifecycle.GetRecoveryPort(fixture.Install));
+    }
+
+    [Theory]
+    [InlineData("pending-withdrawal")]
+    [InlineData("other-port")]
+    [InlineData("other-key")]
+    [InlineData("other-shape")]
+    [InlineData("other-primary")]
+    [InlineData("edited-allowlist")]
+    [InlineData("other-gateway")]
+    [InlineData("unchanged-revision")]
+    [InlineData("withdrawn-by-user")]
+    public async Task RestartLeavesAnUnprovenPendingRouteWaitingAndStartsNothing(string observed)
+    {
+        using var fixture = new Fixture();
+        var restart = await RestartAfterLostPublicationAsync(fixture);
+        var provider = fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!.AsObject();
+        var defaults = fixture.Rpc.Config["agents"]!["defaults"]!;
+        var binding = fixture.Store.Load()!;
+        switch (observed)
+        {
+            case "pending-withdrawal": fixture.Store.Save(binding with { PendingLegacyProvider = null }); break;
+            case "other-port": provider["baseUrl"] = "http://127.0.0.1:9999/v1"; break;
+            case "other-key": provider["apiKey"] = "another-key"; break;
+            case "other-shape": RemoveEffortMetadata(provider); break;
+            case "other-primary": defaults["model"]!["primary"] = "other/model"; break;
+            case "edited-allowlist": defaults["models"]![fixture.Model] = new JsonObject { ["alias"] = "mine" }; break;
+            case "other-gateway":
+                fixture.Registry.AddOrUpdate(Record with { Id = "other-gateway" });
+                fixture.Registry.SetActive("other-gateway");
+                break;
+            case "unchanged-revision": fixture.Store.Save(binding with { ConfigHash = fixture.Rpc.Revision.ToString() }); break;
+            case "withdrawn-by-user":
+                fixture.Rpc.Config["models"]!["providers"]!.AsObject().Remove("llamacpp");
+                defaults["model"]!["primary"] = "cloud/model";
+                break;
+        }
+        if (observed is not ("pending-withdrawal" or "other-gateway" or "unchanged-revision")) fixture.Rpc.Revision++;
+        string config = fixture.Rpc.Config.ToJsonString();
+
+        await restart.Lifecycle.ResumeAsync(restart.Runtime);
+
+        // Nothing is quiesced or published, so a manual cleanup is never undone and nothing fails loudly.
+        Assert.Empty(restart.StartedPorts);
+        Assert.NotEqual(LocalAiRuntimeState.Failed, restart.Runtime.Snapshot.State);
+        Assert.True(fixture.Store.Load()!.Pending);
+        Assert.Equal(config, fixture.Rpc.Config.ToJsonString());
+        Assert.Equal(1, fixture.Rpc.Writes);
+        Assert.Equal(0, fixture.Rpc.Verifications);
+        Assert.Null(restart.Lifecycle.GetRecoveryPort(fixture.Install));
+    }
+
+    [Fact]
+    public async Task RestartRecoveryThatFailsVerificationStaysPendingAndIsReadmittedFromReadback()
+    {
+        // A redacted key matches any listener key, so only inference through the Gateway can settle.
+        using var fixture = new Fixture();
+        var restart = await RestartAfterLostPublicationAsync(fixture);
+        fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!["apiKey"] = LocalAiGatewayProviderDefinition.CliRedactedApiKey;
+        fixture.Rpc.Revision++;
+        fixture.Rpc.VerificationSucceeds = false;
+
+        await restart.Lifecycle.ResumeAsync(restart.Runtime);
+
+        Assert.Equal(LocalAiRuntimeState.Failed, restart.Runtime.Snapshot.State);
+        Assert.True(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Null(restart.Lifecycle.GetRecoveryPort(fixture.Install));
+
+        // The next reconnect derives admission again from the Gateway, not from the failed attempt.
+        fixture.Rpc.VerificationSucceeds = true;
+        await restart.Lifecycle.ResumeAsync(restart.Runtime);
+
+        Assert.Equal(LocalAiRuntimeState.Healthy, restart.Runtime.Snapshot.State);
+        Assert.Equal([fixture.Install.Endpoint!.Port, fixture.Install.Endpoint!.Port], restart.StartedPorts);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Writes);
+    }
+
+    [Fact]
     public async Task ShutdownCancelsTheWaitOfAnInFlightPublication()
     {
         // App exit must not sit through the longer hot-reload wait of a publication in flight.
@@ -1507,6 +1604,35 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.True(fixture.Rpc.MutationTokens[^1].IsCancellationRequested);
         release.SetResult();
         try { await publishing.WaitAsync(TimeSpan.FromSeconds(20)); } catch (OperationCanceledException) { }
+    }
+
+    [Fact]
+    public async Task ShutdownCancelsAnAdmittedResumeWaitingForModelReadiness()
+    {
+        // App exit must not wait up to the startup timeout for a resumed model to become ready.
+        using var fixture = new Fixture();
+        var restart = await RestartAfterLostPublicationAsync(fixture);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool cancelled = false;
+        var runtime = new LocalAiOnboardingTests.FakeRuntime(
+            LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Stopped))
+        {
+            OnResumeAsync = async ct =>
+            {
+                waiting.SetResult();
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+                finally { cancelled = ct.IsCancellationRequested; }
+            },
+        };
+        var resuming = restart.Lifecycle.ResumeAsync(runtime);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        await restart.Lifecycle.DrainRecoveryAsync().WaitAsync(TimeSpan.FromSeconds(20));
+
+        await resuming.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True(cancelled);
+        Assert.True(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Writes);
     }
 
     [Fact]
@@ -2589,6 +2715,52 @@ public sealed class NativeLocalAiLifecycleTests
             return host;
         }
         public void Dispose() => _directory.Dispose();
+    }
+
+    // Publishes with a lost reply after automatic intent was recorded, then returns the app as it starts again.
+    private static async Task<RestartedApp> RestartAfterLostPublicationAsync(Fixture fixture)
+    {
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        fixture.Rpc.LoseReply = true;
+        Assert.False((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        fixture.Rpc.LoseReply = false;
+        await fixture.Lifecycle.SetAutomaticRecoveryEnabledAsync(true);
+        Assert.False(fixture.Store.Load()!.PendingLegacyProvider);
+        return new(fixture);
+    }
+
+    // A fresh lifecycle over the same receipt, and a runtime that resumes as LlamaServerRuntimeService
+    // does at this boundary: admission, the endpoint-cycle quiesce, a listener on the recovery port
+    // (0 is a new automatic port), then publication. The admission ends before the resume returns.
+    private sealed class RestartedApp
+    {
+        public RestartedApp(Fixture fixture)
+        {
+            Lifecycle = fixture.CreateLifecycle();
+            Lifecycle.Register(Record, fixture.Rpc);
+            ILocalAiEndpointLifecycle endpoint = Lifecycle;
+            var install = fixture.Install;
+            Runtime = new(LocalAiOnboardingTests.RuntimeSnapshot(install, LocalAiRuntimeState.Stopped))
+            {
+                OnStartAsync = async () =>
+                {
+                    using var admission = await endpoint.PrepareResumeAsync(install, default);
+                    if (admission is null) return;
+                    int port = Lifecycle.GetRecoveryPort(install) ?? 0;
+                    bool healthy = (await endpoint.QuiesceAsync(install, LocalAiQuiesceReason.EndpointCycle)).Success;
+                    if (healthy)
+                    {
+                        StartedPorts.Add(port);
+                        healthy = (await endpoint.PublishAsync(install)).Success;
+                    }
+                    Runtime!.Snapshot = LocalAiOnboardingTests.RuntimeSnapshot(install,
+                        healthy ? LocalAiRuntimeState.Healthy : LocalAiRuntimeState.Failed);
+                },
+            };
+        }
+        public LocalAiGatewayLifecycle Lifecycle { get; }
+        public LocalAiOnboardingTests.FakeRuntime Runtime { get; }
+        public List<int> StartedPorts { get; } = [];
     }
 
     private sealed class ForbiddenWsl : ILocalAiEndpointLifecycle
