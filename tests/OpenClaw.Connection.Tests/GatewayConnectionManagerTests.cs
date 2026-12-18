@@ -3263,6 +3263,91 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task Connect_AfterSetupPairsReassignedUrl_SendsThePairedTokenFromThatDirectory()
+    {
+        var record = _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-move",
+            Url = "wss://old.example/socket",
+            SharedGatewayToken = "shared-token",
+        });
+        var root = LegacyStartupDeviceToken.StorageRoot(_registry, record.Id);
+        var previous = new DeviceIdentity(root);
+        previous.Initialize();
+        previous.StoreDeviceTokenForRole("operator", "previous-token");
+        LegacyStartupDeviceToken.StampBoundUrl(root, record.Url);
+
+        record = _registry.AddOrUpdate(record with { Url = "wss://new.example/socket" });
+        var pairedDirectory = LegacyStartupDeviceToken.SelectIdentityDirectory(_registry, record.Id, record.Url);
+        var paired = new DeviceIdentity(pairedDirectory);
+        paired.Initialize();
+        paired.StoreDeviceTokenForRole("operator", "paired-token");
+
+        var resolver = new CredentialResolver(new DeviceIdentityFileReader());
+        var factory = new MockClientFactory();
+        using var manager = new GatewayConnectionManager(resolver, factory, _registry, NullLogger.Instance);
+
+        await manager.ConnectAsync(record.Id);
+
+        var credential = Assert.Single(factory.CreatedCredentials);
+        Assert.Equal("paired-token", credential.Token);
+        Assert.Equal(CredentialResolver.SourceDeviceToken, credential.Source);
+        Assert.Equal(Path.GetFullPath(pairedDirectory), Path.GetFullPath(Assert.Single(factory.CreatedIdentityPaths)));
+        Assert.NotEqual(Path.GetFullPath(root), Path.GetFullPath(pairedDirectory));
+        Assert.Equal("previous-token", DeviceIdentity.TryReadStoredDeviceToken(root));
+    }
+
+    [Fact]
+    public async Task Connect_UnreadableIdentityStamp_ReportsTheExistingIdentityFailure()
+    {
+        var record = _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-stamp",
+            Url = "wss://gateway.example/socket",
+            SharedGatewayToken = "shared-token",
+        });
+        _registry.SetActive(record.Id);
+        Directory.CreateDirectory(Path.Combine(
+            LegacyStartupDeviceToken.StorageRoot(_registry, record.Id),
+            LegacyStartupDeviceToken.BoundUrlFileName));
+        var resolver = new CredentialResolver(new DeviceIdentityFileReader());
+        var factory = new MockClientFactory();
+        await using var manager = new GatewayConnectionManager(resolver, factory, _registry, NullLogger.Instance);
+
+        var thrown = await Record.ExceptionAsync(() => manager.ConnectAsync(record.Id));
+
+        Assert.Null(thrown);
+        Assert.Empty(factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.OperatorState);
+        Assert.Equal(DeviceIdentityLoadException.RecoveryMessage, manager.CurrentSnapshot.OperatorError);
+    }
+
+    [Fact]
+    public async Task ConnectNodeOnly_UnreadableIdentityStamp_ReportsTheExistingIdentityFailure()
+    {
+        var record = _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-stamp-node",
+            Url = "wss://gateway.example/socket",
+            SharedGatewayToken = "shared-token",
+        });
+        _registry.SetActive(record.Id);
+        Directory.CreateDirectory(Path.Combine(
+            LegacyStartupDeviceToken.StorageRoot(_registry, record.Id),
+            LegacyStartupDeviceToken.BoundUrlFileName));
+        var resolver = new CredentialResolver(new DeviceIdentityFileReader());
+        var factory = new MockClientFactory();
+        await using var manager = new GatewayConnectionManager(resolver, factory, _registry, NullLogger.Instance);
+
+        var thrown = await Record.ExceptionAsync(() => manager.ConnectNodeOnlyAsync(record.Id));
+
+        Assert.Null(thrown);
+        Assert.Empty(factory.CreatedCredentials);
+        Assert.Equal(RoleConnectionState.Error, manager.CurrentSnapshot.NodeState);
+        Assert.Equal(DeviceIdentityLoadException.RecoveryMessage, manager.CurrentSnapshot.NodeError);
+    }
+
+    [Fact]
     public async Task SwitchGatewayAsync_PersistsActiveGatewayIdAfterReload()
     {
         SetupGateway("gw-1", "wss://test1");

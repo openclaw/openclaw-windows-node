@@ -36,7 +36,7 @@ public sealed class CredentialResolver : ICredentialResolver
         ArgumentNullException.ThrowIfNull(record);
 
         var resolution = ResolveRole(
-            _identityReader.ReadStoredDeviceToken(identityPath),
+            DeviceTokenForRecord(record, identityPath, _identityReader.ReadStoredDeviceToken(identityPath)),
             SourceDeviceToken,
             record.OperatorSharedGatewayToken,
             record.BootstrapToken);
@@ -60,10 +60,32 @@ public sealed class CredentialResolver : ICredentialResolver
         ArgumentNullException.ThrowIfNull(record);
 
         return ResolveRole(
-            _identityReader.ReadStoredNodeDeviceToken(identityPath),
+            DeviceTokenForRecord(record, identityPath, _identityReader.ReadStoredNodeDeviceToken(identityPath)),
             SourceNodeDeviceToken,
             record.SharedGatewayToken,
             record.BootstrapToken);
+    }
+
+    private static DeviceTokenReadResult DeviceTokenForRecord(
+        GatewayRecord record,
+        string identityPath,
+        DeviceTokenReadResult storedToken)
+    {
+        if (storedToken.Status != DeviceTokenReadStatus.Resolved)
+            return storedToken;
+        try
+        {
+            if (LegacyStartupDeviceToken.AllowsStoredDeviceToken(identityPath, record.Url))
+                return storedToken;
+        }
+        catch (DeviceIdentityLoadException ex)
+        {
+            // Same result as an identity file that cannot be read.
+            return DeviceTokenReadResult.Unreadable(ex.InnerException?.Message ?? ex.Message);
+        }
+
+        return DeviceTokenReadResult.Missing(
+            "Stored device identity is bound to a different gateway URL.");
     }
 
     private static GatewayCredentialResolution ResolveRole(

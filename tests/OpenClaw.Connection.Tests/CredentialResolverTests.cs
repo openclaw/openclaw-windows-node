@@ -36,6 +36,96 @@ public class CredentialResolverTests
     }
 
     [Fact]
+    public void ResolveOperator_IgnoresDeviceToken_WhenLegacyBindingUrlDiffers()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ocwn-legacy-bind-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            LegacyStartupDeviceToken.StampBoundUrl(directory, "wss://old.example");
+            _mockReader.OperatorToken = "paired-tok";
+            _mockReader.NodeToken = "node-tok";
+            var record = new GatewayRecord
+            {
+                Id = "gw-1",
+                Url = "wss://new.example",
+                SharedGatewayToken = "shared",
+                BootstrapToken = "boot"
+            };
+
+            var result = _resolver.ResolveOperator(record, directory);
+            var node = _resolver.ResolveNode(record, directory);
+
+            Assert.Equal("shared", result!.Token);
+            Assert.Equal(CredentialResolver.SourceSharedGatewayToken, result.Source);
+            Assert.Equal("shared", node!.Token);
+            Assert.Equal(CredentialResolver.SourceSharedGatewayToken, node.Source);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void ResolveOperator_KeepsDeviceToken_WhenLegacyBindingUrlMatches()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ocwn-legacy-bind-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            LegacyStartupDeviceToken.StampBoundUrl(directory, "wss://gateway.example");
+            _mockReader.OperatorToken = "paired-tok";
+            var record = new GatewayRecord
+            {
+                Id = "gw-1",
+                Url = "WSS://Gateway.Example",
+                SharedGatewayToken = "shared"
+            };
+
+            var result = _resolver.ResolveOperator(record, directory);
+
+            Assert.Equal("paired-tok", result!.Token);
+            Assert.Equal(CredentialResolver.SourceDeviceToken, result.Source);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void ResolveDetailed_ReportsUnreadableIdentity_WhenTheBindingCannotBeRead()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ocwn-legacy-bind-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(directory, LegacyStartupDeviceToken.BoundUrlFileName));
+        try
+        {
+            _mockReader.OperatorToken = "paired-tok";
+            _mockReader.NodeToken = "node-tok";
+            var record = new GatewayRecord
+            {
+                Id = "gw-1",
+                Url = "wss://gateway.example",
+                SharedGatewayToken = "shared"
+            };
+
+            var withShared = _resolver.ResolveOperatorDetailed(record, directory);
+            var withoutFallback = _resolver.ResolveNodeDetailed(record with { SharedGatewayToken = null }, directory);
+
+            Assert.Equal(GatewayCredentialResolutionStatus.Unreadable, withShared.PrimaryStatus);
+            Assert.True(withShared.FallbackUsed);
+            Assert.Equal(CredentialResolver.SourceSharedGatewayToken, withShared.Credential!.Source);
+            Assert.Null(withoutFallback.Credential);
+            Assert.Equal(GatewayCredentialResolutionStatus.Unreadable, withoutFallback.Status);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void ResolveOperator_FallsToSharedToken_WhenNoDeviceToken()
     {
         var record = new GatewayRecord

@@ -30,8 +30,6 @@ public sealed class PairNodeStep : SetupStep
         if (record == null)
             return StepResult.Fail("Gateway record not found in registry");
 
-        var identityPath = registry.GetIdentityDirectory(record.Id);
-
         var reachability = await WindowsGatewayReachability.VerifyAsync(ctx, "node", ct);
         if (!reachability.IsSuccess)
             return reachability;
@@ -54,8 +52,10 @@ public sealed class PairNodeStep : SetupStep
             ct);
         ctx.CurrentNodeApprovalBaseline = requestBaseline;
 
+        string identityPath;
         try
         {
+            identityPath = LegacyStartupDeviceToken.SelectIdentityDirectory(registry, record.Id, record.Url);
             // Phase 1: Connect (may get PAIRING_REQUIRED)
             client = new WindowsNodeClient(gatewayUrl, token, identityPath, logger: wsLogger);
             PairOperatorStep.ApplyReconnectAuthorization(client, ctx);
