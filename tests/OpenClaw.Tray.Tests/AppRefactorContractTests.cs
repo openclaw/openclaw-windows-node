@@ -1162,7 +1162,7 @@ public sealed class AppRefactorContractTests
         };
         const string runtimeContractKey = "PermissionsPage_PatternsAreMatchedLeft.Text";
 
-        foreach (var locale in new[] { "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br" })
+        foreach (var locale in new[] { "fr-fr", "it-it", "nl-nl", "zh-cn", "zh-tw", "pt-br" })
         {
             var localized = ReadReswValues(Path.Combine(stringsRoot, locale, "Resources.resw"));
             foreach (var key in localizedKeys)
@@ -2384,7 +2384,7 @@ public sealed class AppRefactorContractTests
             Assert.DoesNotContain(retired, xaml);
         }
         Assert.Contains("CloseButtonText = L(\"CancelButton.Content\")", ExtractMethod(source, "ConfirmPresetAsync"));
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
         {
             var resources = XDocument.Load(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Strings", locale, "Resources.resw"));
             var names = resources.Root!.Elements("data").Select(data => (string)data.Attribute("name")!).ToArray();
@@ -2487,6 +2487,7 @@ public sealed class AppRefactorContractTests
     [Theory]
     [InlineData("en-us", "Balanced")]
     [InlineData("fr-fr", "Équilibré")]
+    [InlineData("it-it", "Bilanciato")]
     [InlineData("nl-nl", "Evenwichtig")]
     [InlineData("pt-br", "Equilibrado")]
     [InlineData("zh-cn", "平衡")]

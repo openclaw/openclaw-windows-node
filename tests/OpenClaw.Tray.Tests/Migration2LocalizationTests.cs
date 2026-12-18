@@ -31,6 +31,8 @@ public sealed class Migration2LocalizationTests
         "Setup repairs the installation files", "Migration must still pass the Store app’s compatibility checks")]
     [InlineData("fr-fr", "même utilisateur Windows", "Ne désinstallez pas OpenClaw au préalable",
         "répare les fichiers d’installation", "La migration doit encore satisfaire aux vérifications de compatibilité")]
+    [InlineData("it-it", "stesso utente Windows", "Non disinstallare prima OpenClaw",
+        "Setup ripara i file di installazione", "La migrazione deve comunque superare i controlli di compatibilità")]
     [InlineData("nl-nl", "dezelfde Windows-gebruiker", "Verwijder OpenClaw niet vooraf",
         "herstelt de installatiebestanden", "De migratie moet nog steeds voldoen aan de compatibiliteitscontroles")]
     [InlineData("pt-br", "mesmo usuário do Windows", "Não desinstale o OpenClaw antes",
@@ -80,6 +82,8 @@ public sealed class Migration2LocalizationTests
     [InlineData("fr-fr", "Le Microsoft Store s'ouvre", "fermer cette application",
         "sans redemander votre accord",
         "paramètres, votre passerelle, vos fichiers et vos modèles restent en place")]
+    [InlineData("it-it", "Si apre Microsoft Store", "chiudere questa app",
+        "senza chiedertelo di nuovo", "Impostazioni, Gateway, file e modelli restano dove sono")]
     [InlineData("nl-nl", "De Microsoft Store wordt geopend", "deze app worden gesloten",
         "zonder opnieuw om toestemming te vragen",
         "instellingen, gateway, bestanden en modellen blijven op hun plaats")]
@@ -129,6 +133,11 @@ public sealed class Migration2LocalizationTests
         "données de migration protégées", "Lorsque vous y serez invité, désinstallez-la manuellement",
         "Rien ne sera désinstallé automatiquement", "vérifions la désinstallation avant de démarrer la version du Store",
         "sans démarrer la migration", "Si la validation réussit", "ne pourra plus démarrer normalement")]
+    [InlineData("it-it", "impostazioni, Gateway, file e modelli dove sono",
+        "Chiuderemo in modo sicuro l'app precedente", "controlleremo l'installazione e le impostazioni",
+        "record di migrazione protetti", "Quando richiesto, disinstallala manualmente",
+        "Nulla viene disinstallato automaticamente", "Verifichiamo la rimozione prima di avviare la versione Store",
+        "senza avviare la migrazione", "Se la convalida riesce", "non potrà più avviarsi normalmente")]
     [InlineData("nl-nl", "instellingen, gateway, bestanden en modellen op hun huidige plek",
         "sluiten de vorige app veilig af", "controleren uw installatie en instellingen",
         "beveiligde migratiegegevens", "Verwijder de app handmatig wanneer daarom wordt gevraagd",
@@ -171,6 +180,9 @@ public sealed class Migration2LocalizationTests
         "Ne forcez pas sa fermeture et ne la désinstallez pas encore",
         "Nous vous indiquerons quand vous pourrez la désinstaller en toute sécurité",
         "désinstall", "vérifi", "terminer")]
+    [InlineData("it-it", "menu nell'area di notifica",
+        "Non forzarne la chiusura e non disinstallarla ancora",
+        "Ti diremo quando potrai disinstallarla in sicurezza", "disinstall", "verific", "conclud")]
     [InlineData("nl-nl", "menu in het systeemvak",
         "Forceer het afsluiten niet en verwijder de app nog niet",
         "We laten u weten wanneer u de app veilig kunt verwijderen", "verwijder", "verifi", "ronden")]
@@ -204,6 +216,7 @@ public sealed class Migration2LocalizationTests
     [Theory]
     [InlineData("en-us", "Remove:", "Keep:", "Leave all other apps installed")]
     [InlineData("fr-fr", "À désinstaller :", "À conserver :", "Laissez les autres applications installées")]
+    [InlineData("it-it", "Rimuovi:", "Mantieni:", "Lascia installate tutte le altre app")]
     [InlineData("nl-nl", "Verwijderen:", "Behouden:", "Laat alle andere apps geïnstalleerd")]
     [InlineData("pt-br", "Remover:", "Manter:", "Mantenha todos os outros aplicativos instalados")]
     [InlineData("zh-cn", "卸载：", "保留：", "保留所有其他应用")]
@@ -242,6 +255,10 @@ public sealed class Migration2LocalizationTests
         "Gardez la version du Store", "Revenez ici", "vérifier la désinstallation et terminer",
         "paramètres, votre passerelle, vos fichiers et vos modèles restent en place",
         "Ne supprimez pas les données de migration et ne lancez pas le nettoyage de la passerelle")]
+    [InlineData("it-it", "configurazione è stata convalidata", "completamento della migrazione è stato registrato",
+        "App installate", "disinstalla solo la precedente app OpenClaw Companion", "Mantieni la versione Store",
+        "Torna qui", "verificare la rimozione e concludere", "Impostazioni, Gateway, file e modelli restano al loro posto",
+        "Non eliminare i dati di migrazione e non eseguire la pulizia del Gateway")]
     [InlineData("nl-nl", "configuratie is gevalideerd", "voltooiing van de migratie is vastgelegd",
         "Geïnstalleerde apps", "verwijder alleen de vorige OpenClaw Companion-app", "Behoud de Store-versie",
         "Keer hier terug", "de verwijdering te verifiëren en af te ronden",
@@ -286,6 +303,7 @@ public sealed class Migration2LocalizationTests
     [Theory]
     [InlineData("en-us")]
     [InlineData("fr-fr")]
+    [InlineData("it-it")]
     [InlineData("nl-nl")]
     [InlineData("pt-br")]
     [InlineData("zh-cn")]
@@ -312,6 +330,7 @@ public sealed class Migration2LocalizationTests
     [Theory]
     [InlineData("en-us")]
     [InlineData("fr-fr")]
+    [InlineData("it-it")]
     [InlineData("nl-nl")]
     [InlineData("pt-br")]
     [InlineData("zh-cn")]
@@ -373,6 +392,7 @@ public sealed class Migration2LocalizationTests
     [Theory]
     [InlineData("en-us")]
     [InlineData("fr-fr")]
+    [InlineData("it-it")]
     [InlineData("nl-nl")]
     [InlineData("pt-br")]
     [InlineData("zh-cn")]

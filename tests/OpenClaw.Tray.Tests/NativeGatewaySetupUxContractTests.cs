@@ -117,6 +117,7 @@ public sealed class NativeGatewaySetupUxContractTests
         {
             ["en-us"] = "{0} min",
             ["fr-fr"] = "{0} min",
+            ["it-it"] = "{0} min",
             ["nl-nl"] = "{0} min",
             ["pt-br"] = "{0} min",
             ["zh-cn"] = "{0} 分钟",
@@ -482,6 +483,7 @@ public sealed class NativeGatewaySetupUxContractTests
     [Theory]
     [InlineData("en-us", "isolation-session capability", "does not guarantee availability", "WSL", "existing gateway", "If you need to update Windows")]
     [InlineData("fr-fr", "capacité de session isolée", "ne garantit pas sa disponibilité", "WSL", "Gateway existant", "Si vous devez mettre Windows à jour")]
+    [InlineData("it-it", "funzionalità di sessione isolata", "non ne garantisce la disponibilità", "WSL", "Gateway esistente", "Se devi aggiornare Windows")]
     [InlineData("nl-nl", "isolatiesessiefunctionaliteit", "garandeert niet dat deze beschikbaar is", "WSL", "bestaande Gateway", "Als u Windows moet bijwerken")]
     [InlineData("pt-br", "capacidade de sessão isolada", "não garante sua disponibilidade", "WSL", "Gateway existente", "Se precisar atualizar o Windows")]
     [InlineData("zh-cn", "隔离会话功能", "并不保证此功能可用", "WSL", "现有 Gateway", "如果需要更新 Windows")]
@@ -506,6 +508,7 @@ public sealed class NativeGatewaySetupUxContractTests
     [Theory]
     [InlineData("en-us", "Advanced options", "clean reinstall", "vary by device", "reopen this page")]
     [InlineData("fr-fr", "Options avancées", "réinstallation complète", "varier selon l'appareil", "rouvrir cette page")]
+    [InlineData("it-it", "Opzioni avanzate", "reinstallazione pulita", "variare a seconda del dispositivo", "riaprire questa pagina")]
     [InlineData("nl-nl", "Geavanceerde opties", "schone herinstallatie", "per apparaat verschillen", "Open deze pagina")]
     [InlineData("pt-br", "Opções avançadas", "reinstalação limpa", "variar conforme o dispositivo", "reabrir esta página")]
     [InlineData("zh-cn", "高级选项", "全新安装系统", "因设备而异", "重新打开此页面")]

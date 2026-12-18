@@ -78,7 +78,7 @@ public sealed class NativeCompletionPresentationTests
         var keys = new[] { "Gateway", "StartGateway", "PairGateway", "AcquireArtifacts", "ApplyCapabilities",
             "CheckConfiguration", "RestartGateway", "CheckHealth", "ReconcileLocalAi", "PublishGateway",
             "SaveSettings", "ApplyStartup", "StartCompanion", "RecoverLocalAi", "StopLocalAi", "StopGateway" };
-        foreach (var language in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var language in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
         {
             var resources = XDocument.Parse(Read($@"src\OpenClaw.Tray.WinUI\Strings\{language}\Resources.resw"));
             foreach (var key in keys)
@@ -93,7 +93,7 @@ public sealed class NativeCompletionPresentationTests
     [Fact]
     public void FinishingAndReadyHaveLocalizedCopyAndNoFinalizationEntryAfterRestart()
     {
-        foreach (var language in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var language in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
         {
             var resources = XDocument.Parse(Read($@"src\OpenClaw.Tray.WinUI\Strings\{language}\Resources.resw"));
             foreach (var key in new[] { "Onboarding_AiSetup_Preparing", "Onboarding_Ai_CompletionConsent.Text",
@@ -178,7 +178,7 @@ public sealed class NativeCompletionPresentationTests
     [InlineData("GatewayStartup")]
     public void TimeoutPhasesHaveLocalizedUserGuidanceWithoutRenderingRawErrors(string phase)
     {
-        foreach (var language in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var language in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
         {
             var resources = XDocument.Parse(Read($@"src\OpenClaw.Tray.WinUI\Strings\{language}\Resources.resw"));
             var entry = Assert.Single(resources.Descendants("data"),
