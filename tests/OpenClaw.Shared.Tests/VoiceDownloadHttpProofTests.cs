@@ -116,7 +116,9 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             var length = await WaitForPartialAsync(tmp, downloaded, 4);
             Assert.False(cts.IsCancellationRequested);
             Assert.False(release.Task.IsCompleted);
-            clock.Advance(TimeSpan.FromMinutes(30));
+            clock.Advance(TimeSpan.FromMinutes(30) - TimeSpan.FromTicks(1));
+            Assert.False(download.IsCompleted);
+            clock.Advance(TimeSpan.FromTicks(1));
             var timeout = await Assert.ThrowsAsync<TimeoutException>(() => download.WaitAsync(StepTimeout));
             Assert.IsAssignableFrom<OperationCanceledException>(timeout.InnerException);
             Assert.False(cts.IsCancellationRequested);
@@ -413,7 +415,9 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             var length = await WaitForPartialAsync(tmp, downloaded, 4);
             Assert.False(cts.IsCancellationRequested);
             Assert.False(release.Task.IsCompleted);
-            clock.Advance(TimeSpan.FromMinutes(10));
+            clock.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromTicks(1));
+            Assert.False(download.IsCompleted);
+            clock.Advance(TimeSpan.FromTicks(1));
             var timeout = await Assert.ThrowsAsync<TimeoutException>(() => download.WaitAsync(StepTimeout));
             Assert.IsAssignableFrom<OperationCanceledException>(timeout.InnerException);
             Assert.False(cts.IsCancellationRequested);
@@ -733,7 +737,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         {
             var first = manager.DownloadVoiceAsync("proof-voice");
             await scheduler.Queued.Task.WaitAsync(StepTimeout);
-            var pid = int.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "fixture.pid")));
+            var pid = await PiperVoiceExtractionTests.ReadFixturePidAsync(directory);
             using var extractor = Process.GetProcessById(pid);
             _ = extractor.SafeHandle;
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => first.WaitAsync(StepTimeout));
@@ -748,6 +752,12 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             PiperVoiceManager.TestOnlyExtractionArchive = null;
             PiperVoiceManager.TestOnlyExtractionTimeout = null;
             PiperVoiceManager.TestOnlyCleanupScheduler = null;
+            var exitedAtRequest = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _server.OnRequest = (stream, _, _) =>
+            {
+                exitedAtRequest.TrySetResult(extractor.HasExited);
+                return WriteBodyAsync(stream, archive);
+            };
             using var caller = new CancellationTokenSource();
             var canceled = manager.DownloadVoiceAsync("proof-voice", cancellationToken: caller.Token);
             caller.Cancel();
@@ -756,8 +766,11 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             Assert.Equal(1, _server.Requests);
             Assert.False(extractor.HasExited);
             Assert.False(retry.IsCompleted);
+            Assert.True(File.Exists(Path.Combine(directory, "fixture.pid")));
+            Assert.True(File.Exists(PiperTemp()));
             scheduler.RunQueuedTask();
             await retry.WaitAsync(StepTimeout);
+            Assert.True(await exitedAtRequest.Task.WaitAsync(StepTimeout));
             Assert.True(extractor.HasExited);
             Assert.Equal(2, _server.Requests);
             Assert.True(manager.IsVoiceDownloaded("proof-voice"));

@@ -43,6 +43,7 @@ public sealed class PiperVoiceManager
     // coalesce against the same in-flight task.
     private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task> PendingCleanup = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object InstallDirectoryGate = new();
 
     /// <summary>
     /// Curated catalog of Piper voices we offer in the UI. Each entry is
@@ -192,15 +193,21 @@ public sealed class PiperVoiceManager
 
         var installMarkerPath = GetInstallMarkerPath(info.VoiceId);
         var tarballPath = Path.Combine(voiceDir, $"{info.VoiceId}.tar.bz2.tmp");
-        var hadExpectedLayout = HasExpectedVoiceLayout(info.VoiceId);
+        var hadExpectedLayout = false;
         var extractionVerified = false;
         var extractorExit = Task.CompletedTask;
         _logger.Info($"Downloading Piper voice '{info.VoiceId}' from {info.DownloadUrl}");
 
         try
         {
-            Directory.CreateDirectory(voiceDir);
-            File.WriteAllText(installMarkerPath, string.Empty);
+            // The flight is already published. A delete that checked before
+            // publication must finish before this installer touches the folder.
+            lock (InstallDirectoryGate)
+            {
+                hadExpectedLayout = HasExpectedVoiceLayout(info.VoiceId);
+                Directory.CreateDirectory(voiceDir);
+                File.WriteAllText(installMarkerPath, string.Empty);
+            }
             using var httpClient = AllowedAssetDownload.CreateClient(DownloadOperationTimeout);
             using var response = await AllowedAssetDownload.GetAsync(httpClient, info.DownloadUrl, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
@@ -275,7 +282,15 @@ public sealed class PiperVoiceManager
 
         async Task CleanupAfterExitAsync()
         {
-            await extractorExit.ConfigureAwait(false);
+            try
+            {
+                await extractorExit.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"Cannot confirm extractor exit for '{info.VoiceId}'. Keeping the installation blocked.", ex);
+                throw;
+            }
             Cleanup();
         }
 
@@ -328,19 +343,22 @@ public sealed class PiperVoiceManager
     {
         var info = FindVoice(voiceId);
         var dir = Path.Combine(_voicesDirectory, info.VoiceId);
-        if (InFlightDownloads.ContainsKey(info.VoiceId) || PendingCleanup.ContainsKey(Path.GetFullPath(dir)))
-            throw new InvalidOperationException("The Piper voice installation is still in progress.");
         var markerPath = GetInstallMarkerPath(info.VoiceId);
         var deleted = false;
-        if (Directory.Exists(dir))
+        lock (InstallDirectoryGate)
         {
-            Directory.Delete(dir, recursive: true);
-            deleted = true;
-        }
-        if (File.Exists(markerPath))
-        {
-            File.Delete(markerPath);
-            deleted = true;
+            if (InFlightDownloads.ContainsKey(info.VoiceId) || PendingCleanup.ContainsKey(Path.GetFullPath(dir)))
+                throw new InvalidOperationException("The Piper voice installation is still in progress.");
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+                deleted = true;
+            }
+            if (File.Exists(markerPath))
+            {
+                File.Delete(markerPath);
+                deleted = true;
+            }
         }
         if (!deleted) return false;
         _logger.Info($"Deleted Piper voice '{info.VoiceId}'");

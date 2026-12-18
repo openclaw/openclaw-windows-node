@@ -171,7 +171,7 @@ public sealed class PiperVoiceExtractionTests
         Assert.False(IsProcessRunning(processId), $"Piper extractor process {processId} is still running.");
     }
 
-    private static async Task<int> ReadFixturePidAsync(string directory)
+    internal static async Task<int> ReadFixturePidAsync(string directory)
     {
         var pidPath = Path.Combine(directory, "fixture.pid");
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
