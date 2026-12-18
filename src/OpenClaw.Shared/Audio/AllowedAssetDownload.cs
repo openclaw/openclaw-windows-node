@@ -10,11 +10,16 @@ internal static class AllowedAssetDownload
 {
     internal const int MaximumRedirects = 5;
 
-    internal static HttpClient CreateClient(TimeSpan timeout) =>
-        new(new SocketsHttpHandler { AllowAutoRedirect = false })
+    internal static HttpMessageHandler? TestTransport { get; set; }
+
+    internal static HttpClient CreateClient(TimeSpan timeout)
+    {
+        var handler = TestTransport ?? new SocketsHttpHandler { AllowAutoRedirect = false };
+        return new(handler, disposeHandler: TestTransport is null)
         {
             Timeout = timeout
         };
+    }
 
     internal static async Task<HttpResponseMessage> GetAsync(
         HttpClient client,

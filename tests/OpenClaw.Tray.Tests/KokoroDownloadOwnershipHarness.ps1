@@ -73,7 +73,7 @@ public sealed record Voice(string LanguageTag);
 public sealed class KokoroModelManager
 {
     public static TaskCompletionSource<bool> Download = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static readonly ConcurrentDictionary<string, Lazy<Task>> Flights = new();
+    private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> Flights = new();
     public static IProgress<(long downloaded, long total)>? Progress;
     public static CancellationToken WaitToken;
     public static int Requests;
