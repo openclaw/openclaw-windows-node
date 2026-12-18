@@ -1391,6 +1391,8 @@ public sealed class LocalAiInstallRecoveryTests
     [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.HeadlessNamed)]
     [InlineData("arm64", 45, 262_144, 262_144, RepairMode.GatewayRecovery)]
     [InlineData("arm64", 62, 262_144, 763_904, RepairMode.GatewayRecovery)]
+    [InlineData("arm64", 62, 262_144, 763_904, RepairMode.Pinned)]
+    [InlineData("arm64", 62, 262_144, 763_904, RepairMode.HeadlessAutomatic)]
     public async Task DecemberAlphaReceipt_BuildsOriginalQwen4LaunchPlanAndReusesAssetsForRuntimeUpgrade(
         string arch, int originalGiB, int context, int freshContext, RepairMode mode)
     {
