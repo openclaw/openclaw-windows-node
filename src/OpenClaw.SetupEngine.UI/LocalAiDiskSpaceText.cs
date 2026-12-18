@@ -16,8 +16,8 @@ public static class LocalAiDiskSpaceText
             { SharedBytes: > 0 } => format("LocalAi_Reason_SharedDiskSpace", [Amount(shortage.SharedBytes)]),
             { RuntimeBytes: > 0, ModelCacheBytes: > 0 } => format("LocalAi_Reason_BothDiskSpace",
                 [Amount(shortage.RuntimeBytes), Amount(shortage.ModelCacheBytes)]),
-            { RuntimeBytes: > 0 } => format("LocalAi_Reason_RuntimeDiskSpace", [Amount(shortage.RuntimeBytes)]),
-            _ => format("LocalAi_Reason_CacheDiskSpace", [Amount(shortage.ModelCacheBytes)]),
+            { RuntimeBytes: > 0 } => format("LocalAi_Reason_InsufficientDiskSpace_Runtime", [Amount(shortage.RuntimeBytes)]),
+            _ => format("LocalAi_Reason_InsufficientDiskSpace_ModelCache", [Amount(shortage.ModelCacheBytes)]),
         };
     }
 }

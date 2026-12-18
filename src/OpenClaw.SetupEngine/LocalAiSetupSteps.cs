@@ -60,14 +60,16 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
 
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
         bool automatic = string.IsNullOrWhiteSpace(selectedModelId);
-        // Headless --config setup has no UI receipt hint; a matching stored receipt still
-        // exempts an installed catalog model from the fresh-install disk floor.
+        // The wizard names the installed model in its receipt hint; headless --config setup has
+        // no hint, so the stored receipt supplies it. Either way a matching receipt exempts an
+        // installed catalog model from the fresh-install disk floor and is loaded here, so a
+        // wizard repair keeps the recorded recipe below exactly as a headless rerun does.
         string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
         LocalAiResolvedInstall? receipt = null;
-        if (receiptModelId is null && !LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
+        if (!LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
         {
             receipt = await TryLoadReceiptAsync(ctx, ct);
-            receiptModelId = receipt?.Manifest.ModelCatalogId;
+            receiptModelId ??= receipt?.Manifest.ModelCatalogId;
         }
         bool requestsInstalled = !automatic &&
             string.Equals(
@@ -81,7 +83,9 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         // catalog model on its recorded profile and GPU while they still qualify here, so an upgrade
         // or a new GPU never reselects it or swaps it for a newer fresh default (#1595). Only a
         // machine with no qualifying install gets the fresh default.
-        if ((automatic || requestsInstalled) && receipt is not null &&
+        bool receiptIsRequested = automatic || (requestsInstalled && string.Equals(
+            receipt?.Manifest.ModelCatalogId, selectedModelId, StringComparison.OrdinalIgnoreCase));
+        if (receiptIsRequested && receipt is not null &&
             !LocalModelCatalog.RequiresRecordedProfile(receiptModelId) &&
             EvaluateRecordedPlan(hardware, receipt) is { CanOffer: true } recordedEligibility)
             eligibility = recordedEligibility;

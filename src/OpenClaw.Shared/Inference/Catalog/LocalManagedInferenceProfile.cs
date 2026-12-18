@@ -25,7 +25,7 @@ public sealed record LocalManagedInferenceProfile(
 
     private long RuntimeDiskBytes(bool sharesVolume)
     {
-        // On x64 the b13075 archives, extracted files and IQ3 weights copy occupy 12.27 GiB.
+        // On x64 the b13171 archives, extracted files and IQ3 weights copy occupy 12.27 GiB.
         // A shared volume can use the cache floor's spare room (23.45 GiB combined).
         if (!sharesVolume && Runtime.Architecture == Architecture.X64 &&
             Model.Id == LocalModelCatalog.Inkling2MiniIq3XxsModelId)
@@ -37,18 +37,35 @@ public sealed record LocalManagedInferenceProfile(
             : Math.Min(MinimumFreeDiskBytes, checked(Model.Weights.SizeBytes + RuntimeDiskReserveBytes));
     }
 
-    public long RequiredDiskBytes(HostHardwareInfo hardware) =>
+    /// <summary>The destination that lacks room for this profile, or None when it fits or disk facts are unknown.</summary>
+    public LocalAiDiskShortfall DiskShortfall(HostHardwareInfo hardware) =>
         hardware.LocalAiDiskSpace is { } disk
-            ? disk.RequiredBytes(RuntimeDiskBytes(disk.SharesVolume), MinimumFreeDiskBytes)
-            : MinimumFreeDiskBytes;
+            ? disk.Shortfall(RuntimeDiskBytes(disk.SharesVolume), MinimumFreeDiskBytes)
+            : LocalAiDiskShortfall.None;
 
-    internal LocalInferenceEligibilityFailureCode CheckHostResources(HostHardwareInfo hardware, bool installed) =>
-        CheckHostResources(hardware, installed, out _);
-
-    internal LocalInferenceEligibilityFailureCode CheckHostResources(
-        HostHardwareInfo hardware, bool installed, out LocalAiDiskShortage? shortage)
+    /// <summary>
+    /// The free space to report. When only one of two separate volumes is short, this is
+    /// that volume's own requirement, so the user is not asked to free the other's.
+    /// </summary>
+    public long RequiredDiskBytes(HostHardwareInfo hardware) => DiskShortfall(hardware) switch
     {
-        shortage = null;
+        LocalAiDiskShortfall.RuntimeVolume => MinimumRuntimeDiskBytes,
+        LocalAiDiskShortfall.ModelCacheVolume => MinimumFreeDiskBytes,
+        _ => hardware.LocalAiDiskSpace is { } disk
+            ? disk.RequiredBytes(RuntimeDiskBytes(disk.SharesVolume), MinimumFreeDiskBytes)
+            : MinimumFreeDiskBytes,
+    };
+
+    /// <summary>Free space on the destination <see cref="RequiredDiskBytes"/> describes.</summary>
+    public long? AvailableDiskBytes(HostHardwareInfo hardware) => DiskShortfall(hardware) switch
+    {
+        LocalAiDiskShortfall.RuntimeVolume => hardware.LocalAiDiskSpace!.RuntimeAvailableBytes,
+        LocalAiDiskShortfall.ModelCacheVolume => hardware.LocalAiDiskSpace!.ModelCacheAvailableBytes,
+        _ => hardware.LocalAiDiskSpace?.AvailableBytes,
+    };
+
+    internal LocalInferenceEligibilityFailureCode CheckHostResources(HostHardwareInfo hardware, bool installed)
+    {
         if (MinimumSystemMemoryBytes > 0)
         {
             if (hardware.TotalPhysicalMemoryBytes is null)
@@ -59,10 +76,9 @@ public sealed record LocalManagedInferenceProfile(
         // Existing receipts do not need room to download their already-installed files.
         if (!installed && MinimumFreeDiskBytes > 0)
         {
-            if (hardware.LocalAiDiskSpace is not { } disk)
+            if (hardware.LocalAiDiskSpace is null)
                 return LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete;
-            shortage = disk.Shortage(RuntimeDiskBytes(disk.SharesVolume), MinimumFreeDiskBytes);
-            if (shortage is not null)
+            if (DiskShortfall(hardware) != LocalAiDiskShortfall.None)
                 return LocalInferenceEligibilityFailureCode.InsufficientDiskSpace;
         }
         return LocalInferenceEligibilityFailureCode.None;

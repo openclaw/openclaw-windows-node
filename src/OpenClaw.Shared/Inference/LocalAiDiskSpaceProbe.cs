@@ -11,6 +11,17 @@ public sealed record LocalAiDiskShortage(long RuntimeBytes = 0, long ModelCacheB
     public static decimal GiB(long bytes) => Math.Ceiling(bytes * 10m / (1L << 30)) / 10m;
 }
 
+/// <summary>Which installation destination lacks free space, so the user is told where to free it.</summary>
+public enum LocalAiDiskShortfall
+{
+    None,
+    /// <summary>The runtime and cache share a budget unless distinct volumes are confirmed.</summary>
+    SharedVolume,
+    RuntimeVolume,
+    ModelCacheVolume,
+    BothVolumes,
+}
+
 /// <summary>Installation destinations, including whether their budgets consume the same volume.</summary>
 public sealed record LocalAiDiskSpaceInfo(long RuntimeAvailableBytes, long ModelCacheAvailableBytes, bool SharesVolume)
 {
@@ -21,21 +32,25 @@ public sealed record LocalAiDiskSpaceInfo(long RuntimeAvailableBytes, long Model
         SharesVolume ? checked(runtimeBytes + modelCacheBytes) : Math.Max(runtimeBytes, modelCacheBytes);
 
     /// <summary>Whether each destination has room for its own files, added together when they share a volume.</summary>
-    public bool Fits(long runtimeBytes, long modelCacheBytes) => Shortage(runtimeBytes, modelCacheBytes) is null;
+    public bool Fits(long runtimeBytes, long modelCacheBytes) =>
+        Shortfall(runtimeBytes, modelCacheBytes) == LocalAiDiskShortfall.None;
 
-    internal LocalAiDiskShortage? Shortage(long runtimeBytes, long modelCacheBytes)
+    /// <summary>The destination that lacks room for its own files.</summary>
+    public LocalAiDiskShortfall Shortfall(long runtimeBytes, long modelCacheBytes)
     {
         if (SharesVolume)
-        {
-            long total = RequiredBytes(runtimeBytes, modelCacheBytes);
-            return AvailableBytes < total ? new(SharedBytes: total) : null;
-        }
-
+            return AvailableBytes >= checked(runtimeBytes + modelCacheBytes)
+                ? LocalAiDiskShortfall.None
+                : LocalAiDiskShortfall.SharedVolume;
         bool runtimeShort = RuntimeAvailableBytes < runtimeBytes;
         bool cacheShort = ModelCacheAvailableBytes < modelCacheBytes;
-        return runtimeShort || cacheShort
-            ? new(runtimeShort ? runtimeBytes : 0, cacheShort ? modelCacheBytes : 0)
-            : null;
+        return (runtimeShort, cacheShort) switch
+        {
+            (true, true) => LocalAiDiskShortfall.BothVolumes,
+            (true, false) => LocalAiDiskShortfall.RuntimeVolume,
+            (false, true) => LocalAiDiskShortfall.ModelCacheVolume,
+            _ => LocalAiDiskShortfall.None,
+        };
     }
 }
 

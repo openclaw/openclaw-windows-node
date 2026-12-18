@@ -31,7 +31,21 @@ public sealed record LocalInferenceUnavailableReason(
     string MinimumDriverVersion,
     double RequiredSystemGigabytes = 0,
     double RequiredDiskGigabytes = 0,
-    LocalAiDiskShortage? DiskShortage = null);
+    LocalAiDiskShortfall DiskShortfall = LocalAiDiskShortfall.None)
+{
+    public LocalAiDiskShortage? DiskShortage { get; init; }
+
+    /// <summary>
+    /// The resource key for the disk-space message: it names the one volume that is short
+    /// when the runtime and model cache are on separate volumes.
+    /// </summary>
+    public string InsufficientDiskSpaceResourceKey => DiskShortfall switch
+    {
+        LocalAiDiskShortfall.RuntimeVolume => "LocalAi_Reason_InsufficientDiskSpace_Runtime",
+        LocalAiDiskShortfall.ModelCacheVolume => "LocalAi_Reason_InsufficientDiskSpace_ModelCache",
+        _ => "LocalAi_Reason_InsufficientDiskSpace",
+    };
+}
 
 public static class LocalInferenceEligibilityDiagnostics
 {
@@ -74,7 +88,10 @@ public static class LocalInferenceEligibilityDiagnostics
             LocalInferenceEligibility.MinimumNvidiaDriverVersion.ToString(),
             ToGigabytes(eligibility.RequiredSystemMemoryBytes),
             ToGigabytes(eligibility.RequiredDiskBytes),
-            eligibility.DiskShortage);
+            eligibility.DiskShortfall)
+        {
+            DiskShortage = eligibility.DiskShortage,
+        };
     }
 
     private static double ToGigabytes(long bytes) => bytes / (1024d * 1024d * 1024d);

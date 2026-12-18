@@ -35,9 +35,6 @@ public static partial class LocalModelCatalog
     /// </summary>
     internal const int Inkling2MiniQ4KXlRecommendationPriority = 450;
 
-    /// <summary>The recipe's profile: 131,072 tokens with Q8_0 KV.</summary>
-    internal const string Inkling2MiniRecipeProfileId = "ctx-131072-q8_0";
-
     // KV geometry for the capacity formula, from the GGUF metadata (architecture
     // inkling2_loop): 24 blocks, 8 KV heads of dimension 128. Twenty layers use a
     // 1,024-token sliding window, whose KV does not grow with context and is covered by

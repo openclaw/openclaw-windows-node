@@ -260,6 +260,50 @@ public class NemotronBoltSetupAdmissionTests
             Assert.Equal(before, await File.ReadAllTextAsync(paths.ManifestPath));
     }
 
+    // v2026.12.11 to v2026.12.14 installed Qwen4 with the Q8_0 MTP head; new installs get the Q4_0
+    // head. Repairing such an install keeps its own head, profile and GPU, whether setup was
+    // started headless or by the wizard, which names the installed model in its receipt hint.
+    // On this 96 GiB card a fresh pick would be the UD-Q4_K_M recipe instead.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Preflight_RepairKeepsQwen4OnItsEarlierDraftHead(bool wizardHint)
+    {
+        const string earlierDraft = "mtp-Qwen4-35B-A3B-Q8_0.gguf";
+        using var temp = new TempDirectory();
+        using var logger = new SetupLogger(filePath: null, LogLevel.Trace);
+        LocalModelInfo current = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        LocalModelInfo installed = LocalModelCatalog.FindInstalled(
+            current.Id, current.Weights.DownloadUri.AbsoluteUri, [earlierDraft])!;
+        LocalAiInstallManifest receipt = await SaveReceiptAsync(
+            temp, current.Id, "GPU-discrete", "ctx-262144-f16", installed);
+        Assert.Equal(earlierDraft, receipt.AdditionalModelAssetsOrEmpty[0].FileName);
+        var paths = new LocalAiPaths(temp.Path);
+        string before = await File.ReadAllTextAsync(paths.ManifestPath);
+        var config = new SetupConfig();
+        config.LocalAi.Enabled = true;
+        config.LocalAi.SelectedModelId = current.Id;
+        if (wizardHint)
+            config.LocalAi.InstalledReceiptModelId = current.Id;
+        var context = new SetupContext(config, logger, new TransactionJournal(filePath: null),
+            new CommandRunner(logger), CancellationToken.None, temp.Path, temp.Path);
+
+        var result = await new PreflightLocalAiHardwareStep(new FixedProbe(Discrete(false, 96)))
+            .ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Success, result.Outcome);
+        LocalInferencePlan plan = context.LocalAiEligibility!.Plan!;
+        Assert.Equal(current.Id, plan.Model.Id);
+        Assert.Equal(earlierDraft, plan.Model.Recipe.DraftWeights!.RelativePath);
+        Assert.Equal("ctx-262144-f16", plan.Profile.Id);
+
+        var reconciled = await new LocalAiInstallReconciler(new ValidRuntimeInspector(), new AcceptingModelVerifier())
+            .ReconcileAsync(temp.Path, plan, "GPU-discrete", CancellationToken.None);
+
+        Assert.True(reconciled.Reused);
+        Assert.Equal(before, await File.ReadAllTextAsync(paths.ManifestPath));
+    }
+
     /// <summary>An x64 PC whose first GPU is "GPU-discrete"; low disk is 20 GiB on a shared volume.</summary>
     private static HostHardwareInfo Discrete(bool lowDisk, params long[] gpuGiB) =>
         new(RuntimeArchitecture.X64, 64L << 30, 48L << 30,
@@ -271,9 +315,9 @@ public class NemotronBoltSetupAdmissionTests
 
     /// <summary>Saves the x64 hub-cache receipt setup writes for a catalog model and returns it.</summary>
     private static async Task<LocalAiInstallManifest> SaveReceiptAsync(TempDirectory temp, string modelId,
-        string gpuId, string profileId)
+        string gpuId, string profileId, LocalModelInfo? installedModel = null)
     {
-        var model = LocalModelCatalog.Find(modelId)!;
+        var model = installedModel ?? LocalModelCatalog.Find(modelId)!;
         var profile = LocalModelCatalog.FindProfile(model, profileId)!;
         var runtime = LlamaRuntimeCatalog.Find(RuntimeArchitecture.X64, model.RuntimeFamily)!;
         var additional = LocalModelCatalog.AdditionalArtifacts(model);

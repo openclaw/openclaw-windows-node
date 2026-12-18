@@ -349,6 +349,8 @@ public sealed partial class LocalAiPage : Page
             LocalizationHelper.Format("LocalAi_Reason_InsufficientSystemMemory", FormatGigabytes(reason.RequiredSystemGigabytes)),
         LocalInferenceUnavailableReasonKind.InsufficientDiskSpace when reason.DiskShortage is { } shortage =>
             LocalAiDiskSpaceText.Format(shortage, LocalizationHelper.Format),
+        LocalInferenceUnavailableReasonKind.InsufficientDiskSpace =>
+            LocalizationHelper.Format(reason.InsufficientDiskSpaceResourceKey, FormatGigabytes(reason.RequiredDiskGigabytes)),
         LocalInferenceUnavailableReasonKind.DriverTooOld =>
             LocalizationHelper.Format(
                 "LocalAi_Reason_DriverTooOld",

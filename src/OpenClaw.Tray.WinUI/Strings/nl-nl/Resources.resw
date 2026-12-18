@@ -7497,9 +7497,10 @@ Ga na inschrijving terug naar Instellingen &gt; Windows Update en controleer op 
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>Het voorkeursprofiel {0} past niet bij deze hardware. De installatie kan {1} gebruiken met {2:N0} contexttokens. Controleer dit profiel in de installatie voordat u het installeert.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>Dit profiel vereist minimaal {0} systeemgeheugen.</value></data>
   <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Voor de runtime en de modelcache samen is {0} vrije ruimte nodig.</value></data>
-  <data name="LocalAi_Reason_RuntimeDiskSpace" xml:space="preserve"><value>Op het runtimevolume is {0} vrije ruimte nodig.</value></data>
-  <data name="LocalAi_Reason_CacheDiskSpace" xml:space="preserve"><value>Op het modelcachevolume is {0} vrije ruimte nodig.</value></data>
   <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>Op het runtimevolume is {0} vrije ruimte nodig en op het modelcachevolume {1}.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>Dit profiel vereist minimaal {0} vrije ruimte op zowel het modelcachevolume als het runtimevolume.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>Op het modelcachevolume is {0} vrije ruimte nodig.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>Op het runtimevolume is {0} vrije ruimte nodig.</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>Niet geverifieerd</value>
   </data>

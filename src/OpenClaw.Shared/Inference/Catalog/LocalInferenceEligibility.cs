@@ -45,8 +45,11 @@ public sealed record LocalInferenceEligibilityResult(
     long? DetectedSystemMemoryBytes = null,
     long RequiredDiskBytes = 0,
     long? AvailableDiskBytes = null,
-    LocalAiDiskShortage? DiskShortage = null)
+    LocalAiDiskShortfall DiskShortfall = LocalAiDiskShortfall.None)
 {
+    /// <summary>Per-destination requirements for a disk refusal, including unequal split floors.</summary>
+    public LocalAiDiskShortage? DiskShortage { get; init; }
+
     public bool CanInstall => Status is
         LocalInferenceEligibilityStatus.Eligible or
         LocalInferenceEligibilityStatus.EligibleButBusy;
@@ -215,9 +218,11 @@ public static class LocalInferenceEligibility
             return Unsupported(LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete);
 
         var managedProfile = new LocalManagedInferenceProfile(plan.Runtime, plan.Model, plan.Profile);
-        LocalInferenceEligibilityFailureCode resourceFailure = managedProfile.CheckHostResources(hardware, installed, out var shortage);
+        LocalInferenceEligibilityFailureCode resourceFailure = managedProfile.CheckHostResources(hardware, installed);
         bool resourcesBlocked = selected.Status != LocalInferenceEligibilityStatus.Unsupported &&
             resourceFailure != LocalInferenceEligibilityFailureCode.None;
+        var shortfall = installed ? LocalAiDiskShortfall.None : managedProfile.DiskShortfall(hardware);
+        long requiredDiskBytes = installed ? 0 : managedProfile.RequiredDiskBytes(hardware);
 
         return new LocalInferenceEligibilityResult(
             resourcesBlocked ? LocalInferenceEligibilityStatus.Unsupported : selected.Status,
@@ -231,9 +236,21 @@ public static class LocalInferenceEligibility
             selected.FreeMemoryBytes,
             managedProfile.MinimumSystemMemoryBytes,
             hardware.TotalPhysicalMemoryBytes,
-            installed ? 0 : managedProfile.RequiredDiskBytes(hardware),
-            hardware.LocalAiDiskSpace?.AvailableBytes,
-            resourcesBlocked ? shortage : null);
+            requiredDiskBytes,
+            installed ? hardware.LocalAiDiskSpace?.AvailableBytes : managedProfile.AvailableDiskBytes(hardware),
+            shortfall)
+        {
+            DiskShortage = resourcesBlocked && resourceFailure == LocalInferenceEligibilityFailureCode.InsufficientDiskSpace
+                ? shortfall switch
+                {
+                    LocalAiDiskShortfall.SharedVolume => new(SharedBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.RuntimeVolume => new(RuntimeBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.ModelCacheVolume => new(ModelCacheBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.BothVolumes => new(managedProfile.MinimumRuntimeDiskBytes, managedProfile.MinimumFreeDiskBytes),
+                    _ => null,
+                }
+                : null,
+        };
     }
 
     private static LocalInferenceEligibilityResult Unsupported(

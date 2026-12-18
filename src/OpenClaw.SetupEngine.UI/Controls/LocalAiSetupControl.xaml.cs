@@ -380,6 +380,8 @@ public sealed partial class LocalAiSetupControl : UserControl
                 SetupLocalization.Format("LocalAi_Reason_InsufficientSystemMemory", FormatGigabytes(reason.RequiredSystemGigabytes)),
             LocalInferenceUnavailableReasonKind.InsufficientDiskSpace when reason.DiskShortage is { } shortage =>
                 LocalAiDiskSpaceText.Format(shortage, SetupLocalization.Format),
+            LocalInferenceUnavailableReasonKind.InsufficientDiskSpace =>
+                SetupLocalization.Format(reason.InsufficientDiskSpaceResourceKey, FormatGigabytes(reason.RequiredDiskGigabytes)),
             LocalInferenceUnavailableReasonKind.DriverTooOld =>
                 SetupLocalization.Format(
                     "LocalAi_Reason_DriverTooOld",
