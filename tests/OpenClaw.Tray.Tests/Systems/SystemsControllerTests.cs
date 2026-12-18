@@ -791,6 +791,39 @@ public class SystemsControllerTests
     }
 
     [Fact]
+    public async Task LateNodeMeasurement_PublishesWhenInventoryKeptThePreviousNodes()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+            controller.Select("node:studio");
+            gateway.Nodes = [NamedNode("Previous")];
+            await controller.RefreshMeasurementsAsync();
+            Assert.Equal("Previous", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+
+            gateway.HeldNodes = new TaskCompletionSource<IReadOnlyList<GatewayNodeInfo>>();
+            var pending = controller.RefreshMeasurementsAsync();
+            Assert.False(pending.IsCompleted);
+            gateway.Inventory = () => Inventory(Env("gateway", "local"), Env("node:studio")) with
+            {
+                Nodes = [],
+                Errors = new SystemsPartialErrors(Nodes: "stale"),
+            };
+            await controller.RefreshAsync();
+            Assert.Equal("Previous", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Equal("stale", controller.State.PartialErrors.Nodes);
+
+            gateway.HeldNodes.SetResult([NamedNode("Fresh")]);
+            await pending;
+
+            Assert.Equal("Fresh", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Null(controller.State.PartialErrors.Nodes);
+        }
+    }
+
+    [Fact]
     public void GatewaySwitch_IsDetectedEvenWithoutAnActiveGatewayInBetween()
     {
         var (controller, _) = Create();
