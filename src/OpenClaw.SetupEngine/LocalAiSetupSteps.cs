@@ -443,14 +443,18 @@ public sealed class AcquireLocalAiRuntimeStep : SetupStep
     };
 
     private readonly ILlamaRuntimeAcquirer _acquirer;
+    private readonly Func<string, long> _availableBytes;
 
     public AcquireLocalAiRuntimeStep()
         : this(new LlamaRuntimeInstaller(s_httpClient))
     {
     }
 
-    internal AcquireLocalAiRuntimeStep(ILlamaRuntimeAcquirer acquirer) =>
+    internal AcquireLocalAiRuntimeStep(ILlamaRuntimeAcquirer acquirer, Func<string, long>? availableBytes = null)
+    {
         _acquirer = acquirer ?? throw new ArgumentNullException(nameof(acquirer));
+        _availableBytes = availableBytes ?? LocalAiManifestMigration.GetAvailableFreeSpace;
+    }
 
     public override string Id => "acquire-local-ai-runtime";
     public override string DisplayName => "Installing llama-server";
@@ -468,6 +472,24 @@ public sealed class AcquireLocalAiRuntimeStep : SetupStep
             return StepResult.Terminal("Local AI runtime installation requires a qualified hardware plan.");
         if (ctx.Config.LocalAi.AcquisitionTimeoutSeconds <= 0)
             return StepResult.Terminal("The Local AI acquisition timeout must be greater than zero.");
+
+        // Installed models bypass fresh disk admission. Recheck the runtime destination
+        // after reconciliation, before the installer removes or stages any files.
+        if (ctx.LocalAiModelInstall is { CreatedThisRun: false })
+        {
+            ct.ThrowIfCancellationRequested();
+            const long required = LocalManagedInferenceProfile.RuntimeDiskReserveBytes;
+            try
+            {
+                if (_availableBytes(new LocalAiPaths(ctx.LocalDataDir).RootDirectory) < required)
+                    return StepResult.Terminal(
+                        $"Local AI runtime repair requires {required / (1L << 30)} GiB free on the runtime drive.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                return StepResult.Terminal("Could not check free space on the Local AI runtime drive.", ex);
+            }
+        }
 
         using var timeout = new CancellationTokenSource(
             TimeSpan.FromSeconds(ctx.Config.LocalAi.AcquisitionTimeoutSeconds));
