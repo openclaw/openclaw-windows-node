@@ -7,6 +7,7 @@ internal static class SetupWindowArgumentProjection
         {
             "-Embedding",
             "-ToastActivated",
+            "--background",
             "--post-setup-restart",
         };
 
