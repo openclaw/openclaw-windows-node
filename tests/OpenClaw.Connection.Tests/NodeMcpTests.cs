@@ -217,6 +217,45 @@ public sealed class NodeMcpTests
     }
 
     [Fact]
+    public async Task ApprovalTimeoutDeniesBeforeContactingTheTool()
+    {
+        using var server = new MockMcp();
+        var capability = new NodeMcpCapability(Settings(server.Url));
+        var first = true;
+        await capability.PublishAsync((tools, _) =>
+        {
+            if (!first) throw new OperationCanceledException("Catalog acknowledgment deadline");
+            first = false;
+            return Task.FromResult(JsonSerializer.SerializeToElement(tools));
+        }, CancellationToken.None);
+        var requests = server.Requests;
+        Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request())).ErrorCode);
+        Assert.Equal(requests, server.Requests);
+    }
+
+    [Fact]
+    public async Task RetirementWinsAgainstAnOlderToolListStillInFlight()
+    {
+        using var server = new MockMcp();
+        var capability = new NodeMcpCapability(Settings(server.Url));
+        await capability.PublishAsync((tools, _) => Task.FromResult(JsonSerializer.SerializeToElement(tools)), CancellationToken.None);
+        server.HoldNextList = true;
+        var older = capability.ExecuteAsync(Request());
+        var held = await server.HeldList.Task.WaitAsync(HangGuard);
+        try
+        {
+            server.HideStatus = true;
+            Assert.Equal("PERMISSION_DENIED", (await capability.ExecuteAsync(Request()).WaitAsync(HangGuard)).ErrorCode);
+        }
+        finally
+        {
+            held.Response.Close(held.Bytes, false);
+        }
+        Assert.Equal("PERMISSION_DENIED", (await older.WaitAsync(HangGuard)).ErrorCode);
+        Assert.Equal(0, server.Calls);
+    }
+
+    [Fact]
     public async Task HttpSysSocketDoesNotMatchThePinnedUserProcess()
     {
         using var server = new MockMcp();
@@ -414,7 +453,7 @@ public sealed class NodeMcpTests
                 var activity = await completed.Task.WaitAsync(ct);
                 var outcome = await telemetry.Task.WaitAsync(ct);
                 Assert.Equal(!mock.ToolError, activity.Ok);
-                Assert.DoesNotContain("answer 42", activity.Error ?? "");
+                Assert.Equal(mock.ToolError ? "MCP_TOOL_REPORTED_ERROR" : null, activity.Error);
                 Assert.Equal(mock.ToolError ? NodeToolOutcome.Failure : NodeToolOutcome.Success, outcome.Outcome);
                 Assert.Equal(mock.ToolError ? NodeToolErrorCategory.CommandFailed : NodeToolErrorCategory.None, outcome.ErrorCategory);
                 Assert.Contains("answer 42", result.GetProperty("payload").GetRawText());
@@ -454,6 +493,9 @@ public sealed class NodeMcpTests
         public bool EchoSecret;
         public bool ToolError;
         public volatile bool HideStatus;
+        public volatile bool HoldNextList;
+        public TaskCompletionSource<(HttpListenerResponse Response, byte[] Bytes)> HeldList { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Stall;
         public int Calls;
         public TaskCompletionSource Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -582,6 +624,12 @@ public sealed class NodeMcpTests
                     var bytes = JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc = "2.0", id, result });
                     response.ContentType = "application/json";
                     response.ContentLength64 = bytes.Length;
+                    if (HoldNextList && root.GetProperty("method").GetString() == "tools/list")
+                    {
+                        HoldNextList = false;
+                        HeldList.SetResult((response, bytes));
+                        continue;
+                    }
                     response.Close(bytes, false);
                 }
             }

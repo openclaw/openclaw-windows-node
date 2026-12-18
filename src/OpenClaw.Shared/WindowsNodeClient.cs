@@ -662,6 +662,7 @@ public class WindowsNodeClient : WebSocketClientBase
             request.FileChannel = fileInvocation.Channel;
         }
         var ownedFileInvocation = fileInvocation;
+        var mcpCommand = dispatchEntry.CanonicalName == Mcp.McpToolBridge.GatewayMcpCommand;
         _ = Task.Run(async () =>
         {
             try
@@ -674,10 +675,12 @@ public class WindowsNodeClient : WebSocketClientBase
                     response.Ok,
                     response.Payload,
                     response.Error,
-                    response.ErrorCode, generation, FileCommandParser.Commands.Contains(command)) : Task.CompletedTask,
+                    response.ErrorCode, generation, FileCommandParser.Commands.Contains(command),
+                    mcpSendWait: mcpCommand ? (response.ErrorCode == "TIMEOUT" ? CancellationToken : deadline.Token) : null) : Task.CompletedTask,
                 error => IsCurrentConnectionGeneration(generation) ? SendNodeInvokeResultAsync(requestId, false, null, error,
                     errorCode: FileCommandParser.Commands.Contains(command) ? "INVALID_REQUEST" : null,
-                    generation: generation, fileCommand: FileCommandParser.Commands.Contains(command)) : Task.CompletedTask,
+                    generation: generation, fileCommand: FileCommandParser.Commands.Contains(command),
+                    mcpSendWait: mcpCommand ? CancellationToken : null) : Task.CompletedTask,
                 invocation!, deadline.Token);
             }
             finally
@@ -760,7 +763,8 @@ public class WindowsNodeClient : WebSocketClientBase
         string? error,
         string? errorCode = null,
         long? generation = null,
-        bool fileCommand = false)
+        bool fileCommand = false,
+        CancellationToken? mcpSendWait = null)
     {
         // Gateway expects: id (not requestId), nodeId, ok, payload (not result)
         var response = new
@@ -792,7 +796,14 @@ public class WindowsNodeClient : WebSocketClientBase
             return;
         }
         _logger.Info($"[NODE] Sending invoke result for {requestId}: ok={success}");
-        if (generation.HasValue)
+        if (generation.HasValue && mcpSendWait is { } wait)
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(wait);
+            budget.CancelAfter(ProgressAckTimeout);
+            if (!await SendMcpFrameAsync(json, generation.Value, budget.Token))
+                throw new IOException("MCP result delivery was not confirmed.");
+        }
+        else if (generation.HasValue)
             await SendRawAsync(json, generation.Value, CancellationToken);
         else
             await SendRawAsync(json);
@@ -1188,6 +1199,15 @@ public class WindowsNodeClient : WebSocketClientBase
     internal Func<Func<object[], CancellationToken, Task<JsonElement>>, CancellationToken, Task>? PublishPluginToolsAsync { get; set; }
     private CancellationTokenSource? _pluginToolsLifetime;
 
+    private Task<bool> SendMcpFrameAsync(string frame, long generation, CancellationToken token)
+    {
+        var send = SendRawAsync(frame, generation, token);
+        // Only the transport can interrupt a partial frame. Observe a late fault if the caller leaves.
+        _ = send.ContinueWith(t => _logger.Debug($"[NODE] MCP send failed: {t.Exception!.GetBaseException().GetType().Name}"),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        return send.WaitAsync(token);
+    }
+
     private async Task PublishToolsAsync(
         Func<Func<object[], CancellationToken, Task<JsonElement>>, CancellationToken, Task> publish,
         long generation, CancellationToken ct)
@@ -1204,11 +1224,7 @@ public class WindowsNodeClient : WebSocketClientBase
                     var frame = JsonSerializer.Serialize(new { type = "req", id, method, @params = new { tools } });
                     using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
                     budget.CancelAfter(ProgressAckTimeout);
-                    var send = SendRawAsync(frame, generation, budget.Token);
-                    // The transport owns a partial frame even when the catalog caller stops waiting.
-                    _ = send.ContinueWith(t => _logger.Debug($"[NODE] Catalog send failed: {t.Exception!.GetBaseException().GetType().Name}"),
-                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-                    if (!await send.WaitAsync(budget.Token).ConfigureAwait(false))
+                    if (!await SendMcpFrameAsync(frame, generation, budget.Token).ConfigureAwait(false))
                     {
                         token.ThrowIfCancellationRequested();
                         return default;
@@ -1783,7 +1799,7 @@ public class WindowsNodeClient : WebSocketClientBase
                 request.Id,
                 request.Command,
                 response.Ok && response.FileOutcome is not { Ok: false } && !mcpFailed,
-                mcpFailed ? "MCP_TOOL_ERROR" : response.FileOutcome?.Message ?? response.Error,
+                mcpFailed ? "MCP_TOOL_REPORTED_ERROR" : response.FileOutcome?.Message ?? response.Error,
                 stopwatch.Elapsed);
         }
         // slopwatch-ignore: SW003 Caller cancellation has a protocol response; shutdown cancellation does not.

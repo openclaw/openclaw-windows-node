@@ -594,7 +594,8 @@ Hub exec approvals and MXC isolation for `system.run` do not sandbox that
 server. Do not allow arbitrary command, proxy or file-access tools. Only the intersection of exact local tool names and the Gateway's effective
 catalog is callable. Each invocation republishes the discovered descriptors on the
 same connection and requires a fresh effective acknowledgment before contacting
-the local server. Empty or missing acknowledgments grant no access. Each fresh
+the local server. The catalog send and acknowledgment share a five-second
+budget. Empty or missing acknowledgments grant no access. Each fresh
 MCP session checks current visibility before dispatch. If the requested tool is
 missing, ambiguous or app-only, the node withdraws it until rediscovery on reconnect.
 If the Gateway does not confirm withdrawal, its inventory may lag. The node

@@ -448,7 +448,33 @@ public class WindowsNodeClientTests
         }
     }
 
-    private sealed class PendingCatalogClient(string path) : WindowsNodeClient("ws://localhost:18789", "fixture", path)
+    [Fact]
+    public async Task StalledMcpResultEndsDeliveryWithoutAbortingTheTransport()
+    {
+        using var root = new TempDirectory();
+        using var client = new PendingCatalogClient(root.Path, "node.invoke.result");
+        client.RegisterCapability(new MockCapability("mcp", "mcp.tools.call.v1"));
+        var completed = new TaskCompletionSource<NodeToolTelemetryCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ToolTelemetryCompleted += (_, result) => completed.TrySetResult(result);
+        try
+        {
+            await InvokeProcessMessageAsync(client, """
+                {"type":"event","event":"node.invoke.request",
+                 "payload":{"id":"blocked","command":"mcp.tools.call.v1","timeoutMs":100,"args":{}}}
+                """);
+            await client.Sending.Task.WaitAsync(StepTimeout);
+            var result = await completed.Task.WaitAsync(StepTimeout);
+            Assert.Equal(NodeToolErrorCategory.TransportFailure, result.ErrorCategory);
+            Assert.False(client.Written.Task.IsCompleted);
+        }
+        finally
+        {
+            client.Written.TrySetResult(true);
+        }
+    }
+
+    private sealed class PendingCatalogClient(string path, string method = "node.pluginTools.update")
+        : WindowsNodeClient("ws://localhost:18789", "fixture", path)
     {
         public TaskCompletionSource Sending { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -456,7 +482,7 @@ public class WindowsNodeClientTests
 
         protected override Task<bool> SendRawAsync(string message, long generation, CancellationToken cancellationToken)
         {
-            if (!message.Contains("node.pluginTools.update", StringComparison.Ordinal))
+            if (!message.Contains(method, StringComparison.Ordinal))
                 return Task.FromResult(true);
             Sending.TrySetResult();
             return Written.Task;

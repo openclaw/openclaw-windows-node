@@ -100,6 +100,12 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
 
         public CancellationToken Lifetime => lifetime;
 
+        public bool IsActive((string Server, string Tool) target)
+        {
+            lock (descriptors)
+                return !lifetime.IsCancellationRequested && descriptors.ContainsKey(target);
+        }
+
         public async Task<bool> UpdateAsync(CancellationToken token, (string Server, string Tool) target, bool retire = false)
         {
             // Local retirement must survive a canceled wait or a lost Gateway reply.
@@ -127,10 +133,10 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                 }
                 return effective.EnumerateArray().Any(d => IsApproved(d, target));
             }
-            catch (Exception ex) when (retire && !token.IsCancellationRequested &&
+            catch (Exception ex) when (!token.IsCancellationRequested &&
                 ex is TimeoutException or OperationCanceledException or IOException or System.Net.WebSockets.WebSocketException)
             {
-                // Dispatch was denied locally. Keep the withdrawal pending, not an unknown tool outcome.
+                // No grant means no dispatch. A pending withdrawal still needs confirmation.
                 return false;
             }
             finally
@@ -246,12 +252,16 @@ internal sealed class NodeMcpCapability(NodeMcpSettings settings, TimeSpan? call
                     return Fail("PERMISSION_DENIED");
                 }
 
-                var result = await client.CallToolAsync(new CallToolRequestParams
+                var call = new CallToolRequestParams
                 {
                     Name = target.Item2,
                     Arguments = input.ValueKind == JsonValueKind.Object
                         ? input.Deserialize<Dictionary<string, JsonElement>>() : null
-                }, ct);
+                };
+                // A concurrent fresh listing may have retired the tool while this list was in flight.
+                if (!ReferenceEquals(catalog, Volatile.Read(ref _catalog)) || !catalog.IsActive(target))
+                    return Fail("PERMISSION_DENIED");
+                var result = await client.CallToolAsync(call, ct);
                 foreach (var block in result.Content)
                 {
                     block.Meta = null;
