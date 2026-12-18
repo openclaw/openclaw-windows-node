@@ -26,8 +26,28 @@ public sealed record LocalManagedInferenceProfile(
         ? MinimumFreeDiskBytes
         : Math.Min(MinimumFreeDiskBytes, checked(Model.Weights.SizeBytes + RuntimeDiskReserveBytes));
 
-    public long RequiredDiskBytes(HostHardwareInfo hardware) =>
-        hardware.LocalAiDiskSpace?.RequiredBytes(MinimumRuntimeDiskBytes, MinimumFreeDiskBytes) ?? MinimumFreeDiskBytes;
+    /// <summary>The destination that lacks room for this profile, or None when it fits or disk facts are unknown.</summary>
+    public LocalAiDiskShortfall DiskShortfall(HostHardwareInfo hardware) =>
+        hardware.LocalAiDiskSpace?.Shortfall(MinimumRuntimeDiskBytes, MinimumFreeDiskBytes) ?? LocalAiDiskShortfall.None;
+
+    /// <summary>
+    /// The free space to report. When only one of two separate volumes is short, this is
+    /// that volume's own requirement, so the user is not asked to free the other's.
+    /// </summary>
+    public long RequiredDiskBytes(HostHardwareInfo hardware) => DiskShortfall(hardware) switch
+    {
+        LocalAiDiskShortfall.RuntimeVolume => MinimumRuntimeDiskBytes,
+        LocalAiDiskShortfall.ModelCacheVolume => MinimumFreeDiskBytes,
+        _ => hardware.LocalAiDiskSpace?.RequiredBytes(MinimumRuntimeDiskBytes, MinimumFreeDiskBytes) ?? MinimumFreeDiskBytes,
+    };
+
+    /// <summary>Free space on the destination <see cref="RequiredDiskBytes"/> describes.</summary>
+    public long? AvailableDiskBytes(HostHardwareInfo hardware) => DiskShortfall(hardware) switch
+    {
+        LocalAiDiskShortfall.RuntimeVolume => hardware.LocalAiDiskSpace!.RuntimeAvailableBytes,
+        LocalAiDiskShortfall.ModelCacheVolume => hardware.LocalAiDiskSpace!.ModelCacheAvailableBytes,
+        _ => hardware.LocalAiDiskSpace?.AvailableBytes,
+    };
 
     internal LocalInferenceEligibilityFailureCode CheckHostResources(HostHardwareInfo hardware, bool installed)
     {

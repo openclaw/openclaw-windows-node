@@ -345,7 +345,7 @@ public sealed partial class LocalAiPage : Page
         LocalInferenceUnavailableReasonKind.InsufficientSystemMemory =>
             LocalizationHelper.Format("LocalAi_Reason_InsufficientSystemMemory", FormatGigabytes(reason.RequiredSystemGigabytes)),
         LocalInferenceUnavailableReasonKind.InsufficientDiskSpace =>
-            LocalizationHelper.Format("LocalAi_Reason_InsufficientDiskSpace", FormatGigabytes(reason.RequiredDiskGigabytes)),
+            LocalizationHelper.Format(reason.InsufficientDiskSpaceResourceKey, FormatGigabytes(reason.RequiredDiskGigabytes)),
         LocalInferenceUnavailableReasonKind.DriverTooOld =>
             LocalizationHelper.Format(
                 "LocalAi_Reason_DriverTooOld",
