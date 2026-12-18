@@ -2,10 +2,11 @@
 // App-owned dependencies transferred to the presentation composition root. The App, not the DI
 // container, retains ownership of these singleton instances and disposes them during shutdown.
 // Usage:
-//   var context = new AppServiceContext(dispatcher, commands, settings, approvals, permissions);
+//   var context = new AppServiceContext(dispatcher, commands, settings, approvals, permissions, sessionEnding);
 //   services.AddOpenClawTrayCore(context);
 // </summary>
 
+using OpenClaw.Shared;
 using OpenClaw.Shared.ExecApprovals;
 using OpenClaw.Connection.LocalAi;
 using OpenClawTray.Services;
@@ -26,6 +27,7 @@ internal sealed class AppServiceContext
         SettingsManager settings,
         IExecApprovalsPresentationStore execApprovalsStore,
         IPermissionsPageRuntimeHost permissionsRuntimeHost,
+        ISessionEndingSignal sessionEnding,
         ILocalAiRuntime? localAiRuntime = null,
         ILocalAiModelSwitcher? localAiModelSwitcher = null,
         IDefaultModelGatewayService? defaultModelGateway = null,
@@ -36,6 +38,7 @@ internal sealed class AppServiceContext
         Settings = settings ?? throw new ArgumentNullException(nameof(settings));
         ExecApprovalsStore = execApprovalsStore ?? throw new ArgumentNullException(nameof(execApprovalsStore));
         PermissionsRuntimeHost = permissionsRuntimeHost ?? throw new ArgumentNullException(nameof(permissionsRuntimeHost));
+        SessionEnding = sessionEnding ?? throw new ArgumentNullException(nameof(sessionEnding));
         LocalAiRuntime = localAiRuntime;
         LocalAiModelSwitcher = localAiModelSwitcher;
         DefaultModelGateway = defaultModelGateway;
@@ -47,6 +50,7 @@ internal sealed class AppServiceContext
     public SettingsManager Settings { get; }
     public IExecApprovalsPresentationStore ExecApprovalsStore { get; }
     public IPermissionsPageRuntimeHost PermissionsRuntimeHost { get; }
+    public ISessionEndingSignal SessionEnding { get; }
     public ILocalAiRuntime? LocalAiRuntime { get; }
     public ILocalAiModelSwitcher? LocalAiModelSwitcher { get; }
     public IDefaultModelGatewayService? DefaultModelGateway { get; }

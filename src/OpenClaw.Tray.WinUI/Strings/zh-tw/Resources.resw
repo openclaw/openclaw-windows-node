@@ -260,18 +260,6 @@
   <data name="ActivityCloseButton.Content" xml:space="preserve">
     <value>關閉</value>
   </data>
-  <data name="NotificationHistoryTitle.Text" xml:space="preserve">
-    <value>📋 通知歷史</value>
-  </data>
-  <data name="NotificationEmptyText.Text" xml:space="preserve">
-    <value>暫無通知</value>
-  </data>
-  <data name="NotificationClearAllButton.Content" xml:space="preserve">
-    <value>全部清除</value>
-  </data>
-  <data name="NotificationCloseButton.Content" xml:space="preserve">
-    <value>關閉</value>
-  </data>
   <data name="WindowTitle_Settings" xml:space="preserve">
     <value>設定: OpenClaw 設定</value>
   </data>
@@ -280,9 +268,6 @@
   </data>
   <data name="WindowTitle_ActivityStream" xml:space="preserve">
     <value>串流活動: OpenClaw 設定</value>
-  </data>
-  <data name="WindowTitle_NotificationHistory" xml:space="preserve">
-    <value>通知歷史: OpenClaw 設定</value>
   </data>
   <data name="WindowTitle_WebChat" xml:space="preserve">
     <value>OpenClaw 聊天</value>
@@ -390,9 +375,6 @@
   </data>
   <data name="Menu_ActivityStream" xml:space="preserve">
     <value>串流活動...</value>
-  </data>
-  <data name="Menu_NotificationHistory" xml:space="preserve">
-    <value>通知歷史...</value>
   </data>
   <data name="Menu_RunHealthCheck" xml:space="preserve">
     <value>執行健康檢查</value>

@@ -371,6 +371,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
 
         WaitForRestartSourceIfRequested(Environment.GetCommandLineArgs());
         StartupInputConfigurator.Configure();
+        System.Diagnostics.Trace.Listeners.Add(new TraceLogForwarder(Logger.Warn, Logger.Error));
 
         // Language override for localization testing (e.g., OPENCLAW_LANGUAGE=zh-CN)
         var langOverride = Environment.GetEnvironmentVariable("OPENCLAW_LANGUAGE");
@@ -568,7 +569,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     /// validation so wiring errors surface at startup rather than first use. No
     /// registered service starts work in its constructor.
     /// </summary>
-    private void InitializeServiceProvider()
+    private void InitializeServiceProvider(ISessionEndingSignal sessionEnding)
     {
         if (_services is not null)
         {
@@ -602,6 +603,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             _settings,
             ExecApprovalsStore,
             this,
+            sessionEnding,
             _localAiRuntime,
             _localAiModelSwitcher,
             _defaultModelGateway,
@@ -1047,7 +1049,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         // Build the DI composition root AFTER the tray is up, so additive plumbing
         // can never delay or preempt tray initialization. It only needs the
         // dispatcher + settings (created above) and failures are non-fatal.
-        InitializeServiceProvider();
+        InitializeServiceProvider(_windowManager.SessionEnding);
         InitializeDesktopCompanion();
         if (_localAiGatewayLifecycle.CanStartWslAutomatically)
             StartLocalAiRouterInBackground();
