@@ -73,6 +73,123 @@ public sealed class NativeGatewaySetupConnectionTests
     }
 
     [Fact]
+    public async Task Finalization_WaitsForCoreReadinessBeforeVerifyingModel()
+    {
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Reply), Token);
+        var clock = new ManualTimeProvider();
+        using var fixture = CreateFixture(server, isolated: true, clock);
+        await using var owner = await fixture.PrepareAsync();
+        var proof = await CaptureCompletionAsync(owner);
+        var verifies = server.Requests.Count(request => request.Method == "openclaw.setup.verify");
+        var connections = server.ConnectionCount;
+        await server.PublishHealthAsync(new { ok = true, coreReady = false });
+        var polling = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        clock.TimerScheduled += due =>
+        {
+            if (due < FinalizationStepTimeout)
+                polling.TrySetResult(due);
+        };
+        fixture.Events.Clear();
+
+        var completing = owner.CompleteVerifiedAsync(proof, new CapabilitiesConfig(), default);
+        Assert.Same(polling.Task, await Task.WhenAny(polling.Task, completing).WaitAsync(FinalizationStepTimeout));
+        Assert.Equal(verifies, server.Requests.Count(request => request.Method == "openclaw.setup.verify"));
+        Assert.Empty(fixture.Registry.GetAll());
+
+        await server.PublishHealthAsync(new { ok = true, coreReady = true });
+        clock.Advance(await polling.Task);
+        await completing.WaitAsync(FinalizationStepTimeout);
+
+        Assert.Equal(connections + 1, server.ConnectionCount);
+        Assert.Equal(verifies + 1, server.Requests.Count(request => request.Method == "openclaw.setup.verify"));
+        Assert.Equal(owner.Record.Id, fixture.Registry.ActiveGatewayId);
+        Assert.Single(fixture.Events, entry => entry == "restart");
+        Assert.DoesNotContain("stop", fixture.Events);
+        Assert.Single(fixture.Events, entry => entry == "release");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Finalization_CoreReadinessWaitRetainsDeadlineAndCancellation(bool callerCancellation)
+    {
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Reply), Token);
+        var clock = new ManualTimeProvider();
+        using var fixture = CreateFixture(server, isolated: true, clock);
+        await using var owner = await fixture.PrepareAsync();
+        var proof = await CaptureCompletionAsync(owner);
+        var verifies = server.Requests.Count(request => request.Method == "openclaw.setup.verify");
+        await server.PublishHealthAsync(new { ok = true, coreReady = false });
+        var polling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        clock.TimerScheduled += due =>
+        {
+            if (due < FinalizationStepTimeout)
+                polling.TrySetResult();
+        };
+        fixture.Events.Clear();
+        using var cancellation = new CancellationTokenSource();
+
+        var completing = owner.CompleteVerifiedAsync(proof, new CapabilitiesConfig(), cancellation.Token);
+        await polling.Task.WaitAsync(FinalizationStepTimeout);
+        if (callerCancellation)
+        {
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => completing.WaitAsync(FinalizationStepTimeout));
+        }
+        else
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(AdmissionBudgetSeconds * 1000 - 1));
+            Assert.False(completing.IsCompleted);
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+            var error = await Record.ExceptionAsync(() => completing.WaitAsync(FinalizationStepTimeout));
+            Assert.True(completing.IsCompleted);
+            Assert.IsType<TimeoutException>(error);
+        }
+
+        Assert.Equal(verifies, server.Requests.Count(request => request.Method == "openclaw.setup.verify"));
+        Assert.Empty(fixture.Registry.GetAll());
+        Assert.DoesNotContain("stop", fixture.Events);
+        Assert.DoesNotContain("release", fixture.Events);
+    }
+
+    [Fact]
+    public async Task Finalization_GatewayWithoutCoreReadinessKeepsExactModelVerification()
+    {
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Reply), Token);
+        // The manual clock never advances, so a readiness poll would block completion.
+        using var fixture = CreateFixture(server, isolated: true, new ManualTimeProvider());
+        await using var owner = await fixture.PrepareAsync();
+        var proof = await CaptureCompletionAsync(owner);
+        var verifies = server.Requests.Count(request => request.Method == "openclaw.setup.verify");
+        await server.PublishHealthAsync(new { ok = true });
+
+        await owner.CompleteVerifiedAsync(proof, new CapabilitiesConfig(), default).WaitAsync(FinalizationStepTimeout);
+
+        Assert.Equal(verifies + 1, server.Requests.Count(request => request.Method == "openclaw.setup.verify"));
+        Assert.Equal(owner.Record.Id, fixture.Registry.ActiveGatewayId);
+    }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData(1)]
+    public async Task Finalization_MalformedCoreReadinessCannotPublish(object coreReady)
+    {
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Reply), Token);
+        using var fixture = CreateFixture(server, isolated: true);
+        await using var owner = await fixture.PrepareAsync();
+        var proof = await CaptureCompletionAsync(owner);
+        var verifies = server.Requests.Count(request => request.Method == "openclaw.setup.verify");
+        await server.PublishHealthAsync(new { ok = true, coreReady });
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            owner.CompleteVerifiedAsync(proof, new CapabilitiesConfig(), default).WaitAsync(FinalizationStepTimeout));
+
+        Assert.Equal(verifies, server.Requests.Count(request => request.Method == "openclaw.setup.verify"));
+        Assert.Empty(fixture.Registry.GetAll());
+        Assert.DoesNotContain("release", fixture.Events);
+    }
+
+    [Fact]
     public async Task Finalization_SlowOwnedRestartPreservesThePostRestartAdmissionAllowance()
     {
         await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Reply), Token);

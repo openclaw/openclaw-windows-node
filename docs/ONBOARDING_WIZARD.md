@@ -586,10 +586,20 @@ before an operator connection is attempted.
 Focused finalization starts its admission budget after configuration validation
 and the runtime-owned restart, preserving the existing startup allowance. It
 shares the remainder through operator admission and authenticated health.
-The health RPC also retains the configured native CLI
-timeout as an upper bound; it does not receive a fresh startup window.
+An accepted operator connection or `health.ok: true` can precede core startup
+readiness. Finalization polls `health {}` while boolean `coreReady` is false,
+then verifies the exact model only after `coreReady` becomes true. Polling and
+each health RPC consume the remaining admission allowance; each RPC also
+retains the configured native CLI timeout as an upper bound. A present but
+non-boolean `coreReady` rejects finalization with an explicit health-response
+error. Gateways that do not report `coreReady` at all (for example the
+`2026.11.1` Gateway bundled in Store package `2026.11.100.0`) keep the prior
+contract: finalization proceeds to exact-model verification without a
+readiness wait, so a model probed before core startup can still be reported
+unavailable there.
 Health and exact-model verification must remain on the same authenticated
-connection generation. The classic compatibility wizard retains its separate
+connection generation. Core readiness does not replace the exact-model check
+or guarantee that a later configuration reload has settled. The classic compatibility wizard retains its separate
 `gateway health --json --timeout` check.
 
 Failed focused finalization ends that admission operation, but cannot replay
@@ -606,6 +616,12 @@ The health/startup contract was checked directly in Store package
 without probe parameters, honors the explicit RPC timeout, and the server emits
 typed retryable `UNAVAILABLE` with reason `startup-sidecars`. This is installed
 source evidence, not live delayed-start proof or a minimum-version claim.
+
+The authenticated `health.coreReady` contract was also checked in package
+`2026.12.11113.0` ARM64 on 2026-12-11, bundling OpenClaw `2026.12.7` at commit
+`717efdcffbbea0a66b5c6113889e1d0562550e3c`. Its health handler computes live
+core readiness even when other health data is cached. This is installed-source
+and live-health evidence, not proof that a changed Companion build completes setup.
 
 The current package status contract does not expose attempt-bound startup-phase
 progress. Repeated unchanged status snapshots and unverified Gateway log lines

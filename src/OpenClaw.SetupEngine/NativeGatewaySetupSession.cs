@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenClaw.Connection;
 using OpenClaw.Connection.NativeGateway;
@@ -20,6 +21,7 @@ public sealed class NativeGatewaySetupSession(
     INativeGatewayRuntime runtime,
     TimeProvider? timeProvider = null) : IAsyncDisposable
 {
+    private static readonly TimeSpan HealthPollInterval = TimeSpan.FromSeconds(2);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private int _operatorTokenRecoveryUsed;
@@ -439,19 +441,35 @@ public sealed class NativeGatewaySetupSession(
             SetupNativeVerification.RequireRoute(proof, connection.Route);
             var generation = connection.Generation;
             progress?.Report(SetupLoadingStep.CheckHealth);
-            bounded.Token.ThrowIfCancellationRequested();
-            var healthBudget = remaining - AdmissionTimeProvider.GetElapsedTime(startedAt);
-            if (healthBudget <= TimeSpan.Zero)
-                throw CreateAdmissionTimeout();
-            var timeoutMs = (int)Math.Min(
-                NativeGatewayCliTimeout.ResolveTimeout().TotalMilliseconds, healthBudget.TotalMilliseconds);
-            // Match gateway health --json: authenticated health without an active probe.
-            await connection.RequestAsync("health", new { }, Math.Max(1, timeoutMs), bounded.Token);
-            bounded.Token.ThrowIfCancellationRequested();
-            if (AdmissionTimeProvider.GetElapsedTime(startedAt) >= remaining)
-                throw CreateAdmissionTimeout();
-            RequireFinalizationGeneration(connection, generation);
-            return (connection, generation);
+            while (true)
+            {
+                bounded.Token.ThrowIfCancellationRequested();
+                RequireFinalizationGeneration(connection, generation);
+                var healthBudget = remaining - AdmissionTimeProvider.GetElapsedTime(startedAt);
+                if (healthBudget <= TimeSpan.Zero)
+                    throw CreateAdmissionTimeout();
+                var timeoutMs = (int)Math.Min(
+                    NativeGatewayCliTimeout.ResolveTimeout().TotalMilliseconds, healthBudget.TotalMilliseconds);
+                // Operator admission can precede startup readiness. Do not probe a model
+                // until this generation's authenticated health confirms core readiness.
+                var health = await connection.RequestAsync("health", new { }, Math.Max(1, timeoutMs), bounded.Token);
+                bounded.Token.ThrowIfCancellationRequested();
+                if (AdmissionTimeProvider.GetElapsedTime(startedAt) >= remaining)
+                    throw CreateAdmissionTimeout();
+                RequireFinalizationGeneration(connection, generation);
+                if (health.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("The Gateway health response is not an object.");
+                // Gateways before coreReady (for example 2026.11.1) keep the prior contract:
+                // exact-model verification alone decides availability.
+                if (!health.TryGetProperty("coreReady", out var coreReady))
+                    return (connection, generation);
+                if (coreReady.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException(
+                        "The Gateway health response reports malformed coreReady startup readiness.");
+                if (coreReady.GetBoolean())
+                    return (connection, generation);
+                await Task.Delay(HealthPollInterval, AdmissionTimeProvider, bounded.Token);
+            }
         }
         catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
         {

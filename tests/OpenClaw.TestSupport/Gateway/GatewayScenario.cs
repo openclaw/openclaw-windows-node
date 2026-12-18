@@ -449,7 +449,7 @@ public sealed partial class GatewayScenario
             }),
             ["health"] = JsonSerializer.SerializeToElement(new
             {
-                ok = true, ts = Epoch.ToUnixTimeMilliseconds(), durationMs = 0,
+                ok = true, coreReady = true, ts = Epoch.ToUnixTimeMilliseconds(), durationMs = 0,
                 channels = new { }, channelOrder = Array.Empty<string>(),
                 defaultAgentId = "main",
                 agents = new[] { new { agentId = "main", isDefault = true }, new { agentId = "research", isDefault = false } }
