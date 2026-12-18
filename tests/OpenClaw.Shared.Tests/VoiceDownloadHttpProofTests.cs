@@ -102,6 +102,8 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var payload = new byte[HeldBytes + 1];
         UseWhisper(payload);
         var clock = new ManualTimeProvider();
+        var deadlines = new List<TimeSpan>();
+        clock.TimerScheduled += deadlines.Add;
         SingleFlightDownload.TestOnlyTimeProvider = clock;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var extraWrite = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -116,6 +118,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             var length = await WaitForPartialAsync(tmp, downloaded, 4);
             Assert.False(cts.IsCancellationRequested);
             Assert.False(release.Task.IsCompleted);
+            Assert.Equal(TimeSpan.FromMinutes(30), Assert.Single(deadlines));
             clock.Advance(TimeSpan.FromMinutes(30) - TimeSpan.FromTicks(1));
             Assert.False(download.IsCompleted);
             clock.Advance(TimeSpan.FromTicks(1));
@@ -401,6 +404,8 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var archive = new byte[HeldBytes + 1];
         UsePiper(archive);
         var clock = new ManualTimeProvider();
+        var deadlines = new List<TimeSpan>();
+        clock.TimerScheduled += deadlines.Add;
         SingleFlightDownload.TestOnlyTimeProvider = clock;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var extraWrite = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -415,6 +420,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             var length = await WaitForPartialAsync(tmp, downloaded, 4);
             Assert.False(cts.IsCancellationRequested);
             Assert.False(release.Task.IsCompleted);
+            Assert.Equal(TimeSpan.FromMinutes(10), Assert.Single(deadlines));
             clock.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromTicks(1));
             Assert.False(download.IsCompleted);
             clock.Advance(TimeSpan.FromTicks(1));
