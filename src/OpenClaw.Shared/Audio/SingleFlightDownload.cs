@@ -112,8 +112,7 @@ internal static class SingleFlightDownload
         internal SharedFlight State { get; }
 
         /// <summary>
-        /// Runs the factory once. Only the caller that stored this flight's outcome
-        /// may call it.
+        /// Only the publisher invokes the factory. Joiners wait on the published outcome.
         /// </summary>
         internal Task InvokeFactory()
         {
@@ -148,7 +147,7 @@ internal static class SingleFlightDownload
             ThrowIfCallerCanceled(waitCancellationToken);
             if (inFlight.TryGetValue(key, out var existing))
             {
-                if (await JoinExistingAsync(inFlight, key, existing, linkTransfer, waitCancellationToken).ConfigureAwait(false))
+                if (await JoinExistingAsync(existing, linkTransfer, waitCancellationToken).ConfigureAwait(false))
                     return;
                 continue;
             }
@@ -200,52 +199,31 @@ internal static class SingleFlightDownload
         => new(new SharedFlight(), startDownload, linkTransfer);
 
     private static async Task<bool> JoinExistingAsync(
-        ConcurrentDictionary<string, DownloadFlight> inFlight,
-        string key,
         DownloadFlight existing,
         bool linkTransfer,
         CancellationToken callerToken)
     {
         if (!linkTransfer)
         {
-            var shared = ObserveWork(inFlight, key, existing);
-            await shared.WaitAsync(callerToken).ConfigureAwait(false);
+            await existing.State.Outcome.WaitAsync(callerToken).ConfigureAwait(false);
             return true;
         }
 
-        if (existing.State.IsStopping || !existing.State.TryJoin(callerToken, out var waiter))
-            return await WaitForStoppingTransferAsync(existing, callerToken).ConfigureAwait(false);
+        if (!existing.State.TryJoin(callerToken, out var waiter))
+        {
+            TestOnlyStoppingJoinObserved?.Invoke();
+            return await PreviousTransferFinishedAsync(existing.State.Outcome, callerToken).ConfigureAwait(false);
+        }
 
         try
         {
-            var task = ObserveWork(inFlight, key, existing);
-            await task.WaitAsync(callerToken).ConfigureAwait(false);
+            await existing.State.Outcome.WaitAsync(callerToken).ConfigureAwait(false);
             return true;
         }
         finally
         {
             waiter!.Release();
         }
-    }
-
-    /// <summary>
-    /// A stopping flight is not joined. Work that has not started is left for
-    /// its owner to abandon. The awaited outcome faults only after that owner
-    /// removes the slot, so a retry cannot start another factory on the same entry.
-    /// </summary>
-    private static async Task<bool> WaitForStoppingTransferAsync(
-        DownloadFlight existing,
-        CancellationToken callerToken)
-    {
-        TestOnlyStoppingJoinObserved?.Invoke();
-        if (!existing.State.IsWorkStarted)
-        {
-            await existing.State.Decision.WaitAsync(callerToken).ConfigureAwait(false);
-            if (!existing.State.IsWorkStarted)
-                return false;
-        }
-
-        return await PreviousTransferFinishedAsync(existing.State.Outcome, callerToken).ConfigureAwait(false);
     }
 
     private static async Task OwnFlightAsync(
@@ -255,51 +233,25 @@ internal static class SingleFlightDownload
         SharedFlight.Waiter? waiter,
         CancellationToken callerToken)
     {
-        if (callerToken.IsCancellationRequested)
-        {
-            waiter?.Release();
-            AbandonIfUnused(inFlight, key, flight);
-            throw new OperationCanceledException(callerToken);
-        }
-
         TestOnlyObserveEntered?.TrySetResult();
         var beforeObserve = TestOnlyBeforeObserve;
         if (beforeObserve is not null)
             await beforeObserve.ConfigureAwait(false);
         if (callerToken.IsCancellationRequested)
-        {
             waiter?.Release();
-            AbandonIfUnused(inFlight, key, flight);
-            throw new OperationCanceledException(callerToken);
-        }
 
+        // Even a canceled publisher owes admitted waiters (and wait-only
+        // Kokoro) a transfer. A stopped flight instead retires without I/O.
+        _ = CompleteAfterRetireAsync(inFlight, key, flight);
         try
         {
-            var task = ObserveWork(inFlight, key, flight);
-            if (callerToken.CanBeCanceled)
-                await task.WaitAsync(callerToken).ConfigureAwait(false);
-            else
-                await task.ConfigureAwait(false);
+            ThrowIfCallerCanceled(callerToken);
+            await flight.State.Outcome.WaitAsync(callerToken).ConfigureAwait(false);
         }
         finally
         {
             waiter?.Release();
         }
-    }
-
-    private static Task ObserveWork(
-        ConcurrentDictionary<string, DownloadFlight> inFlight,
-        string key,
-        DownloadFlight flight)
-    {
-        var outcome = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!flight.State.TryStoreOutcome(outcome.Task))
-            return flight.State.Outcome;
-
-        var work = flight.InvokeFactory();
-        _ = CompleteAfterRetireAsync(inFlight, key, flight, work, outcome);
-        flight.State.SignalStarted();
-        return outcome.Task;
     }
 
     /// <summary>
@@ -310,14 +262,14 @@ internal static class SingleFlightDownload
     private static async Task CompleteAfterRetireAsync(
         ConcurrentDictionary<string, DownloadFlight> inFlight,
         string key,
-        DownloadFlight flight,
-        Task work,
-        TaskCompletionSource outcome)
+        DownloadFlight flight)
     {
         Exception? error = null;
         try
         {
-            await work.ConfigureAwait(false);
+            if (flight.State.IsStopping)
+                throw new OperationCanceledException(flight.State.Token);
+            await flight.InvokeFactory().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -326,21 +278,7 @@ internal static class SingleFlightDownload
 
         inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
         flight.State.Dispose();
-        if (error is null)
-            outcome.TrySetResult();
-        else
-            outcome.TrySetException(error);
-    }
-
-    private static void AbandonIfUnused(
-        ConcurrentDictionary<string, DownloadFlight> inFlight,
-        string key,
-        DownloadFlight flight)
-    {
-        if (!flight.State.CanAbandon())
-            return;
-        inFlight.TryRemove(new KeyValuePair<string, DownloadFlight>(key, flight));
-        flight.State.Dispose();
+        flight.State.Complete(error);
     }
 
     /// <summary>
@@ -393,8 +331,9 @@ internal static class SingleFlightDownload
         private ITimer? _deadline;
         private int _waiters;
         private int _stopping;
-        private Task? _outcome;
-        private readonly TaskCompletionSource _decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private const int LastWaiterLeft = 1;
+        private const int DeadlineExpired = 2;
+        private readonly TaskCompletionSource _outcome = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public CancellationToken Token => _cts.Token;
         public bool IsStopping => Volatile.Read(ref _stopping) != 0;
@@ -411,47 +350,24 @@ internal static class SingleFlightDownload
                 Timeout.InfiniteTimeSpan);
         }
 
-        public Task Decision => _decision.Task;
+        public Task Outcome => _outcome.Task;
 
-        public bool IsWorkStarted
+        public void Complete(Exception? error)
         {
-            get
+            if (error is null)
+                _outcome.SetResult();
+            else if (error is OperationCanceledException canceled &&
+                     Volatile.Read(ref _stopping) != DeadlineExpired &&
+                     (_deadline is null || canceled.InnerException is not TimeoutException))
+                _outcome.SetCanceled(canceled.CancellationToken);
+            else
             {
-                lock (_gate)
-                    return _outcome is not null;
+                _outcome.SetException(error is OperationCanceledException
+                    ? new TimeoutException("The shared voice download timed out.", error)
+                    : error);
+                // All waiters may have left during cleanup.
+                _ = Outcome.Exception;
             }
-        }
-
-        public Task Outcome
-        {
-            get
-            {
-                lock (_gate)
-                    return _outcome ?? throw new InvalidOperationException("Download flight has no outcome.");
-            }
-        }
-
-        /// <summary>
-        /// Records the one outcome for this flight. The caller that wins invokes
-        /// the factory. Everyone else waits for that outcome.
-        /// </summary>
-        public bool TryStoreOutcome(Task outcome)
-        {
-            lock (_gate)
-            {
-                if (_outcome is not null)
-                    return false;
-                _outcome = outcome;
-                return true;
-            }
-        }
-
-        public void SignalStarted() => _decision.TrySetResult();
-
-        public bool CanAbandon()
-        {
-            lock (_gate)
-                return _outcome is null && _waiters == 0;
         }
 
         /// <summary>
@@ -473,22 +389,18 @@ internal static class SingleFlightDownload
             return true;
         }
 
-        private void Leave()
+        private void Leave(ref bool released)
         {
-            var stop = false;
             lock (_gate)
             {
-                if (IsStopping)
+                if (released)
                     return;
+                released = true;
                 _waiters--;
-                if (_waiters != 0)
+                if (_waiters != 0 || IsStopping)
                     return;
-                Volatile.Write(ref _stopping, 1);
-                stop = true;
+                Volatile.Write(ref _stopping, LastWaiterLeft);
             }
-
-            if (!stop)
-                return;
 
             TestOnlyStopEntered?.TrySetResult();
             TestOnlyBeforeStop?.GetAwaiter().GetResult();
@@ -501,7 +413,7 @@ internal static class SingleFlightDownload
             {
                 if (IsStopping)
                     return;
-                Volatile.Write(ref _stopping, 1);
+                Volatile.Write(ref _stopping, DeadlineExpired);
             }
 
             CancelFlight();
@@ -520,7 +432,6 @@ internal static class SingleFlightDownload
 
         public void Dispose()
         {
-            _decision.TrySetResult();
             _deadline?.Dispose();
             _cts.Dispose();
         }
@@ -529,7 +440,7 @@ internal static class SingleFlightDownload
         {
             private readonly SharedFlight _flight;
             private readonly CancellationTokenRegistration _registration;
-            private int _released;
+            private bool _released;
 
             public Waiter(SharedFlight flight, CancellationToken token)
             {
@@ -541,10 +452,8 @@ internal static class SingleFlightDownload
 
             public void Release()
             {
-                if (Interlocked.Exchange(ref _released, 1) != 0)
-                    return;
-                _registration.Dispose();
-                _flight.Leave();
+                _flight.Leave(ref _released);
+                _registration.Unregister();
             }
         }
     }

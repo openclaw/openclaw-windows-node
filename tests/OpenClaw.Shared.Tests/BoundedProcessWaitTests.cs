@@ -139,11 +139,13 @@ public sealed class BoundedProcessWaitTests
         using var observer = ObserveProcess(process);
         using var cancellation = new CancellationTokenSource();
         var scheduler = new HeldTaskScheduler();
+        Task? exit = null;
         var wait = BoundedProcessWait.WaitAsync(
             process,
             cancel ? BoundedProcessWait.DefaultTimeout : TimeSpan.FromMilliseconds(200),
             cancellation.Token,
-            scheduler);
+            scheduler,
+            task => exit = task);
 
         try
         {
@@ -164,10 +166,13 @@ public sealed class BoundedProcessWaitTests
                 $"Delayed-worker cleanup took {stopwatch.ElapsedMilliseconds} ms.");
             Assert.False(process.Disposal.IsCompleted);
             Assert.False(observer.HasExited);
+            Assert.NotNull(exit);
+            Assert.False(exit.IsCompleted);
 
             scheduler.RunQueuedTask();
             await AssertExitsEventuallyAsync(observer);
             await process.Disposal.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(exit.IsCompletedSuccessfully);
         }
         finally
         {
@@ -186,7 +191,7 @@ public sealed class BoundedProcessWaitTests
         return observer;
     }
 
-    private sealed class HeldTaskScheduler : TaskScheduler
+    internal sealed class HeldTaskScheduler : TaskScheduler
     {
         internal TaskCompletionSource<Task> Queued { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);

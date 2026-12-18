@@ -18,6 +18,7 @@ internal static class BoundedDownload
         IProgress<(long downloaded, long total)>? progress = null,
         long reportedTotal = 0)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pinnedSize);
         var buffer = new byte[81920];
         long downloaded = 0;
         var total = reportedTotal > 0 ? reportedTotal : pinnedSize;
@@ -27,17 +28,14 @@ internal static class BoundedDownload
             if (bytesRead == 0)
                 return;
 
-            downloaded += bytesRead;
-            if (pinnedSize > 0 && downloaded > pinnedSize)
+            if (bytesRead > pinnedSize - downloaded)
             {
                 throw new InvalidOperationException(
                     $"Download of '{assetName}' exceeded the pinned size of {pinnedSize} bytes.");
             }
 
             await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-            // The accepted prefix has to reach disk before the next read so a
-            // canceled caller can observe the partial file it is about to remove.
-            await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+            downloaded += bytesRead;
             progress?.Report((downloaded, total));
         }
     }

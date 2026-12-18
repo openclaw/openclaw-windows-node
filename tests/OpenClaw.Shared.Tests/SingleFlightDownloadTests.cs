@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenClaw.Shared.Audio;
+using OpenClaw.TestSupport;
 using Xunit;
 
 namespace OpenClaw.Shared.Tests;
@@ -426,6 +427,109 @@ public sealed class SingleFlightDownloadTests
         publisher.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(StepTimeout));
         Assert.True(transfer.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task PublisherCanceledBeforeStartup_StillRunsForAdmittedWaiter()
+    {
+        var flights = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        using var publisher = new CancellationTokenSource();
+        SingleFlightDownload.TestOnlyBeforeObserve = release.Task;
+        try
+        {
+            var first = SingleFlightDownload.RunAsync(flights, "asset", token =>
+            {
+                token.ThrowIfCancellationRequested();
+                attempts++;
+                return Task.CompletedTask;
+            }, publisher.Token, StepTimeout);
+            var joined = SingleFlightDownload.RunAsync(flights, "asset",
+                _ => throw new InvalidOperationException("Unexpected replacement"), operationTimeout: StepTimeout);
+            publisher.Cancel();
+            release.TrySetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(StepTimeout));
+            await joined.WaitAsync(StepTimeout);
+            Assert.Equal(1, attempts);
+            Assert.Empty(flights);
+        }
+        finally
+        {
+            release.TrySetResult();
+            SingleFlightDownload.TestOnlyBeforeObserve = null;
+        }
+    }
+
+    [Fact]
+    public async Task WaitOnlyPublisherCanceledAfterPublication_KeepsOneSharedTransfer()
+    {
+        var flights = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        Task Start(CancellationToken token)
+        {
+            Assert.False(token.CanBeCanceled);
+            attempts++;
+            return finish.Task;
+        }
+
+        using var publisher = new CancellationTokenSource();
+        SingleFlightDownload.TestOnlyBeforeObserve = release.Task;
+        try
+        {
+            var first = SingleFlightDownload.RunAsync(flights, "asset", Start, publisher.Token);
+            Assert.Single(flights);
+            publisher.Cancel();
+            release.TrySetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(StepTimeout));
+            Assert.Single(flights);
+            Assert.Equal(1, attempts);
+            var second = SingleFlightDownload.RunAsync(flights, "asset", Start);
+            finish.TrySetResult();
+            await second.WaitAsync(StepTimeout);
+            Assert.Equal(1, attempts);
+            Assert.Empty(flights);
+        }
+        finally
+        {
+            release.TrySetResult();
+            finish.TrySetResult();
+            SingleFlightDownload.TestOnlyBeforeObserve = null;
+        }
+    }
+
+    [Fact]
+    public async Task DeadlineThenPublisherCancelBeforeStart_ReleasesSlotForRetry()
+    {
+        var flights = new ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight>();
+        var clock = new ManualTimeProvider();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        Task Start(CancellationToken _) { attempts++; return Task.CompletedTask; }
+        using var caller = new CancellationTokenSource();
+        SingleFlightDownload.TestOnlyTimeProvider = clock;
+        SingleFlightDownload.TestOnlyBeforeObserve = release.Task;
+        try
+        {
+            var first = SingleFlightDownload.RunAsync(flights, "asset", Start, caller.Token, StepTimeout);
+            clock.Advance(StepTimeout);
+            caller.Cancel();
+            release.TrySetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(StepTimeout));
+            Assert.Empty(flights);
+            Assert.Equal(0, attempts);
+            await SingleFlightDownload.RunAsync(flights, "asset", Start, operationTimeout: StepTimeout)
+                .WaitAsync(StepTimeout);
+            Assert.Equal(1, attempts);
+        }
+        finally
+        {
+            release.TrySetResult();
+            SingleFlightDownload.TestOnlyBeforeObserve = null;
+            SingleFlightDownload.TestOnlyTimeProvider = null;
+        }
     }
 
     [Fact]

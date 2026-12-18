@@ -9,6 +9,21 @@ namespace OpenClaw.Shared.Tests;
 
 public sealed class BoundedDownloadTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task CopyAsync_RejectsMissingSizeBeforeReading(long size)
+    {
+        await using var source = new MemoryStream([1, 2, 3]);
+        await using var destination = new MemoryStream();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            BoundedDownload.CopyAsync(source, destination, size, "model", CancellationToken.None));
+
+        Assert.Equal(0, source.Position);
+        Assert.Equal(0, destination.Length);
+    }
+
     [Fact]
     public async Task CopyAsync_StopsWhenTheBodyPassesThePinnedSize()
     {
