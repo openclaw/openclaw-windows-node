@@ -386,7 +386,10 @@ public sealed class LocalAiModelSwitcher : ILocalAiModelSwitcher
         catch (Exception ex) when (ex is HuggingFaceModelInstallException or LocalAiArtifactInstallException or
             HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            throw new LocalAiModelSwitchException($"The model download failed: {ex.Message}");
+            throw new LocalAiModelSwitchException($"The model download failed: {ex.Message}")
+            {
+                IsCacheFull = ex is HuggingFaceModelInstallException { IsCacheFull: true },
+            };
         }
     }
 

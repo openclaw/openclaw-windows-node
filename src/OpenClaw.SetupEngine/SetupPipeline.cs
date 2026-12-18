@@ -31,6 +31,7 @@ public sealed record PipelineResult(
     LocalAiFailureDetail? Detail = null)
 {
     public bool RequiresRestart { get; init; }
+    internal bool ModelCacheFull { get; init; }
 
     public int ExitCode => Outcome switch
     {
@@ -330,6 +331,7 @@ public sealed class SetupPipeline
                 result.Detail)
             {
                 RequiresRestart = result.RequiresRestart,
+                ModelCacheFull = result.Error is HuggingFaceModelInstallException { IsCacheFull: true },
             };
         }
 

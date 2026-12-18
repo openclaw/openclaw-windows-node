@@ -79,6 +79,21 @@ public class SetupPipelineTests
     }
 
     [Fact]
+    public async Task RunAsync_ModelCacheFull_PreservesRecoveryReasonAndDiagnostics()
+    {
+        var error = new HuggingFaceModelInstallException("Cache write failed") { IsCacheFull = true };
+        var pipeline = new SetupPipeline([
+            new MockStep("acquire-local-ai-model", (_, _) => Task.FromResult(StepResult.Fail("download failed", error))),
+        ]);
+
+        var result = await pipeline.RunAsync(CreateContext());
+
+        Assert.Equal(PipelineOutcome.Failed, result.Outcome);
+        Assert.True(result.ModelCacheFull);
+        Assert.Equal("download failed", result.Message);
+    }
+
+    [Fact]
     public async Task RunAsync_FailureDiagnosticRunsBeforeRollback_WithoutChangingFailure()
     {
         var order = new List<string>();

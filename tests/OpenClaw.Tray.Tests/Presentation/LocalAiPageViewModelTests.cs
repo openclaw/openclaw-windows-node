@@ -811,12 +811,14 @@ public sealed class LocalAiPageViewModelTests
         Assert.Null(viewModel.FitWarning);
     }
 
-    [Fact]
-    public async Task SwitchFailure_SurfacesUserFacingMessageAndLeavesSelection()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SwitchFailure_SurfacesUserFacingMessageAndLeavesSelection(bool cacheFull)
     {
         var switcher = new FakeLocalAiModelSwitcher
         {
-            SwitchFailure = new LocalAiModelSwitchException("The model download failed: disk full"),
+            SwitchFailure = new LocalAiModelSwitchException("The model download failed: disk full") { IsCacheFull = cacheFull },
         };
         using var viewModel = await CreateActivatedSwitchViewModelAsync(switcher);
         viewModel.CustomModelReference = "owner/model-GGUF";
@@ -824,9 +826,14 @@ public sealed class LocalAiPageViewModelTests
         Assert.False(await viewModel.ApplyModelAsync());
 
         Assert.Equal("The model download failed: disk full", viewModel.SwitchError);
+        Assert.Equal(cacheFull, viewModel.SwitchCacheFull);
         Assert.Equal("owner/model-GGUF", viewModel.CustomModelReference);
         Assert.False(viewModel.IsSwitchingModel);
         Assert.True(viewModel.CanApplyModel);
+
+        viewModel.CustomModelReference = "owner/another-model";
+        Assert.Null(viewModel.SwitchError);
+        Assert.False(viewModel.SwitchCacheFull);
     }
 
     [Fact]

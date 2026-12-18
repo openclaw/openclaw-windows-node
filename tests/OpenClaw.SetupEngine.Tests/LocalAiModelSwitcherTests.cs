@@ -80,11 +80,13 @@ public sealed class LocalAiModelSwitcherTests
         Assert.Empty(fixture.Runtime.Calls);
     }
 
-    [Fact]
-    public async Task DownloadFailure_LeavesRuntimeAndReceiptUntouched()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DownloadFailure_LeavesRuntimeAndReceiptUntouched(bool cacheFull)
     {
         using var fixture = await Fixture.CreateAsync();
-        fixture.Acquirer.Failure = new HuggingFaceModelInstallException("disk full");
+        fixture.Acquirer.Failure = new HuggingFaceModelInstallException("disk full") { IsCacheFull = cacheFull };
         byte[] before = await File.ReadAllBytesAsync(fixture.Paths.ManifestPath);
         LocalAiModelSwitchTarget target = await fixture.Switcher.PrepareCustomAsync(Hardware(48 * GiB), "owner/small", default);
 
@@ -92,6 +94,7 @@ public sealed class LocalAiModelSwitcherTests
             () => fixture.Switcher.SwitchAsync(target, false, null, default));
 
         Assert.Contains("disk full", error.Message);
+        Assert.Equal(cacheFull, error.IsCacheFull);
         Assert.Empty(fixture.Runtime.Calls);
         Assert.Equal(before, await File.ReadAllBytesAsync(fixture.Paths.ManifestPath));
         Assert.False(fixture.Switcher.IsSwitching);
