@@ -112,7 +112,7 @@ internal sealed partial class HuggingFaceModelInstaller
                     else
                     {
                         transaction.Staged = await DownloadAndVerifyAsync(
-                                artifact, partial, transaction.Directory, progress, cancellationToken)
+                                artifact, partial, transaction, progress, cancellationToken)
                             .ConfigureAwait(false);
                     }
                 }

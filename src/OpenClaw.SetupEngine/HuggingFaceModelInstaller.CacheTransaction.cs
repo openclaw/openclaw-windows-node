@@ -30,37 +30,38 @@ internal sealed partial class HuggingFaceModelInstaller
 
         public bool PartialExistedBeforeInstall { get; set; }
 
-        public void ReleaseAfterFailedPublish()
-        {
-            Partial?.Commit();
-            Partial?.Dispose();
-            Partial = null;
-            Staged?.Dispose();
-            Staged = null;
-        }
+        // A retry may protect bytes written by an earlier request in this same install.
+        public bool StagingReplacement { get; set; }
 
-        public void CommitPartialDiscardStage()
+        public void ReleaseAfterFailure(Exception failure)
         {
-            Partial?.Commit();
-            Staged?.Dispose();
-            Staged = null;
-        }
-
-        public void RollbackRejectedPublication()
-        {
-            if (PartialExistedBeforeInstall)
+            if (PartialExistedBeforeInstall || StagingReplacement ||
+                failure is OperationCanceledException or IOException or HttpRequestException or TransientHuggingFaceModelInstallException)
                 Partial?.Commit();
-            Partial?.Dispose();
+
+            if (Staged is not null)
+            {
+                if (TryDiscardStage(Staged) is { } cleanup)
+                    failure.Data["StageCleanup"] = cleanup.ToString();
+                Staged = null;
+            }
+
+            try
+            {
+                Partial?.Dispose();
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                failure.Data["PartialCleanup"] = cleanup.ToString();
+            }
             Partial = null;
-            Staged?.Dispose();
-            Staged = null;
         }
 
         public void Dispose()
         {
-            Staged?.Dispose();
-            Partial?.Dispose();
-            Directory.Dispose();
+            using (Directory)
+            using (Partial)
+                Staged?.Dispose();
         }
     }
 
@@ -80,26 +81,9 @@ internal sealed partial class HuggingFaceModelInstaller
             transaction.PartialExistedBeforeInstall = transaction.Partial is not null;
             return await body(transaction).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception failure)
         {
-            transaction?.CommitPartialDiscardStage();
-            throw;
-        }
-        catch (Exception exception) when (
-            exception is IOException or HttpRequestException or TransientHuggingFaceModelInstallException)
-        {
-            transaction?.ReleaseAfterFailedPublish();
-            throw;
-        }
-        catch (HuggingFaceModelInstallException) when (transaction?.PartialExistedBeforeInstall == true)
-        {
-            // A later run can truncate and retry a non-resumable complete partial.
-            transaction?.CommitPartialDiscardStage();
-            throw;
-        }
-        catch (InvalidDataException)
-        {
-            transaction?.RollbackRejectedPublication();
+            transaction?.ReleaseAfterFailure(failure);
             throw;
         }
         finally
@@ -127,7 +111,7 @@ internal sealed partial class HuggingFaceModelInstaller
         catch (IOException ex)
         {
             if (transaction.Staged is not null)
-                transaction.ReleaseAfterFailedPublish();
+                transaction.ReleaseAfterFailure(ex);
             else
             {
                 if (transaction.PartialExistedBeforeInstall)
@@ -157,14 +141,19 @@ internal sealed partial class HuggingFaceModelInstaller
             return CachePublication.ReusedWinner;
         }
 
-        if (transaction.PartialExistedBeforeInstall && transaction.Staged is null)
-            activePartial.Commit();
+        // After rename a new file is no longer a resumable partial. Even an I/O
+        // failure checking its identity must roll it back as an unpublished stage.
+        if (!transaction.PartialExistedBeforeInstall && transaction.Staged is null)
+        {
+            transaction.Staged = activePartial;
+            transaction.Partial = null;
+        }
         TestOnlyBeforePublicationCheck?.Invoke();
         transaction.Directory.RequirePromotedFile(activePartial.Stream.SafeFileHandle, destinationFileName);
         activePartial.Commit();
         if (transaction.Staged is not null)
         {
-            transaction.Partial!.Dispose();
+            transaction.Partial?.Dispose();
             transaction.Partial = transaction.Staged;
             transaction.Staged = null;
         }

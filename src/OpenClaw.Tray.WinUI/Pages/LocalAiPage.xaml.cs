@@ -223,7 +223,9 @@ public sealed partial class LocalAiPage : Page
 
         if (viewModel.SwitchError is { } error)
         {
-            ModelSwitchStatusText.Text = error;
+            ModelSwitchStatusText.Text = viewModel.SwitchCacheFull
+                ? LocalizationHelper.GetString("LocalAiPage_SwitchCacheFull")
+                : error;
             ModelSwitchStatusText.Foreground = ResolveBrush("SystemFillColorCriticalBrush");
             ModelSwitchStatusText.Visibility = Visibility.Visible;
         }

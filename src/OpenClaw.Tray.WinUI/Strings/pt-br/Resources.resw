@@ -6463,6 +6463,7 @@ Abrir Canais no painel web.</value>
   <data name="LocalAiPage_SwitchPhase_RollingBack" xml:space="preserve"><value>Restaurando o modelo anterior</value></data>
   <data name="LocalAiPage_SwitchBytesFormat" xml:space="preserve"><value>{0:F1} GB de {1:F1} GB</value></data>
   <data name="LocalAiPage_SwitchCanceled" xml:space="preserve"><value>Troca de modelo cancelada.</value></data>
+  <data name="LocalAiPage_SwitchCacheFull" xml:space="preserve"><value>O cache de modelos está cheio. O progresso do download foi salvo. Libere espaço em disco e tente novamente.</value></data>
   <data name="LocalAiPage_SwitchInProgressElsewhere" xml:space="preserve"><value>Uma troca de modelo ainda está sendo concluída. Você poderá trocar o modelo de novo quando ela terminar.</value></data>
   <data name="DefaultModelPage_Title.Text" xml:space="preserve"><value>Modelos</value></data>
   <data name="DefaultModelPage_Intro.Text" xml:space="preserve"><value>O Gateway usa este modelo em novas conversas. Cada chat ainda pode escolher o próprio modelo.</value></data>

@@ -48,6 +48,8 @@ internal sealed record HuggingFaceModelInstallResult(
 
 internal class HuggingFaceModelInstallException : Exception
 {
+    public bool IsCacheFull { get; init; }
+
     public HuggingFaceModelInstallException(string message)
         : base(message)
     {
@@ -284,7 +286,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                         transaction.Staged = await DownloadAndVerifyAsync(
                                 model.Weights,
                                 partial,
-                                transaction.Directory,
+                                transaction,
                                 progress,
                                 cancellationToken)
                             .ConfigureAwait(false);
@@ -426,7 +428,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
     private async Task<LocalAiManifestMigration.CacheMigrationFile?> DownloadAndVerifyAsync(
         PinnedArtifact artifact,
         LocalAiManifestMigration.CacheMigrationFile partialFile,
-        LocalAiManifestMigration.SafeCacheDirectory directory,
+        ModelCacheTransaction transaction,
         IProgress<HuggingFaceModelInstallProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -437,7 +439,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 return await DownloadAndVerifyAttemptAsync(
                         artifact,
                         partialFile,
-                        directory,
+                        transaction,
                         progress,
                         cancellationToken)
                     .ConfigureAwait(false);
@@ -456,10 +458,11 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
     private async Task<LocalAiManifestMigration.CacheMigrationFile?> DownloadAndVerifyAttemptAsync(
         PinnedArtifact artifact,
         LocalAiManifestMigration.CacheMigrationFile partialFile,
-        LocalAiManifestMigration.SafeCacheDirectory directory,
+        ModelCacheTransaction transaction,
         IProgress<HuggingFaceModelInstallProgress>? progress,
         CancellationToken cancellationToken)
     {
+        var directory = transaction.Directory;
         FileStream partial = partialFile.Stream;
         long resumeOffset = partial.Length;
         if (resumeOffset < 0 || resumeOffset >= artifact.SizeBytes)
@@ -510,6 +513,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
             if (response.Content.Headers.ContentLength is null && resumeOffset > 0)
             {
+                transaction.StagingReplacement = true;
                 LocalAiManifestMigration.CacheMigrationFile? claimed = null;
                 LocalAiManifestMigration.CacheMigrationFile staged;
                 try
@@ -532,7 +536,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
 
                     if (ex is IOException io && IsCacheDiskFull(io))
                     {
-                        throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex);
+                        throw new HuggingFaceModelInstallException(CacheDiskFullMessage, ex) { IsCacheFull = true };
                     }
 
                     throw;
@@ -559,7 +563,7 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 {
                     throw new HuggingFaceModelInstallException(
                         CacheDiskFullMessage,
-                        CombineStageCleanup(staged, ex));
+                        CombineStageCleanup(staged, ex)) { IsCacheFull = true };
                 }
                 catch (Exception ex)
                 {
@@ -570,14 +574,13 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                 }
             }
 
-            DiscardAbandonedIncoming(directory, artifact);
             resumeOffset = 0;
             partial.SetLength(0);
             hash.GetHashAndReset();
         }
 
-        if (append)
-            DiscardAbandonedIncoming(directory, artifact);
+        transaction.StagingReplacement = false;
+        DiscardAbandonedIncoming(directory, artifact);
         long expectedBodyBytes = artifact.SizeBytes - resumeOffset;
         if (response.Content.Headers.ContentLength is { } contentLength && contentLength != expectedBodyBytes)
         {

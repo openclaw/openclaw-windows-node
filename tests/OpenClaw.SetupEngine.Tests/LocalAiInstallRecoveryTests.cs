@@ -275,8 +275,10 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
     }
 
-    [Fact]
-    public async Task ModelInstall_FreshPublicationRejectionDeletesTheNewFile()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ModelInstall_FreshPublicationRejectionDeletesTheNewFile(bool inspectionFailed)
     {
         using var temp = new TempDirectory();
         byte[] modelBytes = "verified-model"u8.ToArray();
@@ -286,16 +288,19 @@ public sealed class LocalAiInstallRecoveryTests
         using var client = new HttpClient(new DelegateHandler(_ =>
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(modelBytes) }));
         HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
-        installer.TestOnlyBeforePublicationCheck = () =>
-            throw new InvalidDataException("The published directory changed.");
+        Exception rejection = inspectionFailed
+            ? new IOException("The published directory could not be inspected.")
+            : new InvalidDataException("The published directory changed.");
+        installer.TestOnlyBeforePublicationCheck = () => throw rejection;
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => installer.InstallAsync(
+        Exception? failure = await Record.ExceptionAsync(() => installer.InstallAsync(
             temp.Path,
             component,
             model,
             progress: null,
             CancellationToken.None));
 
+        Assert.Same(rejection, failure);
         Assert.False(File.Exists(modelPath));
     }
 
@@ -497,6 +502,7 @@ public sealed class LocalAiInstallRecoveryTests
             installer.InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None));
 
         Assert.Equal(1, requests);
+        Assert.True(error.IsCacheFull);
         Assert.Contains("Free disk space", error.Message, StringComparison.Ordinal);
         Assert.Contains("retry the download", error.Message, StringComparison.Ordinal);
         Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
@@ -537,6 +543,76 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.DoesNotContain(
             Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
             path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ModelInstall_StageAccessDeniedKeepsSavedPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] bytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(bytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        string directory = Path.GetDirectoryName(partialPath)!;
+        Directory.CreateDirectory(directory);
+        await File.WriteAllBytesAsync(partialPath, bytes[..4]);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        var installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyFailBufferedStageWrite = stream =>
+        {
+            Assert.Single(Directory.GetFiles(directory, "openclaw-incoming-*"));
+            stream.Write(bytes);
+            throw new UnauthorizedAccessException();
+        };
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            installer.InstallAsync(temp.Path, component, model, null, CancellationToken.None));
+
+        Assert.False(File.Exists(modelPath));
+        Assert.Empty(Directory.GetFiles(directory, "openclaw-incoming-*"));
+        Assert.Equal(bytes[..4], await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_FullCacheOnRetryKeepsPrefixFromFirstRequest()
+    {
+        using var temp = new TempDirectory();
+        byte[] bytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(bytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(request =>
+        {
+            if (++requests == 1)
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new ThrowAfterPrefixStream(bytes, 4)),
+                };
+
+            Assert.Equal("bytes=4-", request.Headers.Range?.ToString());
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        var installer = new HuggingFaceModelInstaller(client, (_, _) => Task.CompletedTask, () => CacheRoot(temp.Path));
+        installer.TestOnlyFailBufferedStageWrite = _ =>
+            throw new IOException("Disk full.", unchecked((int)0x80070070));
+
+        var error = await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+            installer.InstallAsync(temp.Path, component, model, null, CancellationToken.None));
+
+        Assert.Contains("Free disk space", error.Message, StringComparison.Ordinal);
+        Assert.True(error.IsCacheFull);
+        Assert.Equal(2, requests);
+        Assert.False(File.Exists(modelPath));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(partialPath)!, "openclaw-incoming-*"));
+        Assert.Equal(bytes[..4], await File.ReadAllBytesAsync(partialPath));
     }
 
     [Fact]
