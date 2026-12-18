@@ -443,19 +443,24 @@ public class WindowsNodeClientTests
         }
     }
 
-    [Fact]
-    public async Task StalledMcpResultStopsWaitingAtTheGatewayDeadline()
+    [Theory]
+    [InlineData(100, false)]
+    [InlineData(60000, true)]
+    public async Task StalledMcpResultRespectsTheDeadlineOrTimeoutReplyGrace(int timeoutMs, bool timedOut)
     {
         using var root = new TempDirectory();
         using var client = new PendingCatalogClient(root.Path, "node.invoke.result");
-        client.RegisterCapability(new MockCapability("mcp", "mcp.tools.call.v1"));
+        var capability = new MockCapability("mcp", "mcp.tools.call.v1");
+        if (timedOut)
+            capability.Response = new NodeInvokeResponse { Id = "blocked", ErrorCode = "TIMEOUT", Error = "Tool timed out" };
+        client.RegisterCapability(capability);
         var completed = new TaskCompletionSource<NodeToolTelemetryCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.ToolTelemetryCompleted += (_, result) => completed.TrySetResult(result);
         try
         {
-            await InvokeProcessMessageAsync(client, """
+            await InvokeProcessMessageAsync(client, $$"""
                 {"type":"event","event":"node.invoke.request",
-                 "payload":{"id":"blocked","command":"mcp.tools.call.v1","timeoutMs":100,"args":{}}}
+                 "payload":{"id":"blocked","command":"mcp.tools.call.v1","timeoutMs":{{timeoutMs}},"args":{} } }
                 """);
             await client.Sending.Task.WaitAsync(StepTimeout);
             var result = await completed.Task.WaitAsync(StepTimeout);
@@ -474,7 +479,7 @@ public class WindowsNodeClientTests
         using var root = new TempDirectory();
         using var client = new PendingCatalogClient(root.Path, "node.invoke.result");
         client.RegisterCapability(new MockCapability("mcp", "mcp.tools.call.v1"));
-        var next = new MockCapability("mock", "mock.ping");
+        var next = new BlockingCapability("mock", "mock.ping");
         client.RegisterCapability(next);
         var fallbackDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var longDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -505,18 +510,22 @@ public class WindowsNodeClientTests
             Assert.False(longDone.Task.IsCompleted);
             Assert.Equal(7, outcomes.Count);
             Assert.All(outcomes, category => Assert.Equal(NodeToolErrorCategory.TransportFailure, category));
-            client.Written.SetResult(true);
-            await longDone.Task.WaitAsync(StepTimeout);
-            Assert.Equal(NodeToolErrorCategory.None, outcomes.Last());
             await InvokeProcessMessageAsync(client, """
                 {"type":"event","event":"node.invoke.request",
                  "payload":{"id":"ninth","command":"mock.ping","args":{}}}
                 """);
-            await next.ExecutedTask.WaitAsync(StepTimeout);
+            await next.ExpectedEnteredTask.WaitAsync(StepTimeout);
+            Assert.False(longDone.Task.IsCompleted);
+            client.Written.SetResult(true);
+            await longDone.Task.WaitAsync(StepTimeout);
+            Assert.Equal(NodeToolErrorCategory.None, outcomes.Last());
         }
         finally
         {
             client.Written.TrySetResult(true);
+            next.Release();
+            if (next.ExecuteCount > 0)
+                await next.AllCompletedTask.WaitAsync(StepTimeout);
         }
     }
 
