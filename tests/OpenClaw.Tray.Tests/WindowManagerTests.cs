@@ -260,6 +260,44 @@ public sealed class WindowManagerTests
         Assert.Contains("WinRT.Interop.WindowNative.GetWindowHandle(_setupWindow)", manager);
     }
 
+    [Fact]
+    public void LobsterOpenConnection_RestoresOpenSetupBeforeConnectionSettings()
+    {
+        // Issue #2318: during unfinished native onboarding, Connection settings'
+        // empty-registry guidance offers WSL setup instead of the setup in progress.
+        var chatHost = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Windows", "DesktopCompanionChatHost.cs"));
+        Assert.Contains("_connection.Click += (_, _) => _app?.ShowConnectionRecovery();", chatHost);
+        Assert.DoesNotContain("ShowHub(\"connection\")", chatHost);
+
+        var manager = ReadManager();
+        var start = manager.IndexOf("public void ShowConnectionRecovery()", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        var body = manager[start..manager.IndexOf("public async Task ShowOnboardingAsync()", start, StringComparison.Ordinal)];
+        AssertInOrder(
+            body,
+            "if (_isShuttingDown) return;",
+            "if (_setupWindow is { IsClosed: false } setupWindow &&",
+            "ConnectionRecoveryPolicy.ShouldResumeSetup(",
+            "requiresSetup: _callbacks.RequiresSetup(),",
+            "hasActiveGateway: _callbacks.GetGatewayRegistry()?.GetActive() is not null))",
+            "setupWindow.BringToFrontForSetupLaunch();",
+            "return;",
+            "ShowHub(\"connection\");");
+    }
+
+    [Theory]
+    [InlineData(true, true, false, true)]   // fresh native onboarding: nothing configured yet
+    [InlineData(true, false, false, true)]  // staged native record with a token, still inactive
+    [InlineData(true, true, true, true)]    // active record that cannot connect yet
+    [InlineData(true, false, true, false)]  // Local AI or re-run setup for a configured Gateway
+    [InlineData(false, true, false, false)] // no setup window open
+    public void ConnectionRecoveryPolicy_ResumesSetupOnlyForUnfinishedOnboarding(
+        bool setupWindowOpen, bool requiresSetup, bool hasActiveGateway, bool expected)
+    {
+        Assert.Equal(expected, ConnectionRecoveryPolicy.ShouldResumeSetup(setupWindowOpen, requiresSetup, hasActiveGateway));
+    }
+
     private static string ReadManager() => File.ReadAllText(Path.Combine(
         TestRepositoryPaths.GetRepositoryRoot(),
         "src",
