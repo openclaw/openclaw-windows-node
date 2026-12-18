@@ -449,7 +449,9 @@ try {
         "Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'",
         "Start-Process .\tools\vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'",
         "pwsh -NoProfile -Command `"Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'`"",
-        "& (Get-Command ('do'+'tnet')) test"
+        "& (Get-Command ('do'+'tnet')) test",
+        "& ('MS' + 'Bu' + 'ild.exe')",
+        '& ("vs" + "test.console.exe")'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
         $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
@@ -467,7 +469,9 @@ try {
     $ordinaryHostCommands = @(
         "Get-Command signtool.exe",
         "& (Get-Date)",
-        "Write-Output ('file'+'name')"
+        "Write-Output ('file'+'name')",
+        "Get-Item -LiteralPath 'C:\artifacts\MS+Build.log'",
+        "''"
     )
     for ($index = 0; $index -lt $ordinaryHostCommands.Count; $index++) {
         $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json

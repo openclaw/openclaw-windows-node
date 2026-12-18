@@ -311,27 +311,8 @@ function Test-SafeRepositoryProjectBuildCommand {
     return $true
 }
 
-function Join-ConcatenatedCommandText {
-    param([Parameter(Mandatory = $true)][string]$CommandText)
-
-    # Quotes are removed before the tool-name search, so do+tnet is not the
-    # word dotnet. Rejoin identifier pieces and search again. A plus that does
-    # not rebuild dotnet, msbuild, or vstest is left as ordinary command text.
-    $joined = $CommandText
-    $pattern = '(?<left>[A-Za-z0-9]+)\s*\+\s*(?<right>[A-Za-z0-9]+)'
-    while ($joined -match $pattern) {
-        $replacement = $Matches['left'] + $Matches['right']
-        $index = $joined.IndexOf($Matches[0])
-        if ($index -lt 0) {
-            break
-        }
-        $joined = $joined.Remove($index, $Matches[0].Length).Insert($index, $replacement)
-    }
-    return $joined
-}
-
 function Test-MentionsRawTestTool {
-    param([Parameter(Mandatory = $true)][string]$CommandText)
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$CommandText)
 
     return (
         $CommandText -match "(?i)\bdotnet(?:\.exe)?\b" -or
@@ -767,9 +748,8 @@ foreach ($pool in $inventory.pools) {
     }
 
     foreach ($command in $pool.authoritativeCommands) {
-        $normalizedCommand = ([string]$command.command).
-            Replace([string][char]39, "").
-            Replace([string][char]34, "")
+        $commandText = [string]$command.command
+        $normalizedCommand = $commandText -replace '[''"]', ''
         $proofTestPattern = "^(?:\`$env:OPENCLAW_RUN_E2E = '1'; (?:\`$env:OPENCLAW_RUN_OLLAMA_E2E = '1'; )?)?\.\\scripts\\run-proof-tests\.ps1 -Project '(?<project>[^']+)' -Filter '[^']+' -ResultName '[a-z0-9]+(?:-[a-z0-9]+)*'(?: -RuntimeIdentifier (?:win-x64|win-arm64))?$"
         $commandPathProperty = Get-JsonProperty -Value $command -Name "path"
         $commandPath = if ($null -eq $commandPathProperty) {
@@ -781,11 +761,10 @@ foreach ($pool in $inventory.pools) {
             $commandPath -ieq "scripts\run-proof-tests.ps1" -or
             $normalizedCommand -match "(?i)\brun-proof-tests\.ps1\b"
         $mentionsRawTestTool = Test-MentionsRawTestTool $normalizedCommand
-        if (-not $mentionsRawTestTool) {
-            $joinedCommand = Join-ConcatenatedCommandText $normalizedCommand
-            if ($joinedCommand -ne $normalizedCommand) {
-                $mentionsRawTestTool = Test-MentionsRawTestTool $joinedCommand
-            }
+        if (-not $mentionsRawTestTool -and $commandText.Contains('+')) {
+            # Join 'do' + 'tnet' before stripping quotes, but keep literal plus signs in paths.
+            $joinedCommand = $commandText -replace '[''"]\s*\+\s*[''"]', ''
+            $mentionsRawTestTool = Test-MentionsRawTestTool ($joinedCommand -replace '[''"]', '')
         }
         if ($command.kind -eq "proof-test" -or $invokesProofRunner) {
             if ($command.kind -ne "proof-test") {
