@@ -1046,13 +1046,6 @@ internal sealed partial class SettingsShellView : UserControl
         }
     }
 
-    public void SetActivityFilter(string? filter)
-    {
-        // ActivityPage has been removed; the method is kept as a no-op so any
-        // remaining external callers (e.g. legacy deep links) don't NRE.
-        _ = filter;
-    }
-
     private void OnCommandSearchOpening(object sender, object e)
     {
         if (SearchController is { } controller && SearchNavigation is { } navigate)
@@ -1108,7 +1101,6 @@ internal sealed partial class SettingsShellView : UserControl
         { "settings",    "\uE713" },
         { "permissions", "\uEA18" },
         { "sandbox",     "\uE72E" },
-        { "activity",    "\uEA95" },
         { "notifications", "\uE7F4" },
         { "debug",       "\uEBE8" },
         { "about",       FluentIconCatalog.About },
