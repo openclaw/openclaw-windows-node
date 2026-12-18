@@ -310,6 +310,13 @@ public static partial class LocalModelCatalog
         "unsloth/Qwen4-35B-A3B-GGUF",
         "3260a77d6f04ad2a5b227b1915b6a1d148140fad");
 
+    private const string Qwen4_35BEarlierDraftFileName = "mtp-Qwen4-35B-A3B-Q8_0.gguf";
+
+    // Qwen4 as v2026.12.11 to v2026.12.14 installed it, with the Q8_0 MTP head. Existing
+    // receipts keep that head until the model is reinstalled; it is never offered for a
+    // fresh install. Remove it once those releases are no longer supported.
+    private static readonly LocalModelInfo s_earlierDraftQwen4_35B = CreateQwen4_35B(earlierDraft: true);
+
     private static readonly HuggingFaceRevisionSource s_qwen35BSource = new(
         "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
         "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d");
@@ -400,62 +407,7 @@ public static partial class LocalModelCatalog
             // ggml-org publishes Qwen4 as three splits. The first holds only metadata,
             // the second includes the n-gram embedding table, which llama-server reads
             // from disk on demand.
-            new LocalModelInfo(
-                Qwen4_35BModelId,
-                "Qwen4 35B-A3B (Q4_K_M)",
-                "Qwen4",
-                "Q4_K_M",
-                ModelArtifact(
-                    Qwen4_35BModelId,
-                    s_qwen4_35BSource,
-                    "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
-                    10_948_032,
-                    "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"),
-                Recipe(
-                    fullAttentionLayerCount: 10,
-                    keyValueHeadCount: 2,
-                    temperature: 1.0,
-                    microBatchTokens: 2_048,
-                    speculativeDraftMaxTokens: 2,
-                    draftWeights: ModelArtifact(
-                        "qwen4-35b-a3b-mtp-q4-0",
-                        s_qwen4_35BSource,
-                        "mtp-Qwen4-35B-A3B-Q4_0.gguf",
-                        1_087_188_640,
-                        "a0ffbc982c16e9a51d47a1cd71259ee1aef68bcf37f1435b1d6df23949e2ae57"),
-                    perLayerEmbeddingBytes: 11_520_258_048,
-                    visionProjector: ModelArtifact(
-                        "qwen4-35b-a3b-mmproj-q8-0",
-                        s_qwen4_35BSource,
-                        "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
-                        614_194_208,
-                        "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491"),
-                    backendSampling: true),
-                IsDefault: true,
-                IsExplicitAlternative: false,
-                SupportsVision: true,
-                RecommendationPriority: 500,
-                // Holds the 34.6 GB download in the cache. The compatibility copy of
-                // the metadata-only first split is 11 MB.
-                MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
-                ReasoningProfile: LocalModelReasoningProfile.Qwen4)
-            {
-                WeightShards =
-                [
-                    ModelArtifact(
-                        "qwen4-35b-a3b-q4-k-m-split-2",
-                        s_qwen4_35BSource,
-                        "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
-                        27_989_660_224,
-                        "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"),
-                    ModelArtifact(
-                        "qwen4-35b-a3b-q4-k-m-split-3",
-                        s_qwen4_35BSource,
-                        "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
-                        4_897_230_240,
-                        "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"),
-                ],
-            },
+            CreateQwen4_35B(),
             // unsloth publishes UD-IQ4_XS as two splits with the MTP head embedded in the
             // first. The second is the n-gram embedding table, which llama-server reads from
             // disk on demand. Batching, draft length, KV precision and sampling follow NVIDIA's
@@ -842,6 +794,23 @@ public static partial class LocalModelCatalog
             ? s_prereleaseNemotronBolt
             : FindInstalled(id);
 
+    /// <summary>
+    /// As <see cref="FindInstalled(string?, string?)"/>, and also retains an earlier pin that
+    /// differs only in an additional asset, which the receipt names in
+    /// <paramref name="additionalAssetFileNames"/>. Full receipt validation is still required.
+    /// </summary>
+    public static LocalModelInfo? FindInstalled(
+        string? id,
+        string? modelSourceUrl,
+        IEnumerable<string> additionalAssetFileNames)
+    {
+        ArgumentNullException.ThrowIfNull(additionalAssetFileNames);
+        return string.Equals(id, Qwen4_35BModelId, StringComparison.OrdinalIgnoreCase) &&
+            additionalAssetFileNames.Contains(Qwen4_35BEarlierDraftFileName, StringComparer.Ordinal)
+                ? s_earlierDraftQwen4_35B
+                : FindInstalled(id, modelSourceUrl);
+    }
+
     /// <summary>True when the id resolves only to a retired catalog entry.</summary>
     public static bool IsLegacy(string? id) => Find(id) is null && FindInstalled(id) is not null;
 
@@ -983,6 +952,70 @@ public static partial class LocalModelCatalog
             precision,
             workspaceBytes);
     }
+
+    private static LocalModelInfo CreateQwen4_35B(bool earlierDraft = false) => new(
+        Qwen4_35BModelId,
+        "Qwen4 35B-A3B (Q4_K_M)",
+        "Qwen4",
+        "Q4_K_M",
+        ModelArtifact(
+            Qwen4_35BModelId,
+            s_qwen4_35BSource,
+            "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+            10_948_032,
+            "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"),
+        Recipe(
+            fullAttentionLayerCount: 10,
+            keyValueHeadCount: 2,
+            temperature: 1.0,
+            microBatchTokens: 2_048,
+            speculativeDraftMaxTokens: 2,
+            draftWeights: earlierDraft
+                ? ModelArtifact(
+                    "qwen4-35b-a3b-mtp-q8-0",
+                    s_qwen4_35BSource,
+                    Qwen4_35BEarlierDraftFileName,
+                    2_006_806_176,
+                    "26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2")
+                : ModelArtifact(
+                    "qwen4-35b-a3b-mtp-q4-0",
+                    s_qwen4_35BSource,
+                    "mtp-Qwen4-35B-A3B-Q4_0.gguf",
+                    1_087_188_640,
+                    "a0ffbc982c16e9a51d47a1cd71259ee1aef68bcf37f1435b1d6df23949e2ae57"),
+            perLayerEmbeddingBytes: 11_520_258_048,
+            visionProjector: ModelArtifact(
+                "qwen4-35b-a3b-mmproj-q8-0",
+                s_qwen4_35BSource,
+                "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                614_194_208,
+                "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491"),
+            backendSampling: true),
+        IsDefault: true,
+        IsExplicitAlternative: false,
+        SupportsVision: true,
+        RecommendationPriority: 500,
+        // Holds the 34.6 GB download in the cache. The compatibility copy of
+        // the metadata-only first split is 11 MB.
+        MinimumFreeDiskBytes: 34L * 1024 * 1024 * 1024,
+        ReasoningProfile: LocalModelReasoningProfile.Qwen4)
+    {
+        WeightShards =
+        [
+            ModelArtifact(
+                "qwen4-35b-a3b-q4-k-m-split-2",
+                s_qwen4_35BSource,
+                "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+                27_989_660_224,
+                "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"),
+            ModelArtifact(
+                "qwen4-35b-a3b-q4-k-m-split-3",
+                s_qwen4_35BSource,
+                "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+                4_897_230_240,
+                "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"),
+        ],
+        };
 
     private static PinnedArtifact ModelArtifact(
         string id,

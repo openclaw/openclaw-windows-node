@@ -382,7 +382,37 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.Contains("backend-sampling = true", preset);
     }
 
-    private static string[] BuildPreset(string modelId, int context, out LocalAiResolvedInstall resolved)
+    // A receipt as v2026.12.11 to v2026.12.14 wrote it: the same Qwen4 weights with the Q8_0
+    // MTP head, before the catalog moved new installs to the Q4_0 head.
+    [Fact]
+    public void Qwen4ReceiptWithTheEarlierDraftHead_StillResolvesAndLaunches()
+    {
+        var earlierDraft = new LocalAiAssetReceipt
+        {
+            FileName = "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+            SourceUrl = "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/" +
+                "a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11/mtp-Qwen4-35B-A3B-Q8_0.gguf?download=true",
+            SizeBytes = 2_006_806_176,
+            Sha256 = "26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2",
+        };
+
+        string[] preset = BuildPreset(
+            LocalModelCatalog.Qwen4_35BModelId, 131_072, out LocalAiResolvedInstall install, earlierDraft);
+
+        LocalInferencePlan plan = LlamaServerRouterConfiguration.ResolveInstalledPlan(install);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, plan.Model.Id);
+        Assert.Equal("mtp-Qwen4-35B-A3B-Q8_0.gguf", plan.Model.Recipe.DraftWeights!.RelativePath);
+        Assert.Equal(131_072, plan.Profile.ContextTokens);
+        Assert.Contains(preset, line =>
+            line.StartsWith("spec-draft-model = ", StringComparison.Ordinal) &&
+            line.EndsWith("mtp-Qwen4-35B-A3B-Q8_0.gguf", StringComparison.Ordinal));
+    }
+
+    private static string[] BuildPreset(
+        string modelId,
+        int context,
+        out LocalAiResolvedInstall resolved,
+        LocalAiAssetReceipt? earlierDraft = null)
     {
         using var temp = new TempDirectory("local-ai-preset-");
         var paths = new LocalAiPaths(temp.Path);
@@ -404,14 +434,23 @@ public sealed partial class LocalAiPortLifecycleTests
             FileName = Path.GetFileName(artifact.RelativePath), SourceUrl = artifact.DownloadUri.AbsoluteUri,
             SizeBytes = artifact.SizeBytes, Sha256 = artifact.Sha256.Value,
         };
+        ImmutableArray<LocalAiAssetReceipt> additionalReceipts = additional.Select(Receipt).ToImmutableArray();
+        ImmutableArray<string> additionalPaths = additional.Select(Snapshot).ToImmutableArray();
+        // The draft head is the first additional asset; swap in the receipt an earlier release wrote.
+        if (earlierDraft is not null)
+        {
+            additionalReceipts = additionalReceipts.SetItem(0, earlierDraft);
+            additionalPaths = additionalPaths.SetItem(
+                0, Path.Combine(Path.GetDirectoryName(additionalPaths[0])!, earlierDraft.FileName));
+        }
         LocalAiResolvedInstall install = new LocalAiManifestStore(paths).ResolveAndValidate(ValidManifest() with
         {
             SchemaVersion = LocalAiInstallManifest.AdditionalAssetsSchemaVersion,
             ModelCatalogId = model.Id, ModelAlias = model.Id, ModelId = source.RepositoryId + "@" + source.RevisionSha,
             ModelPath = Path.Combine("models", model.Weights.RelativePath), ModelAsset = Receipt(model.Weights),
             ModelCacheRoot = cache, CachedModelPath = Snapshot(model.Weights),
-            AdditionalModelAssets = additional.Select(Receipt).ToImmutableArray(),
-            AdditionalModelPaths = additional.Select(Snapshot).ToImmutableArray(),
+            AdditionalModelAssets = additionalReceipts,
+            AdditionalModelPaths = additionalPaths,
             ContextLength = context,
             KeyCachePrecision = profile.KeyCachePrecision, ValueCachePrecision = profile.ValueCachePrecision,
             DraftKeyCachePrecision = profile.DraftKeyCachePrecision, DraftValueCachePrecision = profile.DraftValueCachePrecision,

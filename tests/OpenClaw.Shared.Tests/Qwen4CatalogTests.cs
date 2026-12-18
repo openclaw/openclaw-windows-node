@@ -342,4 +342,38 @@ public class Qwen4CatalogTests
         Assert.Equal(0, model.RecommendationPriority);
         Assert.Contains(model, LocalModelCatalog.Models);
     }
+
+    // v2026.12.11 to v2026.12.14 installed Qwen4 with the Q8_0 MTP head. A receipt that names
+    // that file keeps its exact pin; everything else about the recipe is the current one.
+    [Fact]
+    public void Qwen4ReceiptNamingTheEarlierDraftHead_ResolvesItsOwnPin()
+    {
+        LocalModelInfo current = LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35BModelId)!;
+        string url = current.Weights.DownloadUri.AbsoluteUri;
+
+        LocalModelInfo earlier = LocalModelCatalog.FindInstalled(
+            current.Id, url, ["mtp-Qwen4-35B-A3B-Q8_0.gguf", "mmproj-Qwen4-35B-A3B-Q8_0.gguf"])!;
+
+        Assert.Equal(current.Id, earlier.Id);
+        Assert.Equal("mtp-Qwen4-35B-A3B-Q8_0.gguf", earlier.Recipe.DraftWeights!.RelativePath);
+        Assert.Equal(2_006_806_176, earlier.Recipe.DraftWeights.SizeBytes);
+        Assert.Equal(
+            "26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2",
+            earlier.Recipe.DraftWeights.Sha256.Value);
+        Assert.Equal(current.Weights, earlier.Weights);
+        Assert.Equal(current.WeightShards.AsEnumerable(), earlier.WeightShards.AsEnumerable());
+        Assert.Equal(current.Recipe.VisionProjector, earlier.Recipe.VisionProjector);
+        Assert.Same(LocalModelCatalog.GetProfiles(current), LocalModelCatalog.GetProfiles(earlier));
+
+        // A receipt with the current head, and every fresh lookup, gets the current recipe.
+        Assert.Same(current, LocalModelCatalog.FindInstalled(
+            current.Id, url, ["mtp-Qwen4-35B-A3B-Q4_0.gguf", "mmproj-Qwen4-35B-A3B-Q8_0.gguf"]));
+        Assert.Same(current, LocalModelCatalog.FindInstalled(current.Id));
+        Assert.DoesNotContain(LocalModelCatalog.Models, model => ReferenceEquals(model, earlier));
+        // Another model listing the same file name is not Qwen4.
+        Assert.Same(
+            LocalModelCatalog.Find(LocalModelCatalog.Qwen4_35B_UnslothModelId),
+            LocalModelCatalog.FindInstalled(
+                LocalModelCatalog.Qwen4_35B_UnslothModelId, url, ["mtp-Qwen4-35B-A3B-Q8_0.gguf"]));
+    }
 }

@@ -133,6 +133,11 @@ from disk, so GPU accounting leaves it out: the GPU-resident weights are about
 23.1 GB. All splits must sit side by side under their original names in the
 Hugging Face cache, or Local AI refuses to start.
 
+Releases v2026.12.11 to v2026.12.14 installed this model with the Q8_0 MTP
+head. An installation made by one of them keeps that head and keeps starting
+after an update. It moves to the Q4_0 head only when the model is uninstalled
+and installed again.
+
 The recipe uses MTP with two draft tokens, a 2,048-token micro-batch, backend
 sampling and one parallel request, as NVIDIA's Windows recipe for the RTX 5090
 does. A 32 GB GPU gets that recipe's 196,608 context tokens with F16 KV; 24 GB
