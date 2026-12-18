@@ -27,6 +27,36 @@ public sealed class SetupStartupPolicyTests
     }
 
     [Theory]
+    [InlineData(StartupTaskInspection.Different, null, true, true)]
+    [InlineData(StartupTaskInspection.Different, null, false, false)]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, true, true, true)]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, true, false, true)]
+    [InlineData(StartupTaskInspection.Absent, false, false, false)]
+    [InlineData(StartupTaskInspection.Unknown, null, false, false)] // No answer: the Off request stands.
+    [InlineData(null, null, false, false)] // The query threw.
+    [InlineData(StartupTaskInspection.Unknown, null, true, true)] // A failed On keeps On.
+    public void FailedChange_OnlyAConfirmedTaskOverridesTheRequest(
+        StartupTaskInspection? inspection, bool? registered, bool requested, bool stored)
+    {
+        Assert.Equal(registered, SetupStartupPolicy.TaskRegistration(inspection));
+        Assert.Equal(stored, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+            requested, () => SetupStartupPolicy.TaskRegistration(inspection), () => false));
+    }
+
+    [Theory]
+    [InlineData(0, true, true)] // Value present.
+    [InlineData(2, false, false)] // ERROR_FILE_NOT_FOUND: value or Run key missing.
+    [InlineData(3, false, false)] // ERROR_PATH_NOT_FOUND.
+    [InlineData(5, null, false)] // ERROR_ACCESS_DENIED is no answer, not absence.
+    [InlineData(1018, null, false)] // ERROR_KEY_DELETED: .NET GetValue returns null here.
+    public void FailedOff_OnlyAConfirmedRunValueStaysOn(int queryStatus, bool? registered, bool stored)
+    {
+        Assert.Equal(registered, SetupStartupPolicy.RunValueRegistration(queryStatus));
+        Assert.Equal(stored, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+            false, () => SetupStartupPolicy.RunValueRegistration(queryStatus), () => false));
+    }
+
+    [Theory]
     [InlineData(StartupTaskInspection.Absent)]
     [InlineData(StartupTaskInspection.Different)]
     [InlineData(StartupTaskInspection.Unknown)]
