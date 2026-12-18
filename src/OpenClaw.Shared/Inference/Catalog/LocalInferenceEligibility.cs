@@ -44,7 +44,8 @@ public sealed record LocalInferenceEligibilityResult(
     long RequiredSystemMemoryBytes = 0,
     long? DetectedSystemMemoryBytes = null,
     long RequiredDiskBytes = 0,
-    long? AvailableDiskBytes = null)
+    long? AvailableDiskBytes = null,
+    LocalAiDiskShortfall DiskShortfall = LocalAiDiskShortfall.None)
 {
     public bool CanInstall => Status is
         LocalInferenceEligibilityStatus.Eligible or
@@ -231,7 +232,8 @@ public static class LocalInferenceEligibility
             managedProfile.MinimumSystemMemoryBytes,
             hardware.TotalPhysicalMemoryBytes,
             installed ? 0 : managedProfile.RequiredDiskBytes(hardware),
-            hardware.LocalAiDiskSpace?.AvailableBytes);
+            installed ? hardware.LocalAiDiskSpace?.AvailableBytes : managedProfile.AvailableDiskBytes(hardware),
+            installed ? LocalAiDiskShortfall.None : managedProfile.DiskShortfall(hardware));
     }
 
     private static LocalInferenceEligibilityResult Unsupported(

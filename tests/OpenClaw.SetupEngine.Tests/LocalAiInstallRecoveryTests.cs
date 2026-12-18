@@ -1385,13 +1385,14 @@ public sealed class LocalAiInstallRecoveryTests
     public enum RepairMode { GatewayRecovery, Pinned, HeadlessAutomatic, HeadlessNamed }
 
     [Theory]
-    [InlineData("x64", 131_072, RepairMode.GatewayRecovery)]
-    [InlineData("x64", 131_072, RepairMode.Pinned)]
-    [InlineData("x64", 131_072, RepairMode.HeadlessAutomatic)]
-    [InlineData("x64", 131_072, RepairMode.HeadlessNamed)]
-    [InlineData("arm64", 262_144, RepairMode.GatewayRecovery)]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.GatewayRecovery)]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.Pinned)]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.HeadlessAutomatic)]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.HeadlessNamed)]
+    [InlineData("arm64", 45, 262_144, 262_144, RepairMode.GatewayRecovery)]
+    [InlineData("arm64", 62, 262_144, 763_904, RepairMode.GatewayRecovery)]
     public async Task DecemberAlphaReceipt_BuildsOriginalQwen4LaunchPlanAndReusesAssetsForRuntimeUpgrade(
-        string arch, int context, RepairMode mode)
+        string arch, int originalGiB, int context, int freshContext, RepairMode mode)
     {
         using var temp = new TempDirectory();
         string cache = CacheRoot(temp.Path);
@@ -1410,7 +1411,7 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.Contains("ubatch-size = 1024", launch.PresetContent);
         Assert.DoesNotContain("mmproj =", launch.PresetContent);
 
-        var hardware = RepairHardware(arch, arch == "x64" ? 32 : 45);
+        var hardware = RepairHardware(arch, originalGiB);
         string currentRuntime = arch == "x64" ? LlamaRuntimeCatalog.X64RuntimeId : LlamaRuntimeCatalog.Arm64RuntimeId;
         if (arch == "arm64")
             Assert.Equal("GPU-0", LocalInferenceEligibility.EvaluateInstalled(hardware, receipt.ModelCatalogId).SelectedGpu?.StableId);
@@ -1420,7 +1421,9 @@ public sealed class LocalAiInstallRecoveryTests
             LocalInferenceEligibility.Evaluate(hardware, receipt.ModelCatalogId).SelectionFailureCode);
         var fresh = LocalInferenceEligibility.Evaluate(hardware).Plan!;
         Assert.Equal(currentRuntime, fresh.Runtime.Id);
-        Assert.Equal("qwen4-35b-a3b-mtp-q4-k-m", fresh.Model.Id);
+        // The added 96 GiB card wins on x64. Spark keeps its own SKU-specific default.
+        Assert.Equal(arch == "x64" ? "qwen4-35b-a3b-mtp-ud-q4-k-m" : "qwen4-35b-a3b-mtp-q4-k-m", fresh.Model.Id);
+        Assert.Equal(freshContext, fresh.Profile.ContextTokens);
         Assert.True(fresh.Model.SupportsVision);
     }
 

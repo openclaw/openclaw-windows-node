@@ -65,12 +65,12 @@ public sealed record LlamaRuntimeVariant
 /// </summary>
 public static partial class LlamaRuntimeCatalog
 {
-    public const string ReleaseTag = "b13075";
-    public const string ReleaseCommitSha = "c0bdc415ba4e845d6d26dc952148a2be50bd4201";
+    public const string ReleaseTag = "b13171";
+    public const string ReleaseCommitSha = "88405c1afe4557e6e90e078650d94d61a3a568aa";
     public const string ServerExecutableName = "llama-server.exe";
     public const string ServerImplementationLibraryName = "llama-server-impl.dll";
-    public const string X64RuntimeId = "b13075-cuda13-x64";
-    public const string Arm64RuntimeId = "b13075-cuda13-arm64";
+    public const string X64RuntimeId = "b13171-cuda13-x64";
+    public const string Arm64RuntimeId = "b13171-cuda13-arm64";
 
     public static GitHubReleaseSource Source { get; } = new(
         "ggml-org/llama.cpp",
@@ -88,13 +88,13 @@ public static partial class LlamaRuntimeCatalog
                     new[]
                     {
                         RuntimeArtifact(
-                            "llama-b13075-cuda13-x64",
+                            "llama-b13171-cuda13-x64",
                             ArtifactRole.RuntimeBinary,
-                            "llama-b13075-bin-win-cuda-13.5-x64.zip",
-                            235_323_749,
-                            "febb7f6384b2a13353f832e218e303d3152bce8e986b44520f29bdb3b2333dd4"),
+                            "llama-b13171-bin-win-cuda-13.5-x64.zip",
+                            236_039_904,
+                            "a3dda258640781774c571ad944708a854f8058970c5a64494c8e9af7d13b106a"),
                         RuntimeArtifact(
-                            "cudart-b13075-cuda13-x64",
+                            "cudart-b13171-cuda13-x64",
                             ArtifactRole.RuntimeDependency,
                             "cudart-llama-bin-win-cuda-13.5-x64.zip",
                             426_314_199,
@@ -109,13 +109,13 @@ public static partial class LlamaRuntimeCatalog
                     new[]
                     {
                         RuntimeArtifact(
-                            "llama-b13075-cuda13-arm64",
+                            "llama-b13171-cuda13-arm64",
                             ArtifactRole.RuntimeBinary,
-                            "llama-b13075-bin-win-cuda-13.5-arm64.zip",
-                            222_445_442,
-                            "ea81b2be0c7b6be645c450c0d445c99acb604281fa36af575f4fba4c25a686ca"),
+                            "llama-b13171-bin-win-cuda-13.5-arm64.zip",
+                            223_212_747,
+                            "2a32965252bfd22afe5caebead355a2deebc70c95a600944c1f4e0689f295ca9"),
                         RuntimeArtifact(
-                            "cudart-b13075-cuda13-arm64",
+                            "cudart-b13171-cuda13-arm64",
                             ArtifactRole.RuntimeDependency,
                             "cudart-llama-bin-win-cuda-13.5-arm64.zip",
                             278_821_062,
@@ -133,6 +133,15 @@ public static partial class LlamaRuntimeCatalog
         "ggml-org/llama.cpp",
         LegacyB13001ReleaseTag,
         "fb8774a79f7138415cb6d48d5fc85c632bfcdc0f");
+
+    private const string LegacyB13075ReleaseTag = "b13075";
+    private const string LegacyB13075RuntimeIdX64 = "b13075-cuda13-x64";
+    private const string LegacyB13075RuntimeIdArm64 = "b13075-cuda13-arm64";
+
+    private static GitHubReleaseSource LegacyB13075Source { get; } = new(
+        "ggml-org/llama.cpp",
+        LegacyB13075ReleaseTag,
+        "c0bdc415ba4e845d6d26dc952148a2be50bd4201");
 
     private const string LegacyB11320ReleaseTag = "b11320";
     private const string LegacyB11320RuntimeIdX64 = "b11320-cuda13-x64";
@@ -339,6 +348,50 @@ public static partial class LlamaRuntimeCatalog
                     }),
                 LegacyB13001ReleaseTag,
                 requiredFiles: LegacyB13001Arm64RuntimeFiles()),
+            new LlamaRuntimeVariant(
+                LegacyB13075RuntimeIdX64,
+                Architecture.X64,
+                new Version(13, 5),
+                Array.AsReadOnly(
+                    new[]
+                    {
+                        LegacyB13075Artifact(
+                            "llama-b13075-cuda13-x64",
+                            ArtifactRole.RuntimeBinary,
+                            "llama-b13075-bin-win-cuda-13.5-x64.zip",
+                            235_323_749,
+                            "febb7f6384b2a13353f832e218e303d3152bce8e986b44520f29bdb3b2333dd4"),
+                        LegacyB13075Artifact(
+                            "cudart-b13075-cuda13-x64",
+                            ArtifactRole.RuntimeDependency,
+                            "cudart-llama-bin-win-cuda-13.5-x64.zip",
+                            426_314_199,
+                            "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"),
+                    }),
+                LegacyB13075ReleaseTag,
+                requiredFiles: LegacyB13075X64RuntimeFiles()),
+            new LlamaRuntimeVariant(
+                LegacyB13075RuntimeIdArm64,
+                Architecture.Arm64,
+                new Version(13, 5),
+                Array.AsReadOnly(
+                    new[]
+                    {
+                        LegacyB13075Artifact(
+                            "llama-b13075-cuda13-arm64",
+                            ArtifactRole.RuntimeBinary,
+                            "llama-b13075-bin-win-cuda-13.5-arm64.zip",
+                            222_445_442,
+                            "ea81b2be0c7b6be645c450c0d445c99acb604281fa36af575f4fba4c25a686ca"),
+                        LegacyB13075Artifact(
+                            "cudart-b13075-cuda13-arm64",
+                            ArtifactRole.RuntimeDependency,
+                            "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+                            278_821_062,
+                            "f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca"),
+                    }),
+                LegacyB13075ReleaseTag,
+                requiredFiles: LegacyB13075Arm64RuntimeFiles()),
         });
 
     public static IReadOnlyList<LlamaRuntimeVariant> Variants => s_variants;
@@ -373,6 +426,55 @@ public static partial class LlamaRuntimeCatalog
         RuntimeFile("cublas64_13.dll", 55_212_656, "db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da"),
         RuntimeFile("cublasLt64_13.dll", 499_102_832, "ca478e1ea932f883ef4fc284f8f33d910079df4e77f9a2ec38d9b4387795f96f"),
         RuntimeFile("cudart64_13.dll", 551_024, "16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008"),
+        RuntimeFile("ggml-base.dll", 857_600, "98b61e5f1fa447c1805d7599ab1ddcccd70251c82079d5c3f27f7fbef0a7cac9"),
+        RuntimeFile("ggml-cpu-alderlake.dll", 1_521_664, "a549250affa980778027b7111c26324e6e68e53caf3c57ca28e32f6b97c07686"),
+        RuntimeFile("ggml-cpu-cannonlake.dll", 1_756_672, "906ba35ce7df2ab5b47a387229c1ebc69caaf5d1d025ddcdf8f8abeac6dd5740"),
+        RuntimeFile("ggml-cpu-cascadelake.dll", 1_726_464, "b8d527157d9e842aba89430868cd6b6d27b24cc2a6d30fdf56cba7761ef214ba"),
+        RuntimeFile("ggml-cpu-cooperlake.dll", 1_735_168, "a1c0213789442dcf66f43755a73bcbc42354adef2a545de2b5fb38c2d9c0c508"),
+        RuntimeFile("ggml-cpu-haswell.dll", 1_528_320, "e1be941ade1082d8b04b3aedc382348d9be19ce0d21f505c12596bc9d200670d"),
+        RuntimeFile("ggml-cpu-icelake.dll", 1_735_168, "94ec674c20a8cae73b556791fdcf557a9d801de0c7575c51a1dc92c2e057050a"),
+        RuntimeFile("ggml-cpu-ivybridge.dll", 1_393_664, "0ad30830ba11692cbc985875037a1600b892aec90380782e71430f5c3157e17f"),
+        RuntimeFile("ggml-cpu-piledriver.dll", 1_389_056, "b6904559a6e1cd644557bd0e6047aa88f1fa3105c9de74c058461e6929f00aac"),
+        RuntimeFile("ggml-cpu-sandybridge.dll", 1_364_992, "6ca06a8b28d010af5880e3ee9f7214974281b79f94de7aaf562ac5ca3d602fd5"),
+        RuntimeFile("ggml-cpu-sapphirerapids.dll", 2_013_696, "8e24c7977d6252b2271c9f27c286817241546c9654d4d60020d470fd8fbedb5c"),
+        RuntimeFile("ggml-cpu-skylakex.dll", 1_747_968, "cae807d6d236aa286a7a4f1a6f8a411c4774561d2f3057308fd47d16d6d70acf"),
+        RuntimeFile("ggml-cpu-sse42.dll", 988_160, "20529e3d659ec44e8edb0f577788e6f264d04a35a17b7bbafd0ecf8f583079f1"),
+        RuntimeFile("ggml-cpu-x64.dll", 979_968, "fd4957f8306ae6fbf67282a1cad9ba0cd9a74630e7763f1296a85d8931e7bfa8"),
+        RuntimeFile("ggml-cpu-zen4.dll", 1_743_872, "b64fe9d85be2c679e486901a8149afee27fbbaa636b49f540908c91d5f3c30bc"),
+        RuntimeFile("ggml-cuda.dll", 227_037_696, "6c5518c444be271e673d3307b835711becf7d7f68a22f1312fcf8b0297bf34c6"),
+        RuntimeFile("ggml-rpc.dll", 250_368, "f7b55a62eeac0055bd18bdf9fbba9dde8c5b87a4056804dc45f8777f73cffe3b"),
+        RuntimeFile("ggml.dll", 78_848, "5287c4d70ff6b95af6fa4404657f4ecd703090b22d37edf84c3cb03860239a55"),
+        RuntimeFile("libomp.dll", 856_064, "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40"),
+        RuntimeFile("llama-common.dll", 8_863_744, "464eabe4fb2f37e2c517e7e4b670238bd43bc7916283c2f6d32e96eedc6402de"),
+        RuntimeFile("llama-server-impl.dll", 10_194_432, "a8ab4e81483359fd9a684af64518026caf326c4ed0afbf67f36d6753b15b2a33"),
+        RuntimeFile("llama-server.exe", 10_240, "8f3d4c007ce18d85ceb1258030510c4270a4a6d4cc6273a29ac348d4a580f9a9"),
+        RuntimeFile("llama.dll", 4_367_872, "487bdf111f932819f892907f4b66c0dac21a4bb8380374ed1f42b931cecd10c2"),
+        RuntimeFile("mtmd.dll", 3_096_064, "6567296e0f8560075027600ba4c76231148f07d2bcc4d29941b0c12c099bde88"),
+    ];
+
+    private static IReadOnlyList<LlamaRuntimeFile> Arm64RuntimeFiles() =>
+    [
+        RuntimeFile("cublas64_13.dll", 34_663_536, "c5816a1b53e1eb250e49a710ea6428083fbcaf95c74bd76252906905c26074dd"),
+        RuntimeFile("cublasLt64_13.dll", 343_527_536, "45cd1ea367483d0a9608a4540b01526a637073cba250dd11dd420831a838d2e3"),
+        RuntimeFile("cudart64_13.dll", 607_344, "979768ea1c936965b29e22545509724230801599a34ab879b1601bab7cfb768f"),
+        RuntimeFile("ggml-base.dll", 725_504, "ddeb2433c33a788de19daacafdf8bcac293d75879e38236936a19a98ed63318f"),
+        RuntimeFile("ggml-cpu.dll", 910_848, "81a1dae58da96b2e23cf2676e6a5cd126c100dea38a0a9b07cff4995cf27f5bd"),
+        RuntimeFile("ggml-cuda.dll", 224_910_848, "b12f1a9b012bf0f4cc28bce3a4c08aebec585cdfca3c3988125b55927ad00cae"),
+        RuntimeFile("ggml-rpc.dll", 232_960, "421056672663a477ff64248dfe0a4ace96d6897a16be9038e1f26c3e583f6762"),
+        RuntimeFile("ggml.dll", 70_144, "a5c300e98f24478c9ab810dc3d28d5b59bd54703b6d8be93b67309399ef45496"),
+        RuntimeFile("libomp.dll", 786_432, "190b39fe8c05d985b1dce3fd01f35ce1327954562c4e128b1d107e5033f83d61"),
+        RuntimeFile("llama-common.dll", 7_785_984, "1680f71a9831f4050ab52033fbf33d345a41fb613208dc64501890d827a4e57b"),
+        RuntimeFile("llama-server-impl.dll", 9_212_928, "1634e5a200069c3e980a3d5b5edad6ecacf1f958c27140e7042eeea8789010ae"),
+        RuntimeFile("llama-server.exe", 10_752, "f1c5ff383b2c7597ab147f9d5eca352888e8736766510703263c62d5e8e18f16"),
+        RuntimeFile("llama.dll", 3_808_256, "917cfd1b39518a915a84c2ee0f4b2560f34a3dfd173be809ea1d1837a5428531"),
+        RuntimeFile("mtmd.dll", 2_581_504, "8fca7c58ae8e784a76a36095ca5aee124fa770d905a4a121ea5a26879bf909a7"),
+    ];
+
+    private static IReadOnlyList<LlamaRuntimeFile> LegacyB13075X64RuntimeFiles() =>
+    [
+        RuntimeFile("cublas64_13.dll", 55_212_656, "db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da"),
+        RuntimeFile("cublasLt64_13.dll", 499_102_832, "ca478e1ea932f883ef4fc284f8f33d910079df4e77f9a2ec38d9b4387795f96f"),
+        RuntimeFile("cudart64_13.dll", 551_024, "16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008"),
         RuntimeFile("ggml-base.dll", 856_064, "758526afb9121c31cd6c8dfdbec38ab7b3439ec23ef4d2986d5f1ff1b2523427"),
         RuntimeFile("ggml-cpu-alderlake.dll", 1_511_936, "3595b41d6f40e30dcd4e4492b7f665a0befddfca68d4323c22315c251d1bfda3"),
         RuntimeFile("ggml-cpu-cannonlake.dll", 1_747_456, "c69f3fc96ac6e2cdce550ea79990eb4134615d1400ec47a3f49be71b83829a7c"),
@@ -399,7 +501,7 @@ public static partial class LlamaRuntimeCatalog
         RuntimeFile("mtmd.dll", 3_096_064, "c4e7a1fc372c201d748c027c730c84b0a3d50f90e840e2145c0990b900460113"),
     ];
 
-    private static IReadOnlyList<LlamaRuntimeFile> Arm64RuntimeFiles() =>
+    private static IReadOnlyList<LlamaRuntimeFile> LegacyB13075Arm64RuntimeFiles() =>
     [
         RuntimeFile("cublas64_13.dll", 34_663_536, "c5816a1b53e1eb250e49a710ea6428083fbcaf95c74bd76252906905c26074dd"),
         RuntimeFile("cublasLt64_13.dll", 343_527_536, "45cd1ea367483d0a9608a4540b01526a637073cba250dd11dd420831a838d2e3"),
@@ -592,6 +694,21 @@ public static partial class LlamaRuntimeCatalog
             id,
             role,
             LegacyB13001Source,
+            fileName,
+            sizeBytes,
+            new Sha256Digest(sha256),
+            LocalInferenceCatalogProvenance.NvidiaCair);
+
+    private static PinnedArtifact LegacyB13075Artifact(
+        string id,
+        ArtifactRole role,
+        string fileName,
+        long sizeBytes,
+        string sha256) =>
+        new(
+            id,
+            role,
+            LegacyB13075Source,
             fileName,
             sizeBytes,
             new Sha256Digest(sha256),

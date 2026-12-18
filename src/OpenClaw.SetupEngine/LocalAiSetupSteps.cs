@@ -61,8 +61,8 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
         bool automatic = string.IsNullOrWhiteSpace(selectedModelId);
         bool requiresRecordedProfile = LocalModelCatalog.RequiresRecordedProfile(selectedModelId);
-        // Headless --config setup has no UI receipt hint; a matching stored receipt still
-        // exempts an installed catalog model from the fresh-install disk floor.
+        // A headless rerun discovers the installed model here. Pinned wizard repair
+        // loads the receipt below, where an invalid recipe must stop setup.
         string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
         LocalAiResolvedInstall? receipt = null;
         if (receiptModelId is null && !requiresRecordedProfile)
