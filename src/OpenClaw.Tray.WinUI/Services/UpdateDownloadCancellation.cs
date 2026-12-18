@@ -20,7 +20,10 @@ internal static class UpdateDownloadCancellation
         {
             return new DownloadAttempt(await download.ConfigureAwait(false), false);
         }
-        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
+        // HttpClient has already identified a timeout even if the window closes
+        // before the UI continuation observes the failed request.
+        catch (OperationCanceledException ex) when (
+            !callerToken.IsCancellationRequested || ex.InnerException is TimeoutException)
         {
             return new DownloadAttempt(false, true);
         }

@@ -11,6 +11,7 @@ namespace OpenClawTray.Services;
 internal sealed class UpdatumUpdateBackend : IUpdateBackend
 {
     private readonly UpdatumManager _updater;
+    private readonly Func<UpdatumDownloadedAsset, Task> _install;
 
     public UpdatumUpdateBackend()
         : this(new UpdatumManager("openclaw", "openclaw-windows-node")
@@ -21,9 +22,10 @@ internal sealed class UpdatumUpdateBackend : IUpdateBackend
     {
     }
 
-    internal UpdatumUpdateBackend(UpdatumManager updater)
+    internal UpdatumUpdateBackend(UpdatumManager updater, Func<UpdatumDownloadedAsset, Task>? install = null)
     {
         _updater = updater;
+        _install = install ?? (asset => _updater.InstallUpdateAsync(asset));
         // The download inactivity deadline restarts on DownloadedBytes changes, so
         // report every body chunk rather than Updatum's default of every 100 ms.
         _updater.DownloadProgressUpdateFrequencySeconds = 0;
@@ -68,7 +70,7 @@ internal sealed class UpdatumUpdateBackend : IUpdateBackend
         }
 
         Logger.Info("Installing update and restarting...");
-        await _updater.InstallUpdateAsync(downloadedAsset);
+        await _install(downloadedAsset);
         return true;
     }
 

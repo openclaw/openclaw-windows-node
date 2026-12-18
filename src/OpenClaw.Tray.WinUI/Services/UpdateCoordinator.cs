@@ -623,6 +623,8 @@ internal sealed class UpdateCoordinator(
         }
         catch (OperationCanceledException)
         {
+            if (downloadDeadline.Token.IsCancellationRequested)
+                Logger.Warn("Update download inactivity deadline expired.");
             TryCloseProgressDialog(progressDialog);
             throw;
         }
