@@ -21,7 +21,7 @@
 
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.1" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
   </ItemGroup>
 
 </Project>
