@@ -620,6 +620,8 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
             return LocalAiEndpointLifecycleResult.Ok();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        // A definite rejection wrote nothing; the native lifecycle decides whether to run again.
+        catch (LocalAiGatewayWriteRejectedException) { throw; }
         catch (Exception)
         {
             return Failed("The guarded Local AI configuration change was not confirmed. Preserve the endpoint and reconnect the original Gateway to reconcile; do not retry an offline write.");

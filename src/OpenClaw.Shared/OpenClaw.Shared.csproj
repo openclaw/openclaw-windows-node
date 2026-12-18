@@ -10,6 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OpenClaw.SetupEngine" />
     <InternalsVisibleTo Include="OpenClaw.Shared.Tests" />
+    <InternalsVisibleTo Include="OpenClaw.SetupEngine.Tests" />
     <InternalsVisibleTo Include="OpenClaw.Tray.WinUI" />
     <InternalsVisibleTo Include="OpenClaw.Tray.Tests" />
   </ItemGroup>
