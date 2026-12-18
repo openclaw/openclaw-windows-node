@@ -10,6 +10,13 @@
     <Page.Resources>
         <Thickness x:Key="SettingsRowPadding">16,14,16,14</Thickness>
         <Thickness x:Key="SectionHeaderMargin">4,18,4,4</Thickness>
+        <!-- Notification category rows are nested in a group card, so they restate the expander item geometry. -->
+        <Style x:Key="NotificationCategoryRowStyle" TargetType="toolkit:SettingsCard">
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="MinHeight" Value="52"/>
+            <Setter Property="Padding" Value="16,16,44,16"/>
+        </Style>
     </Page.Resources>
 
     <Grid>
@@ -286,69 +293,84 @@
                                 </ComboBox>
                             </toolkit:SettingsCard.Content>
                         </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16"
-                                              AutomationProperties.AutomationId="GeneralNotificationCategoriesCard">
-                            <toolkit:SettingsCard.Header>
-                                <TextBlock x:Uid="SettingsPage_TextBlock_52"
-                                           Text="Notify me about"
-                                           Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyHealthCb" x:Name="NotifyHealthCb"
-                                          Content="Health alerts" IsChecked="{Binding NotifyHealth, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyHealth"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyUrgentCb" x:Name="NotifyUrgentCb"
-                                          Content="Urgent messages" IsChecked="{Binding NotifyUrgent, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyUrgent"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyReminderCb" x:Name="NotifyReminderCb"
-                                          Content="Reminders" IsChecked="{Binding NotifyReminder, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyReminder"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyEmailCb" x:Name="NotifyEmailCb"
-                                          Content="Email summaries" IsChecked="{Binding NotifyEmail, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyEmail"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyCalendarCb" x:Name="NotifyCalendarCb"
-                                          Content="Calendar events" IsChecked="{Binding NotifyCalendar, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyCalendar"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyBuildCb" x:Name="NotifyBuildCb"
-                                          Content="Build notifications" IsChecked="{Binding NotifyBuild, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyBuild"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyStockCb" x:Name="NotifyStockCb"
-                                          Content="Stock alerts" IsChecked="{Binding NotifyStock, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyStock"/>
-                            </toolkit:SettingsCard.Header>
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Padding="16,16,44,16">
-                            <toolkit:SettingsCard.Header>
-                                <CheckBox x:Uid="NotifyInfoCb" x:Name="NotifyInfoCb"
-                                          Content="Info messages" IsChecked="{Binding NotifyInfo, Mode=TwoWay}"
-                                          AutomationProperties.AutomationId="SettingsPageNotifyInfo"/>
-                            </toolkit:SettingsCard.Header>
+                        <!--
+                            One non-clickable card exposes a Group named by the heading, so screen
+                            readers announce it once when focus enters the category checkboxes.
+                        -->
+                        <toolkit:SettingsCard ContentAlignment="Vertical" HorizontalContentAlignment="Stretch"
+                                              Padding="0" MinHeight="0" BorderThickness="0" Background="Transparent"
+                                              AutomationProperties.AutomationId="GeneralNotificationCategoriesCard"
+                                              AutomationProperties.LabeledBy="{Binding ElementName=NotificationCategoriesLabel}">
+                            <toolkit:SettingsCard.Resources>
+                                <!-- Keep the rows full width; Toolkit wrapping would left-align this content when narrow. -->
+                                <x:Double x:Key="SettingsCardWrapThreshold">0</x:Double>
+                                <x:Double x:Key="SettingsCardWrapNoIconThreshold">0</x:Double>
+                            </toolkit:SettingsCard.Resources>
+                            <StackPanel>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <TextBlock x:Name="NotificationCategoriesLabel" x:Uid="SettingsPage_TextBlock_52"
+                                                   Text="Notify me about"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyHealthCb" x:Name="NotifyHealthCb"
+                                                  Content="Health alerts" IsChecked="{Binding NotifyHealth, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyHealth"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyUrgentCb" x:Name="NotifyUrgentCb"
+                                                  Content="Urgent messages" IsChecked="{Binding NotifyUrgent, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyUrgent"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyReminderCb" x:Name="NotifyReminderCb"
+                                                  Content="Reminders" IsChecked="{Binding NotifyReminder, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyReminder"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyEmailCb" x:Name="NotifyEmailCb"
+                                                  Content="Email summaries" IsChecked="{Binding NotifyEmail, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyEmail"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyCalendarCb" x:Name="NotifyCalendarCb"
+                                                  Content="Calendar events" IsChecked="{Binding NotifyCalendar, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyCalendar"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyBuildCb" x:Name="NotifyBuildCb"
+                                                  Content="Build notifications" IsChecked="{Binding NotifyBuild, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyBuild"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyStockCb" x:Name="NotifyStockCb"
+                                                  Content="Stock alerts" IsChecked="{Binding NotifyStock, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyStock"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                                <toolkit:SettingsCard Style="{StaticResource NotificationCategoryRowStyle}">
+                                    <toolkit:SettingsCard.Header>
+                                        <CheckBox x:Uid="NotifyInfoCb" x:Name="NotifyInfoCb"
+                                                  Content="Info messages" IsChecked="{Binding NotifyInfo, Mode=TwoWay}"
+                                                  AutomationProperties.AutomationId="SettingsPageNotifyInfo"/>
+                                    </toolkit:SettingsCard.Header>
+                                </toolkit:SettingsCard>
+                            </StackPanel>
                         </toolkit:SettingsCard>
                     </toolkit:SettingsExpander.Items>
                 </toolkit:SettingsExpander>
