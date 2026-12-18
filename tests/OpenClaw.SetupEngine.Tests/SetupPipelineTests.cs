@@ -309,9 +309,40 @@ public class SetupPipelineTests
 
         Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
         Assert.Contains("listener port", result.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(0, inspected);
+        Assert.Equal(1, inspected);
         Assert.Equal("wss://gateway.tailnet.ts.net", owner.Url);
         Assert.Equal(18789, context.Config.GatewayPort);
+    }
+
+    [Theory]
+    [InlineData("not-app-owned")]
+    [InlineData("no-distro")]
+    [InlineData("other-gateway")]
+    public async Task ValidateLocalAiRecoveryGateway_ManagedTailscale_ReadsNoListenerBeforeOwnershipProof(string evidence)
+    {
+        var context = CreateContext(LocalAiRecoveryConfig());
+        var owner = ManagedGatewayRecord() with { Url = "wss://gateway.tailnet.ts.net" };
+        var reads = 0;
+        var existing = ExistingLocalAiGateway(hasDistro: evidence != "no-distro", appOwned: evidence != "not-app-owned") with
+        {
+            LocalGatewayUrl = owner.Url,
+            LocalGatewayId = evidence == "other-gateway" ? "other-gateway" : "gateway-id",
+        };
+        var step = new ValidateLocalAiRecoveryGatewayStep(
+            (_, _, _, _) => existing,
+            _ => [owner],
+            readManagedListenerPort: (_, _) =>
+            {
+                reads++;
+                return Task.FromResult<int?>(18789);
+            },
+            readActiveGatewayId: _ => "gateway-id");
+
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("unavailable", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, reads);
     }
 
     [Fact]

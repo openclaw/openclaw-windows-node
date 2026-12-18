@@ -10,6 +10,19 @@ public static class LocalAiRecoveryPolicy
         string expectedGatewayId,
         string targetDistroName,
         string expectedGatewayUrl) =>
+        OwnsExistingGateway(existing, expectedGatewayId, targetDistroName) &&
+        GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
+            existing.LocalGatewayUrl,
+            expectedGatewayUrl);
+
+    /// <summary>
+    /// True when the detected registered distro is app-owned and its saved local gateway is
+    /// <paramref name="expectedGatewayId"/>. Nothing may run inside the distro before this holds.
+    /// </summary>
+    public static bool OwnsExistingGateway(
+        ExistingConfigDetector.ExistingConfig existing,
+        string expectedGatewayId,
+        string targetDistroName) =>
         existing.HasLocalGateway &&
         string.Equals(
             existing.LocalGatewayId,
@@ -20,10 +33,7 @@ public static class LocalAiRecoveryPolicy
         string.Equals(
             existing.DistroName,
             targetDistroName,
-            StringComparison.OrdinalIgnoreCase) &&
-        GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
-            existing.LocalGatewayUrl,
-            expectedGatewayUrl);
+            StringComparison.OrdinalIgnoreCase);
 }
 
 internal sealed record LocalAiRecoveryConfigurationBaseline(
@@ -142,17 +152,6 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
                 "The selected gateway is not the managed WSL gateway. Close recovery and review Connection settings.");
         }
 
-        if (GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
-        {
-            var proven = await ReadProvenListenerPortAsync(
-                GatewayRecordEditing.ResolveManagedDistroName(owners[0])!.Trim(), ctx, ct);
-            if (proven is not int port || port != ctx.Config.GatewayPort)
-            {
-                return StepResult.Terminal(
-                    "OpenClaw could not verify the managed gateway listener port. Close recovery and review Connection settings.");
-            }
-        }
-
         if (!GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
                 GatewayRecordEditing.RecoveryAdministrationUrl(owners[0], ctx.Config.GatewayPort),
                 ctx.Config.EffectiveGatewayUrl))
@@ -179,9 +178,24 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
 
         // The detector reports the saved chat URL. For Tailscale Serve that is
         // wss://*.ts.net, while recovery administers the proven loopback listener.
+        // The listener is read only inside a distro proven app-owned for this gateway.
         // This compare uses that listener and does not write the registry.
         if (GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
         {
+            if (!LocalAiRecoveryPolicy.OwnsExistingGateway(existing, expectedGatewayId, ctx.Config.DistroName))
+            {
+                return StepResult.Terminal(
+                    "The existing app-managed gateway is unavailable. Close recovery and run full setup.");
+            }
+
+            var proven = await ReadProvenListenerPortAsync(
+                GatewayRecordEditing.ResolveManagedDistroName(owners[0])!.Trim(), ctx, ct);
+            if (proven is not int port || port != ctx.Config.GatewayPort)
+            {
+                return StepResult.Terminal(
+                    "OpenClaw could not verify the managed gateway listener port. Close recovery and review Connection settings.");
+            }
+
             existing = existing with
             {
                 LocalGatewayUrl = GatewayRecordEditing.RecoveryAdministrationUrl(

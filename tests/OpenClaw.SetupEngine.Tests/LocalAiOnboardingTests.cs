@@ -589,8 +589,32 @@ public sealed class LocalAiOnboardingTests
 
         Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
         Assert.Null(resolution.RecoveryTarget);
-        Assert.Equal(0, detects());
+        Assert.Equal(1, detects());
         Assert.Equal("wss://gateway.tailnet.ts.net", registry.GetActive()?.Url);
+    }
+
+    [Theory]
+    [InlineData("not-app-owned")]
+    [InlineData("no-distro")]
+    [InlineData("other-gateway")]
+    public async Task Route_SelectedTailscaleGateway_ReadsNoListenerBeforeOwnershipProof(string evidence)
+    {
+        using var directory = new TempDirectory();
+        var registry = TailscaleRegistry(directory.Path, activeId: "managed");
+        var reads = 0;
+        var resolver = TailscaleResolver(registry, directory.Path, (_, _) =>
+        {
+            reads++;
+            return Task.FromResult<int?>(18889);
+        }, out var detects, new(true, evidence == "other-gateway" ? "other" : "managed", "wss://gateway.tailnet.ts.net",
+            evidence != "no-distro", true, evidence != "not-app-owned", "OpenClawGateway", true, 0, []));
+
+        var resolution = await resolver.ResolveAsync();
+
+        Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
+        Assert.Null(resolution.RecoveryTarget);
+        Assert.Equal(1, detects());
+        Assert.Equal(0, reads);
     }
 
     [Fact]
@@ -604,7 +628,7 @@ public sealed class LocalAiOnboardingTests
 
         Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
         Assert.Null(resolution.RecoveryTarget);
-        Assert.Equal(0, detects());
+        Assert.Equal(1, detects());
     }
 
     [Theory]
@@ -1013,7 +1037,8 @@ public sealed class LocalAiOnboardingTests
         GatewayRegistry registry,
         string directory,
         Func<string, CancellationToken, Task<int?>> readPort,
-        out Func<int> detects)
+        out Func<int> detects,
+        ExistingConfigDetector.ExistingConfig? existing = null)
     {
         var inspections = 0;
         detects = () => inspections;
@@ -1021,7 +1046,7 @@ public sealed class LocalAiOnboardingTests
             (_, _) =>
             {
                 inspections++;
-                return new(true, "managed", "wss://gateway.tailnet.ts.net", true, true, true, "OpenClawGateway", true, 0, []);
+                return existing ?? new(true, "managed", "wss://gateway.tailnet.ts.net", true, true, true, "OpenClawGateway", true, 0, []);
             },
             readPort);
     }

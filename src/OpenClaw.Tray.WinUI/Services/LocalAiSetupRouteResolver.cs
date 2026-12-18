@@ -24,10 +24,16 @@ internal sealed class LocalAiSetupRouteResolver(
         var distro = owners.Count == 1
             ? GatewayRecordEditing.ResolveManagedDistroName(owners[0])!.Trim() : defaultDistroName;
         var ownerId = owners.Count == 1 ? owners[0].Id : null;
+        var existing = await Task.Run(() => detectExisting is null
+            ? ExistingConfigDetector.Detect(dataDir, distro, localDataDir, ownerId)
+            : detectExisting(distro, ownerId), ct).WaitAsync(ct);
         string? managedTailscaleAdministrationUrl = null;
         if (owners.Count == 1 &&
             GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
         {
+            // Run nothing inside the distro until it is proven app-owned for this gateway.
+            if (!LocalAiRecoveryPolicy.OwnsExistingGateway(existing, ownerId!, distro))
+                return new(LocalAiSetupRoute.Blocked);
             var proven = readManagedListenerPort is null
                 ? await ManagedGatewayListenerPort.TryReadAsync(distro, ct).WaitAsync(ct)
                 : await readManagedListenerPort(distro, ct).WaitAsync(ct);
@@ -39,11 +45,7 @@ internal sealed class LocalAiSetupRouteResolver(
                     owners[0], managedTailscaleAdministrationUrl))
                 return new(LocalAiSetupRoute.Blocked);
         }
-        var existing = await Task.Run(() => detectExisting is null
-            ? ExistingConfigDetector.Detect(dataDir, distro, localDataDir, ownerId)
-            : detectExisting(distro, ownerId), ct).WaitAsync(ct);
-        if (owners.Count == 1 &&
-            managedTailscaleAdministrationUrl is null &&
+        else if (owners.Count == 1 &&
             !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(owners[0].Url, existing.LocalGatewayUrl))
             return new(LocalAiSetupRoute.Blocked);
         LocalAiResolvedInstall? install = null;
