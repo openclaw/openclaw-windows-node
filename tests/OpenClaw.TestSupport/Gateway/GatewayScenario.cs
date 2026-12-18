@@ -148,7 +148,7 @@ public sealed partial class GatewayScenario
             .Concat(cronJobs is null ? [] : inboxFeed is null ? CronMethods : ["cron.list", "cron.status", "cron.get", "cron.runs"])
             .Concat(inboxFeed is null ? [] : ["exec.approval.list", "models.authStatus"])
             .Concat(inboxFeed is not null && allowChatSend ? ["chat.send"] : [])
-            .Concat(allowSessionMutations ? ["sessions.create", "sessions.patch", "sessions.delete"] : [])
+            .Concat(allowSessionMutations ? ["sessions.create", "sessions.patch", "sessions.delete", "sessions.reset"] : [])
             .Concat(hubMethods ?? [])
             .Concat(taskSuggestions is null ? [] : FixtureTaskSuggestions.Methods)
             .Concat(taskSuggestions is not null && allowChatSend ? ["chat.send", "chat.abort"] : [])
@@ -636,6 +636,12 @@ public sealed partial class GatewayScenario
             return _chatRuns.TryGetValue(runId, out var owner) && owner == sessionKey;
     }
 
+    internal string[] ChatRunIds(string sessionKey)
+    {
+        lock (_chatRuns)
+            return _chatRuns.Where(pair => pair.Value == sessionKey).Select(pair => pair.Key).ToArray();
+    }
+
     internal object Respond(string method, JsonElement parameters, Func<string, bool>? containsModelSession = null)
     {
         if (TaskSuggestions is not null && FixtureTaskSuggestions.Methods.Contains(method, StringComparer.Ordinal))
@@ -725,6 +731,13 @@ public sealed partial class GatewayScenario
             return CreateConversation(parameters);
         if (_allowSessionMutations && method is "sessions.patch" or "sessions.delete")
             return MutateSession(method, parameters);
+        if (_allowSessionMutations && method == "sessions.reset")
+        {
+            var key = RequiredString(parameters, "key");
+            if (!ContainsSession(key))
+                throw new FixtureRequestException("INVALID_PARAMS", "Unknown fixture session.");
+            return new { ok = true, key };
+        }
         if (_allowChatSend && method == "chat.send")
         {
             var sessionKey = RequiredString(parameters, "sessionKey");
