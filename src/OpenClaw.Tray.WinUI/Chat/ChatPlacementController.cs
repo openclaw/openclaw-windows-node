@@ -69,6 +69,7 @@ internal sealed class ChatPlacementController(
         internal ChatPlacementSelection Selection = selection;
         internal bool Dirty = true;
         internal bool Preparing;
+        internal bool RemovedDuringPreparation;
         internal bool OutcomeUncertain;
         internal ChatPlacementError? Error;
         internal ChatDraft? Draft = draft;
@@ -145,7 +146,41 @@ internal sealed class ChatPlacementController(
     internal void MarkCreatedSession(string sessionKey)
     {
         if (string.IsNullOrWhiteSpace(sessionKey)) return;
-        lock (_gate) _knownCreatedSessionKeys.Add(sessionKey);
+        bool shownDraftCreated;
+        lock (_gate)
+            shownDraftCreated = MarkCreatedSessionLocked(sessionKey);
+        // The shown draft has its Gateway session now. The composer declares it by that key and stops reporting it
+        // as a new chat, also while the history or the model update before its first message is pending.
+        if (shownDraftCreated)
+            Notify();
+    }
+
+    private bool MarkCreatedSessionLocked(string sessionKey) =>
+        _knownCreatedSessionKeys.Add(sessionKey) && _draft?.GatewaySessionKey == sessionKey;
+
+    internal void MarkSessionRemoved(string sessionKey, ChatDraft? draft)
+    {
+        bool shownDraft;
+        lock (_gate)
+        {
+            _knownCreatedSessionKeys.Remove(sessionKey);
+            if (draft is null) return;
+            if (draft.Key == sessionKey)
+            {
+                draft.ForgetPlacementSession();
+                foreach (var intent in _intents.Values)
+                {
+                    if (!ReferenceEquals(intent.Draft, draft)) continue;
+                    intent.Dirty = true;
+                    intent.RemovedDuringPreparation = intent.Preparing;
+                }
+            }
+            shownDraft = ReferenceEquals(_draft, draft);
+        }
+        // The shown draft's Gateway session was removed; the draft keeps its text and creates a session again on the
+        // next send. The composer stops declaring the removed session and reports the draft as a new chat again.
+        if (shownDraft)
+            Notify();
     }
 
     internal bool IsKnownCreatedSession(string sessionKey)
@@ -533,6 +568,7 @@ internal sealed class ChatPlacementController(
             intent = currentIntent;
             intent.Selection = selection;
             intent.Preparing = true;
+            intent.RemovedDuringPreparation = false;
             intent.Error = null;
             PersistIntent(intent);
             operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _scopeCancellation.Token);
@@ -542,15 +578,30 @@ internal sealed class ChatPlacementController(
         var preparationConfirmed = false;
         try
         {
+            // A placement on another machine is dispatched after the Gateway created the session, which can take a
+            // while; the composer declares the created session meanwhile.
             await gateway.PrepareAsync(threadId, agent, selection, epoch, operation.Token,
-                token => WaitForCurrentHistoryAsync(generation, epoch, token)).ConfigureAwait(false);
-            draft?.RememberGatewaySessionKey(threadId);
-            lock (_gate) _knownCreatedSessionKeys.Add(threadId);
-            preparationConfirmed = true;
+                token => WaitForCurrentHistoryAsync(generation, epoch, token),
+                sessionCreated: () =>
+                {
+                    lock (_gate)
+                    {
+                        if (intent.RemovedDuringPreparation) return;
+                        draft?.MarkPlacementSessionCreated();
+                    }
+                    Notify();
+                }).ConfigureAwait(false);
+            bool shownDraftCreated;
             lock (_gate)
             {
+                if (intent.RemovedDuringPreparation) return false;
+                draft?.RememberGatewaySessionKey(threadId);
+                preparationConfirmed = true;
                 ConfirmIntent(intent);
+                shownDraftCreated = MarkCreatedSessionLocked(threadId);
             }
+            if (shownDraftCreated)
+                Notify();
             try
             {
                 await WaitForCurrentHistoryAsync(generation, epoch, operation.Token).ConfigureAwait(false);

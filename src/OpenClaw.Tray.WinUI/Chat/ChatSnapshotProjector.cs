@@ -142,6 +142,7 @@ internal static class ChatSnapshotProjector
         {
             Id = session.Key ?? string.Empty,
             Title = title,
+            IsGatewayListed = session.IsGatewayListed,
             AgentId = display.AgentId,
             ParentSessionKey = session.ParentSessionKey,
             CurrentActivity = session.HasActiveRun == true
