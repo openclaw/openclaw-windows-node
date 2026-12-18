@@ -345,9 +345,10 @@ public sealed partial class LocalAiPortLifecycleTests
     // Inkling 2 Mini's preset carries NVIDIA's recipe flags; backend-sampling and image-max-tokens
     // are written only for recipes that set them.
     [Theory]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 65536, 512, "256")]
-    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 131072, 256, null)]
-    public void Inkling2MiniPreset_UsesTheRecipeLaunchSettings(string modelId, int context, int batch, string? imageMaxTokens)
+    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 65536, 512, 512, 4, "256")]
+    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 131072, 256, 256, 1, null)]
+    public void Inkling2MiniPreset_UsesTheRecipeLaunchSettings(
+        string modelId, int context, int batch, int microBatch, int checkpoints, string? imageMaxTokens)
     {
         string[] preset = BuildPreset(modelId, context, out LocalAiResolvedInstall install);
 
@@ -356,9 +357,9 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.Contains("cache-type-k = q8_0", preset);
         Assert.Contains("cache-type-v = q8_0", preset);
         Assert.Contains($"batch-size = {batch}", preset);
-        Assert.Contains("ubatch-size = 256", preset);
+        Assert.Contains($"ubatch-size = {microBatch}", preset);
         Assert.Contains("cache-ram = 0", preset);
-        Assert.Contains("ctx-checkpoints = 1", preset);
+        Assert.Contains($"ctx-checkpoints = {checkpoints}", preset);
         Assert.Contains("backend-sampling = true", preset);
         if (imageMaxTokens is null)
             Assert.DoesNotContain(preset, line => line.StartsWith("image-max-tokens", StringComparison.Ordinal));

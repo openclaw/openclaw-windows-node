@@ -191,13 +191,15 @@ projector, three draft tokens and backend sampling:
 
 Thinking Machines' Inkling 2 Mini is cataloged in two quantizations. Each
 follows an NVIDIA RTX Spark llama.cpp recipe from
-`NVIDIA/local-ai-inference-recipes` release v0.77 (commit `2897ff7d`), under
+`NVIDIA/local-ai-inference-recipes`, under
 `models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/`:
+UD-IQ3_XXS from release v0.78 (commit `9ba35fd7`) and UD-Q4_K_XL from release
+v0.77 (commit `2897ff7d`).
 
 | Model | Recipe | Where it is offered |
 | --- | --- | --- |
-| Inkling 2 Mini (UD-IQ3_XXS) | [`16gb/iq3-xxs/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/16gb/iq3-xxs/vision-base/recipe.yaml) | The default on the 32 GB RTX Spark and on discrete GPUs too small for UD-Q4_K_XL and the Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). Other models that qualify there stay in the list. |
-| Inkling 2 Mini (UD-Q4_K_XL) | [`24gb/q4-k-xl/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/24gb/q4-k-xl/vision-base/recipe.yaml) | The default on 24 GB discrete GPUs (such as the RTX 4090), which cannot hold Qwen4 35B-A3B; Qwen3.8 27B, their earlier default, and the other models that qualify stay in the list. An additional choice on larger discrete GPUs and 48 GB or larger RTX Spark, where Qwen4 35B-A3B stays the default. |
+| Inkling 2 Mini (UD-IQ3_XXS) | [`16gb/iq3-xxs/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/9ba35fd7c76e1fcd09456fdd51e3ee9cd85f2e85/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/16gb/iq3-xxs/vision-base/recipe.yaml) (v0.78) | The default on the 32 GB RTX Spark and on discrete GPUs too small for UD-Q4_K_XL and the Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). Other models that qualify there stay in the list. |
+| Inkling 2 Mini (UD-Q4_K_XL) | [`24gb/q4-k-xl/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/24gb/q4-k-xl/vision-base/recipe.yaml) (v0.77) | The default on 24 GB discrete GPUs (such as the RTX 4090), which cannot hold Qwen4 35B-A3B; Qwen3.8 27B, their earlier default, and the other models that qualify stay in the list. An additional choice on larger discrete GPUs and 48 GB or larger RTX Spark, where Qwen4 35B-A3B stays the default. |
 
 Adding Inkling removes no model from the list: every model that qualifies on a
 PC stays a choice. The list shows one Inkling 2 Mini choice per PC where it can:
@@ -214,13 +216,14 @@ whose download fits; the 32 GB RTX Spark reports the disk shortage. A PC that
 already has a qualifying model installed keeps it when setup runs again: a 24 GB
 GPU set up with Qwen3.8 27B before Inkling became its default keeps Qwen3.8 27B.
 
-The launch settings follow the recipes: batch 512 and microbatch 256 for
-UD-IQ3_XXS, batch and microbatch 256 for UD-Q4_K_XL, no saved-prompt cache,
+The launch settings follow the recipes: batch and microbatch 512 for
+UD-IQ3_XXS (its recipe sets no microbatch, so llama-server's default of 512
+applies), batch and microbatch 256 for UD-Q4_K_XL, no saved-prompt cache,
 backend sampling, and temperature 1 with top-p 1, top-k 0 and min-p 0.
-UD-IQ3_XXS also limits each image to 256 tokens and keeps one context
-checkpoint. The UD-Q4_K_XL recipe passes no checkpoint setting, which would
+UD-IQ3_XXS also limits each image to 256 tokens and keeps four context
+checkpoints. The UD-Q4_K_XL recipe passes no checkpoint setting, which would
 mean llama-server's default of 32 checkpoints held in system memory, so
-Companion gives it the same single checkpoint. Companion's own fixed settings
+Companion gives it a single checkpoint. Companion's own fixed settings
 (all layers on the GPU, flash attention, no automatic fitting and the output
 token limit) apply to every managed model.
 
