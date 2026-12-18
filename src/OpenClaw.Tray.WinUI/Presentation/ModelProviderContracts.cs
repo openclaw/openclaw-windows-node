@@ -6,6 +6,7 @@
 //   await gateway.AddCustomProviderAsync(draft);
 // </summary>
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -70,6 +71,12 @@ internal interface IModelProviderGatewayService
     IModelProviderLogin BeginLogin();
 }
 
+/// <summary>Lists model IDs an OpenAI-compatible endpoint advertises at <c>GET {baseUrl}/models</c>. Read-only; never calls the Gateway.</summary>
+internal interface ICustomEndpointModelLister
+{
+    Task<IReadOnlyList<string>> ListModelIdsAsync(Uri baseUrl, string? apiKey, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// One <c>models.authLogin</c> wizard session, bound to the Gateway, client and authenticated
 /// connection epoch it started on. Each request rechecks the binding and is sent only on the
@@ -98,7 +105,8 @@ internal sealed class ModelProviderConnectionChangedException : InvalidOperation
 internal static partial class ModelProviderWire
 {
     public const string OpenAiCompletionsApi = "openai-completions";
-    public static readonly string[] CustomApis = [OpenAiCompletionsApi, "openai-responses", "anthropic-messages"];
+    public const string AnthropicMessagesApi = "anthropic-messages";
+    public static readonly string[] CustomApis = [OpenAiCompletionsApi, "openai-responses", AnthropicMessagesApi];
     public const string LocalAiProviderId = "llamacpp";
     // Mirrors the Gateway's own custom-provider defaults (onboard-custom-config.ts).
     public const int CustomContextWindowTokens = 128_000;
@@ -161,18 +169,53 @@ internal static partial class ModelProviderWire
         if (string.Equals(draft.ProviderId, LocalAiProviderId, StringComparison.OrdinalIgnoreCase) ||
             reservedProviderIds.Any(id => string.Equals(id, draft.ProviderId, StringComparison.OrdinalIgnoreCase)))
             return CustomProviderValidationError.ProviderIdReserved;
-        if (!Uri.TryCreate(draft.BaseUrl.Trim(), UriKind.Absolute, out Uri? baseUrl) ||
-            baseUrl.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(baseUrl.UserInfo))
+        if (!TryParseBaseUrl(draft.BaseUrl, out _))
             return CustomProviderValidationError.InvalidBaseUrl;
         // The Gateway only accepts auth: "none" with the Chat Completions adapter.
         if (draft.ApiKey is null && draft.Api != OpenAiCompletionsApi)
             return CustomProviderValidationError.ApiKeyRequired;
         if (draft.ModelIds.Count == 0)
             return CustomProviderValidationError.MissingModels;
-        if (draft.ModelIds.Any(id => id.Length > MaxModelIdLength || id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))))
+        if (draft.ModelIds.Any(id => !IsValidModelId(id)))
             return CustomProviderValidationError.InvalidModelId;
         return CustomProviderValidationError.None;
     }
+
+    /// <summary>Parses an absolute http(s) base URL without embedded credentials.</summary>
+    public static bool TryParseBaseUrl(string? text, [NotNullWhen(true)] out Uri? baseUrl)
+    {
+        if (Uri.TryCreate(text?.Trim(), UriKind.Absolute, out Uri? parsed) &&
+            parsed.Scheme is "http" or "https" && string.IsNullOrEmpty(parsed.UserInfo))
+        {
+            baseUrl = parsed;
+            return true;
+        }
+        baseUrl = null;
+        return false;
+    }
+
+    /// <summary>The OpenAI-compatible model list endpoint under a provider base URL.</summary>
+    public static Uri BuildModelListUri(Uri baseUrl) =>
+        new UriBuilder(baseUrl) { Path = baseUrl.AbsolutePath.TrimEnd('/') + "/models" }.Uri;
+
+    /// <summary>Reads distinct usable model IDs from an OpenAI <c>{"data":[{"id":...}]}</c> model list.</summary>
+    public static IReadOnlyList<string> ParseModelListIds(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object ||
+            !payload.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("The endpoint response is not an OpenAI model list.");
+        var ids = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement model in data.EnumerateArray())
+        {
+            if (ReadString(model, "id") is { } raw && raw.Trim() is var id && IsValidModelId(id) && seen.Add(id))
+                ids.Add(id);
+        }
+        return ids;
+    }
+
+    private static bool IsValidModelId(string id) =>
+        id.Length <= MaxModelIdLength && !id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
 
     /// <summary>Returns whether the Gateway config already defines the provider identifier.</summary>
     public static bool ProviderExists(JsonElement config, string providerId) =>

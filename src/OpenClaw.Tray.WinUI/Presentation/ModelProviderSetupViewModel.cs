@@ -16,6 +16,8 @@ namespace OpenClawTray.Presentation;
 
 internal enum ModelProviderCatalogState { Unavailable, Loading, Ready, Empty, Failed }
 
+internal enum CustomModelDiscoveryState { Idle, Loading, Found, Empty, Failed }
+
 internal enum ModelProviderStatus
 {
     None,
@@ -47,18 +49,23 @@ internal sealed class ModelProviderSetupViewModel : INotifyPropertyChanged
         ["note", "text", "select", "multiselect", "confirm", "progress", "action"];
 
     private readonly IModelProviderGatewayService _service;
+    private readonly ICustomEndpointModelLister _modelLister;
     private readonly Func<IEnumerable<string>> _knownProviderIds;
     private readonly TimeSpan _loginPollInterval;
     private readonly Stopwatch _loginClock = new();
     private long _catalogGeneration;
     private IModelProviderLogin? _login;
+    private CancellationTokenSource? _discoveryCts;
+    private string? _discoveryKey;
 
     public ModelProviderSetupViewModel(
         IModelProviderGatewayService service,
+        ICustomEndpointModelLister modelLister,
         Func<IEnumerable<string>> knownProviderIds,
         TimeSpan loginPollInterval)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
+        _modelLister = modelLister ?? throw new ArgumentNullException(nameof(modelLister));
         _knownProviderIds = knownProviderIds ?? throw new ArgumentNullException(nameof(knownProviderIds));
         _loginPollInterval = loginPollInterval;
     }
@@ -115,6 +122,10 @@ internal sealed class ModelProviderSetupViewModel : INotifyPropertyChanged
     public string? StatusDetail { get; private set; }
     public CustomProviderValidationError ValidationError { get; private set; }
 
+    /// <summary>Outcome of the latest custom endpoint model listing.</summary>
+    public CustomModelDiscoveryState ModelDiscovery { get; private set; }
+    public int DiscoveredModelCount { get; private set; }
+
     public bool CanSaveApiKey => !IsBusy && !LoginActive && Capabilities.CanSetApiKey &&
         SelectedProvider is { ApiKeySupported: true };
     public bool CanStartLogin => !IsBusy && !LoginActive && Capabilities.CanSignIn &&
@@ -157,9 +168,10 @@ internal sealed class ModelProviderSetupViewModel : INotifyPropertyChanged
             _ = LoadCatalogAsync();
     }
 
-    /// <summary>Best-effort cancellation of an in-flight sign-in when the page goes away.</summary>
+    /// <summary>Best-effort cancellation of an in-flight sign-in and model listing when the page goes away.</summary>
     public void Deactivate()
     {
+        ResetDiscovery();
         if (_login is not null)
             _ = CancelLoginQuietlyAsync();
     }
@@ -257,6 +269,7 @@ internal sealed class ModelProviderSetupViewModel : INotifyPropertyChanged
         {
             await _service.AddCustomProviderAsync(draft);
             SetStatus(ModelProviderStatus.CustomProviderAdded, draft.ProviderId, null);
+            ResetDiscovery();
             return true;
         }
         catch (ModelProviderValidationException ex)
@@ -274,6 +287,67 @@ internal sealed class ModelProviderSetupViewModel : INotifyPropertyChanged
             IsBusy = false;
             Notify();
         }
+    }
+
+    /// <summary>
+    /// Lists the endpoint's advertised model IDs for pre-filling the custom form. Returns null when nothing
+    /// should be filled: unsupported API, invalid URL, unchanged endpoint, empty list, failure, or a superseded request.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> DiscoverCustomModelsAsync(string baseUrl, string api, string? apiKey)
+    {
+        string? key = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
+        // The Gateway's own custom-endpoint wizard skips discovery for Anthropic Messages too.
+        if (api == ModelProviderWire.AnthropicMessagesApi || !ModelProviderWire.TryParseBaseUrl(baseUrl, out Uri? uri))
+        {
+            ResetDiscovery();
+            return null;
+        }
+        string discoveryKey = uri.AbsoluteUri + "\n" + (key ?? string.Empty);
+        if (discoveryKey == _discoveryKey)
+            return null;
+
+        _discoveryCts?.Cancel();
+        var cts = _discoveryCts = new CancellationTokenSource();
+        _discoveryKey = discoveryKey;
+        ModelDiscovery = CustomModelDiscoveryState.Loading;
+        DiscoveredModelCount = 0;
+        Notify();
+        try
+        {
+            IReadOnlyList<string> ids = await _modelLister.ListModelIdsAsync(uri, key, cts.Token);
+            if (!ReferenceEquals(cts, _discoveryCts))
+                return null;
+            ModelDiscovery = ids.Count == 0 ? CustomModelDiscoveryState.Empty : CustomModelDiscoveryState.Found;
+            DiscoveredModelCount = ids.Count;
+            Notify();
+            return ids.Count == 0 ? null : ids;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TimeoutException or JsonException or InvalidDataException)
+        {
+            if (!ReferenceEquals(cts, _discoveryCts))
+                return null;
+            ModelDiscovery = CustomModelDiscoveryState.Failed;
+            // A later focus change retries the same endpoint.
+            _discoveryKey = null;
+            Notify();
+            return null;
+        }
+    }
+
+    private void ResetDiscovery()
+    {
+        _discoveryCts?.Cancel();
+        _discoveryCts = null;
+        _discoveryKey = null;
+        if (ModelDiscovery == CustomModelDiscoveryState.Idle && DiscoveredModelCount == 0)
+            return;
+        ModelDiscovery = CustomModelDiscoveryState.Idle;
+        DiscoveredModelCount = 0;
+        Notify();
     }
 
     /// <summary>Starts the selected provider's connection-bound Gateway sign-in session.</summary>
