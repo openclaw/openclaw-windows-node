@@ -396,11 +396,6 @@ public class WindowsNodeClientTests
         }
     }
 
-    /// <summary>
-    /// Regression test: when hello-ok includes auth.deviceToken, PairingStatusChanged must
-    /// fire exactly once — not twice (once from the token block and again from the DeviceToken
-    /// fallback check that follows it).
-    /// </summary>
     [Fact]
     public async Task GatewayDeadline_ReportsMcpTimeoutWithoutClaimingTheToolStopped()
     {
@@ -449,7 +444,7 @@ public class WindowsNodeClientTests
     }
 
     [Fact]
-    public async Task StalledMcpResultEndsDeliveryWithoutAbortingTheTransport()
+    public async Task StalledMcpResultStopsWaitingAtTheGatewayDeadline()
     {
         using var root = new TempDirectory();
         using var client = new PendingCatalogClient(root.Path, "node.invoke.result");
@@ -473,6 +468,58 @@ public class WindowsNodeClientTests
         }
     }
 
+    [Fact]
+    public async Task McpResultsWithoutDeadlinesReleaseSlotsWhileALongerDeliveryRemainsPending()
+    {
+        using var root = new TempDirectory();
+        using var client = new PendingCatalogClient(root.Path, "node.invoke.result");
+        client.RegisterCapability(new MockCapability("mcp", "mcp.tools.call.v1"));
+        var next = new MockCapability("mock", "mock.ping");
+        client.RegisterCapability(next);
+        var fallbackDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var longDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var outcomes = new ConcurrentQueue<NodeToolErrorCategory>();
+        var remaining = 7;
+        client.ToolTelemetryCompleted += (_, result) => outcomes.Enqueue(result.ErrorCategory);
+        client.InvokeCompleted += (_, result) =>
+        {
+            if (result.RequestId == "long")
+                longDone.TrySetResult();
+            else if (Interlocked.Decrement(ref remaining) == 0)
+                fallbackDone.TrySetResult();
+        };
+        try
+        {
+            await InvokeProcessMessageAsync(client, """
+                {"type":"event","event":"node.invoke.request",
+                 "payload":{"id":"long","command":"mcp.tools.call.v1","timeoutMs":60000,"args":{}}}
+                """);
+            await client.Sending.Task.WaitAsync(StepTimeout);
+            for (var i = 0; i < 7; i++)
+                await InvokeProcessMessageAsync(client, $$"""
+                    {"type":"event","event":"node.invoke.request",
+                     "payload":{"id":"fallback-{{i}}","command":"mcp.tools.call.v1","args":{} } }
+                    """);
+
+            await fallbackDone.Task.WaitAsync(StepTimeout);
+            Assert.False(longDone.Task.IsCompleted);
+            Assert.Equal(7, outcomes.Count);
+            Assert.All(outcomes, category => Assert.Equal(NodeToolErrorCategory.TransportFailure, category));
+            client.Written.SetResult(true);
+            await longDone.Task.WaitAsync(StepTimeout);
+            Assert.Equal(NodeToolErrorCategory.None, outcomes.Last());
+            await InvokeProcessMessageAsync(client, """
+                {"type":"event","event":"node.invoke.request",
+                 "payload":{"id":"ninth","command":"mock.ping","args":{}}}
+                """);
+            await next.ExecutedTask.WaitAsync(StepTimeout);
+        }
+        finally
+        {
+            client.Written.TrySetResult(true);
+        }
+    }
+
     private sealed class PendingCatalogClient(string path, string method = "node.pluginTools.update")
         : WindowsNodeClient("ws://localhost:18789", "fixture", path)
     {
@@ -489,6 +536,11 @@ public class WindowsNodeClientTests
         }
     }
 
+    /// <summary>
+    /// Regression test: when hello-ok includes auth.deviceToken, PairingStatusChanged must
+    /// fire exactly once — not twice (once from the token block and again from the DeviceToken
+    /// fallback check that follows it).
+    /// </summary>
     [Fact]
     public void HandleResponse_HelloOkWithDeviceToken_FiresPairingChangedExactlyOnce()
     {

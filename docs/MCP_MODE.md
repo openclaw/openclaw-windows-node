@@ -549,10 +549,13 @@ Server names are at most 31 characters. Published names must be unique and
 fit in 64 characters including the separator. Only HTTP on `127.0.0.1` is
 supported. Redirects, proxies, URL credentials, query strings and fragments
 are disabled. Each call opens a fresh session. Stateful tools are unsupported.
-Discovery has a shared 15-second budget. Calls have a 120-second limit and
-respect earlier node cancellation. Disconnect invalidates the catalog.
-If a call times out after dispatch, check the server before retrying. The tool
-may already have run. A delivered MCP result can contain `isError: true`;
+Discovery has a shared 15-second budget. Tool execution has a 120-second
+limit and respects earlier node cancellation. Disconnect invalidates the catalog.
+Result delivery uses the time left on the node invocation deadline. Without
+a deadline, or when reporting a timeout or cancellation, the node waits up
+to five seconds to send the reply. If a call times out or the reply is lost
+after dispatch, check the server before retrying. The tool may already have
+run. A delivered MCP result can contain `isError: true`;
 the Gateway receives the result and Windows records the tool failure.
 
 Protect the directory from other writers. DPAPI protects the stored credential

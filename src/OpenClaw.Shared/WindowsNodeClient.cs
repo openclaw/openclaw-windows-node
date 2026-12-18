@@ -642,7 +642,7 @@ public class WindowsNodeClient : WebSocketClientBase
         }
 
         var generation = CurrentConnectionGeneration;
-        var deadline = CreateInvocationDeadline(payload, invocation!.Token);
+        var deadline = CreateInvocationDeadline(payload, invocation!.Token, out var hasDeadline);
         GatewayFileInvocation? fileInvocation = null;
         if (NeedsFileChannel(command, args))
         {
@@ -676,11 +676,12 @@ public class WindowsNodeClient : WebSocketClientBase
                     response.Payload,
                     response.Error,
                     response.ErrorCode, generation, FileCommandParser.Commands.Contains(command),
-                    mcpSendWait: mcpCommand ? (response.ErrorCode == "TIMEOUT" ? CancellationToken : deadline.Token) : null) : Task.CompletedTask,
+                    mcpCommand: mcpCommand,
+                    mcpDeadline: hasDeadline && response.ErrorCode != "TIMEOUT" ? deadline.Token : null) : Task.CompletedTask,
                 error => IsCurrentConnectionGeneration(generation) ? SendNodeInvokeResultAsync(requestId, false, null, error,
                     errorCode: FileCommandParser.Commands.Contains(command) ? "INVALID_REQUEST" : null,
                     generation: generation, fileCommand: FileCommandParser.Commands.Contains(command),
-                    mcpSendWait: mcpCommand ? CancellationToken : null) : Task.CompletedTask,
+                    mcpCommand: mcpCommand) : Task.CompletedTask,
                 invocation!, deadline.Token);
             }
             finally
@@ -703,13 +704,17 @@ public class WindowsNodeClient : WebSocketClientBase
             (command == "file.fetch" && args.TryGetProperty("transport", out var transport) &&
                 transport.ValueKind == JsonValueKind.String && transport.GetString() == "binary"));
 
-    private static CancellationTokenSource CreateInvocationDeadline(JsonElement payload, CancellationToken ct)
+    private static CancellationTokenSource CreateInvocationDeadline(JsonElement payload, CancellationToken ct, out bool hasDeadline)
     {
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        hasDeadline = false;
         if (payload.TryGetProperty("timeoutMs", out var value) && value.ValueKind == JsonValueKind.Number &&
             value.TryGetDouble(out var ms) && double.IsFinite(ms) && ms > 0 &&
             ms <= FileLimits.SafeInteger && Math.Truncate(ms) == ms)
+        {
             deadline.CancelAfter((int)Math.Min(ms, FileLimits.TransferTimeoutMs));
+            hasDeadline = true;
+        }
         return deadline;
     }
 
@@ -764,7 +769,8 @@ public class WindowsNodeClient : WebSocketClientBase
         string? errorCode = null,
         long? generation = null,
         bool fileCommand = false,
-        CancellationToken? mcpSendWait = null)
+        bool mcpCommand = false,
+        CancellationToken? mcpDeadline = null)
     {
         // Gateway expects: id (not requestId), nodeId, ok, payload (not result)
         var response = new
@@ -796,10 +802,11 @@ public class WindowsNodeClient : WebSocketClientBase
             return;
         }
         _logger.Info($"[NODE] Sending invoke result for {requestId}: ok={success}");
-        if (generation.HasValue && mcpSendWait is { } wait)
+        if (generation.HasValue && mcpCommand)
         {
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(wait);
-            budget.CancelAfter(ProgressAckTimeout);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(mcpDeadline ?? CancellationToken);
+            if (!mcpDeadline.HasValue)
+                budget.CancelAfter(ProgressAckTimeout);
             if (!await SendMcpFrameAsync(json, generation.Value, budget.Token))
                 throw new IOException("MCP result delivery was not confirmed.");
         }
