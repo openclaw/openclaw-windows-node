@@ -39,6 +39,8 @@ public sealed class Migration2LocalizationTests
         "安装程序会修复安装文件", "迁移仍须通过 Store 应用的兼容性检查")]
     [InlineData("zh-tw", "同一 Windows 使用者", "請勿先解除安裝 OpenClaw",
         "安裝程式會修復安裝檔案", "移轉仍須通過 Store 應用程式的相容性檢查")]
+    [InlineData("ru-ru", "того же пользователя Windows", "Не удаляйте OpenClaw заранее",
+        "Setup восстанавливает файлы установки", "Миграция всё равно должна пройти проверки совместимости")]
     public void InnoRepairGuidance_DisclosesInPlaceRecoveryAndHasADownloadAction(
         string locale, string sameUser, string keepInstalled,
         string repairScope, string compatibilityChecks)
@@ -90,6 +92,8 @@ public sealed class Migration2LocalizationTests
         "无需再次征求您的同意", "您的设置、网关、文件和模型将保留在原处")]
     [InlineData("zh-tw", "將開啟 Microsoft Store", "關閉此應用程式",
         "無需再次徵求您的同意", "您的設定、閘道、檔案和模型將保留在原處")]
+    [InlineData("ru-ru", "Открывается Microsoft Store", "это приложение может закрыться",
+        "без повторного запроса", "настройки, Gateway, файлы и модели останутся на месте")]
     public void InnoDialog_DisclosesSafetyBoundariesInEveryLocale(
         string locale, string storeOpens, string closesThisApp,
         string noRepeatedPrompt, string retainedData)
@@ -145,6 +149,9 @@ public sealed class Migration2LocalizationTests
     [InlineData("zh-tw", "設定、閘道、檔案和模型保留在原處", "安全關閉舊版應用程式", "檢查您的安裝和設定",
         "受保護的移轉記錄", "收到提示後，請手動解除安裝", "不會自動解除安裝任何應用程式",
         "驗證移除狀態後再啟動 Store 版本", "不會開始移轉", "如果驗證成功", "將無法正常啟動")]
+    [InlineData("ru-ru", "параметры, шлюз, файлы и модели на месте", "безопасно закроем предыдущее приложение", "проверим установку и настройки",
+        "защищённые записи миграции", "По запросу удалите его вручную", "Автоматически ничего не удаляется",
+        "проверяем удаление перед запуском версии из Store", "без запуска переноса", "Если проверка пройдёт успешно", "больше не сможет нормально запускаться")]
     public void StoreComposedConsent_DisclosesSafetyAtTheRelevantStep(
         string locale, string retainedData, string gracefulClose, string validation,
         string protectedRecords, string promptedManualRemoval, string noAutomaticUninstall,
@@ -181,6 +188,8 @@ public sealed class Migration2LocalizationTests
         "我们会在可以安全卸载时通知您", "卸载", "验证", "完成")]
     [InlineData("zh-tw", "系統匣選單", "暫時不要強制關閉或解除安裝該應用程式",
         "我們會在可以安全解除安裝時通知您", "解除安裝", "驗證", "完成")]
+    [InlineData("ru-ru", "меню в трее", "Пока не закрывайте принудительно и не удаляйте его",
+        "Мы сообщим, когда удаление будет безопасным", "удал", "провер", "заверш")]
     public void CloseStep_OnlyRequestsGracefulCloseAndRetry(
         string locale, string trayMenu, string noForcedExit, string waitForPermission,
         string uninstall, string verify, string finish)
@@ -208,6 +217,7 @@ public sealed class Migration2LocalizationTests
     [InlineData("pt-br", "Remover:", "Manter:", "Mantenha todos os outros aplicativos instalados")]
     [InlineData("zh-cn", "卸载：", "保留：", "保留所有其他应用")]
     [InlineData("zh-tw", "解除安裝：", "保留：", "保留所有其他應用程式")]
+    [InlineData("ru-ru", "Удалите:", "Оставьте:", "Все остальные приложения оставьте установленными")]
     public void NamedRemovalGuidance_IdentifiesOnlyTheSourceAndStoreApp(
         string locale, string remove, string keep, string leaveOthers)
     {
@@ -260,6 +270,10 @@ public sealed class Migration2LocalizationTests
         "已安裝的應用程式", "僅解除安裝舊版 OpenClaw Companion 應用程式", "請保留 Store 版本",
         "返回此處", "驗證移除狀態並完成移轉", "設定、閘道、檔案和模型將保留在原處",
         "請勿刪除移轉資料或執行閘道清理")]
+    [InlineData("ru-ru", "Ваша настройка проверена", "завершение миграции записано",
+        "Установленные приложения", "удалите только предыдущее приложение OpenClaw Companion", "Версию из Store сохраните",
+        "Вернитесь сюда", "проверить удаление и завершить", "настройки, gateway, файлы и модели останутся на месте",
+        "Не удаляйте данные миграции и не запускайте очистку Gateway")]
     public void RemovalStep_HasTwoOrderedActionsAfterValidationAndReceipt(
         string locale, string validated, string receipt, string installedApps,
         string onlyPreviousApp, string keepStore, string returnHere,
@@ -290,6 +304,7 @@ public sealed class Migration2LocalizationTests
     [InlineData("pt-br")]
     [InlineData("zh-cn")]
     [InlineData("zh-tw")]
+    [InlineData("ru-ru")]
     public void WizardHeadingsBodiesAndWarnings_ArePresentAndLocalized(string locale)
     {
         var resources = ReadResources(locale);
@@ -316,6 +331,7 @@ public sealed class Migration2LocalizationTests
     [InlineData("pt-br")]
     [InlineData("zh-cn")]
     [InlineData("zh-tw")]
+    [InlineData("ru-ru")]
     public void InnoPromotion_IsPresentAndLocalized(string locale)
     {
         var resources = ReadResources(locale);
@@ -377,6 +393,7 @@ public sealed class Migration2LocalizationTests
     [InlineData("pt-br")]
     [InlineData("zh-cn")]
     [InlineData("zh-tw")]
+    [InlineData("ru-ru")]
     public void DiscardAction_IsNamedInEveryLocale(string locale) =>
         Assert.False(string.IsNullOrWhiteSpace(ReadResources(locale)["Migration2_DiscardRecords"]));
 
