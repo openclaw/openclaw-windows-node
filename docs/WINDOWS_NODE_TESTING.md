@@ -232,7 +232,10 @@ These and failed writes appear only in the Companion log (`[file-policy]`), not
 in the UI. Each connection gets one
 attempt, including one that fails with an error; repeated state changes never
 replay a write, and the next connection (including a Gateway restart) tries
-again. On positively unsupported Windows, file commands run uncontained, so
+again. While the native setup completion window is open, its readiness proof is
+bound to the Gateway config revision, so Companion holds back its own write
+without settling the connection's attempt and writes once that window closes.
+On positively unsupported Windows, file commands run uncontained, so
 Companion writes no entry and the Gateway keeps its own deny-by-default policy.
 After a failed Sandbox availability probe nothing is written; Companion rechecks
 every 5 seconds, up to 12 times per connection, until a probe succeeds. `GatewayFileAccessPolicyTests`
