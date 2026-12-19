@@ -44,7 +44,8 @@ public sealed record LocalInferenceEligibilityResult(
     long RequiredSystemMemoryBytes = 0,
     long? DetectedSystemMemoryBytes = null,
     long RequiredDiskBytes = 0,
-    long? AvailableDiskBytes = null)
+    long? AvailableDiskBytes = null,
+    LocalAiDiskShortfall DiskShortfall = LocalAiDiskShortfall.None)
 {
     public bool CanInstall => Status is
         LocalInferenceEligibilityStatus.Eligible or
@@ -133,15 +134,24 @@ public static class LocalInferenceEligibility
         return Evaluate(hardware, LocalInferenceSelector.SelectCustom(hardware, model));
     }
 
-    /// <summary>The catalog models this PC can be offered, each with its selected plan.</summary>
-    public static IReadOnlyList<LocalInferencePlan> OfferedPlans(Func<string, LocalInferenceEligibilityResult> evaluate)
+    /// <summary>
+    /// The catalog models this PC can be offered, each with its selected plan: every model
+    /// that qualifies, narrowed by <see cref="LocalInferenceOfferPolicy"/>. A qualifying
+    /// <paramref name="configuredModelId"/> is always kept.
+    /// </summary>
+    public static IReadOnlyList<LocalInferencePlan> OfferedPlans(
+        HostHardwareInfo hardware,
+        Func<string, LocalInferenceEligibilityResult> evaluate,
+        string? configuredModelId = null)
     {
+        ArgumentNullException.ThrowIfNull(hardware);
         ArgumentNullException.ThrowIfNull(evaluate);
-        return LocalModelCatalog.Models
+        LocalInferencePlan[] qualifying = LocalModelCatalog.Models
             .Select(model => evaluate(model.Id))
             .Where(eligibility => eligibility.CanOffer && eligibility.Plan is not null)
             .Select(eligibility => eligibility.Plan!)
             .ToArray();
+        return LocalInferenceOfferPolicy.Apply(hardware, qualifying, configuredModelId);
     }
 
     /// <summary>
@@ -222,7 +232,8 @@ public static class LocalInferenceEligibility
             managedProfile.MinimumSystemMemoryBytes,
             hardware.TotalPhysicalMemoryBytes,
             installed ? 0 : managedProfile.RequiredDiskBytes(hardware),
-            hardware.LocalAiDiskSpace?.AvailableBytes);
+            installed ? hardware.LocalAiDiskSpace?.AvailableBytes : managedProfile.AvailableDiskBytes(hardware),
+            installed ? LocalAiDiskShortfall.None : managedProfile.DiskShortfall(hardware));
     }
 
     private static LocalInferenceEligibilityResult Unsupported(
