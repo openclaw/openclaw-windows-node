@@ -1506,6 +1506,7 @@ public sealed class NativeLocalAiLifecycleTests
         var window = TimeSpan.FromSeconds(15);
         fixture.Lifecycle.PublicationTime = clock;
         fixture.Lifecycle.CancelledPublicationDrain = window;
+        fixture.Lifecycle.AbandonedPublicationWindow = window;
         await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
         var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1678,6 +1679,53 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal([60_000, 15_000, 60_000, 15_000], fixture.Rpc.MutationTimeouts);
     }
 
+    [Fact]
+    public async Task CancelledPublicationAppliedAfterTheDrainStillBlocksWithdrawal()
+    {
+        // A publication can take longer than the withdrawal-sized drain to apply (about 15.5 s in
+        // measured runs). The owner stops waiting at the drain, but withdrawal must not read until the
+        // publication acknowledgement window after the write ends.
+        using var fixture = new Fixture();
+        var clock = new ManualClock();
+        fixture.Lifecycle.PublicationTime = clock;
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.WritePause = () =>
+        {
+            writing.SetResult();
+            return write.Task;
+        };
+        var disconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.DisconnectAfterWrite = (disconnect.Task, commit.Task);
+        using var owner = new CancellationTokenSource();
+        var publishing = fixture.Lifecycle.PublishAsync(fixture.Install, owner.Token);
+        await writing.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        write.SetResult();
+        var drainArmed = clock.NextTimer;
+        owner.Cancel();
+        await drainArmed.WaitAsync(TimeSpan.FromSeconds(20));
+        clock.Advance(LocalAiGatewayRpcConfigurationTransport.DefaultCancelledPublicationDrain);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publishing.WaitAsync(TimeSpan.FromSeconds(20)));
+
+        clock.Advance(TimeSpan.FromMilliseconds(500));
+        int reads = fixture.Rpc.Reads;
+        Assert.False(fixture.Lifecycle.UnresolvedPublication.IsCompleted);
+        Assert.False((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        Assert.Equal(reads, fixture.Rpc.Reads);
+        commit.SetResult();
+        await fixture.Rpc.LateCommit!.WaitAsync(TimeSpan.FromSeconds(20));
+        disconnect.SetResult();
+        Assert.True(fixture.Store.Load()!.Pending);
+
+        clock.Advance(LocalAiGatewayRpcConfigurationTransport.DefaultAbandonedPublicationWindow);
+        await fixture.Lifecycle.UnresolvedPublication.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(fixture.Model, fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+    }
     [Fact]
     public async Task LandedWithdrawalWithLostReplyCanBeConfirmedAndReleased()
     {

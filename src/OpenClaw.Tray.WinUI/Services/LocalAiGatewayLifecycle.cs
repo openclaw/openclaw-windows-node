@@ -103,6 +103,8 @@ internal sealed class LocalAiGatewayLifecycle(
     internal Task UnresolvedPublication => Volatile.Read(ref _unresolvedPublication) ?? Task.CompletedTask;
     internal TimeSpan CancelledPublicationDrain { get; set; } =
         LocalAiGatewayRpcConfigurationTransport.DefaultCancelledPublicationDrain;
+    internal TimeSpan AbandonedPublicationWindow { get; set; } =
+        LocalAiGatewayRpcConfigurationTransport.DefaultAbandonedPublicationWindow;
     internal TimeProvider PublicationTime { get; set; } = TimeProvider.System;
     private sealed record EndpointRecovery(string GatewayId, string ModelRef, Uri Endpoint, string ConfigHash);
     private EndpointRecovery? _endpointRecovery;
@@ -815,6 +817,7 @@ internal sealed class LocalAiGatewayLifecycle(
             var routeWrites = new LocalAiGatewayRpcConfigurationTransport(target, transport)
             {
                 CancelledPublicationDrain = CancelledPublicationDrain,
+                AbandonedPublicationWindow = AbandonedPublicationWindow,
                 Time = PublicationTime,
             };
             var guarded = new JournaledTransport(routeWrites, _store, binding,

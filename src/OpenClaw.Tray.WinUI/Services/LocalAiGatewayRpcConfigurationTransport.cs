@@ -34,6 +34,9 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
     private readonly GatewayAiSetupRoute _owner;
     private readonly long _generation;
     internal static readonly TimeSpan DefaultCancelledPublicationDrain = TimeSpan.FromMilliseconds(RequestTimeoutMs);
+    // The Gateway can apply and acknowledge a publication after the cancelled owner stops waiting,
+    // as late as a normal publication reply, so the barrier lasts the publication acknowledgement window.
+    internal static readonly TimeSpan DefaultAbandonedPublicationWindow = TimeSpan.FromMilliseconds(PublicationTimeoutMs);
     public string? LastConfirmedHash { get; private set; }
     public Action? BeforeMutationDispatch { get; set; }
     /// <summary>
@@ -43,6 +46,7 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
     /// </summary>
     public Task? UnresolvedPublication { get; private set; }
     internal TimeSpan CancelledPublicationDrain { get; set; } = DefaultCancelledPublicationDrain;
+    internal TimeSpan AbandonedPublicationWindow { get; set; } = DefaultAbandonedPublicationWindow;
     internal TimeProvider Time { get; set; } = TimeProvider.System;
 
     public LocalAiGatewayRpcConfigurationTransport(
@@ -206,8 +210,8 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
         }
     }
 
-    // The same bound a written frame gets above, measured from its write, so an abandoned publication
-    // settles when the drain would have if the owner had not returned early. A request that ends
+    // The publication acknowledgement window, measured from its write: the owner stops waiting after
+    // the shorter withdrawal-sized drain, but the Gateway may still apply the frame. A request that ends
     // without a reply, for example because setup close disposed its connection, still leaves a frame
     // the Gateway can apply, so it keeps that bound: from the write, or from the failure when the
     // client never confirmed the write.
@@ -215,12 +219,12 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
     {
         await Task.WhenAny(request, written).ConfigureAwait(false);
         long from = written.IsCompleted ? writtenAt() : Time.GetTimestamp();
-        TimeSpan left = CancelledPublicationDrain - Time.GetElapsedTime(from);
+        TimeSpan left = AbandonedPublicationWindow - Time.GetElapsedTime(from);
         if (left > TimeSpan.Zero && !request.IsCompleted)
             await Task.WhenAny(request, Task.Delay(left, Time)).ConfigureAwait(false);
         if (!request.IsCompleted || Replied(request))
             return;
-        left = CancelledPublicationDrain - Time.GetElapsedTime(from);
+        left = AbandonedPublicationWindow - Time.GetElapsedTime(from);
         if (left > TimeSpan.Zero)
             await Task.Delay(left, Time).ConfigureAwait(false);
     }
