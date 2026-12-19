@@ -1265,6 +1265,148 @@ public sealed class NativeLocalAiLifecycleTests
     }
 
     [Theory]
+    [InlineData("none", false, true)]
+    [InlineData("policy", false, true)]
+    [InlineData("policy", true, true)]
+    [InlineData("provider", false, false)]
+    [InlineData("primary", false, false)]
+    [InlineData("previous-primary", false, false)]
+    [InlineData("allowlist", false, false)]
+    [InlineData("readback", false, false)]
+    [InlineData("stale-base", false, false)]
+    [InlineData("lost-ack", false, false)]
+    [InlineData("cycled:policy", true, true)]
+    [InlineData("withdrawn:policy", true, true)]
+    [InlineData("withdrawn:allowlist-readded", true, false)]
+    [InlineData("unlisted:policy", true, true)]
+    public async Task AcknowledgedWithdrawalAdoptsOnlyUnrelatedConcurrentRevision(
+        string interference, bool teardown, bool adopted)
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        var rpc = fixture.Rpc;
+        if (interference.StartsWith("cycled:"))
+        {
+            // Teardown then only moves the primary (and the owned allowlist entry).
+            Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.EndpointCycle)).Success);
+        }
+        else if (interference.StartsWith("withdrawn:"))
+        {
+            // Routing is already withdrawn, so teardown writes only the owned allowlist entry.
+            rpc.Config["models"]!["providers"]!.AsObject().Remove("llamacpp");
+            rpc.Config["agents"]!["defaults"]!["model"]!["primary"] = "cloud/model";
+            rpc.Revision++;
+            await fixture.Lifecycle.SetAutomaticRecoveryEnabledAsync(false);
+        }
+        else if (interference.StartsWith("unlisted:"))
+        {
+            // Another client removed the provider and the whole allowlist; teardown's owned
+            // entry deletion then recreates an empty allowlist on the Gateway.
+            rpc.Config["models"]!["providers"]!.AsObject().Remove("llamacpp");
+            rpc.Config["agents"]!["defaults"]!.AsObject().Remove("models");
+            rpc.Revision++;
+            Assert.True(fixture.Store.Load()!.AddedAllowlistEntry);
+        }
+        interference = interference[(interference.IndexOf(':') + 1)..];
+        int acknowledged = rpc.Writes + 1;
+        bool injected = false;
+        void WritePolicy()
+        {
+            // The node file-access policy sync writes the same config on connection.
+            var plan = OpenClaw.Shared.FileTransfer.GatewayFileAccessPolicy.Plan(
+                JsonSerializer.SerializeToElement(rpc.Config), "policy-node");
+            rpc.RequestAsync("config.patch", new { raw = plan.Patch!.ToJsonString(),
+                baseHash = rpc.Revision.ToString() }, 15000, default).GetAwaiter().GetResult();
+        }
+        if (interference == "stale-base")
+            rpc.MutationPause = () => { if (!injected) { injected = true; WritePolicy(); } return Task.CompletedTask; };
+        rpc.LoseReply = interference == "lost-ack";
+        rpc.ReadConfig = _ =>
+        {
+            if (rpc.Writes == acknowledged && !injected && interference != "none")
+            {
+                injected = true;
+                var defaults = rpc.Config["agents"]!["defaults"]!.AsObject();
+                switch (interference)
+                {
+                    case "readback": throw new IOException("Simulated failed readback.");
+                    case "policy": WritePolicy(); break;
+                    case "provider": rpc.Config["models"]!["providers"]!["llamacpp"] = new JsonObject(); rpc.Revision++; break;
+                    case "primary": defaults["model"]!["primary"] = "other/model"; rpc.Revision++; break;
+                    case "previous-primary": defaults["model"]!["primary"] = "cloud/model"; rpc.Revision++; break;
+                    case "allowlist": defaults["models"]!.AsObject().Remove(fixture.Model); rpc.Revision++; break;
+                    case "allowlist-readded": defaults["models"]![fixture.Model] = new JsonObject(); rpc.Revision++; break;
+                }
+            }
+            return Task.FromResult(JsonSerializer.SerializeToElement(
+                new { hash = rpc.Revision.ToString(), config = rpc.Config, valid = true }));
+        };
+
+        var result = await fixture.Lifecycle.QuiesceAsync(fixture.Install,
+            teardown ? LocalAiQuiesceReason.Teardown : LocalAiQuiesceReason.EndpointCycle);
+
+        Assert.Equal(adopted, result.Success);
+        // A failed readback leaves no newer revision; every other rejection must not adopt one.
+        Assert.Equal(adopted || interference == "readback",
+            fixture.Store.Load()!.ConfigHash == rpc.Revision.ToString());
+        if (!adopted) return;
+        Assert.Null(rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.Equal(teardown ? "cloud/model" : fixture.Model,
+            rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+        if (interference == "policy")
+            Assert.NotNull(rpc.Config["plugins"]!["entries"]!["file-transfer"]);
+        rpc.ReadConfig = null;
+        rpc.MutationPause = null;
+        var resumed = fixture.CreateLifecycle();
+        resumed.Register(Record, rpc);
+        Assert.True((await resumed.PublishAsync(fixture.Install)).Success);
+        Assert.NotNull(rpc.Config["models"]!["providers"]!["llamacpp"]);
+    }
+
+    [Fact]
+    public async Task AllowlistCreatedBeforeWithdrawalReadbackLeavesNoManagedEntryAfterRelease()
+    {
+        using var fixture = new Fixture();
+        var rpc = fixture.Rpc;
+        rpc.Config["agents"]!["defaults"]!.AsObject().Remove("models");
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.False(fixture.Store.Load()!.AddedAllowlistEntry);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        int acknowledged = rpc.Writes + 1;
+        bool injected = false;
+        rpc.ReadConfig = _ =>
+        {
+            if (rpc.Writes == acknowledged && !injected)
+            {
+                injected = true;
+                // Another client creates the allowlist with only its own model.
+                rpc.Config["agents"]!["defaults"]!["models"] = new JsonObject
+                { ["other/model"] = new JsonObject { ["alias"] = "external" } };
+                rpc.Revision++;
+            }
+            return Task.FromResult(JsonSerializer.SerializeToElement(
+                new { hash = rpc.Revision.ToString(), config = rpc.Config, valid = true }));
+        };
+
+        // LlamaServerRuntimeService publishes only after an accepted endpoint cycle;
+        // a rejected cycle is withdrawn through teardown instead.
+        var cycled = await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.EndpointCycle);
+        rpc.ReadConfig = null;
+        Assert.True(injected);
+        if (cycled.Success) Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        await fixture.Lifecycle.ForgetWithdrawnAsync(Record.Id, default);
+
+        Assert.False(fixture.Store.Exists);
+        var allowlist = rpc.Config["agents"]!["defaults"]!["models"]!.AsObject();
+        Assert.False(allowlist.ContainsKey(fixture.Model));
+        Assert.Equal("external", allowlist["other/model"]!["alias"]!.GetValue<string>());
+        Assert.Null(rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.Equal("cloud/model", rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task StoppedListenerReconcilesUnrelatedEditWithoutReplayingPublication(bool withdrawn)
