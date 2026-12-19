@@ -50,7 +50,7 @@ public sealed class LocalAiPublicationSendQueueTests
         var snapshot = await configuration.CaptureAsync(CancellationToken.None);
         using var owner = new CancellationTokenSource();
         if (!written)
-            await gateway.SendLock.WaitAsync(Deadline);
+            Assert.True(await gateway.SendLock.WaitAsync(Deadline));
 
         var apply = configuration.ApplyAsync(snapshot, Publication, owner.Token);
         if (written)
@@ -77,6 +77,25 @@ public sealed class LocalAiPublicationSendQueueTests
         Assert.Equal("base-hash", read.GetProperty("hash").GetString());
         Assert.Equal(written ? ["config.get", "config.patch", "config.get"] : ["config.get", "config.get"],
             gateway.Methods);
+    }
+
+    [Fact]
+    public async Task PublicationCancelledWhileItsReceiptIsJournaledIsACancellation()
+    {
+        await using var gateway = await LoopbackGateway.StartAsync();
+        var transport = new GatewayAiSetupTransport(gateway.Client, () => Route);
+        var configuration = new LocalAiGatewayRpcConfigurationTransport(
+            NativeLocalAiGatewayTarget.Capture(Record, Route), transport);
+        var snapshot = await configuration.CaptureAsync(CancellationToken.None);
+        using var owner = new CancellationTokenSource();
+        // The owner cancels after the dispatch check, so the send refuses the frame before it is queued.
+        configuration.BeforeMutationDispatch = owner.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => configuration.ApplyAsync(snapshot, Publication, owner.Token));
+        var read = await transport.RequestAsync("config.get", new { }, 5_000, CancellationToken.None);
+        Assert.Equal("base-hash", read.GetProperty("hash").GetString());
+        Assert.Equal(["config.get", "config.get"], gateway.Methods);
     }
 
     private sealed class LoopbackGateway : IAsyncDisposable

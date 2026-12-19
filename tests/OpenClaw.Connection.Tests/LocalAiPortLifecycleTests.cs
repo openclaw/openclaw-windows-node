@@ -3328,10 +3328,16 @@ public sealed partial class LocalAiPortLifecycleTests
                 return LocalAiEndpointLifecycleResult.Failed("quiesce failed");
             };
             var stop = runtime.StopAsync();
-            await teardown.Task.WaitAsync(RetryHangGuard);
-            retry = runtime.RetryIncompleteStartAsync(default, null);
-            Assert.False(retry.IsCompleted);
-            release.SetResult();
+            try
+            {
+                await teardown.Task.WaitAsync(RetryHangGuard);
+                retry = runtime.RetryIncompleteStartAsync(default, null);
+                Assert.False(retry.IsCompleted);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
             Assert.True((await stop).GatewayRouteRequiresResolution);
             lifecycle.QuiesceHandler = null;
         }

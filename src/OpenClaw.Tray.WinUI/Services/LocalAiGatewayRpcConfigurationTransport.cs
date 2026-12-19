@@ -145,7 +145,8 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
         {
             return await request.WaitAsync(ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception refused) when (ct.IsCancellationRequested &&
+            refused is OperationCanceledException or GatewayRequestNotSentException)
         {
             TimeSpan left = dispatchedAt() == 0
                 ? TimeSpan.Zero
@@ -163,6 +164,9 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
             catch (GatewayRequestNotSentException) { }
             _ = request.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            // A send that refused the frame before the wait began is the same cancellation.
+            if (refused is GatewayRequestNotSentException)
+                throw new OperationCanceledException(refused.Message, refused, ct);
             throw;
         }
     }
