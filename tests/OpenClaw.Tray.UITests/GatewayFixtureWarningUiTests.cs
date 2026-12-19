@@ -77,7 +77,7 @@ public sealed partial class GatewayFixtureUiTests
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "WorkspaceNavHome")) is not null);
             Assert.DoesNotContain(AppWindows(run), window =>
                 window.Current.Name.Contains("OpenClaw Settings", StringComparison.Ordinal) ||
-                window.Current.Name.Contains("OpenClaw Setup", StringComparison.Ordinal));
+                window.Current.Name.Contains("OpenClaw setup", StringComparison.OrdinalIgnoreCase));
             Assert.Contains(run.Gateway.Requests, request => request.Method == "openclaw.setup.verify" && request.Outcome == "ok");
             await run.WaitForAsync(() => Task.FromResult(
                 !File.Exists(Path.Combine(run.Profile.DataDirectory, "setup-dashboard-handoff", "pending.json"))),
