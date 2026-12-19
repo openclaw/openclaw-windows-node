@@ -79,9 +79,12 @@ CUDA facts determine GPU capacity. Free VRAM indicates a busy GPU and never
 causes an automatic model downgrade. Unknown required facts remain retryable.
 Existing installed receipts do not require download space again. Explicit model
 requests and installed receipts are not silently switched to another model.
-RTX Spark uses a per-SKU table instead, which recommends Qwen4 35B-A3B at 262,144
-context tokens on the 48, 64 and 128 GB SKUs, and
-[Inkling 2 Mini](#inkling-2-mini-profiles) on the 32 GB SKU.
+RTX Spark uses a per-SKU table instead, which recommends Qwen4 35B-A3B on the 48,
+64 and 128 GB SKUs and [Inkling 2 Mini](#inkling-2-mini-profiles) on the 32 GB
+SKU. The 64 and 128 GB SKUs run NVIDIA's RTX Spark recipe for Qwen4: 763,904
+context tokens with F16 KV and a 1,024-token batch and micro-batch. That recipe
+needs 47.27 GiB of GPU memory, more than a 48 GB SKU shows (about 45.25 GiB), so
+the 48 GB SKU runs 262,144 context tokens.
 
 ## Changing the model
 
@@ -122,23 +125,42 @@ be made the default.
 ## Qwen4 35B-A3B profile
 
 The default profile uses ggml-org's **Qwen4 35B-A3B Q4_K_M** GGUF, published
-as three splits, with its separately published Q8_0 MTP head and Q8_0 vision
+as three splits, with its separately published Q4_0 MTP head and Q8_0 vision
 projector, so it can read images. The first split
 holds only metadata. The second includes an 11.5 GB n-gram embedding table.
 llama-server keeps that table in mapped CPU memory and reads the rows it needs
 from disk, so GPU accounting leaves it out: the GPU-resident weights are about
-23.4 GB. All splits must sit side by side under their original names in the
+23.1 GB. All splits must sit side by side under their original names in the
 Hugging Face cache, or Local AI refuses to start.
 
-The recipe uses MTP with two draft tokens, a 2,048-token micro-batch and one
-parallel request. A 32 GB GPU gets 131,072 context tokens with F16 KV; 24 GB GPUs
-get [Inkling 2 Mini (UD-Q4_K_XL)](#inkling-2-mini-profiles) instead, because even
-the smallest profile needs more than 24 GiB. Its
-workspace reserves come from peak memory measured on an RTX PRO 6000 with
-llama.cpp b13075 and the vision projector loaded, filling each context and then
-answering an image request.
+Releases v2026.12.11 to v2026.12.14 installed this model with the Q8_0 MTP
+head. An installation made by one of them keeps that head and keeps starting
+after an update. It moves to the Q4_0 head only when the model is uninstalled
+and installed again.
 
-The download is about 35.5 GB, plus an 11 MB compatibility copy of the first
+The recipe uses MTP with two draft tokens, a 2,048-token micro-batch, backend
+sampling and one parallel request, as NVIDIA's Windows recipe for the RTX 5090
+does. A 32 GB GPU gets that recipe's 196,608 context tokens with F16 KV; 24 GB
+GPUs get [Inkling 2 Mini (UD-Q4_K_XL)](#inkling-2-mini-profiles) instead, because
+even the smallest profile needs more than 24 GiB. Its
+workspace reserves come from peak memory measured on an RTX PRO 6000 with
+llama.cpp b13171 and the vision projector loaded, answering an image request and
+then filling each context:
+
+| Profile | Measured peak | Required |
+| --- | --- | --- |
+| 262,144, F16 KV | 31,867 MiB | 34,298 MiB |
+| 196,608, F16 KV | 29,763 MiB | 30,330 MiB |
+| 131,072, F16 KV | 27,579 MiB | 28,154 MiB |
+| 131,072, Q8_0 KV | 26,285 MiB | 26,834 MiB |
+| 65,536, F16 KV | 25,591 MiB | 26,234 MiB |
+| 65,536, Q8_0 KV | 24,867 MiB | 25,574 MiB |
+
+An idle RTX 5090 reports about 30,930 MiB free of 32,607 MiB, so 196,608 tokens
+fit it. Profiles are picked by total memory, so the 262,144 requirement is kept
+above a 32 GB card's total: its measured peak is more than that card has free.
+
+The download is about 34.6 GB, plus an 11 MB compatibility copy of the first
 split. Setup asks for 34 GiB free for the Hugging Face cache and about 2 GiB for the
 runtime and that copy, or 36 GiB when they share a volume. Without that space, a
 discrete GPU is offered the next model whose download fits: Inkling 2 Mini
@@ -149,17 +171,35 @@ disk shortage for Qwen4.
 Qwen4's chat template accepts only the Off, Low, High and XHigh efforts. The
 Gateway hides Minimal, and Medium, the default level, sends High.
 
+Two more Qwen4 recipes follow NVIDIA's Windows llama.cpp recipes. Both use
+unsloth's weights in two splits with the MTP head embedded, the F16 vision
+projector, three draft tokens and backend sampling:
+
+- **Qwen4 35B-A3B (UD-Q4_K_M)**, the RTX PRO 6000 recipe, runs the model's full
+  trained context of 1,048,576 tokens with F16 KV. It is the default on any GPU
+  with at least 60,802 MiB of total memory, and model pickers list it only
+  there. Its measured peak on an RTX PRO 6000 is 59,970 MiB. Setup asks for
+  58 GiB free when the runtime and cache share a volume; with less, the card
+  takes the ggml-org recipe.
+- **Qwen4 35B-A3B (UD-IQ4_XS)**, the 24 GB GeForce RTX recipe, runs 93,184
+  tokens with Q8_0 KV, batch 1,024 and micro-batch 512. It is an option on
+  24 GB GPUs, never a default, listed only where Q4_K_M does not qualify and
+  not on a 32 GB RTX Spark. It requires 23,279 MiB; its measured peak on an
+  RTX 3090 is 22,800 MiB. Setup asks for 52 GiB free on a shared volume.
+
 ## Inkling 2 Mini profiles
 
 Thinking Machines' Inkling 2 Mini is cataloged in two quantizations. Each
 follows an NVIDIA RTX Spark llama.cpp recipe from
-`NVIDIA/local-ai-inference-recipes` release v0.77 (commit `2897ff7d`), under
+`NVIDIA/local-ai-inference-recipes`, under
 `models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/`:
+UD-IQ3_XXS from release v0.78 (commit `9ba35fd7`) and UD-Q4_K_XL from release
+v0.77 (commit `2897ff7d`).
 
 | Model | Recipe | Where it is offered |
 | --- | --- | --- |
-| Inkling 2 Mini (UD-IQ3_XXS) | [`16gb/iq3-xxs/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/16gb/iq3-xxs/vision-base/recipe.yaml) | The default on the 32 GB RTX Spark and on discrete GPUs too small for UD-Q4_K_XL and the Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). Other models that qualify there stay in the list. |
-| Inkling 2 Mini (UD-Q4_K_XL) | [`24gb/q4-k-xl/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/24gb/q4-k-xl/vision-base/recipe.yaml) | The default on 24 GB discrete GPUs (such as the RTX 4090), which cannot hold Qwen4 35B-A3B; Qwen3.8 27B, their earlier default, and the other models that qualify stay in the list. An additional choice on larger discrete GPUs and 48 GB or larger RTX Spark, where Qwen4 35B-A3B stays the default. |
+| Inkling 2 Mini (UD-IQ3_XXS) | [`16gb/iq3-xxs/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/9ba35fd7c76e1fcd09456fdd51e3ee9cd85f2e85/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/16gb/iq3-xxs/vision-base/recipe.yaml) (v0.78) | The default on the 32 GB RTX Spark and on discrete GPUs too small for UD-Q4_K_XL and the Qwen recipes (16 GB, and 20 GB cards such as the RTX 4000 Ada). Other models that qualify there stay in the list. |
+| Inkling 2 Mini (UD-Q4_K_XL) | [`24gb/q4-k-xl/vision-base`](https://github.com/NVIDIA/local-ai-inference-recipes/blob/2897ff7dd5571ff20fa4fb083c8d31dad030376c/models/thinkingmachines/inkling-2-mini/rtx-spark/windows/llama-cpp/24gb/q4-k-xl/vision-base/recipe.yaml) (v0.77) | The default on 24 GB discrete GPUs (such as the RTX 4090), which cannot hold Qwen4 35B-A3B; Qwen3.8 27B, their earlier default, and the other models that qualify stay in the list. An additional choice on larger discrete GPUs and 48 GB or larger RTX Spark, where Qwen4 35B-A3B stays the default. |
 
 Adding Inkling removes no model from the list: every model that qualifies on a
 PC stays a choice. The list shows one Inkling 2 Mini choice per PC where it can:
@@ -176,13 +216,14 @@ whose download fits; the 32 GB RTX Spark reports the disk shortage. A PC that
 already has a qualifying model installed keeps it when setup runs again: a 24 GB
 GPU set up with Qwen3.8 27B before Inkling became its default keeps Qwen3.8 27B.
 
-The launch settings follow the recipes: batch 512 and microbatch 256 for
-UD-IQ3_XXS, batch and microbatch 256 for UD-Q4_K_XL, no saved-prompt cache,
+The launch settings follow the recipes: batch and microbatch 512 for
+UD-IQ3_XXS (its recipe sets no microbatch, so llama-server's default of 512
+applies), batch and microbatch 256 for UD-Q4_K_XL, no saved-prompt cache,
 backend sampling, and temperature 1 with top-p 1, top-k 0 and min-p 0.
-UD-IQ3_XXS also limits each image to 256 tokens and keeps one context
-checkpoint. The UD-Q4_K_XL recipe passes no checkpoint setting, which would
+UD-IQ3_XXS also limits each image to 256 tokens and keeps four context
+checkpoints. The UD-Q4_K_XL recipe passes no checkpoint setting, which would
 mean llama-server's default of 32 checkpoints held in system memory, so
-Companion gives it the same single checkpoint. Companion's own fixed settings
+Companion gives it a single checkpoint. Companion's own fixed settings
 (all layers on the GPU, flash attention, no automatic fitting and the output
 token limit) apply to every managed model.
 
@@ -203,10 +244,9 @@ So both reserves hold. The larger reserve keeps more room for a discrete GPU
 that also drives the display, so a 16 GB card runs 65,536 tokens, while the
 32 GB RTX Spark and 24 GB cards run 131,072.
 
-Inkling 2 Mini runs on the same pinned llama.cpp b13075 runtime (CUDA 13.5) as
+Inkling 2 Mini runs on the same pinned llama.cpp runtime (b13171, CUDA 13.5) as
 the other standard models, with the same driver check (CUDA 13 support). NVIDIA's
-24 GB recipe names a b12949 preview build; its UD-Q4_K_XL install and inference
-were checked on the official b13075 release on an RTX Spark.
+24 GB recipe names a b12949 preview build.
 
 ## Experimental Bonsai 2 profile
 

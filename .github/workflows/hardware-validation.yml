@@ -22,12 +22,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - host: rtx-1
+          - host: rtx-isv-n1x-3
             architecture: arm64
-            hardware: rtx-n1x-6144
-          - host: rtx-2
+            hardware: rtx-isv-n1x-3
+          - host: rtx-isv-n1x-6
             architecture: arm64
-            hardware: rtx-n1x-5120
+            hardware: rtx-isv-n1x-6
+          - host: rtx-isv-n1x-2
+            architecture: arm64
+            hardware: rtx-isv-n1x-2
           - host: azure-mxc-1
             architecture: x64
             hardware: azure

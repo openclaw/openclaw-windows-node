@@ -7545,6 +7545,8 @@ Após a inscrição, volte para Configurações &gt; Windows Update e verifique 
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>O perfil preferido {0} não cabe neste hardware. A configuração pode usar {1} com {2:N0} tokens de contexto. Revise este perfil na configuração antes de instalar.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>Este perfil requer pelo menos {0} de RAM do sistema.</value></data>
   <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>Este perfil requer pelo menos {0} livres nos volumes do cache de modelos e do mecanismo.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>Este perfil requer pelo menos {0} livres no volume do cache de modelos.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>Este perfil requer pelo menos {0} livres no volume do mecanismo.</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>Não verificado</value>
   </data>

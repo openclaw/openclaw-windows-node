@@ -284,8 +284,8 @@ public static class LlamaServerRouterConfiguration
         preset.Append("cache-type-v = ").AppendLine(LocalModelCatalog.ToLlamaServerCacheType(profile.ValueCachePrecision));
         preset.Append("cache-type-k-draft = ").AppendLine(LocalModelCatalog.ToLlamaServerCacheType(profile.DraftKeyCachePrecision));
         preset.Append("cache-type-v-draft = ").AppendLine(LocalModelCatalog.ToLlamaServerCacheType(profile.DraftValueCachePrecision));
-        preset.Append("batch-size = ").AppendLine(Invariant(recipe.BatchTokens));
-        preset.Append("ubatch-size = ").AppendLine(Invariant(recipe.MicroBatchTokens));
+        preset.Append("batch-size = ").AppendLine(Invariant(profile.BatchTokens ?? recipe.BatchTokens));
+        preset.Append("ubatch-size = ").AppendLine(Invariant(profile.MicroBatchTokens ?? recipe.MicroBatchTokens));
         preset.AppendLine("flash-attn = on");
         preset.AppendLine("gpu-layers = all");
         preset.AppendLine("split-mode = none");

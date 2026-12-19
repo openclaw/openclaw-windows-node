@@ -345,13 +345,81 @@ public sealed partial class LocalAiPortLifecycleTests
     // Inkling 2 Mini's preset carries NVIDIA's recipe flags; backend-sampling and image-max-tokens
     // are written only for recipes that set them.
     [Theory]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 65536, 512, "256")]
-    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 131072, 256, null)]
-    public void Inkling2MiniPreset_UsesTheRecipeLaunchSettings(string modelId, int context, int batch, string? imageMaxTokens)
+    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 65536, 512, 512, 4, "256")]
+    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 131072, 256, 256, 1, null)]
+    public void Inkling2MiniPreset_UsesTheRecipeLaunchSettings(
+        string modelId, int context, int batch, int microBatch, int checkpoints, string? imageMaxTokens)
     {
-        using var temp = new TempDirectory("inkling2-preset-");
+        string[] preset = BuildPreset(modelId, context, out LocalAiResolvedInstall install);
+
+        Assert.Contains($"mmproj = {install.Manifest.AdditionalModelPathsOrEmpty[^1]}", preset);
+        Assert.Contains($"ctx-size = {context}", preset);
+        Assert.Contains("cache-type-k = q8_0", preset);
+        Assert.Contains("cache-type-v = q8_0", preset);
+        Assert.Contains($"batch-size = {batch}", preset);
+        Assert.Contains($"ubatch-size = {microBatch}", preset);
+        Assert.Contains("cache-ram = 0", preset);
+        Assert.Contains($"ctx-checkpoints = {checkpoints}", preset);
+        Assert.Contains("backend-sampling = true", preset);
+        if (imageMaxTokens is null)
+            Assert.DoesNotContain(preset, line => line.StartsWith("image-max-tokens", StringComparison.Ordinal));
+        else
+            Assert.Contains($"image-max-tokens = {imageMaxTokens}", preset);
+    }
+
+    // Qwen4's RTX Spark tier carries its own batch sizes, from NVIDIA's RTX Spark recipe.
+    // The other tiers keep the model recipe's.
+    [Theory]
+    [InlineData(LocalModelCatalog.Qwen4RtxSparkContextTokens, 1024, 1024)]
+    [InlineData(LocalModelCatalog.NativeContextTokens, 4096, 2048)]
+    public void Qwen4Preset_UsesTheProfileBatchSizes(int context, int batch, int microBatch)
+    {
+        string[] preset = BuildPreset(LocalModelCatalog.Qwen4_35BModelId, context, out _);
+
+        Assert.Contains($"ctx-size = {context}", preset);
+        Assert.Contains("cache-type-k = f16", preset);
+        Assert.Contains($"batch-size = {batch}", preset);
+        Assert.Contains($"ubatch-size = {microBatch}", preset);
+        Assert.Contains("backend-sampling = true", preset);
+    }
+
+    // A receipt as v2026.12.11 to v2026.12.14 wrote it: the same Qwen4 weights with the Q8_0
+    // MTP head, before the catalog moved new installs to the Q4_0 head.
+    [Fact]
+    public void Qwen4ReceiptWithTheEarlierDraftHead_StillResolvesAndLaunches()
+    {
+        var earlierDraft = new LocalAiAssetReceipt
+        {
+            FileName = "mtp-Qwen4-35B-A3B-Q8_0.gguf",
+            SourceUrl = "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/" +
+                "a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11/mtp-Qwen4-35B-A3B-Q8_0.gguf?download=true",
+            SizeBytes = 2_006_806_176,
+            Sha256 = "26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2",
+        };
+
+        string[] preset = BuildPreset(
+            LocalModelCatalog.Qwen4_35BModelId, 131_072, out LocalAiResolvedInstall install, earlierDraft);
+
+        LocalInferencePlan plan = LlamaServerRouterConfiguration.ResolveInstalledPlan(install);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, plan.Model.Id);
+        Assert.Equal("mtp-Qwen4-35B-A3B-Q8_0.gguf", plan.Model.Recipe.DraftWeights!.RelativePath);
+        Assert.Equal(131_072, plan.Profile.ContextTokens);
+        Assert.Contains(preset, line =>
+            line.StartsWith("spec-draft-model = ", StringComparison.Ordinal) &&
+            line.EndsWith("mtp-Qwen4-35B-A3B-Q8_0.gguf", StringComparison.Ordinal));
+    }
+
+    private static string[] BuildPreset(
+        string modelId,
+        int context,
+        out LocalAiResolvedInstall resolved,
+        LocalAiAssetReceipt? earlierDraft = null)
+    {
+        using var temp = new TempDirectory("local-ai-preset-");
         var paths = new LocalAiPaths(temp.Path);
         LocalModelInfo model = LocalModelCatalog.Find(modelId)!;
+        LocalInferenceRunProfile profile = LocalModelCatalog.GetProfiles(model)
+            .Concat(LocalModelCatalog.GetRtxSparkProfiles(model)).First(candidate => candidate.ContextTokens == context);
         ImmutableArray<PinnedArtifact> additional = LocalModelCatalog.AdditionalArtifacts(model);
         var source = (HuggingFaceRevisionSource)model.Weights.Source;
         string cache = temp.Combine("hf");
@@ -367,32 +435,30 @@ public sealed partial class LocalAiPortLifecycleTests
             FileName = Path.GetFileName(artifact.RelativePath), SourceUrl = artifact.DownloadUri.AbsoluteUri,
             SizeBytes = artifact.SizeBytes, Sha256 = artifact.Sha256.Value,
         };
+        ImmutableArray<LocalAiAssetReceipt> additionalReceipts = additional.Select(Receipt).ToImmutableArray();
+        ImmutableArray<string> additionalPaths = additional.Select(Snapshot).ToImmutableArray();
+        // The draft head is the first additional asset; swap in the receipt an earlier release wrote.
+        if (earlierDraft is not null)
+        {
+            additionalReceipts = additionalReceipts.SetItem(0, earlierDraft);
+            additionalPaths = additionalPaths.SetItem(
+                0, Path.Combine(Path.GetDirectoryName(additionalPaths[0])!, earlierDraft.FileName));
+        }
         LocalAiResolvedInstall install = new LocalAiManifestStore(paths).ResolveAndValidate(ValidManifest() with
         {
             SchemaVersion = LocalAiInstallManifest.AdditionalAssetsSchemaVersion,
             ModelCatalogId = model.Id, ModelAlias = model.Id, ModelId = source.RepositoryId + "@" + source.RevisionSha,
             ModelPath = Path.Combine("models", model.Weights.RelativePath), ModelAsset = Receipt(model.Weights),
             ModelCacheRoot = cache, CachedModelPath = Snapshot(model.Weights),
-            AdditionalModelAssets = additional.Select(Receipt).ToImmutableArray(),
-            AdditionalModelPaths = additional.Select(Snapshot).ToImmutableArray(),
+            AdditionalModelAssets = additionalReceipts,
+            AdditionalModelPaths = additionalPaths,
             ContextLength = context,
+            KeyCachePrecision = profile.KeyCachePrecision, ValueCachePrecision = profile.ValueCachePrecision,
+            DraftKeyCachePrecision = profile.DraftKeyCachePrecision, DraftValueCachePrecision = profile.DraftValueCachePrecision,
         });
 
-        string[] preset = LlamaServerRouterConfiguration.Build(paths, install).PresetContent.Split(Environment.NewLine);
-
-        Assert.Contains($"mmproj = {install.Manifest.AdditionalModelPathsOrEmpty[^1]}", preset);
-        Assert.Contains($"ctx-size = {context}", preset);
-        Assert.Contains("cache-type-k = q8_0", preset);
-        Assert.Contains("cache-type-v = q8_0", preset);
-        Assert.Contains($"batch-size = {batch}", preset);
-        Assert.Contains("ubatch-size = 256", preset);
-        Assert.Contains("cache-ram = 0", preset);
-        Assert.Contains("ctx-checkpoints = 1", preset);
-        Assert.Contains("backend-sampling = true", preset);
-        if (imageMaxTokens is null)
-            Assert.DoesNotContain(preset, line => line.StartsWith("image-max-tokens", StringComparison.Ordinal));
-        else
-            Assert.Contains($"image-max-tokens = {imageMaxTokens}", preset);
+        resolved = install;
+        return LlamaServerRouterConfiguration.Build(paths, install).PresetContent.Split(Environment.NewLine);
     }
 
     [Fact]
