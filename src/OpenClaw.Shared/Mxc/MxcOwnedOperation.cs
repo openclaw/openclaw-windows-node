@@ -20,6 +20,11 @@ internal sealed class MxcOperationCleanup(IOpenClawLogger logger) : IDisposable
     private int _outstanding;
     private bool _disposed;
 
+    internal void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+    }
+
     internal void Reserve()
     {
         lock (_gate)
@@ -103,7 +108,7 @@ internal sealed class MxcOperationCleanup(IOpenClawLogger logger) : IDisposable
     {
         lock (_gate)
         {
-            _disposed = true;
+            Volatile.Write(ref _disposed, true);
             foreach (var operation in _pending) operation.Dispose();
             _pending.Clear();
         }
