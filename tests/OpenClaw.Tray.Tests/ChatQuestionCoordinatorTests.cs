@@ -76,6 +76,27 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(7, calls);
     }
 
+    [Fact]
+    public void ForbiddenList_StopsPollingUntilReconnect()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { List = () => Task.FromException<GatewayQuestionList>(
+            GatewayRequestErrors.Create("Session-scoped access requires a verified user profile.", "FORBIDDEN", null)) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        Assert.Equal(1, gateway.Lists);
+
+        // An unchanged denial is not retried on the transient-failure backoff.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, gateway.Lists);
+
+        gateway.Status(false);
+        gateway.Status(true);
+        Assert.Equal(2, gateway.Lists);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, gateway.Lists);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

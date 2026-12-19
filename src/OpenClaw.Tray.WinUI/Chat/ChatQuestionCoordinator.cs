@@ -99,6 +99,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     {
         var complete = false;
         var retryAllowed = true;
+        var denied = false;
         var read = new HashSet<string>(StringComparer.Ordinal);
         try
         {
@@ -143,6 +144,13 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             read.UnionWith(missing.Where((_, index) => recovered[index]));
             complete = recovered.All(success => success);
         }
+        catch (Exception ex) when (GatewayRequestErrors.Code(ex) == "FORBIDDEN")
+        {
+            // The Gateway refuses this connection; an unchanged denial would refuse every retry. Reconnect re-reads.
+            Logger.Warn("[ChatQuestions] Question access denied; recovery paused until reconnect.");
+            retryAllowed = false;
+            denied = true;
+        }
         catch (Exception ex)
         {
             // Recovery retries automatically while connected, so a failed read is not a user action.
@@ -156,7 +164,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 {
                     if (complete)
                         _failedRefreshes = 0;
-                    else if (++_failedRefreshes >= FailuresBeforeNotice)
+                    // No retry follows a denial, so unread prompts get the notice now.
+                    else if (denied || ++_failedRefreshes >= FailuresBeforeNotice)
                         foreach (var (id, prompt) in _prompts.ToArray())
                             // A question this refresh read is not unread. Local expiry is not a read.
                             if (prompt is { NeedsRefresh: true, Submitting: false, AwaitingResolution: false }
