@@ -1366,6 +1366,290 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.False(draftInstall.CreatedThisRun);
     }
 
+    [Theory]
+    [InlineData(30, "inkling-2-mini-ud-iq3-xxs", "GPU-1")]
+    [InlineData(45, "qwen4-35b-a3b-mtp-q4-k-m", "GPU-0")]
+    public void DecemberAlphaReceipt_OnlyFormerQwen4SparkTiersBindTheRetiredRecipe(
+        int sparkGiB, string expectedDefault, string expectedInstalledGpu)
+    {
+        var hardware = RepairHardware("arm64", sparkGiB);
+        var fresh = LocalInferenceEligibility.Evaluate(hardware);
+        var installed = LocalInferenceEligibility.EvaluateInstalled(hardware, "qwen4-35b-a3b-mtp-ud-q4-k-s");
+
+        Assert.Equal(expectedDefault, fresh.Plan?.Model.Id);
+        Assert.Equal("GPU-0", fresh.SelectedGpu?.StableId);
+        Assert.Equal(expectedInstalledGpu, installed.SelectedGpu?.StableId);
+        Assert.True(installed.CanOffer);
+    }
+
+    public enum RepairMode { GatewayRecovery, Pinned, HeadlessAutomatic, HeadlessNamed }
+
+    [Theory]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.GatewayRecovery)]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.Pinned)]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.HeadlessAutomatic)]
+    [InlineData("x64", 32, 131_072, 1_048_576, RepairMode.HeadlessNamed)]
+    [InlineData("arm64", 45, 262_144, 262_144, RepairMode.GatewayRecovery)]
+    [InlineData("arm64", 62, 262_144, 763_904, RepairMode.GatewayRecovery)]
+    [InlineData("arm64", 62, 262_144, 763_904, RepairMode.Pinned)]
+    [InlineData("arm64", 62, 262_144, 763_904, RepairMode.HeadlessAutomatic)]
+    public async Task DecemberAlphaReceipt_BuildsOriginalQwen4LaunchPlanAndReusesAssetsForRuntimeUpgrade(
+        string arch, int originalGiB, int context, int freshContext, RepairMode mode)
+    {
+        using var temp = new TempDirectory();
+        string cache = CacheRoot(temp.Path);
+        using var environment = new EnvironmentScope("HF_HUB_CACHE", cache);
+        var paths = new LocalAiPaths(temp.Path);
+        var store = new LocalAiManifestStore(paths);
+        LocalAiInstallManifest receipt = DecemberAlphaReceipt(cache, arch, context);
+        await store.SaveAsync(receipt);
+        LocalAiResolvedInstall installed = Assert.IsType<LocalAiResolvedInstall>(await store.LoadAsync());
+
+        var launch = LlamaServerRouterConfiguration.Build(paths, installed);
+        Assert.Equal(receipt.ModelAlias, launch.ModelAlias);
+        Assert.Contains($"model = {receipt.CachedModelPath}", launch.PresetContent);
+        Assert.Contains($"spec-draft-model = {receipt.AdditionalModelPaths[0]}", launch.PresetContent);
+        Assert.Contains($"ctx-size = {context}", launch.PresetContent);
+        Assert.Contains("ubatch-size = 1024", launch.PresetContent);
+        Assert.DoesNotContain("mmproj =", launch.PresetContent);
+
+        var hardware = RepairHardware(arch, originalGiB);
+        string currentRuntime = arch == "x64" ? LlamaRuntimeCatalog.X64RuntimeId : LlamaRuntimeCatalog.Arm64RuntimeId;
+        if (arch == "arm64")
+            Assert.Equal("GPU-0", LocalInferenceEligibility.EvaluateInstalled(hardware, receipt.ModelCatalogId).SelectedGpu?.StableId);
+        await AssertRuntimeOnlyRepairAsync(temp.Path, installed, hardware, currentRuntime, mode);
+
+        Assert.Equal(LocalInferenceSelectionFailureCode.UnknownModel,
+            LocalInferenceEligibility.Evaluate(hardware, receipt.ModelCatalogId).SelectionFailureCode);
+        var fresh = LocalInferenceEligibility.Evaluate(hardware).Plan!;
+        Assert.Equal(currentRuntime, fresh.Runtime.Id);
+        // The added 96 GiB card wins on x64. Spark keeps its own SKU-specific default.
+        Assert.Equal(arch == "x64" ? "qwen4-35b-a3b-mtp-ud-q4-k-m" : "qwen4-35b-a3b-mtp-q4-k-m", fresh.Model.Id);
+        Assert.Equal(freshContext, fresh.Profile.ContextTokens);
+        Assert.True(fresh.Model.SupportsVision);
+    }
+
+    private static async Task AssertRuntimeOnlyRepairAsync(
+        string directory, LocalAiResolvedInstall installed, HostHardwareInfo hardware, string currentRuntime,
+        RepairMode mode)
+    {
+        var paths = new LocalAiPaths(directory);
+        var receipt = installed.Manifest;
+        var repair = RepairContext(directory, receipt, mode);
+        var runtime = new LocalAiModelSwitcherTests.RecordingRuntimeAcquirer();
+        using var modelClient = new HttpClient(new DelegateHandler(_ =>
+            throw new InvalidOperationException("A runtime upgrade must not download model assets.")));
+        var modelStep = new AcquireLocalAiModelStep(CreateModelInstaller(modelClient, directory));
+        var reconciler = new LocalAiInstallReconciler(new ValidRuntimeInspector(), new AcceptingModelVerifier());
+        var pipeline = new SetupPipeline(
+        [
+            new PreflightLocalAiHardwareStep(new FixedProbe(hardware)),
+            new ReconcileLocalAiInstallationStep(reconciler),
+            new AcquireLocalAiRuntimeStep(runtime),
+            modelStep,
+            new PersistLocalAiManifestStep(),
+        ]);
+        StepOutcome? modelOutcome = null;
+        pipeline.StepProgress += (_, step) =>
+        {
+            if (step.StepId == modelStep.Id)
+                modelOutcome = step.Outcome;
+        };
+        PipelineResult result = await pipeline.RunAsync(repair);
+
+        Assert.True(result.Outcome == PipelineOutcome.Success, result.Message);
+        Assert.Equal(currentRuntime, Assert.Single(runtime.Installs));
+        Assert.Equal(StepOutcome.Skipped, modelOutcome);
+        var original = mode == RepairMode.GatewayRecovery ? repair.LocalAiRecoveryOriginalInstall : repair.LocalAiUpgradeOriginalInstall;
+        Assert.Equal(receipt.RuntimeId, original?.Manifest.RuntimeId);
+        var upgraded = Assert.IsType<LocalAiResolvedInstall>(await new LocalAiManifestStore(paths).LoadAsync());
+        Assert.Equal(currentRuntime, upgraded.Manifest.RuntimeId);
+        Assert.Equal(receipt.SelectedGpuId, upgraded.Manifest.SelectedGpuId);
+        Assert.Equal(receipt.CachedModelPath, upgraded.ModelPath);
+        Assert.Equal(receipt.AdditionalModelPathsOrEmpty.ToArray(), upgraded.Manifest.AdditionalModelPathsOrEmpty.ToArray());
+        Assert.Equal(LlamaServerRouterConfiguration.Build(paths, installed).PresetContent,
+            LlamaServerRouterConfiguration.Build(paths, upgraded).PresetContent);
+
+        var repeat = RepairContext(directory, upgraded.Manifest, mode);
+        PipelineResult repeated = await pipeline.RunAsync(repeat);
+        Assert.True(repeated.Outcome == PipelineOutcome.Success, repeated.Message);
+        Assert.Equal(currentRuntime, Assert.Single(runtime.Installs));
+        Assert.Equal(receipt.SelectedGpuId, repeat.LocalAiResolvedInstall?.Manifest.SelectedGpuId);
+    }
+
+    [Theory]
+    [InlineData(0, LocalInferenceEligibilityFailureCode.HardwareFactsIncomplete)]
+    [InlineData(8, LocalInferenceEligibilityFailureCode.InsufficientGpuMemory)]
+    public async Task DecemberAlphaReceipt_RepairRejectsMissingOrIneligibleRecordedGpu(
+        int originalGiB, LocalInferenceEligibilityFailureCode expected)
+    {
+        using var temp = new TempDirectory();
+        var paths = new LocalAiPaths(temp.Path);
+        var receipt = DecemberAlphaReceipt(CacheRoot(temp.Path), "x64", 131_072);
+        await new LocalAiManifestStore(paths).SaveAsync(receipt);
+        var repair = RepairContext(temp.Path, receipt);
+        var step = new PreflightLocalAiHardwareStep(new FixedProbe(RepairHardware("x64", originalGiB)));
+
+        StepResult result = await step.ExecuteAsync(repair, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Equal(expected, repair.LocalAiEligibility!.FailureCode);
+        Assert.Null(repair.LocalAiPort);
+    }
+
+    private static SetupContext RepairContext(
+        string directory, LocalAiInstallManifest receipt, RepairMode mode = RepairMode.GatewayRecovery)
+    {
+        var ctx = CreateContext(directory, confirmDestructive: false);
+        if (mode == RepairMode.GatewayRecovery)
+            ctx.Config.LocalAiRecoveryGatewayId = "test-gateway";
+        ctx.Config.LocalAi.Enabled = true;
+        if (mode != RepairMode.HeadlessAutomatic)
+            ctx.Config.LocalAi.SelectedModelId = receipt.ModelCatalogId;
+        if (mode is RepairMode.GatewayRecovery or RepairMode.Pinned)
+            ctx.Config.LocalAi.InstalledReceiptModelId = receipt.ModelCatalogId;
+        ctx.Config.LocalAi.Port = receipt.RequestedPort;
+        return ctx;
+    }
+
+    [Fact]
+    public async Task DecemberAlphaReceipt_RepairRejectsDifferentCpuArchitecture()
+    {
+        using var temp = new TempDirectory();
+        var receipt = DecemberAlphaReceipt(CacheRoot(temp.Path), "arm64", 262_144);
+        await new LocalAiManifestStore(new LocalAiPaths(temp.Path)).SaveAsync(receipt);
+        var repair = RepairContext(temp.Path, receipt);
+        var step = new PreflightLocalAiHardwareStep(new FixedProbe(RepairHardware("x64", 48)));
+
+        StepResult result = await step.ExecuteAsync(repair, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Null(repair.LocalAiPort);
+    }
+
+    [Fact]
+    public async Task DecemberAlphaReceipt_RepairRejectsChangedDraftPinBeforeAcquisition()
+    {
+        using var temp = new TempDirectory();
+        var receipt = DecemberAlphaReceipt(CacheRoot(temp.Path), "x64", 131_072);
+        var draft = receipt.AdditionalModelAssets[0] with { Sha256 = new string('a', 64) };
+        await new LocalAiManifestStore(new LocalAiPaths(temp.Path)).SaveAsync(receipt with
+        {
+            AdditionalModelAssets = receipt.AdditionalModelAssets.SetItem(0, draft),
+        });
+        var repair = RepairContext(temp.Path, receipt);
+        var step = new PreflightLocalAiHardwareStep(new FixedProbe(RepairHardware("x64", 32)));
+
+        StepResult result = await step.ExecuteAsync(repair, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("additional model asset receipts", Assert.IsType<InvalidDataException>(result.Error).Message);
+        Assert.Null(repair.LocalAiPort);
+    }
+
+    private sealed class FixedProbe(HostHardwareInfo hardware) : IHostHardwareProbe
+    {
+        public HostHardwareInfo Probe() => hardware;
+    }
+
+    private static HostHardwareInfo RepairHardware(string arch, int originalGiB, string originalId = "GPU-0")
+    {
+        const long GiB = 1024L * 1024 * 1024;
+        static GpuInfo Gpu(string name, string id, long memory) => new(
+            GpuVendor.Nvidia, name, GpuVisibleMemoryBytes: memory, FreeGpuVisibleMemoryBytes: memory,
+            DriverVersion: "616.00", CudaMajorVersion: 13, StableId: id);
+        var gpus = new List<GpuInfo> { Gpu("NVIDIA RTX PRO 6000", "GPU-1", 96 * GiB) };
+        if (originalGiB > 0)
+            gpus.Add(Gpu(arch == "x64" ? "NVIDIA RTX 5090" : "NVIDIA RTX Spark N1X", originalId, originalGiB * GiB));
+        return new HostHardwareInfo(
+            arch == "x64" ? Architecture.X64 : Architecture.Arm64, 128 * GiB, 100 * GiB,
+            gpus, VulkanAvailable: false, LocalAiDiskSpace: new(100 * GiB, 100 * GiB, SharesVolume: true));
+    }
+
+    [Fact]
+    public async Task DecemberAlphaReceipt_UnchangedQwen38AlsoResolvesBeforeRuntimeRepair()
+    {
+        using var temp = new TempDirectory();
+        string cache = CacheRoot(temp.Path);
+        using var environment = new EnvironmentScope("HF_HUB_CACHE", cache);
+        var paths = new LocalAiPaths(temp.Path);
+        var store = new LocalAiManifestStore(paths);
+        var plan = CatalogPlan();
+        var runtime = DecemberAlphaReceipt(cache, "x64", plan.Profile.ContextTokens);
+        var manifest = CreateManifest(temp.Path, plan, "GPU-0") with
+        {
+            SchemaVersion = 4,
+            EngineVersion = runtime.EngineVersion,
+            RuntimeId = runtime.RuntimeId,
+            ExecutablePath = runtime.ExecutablePath,
+            RuntimeAssets = runtime.RuntimeAssets,
+            ModelCacheRoot = cache,
+            CachedModelPath = Path.Combine(cache, "models--unsloth--Qwen3.8-27B-GGUF", "snapshots",
+                "313447f257f7ebde0b968e4778feef774546ed81", "Qwen3.8-27B-UD-Q4_K_M.gguf"),
+        };
+        await store.SaveAsync(manifest);
+        var installed = Assert.IsType<LocalAiResolvedInstall>(await store.LoadAsync());
+        Assert.Equal("qwen3.8-27b-mtp-ud-q4-k-m", LlamaServerRouterConfiguration.Build(paths, installed).ModelAlias);
+
+        await AssertRuntimeOnlyRepairAsync(temp.Path, installed, RepairHardware("x64", 48),
+            LlamaRuntimeCatalog.X64RuntimeId, RepairMode.GatewayRecovery);
+    }
+
+    // Independent schema-5 pins from v2026.12.10-alpha.1 and .3, not the catalog under test.
+    private static LocalAiInstallManifest DecemberAlphaReceipt(string cache, string arch, int context)
+    {
+        const string model = "qwen4-35b-a3b-mtp-ud-q4-k-s";
+        const string repo = "unsloth/Qwen4-35B-A3B-GGUF";
+        const string revision = "85a51187d937d87d799be9a10fa30732ee31432c";
+        const string hub = $"https://huggingface.co/{repo}/resolve/{revision}/";
+        const string release = "https://github.com/ggml-org/llama.cpp/releases/download/b13001/";
+        const string first = "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf";
+        const string second = "UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00002-of-00002.gguf";
+        const string draft = "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf";
+        string snapshot = Path.Combine(cache, "models--unsloth--Qwen4-35B-A3B-GGUF", "snapshots", revision);
+        string Cached(string path) => Path.Combine(snapshot, path.Replace('/', Path.DirectorySeparatorChar));
+        static LocalAiAssetReceipt Asset(string url, long size, string hash) => new()
+        {
+            FileName = Path.GetFileName(new Uri(url).AbsolutePath), SourceUrl = url, SizeBytes = size, Sha256 = hash,
+        };
+
+        return new LocalAiInstallManifest
+        {
+            SchemaVersion = 5,
+            EngineVersion = "b13001",
+            Architecture = arch,
+            RuntimeId = $"b13001-cuda13-{arch}",
+            SelectedGpuId = "GPU-0",
+            ExecutablePath = Path.Combine("engines", "llama-server", "b13001", $"win-{arch}", "llama-server.exe"),
+            RuntimeAssets =
+            [
+                Asset($"{release}llama-b13001-bin-win-cuda-13.5-{arch}.zip", arch == "x64" ? 234_802_716 : 221_923_892,
+                    arch == "x64" ? "e51be2be232505f4c94e715af428cb72d948cc605b04d8acd87701941086ffd0"
+                                  : "65437c507716b65eacc2ee8fd559fb57c819c019ffd21a12272933303b7f95ed"),
+                Asset($"{release}cudart-llama-bin-win-cuda-13.5-{arch}.zip", arch == "x64" ? 426_314_199 : 278_821_062,
+                    arch == "x64" ? "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+                                  : "f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca"),
+            ],
+            ModelCatalogId = model,
+            ModelAlias = model,
+            ModelId = $"{repo}@{revision}",
+            ModelPath = Path.Combine("models", repo, revision, first).Replace('/', Path.DirectorySeparatorChar),
+            ModelCacheRoot = cache,
+            CachedModelPath = Cached(first),
+            ModelAsset = Asset($"{hub}{first}?download=true", 22_655_508_576,
+                "2c7ff82385a3c49321cc38c45f9f69b637d896237ee9d8111c3dbe7b6c5e79df"),
+            AdditionalModelAssets =
+            [
+                Asset($"{hub}{draft}?download=true", 2_006_805_984,
+                    "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89"),
+                Asset($"{hub}{second}?download=true", 11_520_258_240,
+                    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
+            ],
+            AdditionalModelPaths = [Cached(draft), Cached(second)],
+            ContextLength = context,
+        };
+    }
+
     [Fact]
     public async Task Reconciler_UpgradesRetiredRuntimeReceiptInsteadOfFailingSetup()
     {
@@ -1570,7 +1854,13 @@ public sealed class LocalAiInstallRecoveryTests
         const string gpuUuid = "GPU-cc66bca6-b5ff-dd70-995c-d81a07add980";
         var paths = new LocalAiPaths(temp.Path);
         var store = new LocalAiManifestStore(paths);
-        await store.SaveAsync(CreateManifest(temp.Path, plan, $"cuda:{gpuUuid}"));
+        var receipt = CreateManifest(temp.Path, plan, $"cuda:{gpuUuid}");
+        await store.SaveAsync(receipt);
+        var repair = RepairContext(temp.Path, receipt);
+        var preflight = await new PreflightLocalAiHardwareStep(new FixedProbe(RepairHardware("x64", 48, gpuUuid)))
+            .ExecuteAsync(repair, CancellationToken.None);
+        Assert.Equal(StepOutcome.Success, preflight.Outcome);
+        Assert.Equal(gpuUuid, repair.LocalAiEligibility?.SelectedGpu?.StableId);
         var reconciler = new LocalAiInstallReconciler(
             new ValidRuntimeInspector(),
             new AcceptingModelVerifier());
