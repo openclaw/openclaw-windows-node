@@ -16,7 +16,7 @@ public sealed class UiDispatcherContractTests
     {
         using var temp = new TempDir();
         var dispatcher = new RecordingUiDispatcher();
-        var execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance);
+        var execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance, stateDirOverride: temp.Path);
 
         var services = new ServiceCollection();
         services.AddOpenClawTrayCore(new AppServiceContext(
