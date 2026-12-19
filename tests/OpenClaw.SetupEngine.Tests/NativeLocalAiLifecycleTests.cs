@@ -1714,6 +1714,15 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.False(fixture.Lifecycle.UnresolvedPublication.IsCompleted);
         Assert.False((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
         Assert.Equal(reads, fixture.Rpc.Reads);
+        // A publish re-entry waits for the barrier without holding the receipt lease, so Stop still
+        // answers at once instead of queueing behind it.
+        var reentry = fixture.Lifecycle.PublishAsync(fixture.Install);
+        Assert.False(reentry.IsCompleted);
+        var stop = await fixture.Lifecycle.QuiesceAsync(fixture.Install).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(stop.Success);
+        // The pending-write refusal, not a receipt lease timeout.
+        Assert.Contains("unconfirmed Local AI write", stop.Detail);
+        Assert.Equal(reads, fixture.Rpc.Reads);
         commit.SetResult();
         await fixture.Rpc.LateCommit!.WaitAsync(TimeSpan.FromSeconds(20));
         disconnect.SetResult();
@@ -1722,7 +1731,8 @@ public sealed class NativeLocalAiLifecycleTests
         clock.Advance(LocalAiGatewayRpcConfigurationTransport.DefaultAbandonedPublicationWindow);
         await fixture.Lifecycle.UnresolvedPublication.WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(fixture.Model, fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
-        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        // The waiting re-entry then adopts the landed route from readback.
+        Assert.True((await reentry.WaitAsync(TimeSpan.FromSeconds(20))).Success);
         Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
         Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
     }
