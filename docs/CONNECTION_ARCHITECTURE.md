@@ -97,14 +97,17 @@ alone is insufficient authority to delete a potentially externally edited route.
 
 A native `config.patch` that publishes the provider waits up to 60 seconds for
 the Gateway's hot-reload acknowledgment; withdrawals, teardown and reads keep 15
-seconds. App exit cancels that wait and drains it only until 15 seconds after
-dispatch, leaving the receipt pending. Before dispatch the pending receipt records
-which provider shape the write sent. A later publish re-entry, including a runtime
-refresh that is not explicit Start/Use, may settle that pending publication without
-writing again only when the Gateway shows exactly that provider for this listener
-and credential, the owned primary and any Companion-added empty allowlist entry,
-and the same exact inference and unchanged-revision checks pass. A pending
-withdrawal, or a receipt that recorded no provider shape, still requires explicit
+seconds. If app exit or cancelling the operation, such as closing setup, cancels
+that wait, it continues only until 15 seconds after dispatch; without an
+acknowledgment by then, the receipt stays pending. Before dispatch the pending
+receipt records which provider shape the write sent. A later publish re-entry,
+including a runtime refresh that is not explicit Start/Use, may settle that
+pending publication without writing again only when the Gateway shows exactly that
+provider for this listener, the owned primary and any Companion-added allowlist
+entry still empty, and the exact inference check (which proves the credential)
+and an unchanged revision both pass. This shortcut never settles a pending
+withdrawal or a receipt that recorded no provider shape; those still settle only
+through the existing unchanged-revision or withdrawn-route checks, or explicit
 recovery. When setup Refresh finds a Use that left the managed runtime with
 unresolved routing, it retries that start explicitly through the same Use owner,
 so closing setup drains the retry before releasing the Gateway connection.
