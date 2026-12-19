@@ -208,10 +208,22 @@ its configured model. On the 32 GB RTX Spark, whose memory is shared with
 Windows, UD-Q4_K_XL is not listed unless it is the configured model. Both models
 include a vision projector. Both run the recipe's 131,072-token context with Q8_0
 KV cache, and fall back to 65,536 tokens when GPU memory cannot hold the larger
-context. A fresh install
-asks for 12 GiB (UD-IQ3_XXS) or 18 GiB (UD-Q4_K_XL) free on each destination,
-or twice that when the runtime and Hugging Face cache share a volume. Without
-that space, a discrete GPU is offered the next model in recommendation order
+context.
+
+Setup checks the runtime directory selected by `--local-data-dir` or the
+default local data directory when the option is omitted. It counts folders
+on the same volume together, even when reached through different mount paths.
+For mapped shares without a volume GUID, setup checks the final directory
+reported by Windows. Unless both destinations have distinct volume GUIDs,
+setup uses the shared budget so it cannot count the same free space twice.
+On a shared volume, a fresh install needs 24 GiB free for UD-IQ3_XXS or 36 GiB
+for UD-Q4_K_XL. On separate volumes, UD-IQ3_XXS needs 12 GiB in the Hugging Face
+cache and 13 GiB on the runtime volume on x64 (12 GiB on ARM64). The runtime
+volume holds the archives, extracted files and a copy of the weights.
+UD-Q4_K_XL needs 18 GiB on each volume. A disk warning lists only the
+destinations that are short. Each amount is the total free space required,
+not the additional space to clear. Without enough space, a discrete GPU
+is offered the next model in recommendation order
 whose download fits; the 32 GB RTX Spark reports the disk shortage. A PC that
 already has a qualifying model installed keeps it when setup runs again: a 24 GB
 GPU set up with Qwen3.8 27B before Inkling became its default keeps Qwen3.8 27B.

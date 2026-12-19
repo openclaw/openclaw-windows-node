@@ -7495,9 +7495,11 @@
   <data name="SandboxPage_WindowsCompatibilityText" xml:space="preserve"><value>此 Windows 版本無法提供所需的 MXC 隔離。已核准的命令將直接在此電腦上執行。沙箱檔案、網路、剪貼簿及 Windows 介面限制不會生效。已儲存的權限會保留，命令核准仍然有效。請更新 Windows 以啟用隔離。Companion 本身的最低 Windows 版本要求仍然適用。</value></data>
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>首選的 {0} 設定不適合此硬體。設定可使用 {1}，上下文為 {2:N0} 個權杖。安裝前請在設定中查看此設定。</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>此設定至少需要 {0} 系統記憶體。</value></data>
+  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>執行階段和模型快取合計需要 {0} 可用空間。</value></data>
+  <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>執行階段所在的磁碟區需要 {0} 可用空間，模型快取所在的磁碟區需要 {1} 可用空間。</value></data>
   <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>此設定要求模型快取和執行階段所在的磁碟區都至少有 {0} 可用空間。</value></data>
-  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>此設定要求模型快取所在的磁碟區至少有 {0} 可用空間。</value></data>
-  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>此設定要求執行階段所在的磁碟區至少有 {0} 可用空間。</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>模型快取所在的磁碟區需要 {0} 可用空間。</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>執行階段所在的磁碟區需要 {0} 可用空間。</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>未驗證</value>
   </data>
