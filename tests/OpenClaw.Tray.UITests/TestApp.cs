@@ -39,18 +39,14 @@ internal sealed class TestApp : Application, IXamlMetadataProvider
 
     public TestApp(NativeUiExceptionDiagnostics diagnostics)
     {
-        // Expected UI strings in this suite are the English resource values, and the
-        // gateway fixture launches the product with OPENCLAW_LANGUAGE=en-US. The
-        // unpackaged test host would otherwise resolve x:Uid against the Windows
-        // display language and LocalizationHelper against the host UI culture, so a
-        // Korean-display host would render Korean labels and fail assertions unrelated
-        // to the change under test. The override pins both resource paths to the CI
-        // baseline.
+        // Code-behind strings in this suite expect en-US resource values, the language the gateway
+        // fixture launches the product in. Pin LocalizationHelper so a non-English host does not
+        // change them; language tests switch it per test and restore it. Do not pin the app
+        // language (SetApplicationLanguageOverride) too: MRT applies a non-empty
+        // PrimaryLanguageOverride after the context Language qualifier, so every per-test switch
+        // would resolve en-US. x:Uid text and the setup pages follow the Windows display language,
+        // so their assertions expect an English host, as on CI.
         OpenClawTray.Helpers.LocalizationHelper.SetLanguageOverride("en-US");
-        // SetLanguageOverride covers resource lookups only; x:Uid text follows the app
-        // language. This host is unpackaged, so the app language stays in memory and never
-        // touches the Windows per-app language preference.
-        OpenClawTray.Helpers.LocalizationHelper.SetApplicationLanguageOverride("en-US");
 
         var requestedTheme = Environment.GetEnvironmentVariable("OPENCLAW_UI_TEST_APP_THEME");
         if (!string.IsNullOrWhiteSpace(requestedTheme))

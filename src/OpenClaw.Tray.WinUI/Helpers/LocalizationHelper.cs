@@ -22,10 +22,12 @@ public static class LocalizationHelper
     /// <summary>
     /// Force a specific language for <see cref="GetString(string)"/> lookups (e.g. "zh-CN").
     /// Invalidates cached strings and resource qualifiers.
-    /// This covers code-behind strings in every build. XAML x:Uid strings and the setup pages
-    /// (their own <c>SetupLocalization</c> default resource context) follow the app language
-    /// instead, which <see cref="SetApplicationLanguageOverride"/> changes for unpackaged hosts
-    /// only.
+    /// This covers code-behind strings in every build. A non-empty app language replaces this
+    /// language on every lookup (MRT applies it after the context qualifiers), so a caller that
+    /// also calls <see cref="SetApplicationLanguageOverride"/> must pass the same language.
+    /// XAML x:Uid strings and the setup pages (their own <c>SetupLocalization</c> default resource
+    /// context) follow the app language instead, which <see cref="SetApplicationLanguageOverride"/>
+    /// changes for unpackaged hosts only.
     /// </summary>
     public static void SetLanguageOverride(string language)
     {
@@ -40,7 +42,7 @@ public static class LocalizationHelper
 
     /// <summary>
     /// Sets the app language XAML x:Uid strings resolve in, for an unpackaged host that owns
-    /// the process (the development language override and the unpackaged test hosts).
+    /// the process (the development language override).
     /// With package identity the underlying property is Windows' per-app language preference,
     /// which Windows persists and every launch of the package shares, so a packaged launch
     /// leaves it to the user and this method declines to change it. The setup pages inherit the
