@@ -31,4 +31,7 @@ internal sealed record ChatComposerHostActions(
     Action<string>? SpeechTargetChanged = null,
     Action<string>? SessionCreated = null,
     Action<string, string>? SessionPromoted = null,
-    Action? ComposerChanged = null);
+    Action? ComposerChanged = null,
+    Func<Task<string?>>? FolderPickerRequest = null,
+    Func<string, Task<bool>>? ConfirmFolderAccessRemovalAsync = null,
+    Func<Task>? SystemToolsSettingsNavigation = null);

@@ -58,6 +58,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         var vm = props.Session.ViewModel;
         var controller = props.Session.Controller;
         var placement = props.Session.Placement;
+        var folderAccess = props.Minimal ? null : props.Session.FolderAccess;
         var inputs = props.Inputs;
         var renderItemStatus = GatewayFixtureRenderObservation.Create(
             props.InputSnapshot, inputs.CurrentThread.Id, GatewayFixtureIsolation.IsEnabled);
@@ -67,7 +68,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
         // The Reactor view subscribes to the view model exactly once per mount and
         // unsubscribes on unmount. This render-invalidation counter is an adapter
         // detail: it is not a second copy of composer state, only a re-render token.
-        long CurrentRevision() => vm.RenderRevision + (placement?.Revision ?? 0);
+        long CurrentRevision() => vm.RenderRevision + (placement?.Revision ?? 0) + (folderAccess?.Revision ?? 0);
         var (renderRevision, setRenderRevision) = UseState(CurrentRevision(), threadSafe: true);
         var inputControl = UseRef<TextBox?>(null);
         var sandboxAnchor = UseRef<Button?>(null);
@@ -114,12 +115,14 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             void OnPlacementChanged() => setRenderRevision(CurrentRevision());
             vm.PropertyChanged += OnChanged;
             if (placement is not null) placement.Changed += OnPlacementChanged;
+            if (folderAccess is not null) folderAccess.Changed += OnPlacementChanged;
             if (renderRevision != CurrentRevision())
                 setRenderRevision(CurrentRevision());
             return () =>
             {
                 vm.PropertyChanged -= OnChanged;
                 if (placement is not null) placement.Changed -= OnPlacementChanged;
+                if (folderAccess is not null) folderAccess.Changed -= OnPlacementChanged;
                 CloseSlashPopup(slashPopup);
             };
         }), Array.Empty<object>());
@@ -263,7 +266,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             string? automationId = null,
             string? foreground = null,
             double glyphSize = 16,
-            string? overlayGlyph = null)
+            string? overlayGlyph = null,
+            bool verifiedSandbox = false)
         {
             Element Glyph(string value, double size)
             {
@@ -284,7 +288,17 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             return Button(icon, onClick)
                 .AutomationName(automationName)
                 .Foreground(Theme.Ref("ChatSecondaryTextBrush"))
-                .Resources(ChatVisuals.ToolbarButtonResources)
+                .Resources(resources =>
+                {
+                    ChatVisuals.ToolbarButtonResources(resources);
+                    if (verifiedSandbox)
+                    {
+                        var border = Theme.Ref("ChatSandboxVerifiedBorderBrush");
+                        resources.Set("ButtonBorderBrush", border)
+                            .Set("ButtonBorderBrushPointerOver", border)
+                            .Set("ButtonBorderBrushPressed", border);
+                    }
+                })
                 .Width(32)
                 .Height(32)
                 .MinWidth(32)
@@ -292,7 +306,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 .Padding(0)
                 .CornerRadius(controlCornerRadius)
                 .IsEnabled(enabled)
-                .BorderThickness(0)
+                .BorderThickness(verifiedSandbox ? 1 : 0)
+                .BorderBrush(Theme.Ref(verifiedSandbox ? "ChatSandboxVerifiedBorderBrush" : "ChatStrokeBrush"))
                 .AutomationId(string.IsNullOrWhiteSpace(automationId) ? string.Empty : automationId)
                 .ToolTip(automationName)
                 .Set(button => ComposerAutomationVisibility.Prepare(button))
@@ -737,7 +752,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 sandboxTitle, () => { },
                 automationId: "ChatComposerSandbox",
                 foreground: sandboxForeground,
-                overlayGlyph: sandboxOn && !nativeShieldCheck ? FluentIconCatalog.Check : null)
+                overlayGlyph: sandboxOn && !nativeShieldCheck ? FluentIconCatalog.Check : null,
+                verifiedSandbox: sandboxOn)
                 .OnMountAdd(control => sandboxAnchor.Current = (Button)control),
             VStack(0,
                 VStack(8,
@@ -771,7 +787,8 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                             .Grid(column: 1)), () =>
                     {
                         sandboxAnchor.Current?.Flyout?.Hide();
-                        props.Session.HostActions.SandboxSettingsNavigation?.Invoke();
+                        if (folderAccess is not null) folderAccess.OpenSettings(folderAccess.UpdatedPath);
+                        else props.Session.HostActions.SandboxSettingsNavigation?.Invoke();
                     })
                     .SubtleButton().MinHeight(36).Padding(12, 8).ThemedCorner(8).Margin(4)
                     .AutomationId("ChatSandboxOpenSettings")
@@ -838,7 +855,17 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 .OnUnmount(control => ComposerAutomationVisibility.Detach(
                     (FrameworkElement)control));
 
-        Element leading = HStack(4, attachButton, sandboxButton).VAlign(VerticalAlignment.Center);
+        Element updatedFeedback = folderAccess?.UpdatedPath is { } updated
+            ? Button(TextBlock(Localized("SharedFolders_Updated", "Sandbox updated")).FontSize(11)
+                    .TextTrimming(TextTrimming.CharacterEllipsis)
+                    .AutomationId("ChatFolderAccessUpdatedLabel").LiveRegion(AutomationLiveSetting.Polite),
+                    () => folderAccess.OpenSettings(updated))
+                .SubtleButton().Padding(4, 0).MinHeight(28).MaxWidth(128)
+                .AutomationName(Localized("SharedFolders_Manage", "Manage in Sandbox settings") + ": " + updated)
+                .ToolTip(Localized("SharedFolders_Manage", "Manage in Sandbox settings"))
+                .IsEnabled(folderAccess.CanOpenSettings).AutomationId("ChatFolderAccessUpdated")
+            : Empty();
+        Element leading = HStack(4, attachButton, sandboxButton, updatedFeedback).VAlign(VerticalAlignment.Center);
         var contextRing = Component<ChatContextUsageIndicator, ChatContextUsageIndicatorProps>(
             new(inputs.ContextUsage, viewportWidth, props.Throughput, inputs.CurrentThread.Id, inputs.TurnActive));
         var pickers = Grid(
@@ -892,7 +919,7 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
                 .Foreground(Theme.Ref("ChatSecondaryTextBrush"))
                 .AutomationId("ChatDraftSendStatus")
                 .LiveRegion(AutomationLiveSetting.Polite));
-        if (imageTiles.Length + filePills.Length > 0)
+        if (imageTiles.Length + filePills.Length > 0 || folderAccess is not null)
         {
             Element WrapRow(Element[] children, string key) => children.Length == 0
                 ? Empty().WithKey(key)
@@ -905,12 +932,15 @@ internal sealed class ReactorChatComposer : Component<ReactorChatComposerViewPro
             // Image tiles wrap on their own row above the file pills, and both grow the composer. The
             // cap allows one row of tiles plus four pill rows before the rail scrolls vertically.
             var railMaxHeight = ChatVisuals.AttachmentRailMaxHeight + (imageTiles.Length > 0
-                ? ChatVisuals.AttachmentThumbnailCell + (filePills.Length > 0 ? ChatVisuals.AttachmentRailRowGap : 0)
+                ? ChatVisuals.AttachmentThumbnailCell + (filePills.Length > 0 || folderAccess is not null ? ChatVisuals.AttachmentRailRowGap : 0)
                 : 0);
             composerChildren.Add(ScrollViewer(Border(VStack(
-                        imageTiles.Length > 0 && filePills.Length > 0 ? ChatVisuals.AttachmentRailRowGap : 0,
+                        imageTiles.Length > 0 && (filePills.Length > 0 || folderAccess is not null) ? ChatVisuals.AttachmentRailRowGap : 0,
                         WrapRow(imageTiles, "attachment-images"),
-                        WrapRow(filePills, "attachment-files")))
+                        folderAccess is null ? WrapRow(filePills, "attachment-files") :
+                            Component<ReactorSharedFolders, ReactorSharedFoldersProps>(
+                                new(folderAccess, vm.SandboxStatus, filePills))
+                                .WithKey("chat-shared-folders")))
                     // Vertical room keeps focus visuals inside the clipped scroller. The trailing gutter is
                     // always reserved: toggling it with overflow could keep its own overflow alive.
                     .Padding(0, 3, ChatVisuals.AttachmentRailScrollBarInset, 3))

@@ -28,7 +28,13 @@ internal sealed record ChatAttachmentChipProps(
     Action<FocusState> OnRemove,
     double MaxWidth,
     ChatAttachmentFocusRequest? FocusRequest = null,
-    ImageBrush? Thumbnail = null);
+    ImageBrush? Thumbnail = null,
+    string Glyph = FluentIconCatalog.Document,
+    string? ToolTip = null,
+    string? AccessibleName = null,
+    string AutomationId = "ChatAttachmentChip",
+    bool CanRemove = true,
+    bool VerifiedSandbox = false);
 
 /// <summary>
 /// Pending attachment rendered in the composer's attachment rail. Files are compact pills that
@@ -96,7 +102,7 @@ internal sealed class ChatAttachmentChip : Component<ChatAttachmentChipProps>
         var touch = TouchPresent.Value;
         var thumbnail = Props.Thumbnail;
 
-        var glyph = TextBlock(FluentIconCatalog.Document)
+        var glyph = TextBlock(Props.Glyph)
             .FontFamily(FluentIconCatalog.SymbolThemeFontFamily)
             .FontSize(ChatVisuals.AttachmentGlyphSize)
             .Foreground(Theme.Ref("ChatSecondaryTextBrush"))
@@ -136,6 +142,7 @@ internal sealed class ChatAttachmentChip : Component<ChatAttachmentChipProps>
             .CornerRadius(ChatVisuals.AttachmentRemoveSize / 2)
             .Foreground(Theme.Ref(thumbnail is null ? "ChatSecondaryTextBrush" : "ChatTextBrush"))
             .AutomationName(Props.RemoveLabel)
+            .IsEnabled(Props.CanRemove)
             .ToolTip(Props.RemoveLabel)
             // Opacity keeps the target in layout and in the keyboard/UIA tree while hidden.
             .Opacity(hovered || focused || touch ? 1 : 0)
@@ -195,10 +202,12 @@ internal sealed class ChatAttachmentChip : Component<ChatAttachmentChipProps>
             .CornerRadius(ChatVisuals.AttachmentChipHeight / 2)
             .BorderThickness(1)
             .Background(Theme.Ref("ChatAttachmentChipBrush"))
-            .BorderBrush(Theme.Ref("ChatAttachmentChipStrokeBrush"))
+            .BorderBrush(Theme.Ref(Props.VerifiedSandbox && (hovered || focused)
+                ? "ChatSandboxVerifiedBorderBrush" : "ChatAttachmentChipStrokeBrush"))
             .HAlign(HorizontalAlignment.Left)
-            .ToolTip(Props.FileName)
-            .AutomationId("ChatAttachmentChip")
+            .ToolTip(Props.ToolTip ?? Props.FileName)
+            .AutomationName(Props.AccessibleName ?? Props.FileName)
+            .AutomationId(Props.AutomationId)
             .OnPointerEntered((_, _) => setHovered(true))
             .OnPointerExited((_, _) => setHovered(false))
             // Pointer focus (for example a mouse removal handing focus to this pill) is not a reveal

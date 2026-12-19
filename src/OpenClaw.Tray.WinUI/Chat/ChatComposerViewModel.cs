@@ -301,7 +301,6 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
                 if (!mergedAttachments.Any(existing => ReferenceEquals(existing, attachment)))
                     mergedAttachments.Add(attachment);
             }
-
             var changed = !string.Equals(destination.Text, mergedText, StringComparison.Ordinal) ||
                 destination.Attachments.Count != mergedAttachments.Count;
             var activeDraftChanged = ReferenceEquals(_draft, source);

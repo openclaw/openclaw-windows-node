@@ -236,7 +236,7 @@ public sealed class MxcCompanionPackagePathsTests
     [Fact]
     public void NodeFactory_InjectsFreshWindowsContextAndKeepsPackageDiscoveryOutOfShared()
     {
-        // retirement_condition: replace when NodeService composition is executable without WinUI.
+        // retirement_condition: replace when NodeService and App Windows composition are executable without WinUI.
         var root = TestRepositoryPaths.GetRepositoryRoot();
         var node = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "NodeService.cs"));
         var factoryStart = node.IndexOf("private ICommandRunner BuildSystemRunRunner()", StringComparison.Ordinal);
@@ -246,6 +246,12 @@ public sealed class MxcCompanionPackagePathsTests
         Assert.Contains("_settings?.SandboxPolicies", node[factoryStart..factoryEnd]);
         Assert.Contains("_sandboxExecutor ??= new NodeSandboxExecutor(", node[factoryStart..factoryEnd]);
         Assert.Contains("return new MxcCommandRunner(_sandboxExecutor)", node[factoryStart..factoryEnd]);
+        var app = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "App.xaml.cs"));
+        var compositionStart = app.IndexOf("private void InitializeServiceProvider()", StringComparison.Ordinal);
+        var compositionEnd = app.IndexOf("\n    private ", compositionStart + 1, StringComparison.Ordinal);
+        var composition = app[compositionStart..compositionEnd];
+        Assert.Contains("services.AddSingleton<SandboxFolderAccessService>", composition);
+        Assert.Contains("capture: () => MxcWindowsRequestContext.Capture(context.Settings.SettingsDirectory)", composition);
         var adapter = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Services", "MxcWindowsRequestContext.cs"));
         Assert.Contains("new PackageManager().FindPackagesForUser(string.Empty)", adapter);
         Assert.Contains("MxcRequestContext.Capture(settingsDirectory), EnumeratePackages, UnredirectedLocalAppData", adapter);

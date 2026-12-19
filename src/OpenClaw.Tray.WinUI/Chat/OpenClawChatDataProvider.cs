@@ -21,6 +21,9 @@ namespace OpenClawTray.Chat;
 // the notification text identifiable in tests without pulling in WinAppSDK.
 internal static class LocalizationHelper
 {
+    public static string Format(string resourceKey, params object?[] args) =>
+        string.Format(CultureInfo.CurrentCulture, GetString(resourceKey), args);
+
     public static string CurrentLanguage => CultureInfo.CurrentUICulture.Name;
 
     public static string GetString(string resourceKey) => resourceKey switch
