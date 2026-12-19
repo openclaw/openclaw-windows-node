@@ -127,8 +127,10 @@ public sealed class StartupWindowUiTests(ITestOutputHelper output)
         window.FindFirst(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.AutomationIdProperty, "WorkspaceNavigation")) is not null;
 
+    // The setup window title is the localized Onboarding_V2_WindowTitle ("OpenClaw setup" under the
+    // fixture's en-US override, plus " (Dev)" in Dev builds); match it without depending on its casing.
     private static bool IsSetup(AutomationElement window) =>
-        window.Current.Name.Contains("OpenClaw Setup", StringComparison.Ordinal);
+        window.Current.Name.Contains("OpenClaw setup", StringComparison.OrdinalIgnoreCase);
 
     private static bool HasExpectedWindow(int processId, bool configured) =>
         Windows(processId).Any(window => configured ? IsWorkspace(window) : IsSetup(window));

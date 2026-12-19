@@ -9,6 +9,21 @@ public sealed partial class AdvancedSetupPage : Page
     public AdvancedSetupPage()
     {
         InitializeComponent();
+        // Setup is hosted in a separate assembly. Resolve the host's resources
+        // explicitly when WinUI would otherwise keep the XAML fallback text.
+        AlternativesTitle.Text = SetupLocalization.GetString("Onboarding_V2_AlternativesTitle.Text");
+        ExistingRouteCard.Header = SetupLocalization.GetString("Onboarding_V2_ExistingRoute.Header");
+        ExistingRouteCard.Description = SetupLocalization.GetString("Onboarding_V2_ExistingRoute.Description");
+        RemoteRouteCard.Header = SetupLocalization.GetString("Onboarding_V2_RemoteRoute.Header");
+        RemoteRouteCard.Description = SetupLocalization.GetString("Onboarding_V2_RemoteRoute.Description");
+        McpRouteCard.Header = SetupLocalization.GetString("Onboarding_V2_McpRoute.Header");
+        McpRouteCard.Description = SetupLocalization.GetString("Onboarding_V2_McpRoute.Description");
+        DeferredRouteCard.Header = SetupLocalization.GetString("Onboarding_V2_DeferredRoute.Header");
+        DeferredRouteCard.Description = SetupLocalization.GetString("Onboarding_V2_DeferredRoute.Description");
+        HostUnavailable.Title = SetupLocalization.GetString("Onboarding_V2_HostUnavailable.Title");
+        HostUnavailable.Message = SetupLocalization.GetString("Onboarding_V2_HostUnavailable.Message");
+        ClassicSettingsLink.Content = SetupLocalization.GetString("Onboarding_V2_ClassicSettings.Content");
+        BackButton.Content = SetupLocalization.GetString("Onboarding_V2_Back.Content");
         Controls.SetupRowPresentation.StyleHeaders(ExistingRouteCard, RemoteRouteCard, McpRouteCard, DeferredRouteCard);
     }
     protected override void OnNavigatedTo(NavigationEventArgs e)

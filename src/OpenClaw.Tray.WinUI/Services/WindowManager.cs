@@ -995,10 +995,8 @@ internal sealed class WindowManager : IWindowManager
                 commandLineArgs: SetupWindowArgumentProjection.Project(
                     _callbacks.GetStartupArgs(),
                     _callbacks.IsDeepLinkArg,
-                    Environment.ProcessId))
-            {
-                Title = AppIdentity.DecorateWindowTitle("OpenClaw Setup"),
-            };
+                    Environment.ProcessId));
+            setupWindow.Title = AppIdentity.DecorateWindowTitle(setupWindow.Title);
             _setupWindow = setupWindow;
             ObserveMainWindowVisibility(setupWindow);
             _callbacks.ApplyTheme(setupWindow);

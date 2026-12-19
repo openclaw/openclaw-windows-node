@@ -24,15 +24,15 @@ public sealed partial class SettingsPage : Page
 
     private enum UninstallUiState { Idle, InProgress, Success, Failure }
 
-    private static string GatewayIdleBodyText =>
-        $"Removes the WSL distro ({AppIdentity.SetupDistroName}), its disk image, autostart entry, and clears gateway credentials. Your MCP token is preserved. Onboarding will reset.";
+    private static string GatewayDescription(string key) =>
+        LocalizationHelper.GetString(key).Replace("OpenClawGateway", AppIdentity.SetupDistroName, StringComparison.Ordinal);
 
+    private static string GatewayIdleBodyText => GatewayDescription("SettingsPage_RemovesTheWSLDistro.Text");
 
     public SettingsPage()
     {
         InitializeComponent();
-        LocalGatewaySetupDescriptionText.Text =
-            $"Launches setup to install the app-owned {AppIdentity.SetupDistroName} WSL distro or re-run provider and model setup for an existing one. Existing local gateways are only replaced after confirmation.";
+        LocalGatewaySetupDescriptionText.Text = GatewayDescription("SettingsPage_LocalGatewaySetup_Description.Text");
         GatewayBodyText.Text = GatewayIdleBodyText;
         DataContextChanged += OnDataContextChanged;
     }

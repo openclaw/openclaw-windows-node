@@ -42,7 +42,7 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                            <TextBlock x:Uid="SettingsRow_AutoStart_Header" Text="Start with Windows" Style="{StaticResource BodyTextBlockStyle}"/>
+                            <TextBlock x:Name="AutoStartLabel" x:Uid="SettingsRow_AutoStart_Header" Text="Start with Windows" Style="{StaticResource BodyTextBlockStyle}"/>
                             <TextBlock x:Uid="SettingsRow_AutoStart_Description"
                                        Text="Launch OpenClaw automatically when you sign in."
                                        Style="{StaticResource CaptionTextBlockStyle}"
@@ -52,7 +52,7 @@
                         <ToggleSwitch Grid.Column="1" x:Name="AutoStartToggle" MinWidth="0" OnContent="" OffContent=""
                                       IsOn="{Binding AutoStart, Mode=TwoWay}"
                                       AutomationProperties.AutomationId="SettingsPageAutoStart"
-                                      AutomationProperties.Name="Start with Windows"/>
+                                      AutomationProperties.LabeledBy="{Binding ElementName=AutoStartLabel}"/>
                     </Grid>
                 </Border>
 
@@ -65,7 +65,7 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                            <TextBlock x:Uid="SettingsRow_AppTheme_Header" Text="App theme" Style="{StaticResource BodyTextBlockStyle}"/>
+                            <TextBlock x:Name="AppThemeLabel" x:Uid="SettingsRow_AppTheme_Header" Text="App theme" Style="{StaticResource BodyTextBlockStyle}"/>
                             <TextBlock x:Uid="SettingsRow_AppTheme_Description"
                                        Text="Choose light, dark, or use your Windows setting."
                                        Style="{StaticResource CaptionTextBlockStyle}"
@@ -76,7 +76,7 @@
                                   SelectedValuePath="Tag"
                                   SelectedValue="{Binding AppTheme, Mode=TwoWay}"
                                   AutomationProperties.AutomationId="SettingsPageAppTheme"
-                                  AutomationProperties.Name="App theme">
+                                  AutomationProperties.LabeledBy="{Binding ElementName=AppThemeLabel}">
                             <ComboBoxItem x:Uid="SettingsPage_AppTheme_System" Content="System" Tag="System"/>
                             <ComboBoxItem x:Uid="SettingsPage_AppTheme_Light" Content="Light" Tag="Light"/>
                             <ComboBoxItem x:Uid="SettingsPage_AppTheme_Dark" Content="Dark" Tag="Dark"/>
@@ -203,7 +203,7 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                            <TextBlock x:Uid="SettingsRow_GlobalHotkey_Header" Text="Global hotkeys" Style="{StaticResource BodyTextBlockStyle}"/>
+                            <TextBlock x:Name="GlobalHotkeyLabel" x:Uid="SettingsRow_GlobalHotkey_Header" Text="Global hotkeys" Style="{StaticResource BodyTextBlockStyle}"/>
                             <TextBlock x:Uid="SettingsRow_GlobalHotkey_Description"
                                        Text="Enable global hotkeys (Ctrl+Alt+Shift+V for voice, Ctrl+Alt+; for settings)."
                                        Style="{StaticResource CaptionTextBlockStyle}"
@@ -213,7 +213,7 @@
                         <ToggleSwitch Grid.Column="1" x:Name="GlobalHotkeyToggle" MinWidth="0" OnContent="" OffContent=""
                                       IsOn="{Binding GlobalHotkeyEnabled, Mode=TwoWay}"
                                       AutomationProperties.AutomationId="SettingsPageHotkey"
-                                      AutomationProperties.Name="Global hotkey"/>
+                                      AutomationProperties.LabeledBy="{Binding ElementName=GlobalHotkeyLabel}"/>
                     </Grid>
                 </Border>
 
@@ -226,7 +226,7 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                            <TextBlock x:Uid="SettingsRow_LegacyChat_Header" Text="Use gateway's web chat interface" Style="{StaticResource BodyTextBlockStyle}"/>
+                            <TextBlock x:Name="LegacyChatLabel" x:Uid="SettingsRow_LegacyChat_Header" Text="Use gateway's web chat interface" Style="{StaticResource BodyTextBlockStyle}"/>
                             <TextBlock x:Uid="SettingsRow_LegacyChat_Description"
                                        Text="When on, Chat hosts the gateway's web chat instead of the native Windows experience."
                                        Style="{StaticResource CaptionTextBlockStyle}"
@@ -236,7 +236,7 @@
                         <ToggleSwitch Grid.Column="1" x:Name="UseLegacyWebChatToggle" MinWidth="0" OnContent="" OffContent=""
                                       IsOn="{Binding UseLegacyWebChat, Mode=TwoWay}"
                                       AutomationProperties.AutomationId="SettingsPageUseLegacyWebChat"
-                                      AutomationProperties.Name="Use gateway chat interface"/>
+                                      AutomationProperties.LabeledBy="{Binding ElementName=LegacyChatLabel}"/>
                     </Grid>
                 </Border>
 
@@ -244,7 +244,7 @@
                            Style="{StaticResource BodyStrongTextBlockStyle}"
                            Margin="{StaticResource SectionHeaderMargin}"/>
 
-                <toolkit:SettingsExpander x:Uid="SettingsRow_Notifications_Header" Header="Show notifications"
+                <toolkit:SettingsExpander x:Name="NotificationsExpander" x:Uid="SettingsRow_Notifications_Header" Header="Show notifications"
                                           IsExpanded="False" Padding="16,16,4,16"
                                           AutomationProperties.AutomationId="GeneralNotificationsCard">
                     <toolkit:SettingsExpander.Description>
@@ -258,7 +258,7 @@
                         <ToggleSwitch x:Name="NotificationsToggle" MinWidth="0" OnContent="" OffContent=""
                                       IsOn="{Binding ShowNotifications, Mode=TwoWay}"
                                       AutomationProperties.AutomationId="SettingsPageNotifications"
-                                      AutomationProperties.Name="Show notifications"/>
+                                      AutomationProperties.Name="{Binding Header, ElementName=NotificationsExpander}"/>
                     </toolkit:SettingsExpander.Content>
                     <toolkit:SettingsExpander.Items>
                         <toolkit:SettingsCard Padding="16,16,44,16">
@@ -596,7 +596,7 @@
                         <toolkit:SettingsCard Padding="16,16,44,16">
                             <toolkit:SettingsCard.Header>
                                 <StackPanel Spacing="0">
-                                    <TextBlock x:Uid="SettingsRow_ShowDiagnostics_Header"
+                                    <TextBlock x:Name="ShowDiagnosticsLabel" x:Uid="SettingsRow_ShowDiagnostics_Header"
                                                Text="Enable Diagnostics"
                                                Style="{StaticResource BodyTextBlockStyle}"/>
                                     <TextBlock x:Uid="SettingsRow_ShowDiagnostics_Description"
@@ -613,7 +613,7 @@
                                               OffContent=""
                                               IsOn="{Binding ShowDiagnostics, Mode=TwoWay}"
                                               AutomationProperties.AutomationId="SettingsPageShowDiagnostics"
-                                              AutomationProperties.Name="Enable Diagnostics"/>
+                                              AutomationProperties.LabeledBy="{Binding ElementName=ShowDiagnosticsLabel}"/>
                             </toolkit:SettingsCard.Content>
                         </toolkit:SettingsCard>
                     </toolkit:SettingsExpander.Items>

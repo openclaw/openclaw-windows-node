@@ -106,6 +106,10 @@ public class LocalizationValidationTests
         // PermissionsPage runtime strings — declared in resw for localization
         // pipeline coverage but seeded English-only across all locales until
         // translations land. Fetched at runtime via LocalizationHelper.
+        // Korean shipped the capability labels, their descriptions and the
+        // capability-section description ahead of the other catalogs; that is
+        // recorded in DeferredKeysTranslatedAhead, so the remaining locales may
+        // keep the English seed listed here.
         "PermissionsPage_FeaturesDescription_Enabled",
         "PermissionsPage_FeaturesDescription_Disabled",
         "PermissionsPage_Cap_Browser_Label",
@@ -665,6 +669,39 @@ public class LocalizationValidationTests
         ["Automations_Unit_Minutes"] = ["fr-fr"],
     };
 
+    /// <summary>
+    /// Deferred keys one catalog translated ahead of the English seed the other
+    /// locales still ship. Each entry lists exactly the locales that carry a
+    /// translation, so the all-or-none check stays strict: adding a translation
+    /// for another locale, or dropping one of these, fails until the entry is
+    /// updated in the same change.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> DeferredKeysTranslatedAhead = new(StringComparer.Ordinal)
+    {
+        // Korean capability copy for the first-run capability picker and the
+        // Permissions page's capability list (PR #2568).
+        ["PermissionsPage_FeaturesDescription_Enabled"] = ["ko-kr"],
+        ["PermissionsPage_FeaturesDescription_Disabled"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Browser_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Browser_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Camera_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Camera_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Canvas_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Canvas_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Screen_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Screen_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Location_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Location_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Tts_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Tts_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Stt_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Stt_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Ollama_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_Ollama_Description"] = ["ko-kr"],
+        ["PermissionsPage_Cap_SystemRun_Label"] = ["ko-kr"],
+        ["PermissionsPage_Cap_SystemRun_Description"] = ["ko-kr"],
+    };
+
     private static bool IsInvariantOrDeferred(string key, string value) =>
         InvariantOrDeferredResourceKeys.Contains(key)
         || IsInvariantValue(value)
@@ -730,6 +767,7 @@ public class LocalizationValidationTests
     [InlineData("pt-br", "requer uma GPU NVIDIA compatível e seu driver", "não são compatíveis com esta instalação", "Se este computador também tiver uma GPU NVIDIA")]
     [InlineData("zh-cn", "需要兼容的 NVIDIA GPU 及其驱动程序", "不支持 Intel Arc 和其他非 NVIDIA GPU", "如果此计算机还配有 NVIDIA GPU")]
     [InlineData("zh-tw", "需要相容的 NVIDIA GPU 及其驅動程式", "不支援 Intel Arc 和其他非 NVIDIA GPU", "如果這部電腦也配備 NVIDIA GPU")]
+    [InlineData("ko-kr", "호환되는 NVIDIA GPU와 드라이버가 필요합니다", "다른 제조사의 GPU는 지원하지 않습니다", "이 컴퓨터에 NVIDIA GPU도 있다면")]
     public void LocalAi_NoNvidiaGuidance_ExplainsManagedSupportAndConditionalDriverAdvice(
         string locale, string requirement, string unsupported, string conditionalDriverAdvice)
     {
@@ -859,7 +897,7 @@ public class LocalizationValidationTests
     public void AllSupportedLocaleDirectories_Exist()
     {
         var stringsDir = GetStringsDirectory();
-        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
+        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ko-kr"];
 
         foreach (var locale in expected)
         {
@@ -1011,6 +1049,7 @@ public class LocalizationValidationTests
     [InlineData("pt-br", "Verificando a conexão com o Gateway...", "Tentativa de conexão cancelada.")]
     [InlineData("zh-cn", "正在检查 Gateway 连接...", "连接尝试已取消。")]
     [InlineData("zh-tw", "正在檢查 Gateway 連線...", "連線嘗試已取消。")]
+    [InlineData("ko-kr", "Gateway 연결 확인 중...", "연결 시도가 취소되었습니다.")]
     public void NativeConnectionEditor_StatusCopyDoesNotDescribePackageInstallation(
         string locale, string checking, string cancelled)
     {
@@ -1359,6 +1398,16 @@ public class LocalizationValidationTests
                 };
                 if (AutomationsIdenticalLocales.TryGetValue(key, out var automationsLocales))
                     naturalLoanwordLocales = automationsLocales;
+                // Deferred copy a single catalog translated ahead of the English
+                // seed. The locales that moved must match the record exactly, so
+                // the next translation has to update the map as well.
+                if (DeferredKeysTranslatedAhead.TryGetValue(key, out var aheadLocales)
+                    && identicalLocales.Count == localeResw.Count - aheadLocales.Length
+                    && localeResw.Select(l => l.Locale)
+                        .Except(identicalLocales, StringComparer.Ordinal)
+                        .Order(StringComparer.Ordinal)
+                        .SequenceEqual(aheadLocales.Order(StringComparer.Ordinal), StringComparer.Ordinal))
+                    continue;
                 if (naturalLoanwordLocales.Length > 0 &&
                     identicalLocales.Order().SequenceEqual(naturalLoanwordLocales.Order()))
                     continue;
@@ -1386,6 +1435,41 @@ public class LocalizationValidationTests
         Assert.True(identicalWithoutRationale.Count == 0,
             "Resources identical to en-us in every non-English locale need an invariant/deferred rationale. Entries: " +
             string.Join("; ", identicalWithoutRationale.Take(20)));
+    }
+
+    [Fact]
+    public void DeferredKeysTranslatedAhead_KeepTheEnglishSeedInEveryOtherLocale()
+    {
+        var stringsDir = GetStringsDirectory();
+        var english = LoadResw(Path.Combine(stringsDir, "en-us", "Resources.resw"));
+        var nonEnglishLocales = GetNonEnglishLocaleDirectories(stringsDir)
+            .Select(dir => Path.GetFileName(dir))
+            .Where(locale => locale is not null)
+            .Cast<string>()
+            .ToList();
+
+        Assert.NotEmpty(DeferredKeysTranslatedAhead);
+        foreach (var (key, aheadLocales) in DeferredKeysTranslatedAhead)
+        {
+            // The key stays deferred so the remaining catalogs may keep the seed.
+            Assert.Contains(key, InvariantOrDeferredResourceKeys);
+            Assert.NotEmpty(aheadLocales);
+            Assert.All(aheadLocales, locale => Assert.Contains(locale, nonEnglishLocales));
+
+            foreach (var locale in nonEnglishLocales)
+            {
+                var resources = LoadResw(Path.Combine(stringsDir, locale, "Resources.resw"));
+                Assert.True(resources.ContainsKey(key), $"{locale} is missing deferred key '{key}'.");
+                if (aheadLocales.Contains(locale, StringComparer.Ordinal))
+                {
+                    Assert.NotEqual(english[key], resources[key]);
+                }
+                else
+                {
+                    Assert.Equal(english[key], resources[key]);
+                }
+            }
+        }
     }
 
     [Fact]

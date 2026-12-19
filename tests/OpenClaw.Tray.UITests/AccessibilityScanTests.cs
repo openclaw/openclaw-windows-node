@@ -78,15 +78,27 @@ public sealed class AccessibilityScanTests
 
     [Theory]
     [Trait("Category", "Accessibility")]
-    [InlineData("sandbox", "SandboxPage", "SandboxPageMarker", "ScopeExpander", "What gets contained")]
-    [InlineData("settings", "SettingsPage", "SettingsPageMarker", "GeneralNotificationsCard", "Show notifications")]
+    [InlineData("sandbox", "SandboxPage", "SandboxPageMarker", "ScopeExpander", "SandboxPage_WhatGetsContained/Header")]
+    [InlineData("settings", "SettingsPage", "SettingsPageMarker", "GeneralNotificationsCard", "SettingsRow_Notifications_Header/Header")]
     public async Task SettingsExpanders_ExposeNamesWhenExpandedAndCollapsed(
         string pageTag,
         string pageName,
         string pageMarkerAutomationId,
         string automationId,
-        string expectedName)
+        string headerPath)
     {
+        // Resolve the expected header from the compiled resources instead of hard-coding
+        // English. The fixture launches Companion with OPENCLAW_LANGUAGE=en-US, so this host
+        // must resolve the oracle in that same language: an unqualified context follows the
+        // test host's display language and returns e.g. Korean when this test runs on its own
+        // on a Korean-display Windows host.
+        var resources = new Microsoft.Windows.ApplicationModel.Resources.ResourceManager(
+            Path.Combine(AppContext.BaseDirectory, "OpenClaw.Tray.WinUI.pri"));
+        var expectedNameContext = resources.CreateResourceContext();
+        expectedNameContext.QualifierValues["Language"] = AccessibilityAppFixture.LaunchLanguage;
+        var expectedName = resources.MainResourceMap.GetValue(
+            "Resources/" + headerPath, expectedNameContext).ValueAsString;
+        Assert.False(string.IsNullOrWhiteSpace(expectedName));
         await _app.NavigateAsync(pageTag, pageName, pageMarkerAutomationId);
         var hub = AutomationElement.FromHandle(_app.HubWindowHandle);
         var group = hub.FindFirst(
