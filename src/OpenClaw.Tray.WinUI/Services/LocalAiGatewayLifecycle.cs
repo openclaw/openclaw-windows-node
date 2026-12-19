@@ -902,6 +902,9 @@ internal sealed class LocalAiGatewayLifecycle(
         {
             ["provider"] = config?["models"]?["providers"]?["llamacpp"]?.DeepClone(),
             ["primary"] = config?["agents"]?["defaults"]?["model"]?["primary"]?.DeepClone(),
+            // Publication adds the owned entry only to an existing allowlist, so a created
+            // or removed allowlist changes what this receipt would later need to withdraw.
+            ["allowlistExists"] = config?["agents"]?["defaults"]?["models"] is not null,
             ["allowlist"] = config?["agents"]?["defaults"]?["models"]?[_binding.ModelRef]?.DeepClone(),
         };
 
@@ -942,6 +945,8 @@ internal sealed class LocalAiGatewayLifecycle(
                     route["provider"] = null;
                     Overlay(route, "primary", outgoing, "agents", "defaults", "model", "primary");
                     Overlay(route, "allowlist", outgoing, "agents", "defaults", "models", _binding.ModelRef);
+                    // A merge patch that names the allowlist creates it when it is missing.
+                    if (outgoing["agents"]?["defaults"]?["models"] is JsonObject) route["allowlistExists"] = true;
                     _withdrawnRoute = route;
                 }
             }
