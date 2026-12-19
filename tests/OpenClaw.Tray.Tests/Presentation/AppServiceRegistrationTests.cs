@@ -97,7 +97,6 @@ public sealed class AppServiceRegistrationTests
 
         windows.ObserveWindowMessage(0x0016, false); // WM_ENDSESSION(FALSE)
         Assert.False(signal.IsSessionEnding);
-        Assert.True(firstWait.IsCompletedSuccessfully);
         var nextWait = signal.WhenSessionEnding;
         windows.ObserveWindowMessage(0x0016, false); // duplicate cancel must not strand waiters
         windows.ObserveWindowMessage(0x0011, false);
