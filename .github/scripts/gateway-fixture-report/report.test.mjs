@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -166,12 +167,47 @@ test("malformed evidence is not silently treated as a successful empty report", 
   await assert.rejects(collectScreenshots(root), /closing tag|Invalid/i);
 });
 
-test("pins cross-spawn past the Windows batch argument breakout", async () => {
+test("artifact dependencies load and expand files without bypassing absolute ignores in braced paths", async (t) => {
+  const { DefaultArtifactClient } = await import("@actions/artifact");
+  assert.equal(typeof new DefaultArtifactClient().uploadArtifact, "function");
+  const artifactRequire = createRequire(import.meta.resolve("@actions/artifact"));
+  const archiverRequire = createRequire(artifactRequire.resolve("archiver"));
+  const { file } = archiverRequire("archiver-utils");
+  const root = path.join(await fixture(t), "{fixture,report}");
+  await mkdir(root);
+  for (const name of ["failure.png", "private.png", "passed.png", "run.json"]) {
+    await writeFile(path.join(root, name), png);
+  }
+  assert.deepEqual(file.expand({
+    cwd: root,
+    root,
+    ignore: "/private.png",
+  }, ["*.png", "!passed.png"]), ["failure.png"]);
+});
+
+test("excludes vulnerable glob and minimatch releases from every locked dependency branch", async () => {
   const lock = JSON.parse(await readFile(new URL("./package-lock.json", import.meta.url), "utf8"));
-  const pinned = lock.packages["node_modules/cross-spawn"];
-  assert.ok(pinned, "package-lock.json must pin cross-spawn");
-  const [major, minor] = pinned.version.split(".").map(Number);
-  assert.ok(major > 7 || (major === 7 && minor >= 1), pinned.version);
+  for (const [location, pinned] of Object.entries(lock.packages)) {
+    const [major, minor, patch] = pinned.version?.split(".").map(Number) ?? [];
+    if (location.endsWith("/node_modules/glob") || location === "node_modules/glob") {
+      assert.ok(major > 14 || (major === 14 && (minor > 0 || patch >= 6)),
+        `${location}: ${pinned.version} is affected by the glob ignore bypass`);
+    }
+    if (location.endsWith("/node_modules/minimatch") || location === "node_modules/minimatch") {
+      assert.ok(major < 7 || major > 11 || (major === 11 && (minor > 0 || patch >= 8)),
+        `${location}: ${pinned.version} is affected by minimatch amplification or literal escaping`);
+    }
+  }
+});
+
+test("any retained cross-spawn copies exclude the Windows batch argument breakout", async () => {
+  const lock = JSON.parse(await readFile(new URL("./package-lock.json", import.meta.url), "utf8"));
+  for (const [location, pinned] of Object.entries(lock.packages)) {
+    if (location !== "node_modules/cross-spawn" && !location.endsWith("/node_modules/cross-spawn")) continue;
+    const [major, minor, patch] = pinned.version.split(".").map(Number);
+    assert.ok(major > 7 || (major === 7 && (minor > 1 || (minor === 1 && patch >= 1))),
+      `${location}: ${pinned.version}`);
+  }
 });
 
 test("fails explicitly before uploading when the per-job image budget is exceeded", async (t) => {
