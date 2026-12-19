@@ -2,7 +2,8 @@
 // Drives a Local AI provider publication through the real Gateway client, setup transport and
 // configuration transport over a loopback WebSocket. A cancelled publication still queued behind
 // another frame must be withdrawn, not written after its owner returns; one already written must
-// keep draining its late acknowledgement, and the shared connection must stay usable.
+// keep draining its late acknowledgement for the window after its write, and the shared connection
+// must stay usable.
 // </summary>
 using System.Net;
 using System.Net.Sockets;
@@ -13,6 +14,7 @@ using System.Text.Json;
 using OpenClaw.Connection;
 using OpenClaw.Connection.NativeGateway;
 using OpenClaw.Shared;
+using OpenClaw.TestSupport;
 using OpenClawTray.Services;
 
 namespace OpenClaw.SetupEngine.Tests;
@@ -77,6 +79,34 @@ public sealed class LocalAiPublicationSendQueueTests
         Assert.Equal("base-hash", read.GetProperty("hash").GetString());
         Assert.Equal(written ? ["config.get", "config.patch", "config.get"] : ["config.get", "config.get"],
             gateway.Methods);
+    }
+
+    [Fact]
+    public async Task CancelledPublicationQueuedPastTheDrainWindowStillDrainsAfterItsWrite()
+    {
+        await using var gateway = await LoopbackGateway.StartAsync();
+        var transport = new GatewayAiSetupTransport(gateway.Client, () => Route);
+        var time = new ManualTimeProvider();
+        var configuration = new LocalAiGatewayRpcConfigurationTransport(
+            NativeLocalAiGatewayTarget.Capture(Record, Route), transport) { Time = time };
+        var journaled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        configuration.BeforeMutationDispatch = () => journaled.TrySetResult();
+        var snapshot = await configuration.CaptureAsync(CancellationToken.None);
+        using var owner = new CancellationTokenSource();
+        Assert.True(await gateway.SendLock.WaitAsync(Deadline));
+
+        var apply = configuration.ApplyAsync(snapshot, Publication, owner.Token);
+        await journaled.Task.WaitAsync(Deadline);
+        // The frame waits behind another send for longer than the whole drain window, then is written.
+        time.Advance(configuration.CancelledPublicationDrain + TimeSpan.FromSeconds(1));
+        gateway.SendLock.Release();
+        await gateway.PatchReceived.WaitAsync(Deadline);
+        owner.Cancel();
+        gateway.ReleasePatchReply();
+
+        // The drain window starts at the write, as a reply timeout does, so the late acknowledgement lands.
+        await apply.WaitAsync(Deadline);
+        Assert.Equal("after-hash", configuration.LastConfirmedHash);
     }
 
     [Fact]

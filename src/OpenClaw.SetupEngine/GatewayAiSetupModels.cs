@@ -33,10 +33,16 @@ public interface IGatewayAiSetupTransport
     /// Like <see cref="RequestMutationAsync"/>, but cancellation also withdraws the request while its
     /// frame still waits behind other sends on the shared connection, so a frame its owner abandoned
     /// is never written later. Once the write starts, the mutation drains as before.
+    /// <paramref name="afterSent"/> runs once the frame is written; a transport without a send queue
+    /// treats dispatch as the write.
     /// </summary>
     Task<JsonElement> RequestMutationCancellableUntilSentAsync(string method, object parameters, int timeoutMs,
-        CancellationToken cancellationToken, Action? beforeDispatch = null) =>
-        RequestMutationAsync(method, parameters, timeoutMs, cancellationToken, beforeDispatch);
+        CancellationToken cancellationToken, Action? beforeDispatch = null, Action? afterSent = null) =>
+        RequestMutationAsync(method, parameters, timeoutMs, cancellationToken, afterSent is null ? beforeDispatch : () =>
+        {
+            beforeDispatch?.Invoke();
+            afterSent();
+        });
 }
 
 public enum GatewayAiSetupPhase

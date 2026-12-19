@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using OpenClaw.Connection.LocalAi;
@@ -37,6 +36,7 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
     public string? LastConfirmedHash { get; private set; }
     public Action? BeforeMutationDispatch { get; set; }
     internal TimeSpan CancelledPublicationDrain { get; set; } = TimeSpan.FromMilliseconds(RequestTimeoutMs);
+    internal TimeProvider Time { get; set; } = TimeProvider.System;
 
     public LocalAiGatewayRpcConfigurationTransport(
         NativeLocalAiGatewayTarget target, IGatewayAiSetupTransport transport)
@@ -87,29 +87,42 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
         // Once dispatched, drain the bounded request even when setup is cancelled.
         // A cancelled local wait cannot prove that a remote write was rolled back.
         bool publishes = PublishesProvider(patch);
-        var journalGate = new object();
-        long dispatchedAt = 0;
-        long GetDispatchTime()
+        // The cancellation check, dispatch and write time share one gate, so a drain that finds no
+        // dispatch knows none can follow.
+        var dispatchGate = new object();
+        bool dispatched = false;
+        long writtenAt = 0;
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool WasDispatched()
         {
-            lock (journalGate) return dispatchedAt;
+            lock (dispatchGate) return dispatched;
+        }
+        long GetWriteTime()
+        {
+            lock (dispatchGate) return writtenAt;
+        }
+        void Written()
+        {
+            lock (dispatchGate) writtenAt = Time.GetTimestamp();
+            written.TrySetResult();
         }
         void Journal()
         {
-            lock (journalGate)
+            lock (dispatchGate)
             {
                 ct.ThrowIfCancellationRequested();
                 BeforeMutationDispatch?.Invoke();
-                dispatchedAt = Stopwatch.GetTimestamp();
+                dispatched = true;
             }
         }
         // A cancelled publication whose frame still waits behind other sends is withdrawn rather than
         // written after its owner returns; a withdrawal keeps draining its admitted request.
         var request = publishes
             ? _transport.RequestMutationCancellableUntilSentAsync("config.patch", parameters,
-                PublicationTimeoutMs, ct, Journal)
+                PublicationTimeoutMs, ct, Journal, Written)
             : _transport.RequestMutationAsync("config.patch", parameters, RequestTimeoutMs, ct, Journal);
         var response = publishes
-            ? await DrainPublicationAsync(request, GetDispatchTime, ct).ConfigureAwait(false)
+            ? await DrainPublicationAsync(request, WasDispatched, written.Task, GetWriteTime, ct).ConfigureAwait(false)
             : await request.ConfigureAwait(false);
         if (!response.TryGetProperty("hash", out var hash) || hash.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(hash.GetString()) || hash.GetString()!.Length > 512)
@@ -135,11 +148,13 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
             key => schema.Contains(key, StringComparison.Ordinal));
     }
 
-    // Shutdown cancels the wait: it then drains only as long as a withdrawal would, from dispatch.
-    // The receipt stays pending, and the next start settles it from Gateway readback. A frame the
-    // cancellation withdrew before its write started reached no Gateway; that is a plain cancellation.
+    // Shutdown cancels the wait. A frame still queued behind other sends is withdrawn: it reached no
+    // Gateway, so that is a plain cancellation. A written frame keeps waiting for its acknowledgement
+    // as long as a withdrawal would, measured from the write like a reply timeout, and a write already
+    // in progress gets the same bound to finish. Without an acknowledgement the receipt stays pending,
+    // and the next start settles it from Gateway readback.
     private async Task<JsonElement> DrainPublicationAsync(
-        Task<JsonElement> request, Func<long> dispatchedAt, CancellationToken ct)
+        Task<JsonElement> request, Func<bool> dispatched, Task written, Func<long> writtenAt, CancellationToken ct)
     {
         try
         {
@@ -148,17 +163,23 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
         catch (Exception refused) when (ct.IsCancellationRequested &&
             refused is OperationCanceledException or GatewayRequestNotSentException)
         {
-            TimeSpan left = dispatchedAt() == 0
-                ? TimeSpan.Zero
-                : CancelledPublicationDrain - Stopwatch.GetElapsedTime(dispatchedAt());
             try
             {
+                if (!request.IsCompleted && !written.IsCompleted && dispatched())
+                {
+                    try { await Task.WhenAny(request, written).WaitAsync(CancelledPublicationDrain, Time).ConfigureAwait(false); }
+                    catch (TimeoutException) { }
+                }
                 if (request.IsCompleted)
                     return await request.ConfigureAwait(false);
-                if (left > TimeSpan.Zero)
+                if (written.IsCompleted)
                 {
-                    try { return await request.WaitAsync(left).ConfigureAwait(false); }
-                    catch (TimeoutException) { }
+                    TimeSpan left = CancelledPublicationDrain - Time.GetElapsedTime(writtenAt());
+                    if (left > TimeSpan.Zero)
+                    {
+                        try { return await request.WaitAsync(left, Time).ConfigureAwait(false); }
+                        catch (TimeoutException) { }
+                    }
                 }
             }
             catch (GatewayRequestNotSentException) { }

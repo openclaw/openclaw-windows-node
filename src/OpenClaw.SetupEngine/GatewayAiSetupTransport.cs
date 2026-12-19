@@ -113,13 +113,13 @@ public sealed class GatewayAiSetupTransport(
         RequestCoreAsync(method, parameters, timeoutMs, cancellationToken, drainMutation: true, beforeDispatch);
 
     public Task<JsonElement> RequestMutationCancellableUntilSentAsync(string method, object parameters, int timeoutMs,
-        CancellationToken cancellationToken, Action? beforeDispatch = null) =>
+        CancellationToken cancellationToken, Action? beforeDispatch = null, Action? afterSent = null) =>
         RequestCoreAsync(method, parameters, timeoutMs, cancellationToken, drainMutation: true, beforeDispatch,
-            cancelUnsent: true);
+            cancelUnsent: true, afterSent);
 
     private async Task<JsonElement> RequestCoreAsync(
         string method, object? parameters, int timeoutMs, CancellationToken cancellationToken, bool drainMutation,
-        Action? beforeDispatch = null, bool cancelUnsent = false)
+        Action? beforeDispatch = null, bool cancelUnsent = false, Action? afterSent = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var route = routeProvider();
@@ -132,7 +132,7 @@ public sealed class GatewayAiSetupTransport(
         // operation. The focused client retains its session for cancel/reconciliation.
         beforeDispatch?.Invoke();
         var request = cancelUnsent
-            ? client.SendWizardRequestAsync(method, parameters, timeoutMs, cancellationToken)
+            ? client.SendWizardRequestAsync(method, parameters, timeoutMs, cancellationToken, afterSent)
             : client.SendWizardRequestAsync(method, parameters, timeoutMs);
         var result = drainMutation ? await request : await request.WaitAsync(cancellationToken);
         if (routeProvider() != route)

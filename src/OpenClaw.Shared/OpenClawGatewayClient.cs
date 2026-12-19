@@ -2129,10 +2129,13 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     /// frame still waits behind other sends; it then fails with <see cref="GatewayRequestNotSentException"/>
     /// and nothing is written. Once the frame write starts the token is ignored, so a shared socket never
     /// carries a partial frame, and the reply wait is bounded by <paramref name="timeoutMs"/> alone.
+    /// <paramref name="sent"/> runs once the frame is written, when that reply wait starts.
     /// </summary>
     public Task<JsonElement> SendWizardRequestAsync(
-        string method, object? parameters, int timeoutMs, CancellationToken sendCancellationToken) =>
-        SendResponseRequestAsync(method, parameters, timeoutMs, sendCancellationToken: sendCancellationToken);
+        string method, object? parameters, int timeoutMs, CancellationToken sendCancellationToken,
+        Action? sent = null) =>
+        SendResponseRequestAsync(method, parameters, timeoutMs, sendCancellationToken: sendCancellationToken,
+            sent: sent);
 
     private const string SearchRequestIdPrefix = "search:";
 
@@ -2244,7 +2247,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private async Task<JsonElement> SendResponseRequestAsync(
         string method, object? parameters, int timeoutMs, long? expectedConnectionEpoch = null,
         CancellationToken requestCancellationToken = default, bool searchRead = false,
-        bool includeSendInTimeout = false, CancellationToken sendCancellationToken = default)
+        bool includeSendInTimeout = false, CancellationToken sendCancellationToken = default, Action? sent = null)
     {
         using var timeoutCancellation = includeSendInTimeout ? new CancellationTokenSource() : null;
         timeoutCancellation?.CancelAfter(timeoutMs);
@@ -2303,6 +2306,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 throw new GatewayConnectionLostException(
                     RemoteCloseStatusCode,
                     RemoteCloseStatusDescription);
+            sent?.Invoke();
             return await pending.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), requestToken);
         }
         catch (TimeoutException ex)
