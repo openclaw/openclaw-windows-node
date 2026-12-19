@@ -37,6 +37,13 @@ public interface INativeSetupLocalAiHost
     Task WithdrawNativeAsync(CancellationToken ct);
     Task<SetupLocalAiUseResult> UseInstalledAsync(LocalAiInstallAndUseIntent intent, CancellationToken ct,
         IProgress<LocalAiSetupStage>? progress);
+
+    /// <summary>
+    /// Retries, explicitly, a native runtime start that a Use left incomplete with its Gateway route
+    /// unresolved, so the route is reconciled. Does nothing when no such start is pending.
+    /// </summary>
+    Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress) =>
+        Task.CompletedTask;
 }
 
 public sealed record LocalAiOnboardingSnapshot(

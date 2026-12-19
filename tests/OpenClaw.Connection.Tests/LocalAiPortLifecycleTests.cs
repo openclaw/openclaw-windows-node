@@ -2576,6 +2576,39 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.Equal(LocalAiRuntimeState.Healthy, recovered.State);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resume_StartsOnlyWhatTheOwnerAdmitsAndEndsTheAdmissionWithTheResume(bool admitted)
+    {
+        // A refused admission is an unconfirmed route the owner cannot recover: no quiesce, start or publish.
+        using var temp = new TempDirectory("local-ai-resume-admission-");
+        var paths = await PrepareInstallAsync(temp);
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var lifecycle = new FakeLifecycle(events);
+        await using var runtime = CreateRuntime(paths, new FakeProcessHost(platform, events, selectedPort: 28_769),
+            platform, new FakeClient(events), lifecycle);
+        // The admission ends while the resume still holds the gate, so no later operation inherits it.
+        var gate = (SemaphoreSlim)typeof(LlamaServerRuntimeService).GetField("_operationGate",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(runtime)!;
+        lifecycle.PrepareResumeHandler = () => admitted ? new LocalAiResumeAdmission(() =>
+            events.Add(gate.CurrentCount == 0 ? "admission-ended" : "admission-ended-after-gate")) : null;
+        var before = runtime.Snapshot;
+
+        var resumed = await runtime.ResumeAsync();
+
+        if (!admitted)
+        {
+            Assert.Equal(before, resumed);
+            Assert.Empty(events);
+            return;
+        }
+        Assert.Equal(LocalAiRuntimeState.Healthy, resumed.State);
+        var order = events.ToList();
+        Assert.InRange(order.IndexOf("admission-ended"), order.IndexOf("publish:28769") + 1, order.Count);
+    }
+
     [Fact]
     public async Task Stop_QueuedAutomaticResumeCannotOverrideStopButExplicitStartCan()
     {
@@ -4162,6 +4195,9 @@ public sealed partial class LocalAiPortLifecycleTests
             return PublishAsync(install, ct);
         }
         public LocalAiNativeBindingStore? BindingStore { get; init; }
+        public Func<LocalAiResumeAdmission?>? PrepareResumeHandler { get; set; }
+        public Task<LocalAiResumeAdmission?> PrepareResumeAsync(LocalAiResolvedInstall install, CancellationToken ct) =>
+            Task.FromResult(PrepareResumeHandler is { } admit ? admit() : LocalAiResumeAdmission.Admitted);
         public Func<CancellationToken, Task>? PrepareStartHandler { get; set; }
         public Task PrepareStartAsync(LocalAiResolvedInstall install, CancellationToken ct) =>
             PrepareStartHandler?.Invoke(ct) ?? Task.CompletedTask;

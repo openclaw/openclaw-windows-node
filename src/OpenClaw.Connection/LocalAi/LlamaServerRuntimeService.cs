@@ -425,15 +425,27 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     public async Task<LocalAiRuntimeSnapshot> ResumeAsync(CancellationToken cancellationToken = default)
     {
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        LocalAiResumeAdmission? admission = null;
         try
         {
             ThrowIfDisposed();
             if (_automaticResumeSuppressed || !_options.EndpointLifecycle.AutomaticRecoveryEnabled)
                 return Snapshot;
+            // A refused admission (an unconfirmed route the owner cannot recover) starts and quiesces nothing.
+            if (_install is not null || await TryLoadInstallAsync(cancellationToken).ConfigureAwait(false))
+            {
+                admission = await _options.EndpointLifecycle.PrepareResumeAsync(_install!, cancellationToken)
+                    .ConfigureAwait(false);
+                if (admission is null) return Snapshot;
+            }
             _restartAttempts = 0;
             return await EnsureStartedCoreAsync(cancellationToken).ConfigureAwait(false);
         }
-        finally { _operationGate.Release(); }
+        finally
+        {
+            admission?.Dispose();
+            _operationGate.Release();
+        }
     }
 
     /// <summary>Reconciles a stopped runtime with durable route ownership before returning its state.</summary>
