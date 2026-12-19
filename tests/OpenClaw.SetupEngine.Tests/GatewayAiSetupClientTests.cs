@@ -31,6 +31,74 @@ public sealed class GatewayAiSetupClientTests
         else Assert.IsType<InvalidDataException>(error.InnerException);
     }
 
+    private const string NotReady = """{"ok":false,"status":"unavailable","error":"Gateway settings are saved but not active yet."}""";
+
+    [Theory]
+    // Post-restart check: "not ready" is asked again until the Gateway answers.
+    [InlineData(true, new[] { NotReady, NotReady, Verified }, null, 3)]
+    // Any other failure fails at once and reports the Gateway's status.
+    [InlineData(true, new[] { """{"ok":false,"status":"format","error":"Unknown model."}""" }, "format", 1)]
+    // Unknown statuses are not echoed.
+    [InlineData(true, new[] { """{"ok":false,"status":"bogus","error":"Odd."}""" }, "invalid", 1)]
+    // Checks that did not opt in keep their single request.
+    [InlineData(false, new[] { NotReady, Verified }, "unavailable", 1)]
+    public async Task NativeVerifier_AsksAgainOnlyWhileNotReadyAndReportsStatus(
+        bool waitWhileNotReady, string[] replies, string? failedStatus, int requests)
+    {
+        var (clock, transport) = (AutoAdvancingClock(), new FakeTransport());
+        foreach (var reply in replies) transport.Replies.Enqueue(Json(reply));
+        var client = new GatewayAiSetupClient(transport, "demo/model");
+        var verify = SetupNativeCompletionVerifier.VerifyModelAsync(client, "demo/model", CancellationToken.None,
+            clock, waitWhileNotReady ? new SetupNotReadyRetry(() => { }, NotReadyWait) : null).WaitAsync(TestGuard);
+
+        if (failedStatus is null)
+            Assert.Equal("demo/model", (await verify).ModelRef);
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => verify);
+            Assert.Contains($"(status: {failedStatus}, attempts: {requests})", error.Message);
+        }
+        Assert.Equal(requests, transport.Calls.Count(call => call.Method == "openclaw.setup.verify"));
+    }
+
+    [Fact]
+    public async Task NativeVerifier_NotReadyWaitIsBoundedAndPinnedToTheCheckedConnection()
+    {
+        var (clock, transport) = (AutoAdvancingClock(), new FakeTransport());
+        for (var i = 0; i < 20; i++) transport.Replies.Enqueue(Json(NotReady));
+        var client = new GatewayAiSetupClient(transport, "demo/model");
+
+        var capped = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            SetupNativeCompletionVerifier.VerifyModelAsync(client, "demo/model", CancellationToken.None, clock,
+                new SetupNotReadyRetry(() => { }, NotReadyWait)).WaitAsync(TestGuard));
+        // Waits of 1, 2, 4, 5, 5, 5 and 5 seconds fit in 30; the next 5 would not.
+        Assert.Contains("(status: unavailable, attempts: 8)", capped.Message);
+        Assert.Equal(TimeSpan.FromSeconds(27).Ticks, clock.GetTimestamp());
+
+        transport.Calls.Clear();
+        var replaced = new SetupNativeOwnershipException();
+        Assert.Same(replaced, await Assert.ThrowsAsync<SetupNativeOwnershipException>(() =>
+            SetupNativeCompletionVerifier.VerifyModelAsync(client, "demo/model", CancellationToken.None, clock,
+                new SetupNotReadyRetry(() => throw replaced, NotReadyWait)).WaitAsync(TestGuard)));
+        Assert.Single(transport.Calls);
+    }
+
+    private static readonly TimeSpan NotReadyWait = TimeSpan.FromSeconds(30);
+    // Real time: a broken delay must fail the test, not hang it.
+    private static readonly TimeSpan TestGuard = TimeSpan.FromSeconds(15);
+
+    /// <summary>Completes each delay up to the not-ready wait at once; the 150-second budget keeps its length.</summary>
+    private static OpenClaw.TestSupport.ManualTimeProvider AutoAdvancingClock()
+    {
+        var clock = new OpenClaw.TestSupport.ManualTimeProvider();
+        clock.TimerScheduled += due =>
+        {
+            if (due > TimeSpan.Zero && due <= NotReadyWait)
+                _ = Task.Run(() => clock.Advance(due));
+        };
+        return clock;
+    }
+
     [Fact]
     public async Task VerifiedModelWithoutAuthenticatedSigningAuthority_CannotIssueCompletion()
     {
