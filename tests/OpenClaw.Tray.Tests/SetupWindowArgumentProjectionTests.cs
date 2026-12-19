@@ -90,6 +90,19 @@ public sealed class SetupWindowArgumentProjectionTests
         Assert.Equal(["--config=custom.json"], projected);
     }
 
+    [Theory]
+    [InlineData("--background")]
+    [InlineData("--BACKGROUND")]
+    public void Project_RemovesStartupBackgroundArgument(string argument)
+    {
+        var projected = SetupWindowArgumentProjection.Project(
+            ["OpenClaw.Tray.WinUI.exe", argument, "--config=custom.json"],
+            _ => false,
+            currentProcessId: 1000);
+
+        Assert.Equal(["--config=custom.json"], projected);
+    }
+
     [Fact]
     public void Project_PreservesDeepLinkShapedConfigValue()
     {
