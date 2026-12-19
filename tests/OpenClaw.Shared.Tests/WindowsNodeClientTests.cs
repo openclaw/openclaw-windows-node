@@ -396,6 +396,155 @@ public class WindowsNodeClientTests
         }
     }
 
+    [Fact]
+    public async Task GatewayDeadline_ReportsMcpTimeoutWithoutClaimingTheToolStopped()
+    {
+        using var root = new TempDirectory();
+        using var client = new CapturingWindowsNodeClient("ws://localhost:18789", "fixture", root.Path);
+        var blocked = new BlockingCapability("mcp", "mcp.tools.call.v1");
+        client.RegisterCapability(blocked);
+        await InvokeProcessMessageAsync(client, """
+            {"type":"event","event":"node.invoke.request",
+             "payload":{"id":"deadline","command":"mcp.tools.call.v1","timeoutMs":1,"args":{}}}
+            """);
+        await blocked.AllCompletedTask.WaitAsync(StepTimeout);
+        var message = await WaitForSentMessageAsync(client, m => m.Contains("node.invoke.result", StringComparison.Ordinal));
+        using var doc = JsonDocument.Parse(message);
+        var result = doc.RootElement.GetProperty("params");
+        Assert.False(result.GetProperty("ok").GetBoolean());
+        var error = result.GetProperty("error");
+        Assert.DoesNotContain("File channel", error.GetProperty("message").GetString());
+        Assert.Equal("TIMEOUT", error.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task CatalogUpdate_CallerCanStopWaitingDuringAnInFlightSend()
+    {
+        using var root = new TempDirectory();
+        using var client = new PendingCatalogClient(root.Path);
+        await client.OpenAsync();
+        using var caller = new CancellationTokenSource();
+        Task<JsonElement>? update = null;
+        client.PublishPluginToolsAsync = (send, _) => update = send([], caller.Token);
+        HandleCorrelatedHelloOk(client, JsonSerializer.SerializeToElement(new
+        {
+            payload = new { type = "hello-ok", protocol = 4, auth = new { deviceToken = "fixture" } }
+        }));
+        try
+        {
+            await client.Sending.Task.WaitAsync(StepTimeout);
+            caller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => update!.WaitAsync(StepTimeout));
+            Assert.False(client.Written.Task.IsCompleted);
+        }
+        finally
+        {
+            client.Written.TrySetResult(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(100, false)]
+    [InlineData(60000, true)]
+    public async Task StalledMcpResultRespectsTheDeadlineOrTimeoutReplyGrace(int timeoutMs, bool timedOut)
+    {
+        using var root = new TempDirectory();
+        using var client = new PendingCatalogClient(root.Path, "node.invoke.result");
+        var capability = new MockCapability("mcp", "mcp.tools.call.v1");
+        if (timedOut)
+            capability.Response = new NodeInvokeResponse { Id = "blocked", ErrorCode = "TIMEOUT", Error = "Tool timed out" };
+        client.RegisterCapability(capability);
+        var completed = new TaskCompletionSource<NodeToolTelemetryCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ToolTelemetryCompleted += (_, result) => completed.TrySetResult(result);
+        try
+        {
+            await InvokeProcessMessageAsync(client, $$"""
+                {"type":"event","event":"node.invoke.request",
+                 "payload":{"id":"blocked","command":"mcp.tools.call.v1","timeoutMs":{{timeoutMs}},"args":{} } }
+                """);
+            await client.Sending.Task.WaitAsync(StepTimeout);
+            var result = await completed.Task.WaitAsync(StepTimeout);
+            Assert.Equal(NodeToolErrorCategory.TransportFailure, result.ErrorCategory);
+            Assert.False(client.Written.Task.IsCompleted);
+        }
+        finally
+        {
+            client.Written.TrySetResult(true);
+        }
+    }
+
+    [Fact]
+    public async Task McpResultsWithoutDeadlinesReleaseSlotsWhileALongerDeliveryRemainsPending()
+    {
+        using var root = new TempDirectory();
+        using var client = new PendingCatalogClient(root.Path, "node.invoke.result");
+        client.RegisterCapability(new MockCapability("mcp", "mcp.tools.call.v1"));
+        var next = new BlockingCapability("mock", "mock.ping");
+        client.RegisterCapability(next);
+        var fallbackDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var longDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var outcomes = new ConcurrentQueue<NodeToolErrorCategory>();
+        var remaining = 7;
+        client.ToolTelemetryCompleted += (_, result) => outcomes.Enqueue(result.ErrorCategory);
+        client.InvokeCompleted += (_, result) =>
+        {
+            if (result.RequestId == "long")
+                longDone.TrySetResult();
+            else if (Interlocked.Decrement(ref remaining) == 0)
+                fallbackDone.TrySetResult();
+        };
+        try
+        {
+            await InvokeProcessMessageAsync(client, """
+                {"type":"event","event":"node.invoke.request",
+                 "payload":{"id":"long","command":"mcp.tools.call.v1","timeoutMs":60000,"args":{}}}
+                """);
+            await client.Sending.Task.WaitAsync(StepTimeout);
+            for (var i = 0; i < 7; i++)
+                await InvokeProcessMessageAsync(client, $$"""
+                    {"type":"event","event":"node.invoke.request",
+                     "payload":{"id":"fallback-{{i}}","command":"mcp.tools.call.v1","args":{} } }
+                    """);
+
+            await fallbackDone.Task.WaitAsync(StepTimeout);
+            Assert.False(longDone.Task.IsCompleted);
+            Assert.Equal(7, outcomes.Count);
+            Assert.All(outcomes, category => Assert.Equal(NodeToolErrorCategory.TransportFailure, category));
+            await InvokeProcessMessageAsync(client, """
+                {"type":"event","event":"node.invoke.request",
+                 "payload":{"id":"ninth","command":"mock.ping","args":{}}}
+                """);
+            await next.ExpectedEnteredTask.WaitAsync(StepTimeout);
+            Assert.False(longDone.Task.IsCompleted);
+            client.Written.SetResult(true);
+            await longDone.Task.WaitAsync(StepTimeout);
+            Assert.Equal(NodeToolErrorCategory.None, outcomes.Last());
+        }
+        finally
+        {
+            client.Written.TrySetResult(true);
+            next.Release();
+            if (next.ExecuteCount > 0)
+                await next.AllCompletedTask.WaitAsync(StepTimeout);
+        }
+    }
+
+    private sealed class PendingCatalogClient(string path, string method = "node.pluginTools.update")
+        : WindowsNodeClient("ws://localhost:18789", "fixture", path)
+    {
+        public TaskCompletionSource Sending { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task OpenAsync() => OnConnectedAsync();
+
+        protected override Task<bool> SendRawAsync(string message, long generation, CancellationToken cancellationToken)
+        {
+            if (!message.Contains(method, StringComparison.Ordinal))
+                return Task.FromResult(true);
+            Sending.TrySetResult();
+            return Written.Task;
+        }
+    }
+
     /// <summary>
     /// Regression test: when hello-ok includes auth.deviceToken, PairingStatusChanged must
     /// fire exactly once — not twice (once from the token block and again from the DeviceToken

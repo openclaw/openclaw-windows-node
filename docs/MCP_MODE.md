@@ -17,7 +17,7 @@ Follow the [new-command checklist](../AGENTS.md#ui-mcp-and-pr-proof).
 
 ## Goals
 
-1. **Single source of truth for capabilities.** A new `INodeCapability` registered with `WindowsNodeClient.RegisterCapability(...)` is reachable via every transport the tray supports. Today: gateway WebSocket and local MCP HTTP. Future transports (named pipe, gRPC, whatever) plug in the same way.
+1. **Capability registration and transport scope.** Most capabilities are shared between the Gateway WebSocket and local MCP HTTP. The proposed exception is `mcp.tools.call.v1`. Only the Gateway can confirm current tool permissions, so the local listener and winnode cannot list or invoke this command. See [node-hosted MCP](#publish-local-mcp-tools-to-a-paired-gateway).
 2. **Local-first development.** Capabilities can be exercised on Windows without standing up an OpenClaw gateway, without an account, without a gateway token, without pairing, and without a tunnel.
 3. **Make MCP clients first-class consumers** of the OpenClaw native node, not afterthoughts. The tooling investment in capabilities (camera consent flows, exec approval policy, canvas WebView2 plumbing) pays off in both directions: agent-via-gateway and agent-via-local-MCP.
 
@@ -315,7 +315,7 @@ With MCP in-process the workflow shortens to:
 
 1. Implement `INodeCapability`.
 2. Wire it into `NodeService.RegisterCapabilities()`.
-3. Restart the tray. The new tool is *immediately* visible to any local MCP client (`tools/list` re-reads the registry every call), and to manual `curl` tests.
+3. Restart the tray and verify the locally registered tool with authenticated `tools/list` and `tools/call`. Gateway-only commands remain unavailable through this transport.
 
 The dev loop for capabilities is now identical to the dev loop for any local HTTP server: edit, restart, hit the endpoint with the local MCP bearer token, observe. No gateway, no agent, no gateway auth.
 
@@ -471,3 +471,141 @@ For Claude Code, drop this into `.mcp.json` at the repo root or `~/.claude.json`
   }
 }
 ```
+
+## Publish local MCP tools to a paired Gateway
+
+This optional Windows client uses the existing node connection. It is independent
+of the local MCP server described above. No second node or inbound listener is
+needed. The Gateway must enable `gateway.nodes.pluginTools.enabled` and permit
+`mcp.tools.call.v1`. A new command may require operator approval on the same
+device. Review that request before approving it. Never reset pairing to enable it.
+
+1. Choose a trusted, running Streamable HTTP server on IPv4 loopback. Verify the
+   port owner and exact tool names locally. Use a scoped bearer token. Only
+   allow tools you are comfortable authorizing for the paired Gateway.
+2. In Windows PowerShell under the Hub account, create `node-mcp.json` in the
+   active node identity directory alongside `device-key-ed25519.json`. Use the
+   full node device ID from the node inventory. For a direct connection,
+   enter the saved Gateway WebSocket URL. For an SSH tunnel, enter the
+   forwarded node URL `ws://localhost:<localPort>` using the tunnel's local
+   port (for example, `ws://localhost:18789`). If the local port changes,
+   update `gatewayUrl` and restart Hub.
+   Replace the sample tool name with an actual read-only
+   tool. The example uses a sample endpoint and refuses to replace a file.
+
+```powershell
+Add-Type -AssemblyName System.Security
+$dir = Read-Host 'Active node identity directory'
+$file = Join-Path $dir 'node-mcp.json'
+if (!(Test-Path (Join-Path $dir 'device-key-ed25519.json')) -or (Test-Path $file)) {
+    throw 'Check the identity directory and existing settings'
+}
+$url = Read-Host 'Effective node URL (SSH uses ws://localhost:<localPort>)'
+$id = Read-Host 'Full node device ID'
+$serverPid = Read-Host 'PID of the trusted desktop MCP server'
+$owner = Get-Process -Id ([int]$serverPid)
+$owner | Select-Object Id, Path, StartTime
+if ((Read-Host 'Verified the application, path and start time? Type yes') -ne 'yes') { throw 'Cancelled' }
+$token = Read-Host 'MCP bearer token' -AsSecureString
+try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes([Net.NetworkCredential]::new('', $token).Password)
+    $protected = [Security.Cryptography.ProtectedData]::Protect(
+        $bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+} finally {
+    if ($bytes) { [Array]::Clear($bytes, 0, $bytes.Length) }
+    $token.Dispose()
+}
+@{
+    enabled = $true
+    gatewayUrl = $url
+    deviceId = $id
+    nodeHost = @{ mcp = @{ servers = @{
+        demo = @{
+            url = 'http://127.0.0.1:18412/v1/mcp'
+            toolFilter = @{ include = @('status') }
+        }
+    } } }
+    windows = @{
+        demo = @{
+            processId = $owner.Id
+            startedUtcTicks = $owner.StartTime.ToUniversalTime().Ticks
+            protectedBearer = [Convert]::ToBase64String($protected)
+        }
+    }
+} | ConvertTo-Json -Depth 10 | Out-File $file -Encoding utf8 -NoClobber
+```
+
+3. Restart the Hub to reload the file. Check the same node in the Gateway
+   inventory for `mcp.tools.call.v1` and the published tool (here `demo_status`).
+   Confirm the agent has permission before making a read-only call.
+4. If the command is missing, verify the exact URL, device ID and approvals.
+   If a tool is missing, check the server, credential, allowlist and schema,
+   then reconnect. Discovery runs on each paired handshake. To disable the
+   client, set `enabled` to false and restart the Hub.
+
+The client accepts up to eight named servers and 32 explicit tools each.
+Names start with an ASCII letter and use letters, digits, hyphens or underscores.
+Server names are at most 31 characters. Published names must be unique and
+fit in 64 characters including the separator. Only HTTP on `127.0.0.1` is
+supported. Redirects, proxies, URL credentials, query strings and fragments
+are disabled. Each call opens a fresh session. Stateful tools are unsupported.
+Discovery has a shared 15-second budget. Tool execution has a 120-second
+limit and respects earlier node cancellation. Disconnect invalidates the catalog.
+Result delivery uses the time left on the node invocation deadline. Without
+a deadline, or when reporting a timeout or cancellation, the node waits up
+to five seconds to send the reply. If a call times out or the reply is lost
+after dispatch, check the server before retrying. The tool may already have
+run. A delivered MCP result can contain `isError: true`;
+the Gateway receives the result and Windows records the tool failure.
+
+Protect the directory from other writers. DPAPI protects the stored credential
+under the current Windows user. Before writing HTTP bytes on each connection,
+Hub verifies that the accepted Windows TCP socket belongs to the pinned PID
+and process start time. Select the actual server process, not its launcher.
+This default authorizes one process lifetime. After a restart, verify its
+identity again, update both fields and restart Hub.
+
+To allow restarts of a dedicated application, replace both `processId` and
+`startedUtcTicks` in the example with the following fields before saving.
+Keep `protectedBearer` unchanged.
+
+```powershell
+executablePath = $owner.Path
+executableSha256 = (Get-FileHash -LiteralPath $owner.Path -Algorithm SHA256).Hash
+```
+
+Only use this option for a trusted standalone executable in a protected local
+installation directory. Bind the listener explicitly to `127.0.0.1`, not
+`0.0.0.0`. Never pin a shared interpreter, launcher or proxy.
+Any instance of that binary under your account at that exact path can receive
+the token on the configured port. Hub checks the socket owner, Windows user,
+process image path from Windows and on-disk SHA-256 before sending HTTP.
+Hub checks the listener before connecting so hashing a large executable
+does not consume the server's request timeout. The accepted connection
+must still belong to that same live process. Files created or modified
+after launch require a fresh process. Keep the installation directory and
+its ancestors protected against replacement throughout the process lifetime. A restarted server can
+serve the next call without restarting Hub if the tool is still published.
+Reconnect for discovery if the server was offline at handshake. Reverify the
+binary and update its pin after software updates. The hash does not verify
+loaded scripts, extensions or in-memory changes.
+
+HTTP.sys and proxies are unsupported. A pin cannot
+protect against compromise of the approved process or Windows account. A local server sees the bearer token and controls its
+schema and output. An external MCP server runs with its own permissions.
+Hub exec approvals and MXC isolation for `system.run` do not sandbox that
+server. Do not allow arbitrary command, proxy or file-access tools. Only the intersection of exact local tool names and the Gateway's effective
+catalog is callable. Each invocation republishes the discovered descriptors on the
+same connection and requires a fresh effective acknowledgment before contacting
+the local server. The catalog send and acknowledgment share a five-second
+budget. Empty or missing acknowledgments grant no access. Each fresh
+MCP session checks current visibility before dispatch. If the requested tool is
+missing, ambiguous or app-only, the node withdraws it until rediscovery on reconnect.
+If the Gateway does not confirm withdrawal, its inventory may lag. The node
+still denies the tool and resubmits the reduced list on the next valid request.
+This uses a subset of Core's nodeHost.mcp.servers syntax. No wildcards,
+stdio, custom headers, or arbitrary endpoints are supported.
+
+Only the Gateway can invoke these tools. The local MCP listener omits the command
+and rejects direct calls because its clients cannot establish current Gateway
+permissions. Tools marked for app-only visibility are excluded even when selected.
