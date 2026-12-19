@@ -245,6 +245,17 @@ public sealed class NativeGatewaySetupConnection : IGatewayAiSetupTransport, IAs
             .RequestMutationAsync(method, parameters, timeoutMs, linked.Token, beforeDispatch);
     }
 
+    public async Task<JsonElement> RequestMutationCancellableUntilSentAsync(string method, object parameters,
+        int timeoutMs, CancellationToken ct, Action? beforeDispatch = null)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _owner.LifetimeToken);
+        await _authorize(linked.Token);
+        linked.Token.ThrowIfCancellationRequested();
+        // Releasing the setup owner also withdraws a frame not yet written.
+        return await new GatewayAiSetupTransport(Client, () => Route)
+            .RequestMutationCancellableUntilSentAsync(method, parameters, timeoutMs, linked.Token, beforeDispatch);
+    }
+
     public async Task RestartAsync(CancellationToken ct)
     {
         var generation = Generation;

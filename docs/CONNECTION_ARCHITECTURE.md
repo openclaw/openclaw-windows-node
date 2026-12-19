@@ -99,7 +99,10 @@ A native `config.patch` that publishes the provider waits up to 60 seconds for
 the Gateway's hot-reload acknowledgment; withdrawals, teardown and reads keep 15
 seconds. If app exit or cancelling the operation, such as closing setup, cancels
 that wait, it continues only until 15 seconds after dispatch; without an
-acknowledgment by then, the receipt stays pending. Before dispatch the pending
+acknowledgment by then, the receipt stays pending. That cancellation also
+withdraws a publication frame still queued behind other sends on the shared
+Gateway connection, so it is never written after its owner returns; a frame
+already being written is never aborted and still drains. Before dispatch the pending
 receipt records which provider shape the write sent. A later publish re-entry,
 including a runtime refresh that is not explicit Start/Use, may settle that
 pending publication without writing again only when the Gateway shows exactly that
