@@ -33,9 +33,16 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
     private readonly IGatewayAiSetupTransport _transport;
     private readonly GatewayAiSetupRoute _owner;
     private readonly long _generation;
+    internal static readonly TimeSpan DefaultCancelledPublicationDrain = TimeSpan.FromMilliseconds(RequestTimeoutMs);
     public string? LastConfirmedHash { get; private set; }
     public Action? BeforeMutationDispatch { get; set; }
-    internal TimeSpan CancelledPublicationDrain { get; set; } = TimeSpan.FromMilliseconds(RequestTimeoutMs);
+    /// <summary>
+    /// Set when a cancelled publication returns before its outcome is known. Completes when the
+    /// Gateway replies, or when the acknowledgement window after its write ends, even if the request
+    /// fails sooner without a reply. Until then the write can still be applied after any later read.
+    /// </summary>
+    public Task? UnresolvedPublication { get; private set; }
+    internal TimeSpan CancelledPublicationDrain { get; set; } = DefaultCancelledPublicationDrain;
     internal TimeProvider Time { get; set; } = TimeProvider.System;
 
     public LocalAiGatewayRpcConfigurationTransport(
@@ -183,6 +190,13 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
                 }
             }
             catch (GatewayRequestNotSentException) { }
+            finally
+            {
+                // A frame that may have been written and has no reply can still be applied after a later
+                // read, whether its write outlasted the drain or its connection failed during it.
+                if (dispatched() && !(request.IsCompleted && Replied(request)))
+                    UnresolvedPublication = SettleAbandonedPublicationAsync(request, written, writtenAt);
+            }
             _ = request.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             // A send that refused the frame before the wait began is the same cancellation.
@@ -191,6 +205,33 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
             throw;
         }
     }
+
+    // The same bound a written frame gets above, measured from its write, so an abandoned publication
+    // settles when the drain would have if the owner had not returned early. A request that ends
+    // without a reply, for example because setup close disposed its connection, still leaves a frame
+    // the Gateway can apply, so it keeps that bound: from the write, or from the failure when the
+    // client never confirmed the write.
+    private async Task SettleAbandonedPublicationAsync(Task request, Task written, Func<long> writtenAt)
+    {
+        await Task.WhenAny(request, written).ConfigureAwait(false);
+        long from = written.IsCompleted ? writtenAt() : Time.GetTimestamp();
+        TimeSpan left = CancelledPublicationDrain - Time.GetElapsedTime(from);
+        if (left > TimeSpan.Zero && !request.IsCompleted)
+            await Task.WhenAny(request, Task.Delay(left, Time)).ConfigureAwait(false);
+        if (!request.IsCompleted || Replied(request))
+            return;
+        left = CancelledPublicationDrain - Time.GetElapsedTime(from);
+        if (left > TimeSpan.Zero)
+            await Task.Delay(left, Time).ConfigureAwait(false);
+    }
+
+    // Success, a Gateway error, or a frame the client confirmed it never wrote. Cancellation,
+    // timeouts and connection failures observed no reply.
+    private static bool Replied(Task request) =>
+        request.IsCompletedSuccessfully ||
+        request.IsFaulted && request.Exception!.InnerException is not (OperationCanceledException or TimeoutException
+            or GatewayRequestOutcomeUnknownException or IOException or ObjectDisposedException
+            or System.Net.WebSockets.WebSocketException);
 
     private static bool PublishesProvider(JsonElement patch) =>
         patch.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Object &&

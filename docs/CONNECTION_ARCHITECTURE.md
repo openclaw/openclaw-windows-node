@@ -103,7 +103,18 @@ connection is withdrawn, so it is never written after its owner returns. A frame
 already written keeps waiting only until 15 seconds after its write, the same
 window a 15-second reply timeout gives; a write in progress is never aborted and
 gets up to 15 seconds to finish first. Without an acknowledgment by then, the
-receipt stays pending. Before dispatch the pending
+receipt stays pending. If the operation returns while that write is still in
+progress, or its connection fails before a reply, the frame can still reach the
+Gateway and be applied after a later config read, even one sent on a new
+connection after setup close disposes the first. Until the Gateway replies, or
+the 15-second window after the write ends (measured from the failure when the
+write was never confirmed), withdrawal (including Stop, setup close and app
+exit), receipt release and model rebind refuse without reading, so the receipt
+stays pending and a listener Companion still trusts keeps running outside app
+exit. Start, Use and Refresh wait for it before reading, as they waited behind
+the publication itself before. Explicit Start or Use afterwards adopts an
+applied route through the readback and inference checks below, then Stop
+withdraws it. Before dispatch the pending
 receipt records which provider shape the write sent. A later publish re-entry,
 including a runtime refresh that is not explicit Start/Use, may settle that
 pending publication without writing again only when the Gateway shows exactly that
