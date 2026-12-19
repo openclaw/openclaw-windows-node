@@ -877,8 +877,11 @@ internal sealed class LocalAiGatewayLifecycle(
             throw new LocalAiSelectionRejectedException("The Local AI installation belongs to a different Gateway or device identity.");
     }
 
-    // The parts of Gateway config a native Local AI operation owns or decides on.
+    // The parts of Gateway config a native Local AI operation owns or decides on. Publication adds
+    // the owned entry only to an existing allowlist, and the receipt recorded that at bind, so a
+    // created or removed allowlist changes what the receipt would later need to withdraw.
     private static bool SameOwnedRoute(LocalAiNativeBinding binding, JsonNode before, JsonNode after) =>
+        (before["agents"]?["defaults"]?["models"] is null) == (after["agents"]?["defaults"]?["models"] is null) &&
         JsonNode.DeepEquals(before["models"]?["providers"]?["llamacpp"], after["models"]?["providers"]?["llamacpp"]) &&
         JsonNode.DeepEquals(before["agents"]?["defaults"]?["model"]?["primary"], after["agents"]?["defaults"]?["model"]?["primary"]) &&
         JsonNode.DeepEquals(before["agents"]?["defaults"]?["models"]?[binding.ModelRef],

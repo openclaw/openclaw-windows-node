@@ -1251,6 +1251,7 @@ public sealed class NativeLocalAiLifecycleTests
     [InlineData("publish-route-edited", false, 1)]
     [InlineData("publish-provider-edited", false, 1)]
     [InlineData("publish-entry-edited", false, 1)]
+    [InlineData("publish-allowlist-edited", false, 1)]
     [InlineData("publish-twice", false, 2)]
     [InlineData("teardown-policy", true, 1)]
     public async Task StaleRejectionAfterAConcurrentWriteIsRetriedOnceWhenTheRouteIsUntouched(
@@ -1269,6 +1270,7 @@ public sealed class NativeLocalAiLifecycleTests
             "publish-route-edited" => config => config["agents"]!["defaults"]!["model"]!["primary"] = "other/model",
             "publish-entry-edited" => config => config["agents"]!["defaults"]!["models"]![fixture.Model] =
                 new JsonObject { ["alias"] = "operator" },
+            "publish-allowlist-edited" => config => config["agents"]!["defaults"]!.AsObject().Remove("models"),
             "publish-provider-edited" => config => config["models"]!["providers"]!["llamacpp"] =
                 new JsonObject { ["baseUrl"] = "http://127.0.0.1:9999/v1" },
             _ => config => config["gateway"] = new JsonObject { ["nodes"] = new JsonObject { ["fileAccess"] = "policy" } },
@@ -1290,6 +1292,31 @@ public sealed class NativeLocalAiLifecycleTests
         if (success) Assert.Equal("policy", fixture.Rpc.Config["gateway"]!["nodes"]!["fileAccess"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task StaleRetryRefusesAnAllowlistCreatedAfterBind()
+    {
+        // The receipt recorded no allowlist at bind. A retried publish would add the model to the new
+        // allowlist without owning it, so teardown would leave it behind. Refuse the retry instead.
+        using var fixture = new Fixture();
+        fixture.Rpc.Config["agents"]!["defaults"]!.AsObject().Remove("models");
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.False(fixture.Store.Load()!.AddedAllowlistEntry);
+        string before = fixture.Rpc.Revision.ToString();
+        fixture.Rpc.ConcurrentWrites = 1;
+        fixture.Rpc.ConcurrentWrite = config =>
+            config["agents"]!["defaults"]!["models"] = new JsonObject { ["cloud/model"] = new JsonObject() };
+
+        var result = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(result.Success);
+        Assert.Equal(1, fixture.Rpc.Rejections);
+        Assert.Null(fixture.Rpc.Config["agents"]!["defaults"]!["models"]![fixture.Model]);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        var binding = fixture.Store.Load()!;
+        Assert.False(binding.Pending);
+        Assert.False(binding.AddedAllowlistEntry);
+        Assert.Equal(before, binding.ConfigHash);
+    }
     [Fact]
     public async Task LandedWithdrawalWithLostReplyCanBeConfirmedAndReleased()
     {
