@@ -2124,6 +2124,19 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     public Task<JsonElement> SendWizardRequestAsync(string method, object? parameters = null, int timeoutMs = 30000) =>
         SendResponseRequestAsync(method, parameters, timeoutMs);
 
+    /// <summary>
+    /// Sends a wizard request that <paramref name="sendCancellationToken"/> withdraws only while its
+    /// frame still waits behind other sends; it then fails with <see cref="GatewayRequestNotSentException"/>
+    /// and nothing is written. Once the frame write starts the token is ignored, so a shared socket never
+    /// carries a partial frame, and the reply wait is bounded by <paramref name="timeoutMs"/> alone.
+    /// <paramref name="sent"/> runs once the frame is written, when that reply wait starts.
+    /// </summary>
+    public Task<JsonElement> SendWizardRequestAsync(
+        string method, object? parameters, int timeoutMs, CancellationToken sendCancellationToken,
+        Action? sent = null) =>
+        SendResponseRequestAsync(method, parameters, timeoutMs, sendCancellationToken: sendCancellationToken,
+            sent: sent);
+
     private const string SearchRequestIdPrefix = "search:";
 
     public Task<JsonElement> SendWizardRequestOnConnectionAsync(
@@ -2234,7 +2247,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
     private async Task<JsonElement> SendResponseRequestAsync(
         string method, object? parameters, int timeoutMs, long? expectedConnectionEpoch = null,
         CancellationToken requestCancellationToken = default, bool searchRead = false,
-        bool includeSendInTimeout = false)
+        bool includeSendInTimeout = false, CancellationToken sendCancellationToken = default, Action? sent = null)
     {
         using var timeoutCancellation = includeSendInTimeout ? new CancellationTokenSource() : null;
         timeoutCancellation?.CancelAfter(timeoutMs);
@@ -2244,6 +2257,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 CancellationToken, requestCancellationToken, timeoutCancellation.Token);
         var requestToken = requestCancellation.Token;
         requestToken.ThrowIfCancellationRequested();
+        // Reaches only the send queue: the transport ignores it once the frame write starts.
+        using var sendCancellation = sendCancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(requestToken, sendCancellationToken)
+            : null;
         var connectionGeneration = GetReadyConnectionGeneration(method);
         if (expectedConnectionEpoch.HasValue && connectionGeneration != expectedConnectionEpoch.Value)
             throw new GatewayRequestNotSentException(ConnectionChangedBeforeSendError);
@@ -2270,7 +2287,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 sendOutcome = await SendRawWithOutcomeAsync(
                         SerializeRequest(requestId, method, parameters),
                         connectionGeneration,
-                        requestToken)
+                        sendCancellation?.Token ?? requestToken)
                     .WaitAsync(requestToken)
                     .ConfigureAwait(false);
             }
@@ -2282,12 +2299,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             if (includeSendInTimeout)
                 requestToken.ThrowIfCancellationRequested();
             if (sendOutcome == GenerationBoundSendOutcome.NotSent)
-                throw new GatewayRequestNotSentException(
-                    $"Gateway connection changed before {method} could be sent.");
+                throw new GatewayRequestNotSentException(sendCancellationToken.IsCancellationRequested
+                    ? $"{method} was cancelled before it could be sent."
+                    : $"Gateway connection changed before {method} could be sent.");
             if (sendOutcome == GenerationBoundSendOutcome.Unconfirmed && !pending.Task.IsCompleted)
                 throw new GatewayConnectionLostException(
                     RemoteCloseStatusCode,
                     RemoteCloseStatusDescription);
+            sent?.Invoke();
             return await pending.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), requestToken);
         }
         catch (TimeoutException ex)

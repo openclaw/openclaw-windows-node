@@ -3338,6 +3338,93 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.True(lifecycle.AutomaticRecoveryEnabled);
     }
 
+    private static readonly TimeSpan RetryHangGuard = TimeSpan.FromSeconds(15);
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("restart")]
+    [InlineData("automatic-reconcile-failed")]
+    [InlineData("stop")]
+    [InlineData("failed-stop")]
+    [InlineData("stop-admitted-first")]
+    public async Task IncompleteStartRetryIsRefusedOnceANewerStopSupersedesIt(string intervening)
+    {
+        using var temp = new TempDirectory("local-ai-incomplete-retry-");
+        var paths = await PrepareInstallAsync(temp);
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var lifecycle = new FakeLifecycle(events);
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_767);
+        await using var runtime = CreateRuntime(paths, host, platform, new FakeClient(events), lifecycle);
+        Assert.Equal(LocalAiRuntimeState.Healthy, (await runtime.EnsureStartedAsync()).State);
+        lifecycle.CompleteStartHandler = _ => Task.FromResult(
+            LocalAiEndpointLifecycleResult.Failed("Publication outcome needs reconciliation."));
+        var incomplete = await (intervening == "restart" ? runtime.RestartAsync() : runtime.EnsureStartedAsync());
+        Assert.True(incomplete.GatewayRouteRequiresResolution);
+        Assert.False(lifecycle.AutomaticRecoveryEnabled);
+
+        Task<LocalAiRuntimeSnapshot> retry;
+        switch (intervening)
+        {
+            case "automatic-reconcile-failed":
+                // Reconnect reconciliation is automatic, not a newer user decision.
+                lifecycle.FailQuiesce = true;
+                Assert.True((await runtime.ReconcileStoppedAsync()).GatewayRouteRequiresResolution);
+                lifecycle.FailQuiesce = false;
+                break;
+            case "stop":
+                Assert.Equal(LocalAiRuntimeState.Stopped, (await runtime.StopAsync()).State);
+                break;
+            case "failed-stop":
+                lifecycle.FailQuiesce = true;
+                Assert.True((await runtime.StopAsync()).GatewayRouteRequiresResolution);
+                lifecycle.FailQuiesce = false;
+                break;
+        }
+        lifecycle.CompleteStartHandler = null;
+        events.Clear();
+        if (intervening == "stop-admitted-first")
+        {
+            var teardown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lifecycle.QuiesceHandler = async (_, _, _) =>
+            {
+                teardown.TrySetResult();
+                await release.Task;
+                return LocalAiEndpointLifecycleResult.Failed("quiesce failed");
+            };
+            var stop = runtime.StopAsync();
+            try
+            {
+                await teardown.Task.WaitAsync(RetryHangGuard);
+                retry = runtime.RetryIncompleteStartAsync(default, null);
+                Assert.False(retry.IsCompleted);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+            Assert.True((await stop).GatewayRouteRequiresResolution);
+            lifecycle.QuiesceHandler = null;
+        }
+        else
+            retry = runtime.RetryIncompleteStartAsync(default, null);
+        var retried = await retry.WaitAsync(RetryHangGuard);
+
+        if (intervening is "none" or "restart" or "automatic-reconcile-failed")
+        {
+            Assert.Equal(LocalAiRuntimeState.Healthy, retried.State);
+            Assert.True(lifecycle.AutomaticRecoveryEnabled);
+            return;
+        }
+        Assert.Equal(runtime.Snapshot, retried);
+        Assert.NotEqual(LocalAiRuntimeState.Healthy, retried.State);
+        Assert.DoesNotContain("start", events);
+        Assert.DoesNotContain(events, item => item.StartsWith("publish:", StringComparison.Ordinal));
+        Assert.False(lifecycle.AutomaticRecoveryEnabled);
+        Assert.Equal(LocalAiRuntimeState.Healthy, (await runtime.EnsureStartedAsync()).State);
+    }
+
     [Theory]
     [InlineData("start-publication")]
     [InlineData("restart-publication")]

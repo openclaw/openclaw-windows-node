@@ -885,6 +885,116 @@ public sealed class NativeLocalAiLifecycleTests
     }
 
     [Fact]
+    public async Task SetupRefreshRetrySettlesAUseWhosePublicationReplyWasLost()
+    {
+        // Setup's first Use lands its write but loses the reply, so the runtime keeps an unresolved
+        // route. Refresh retries that start explicitly; it must settle the receipt without a rewrite.
+        using var fixture = new Fixture();
+        LocalAiOnboardingTests.FakeRuntime? runtime = null;
+        runtime = new(LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Stopped))
+        {
+            OnStartWithProgressAsync = async progress =>
+            {
+                await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+                var completed = await fixture.Lifecycle.CompleteStartAsync(fixture.Install, default, progress);
+                runtime!.Snapshot = completed.Success
+                    ? LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Healthy)
+                    : LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Failed) with
+                    {
+                        Ownership = LocalAiOwnership.CompanionManaged,
+                    };
+            }
+        };
+        var hardware = new HostHardwareInfo(Architecture.X64, 128L << 30, 100L << 30,
+            [new(GpuVendor.Nvidia, "Test GPU", 96L << 30, 80L << 30,
+                DriverVersion: "615.0", CudaMajorVersion: 13, StableId: "GPU-test")], false);
+        var host = new SetupLocalAiHost(() => throw new InvalidOperationException(), () => null, () => runtime,
+            _ => Task.FromResult<LocalAiResolvedInstall?>(fixture.Install), (_, _) => Task.FromResult(true),
+            _ => Task.FromResult(hardware), () => throw new InvalidOperationException(), nativeLifecycle: fixture.Lifecycle);
+        host.ConfigureNative(Record, fixture.Rpc, _ => Task.CompletedTask);
+        var intent = new LocalAiInstallAndUseIntent(new(Record.Id, "", new Uri(Record.Url).Port, null, null,
+            true, GatewayDashboardBinding.Capture(Record)), fixture.Install.Manifest.ModelCatalogId, fixture.Install.Manifest.RequestedPort);
+        var use = new LocalAiOnboardingUse(host);
+        fixture.Rpc.LoseReply = true;
+
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => use.UseInstalledAsync(intent, default));
+
+        Assert.NotNull(use.Expected);
+        Assert.True(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Writes);
+        fixture.Rpc.LoseReply = false;
+
+        await ((INativeSetupLocalAiHost)host).RetryIncompleteNativeStartAsync(default, null);
+
+        Assert.Equal(LocalAiRuntimeState.Healthy, runtime.Snapshot.State);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+        Assert.Equal(1, fixture.Rpc.Writes);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Equal(2, runtime.Calls);
+        // The retry goes through the runtime's gated retry, never an unconditional explicit Start.
+        Assert.Equal(1, runtime.Retries);
+    }
+
+    [Fact]
+    public async Task SetupRefreshRetryIsDrainedByTheUseOwnerBeforeSetupReleasesTheGateway()
+    {
+        // Closing setup drains the Use owner before releasing the Gateway connection. The Refresh
+        // retry starts the runtime and can publish, so the owner must track it like the Use.
+        using var fixture = new Fixture();
+        var retryAdmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRetry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int starts = 0;
+        LocalAiOnboardingTests.FakeRuntime? runtime = null;
+        runtime = new(LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Stopped))
+        {
+            OnStartWithProgressAsync = async progress =>
+            {
+                if (++starts == 2)
+                {
+                    retryAdmitted.SetResult();
+                    await releaseRetry.Task;
+                }
+                await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+                var completed = await fixture.Lifecycle.CompleteStartAsync(fixture.Install, default, progress);
+                runtime!.Snapshot = completed.Success
+                    ? LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Healthy)
+                    : LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Failed) with
+                    {
+                        Ownership = LocalAiOwnership.CompanionManaged,
+                        GatewayRouteRequiresResolution = true,
+                    };
+            }
+        };
+        var hardware = new HostHardwareInfo(Architecture.X64, 128L << 30, 100L << 30,
+            [new(GpuVendor.Nvidia, "Test GPU", 96L << 30, 80L << 30,
+                DriverVersion: "615.0", CudaMajorVersion: 13, StableId: "GPU-test")], false);
+        var host = new SetupLocalAiHost(() => throw new InvalidOperationException(), () => null, () => runtime,
+            _ => Task.FromResult<LocalAiResolvedInstall?>(fixture.Install), (_, _) => Task.FromResult(true),
+            _ => Task.FromResult(hardware), () => throw new InvalidOperationException(), nativeLifecycle: fixture.Lifecycle);
+        host.ConfigureNative(Record, fixture.Rpc, _ => Task.CompletedTask);
+        var intent = new LocalAiInstallAndUseIntent(new(Record.Id, "", new Uri(Record.Url).Port, null, null,
+            true, GatewayDashboardBinding.Capture(Record)), fixture.Install.Manifest.ModelCatalogId, fixture.Install.Manifest.RequestedPort);
+        var use = new LocalAiOnboardingUse(host);
+        fixture.Rpc.LoseReply = true;
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => use.UseInstalledAsync(intent, default));
+        fixture.Rpc.LoseReply = false;
+        Assert.True(runtime.Snapshot.GatewayRouteRequiresResolution);
+
+        var retry = use.RetryIncompleteNativeStartAsync(default);
+        await retryAdmitted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var drain = use.DrainAsync();
+
+        Assert.False(drain.IsCompleted);
+        releaseRetry.SetResult();
+        await retry.WaitAsync(TimeSpan.FromSeconds(20));
+        await drain.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(LocalAiRuntimeState.Healthy, runtime.Snapshot.State);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Writes);
+    }
+
+    [Fact]
     public async Task EndpointRecoveryReportsVerificationBeforeProbeWithoutAnotherPublication()
     {
         using var fixture = new Fixture();
@@ -1244,6 +1354,328 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.False((await recovered.PublishAsync(fixture.Install)).Success);
         Assert.True(fixture.Store.Load()!.Pending);
         Assert.Equal(1, fixture.Rpc.Writes);
+    }
+
+    [Theory]
+    [InlineData("landed", true, false, 1, 1)]
+    [InlineData("pre-write", true, false, 0, 2)]
+    [InlineData("other-provider", false, true, 0, 1)]
+    [InlineData("other-primary", false, true, 0, 1)]
+    [InlineData("missing-allowlist", false, true, 0, 1)]
+    [InlineData("unverified", false, true, 1, 1)]
+    [InlineData("offline", false, true, 0, 1)]
+    [InlineData("confirmed-drift", false, false, 0, 1)]
+    [InlineData("effort-edited", false, true, 0, 1)]
+    [InlineData("older-receipt", false, true, 0, 1)]
+    public async Task PublicationReentryReconcilesUnconfirmedWriteFromGatewayReadback(
+        string observed, bool success, bool pending, int verifications, int writes)
+    {
+        // The Gateway applied the publication but its acknowledgement arrived after the wait ended.
+        // "confirmed-drift" is an acknowledged route edited elsewhere: readback alone never adopts it.
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        fixture.Rpc.LoseReply = observed != "confirmed-drift";
+        Assert.Equal(observed == "confirmed-drift", (await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        fixture.Rpc.LoseReply = false;
+        Assert.Equal(observed != "confirmed-drift", fixture.Store.Load()!.Pending);
+        if (observed != "confirmed-drift") Assert.False(fixture.Store.Load()!.PendingLegacyProvider);
+        var defaults = fixture.Rpc.Config["agents"]!["defaults"]!;
+        switch (observed)
+        {
+            case "effort-edited":
+                // An operator removed effort metadata after the write: the result is a valid
+                // pre-effort provider, but not the one this receipt sent.
+                RemoveEffortMetadata(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!.AsObject());
+                fixture.Rpc.Revision++;
+                break;
+            case "older-receipt":
+                fixture.Store.Save(fixture.Store.Load()! with { PendingLegacyProvider = null });
+                break;
+            case "missing-allowlist":
+                defaults["models"]!.AsObject().Remove(fixture.Model);
+                fixture.Rpc.Revision++;
+                break;
+            case "unverified":
+                fixture.Rpc.VerificationSucceeds = false;
+                break;
+            case "confirmed-drift":
+                fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!["apiKey"] =
+                    LocalAiGatewayProviderDefinition.CliRedactedApiKey;
+                fixture.Rpc.Revision++;
+                break;
+            case "pre-write":
+                fixture.Rpc.Config["models"]!["providers"]!.AsObject().Remove("llamacpp");
+                defaults["model"]!["primary"] = "cloud/model";
+                defaults["models"]!.AsObject().Remove(fixture.Model);
+                fixture.Rpc.Revision++;
+                break;
+            case "other-provider":
+                fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!["baseUrl"] = "http://127.0.0.1:9999/v1";
+                fixture.Rpc.Revision++;
+                break;
+            case "other-primary":
+                defaults["model"]!["primary"] = "other/model";
+                fixture.Rpc.Revision++;
+                break;
+            case "offline":
+                fixture.Rpc.IsConnected = false;
+                break;
+        }
+
+        // Re-entry without an explicit endpoint-recovery token, as a runtime refresh republishes.
+        var result = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        // Only a landed write is adopted, after real inference; a pre-write state is published once more.
+        Assert.Equal(success, result.Success);
+        Assert.Equal(pending, fixture.Store.Load()!.Pending);
+        Assert.Equal(verifications, fixture.Rpc.Verifications);
+        Assert.Equal(writes, fixture.Rpc.Writes);
+        if (success) Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LostLegacyPublicationSettlesWithItsOneWriteWhateverTheSchemaNow(bool stillLegacy)
+    {
+        // An older Gateway got the pre-effort provider and the reply was lost. After a restart,
+        // and even after the Gateway gained effort support, Refresh settles that verified
+        // revision without writing again.
+        using var fixture = new Fixture();
+        fixture.Rpc.LegacySchema = true;
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        fixture.Rpc.LoseReply = true;
+        Assert.False((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.True(fixture.Store.Load()!.PendingLegacyProvider);
+        string revision = fixture.Rpc.Revision.ToString();
+        fixture.Rpc.LoseReply = false;
+        fixture.Rpc.LegacySchema = stillLegacy;
+        var restarted = fixture.CreateLifecycle();
+        restarted.Register(Record, fixture.Rpc);
+
+        var result = await restarted.PublishAsync(fixture.Install);
+
+        Assert.True(result.Success, result.Detail);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(revision, fixture.Store.Load()!.ConfigHash);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Equal(1, fixture.Rpc.Writes);
+    }
+
+    [Fact]
+    public async Task PendingWithdrawalIsNeverSettledAsAPublication()
+    {
+        // A withdrawal that was dispatched but never applied leaves the route in place. Even for a
+        // model whose two provider shapes are identical, Refresh must not read that as a landed publish.
+        using var fixture = new Fixture
+        {
+            Install = LocalAiOnboardingTests.Install(OpenClaw.Shared.Inference.Catalog.LocalModelCatalog.Bonsai2ModelId),
+        };
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        fixture.Store.Save(fixture.Store.Load()! with { Pending = true, PendingLegacyProvider = null });
+        fixture.Rpc.Config["agents"]!["defaults"]!["models"]!["cloud/model"]!["alias"] = "edited";
+        fixture.Rpc.Revision++;
+        int verifications = fixture.Rpc.Verifications, writes = fixture.Rpc.Writes;
+
+        var result = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(result.Success);
+        Assert.True(fixture.Store.Load()!.Pending);
+        Assert.Equal(verifications, fixture.Rpc.Verifications);
+        Assert.Equal(writes, fixture.Rpc.Writes);
+    }
+
+    [Theory]
+    [InlineData("applied")]
+    [InlineData("rejected")]
+    [InlineData("disconnected")]
+    [InlineData("dropped")]
+    [InlineData("unanswered")]
+    [InlineData("queued")]
+    public async Task WithdrawalWaitsForACancelledPublicationWhoseWriteOutlastsTheDrain(string outcome)
+    {
+        // The owner cancels while the publication frame is still being written. A read issued before
+        // the Gateway answers can precede its commit, so withdrawal must not read or settle the pending
+        // receipt, and Start or publish re-entry must wait, until the Gateway replies or the window
+        // after the write ends. A request that fails without a reply, after the drain (setup close
+        // disposes its connection) or during it, keeps that window. A frame withdrawn from the send
+        // queue was never written, so its withdrawal proceeds at once.
+        using var fixture = new Fixture();
+        var clock = new ManualClock();
+        var window = TimeSpan.FromSeconds(15);
+        fixture.Lifecycle.PublicationTime = clock;
+        fixture.Lifecycle.CancelledPublicationDrain = window;
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.WritePause = () =>
+        {
+            writing.SetResult();
+            return write.Task;
+        };
+        var disconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool noReply = outcome is "disconnected" or "dropped" or "unanswered";
+        if (noReply) fixture.Rpc.DisconnectAfterWrite = (disconnect.Task, commit.Task);
+        using var owner = new CancellationTokenSource();
+        var publishing = fixture.Lifecycle.PublishAsync(fixture.Install, owner.Token);
+        await writing.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var drainArmed = clock.NextTimer;
+        owner.Cancel();
+        if (outcome == "queued")
+        {
+            write.SetException(new GatewayRequestNotSentException("config.patch was cancelled before it could be sent."));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publishing.WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.True(fixture.Lifecycle.UnresolvedPublication.IsCompleted);
+            Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+            Assert.False(fixture.Store.Load()!.Pending);
+            Assert.Equal(0, fixture.Rpc.Writes);
+            return;
+        }
+        await drainArmed.WaitAsync(TimeSpan.FromSeconds(20));
+        if (outcome == "dropped")
+        {
+            // The write finishes and the connection fails while the drain still waits for the reply.
+            var replyArmed = clock.NextTimer;
+            write.SetResult();
+            await replyArmed.WaitAsync(TimeSpan.FromSeconds(20));
+            disconnect.SetResult();
+        }
+        else clock.Advance(window);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publishing.WaitAsync(TimeSpan.FromSeconds(20)));
+        var defaults = fixture.Rpc.Config["agents"]!["defaults"]!;
+        int reads = fixture.Rpc.Reads;
+        Assert.False((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Lifecycle.ConfirmWithdrawnWithoutInstallAsync(default));
+        Assert.Equal(reads, fixture.Rpc.Reads);
+        Assert.True(fixture.Store.Load()!.Pending);
+
+        fixture.Rpc.ConflictAtDispatch = outcome == "rejected";
+        if (outcome is "disconnected" or "unanswered")
+        {
+            // The write finishes after the drain, then its connection closes without a reply.
+            var writtenArmed = clock.NextTimer;
+            write.SetResult();
+            await writtenArmed.WaitAsync(TimeSpan.FromSeconds(20));
+            var disconnectArmed = clock.NextTimer;
+            disconnect.SetResult();
+            await Task.WhenAny(disconnectArmed, fixture.Lifecycle.UnresolvedPublication).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        }
+        else if (outcome != "dropped") write.SetResult();
+        if (outcome == "unanswered")
+        {
+            // The Gateway never applies it: the window after the write ends the wait.
+            clock.Advance(window);
+        }
+        else if (noReply)
+        {
+            // A Start or publish re-entry during the wait reads nothing until the window ends, so it
+            // cannot settle the receipt before the late frame is applied. Afterwards explicit recovery
+            // adopts the landed route, then Stop withdraws it.
+            Task reentry = outcome == "disconnected"
+                ? fixture.Lifecycle.PrepareStartAsync(fixture.Install, default)
+                : fixture.Lifecycle.PublishAsync(fixture.Install);
+            Assert.Equal(reads, fixture.Rpc.Reads);
+            Assert.True(fixture.Store.Load()!.Pending);
+            commit.SetResult();
+            await fixture.Rpc.LateCommit!.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(reads, fixture.Rpc.Reads);
+            clock.Advance(window);
+            await reentry.WaitAsync(TimeSpan.FromSeconds(20));
+            if (outcome == "disconnected")
+                Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+            else
+                Assert.True((await (Task<LocalAiEndpointLifecycleResult>)reentry).Success);
+        }
+        if (!noReply || outcome == "unanswered")
+            await fixture.Lifecycle.UnresolvedPublication.WaitAsync(TimeSpan.FromSeconds(20));
+        // Applied: explicit recovery adopts the late route, then Stop withdraws it.
+        // Rejected or never applied: Stop settles the receipt from readback with nothing to withdraw.
+        if (outcome == "applied")
+        {
+            Assert.Equal(fixture.Model, defaults["model"]!["primary"]!.GetValue<string>());
+            Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        }
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.Equal("cloud/model", defaults["model"]!["primary"]!.GetValue<string>());
+        Assert.False(defaults["models"]!.AsObject().ContainsKey(fixture.Model));
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(outcome is "rejected" or "unanswered" ? 0 : 2, fixture.Rpc.Writes);
+    }
+
+    [Fact]
+    public async Task ShutdownCancelsTheWaitOfAnInFlightPublication()
+    {
+        // App exit must not sit through the longer hot-reload wait of a publication in flight.
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.MutationPause = () =>
+        {
+            fixture.Rpc.MutationPause = null;
+            dispatched.SetResult();
+            return release.Task;
+        };
+        var publishing = fixture.Lifecycle.PublishAsync(fixture.Install);
+        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.False(fixture.Rpc.MutationTokens[^1].IsCancellationRequested);
+
+        await fixture.Lifecycle.DrainRecoveryAsync();
+
+        Assert.True(fixture.Rpc.MutationTokens[^1].IsCancellationRequested);
+        release.SetResult();
+        try { await publishing.WaitAsync(TimeSpan.FromSeconds(20)); } catch (OperationCanceledException) { }
+    }
+
+    [Fact]
+    public async Task CancellationWaitsForAnAdmittedReceiptWriteBeforeApplyReturns()
+    {
+        // The pending receipt is written just before dispatch, under the receipt lease. A
+        // cancellation that races it must not let Apply (and the lease) end mid-write.
+        using var fixture = new Fixture();
+        var configuration = new LocalAiGatewayRpcConfigurationTransport(
+            NativeLocalAiGatewayTarget.Capture(Record, fixture.Rpc.Route), fixture.Rpc);
+        var snapshot = await configuration.CaptureAsync(default);
+        using var cancellation = new CancellationTokenSource();
+        using var finish = new ManualResetEventSlim();
+        var admit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.Admission = admit.Task;
+        configuration.BeforeMutationDispatch = () =>
+        {
+            writing.SetResult();
+            if (!finish.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Receipt write was not released.");
+        };
+        var patch = JsonSerializer.SerializeToElement(new { models = new { providers = new { llamacpp = new { } } } });
+        var applying = configuration.ApplyAsync(snapshot, patch, cancellation.Token);
+        admit.SetResult();
+        await writing.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var cancelling = cancellation.CancelAsync();
+        bool returnedMidWrite;
+        // test-timing-exception: negative probe; Apply must not return while the receipt write is held
+        try { returnedMidWrite = await Task.WhenAny(applying, Task.Delay(TimeSpan.FromSeconds(1))) == applying; }
+        finally { finish.Set(); }
+        await cancelling;
+        try { await applying; } catch (OperationCanceledException) { }
+        Assert.False(returnedMidWrite);
+    }
+
+    [Fact]
+    public async Task GuardedPublicationWaitsForGatewayHotReloadButWithdrawalsStayShort()
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.EndpointCycle)).Success);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        // A Gateway that hot-reloads the new provider can reply after more than 15 s; shutdown
+        // teardown must not wait that long on a silent Gateway.
+        Assert.Equal([60_000, 15_000, 60_000, 15_000], fixture.Rpc.MutationTimeouts);
     }
 
     [Fact]
@@ -2099,13 +2531,72 @@ public sealed class NativeLocalAiLifecycleTests
         model.Remove("thinkingLevelMap");
     }
 
+    // Fires one-shot timers only when the test advances it, so drain and window expiry are explicit.
+    private sealed class ManualClock : TimeProvider
+    {
+        private readonly object _gate = new();
+        private readonly List<Timer> _timers = [];
+        private TaskCompletionSource _next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private long _ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() { lock (_gate) return _ticks; }
+        // Completes when the next timer is scheduled.
+        public Task NextTimer { get { lock (_gate) return _next.Task; } }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new Timer(this, callback, state);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            List<Timer> due;
+            lock (_gate)
+            {
+                _ticks += by.Ticks;
+                due = _timers.Where(timer => timer.Due <= _ticks).ToList();
+                _timers.RemoveAll(due.Contains);
+            }
+            foreach (var timer in due) timer.Fire();
+        }
+
+        private sealed class Timer(ManualClock clock, TimerCallback callback, object? state) : ITimer
+        {
+            public long Due { get; private set; }
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                TaskCompletionSource? scheduled = null;
+                lock (clock._gate)
+                {
+                    clock._timers.Remove(this);
+                    if (dueTime == Timeout.InfiniteTimeSpan) return true;
+                    Due = clock._ticks + dueTime.Ticks;
+                    clock._timers.Add(this);
+                    scheduled = clock._next;
+                    clock._next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+                scheduled.SetResult();
+                return true;
+            }
+            public void Fire() => callback(state);
+            public void Dispose() { lock (clock._gate) clock._timers.Remove(this); }
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
     private sealed class Fixture : IDisposable
     {
         private readonly TempDirectory _directory = new();
         public LocalAiPaths Paths => new(_directory.Path);
         public string DirectoryPath => _directory.Path;
         public string BindingPath => Path.Combine(_directory.Path, "LocalAI", "gateway-binding.json");
-        public LocalAiResolvedInstall Install { get; } = LocalAiOnboardingTests.Install();
+        public LocalAiResolvedInstall Install { get; init; } = LocalAiOnboardingTests.Install();
         public string Model => LocalAiGatewayProviderDefinition.BuildPrimaryModel(Install);
         public RpcTransport Rpc { get; } = new();
         public LocalAiNativeBindingStore Store { get; }
@@ -2167,9 +2658,12 @@ public sealed class NativeLocalAiLifecycleTests
         public bool IsConnected { get; set; } = true;
         public bool OfferDetectedModel { get; set; }
         public bool FailSchema { get; set; }
+        public bool LegacySchema { get; set; }
+        public Task? Admission { get; set; }
+        public List<CancellationToken> MutationTokens { get; } = [];
         public IReadOnlyCollection<string> Methods => OfferDetectedModel
             ? ["config.get", "config.patch", "openclaw.setup.verify", "openclaw.setup.detect", "openclaw.setup.activate"]
-            : FailSchema
+            : FailSchema || LegacySchema
                 ? ["config.get", "config.patch", "openclaw.setup.verify", "config.schema"]
                 : ["config.get", "config.patch", "openclaw.setup.verify"];
         public IReadOnlyCollection<string> OperatorScopes => ["operator.admin"];
@@ -2178,6 +2672,7 @@ public sealed class NativeLocalAiLifecycleTests
             """)!.AsObject();
         public int Revision { get; set; }
         public int Writes { get; private set; }
+        public int Reads { get; private set; }
         public bool LoseReply { get; set; }
         public bool VerificationSucceeds { get; set; } = true;
         public bool ChangeDuringVerification { get; set; }
@@ -2187,14 +2682,72 @@ public sealed class NativeLocalAiLifecycleTests
         public Func<CancellationToken, Task<JsonElement>>? ReadConfig { get; set; }
         public Func<CancellationToken, Task<JsonElement>>? VerifyResponse { get; set; }
         public Func<Task>? MutationPause { get; set; }
+        // Holds the next publication frame mid-write: its write ignores the owner's cancellation.
+        public Func<Task>? WritePause { get; set; }
+        // After that write, no reply: the connection closes when Disconnect completes and the frame
+        // is applied when Commit does.
+        public (Task Disconnect, Task Commit)? DisconnectAfterWrite { get; set; }
+        public Task? LateCommit { get; private set; }
+        public List<int> MutationTimeouts { get; } = [];
+        public Task<JsonElement> RequestMutationCancellableUntilSentAsync(string method, object parameters, int timeoutMs,
+            CancellationToken ct, Action? beforeDispatch = null, Action? afterSent = null)
+        {
+            if (WritePause is not { } write)
+                return RequestMutationAsync(method, parameters, timeoutMs, ct, afterSent is null ? beforeDispatch : () =>
+                {
+                    beforeDispatch?.Invoke();
+                    afterSent();
+                });
+            WritePause = null;
+            ct.ThrowIfCancellationRequested();
+            MutationTimeouts.Add(timeoutMs);
+            MutationTokens.Add(ct);
+            beforeDispatch?.Invoke();
+            return WriteThenRequestAsync(write, method, parameters, timeoutMs, afterSent);
+        }
+        private async Task<JsonElement> WriteThenRequestAsync(Func<Task> write, string method, object parameters,
+            int timeoutMs, Action? afterSent)
+        {
+            await write();
+            if (DisconnectAfterWrite is { } connection)
+            {
+                // No reply arrives: the connection closes when Disconnect completes, and the Gateway
+                // applies the frame later, when Commit does.
+                DisconnectAfterWrite = null;
+                LateCommit = CommitLaterAsync(connection.Commit, method, parameters, timeoutMs);
+                afterSent?.Invoke();
+                await connection.Disconnect;
+                throw new GatewayConnectionLostException(null, null);
+            }
+            afterSent?.Invoke();
+            return await RequestAsync(method, parameters, timeoutMs, CancellationToken.None);
+        }
+
+        private async Task CommitLaterAsync(Task commit, string method, object parameters, int timeoutMs)
+        {
+            await commit;
+            await RequestAsync(method, parameters, timeoutMs, CancellationToken.None);
+        }
         public Task<JsonElement> RequestMutationAsync(string method, object parameters, int timeoutMs,
             CancellationToken ct, Action? beforeDispatch = null)
         {
             ct.ThrowIfCancellationRequested();
+            MutationTimeouts.Add(timeoutMs);
+            MutationTokens.Add(ct);
             if (RejectMutationBeforeDispatch) throw new InvalidOperationException("Admission failed before dispatch.");
+            if (Admission is { } admission)
+                return AdmitThenRequestAsync(admission, method, parameters, timeoutMs, ct, beforeDispatch);
             beforeDispatch?.Invoke();
             return MutationPause is { } pause ? FinishPausedMutationAsync(pause, method, parameters, timeoutMs) :
                 RequestAsync(method, parameters, timeoutMs, CancellationToken.None);
+        }
+        private async Task<JsonElement> AdmitThenRequestAsync(Task admission, string method, object parameters,
+            int timeoutMs, CancellationToken ct, Action? beforeDispatch)
+        {
+            await admission;
+            ct.ThrowIfCancellationRequested();
+            beforeDispatch?.Invoke();
+            return await RequestAsync(method, parameters, timeoutMs, CancellationToken.None);
         }
         private async Task<JsonElement> FinishPausedMutationAsync(Func<Task> pause, string method, object parameters, int timeoutMs)
         {
@@ -2204,6 +2757,9 @@ public sealed class NativeLocalAiLifecycleTests
         public Task<JsonElement> RequestAsync(string method, object parameters, int timeoutMs, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (method == "config.get") Reads++;
+            if (method == "config.schema" && LegacySchema)
+                return Task.FromResult(JsonSerializer.SerializeToElement(new { schema = new { } }));
             if (method == "config.schema")
                 throw new IOException("Schema connection interrupted.");
             if (method == "config.get" && ReadConfig is { } readConfig) return readConfig(ct);
