@@ -204,6 +204,17 @@ public sealed class AccessibilityThemeResourceSourceTests
     }
 
     [Fact]
+    public void SettingsSave_AnnouncesARepeatWhileTheConfirmationStaysOpen()
+    {
+        var body = MethodBody("SettingsPage.xaml.cs", "private void ShowSavedIndicator()");
+        Assert.Contains("if (SavedInfoBar.IsOpen)", body);
+        Assert.Contains("AutomationAnnouncer.Announce(SavedInfoBar, SavedInfoBar.Title);", body);
+        var announce = body.IndexOf("AutomationAnnouncer.Announce(SavedInfoBar, SavedInfoBar.Title);", StringComparison.Ordinal);
+        var open = body.IndexOf("SavedInfoBar.IsOpen = true;", StringComparison.Ordinal);
+        Assert.True(announce >= 0 && open > announce);
+    }
+
+    [Fact]
     public void GatewayHostActions_AnnounceFinalResultsOnly()
     {
         var source = ReadSource("src", "OpenClaw.Tray.WinUI", "Pages", "ConnectionPage.xaml.cs");
