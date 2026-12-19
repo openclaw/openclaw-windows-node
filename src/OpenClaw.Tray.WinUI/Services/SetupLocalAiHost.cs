@@ -48,14 +48,17 @@ internal sealed class SetupLocalAiHost(
         await nativeLifecycle!.ReconcileVerifiedAsync(_nativeRecord!, transport, install, ct);
     }
 
-    /// <summary>Retries a native start that a Use left with its Gateway route unresolved.</summary>
+    /// <summary>
+    /// Retries a native start that a Use left with its Gateway route unresolved. The runtime
+    /// refuses the retry, under its operation gate, once a newer Stop has superseded that start.
+    /// </summary>
     public async Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress)
     {
         if (!HasNativeSelection || getRuntime() is not { } runtime ||
             runtime.Snapshot is not { Ownership: LocalAiOwnership.CompanionManaged, GatewayRouteRequiresResolution: true })
             return;
         await _authorizeNative!(ct);
-        try { await runtime.EnsureStartedAsync(ct, progress is null ? null : new RuntimeStartProgress(progress, ct)); }
+        try { await runtime.RetryIncompleteStartAsync(ct, progress is null ? null : new RuntimeStartProgress(progress, ct)); }
         finally { nativeLifecycle!.EndEndpointRecovery(); }
     }
 

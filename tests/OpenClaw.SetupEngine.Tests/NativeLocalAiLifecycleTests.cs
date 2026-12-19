@@ -932,6 +932,8 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal(1, fixture.Rpc.Writes);
         Assert.Equal(1, fixture.Rpc.Verifications);
         Assert.Equal(2, runtime.Calls);
+        // The retry goes through the runtime's gated retry, never an unconditional explicit Start.
+        Assert.Equal(1, runtime.Retries);
     }
 
     [Fact]

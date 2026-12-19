@@ -40,7 +40,8 @@ public interface INativeSetupLocalAiHost
 
     /// <summary>
     /// Retries, explicitly, a native runtime start that a Use left incomplete with its Gateway route
-    /// unresolved, so the route is reconciled. Does nothing when no such start is pending.
+    /// unresolved, so the route is reconciled. Does nothing when no such start is pending or a newer
+    /// Stop has superseded it.
     /// </summary>
     Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress) =>
         Task.CompletedTask;

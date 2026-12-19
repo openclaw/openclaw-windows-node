@@ -110,7 +110,14 @@ withdrawal or a receipt that recorded no provider shape; those still settle only
 through the existing unchanged-revision or withdrawn-route checks, or explicit
 recovery. When setup Refresh finds a Use that left the managed runtime with
 unresolved routing, it retries that start explicitly through the same Use owner,
-so closing setup drains the retry before releasing the Gateway connection.
+so closing setup drains the retry before releasing the Gateway connection. The
+runtime decides under its operation gate whether that retry may run: only while
+an admitted Start or Restart that did not complete is still its latest explicit
+run decision and routing remains unresolved. A newer Stop or model replacement,
+even one that fails or that was admitted while the retry awaited authorization,
+makes the retry return without starting, publishing or re-enabling automatic
+recovery; explicit Start or Use still works. Automatic stopped-route
+reconciliation after reconnect does not supersede the retry.
 
 Native automatic startup waits for the manager-owned connection and an existing
 confirmed selection. Observation and artifact acquisition never switch models.
