@@ -92,6 +92,13 @@ public static class SetupExistingGatewayClassifier
                 }
                 catch (DeviceIdentityLoadException)
                 {
+                    if (HasSavedGatewayToken(record))
+                    {
+                        Logger.Warn(
+                            $"Saved gateway token kept for {record.Id} because its identity file could not be read.");
+                        return true;
+                    }
+
                     Logger.Debug($"Skipping unusable inactive gateway identity during setup inventory: {record.Id}");
                 }
             }
@@ -102,6 +109,9 @@ public static class SetupExistingGatewayClassifier
 
     public static bool HasUsableGatewayRecord(GatewayRegistry registry, GatewayRecord record)
     {
+        // The active identity is read before a saved token. A corrupt active file
+        // must still throw so headless setup reports recovery instead of success.
+        // An inactive record with a saved token is kept by the caller.
         var identityDir = registry.GetIdentityDirectory(record.Id);
         var hasOperatorDeviceToken = DeviceIdentity.HasStoredDeviceTokenForRole(
             identityDir,
@@ -110,14 +120,12 @@ public static class SetupExistingGatewayClassifier
         var hasNodeDeviceToken = !hasOperatorDeviceToken
             && DeviceIdentity.HasStoredDeviceTokenForRole(identityDir, "node", NullLogger.Instance);
 
-        if (!string.IsNullOrWhiteSpace(record.SharedGatewayToken)
-            || !string.IsNullOrWhiteSpace(record.BootstrapToken))
-        {
-            return true;
-        }
-
-        return hasOperatorDeviceToken || hasNodeDeviceToken;
+        return HasSavedGatewayToken(record) || hasOperatorDeviceToken || hasNodeDeviceToken;
     }
+
+    private static bool HasSavedGatewayToken(GatewayRecord record) =>
+        !string.IsNullOrWhiteSpace(record.SharedGatewayToken)
+        || !string.IsNullOrWhiteSpace(record.BootstrapToken);
 
     private static async Task<bool> HasAppOwnedLocalWslGatewayAsync(
         GatewayRegistry? registry,
