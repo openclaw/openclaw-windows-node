@@ -95,6 +95,20 @@ the original port and artifacts, or inspect and withdraw the Local AI route usin
 the original Gateway's configuration tools. Matching redacted provider metadata
 alone is insufficient authority to delete a potentially externally edited route.
 
+A native `config.patch` that publishes the provider waits up to 60 seconds for
+the Gateway's hot-reload acknowledgment; withdrawals, teardown and reads keep 15
+seconds. App exit cancels that wait and drains it only until 15 seconds after
+dispatch, leaving the receipt pending. Before dispatch the pending receipt records
+which provider shape the write sent. A later publish re-entry, including a runtime
+refresh that is not explicit Start/Use, may settle that pending publication without
+writing again only when the Gateway shows exactly that provider for this listener
+and credential, the owned primary and any Companion-added empty allowlist entry,
+and the same exact inference and unchanged-revision checks pass. A pending
+withdrawal, or a receipt that recorded no provider shape, still requires explicit
+recovery. When setup Refresh finds a Use that left the managed runtime with
+unresolved routing, it retries that start explicitly through the same Use owner,
+so closing setup drains the retry before releasing the Gateway connection.
+
 Native automatic startup waits for the manager-owned connection and an existing
 confirmed selection. Observation and artifact acquisition never switch models.
 Legacy Windows artifact receipts alone do not authorize background WSL startup.

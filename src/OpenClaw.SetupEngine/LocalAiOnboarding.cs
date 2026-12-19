@@ -237,6 +237,18 @@ public sealed class LocalAiOnboardingUse(ISetupLocalAiHost host)
         }
     }
 
+    /// <summary>
+    /// Retries, explicitly, the native start that this Use left with its Gateway route unresolved.
+    /// The retry starts the runtime and can publish or withdraw the route, so it is tracked like the
+    /// Use itself: <see cref="DrainAsync"/> waits for it before setup releases its Gateway connection.
+    /// </summary>
+    public Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress = null)
+    {
+        if (Expected is null || host is not INativeSetupLocalAiHost native)
+            return Task.CompletedTask;
+        return _mutation = native.RetryIncompleteNativeStartAsync(ct, progress);
+    }
+
     public async Task DrainAsync()
     {
         try { await _mutation; }

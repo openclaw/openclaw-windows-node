@@ -794,8 +794,8 @@ public sealed partial class AiSetupPage : Page, IAsyncDisposable
         {
             // An uncertain Use retains intent but may leave the pre-Use client alive. A native start
             // it left with an unresolved route is retried explicitly first, which reconciles that route.
-            if (_args?.LocalAiHost is INativeSetupLocalAiHost localAi)
-                await localAi.RetryIncompleteNativeStartAsync(ct, CreateLocalProgress(ct));
+            // The Use owner tracks the retry, so closing setup drains it before releasing the Gateway.
+            await _localUse.RetryIncompleteNativeStartAsync(ct, CreateLocalProgress(ct));
             await ReleaseAsync(ct);
             _controller = null;
         }

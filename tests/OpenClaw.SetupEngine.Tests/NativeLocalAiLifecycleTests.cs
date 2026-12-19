@@ -935,6 +935,64 @@ public sealed class NativeLocalAiLifecycleTests
     }
 
     [Fact]
+    public async Task SetupRefreshRetryIsDrainedByTheUseOwnerBeforeSetupReleasesTheGateway()
+    {
+        // Closing setup drains the Use owner before releasing the Gateway connection. The Refresh
+        // retry starts the runtime and can publish, so the owner must track it like the Use.
+        using var fixture = new Fixture();
+        var retryAdmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRetry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int starts = 0;
+        LocalAiOnboardingTests.FakeRuntime? runtime = null;
+        runtime = new(LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Stopped))
+        {
+            OnStartWithProgressAsync = async progress =>
+            {
+                if (++starts == 2)
+                {
+                    retryAdmitted.SetResult();
+                    await releaseRetry.Task;
+                }
+                await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+                var completed = await fixture.Lifecycle.CompleteStartAsync(fixture.Install, default, progress);
+                runtime!.Snapshot = completed.Success
+                    ? LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Healthy)
+                    : LocalAiOnboardingTests.RuntimeSnapshot(fixture.Install, LocalAiRuntimeState.Failed) with
+                    {
+                        Ownership = LocalAiOwnership.CompanionManaged,
+                        GatewayRouteRequiresResolution = true,
+                    };
+            }
+        };
+        var hardware = new HostHardwareInfo(Architecture.X64, 128L << 30, 100L << 30,
+            [new(GpuVendor.Nvidia, "Test GPU", 96L << 30, 80L << 30,
+                DriverVersion: "615.0", CudaMajorVersion: 13, StableId: "GPU-test")], false);
+        var host = new SetupLocalAiHost(() => throw new InvalidOperationException(), () => null, () => runtime,
+            _ => Task.FromResult<LocalAiResolvedInstall?>(fixture.Install), (_, _) => Task.FromResult(true),
+            _ => Task.FromResult(hardware), () => throw new InvalidOperationException(), nativeLifecycle: fixture.Lifecycle);
+        host.ConfigureNative(Record, fixture.Rpc, _ => Task.CompletedTask);
+        var intent = new LocalAiInstallAndUseIntent(new(Record.Id, "", new Uri(Record.Url).Port, null, null,
+            true, GatewayDashboardBinding.Capture(Record)), fixture.Install.Manifest.ModelCatalogId, fixture.Install.Manifest.RequestedPort);
+        var use = new LocalAiOnboardingUse(host);
+        fixture.Rpc.LoseReply = true;
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => use.UseInstalledAsync(intent, default));
+        fixture.Rpc.LoseReply = false;
+        Assert.True(runtime.Snapshot.GatewayRouteRequiresResolution);
+
+        var retry = use.RetryIncompleteNativeStartAsync(default);
+        await retryAdmitted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var drain = use.DrainAsync();
+
+        Assert.False(drain.IsCompleted);
+        releaseRetry.SetResult();
+        await retry.WaitAsync(TimeSpan.FromSeconds(20));
+        await drain.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(LocalAiRuntimeState.Healthy, runtime.Snapshot.State);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Writes);
+    }
+
+    [Fact]
     public async Task EndpointRecoveryReportsVerificationBeforeProbeWithoutAnotherPublication()
     {
         using var fixture = new Fixture();

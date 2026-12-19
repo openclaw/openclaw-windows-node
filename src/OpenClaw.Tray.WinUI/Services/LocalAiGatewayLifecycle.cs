@@ -45,7 +45,10 @@
 //
 // Invariants:
 //   - Only one receipt at a time; ownership never silently migrates to another Gateway.
-//   - A Pending receipt blocks all mutations except explicit endpoint recovery.
+//   - A Pending receipt blocks all mutations except explicit endpoint recovery. A publish
+//     re-entry may settle it without writing only when the receipt recorded the provider shape
+//     it sent and the Gateway shows exactly that route, verified by inference and an unchanged
+//     revision; a pending withdrawal or a receipt without a recorded shape still needs recovery.
 //   - User-edited allowlist entries and provider keys are preserved, never overwritten;
 //     edited routes require live inference verification before withdrawal.
 using System.Text.Json;
